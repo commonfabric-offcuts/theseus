@@ -709,8 +709,11 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-detail,.ask-choice-status { flex-basis:100%; color:var(--muted); font-size:.8rem; }
 .ask-choice-status:empty { display:none; }
 #reader-ask-choices { flex:none; max-block-size:45%; overflow:auto; }
-.reader-ask-choice { min-width:0; padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }
-.reader-ask-question { color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
+.ask-choice-panel { min-width:0; }
+#reader-ask-choices>.ask-choice-panel { padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }
+.ask-choice-question { display:block; margin-block:1em; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
+.message-ask-choices { margin-block-start:.5rem; cursor:auto; }
+.message-ask-choices .ask-choice-question { margin-block:.35rem; }
 #messages .message-card.waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
   #messages .message-card.waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }

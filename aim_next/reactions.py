@@ -216,7 +216,8 @@ class Reactions:
         topic = self._thumb_ask_topic(db, actor, message)
         if topic is None:
             return ("up" if thumbed else None), []
-        link = db.execute("SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (message["id"], actor)).fetchone()
+        link = db.execute("SELECT json_array_length(value, '$.options') FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+                          (message["id"], actor)).fetchone()
         covered = []
         if link is not None and not self._answered_since(db, topic, actor, message):
             covered = self._set_linked_wait(db, actor, message["id"], not thumbed)
@@ -239,6 +240,8 @@ class Reactions:
         affected = covered
         if changed or covered:
             version = self._touch_topic(db, topic)
+            if covered and link[0]:
+                self._question_changed(db, actor, message, version)
             self._change(db, "actor", actor, "waiting", topic["id"], version)
             affected.append({"kind": "topic", "id": topic["id"], "version": version})
         return ("yes" if answered else "up") if thumbed else None, affected

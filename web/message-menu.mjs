@@ -125,6 +125,7 @@ export class MessageMenu {
     // but for a tap on the 👍 count: on a phone that lights the card, which
     // names who (the bar's 👍 thumbs it).
     // A phone tap on the message body goes straight to its reply (907).
+    // Ask choices, like body links, act on their first tap.
     // Other non-control parts of a card still light it before opening it.
     host.addEventListener('click', event => {
       if (event.target.closest?.('#reader')) return;
@@ -146,7 +147,7 @@ export class MessageMenu {
       if (onEarlierRow(entry, event.target)) return;
       if (event.target.closest?.('[data-card-image-control]')) return;
       // A message folded to its row unfolds at the first tap (reply-stacks.mjs).
-      if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star') && cardIn(entry).dataset.folded !== 'true') {
+      if (this.touch && entry !== this.before && !event.target.closest?.('a, .message-preview, .card-reply-composer, .fold-line, .image-thumb, .note-corner, .cover-refresh-glyph, .waiting-silence, .stack-new-action, .stack-star, button.ask-choice-chip') && cardIn(entry).dataset.folded !== 'true') {
         this.light(entry);
         // The reply arrow answers its own first tap with its words (card-reading.mjs).
         if (event.target.closest?.('.replied-mark')) return;
