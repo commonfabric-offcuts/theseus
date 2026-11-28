@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 import re
+import uuid
 
 from . import message_edit, removal
 from .contract import Refusal, _identifier, _json, _revision
@@ -27,6 +29,8 @@ SCHEDULE_OCCUPIED = ("SELECT EXISTS (SELECT 1 FROM schedule_definitions) OR "
                      "EXISTS (SELECT 1 FROM schedule_revisions) OR EXISTS (SELECT 1 FROM schedule_runs)")
 
 _FIELDS = {"active", "timing", "agent_id", "source_ref", "prompt_ref", "config_ref", "reply_target"}
+_RUN_INPUTS = ("agent_id", "source_ref", "prompt_ref", "config_ref", "reply_target")
+_ONCE_SLOT = "once"
 _TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
                         r"(?:\.[0-9]{1,3})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -49,10 +53,30 @@ def _exact_revision(value):
     return type(value) is int and 1 <= value <= 9223372036854775807
 
 
+@contextmanager
+def _reading_pin(field):
+    try:
+        yield
+    except Refusal as error:
+        raise Refusal(error.code, error.message, error.current_versions, error.recorded,
+                      details={**(error.details or {}), "pin": field}) from error
+
+
 class ScheduleDefinitions:
     def _schedule_owner(self, db, actor, schedule_id, creating=False):
         row = db.execute("SELECT owner_id FROM schedule_definitions WHERE id=?", (schedule_id,)).fetchone()
         if (not row and not creating) or (row and row["owner_id"] != actor):
+            raise Refusal("FORBIDDEN", "No readable schedule definition")
+        return row
+
+    def _schedule_row(self, db, schedule_id, revision):
+        if revision is None:
+            row = db.execute("SELECT * FROM schedule_revisions WHERE schedule_id=? ORDER BY revision DESC LIMIT 1",
+                             (schedule_id,)).fetchone()
+        else:
+            row = db.execute("SELECT * FROM schedule_revisions WHERE schedule_id=? AND revision=?",
+                             (schedule_id, revision)).fetchone()
+        if row is None:
             raise Refusal("FORBIDDEN", "No readable schedule definition")
         return row
 
@@ -81,22 +105,62 @@ class ScheduleDefinitions:
         return message
 
     def _schedule_reach(self, db, actor, definition, now):
-        agent = self._actor(db, definition["agent_id"])
-        if agent["kind"] != "agent":
-            raise Refusal("INVALID_ARGUMENT", "Choose an enabled agent for this definition")
+        with _reading_pin("agent_id"):
+            agent = self._actor(db, definition.get("agent_id"))
+            if agent["kind"] != "agent":
+                raise Refusal("INVALID_ARGUMENT", "Choose an enabled agent for this definition")
         readers = tuple(dict.fromkeys((actor, agent["id"])))
         for field in ("source_ref", "prompt_ref", "config_ref"):
-            self._schedule_source(db, readers, definition[field], now)
+            with _reading_pin(field):
+                self._schedule_source(db, readers, definition.get(field), now)
 
-        target = definition["reply_target"]
-        if not isinstance(target, dict) or set(target) != {"topic_id", "message_ref"}:
-            raise Refusal("INVALID_ARGUMENT", "Name the reply topic and its exact message or null")
-        for reader in readers:
-            self._topic(db, reader, target["topic_id"])
-        if target["message_ref"] is not None:
-            parent = self._schedule_source(db, readers, target["message_ref"], now)
-            if parent is None or parent["topic_id"] != target["topic_id"]:
-                raise Refusal("INVALID_REPLY", "The reply message must belong to the destination topic")
+        with _reading_pin("reply_target"):
+            target = definition.get("reply_target")
+            if not isinstance(target, dict) or set(target) != {"topic_id", "message_ref"}:
+                raise Refusal("INVALID_ARGUMENT", "Name the reply topic and its exact message or null")
+            for reader in readers:
+                self._topic(db, reader, target["topic_id"])
+            if target["message_ref"] is not None:
+                parent = self._schedule_source(db, readers, target["message_ref"], now)
+                if parent is None or parent["topic_id"] != target["topic_id"]:
+                    raise Refusal("INVALID_REPLY", "The reply message must belong to the destination topic")
+
+    def _pin_due_schedule(self, actor, schedule_id, schedule_revision):
+        """Check and pin one slot in a single bound transaction."""
+        _identifier(schedule_id, "schedule_id")
+        if not _exact_revision(schedule_revision):
+            raise Refusal("INVALID_ARGUMENT", "Choose an exact positive schedule revision")
+        result = None
+
+        def write(db):
+            nonlocal result
+            self._actor(db, actor)
+            self._schedule_owner(db, actor, schedule_id)
+            run = db.execute("SELECT id,schedule_revision FROM schedule_runs WHERE schedule_id=? AND logical_slot=?",
+                             (schedule_id, _ONCE_SLOT)).fetchone()
+            row = self._schedule_row(db, schedule_id, run["schedule_revision"] if run else None)
+            if schedule_revision != row["revision"]:
+                message = ("The one-time slot is already pinned to a different schedule revision" if run
+                           else "The schedule revision changed before this slot was pinned")
+                raise Refusal("REVISION_CONFLICT", message, {"schedule_revision": row["revision"]})
+            now = _now_ms()
+            if run is None and now < row["due_ms"]:
+                return False
+
+            definition = json.loads(row["definition"])
+            self._schedule_reach(db, actor, definition, now)
+            run_id = run["id"] if run else "run-" + uuid.uuid4().hex
+            result = {field: definition[field] for field in _RUN_INPUTS}
+            result.update(run_id=run_id, logical_slot=_ONCE_SLOT, schedule_id=schedule_id,
+                          schedule_revision=row["revision"], due_ms=row["due_ms"])
+            if run is not None:
+                return False
+            db.execute("INSERT INTO schedule_runs (id,schedule_id,schedule_revision,logical_slot) VALUES (?,?,?,?)",
+                       (run_id, schedule_id, row["revision"], _ONCE_SLOT))
+            return True
+
+        self._operator_write(write, "pinned", "schedule run")
+        return result
 
     def _command_schedule_save(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -124,14 +188,7 @@ class ScheduleDefinitions:
         revision = args.get("schedule_revision")
         if "schedule_revision" in args and not _exact_revision(revision):
             raise Refusal("INVALID_ARGUMENT", "Choose an exact positive schedule revision")
-        if revision is None:
-            row = db.execute("SELECT * FROM schedule_revisions WHERE schedule_id=? ORDER BY revision DESC LIMIT 1",
-                             (schedule_id,)).fetchone()
-        else:
-            row = db.execute("SELECT * FROM schedule_revisions WHERE schedule_id=? AND revision=?",
-                             (schedule_id, revision)).fetchone()
-        if row is None:
-            raise Refusal("FORBIDDEN", "No readable schedule definition")
+        row = self._schedule_row(db, schedule_id, revision)
         definition = json.loads(row["definition"])
         self._schedule_reach(db, actor, definition, _now_ms())
         return dict(definition, instance_id=self.instance_id, schedule_id=schedule_id,
