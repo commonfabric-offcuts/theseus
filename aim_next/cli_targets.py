@@ -141,6 +141,8 @@ class TargetVerbs:
         result = self.command("target.propose", {"workspace_id": options.outcome}, args,
                               {"target_revision": current["relevant_versions"]["checks"]})
         self.out.plain("target revision %d %s" % (result["revision"], "is current" if result["current"] else "waits on the owner"))
+        if options.ask_in and result.get("ask_message_id"):
+            self.choice_advisory(args["ask"]["body"], args["ask"].get("ask_wait"))
 
     def do_target_settle(self):
         options = self.options
