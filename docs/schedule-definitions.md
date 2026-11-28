@@ -103,4 +103,32 @@ receive the notice already settled.
 
 Read acknowledgement settles the recipient's delivery. The pinned run
 remains unfinished. Terminal completion and its output evidence belong
-to the next slice. This delivery path has fixture callers only.
+to a separate Core operation. This delivery path has fixture callers only.
+
+## Recording terminal completion in Core
+
+Isolated fixtures call `_complete_schedule_run(actor, envelope)` under
+the selected Store binding. The envelope uses the native operation fields:
+`v: 1`, the instance ID, `kind: "schedule.complete"`, the fixed operation
+ID `schedule-complete:<run_id>`, and `target: {run_id}`.
+`expected` carries the captured authority pair and `run_revision: 1`.
+The actor must be the enabled agent pinned to the delivered run.
+
+`args` carries `disposition` (`published`, `partial` or `failed`),
+`outputs` (exact message or Notebook revisions), and `source_coverage`
+(`{source_ref, status}`, with the exact pinned source and status
+`covered` or `omitted`). A published result covers that source and
+names at least one output, with `failure: null`. Partial and failed
+results supply `failure: {reason, evidence}`, where the reason is
+nonempty and evidence contains zero or more exact readable references.
+The agent and schedule owner must both be able to read each output and
+failure evidence reference at commit time.
+
+Core stores the terminal receipt at revision 2 in the operation journal
+under its protected Theseus identity. The original run remains available
+as history. An identical retry returns the original receipt. A different
+request under the fixed ID is refused once a receipt exists. The delivery
+receipt, reply text and read ACK leave the run at revision 1.
+
+The completion entry point has fixture callers only. The fixture
+operation kind has no public command or view registration.
