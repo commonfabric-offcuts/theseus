@@ -18,10 +18,11 @@ try {
   browser = await chromium.launch({ executablePath: chrome });
   for (const width of [390, 1280]) {
     const phone = width === 390;
-    const a = 'sketches-' + width, b = 'reviews-' + width, archived = 'old-notes-' + width, race = 'run-of-show-' + width;
+    const a = 'sketches-' + width, b = 'reviews-' + width, archived = 'old-notes-' + width;
+    const race = 'run-of-show-' + width, recovery = 'recovery-' + width;
     const titleA = 'Workshop sketches', titleB = 'Friday reviews', titleArchived = 'Previous workshop';
     await control({ method: 'navigation_topics', topics: [{ id: a, title: titleA }, { id: b, title: titleB },
-      { id: archived, title: titleArchived }, { id: race, title: 'Run of show' }] });
+      { id: archived, title: titleArchived }, { id: race, title: 'Run of show' }, { id: recovery, title: 'Venue notes' }] });
     const seed = async (topic, body) => {
       const receipt = await control({ method: 'agent_message', operation_id: 'source-' + topic, topic_id: topic,
         join: true, sender: agent, whole_topic: true, body,
@@ -34,6 +35,7 @@ try {
     const sourceArchived = 'Which room did we use for last month’s welcome desk?';
     const aMessage = await seed(a, sourceA), bMessage = await seed(b, sourceB);
     const archivedMessage = await seed(archived, sourceArchived), raceMessage = await seed(race, 'The first talk starts at nine.');
+    const recoveryMessage = await seed(recovery, 'Which entrance can we use?');
     const archive = async topic => assert.equal((await control({ method: 'topic_state', operation_id: 'archive-' + topic,
       topic_id: topic, args: { archived: true } })).status, 'committed');
     await archive(archived);
@@ -44,10 +46,21 @@ try {
     const page = await context.newPage();
     const sends = [], preparations = [], errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    let raceReply;
+    let raceReply, originalPreparation, originalRefusal;
     await page.route('**/api/command', async route => {
       const envelope = route.request().postDataJSON();
-      if (envelope.kind === 'submission.prepare') preparations.push(envelope);
+      if (envelope.kind === 'submission.prepare') {
+        preparations.push(envelope);
+        if (envelope.target.topic_id === recovery && !originalPreparation) {
+          originalPreparation = envelope;
+          const saved = await control({ method: 'private_writing', kind: 'reply', message_id: recoveryMessage,
+            topic_id: recovery, operation_id: 'other-writer-' + recovery, body: 'Another device saved a draft.' });
+          assert.equal(saved.status, 'committed');
+          const response = await route.fetch();
+          originalRefusal = await response.json();
+          return route.fulfill({ response });
+        }
+      }
       if (envelope.kind !== 'message.send') return route.continue();
       sends.push(envelope);
       if (envelope.target.topic_id !== race) return route.continue();
@@ -171,9 +184,68 @@ try {
       assert.equal(raceReply?.error?.code, 'REPLY_TOPIC_ARCHIVED');
       assert.ok(!(await list(race)).some(row => row.body === raceWords));
       assert.equal(preparations.at(-1).expected.reply_archive_confirmed, false);
+
+      // On the phone retain a real refused reply as the older Reader did,
+      // without the archive choice. At 1280 retain an explicit false.
+      // In both cases the review runs the current app module.
+      if (phone) {
+        await page.route(/\/reader\.mjs$/, async route => {
+          const response = await route.fetch(), body = await response.text();
+          const legacy = body.replace(/const archive = editor\.sourceRef\?\.kind === 'message'[^;]+;/u, 'const archive = undefined;');
+          assert.notEqual(legacy, body);
+          await route.fulfill({ response, body: legacy });
+        });
+      }
+      await open(recovery, recoveryMessage);
+      const recoveredWords = 'We can use the courtyard entrance.';
+      await field.fill(recoveredWords);
+      await press(send);
+      const reviewButton = page.getByRole('button', { name: '1 reply may not have sent. Review', exact: true }).first();
+      await reviewButton.waitFor();
+      assert.equal(originalRefusal.error.code, 'REVISION_CONFLICT');
+      assert.equal(Object.hasOwn(originalPreparation.expected, 'reply_archive_confirmed'), !phone);
+      assert.equal(originalPreparation.expected.reply_archive_confirmed, phone ? undefined : false);
+      await archive(recovery);
+      const review = page.locator('#version-review');
+      const prepareAgain = review.getByRole('button', { name: 'Prepare this reply again' });
+      await press(reviewButton);
+      await press(prepareAgain);
+      const acknowledge = review.getByRole('checkbox');
+      await press(acknowledge);
+      const beforeRecovery = [preparations.length, sends.length];
+      await press(prepareAgain);
+      await page.waitForFunction(() => document.querySelector('#reply-target-confirm').open ||
+        !document.querySelector('#version-review').open);
+      assert.equal(await confirmation.isVisible(), true,
+        'The archive warning must open before correction sends. Published copies: ' +
+        (await list(recovery)).filter(row => row.body === recoveredWords).length);
+      await contains(confirmation, 'Send to an archived topic?');
+      await contains(confirmation, 'Venue notes');
+      await contains(confirmation, 'Which entrance can we use?');
+      assert.equal(await cancel.evaluate(button => button.ownerDocument.activeElement === button), true);
+      await shot('archived-recovery');
+      await press(cancel);
+      await confirmation.waitFor({ state: 'hidden' });
+      assert.deepEqual([preparations.length, sends.length], beforeRecovery);
+      await contains(review, recoveredWords);
+      assert.ok(!(await list(recovery)).some(row => row.body === recoveredWords));
+      await press(prepareAgain);
+      await confirmation.waitFor();
+      await press(confirm);
+      await written(recovery, recoveredWords, recoveryMessage);
+      assert.deepEqual([preparations.length, sends.length], beforeRecovery.map(count => count + 1));
+      const replacement = preparations.at(-1);
+      assert.equal(replacement.expected.reply_archive_confirmed, true);
+      assert.notEqual(replacement.args.submission_id, originalPreparation.args.submission_id);
+      assert.notEqual(replacement.operation_id, originalPreparation.operation_id);
+      assert.notEqual(replacement.args.send_operation_id, originalPreparation.args.send_operation_id);
+      const originalReceipt = await control({ method: 'agent_view', actor, name: 'operation',
+        args: { operation_id: originalPreparation.operation_id } });
+      assert.equal(originalReceipt.error.code, 'REVISION_CONFLICT');
       assert.deepEqual(errors, []);
       cases.push({ width, sameTopicNavigation: true, crossCancelled: true, crossConfirmed: true,
-        archiveCancelled: true, archiveConfirmed: true, archiveRace: raceReply.error.code });
+        archiveCancelled: true, archiveConfirmed: true, archiveRace: raceReply.error.code,
+        priorArchiveDecision: phone ? 'absent' : false, recoveryCancelled: true, recoveryConfirmed: true });
     } catch (error) {
       await shot('failure').catch(() => {});
       throw error;

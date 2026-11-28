@@ -1,10 +1,10 @@
-export function replyTarget(presentation, editor, topic) {
+export function replyTarget(presentation, { sourceRef, topicId }, topic) {
   const source = presentation?.source;
-  if (editor?.sourceRef?.kind !== 'message' || source?.source_ref?.id !== editor.sourceRef.id) return null;
+  if (sourceRef?.kind !== 'message' || source?.source_ref?.id !== sourceRef.id) return null;
   const excerpt = source.body?.slice(0, 512).trim().replace(/\s+/gu, ' ') || source.attachments?.[0]?.name || '';
   const characters = Array.from(excerpt);
   return {
-    title: topic?.title || editor.context.topicId,
+    title: topic?.title || topicId,
     excerpt: characters.length > 112 ? characters.slice(0, 111).join('') + '…' : excerpt,
     archived: topic?.archived === true,
   };

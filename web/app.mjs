@@ -432,16 +432,24 @@ async function showCorrection(editor, item, opener, presentation = presentationF
   $('review-content').append(version('Saved private version', state.draft?.body ?? null));
   const label = node('label'), acknowledgement = node('input'); acknowledgement.type = 'checkbox';
   label.append(acknowledgement, document.createTextNode(' ' + PRIOR_PUBLICATION_NOTICE)); $('review-content').append(label);
+  const stillReviewing = () => current() && acknowledgement.checked && localVersion === editor.localVersion;
+  let preparing = false;
+  const updatePrepare = () => { prepare.disabled = preparing || !stillReviewing(); };
   const prepare = button('Prepare this reply again', async () => {
-    if (!current()) return;
-    prepare.disabled = true;
+    if (!stillReviewing() || preparing) return;
+    preparing = true;
+    updatePrepare();
     try {
+      const archive = await checkReplyTarget(editor, presentation, null, item, stillReviewing);
+      if (archive === null || !stillReviewing()) return;
       await registry.sessionFor(editor).correctPreparation(item, state.draft, localVersion,
-        { stay: true, presentation, acknowledgePossiblePriorPublication: acknowledgement.checked });
+        { stay: true, presentation, acknowledgePossiblePriorPublication: true,
+          replyArchiveConfirmed: archive, stillReviewing });
       if (current()) closeReview();
     } catch (error) { if (current()) reviewStatus(error.message); }
+    finally { preparing = false; updatePrepare(); }
   });
-  prepare.disabled = true; acknowledgement.onchange = () => { prepare.disabled = !acknowledgement.checked || localVersion !== editor.localVersion; };
+  updatePrepare(); acknowledgement.onchange = updatePrepare;
   $('review-content').append(prepare);
 }
 
@@ -1038,23 +1046,24 @@ function sourceAttachments(presentation) {
 }
 
 function paintComposerTarget(host, editor, presentation) {
-  const id = editor?.context.topicId;
-  const destination = topic?.id === id ? topic
-    : presentation?.replyDestination ?? { title: conversationPlace(id)?.name ?? topicRail?.title(id) };
-  paintReplyTarget(host, replyTarget(presentation, editor, destination));
+  const topicId = editor?.context.topicId;
+  const destination = topic?.id === topicId ? topic
+    : presentation?.replyDestination ?? { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) };
+  paintReplyTarget(host, replyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination));
 }
 
 let checkingReplyTarget = false;
-async function checkReplyTarget(editor, presentation, host) {
-  if (editor.sourceRef.kind !== 'message') return undefined;
+async function checkReplyTarget(editor, presentation, host,
+  { sourceRef, topicId } = { sourceRef: editor.sourceRef, topicId: editor.context.topicId }, stillReviewing = () => true) {
+  if (sourceRef.kind !== 'message') return undefined;
   if (checkingReplyTarget) return null;
   const owner = registry, shown = topic, source = presentation.source, ref = editor.sourceRef;
-  const { localVersion, clientCycleId, context: { topicId } } = editor;
+  const { localVersion, clientCycleId } = editor;
   // A confirmation belongs to the same open composer and writing it described.
   const current = () => !retired && registry === owner && topic?.id === shown?.id &&
     owner.isCurrent(presentation, editor) && presentation.source === source &&
     editor.sourceRef === ref && editor.localVersion === localVersion && editor.clientCycleId === clientCycleId &&
-    !editor.unavailable && !editor.authorityRecovery && !presentation.availabilityUnconfirmed;
+    !editor.unavailable && !editor.authorityRecovery && !presentation.availabilityUnconfirmed && stillReviewing();
   checkingReplyTarget = true;
   try {
     const foreground = owner.cleanup.foreground();
@@ -1066,10 +1075,12 @@ async function checkReplyTarget(editor, presentation, host) {
     if (destination?.id !== topicId || typeof destination.archived !== 'boolean')
       throw Error('The reply destination could not be confirmed. Your writing is kept.');
     if (!current()) return null;
-    const target = replyTarget(presentation, editor, destination);
+    const target = replyTarget(presentation, { sourceRef, topicId }, destination);
     if (!target) throw Error('The reply’s source could not be confirmed. Your writing is kept.');
-    presentation.replyDestination = destination;
-    paintReplyTarget(host, target);
+    if (host) {
+      presentation.replyDestination = destination;
+      paintReplyTarget(host, target);
+    }
     const different = topicId !== shown?.id;
     if ((different || target.archived) &&
         !await confirmReplyTarget($('reply-target-confirm'), target, different ? shown?.title : null)) return null;
