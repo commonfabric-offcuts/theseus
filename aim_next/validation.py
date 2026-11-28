@@ -86,7 +86,7 @@ COMMANDS = {
     "tool.use": "_command_tool_use", "tool.link": "_command_tool_link", "tool.record": "_command_tool_record",
 }
 EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
-            "note.save": {"note_revision"}, "submission.prepare": {"draft_revision"}, "submission.set_aside": set(),
+            "note.save": {"note_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed"}, "submission.set_aside": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
             "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
@@ -189,6 +189,7 @@ VIEWS = {
     "workspace_counts": {"workspace_ids"},
     "outcome_light": {"workspace_id"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
+    "reply_destination": {"topic_id"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_images": {"topic_id", "limit", "include_pdfs"},
     "memory_stars": {"topic_id", "cursor", "limit"},
@@ -266,6 +267,10 @@ def _command_envelope(envelope):
             _identifier(value, key)
             continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):
+            continue
+        if (kind, key) == ("submission.prepare", "reply_archive_confirmed"):
+            if type(value) is not bool:
+                raise Refusal("INVALID_ARGUMENT", "Archive confirmation must be true or false")
             continue
         if type(value) is not int or value < 0 or value > 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Expected revisions must be nonnegative integers")

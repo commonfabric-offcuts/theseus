@@ -473,7 +473,7 @@ export class EditorSession {
       return this.sends.get(previous.id) ?? this.start(previous, options, true);
     }
     const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
-      replySource: options.replySource });
+      replySource: options.replySource, replyArchiveConfirmed: options.replyArchiveConfirmed });
     item.authority = authorityPair(this.authority);
     // The page hears of the reply once it is under way, so it is never shown in doubt.
     const sending = this.start(item, options);
@@ -569,8 +569,10 @@ export class EditorSession {
       const receipt = await this.dispatch(entry, { timing });
       if (receipt?.status !== 'committed') return this.block(item, entry, item.saveConflict);
     }
+    const expected = { draft_revision: item.snapshot.revision };
+    if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
     const envelope = this.envelope('submission.prepare', item.prepareOperationId,
-      { topic_id: item.topicId }, { draft_revision: item.snapshot.revision },
+      { topic_id: item.topicId }, expected,
       { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId }, item.authority);
     const entry = this.attempt(envelope, { submissionId: item.id });
     const receipt = await this.dispatch(entry, { resumePreparation: resume, timing });

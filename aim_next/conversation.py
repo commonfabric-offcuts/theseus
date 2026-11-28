@@ -195,7 +195,7 @@ class Conversation:
         args = envelope.get("args", {})
         if set(args) != {"submission_id"}:
             raise Refusal("INVALID_ARGUMENT", "A send accepts only its frozen submission identity")
-        _, snapshot = self._submission(db, actor, args.get("submission_id"), unconfirmed=True)
+        submission, snapshot = self._submission(db, actor, args.get("submission_id"), unconfirmed=True)
         topic_id = snapshot["topic_id"]
         if opening:
             existing = db.execute("SELECT version FROM topics WHERE id=?", (topic_id,)).fetchone()
@@ -217,6 +217,9 @@ class Conversation:
             self._open_topic(db, actor, topic_id, workspace_id, creation.get("title", ""), creation.get("participants", []),
                              Refusal("INVALID_ARGUMENT", "A topic needs a title"))
         source = snapshot["source_ref"]
+        if not opening and source["kind"] == "message" and json.loads(submission["metadata"]).get("reply_archive_confirmed") is False:
+            if self._topic(db, actor, topic_id)["archived"]:
+                raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
         self._resolve_reply(db, snapshot, topic_id)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
         self._change(db, "actor", actor, "submission", snapshot["id"], 2)
@@ -646,6 +649,11 @@ class Conversation:
             if choice is not None:
                 source["ask_choice"] = choice
         return source
+
+    def _view_reply_destination(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        return {"instance_id": self.instance_id, "topic": {"id": topic["id"], "title": topic["title"],
+                "archived": bool(topic["archived"])}}
 
     def _view_topic(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))

@@ -872,6 +872,16 @@ body:has(.rail.open){overflow:hidden}
 /* Writing that goes elsewhere (In: Conversation) says so on a line of its own under the chip, while writing. */
 .composer>.compose-head{flex-wrap:wrap;row-gap:.2rem}
 .compose-head>.destination-note{flex:1 0 100%;margin:0;padding-left:.2rem}
+.composer>.reply-target{grid-area:title;margin:0 0 .3rem;min-width:0}
+.card-reply-composer>.reply-target{padding-right:2rem}
+.reply-target{color:var(--muted);font-size:.8rem;line-height:1.35;overflow-wrap:anywhere}
+.reply-target strong{color:var(--ink)}
+dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2rem));height:fit-content;max-height:calc(100dvh - 2rem);margin:auto;overflow:auto;border:1px solid var(--line);border-radius:.9rem;background:var(--paper);color:var(--ink);padding:1.15rem}
+.reply-target-confirm::backdrop{background:#0007}
+.reply-target-confirm h2{font-size:1.15rem;margin:0}
+.reply-target-confirm p{margin:.7rem 0;overflow-wrap:anywhere}
+.reply-target-confirm footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.55rem;margin-top:1rem}
+.reply-target-confirm button{min-height:2.75rem}
 /* Who the message goes to (docs/reader.md, "Naming who a message is to"): a quiet line of its own under the chip, while writing, following a leading @name as it is typed. */
 .compose-head>.to-note{flex:1 0 100%;margin:0;padding-left:.2rem;font-size:.75rem;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* The To line costs the message no more than its words (item 363): set at its own small line height close under the chip, it adds no gap of its own, and the head keeps its gap to the field, which the field's focus ring needs; on a phone the composer's padding gives a little more. So with a long reply a phone with the keyboard up still shows 7 lines of the message and a stacked laptop Reader 17 (docs/reader.md, "Naming who a message is to"). */

@@ -1,0 +1,37 @@
+export function replyTarget(presentation, editor, topic) {
+  const source = presentation?.source;
+  if (editor?.sourceRef?.kind !== 'message' || source?.source_ref?.id !== editor.sourceRef.id) return null;
+  const excerpt = source.body?.slice(0, 512).trim().replace(/\s+/gu, ' ') || source.attachments?.[0]?.name || '';
+  const characters = Array.from(excerpt);
+  return {
+    title: topic?.title || editor.context.topicId,
+    excerpt: characters.length > 112 ? characters.slice(0, 111).join('') + '…' : excerpt,
+    archived: topic?.archived === true,
+  };
+}
+
+export function paintReplyTarget(host, target) {
+  host.hidden = !target;
+  if (!target) { host.replaceChildren(); return; }
+  const title = host.ownerDocument.createElement('strong');
+  title.textContent = target.title;
+  host.replaceChildren('Reply in ', title, target.archived ? ' · Archived' : '',
+    ' · ', target.excerpt ? `“${target.excerpt}”` : 'Attached or empty message');
+}
+
+export function confirmReplyTarget(dialog, target, currentTopic) {
+  const title = dialog.querySelector('h2'), detail = dialog.querySelector('[data-reply-confirm-detail]');
+  title.textContent = target.archived ? 'Send to an archived topic?' : 'Send to a different topic?';
+  detail.textContent = target.archived
+    ? `“${target.title}” is archived.${currentTopic ? ` You’re viewing “${currentTopic}”.` : ''}`
+    : `You’re viewing “${currentTopic}”. This reply goes to “${target.title}”.`;
+  dialog.querySelector('.reply-target').textContent = target.excerpt
+    ? `In reply to “${target.excerpt}”` : 'In reply to the message in your composer.';
+  const cancel = dialog.querySelector('[value=cancel]');
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'send'), { once: true });
+    dialog.showModal();
+    cancel.focus();
+  });
+}

@@ -271,6 +271,9 @@ class Drafts:
                         prepare_operation_id=envelope["operation_id"], send_operation_id=send_op,
                         authority=dict(envelope["expected"]["authority"]))
         metadata = {k: snapshot[k] for k in ("id", "source_ref", "topic_id", "draft_id", "draft_revision", "draft_generation", "prepare_operation_id", "send_operation_id", "authority")}
+        archive_confirmed = envelope["expected"].get("reply_archive_confirmed")
+        if archive_confirmed is not None and snapshot["source_ref"]["kind"] == "message":
+            metadata["reply_archive_confirmed"] = archive_confirmed
         send_kind = "topic.create_and_send" if "opening" in snapshot else "message.send"
         seq = db.execute("INSERT INTO submissions(id,actor_id,source_key,topic_id,prepare_operation_id,send_operation_id,send_kind,authority_id,authority_epoch,metadata,snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (submission_id, actor, row["source_key"], row["topic_id"], envelope["operation_id"], send_op, send_kind,
@@ -367,6 +370,7 @@ class Drafts:
         items = []
         for row in rows[:limit]:
             item = json.loads(row["metadata"])
+            item.pop("reply_archive_confirmed", None)
             item.update(send_status=json.loads(row["outcome"])["status"] if row["outcome"] else "unknown", snapshot_available=True)
             items.append(item)
         page = {"instance_id": self.instance_id, "items": items, "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None,
