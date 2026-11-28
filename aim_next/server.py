@@ -93,9 +93,9 @@ class ReadAdmission:
                            "at": self.clock(), "lanes": self._snapshot()})
 
     def _settle(self, ticket, state):
-        ticket.state = state
-        if state in ("granted", "full", "expired"):
+        if state in ("full", "expired") or (state == "granted" and ticket.state == "waiting"):
             self.waits.record(self.clock(), ticket.arrived, state != "granted")
+        ticket.state = state
         self._emit(state, ticket)
         ticket.event.set()
 
@@ -713,7 +713,9 @@ class Handler(BaseHTTPRequestHandler):
                                               "database_busy_last_minute": busy})
                 if admission is not None:
                     waits = admission.contention()
-                    refresh = (delay for delay in (busy_refresh, waits.pop("refresh_in_ms")) if delay is not None)
+                    writer = result.get("longest_database_write") or {}
+                    refresh = (delay for delay in (busy_refresh, waits.pop("refresh_in_ms"), writer.get("refresh_in_ms"))
+                               if delay is not None)
                     result["server"].update(read_contention=waits, contention_refresh_in_ms=min(refresh, default=None))
         self._json_response(200, result)
 

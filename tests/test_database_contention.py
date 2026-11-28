@@ -30,8 +30,15 @@ class DatabaseContentionCase(unittest.TestCase):
         waits = ReadWaits()
         waits.record(1, 0.5, False)
         waits.record(2, 1.75, False)
-        self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'longest_wait_ms': 500, 'refresh_in_ms': None})
-        self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'longest_wait_ms': 250, 'refresh_in_ms': None})
+        self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'longest_wait_ms': 500, 'refresh_in_ms': 1000})
+        self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'longest_wait_ms': 250, 'refresh_in_ms': 1000})
+
+    def test_immediate_grant_does_not_keep_the_poll_alive(self):
+        admission = ReadAdmission(clock=lambda: 10)
+        ticket = admission.acquire('foreground', 13, arrived=9.99)
+        admission.release(ticket)
+        self.assertEqual(admission.contention(), {'lane_refusals': 0, 'longest_wait_ms': None,
+                                                  'refresh_in_ms': None})
 
     def test_busy_replies_offer_their_next_window_change(self):
         now = 10.5
@@ -54,7 +61,8 @@ class DatabaseContentionCase(unittest.TestCase):
             record_write(path, 'runner', 500, clock=lambda: 201)
             other = path.with_name('other.sqlite3')
             self.assertIsNone(longest_write(other, clock=lambda: 201))
-            self.assertEqual(longest_write(path, clock=lambda: 202), {'category': 'runner', 'hold_ms': 500})
+            self.assertEqual(longest_write(path, clock=lambda: 202),
+                             {'category': 'runner', 'hold_ms': 500, 'refresh_in_ms': 59000})
             written = Path(str(path) + '.write-holds')
             self.assertEqual(json.loads(written.read_text()), {'200': ['command', 400], '201': ['runner', 500]})
             self.assertIsNone(longest_write(path, clock=lambda: 261))

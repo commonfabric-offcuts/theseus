@@ -41,9 +41,13 @@ class ReadWaits:
 
     def snapshot(self, now):
         recent = _recent(self.buckets, int(now))
+        max_wait, winning_second = max(((wait, second) for second, (_, wait) in recent.items() if wait),
+                                       default=(None, None))
+        expiring = [second for second, (count, _) in recent.items() if count]
+        if winning_second is not None:
+            expiring.append(winning_second)
         return {'lane_refusals': sum(count for count, _ in recent.values()),
-                'longest_wait_ms': max((wait for _, wait in recent.values()), default=None),
-                'refresh_in_ms': refresh_after_ms(now, (second for second, (count, _) in recent.items() if count))}
+                'longest_wait_ms': max_wait, 'refresh_in_ms': refresh_after_ms(now, expiring)}
 
 
 def _filename(path):
@@ -69,9 +73,12 @@ def _read_buckets(filename, now):
 
 
 def longest_write(path, clock=time.time):
-    samples = _read_buckets(_filename(path), int(clock())).values()
-    longest = max(samples, key=lambda sample: sample[1], default=None)
-    return dict(category=longest[0], hold_ms=longest[1]) if longest is not None else None
+    now = clock()
+    samples = _read_buckets(_filename(path), int(now))
+    if not samples:
+        return None
+    second, (category, hold_ms) = max(samples.items(), key=lambda item: (item[1][1], item[0]))
+    return dict(category=category, hold_ms=hold_ms, refresh_in_ms=refresh_after_ms(now, (second,)))
 
 
 def record_write(path, category, hold_ms, clock=time.time):

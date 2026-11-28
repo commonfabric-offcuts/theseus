@@ -5278,6 +5278,9 @@ async function initializeHealthPage() {
   $('health-page').hidden=false;
   live?.listen(event=>page.heard(event));
   page.refresh=followCommits(()=>page.load());
+  if (!live) document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') run(page.refresh);
+  });
   await page.refresh();
   document.body.dataset.ready='true';
 }

@@ -4,11 +4,13 @@ Health's Database contention row shows a rolling minute of bounded read-lane ref
 the longest wait for a read permit, and the existing count of HTTP
 SQLite-busy replies. A full queue and an expired permit request count as
 refusals. Disconnected requests do not. Wait time ends at grant or
-refusal, before the Core read begins.
+refusal, before the Core read begins. An immediate grant does not
+create a queue measurement.
 
 Health names turned-away reads in its top summary. It reads again when
-the displayed counts are due to change so the notice clears while the
-page stays open, even between board commits.
+a displayed count or longest measurement expires, even between board
+commits. A hidden Health tab reads again when shown, including on a
+server without a live feed.
 
 The row also shows the longest observed completed SQLite write hold in
 that minute. The category identifies a Core command, read exposure, or
