@@ -132,3 +132,30 @@ receipt, reply text and read ACK leave the run at revision 1.
 
 The completion entry point has fixture callers only. The fixture
 operation kind has no public command or view registration.
+
+## Planning daily and weekly local slots
+
+The fixture planner `plan_local_slot(timing, after_ms)` takes a wall time
+with seconds and an IANA time zone. This weekly example uses Los Angeles.
+
+```json
+{"kind":"weekly","timezone":"America/Los_Angeles","weekday":7,"at":"01:30:00"}
+```
+
+The weekday is an ISO weekday, from 1 (Monday) to 7 (Sunday). Daily
+timing has the same shape without `weekday`. The time can include up
+to three fractional digits.
+
+The result gives the first eligible instant strictly after the supplied
+UTC millisecond cutoff. `next_due` prints that instant in UTC and
+`next_due_ms` carries its integer value. `local_time` includes the offset,
+and `logical_slot` names the wall date and time within the schedule's
+zone. The result reports the policies as `nonexistent: skip` and
+`ambiguous: earlier`. A spring gap skips the slot. A repeated fall wall
+time selects the earlier instant once, even when the cutoff lands between
+the two occurrences. With a cutoff of `2026-11-01T08:29:59.999Z`, the
+weekly example returns `next_due: 2026-11-01T08:30:00.000Z`.
+
+The planner reads its inputs and the IANA rules, and returns a value.
+Schedule registration and the public definition view keep their existing
+one-time contract. Daily and weekly planning is exercised in fixtures.
