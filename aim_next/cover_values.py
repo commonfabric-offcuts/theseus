@@ -190,6 +190,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         if seen is None:
             payload = dict(payload, done={key: item for key, item in done.items() if key not in ("message_id", "seq")})
     waiting, quote_wait_indices = [], []
+    from .ask_choice_views import cover_wait_choice
     indexed = any(each.get("ask_id") or each.get("message_id") for each in value["waiting"])
     for index, each in enumerate(() if archived else value["waiting"]):
         if each.get("ask_id"):
@@ -201,7 +202,11 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
             continue
         # A reopened wait describes the question, even if an older runtime
         # copied the link's settled choice into a saved cover.
-        waiting.append({key: item for key, item in each.items() if key != "choice"})
+        wait = {key: item for key, item in each.items() if key != "choice"}
+        can_choose = cover_wait_choice(db, actor, wait)
+        if can_choose is not None:
+            wait["can_choose"] = can_choose
+        waiting.append(wait)
         if indexed:
             quote_wait_indices.append(index)
     # Only the asked person gets the answer fence. Check the recorded recipients

@@ -97,6 +97,31 @@ After any choice has been written, roll back the choice command while retaining
 the preceding compatibility change. It clears settled choice metadata when a
 wait reopens and excludes it from the active waiting cover.
 
+## Read the active questions and recorded choices
+
+The normal message page, message source and delivered message add
+`ask_choice` to a readable public reply made by choosing. It contains
+`kind: "choice"`, `ask_id`, `question_revision`, `actor_id`, `reply_id`,
+`option`, `ordinal` and `at_ms`. Core matches the stored reply ID against
+that reply's actual parent and author. A thumb and ordinary writing keep their
+existing fields, including when the written reply exactly matches an option.
+
+The Ask's `question.choice_rows` contains current choices and recorded choice
+answers for its linked people. Each row has the recorded question metadata,
+`can_choose`, and `answer` (the same `ask_choice` object or null). Cover
+Waiting keeps its existing question fields and adds `can_choose` when it can
+show the linked choice. The dossier cover and message stack position provide
+`answered_choices` alongside the cover itself, with up to eight rows, newest
+Ask first. A cover can have these rows after its last wait clears.
+
+The reader must be able to read the public Ask and reply. A held or removed
+source contributes no choice provenance. The cover summary reads the
+existing link records, including choices written before the projection.
+It filters to the requested root and takes eight rows at most. The query
+scans the link table on schema 72. At release 75's size of 52 linked rows,
+an eight-row result took 0.031 ms at p95 and 100 cover lookups took 1.73 ms
+at p95 on a verified copy.
+
 The existing cover sheet and singleton pills, Reader and CLI readout show the
 actual person, question, literal options and default, or plainly "No choices"
 and "No default promised" with the supplied reason. No new surface is added.

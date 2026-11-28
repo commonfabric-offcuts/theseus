@@ -278,6 +278,11 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
             acts["cover"] = cover_values.shown(db, actor, cover_values.stored_value(row["value"]), row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
+            if source_items:
+                from .ask_choice_views import cover_answers
+                answers = cover_answers(db, actor, row["message_id"])
+                if answers:
+                    acts["answered_choices"] = answers
         elif kind in ("cover_refresh", "message_refresh"):
             acts[kind] = json.loads(row["value"])
         else:
@@ -707,6 +712,7 @@ def stack_positions(db, actor, items, *, context=None):
             order = dossier_order.rank(db, actor, topic, root)
             trash = {key: acts[key] for key in ("trashed", "trash_revision")} if "trash_revision" in acts else {}
             positions[root] = {**move_fields(db, actor, root), **trash,
+                               **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
                                "root_id": root, "through": through, "aside_revision": acts["aside_revision"],
                                "name": acts["name"], "name_revision": acts["name_revision"], "join_revision": acts["join_revision"],
                                "placed": acts["placed"], "place_revision": acts["place_revision"],
