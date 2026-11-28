@@ -22,6 +22,7 @@ try {
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const key = width + '-' + colorScheme;
     if (!new RegExp(only).test(key)) continue;
+    const reduced = key === '1280-dark';
     const mobile = width === 390, topic = 'choices-' + key, title = 'Workshop decisions ' + key;
     const result = { key, images: [], commands: [], errors: [] }; report.cases.push(result);
     await control({ method: 'navigation_topics', topics: [{ id: topic, title }] });
@@ -34,13 +35,13 @@ try {
     assert.equal(ask.status ?? ask.receipt?.status ?? 'committed', 'committed');
     const id = ask.message_id ?? ask.result?.message_id;
     assert.ok(id, JSON.stringify(ask));
-    const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 930 }, colorScheme, deviceScaleFactor: 1, hasTouch: mobile, isMobile: mobile });
+    const context = await browser.newContext({ viewport: { width, height: mobile ? 844 : 930 }, colorScheme, reducedMotion: reduced ? 'reduce' : 'no-preference', deviceScaleFactor: 1, hasTouch: mobile, isMobile: mobile });
     const page = await context.newPage(); page.setDefaultTimeout(8500);
     page.on('pageerror', error => result.errors.push(error.message));
     const press = target => mobile ? target.tap() : target.click();
     const picture = async (target, name) => {
       const file = key + '-' + name + '.png';
-      await target.screenshot({ path: out + '/' + file, animations: 'disabled' });
+      await target.screenshot({ path: out + '/' + file, animations: name === 'topic-click' ? 'allow' : 'disabled' });
       result.images.push(file);
     };
     const reader = page.locator('#reader');
@@ -55,6 +56,7 @@ try {
       await page.goto(origin + '/?' + query);
       await page.locator('body[data-ready=true]').waitFor();
     };
+    const noTapHighlight = target => target.evaluate(el => getComputedStyle(el).webkitTapHighlightColor === 'rgba(0, 0, 0, 0)');
     const closedReader = async () => {
       await press(page.locator('#reader-close'));
       await page.locator('#reader[open]').waitFor({ state: 'hidden' });
@@ -95,6 +97,7 @@ try {
       };
       const opens = async (label, pill, name) => {
         await pill.waitFor();
+        assert.equal(await noTapHighlight(pill), true);
         await press(pill);
         await page.locator('#reader[open]').waitFor();
         const info = page.locator('#reader-ask-choices');
@@ -146,7 +149,26 @@ try {
       const lit = page.locator('#messages .message-card.waiting-landing');
       await lit.waitFor();
       assert.equal(await reader.evaluate(dialog => dialog.open), false);
+      result.landing = await lit.evaluate(card => {
+        const css = getComputedStyle(card);
+        const fade = card.getAnimations().find(animation => animation.animationName === 'waiting-landing-fade');
+        return { width: css.outlineWidth, style: css.outlineStyle, color: css.outlineColor,
+          animation: fade ? { delay: fade.effect.getTiming().delay, duration: fade.effect.getTiming().duration } : null };
+      });
+      assert.equal(result.landing.width, '2px');
+      assert.equal(result.landing.style, 'solid');
+      assert.deepEqual(result.landing.animation, reduced ? null : { delay: 1500, duration: 600 });
       await picture(page, 'topic-click');
+      if (reduced) {
+        await page.waitForTimeout(1300);
+        assert.equal(await lit.evaluate(card => getComputedStyle(card).outlineColor), result.landing.color);
+      } else {
+        await page.waitForFunction(({ id, color }) => {
+          const card = [...document.querySelectorAll('.message-card.waiting-landing')].find(el => el.dataset.id === id);
+          const outline = card && getComputedStyle(card).outlineColor;
+          return Boolean(outline && outline !== color && outline !== 'rgba(0, 0, 0, 0)');
+        }, { id, color: result.landing.color });
+      }
       await lit.waitFor({ state: 'hidden' });
       const cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
       const row = cover.getByRole('group', { name: question });
@@ -155,6 +177,16 @@ try {
       const other = row.getByRole('button', { name: 'Other…' });
       await morning.waitFor();
       assert.equal(await row.locator('button').count(), 3);
+      const border = button => button.evaluate(el => {
+        const css = getComputedStyle(el);
+        return { color: css.borderTopColor, width: css.borderTopWidth };
+      });
+      const defaultBorder = await border(morning);
+      assert.equal(defaultBorder.width, '1px');
+      assert.deepEqual(await border(friday), defaultBorder);
+      assert.deepEqual(await border(other), defaultBorder);
+      assert.equal(await morning.locator('.ask-choice-suffix').evaluate(el => getComputedStyle(el).color ===
+        getComputedStyle(el.closest('button')).color), false);
       result.targets = [];
       for (const button of [morning, friday, other]) {
         const size = await button.boundingBox();
@@ -163,7 +195,10 @@ try {
       }
       assert.equal(await cover.getByText('Options:', { exact: false }).count(), 0);
       await picture(cover, 'cover');
-      await press(cover.getByRole('link', { name: 'Waits on you' }));
+      const coverWait = cover.getByRole('link', { name: 'Waits on you' });
+      assert.equal(await noTapHighlight(coverWait), true);
+      assert.equal(await noTapHighlight(other), true);
+      await press(coverWait);
       await page.locator('#reader[open]').waitFor();
       const info = page.locator('#reader-ask-choices');
       await info.getByText(question, { exact: true }).waitFor();
@@ -171,20 +206,45 @@ try {
       assert.equal(await info.getByRole('button', { name: options[1], exact: true }).count(), 1);
       assert.equal(await page.locator('#source-body').innerText(), 'Please choose the schedule to send to the group.');
       await picture(reader, 'waiting-pill-reader');
+      if (mobile) await page.screenshot({ path: out + '/' + key + '-reader-crop.png', clip: { x: 0, y: 0, width, height: 640 } });
       const chooseInReader = key === '390-light';
       if (!chooseInReader) await closedReader();
       const choiceHost = chooseInReader ? info : cover;
       const actionRow = choiceHost.getByRole('group', { name: question });
       const actionFriday = actionRow.getByRole('button', { name: options[1], exact: true });
-      if (key === '390-dark') {
-        await press(other);
+      if (mobile) {
+        const opener = chooseInReader ? info.getByRole('button', { name: 'Other…' }) : other;
+        assert.equal(await noTapHighlight(opener), true);
+        await press(opener);
         await page.locator('#reader[open]').waitFor();
         const field = page.locator('#writing-body');
         await waitUntil(async () => (await field.inputValue()).includes('> ' + question), 'Other did not quote the full question');
         assert.equal(await field.evaluate(el => el === document.activeElement), true);
+        const measure = () => field.evaluate(el => {
+          const box = el.getBoundingClientRect(), composer = el.closest('.composer');
+          const audience = composer.querySelector('.compose-head').getBoundingClientRect();
+          const action = composer.querySelector('.compose-send').getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom, width: box.width, headBottom: audience.bottom, headWidth: audience.width,
+            actionTop: action.top, scrollTop: el.scrollTop, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight,
+            selection: window.getSelection()?.toString(), passageLights: document.querySelectorAll('#source-body .hover-quote,#source-body .light-table-row').length };
+        });
+        await waitUntil(async () => {
+          const box = await measure();
+          return box.top >= box.headBottom && box.bottom <= box.actionTop && box.scrollHeight <= box.clientHeight + 1;
+        }, 'The full quote is not visible in a separate row between the audience and Send');
+        result.quotedQuestion = await measure();
+        assert.ok(result.quotedQuestion.width >= result.quotedQuestion.headWidth - 1);
+        assert.equal(result.quotedQuestion.scrollTop, 0);
+        assert.equal(result.quotedQuestion.selection, '');
+        assert.equal(result.quotedQuestion.passageLights, 0);
         await picture(reader, 'other-reply');
-        await press(page.locator('#reader-close'));
-        await page.locator('#reader[open]').waitFor({ state: 'hidden' });
+        const y = Math.max(0, Math.floor(result.quotedQuestion.headBottom - 210));
+        await page.screenshot({ path: out + '/' + key + '-other-crop.png', clip: { x: 0, y, width, height: 844 - y } });
+        await closedReader();
+        if (chooseInReader) {
+          await press(coverWait);
+          await info.getByText(question, { exact: true }).waitFor();
+        }
       }
       let release, started, refused = false;
       const held = new Promise(resolve => { release = resolve; });

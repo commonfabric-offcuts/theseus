@@ -2094,6 +2094,17 @@ function landOn(id, { full = false } = {}) {
 // source opens through the ordinary Reader owner instead.
 let landingSerial = 0;
 const waitingLights = new WeakMap();
+function lightWaitingCard(card) {
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  clearTimeout(waitingLights.get(card));
+  card.classList.add('waiting-landing');
+  const fade = card.getAnimations?.().find(animation => animation.animationName === 'waiting-landing-fade');
+  if (fade) fade.currentTime = 0;
+  waitingLights.set(card, setTimeout(() => {
+    card.classList.remove('waiting-landing');
+    waitingLights.delete(card);
+  }, reduceMotion ? 2000 : 2100));
+}
 async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false, waiting = false) {
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -2133,11 +2144,8 @@ async function landOnMessage(id, serial = ++landingSerial, current = () => true,
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
   const card = landOn(id, { full: true });
   if (!card) return Boolean(await openExact());
-  if (waiting) {
-    card.classList.add('waiting-landing');
-    clearTimeout(waitingLights.get(card));
-    waitingLights.set(card, setTimeout(() => card.classList.remove('waiting-landing'), 1600));
-  } else card.focus({ preventScroll: true });
+  if (waiting) lightWaitingCard(card);
+  else card.focus({ preventScroll: true });
   return true;
 }
 // The header New act is an in-feed open, never an editor navigation. Delivery

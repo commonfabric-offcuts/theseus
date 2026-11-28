@@ -89,7 +89,6 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
     const label = text(doc, answer?.ordinal === ordinal ? '✓ ' + option : option, 'ask-choice-label');
     const suffix = text(doc, !answer && ordinal === defaultOrdinal ? ' · default' : '', 'ask-choice-suffix');
     chip.title = option;
-    chip.dataset.default = String(!answer && ordinal === defaultOrdinal);
     if (answer) chip.dataset.result = answer.ordinal === ordinal ? 'chosen' : 'other';
     chip.append(label, suffix);
     if (actionable) {

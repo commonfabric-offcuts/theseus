@@ -574,6 +574,11 @@
 .row-pill[data-state=done],.row-pill[data-state=done] svg{color:var(--accent)}
 .row-pill[data-state=waiting]{color:var(--warn)}
 .cover-wait>a.topic-state,a.pill-waits{text-decoration:none}
+/* A Waiting tap can move its opener behind the Reader before the browser
+   drops its touch overlay. Keep that rectangle out of the reading pane. */
+:is(.cover-wait>a.topic-state,a.pill-waits,#topic-description a.topic-state,.state-question,.ol-waiting){
+  -webkit-tap-highlight-color:transparent
+}
 .cover-wait>a.topic-state:hover,a.pill-waits:hover{text-decoration:underline}
 .only-new .dossier-cover,.reply-stack[data-compact=true]>.dossier-cover,.message-card[data-folded=true]>.row-pills{display:none}
 
@@ -685,10 +690,9 @@
   padding:.18rem .65rem; border:1px solid var(--line); border-radius:999px;
   background:transparent; color:var(--ink); font:inherit; font-size:.85rem; line-height:1.16;
 }
-button.ask-choice-chip { cursor:pointer; }
-.ask-choice-chip[data-default=true],.ask-choice-other { border-color:var(--muted); }
+button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent; }
 .ask-choice-other { border-style:dashed; color:var(--muted); }
-button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); border-color:var(--muted); }
+button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); }
 button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .ask-choice-label { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 .ask-choice-suffix { flex:none; color:var(--muted); white-space:pre; }
@@ -701,6 +705,13 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .reader-ask-choice { min-width:0; padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }
 .reader-ask-question { color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
 #messages .message-card.waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
+@media (prefers-reduced-motion:no-preference) {
+  #messages .message-card.waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
+}
+@keyframes waiting-landing-fade {
+  from { outline-color:var(--focus); }
+  to { outline-color:transparent; }
+}
 @media (max-width:760px), (pointer:coarse) {
   button.ask-choice-chip { min-inline-size:44px; min-block-size:44px; }
 }
