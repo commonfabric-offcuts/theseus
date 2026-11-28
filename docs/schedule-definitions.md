@@ -78,3 +78,29 @@ Only keyed metadata reads are needed for the pin. Pinning creates no message,
 delivery or wake from the schedule. The normal Core commit step still keeps
 Health with the commit and can settle an unrelated piece clock or publish an
 unrelated Health notice and its deliveries.
+
+## Committing and recovering delivery
+
+The fixture calls `_deliver_schedule_run(actor, schedule_id, schedule_revision)`
+after the run is pinned. The actor must own the schedule and name the pinned
+revision. Core finds the run by the schedule and its one-time slot, so a
+restarted caller needs only the schedule ID and revision. Core uses the stable operation
+ID `schedule-send:<run_id>` under its own Theseus identity. A first send
+rechecks the exact reference permissions and the destination. It posts a
+Theseus notice in the saved reply topic, addressed to the scheduled agent.
+The notice carries the run ID. Source, prompt, config and reply references
+remain in the pinned definition; the notice copies none of their contents or
+references into the topic. The saved reply message is for the eventual
+output, so sending the notice does not answer that message.
+
+Core commits the notice, its native deliveries and the operation receipt in
+one authority-fenced transaction. The receipt names the run, message and
+recipient delivery. On retry, Core checks the schedule owner and recovers
+the recorded receipt before checking reach for a new send. If the receipt
+is absent after interruption, the same operation can send the pinned run.
+Only the addressed agent's delivery waits as work; ordinary subscribers
+receive the notice already settled.
+
+Read acknowledgement settles the recipient's delivery. The pinned run
+remains unfinished. Terminal completion and its output evidence belong
+to the next slice. This delivery path has fixture callers only.
