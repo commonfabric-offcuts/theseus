@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
+from pathlib import Path
 import unittest
 
+from aim_next import cli, hosted_notice
+from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
 
 
@@ -24,6 +28,134 @@ class AgentPostingCarryCase(ReaderCase):
         return {"root_id": root, "cover_revision": 0, "questions": [{
             "actor_id": "owner", "text": "Proceed with this separate investigation?",
             "options": ["Proceed", "Hold"], "default": "Hold", "reason": None}]}
+
+    def run_cli(self, *args, actor="agent-a"):
+        profile = Path(self.temp.name).resolve() / (actor + ".decision.json")
+        if not profile.exists():
+            write_profile(profile, self.path.resolve(), "test-instance", actor, binding=self.binding)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = cli.main(["--profile", str(profile), *args], stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_only_a_final_authored_alternative_question_gets_the_advisory(self):
+        options = ("post", "t1", "--asks", "owner", "--no-go-ahead",
+                   "--divergence-reason", "Separate fixture question")
+        cases = [
+            ("Should we ship OR wait?", True),
+            ("Report.\nDo we ship now or\nwait for review?", True),
+            ("> Quoted text?\n\n**Ship or wait?**", True),
+            ("> Ship or wait?", False),
+            ("~~~markdown\nShip or wait?\n~~~", False),
+            ("~~~sample~~~\n\nShip or wait?", True),
+            ("\x60\x60\x60sample\x60\x60\x60\n\nShip or wait?", True),
+            ("Ship now or after 5 p.m. tomorrow?", True),
+            ("Ship now or at 5 p.m. UTC?", True),
+            ("Ship now or at 5 p.m. Pacific time?", True),
+            ("Ship now or at 5 a.m. PDT?", True),
+            ("Ship now or at 5 p.m. Monday?", True),
+            ("Ship now or at 5 p.m. April 1?", True),
+            ("I can ship or wait until 5 p.m. Any preference?", False),
+            ("I can ship or wait until 5 p.m. Could you confirm?", False),
+            ("I can ship or wait until 5 p.m. What time?", False),
+            ("I can ship or wait until 5 a.m. When do we start?", False),
+            ("Ship or wait?\nI will check tomorrow.", False),
+            ("I can ship or wait. What time?", False),
+            ("What is the order?", False),
+            ('They asked "Should we ship or wait?"', False),
+            ("@or, What time?", False),
+        ]
+        for body, advised in cases:
+            with self.subTest(body=body):
+                code, stdout, stderr = self.run_cli(*options, body)
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual("--ask-wait with options and a default" in stderr, advised)
+                self.assertNotIn("--ask-wait", stdout)
+                message = stdout.split()[1]
+                self.assertEqual(self.source({"kind": "message", "id": message})["body"], body)
+
+    def test_choice_advice_is_plain_only_and_preserves_explicit_wait(self):
+        body = "Ship or wait?"
+        command = ("reply", self.root(), "--asks", "owner", "--no-go-ahead", "--quote", "Opening")
+        code, stdout, stderr = self.run_cli(*command, "--operation", "choice-hint", body)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("--ask-wait with options and a default", stderr)
+        message = stdout.split()[1]
+        code, stdout, stderr = self.run_cli("--json", *command, "--operation", "choice-hint", body)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertNotIn("--ask-wait with options and a default", stdout)
+        receipt = next(record for record in map(json.loads, stdout.splitlines()) if record.get("status") == "committed")
+        self.assertEqual(receipt["result"]["message_id"], message)
+        cover = self.store.view("owner", "dossier_cover", {"message_id": self.root()})
+        wait = self.wait(self.root())
+        wait["cover_revision"] = cover["cover_revision"]
+        code, stdout, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
+        self.assertEqual(code, 0, stderr)
+        self.assertNotIn("--ask-wait with options and a default", stderr)
+        stored = self.store.view("owner", "dossier_cover", {"message_id": self.root()})["cover"]["waiting"][-1]
+        self.assertEqual((stored["options"], stored["default"]), (["Proceed", "Hold"], "Hold"))
+
+        cover = self.store.view("owner", "dossier_cover", {"message_id": self.root()})
+        wait["cover_revision"] = cover["cover_revision"]
+        wait["questions"][0].update(options=[], default=None, reason="Free response.")
+        code, _, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("--ask-wait with options and a default", stderr)
+        stored = self.store.view("owner", "dossier_cover", {"message_id": self.root()})["cover"]["waiting"][-1]
+        self.assertEqual((stored["options"], stored["default"], stored["reason"]), ([], None, "Free response."))
+
+        wait["cover_revision"] = 0
+        code, _, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
+        self.assertEqual(code, 2)
+        self.assertIn("REVISION_CONFLICT", stderr)
+        self.assertNotIn("--ask-wait with options and a default", stderr)
+
+    def test_no_advisory_for_tells_human_asks_or_agent_only_asks(self):
+        for actor, flag, receiver in [("agent-a", "--tells", "owner"),
+                                      ("owner", "--asks", "agent-a"), ("agent-a", "--asks", "agent-b")]:
+            with self.subTest(actor=actor, flag=flag, receiver=receiver):
+                decision = ("--no-go-ahead",) if flag == "--asks" else ()
+                code, stdout, stderr = self.run_cli("post", "t1", flag, receiver, *decision,
+                    "--divergence-reason", "Separate fixture question", "Ship or wait?", actor=actor)
+                self.assertEqual(code, 0, stderr)
+                self.assertNotIn("--ask-wait with options and a default", stdout + stderr)
+
+    def test_target_ask_in_advises_only_plain_qualifying_published_asks(self):
+        code, _, stderr = self.run_cli("target", "w1", "Initial target.")
+        self.assertEqual(code, 0, stderr)
+        body = "Ship or wait?"
+        for name, as_json, choices in [("plain", False, []), ("structured", True, []),
+                                        ("explicit", False, ["Ship", "Wait"])]:
+            with self.subTest(name=name):
+                topic_id = "target-" + name
+                opening = {"opening_id": "opening-" + name}
+                self.committed(self.command("opening.save", {
+                    "workspace_id": "w1", "topic_id": topic_id, "title": topic_id,
+                    "participants": ["agent-a"], "body": "", "attachments": [],
+                }, target=opening, expected={"opening_revision": 0}))
+                self.committed(self.command("opening.publish", {}, target=opening,
+                                            expected={"opening_revision": 1}))
+                wait = self.wait(None)
+                wait["questions"][0].update(text=body, options=choices,
+                    default=choices[0] if choices else None, reason=None if choices else "Free response.")
+                code, stdout, stderr = self.run_cli(
+                    *(("--json",) if as_json else ()),
+                    "target", "w1", "--ask-in", topic_id, "--ask-wait", json.dumps(wait), body)
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual("--ask-wait with options and a default" in stderr, name == "plain")
+                self.assertNotIn("--ask-wait", stdout)
+                if as_json:
+                    receipt = next(row for row in map(json.loads, stdout.splitlines()) if row.get("status") == "committed")
+                    ask = receipt["result"]["ask_message_id"]
+                else:
+                    self.assertIn("waits on the owner", stdout)
+                    ask = self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'", (topic_id,))[0][0]
+                cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+                stored = cover["waiting"][0]
+                self.assertEqual({key: stored[key] for key in wait["questions"][0]}, wait["questions"][0])
+
+    def test_shared_seat_instructions_name_choices_defaults_and_tells(self):
+        instructions = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")
+        self.assertIn("Decisions: ask with options and a default; FYIs are tells.", instructions)
 
     def test_agent_reply_missing_passage_refuses_without_side_effects(self):
         before = self.public()

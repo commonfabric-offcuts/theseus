@@ -76,6 +76,20 @@ class AttachCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual([item["name"] for item in attached], ["results.log"], "the topic's first message carries the file")
         self.assertEqual(self.bytes_of(attached[0]["id"], first), NOTES)
 
+    def test_post_marks_each_supported_picture_inline(self):
+        pictures = [("screen.png", "image/png"), ("one.jpg", "image/jpeg"),
+                    ("one.gif", "image/gif"), ("one.webp", "image/webp")]
+        paths = [arg for name, _ in pictures for arg in ("--attach", str(FIXTURES / name))]
+        code, _, err = self.run_cli("post", "t1", "--divergence-reason", "Separate picture-format sample",
+                                    *paths, "Picture formats")
+        self.assertEqual((code, err), (0, ""))
+        message = self.latest()[0]
+        attached = self.stored(message)
+        self.assertEqual([(item["name"], item["content_type"], item["inline"]) for item in attached],
+                         [(name, content_type, True) for name, content_type in pictures])
+        for item in attached:
+            self.assertEqual(self.bytes_of(item["id"], message), (FIXTURES / item["name"]).read_bytes())
+
     def test_the_type_comes_from_the_bytes_for_images_and_the_name_for_files(self):
         unnamed = self.file("screenshot", PNG)
         fake = self.file("not-really.png", b"plain words, not a picture")

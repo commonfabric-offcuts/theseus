@@ -46,6 +46,20 @@ repeat does not pick up a newer cover revision; changed writing or addressing
 under that identity still refuses. `--go-ahead`/`--no-go-ahead` remains required.
 Raw CLI commands and HTTP still require the complete Core object; this is an
 everyday-CLI convenience, not a weaker publication contract.
+After posting an agent Ask to a person with no options, the plain CLI suggests
+`--ask-wait` with options and a default when the final authored question contains
+the word “or”. This covers post, reply and an Ask sent by `target --ask-in`.
+The suggestion skips quoted lines and fenced code and has no effect on the
+resulting Ask or structured CLI output. It is a best-effort note on stderr.
+
+After dotted a.m. or p.m., the splitter keeps a lowercase continuation in the
+question. A capitalized word there starts a new sentence unless it is UTC, GMT,
+PT, PST, PDT, ET, EST, EDT, Pacific, Eastern, Central, Mountain, or the full
+English name of a weekday or month. For example, it keeps “5 p.m. UTC” together
+and starts a new sentence at “What time?” in “5 p.m. What time?”. This rule is
+limited to the listed words and dotted times. Unlisted zone names, calendar
+abbreviations and unusual sentence casing can produce a missed or extra hint.
+
 Prepared snapshots retain the exact object. Opening publication
 that carries no ask remains unchanged.
 

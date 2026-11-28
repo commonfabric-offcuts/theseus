@@ -478,6 +478,54 @@ def _names(value):
     return [name.strip() for name in value.split(",") if name.strip()]
 
 
+def _ask_line(line):
+    return re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
+
+
+_TIME_CONTINUATION = re.compile(
+    r"(?<=\b[AaPp]\.[Mm]\.)\s+(?:UTC|GMT|PT|PST|PDT|ET|EST|EDT|"
+    r"Pacific|Eastern|Central|Mountain|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
+    r"January|February|March|April|May|June|July|August|September|October|November|December)\b"
+)
+
+
+def _ends_with_alternatives(body):
+    """Match the final authored question, skipping Markdown quotes and fences."""
+    paragraph = []
+    separated = False
+    fence = None
+    for raw in body.splitlines():
+        line = _ask_line(raw)
+        marker = re.match(r"^(\x60{3,}|~{3,})(.*)$", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = None
+            continue
+        if marker:
+            opener, remainder = marker.groups()
+            close = re.search(re.escape(opener[0]) + r"{%d,}" % len(opener), remainder)
+            if close is None or remainder[close.end():].strip():
+                fence = opener
+        if marker or not line or line.startswith(">"):
+            separated = True
+            continue
+        if separated:
+            paragraph.clear()
+            separated = False
+        paragraph.append(line)
+    words = " ".join(paragraph).rstrip("*_")
+    if not words.endswith("?"):
+        return False
+    question = words[:-1]
+    start = 0
+    for boundary in re.finditer(r"[?!]\s+|(?<!\b[A-Za-z]\.[A-Za-z])\.\s+|\.\s+(?=[A-Z])", question):
+        # Time zones and calendar words can continue a question after a.m. or p.m.
+        if not _TIME_CONTINUATION.match(question, boundary.start() + 1):
+            start = boundary.end()
+    question = question[start:]
+    return re.search(r"\bor\b", question, re.IGNORECASE) is not None
+
+
 def _since(ms):
     """When something began, in local time: "since 2026-11-05 22:10"."""
     return "since " + time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000.0)) if isinstance(ms, int) else "(time unknown)"
@@ -1636,9 +1684,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
+        self.choice_advisory(args["body"], args.get("ask_wait"))
         if options.reply_to:
             self.namer_hint(result["message_id"])
         self.post_edit_hint({"message_id": result["message_id"]})
+
+    def choice_advisory(self, body, ask_wait):
+        # Core accepts this metadata only on public agent Asks to people.
+        # Call after publication so refusals and structured output stay intact.
+        if self.out.as_json or ask_wait is None:
+            return
+        questions = ask_wait["questions"]
+        if questions and not any(row["options"] for row in questions) and _ends_with_alternatives(body):
+            self.out.problem("For decision Asks, use --ask-wait with options and a default.")
 
     def post_edit_hint(self, args):
         if self.out.as_json:
@@ -1727,7 +1785,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         for line in args["body"].splitlines():
             # Agent replies often lead with @names and a quote of the person.
             # Use the agent's own words, not that addressing or quoted writing.
-            line = re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
+            line = _ask_line(line)
             if line and not line.startswith(">"):
                 if first is None:
                     first = line

@@ -5,6 +5,7 @@ named by a stamp; every module is served under that build, and an address under 
 
 import base64
 import hashlib
+import gzip
 import http.client
 import json
 from pathlib import Path
@@ -70,6 +71,40 @@ class WebBuildTests(unittest.TestCase):
         self.assertEqual(build.asset("/aim.css", "v=1"), b"body{}\n", "a query on what is not a module asks for no run")
         self.assertEqual(build.asset("/"), build.index)
         self.assertEqual(build.asset("/index.html"), build.index)
+
+    def test_modulepreloads_cover_static_imports_and_reexports_once(self):
+        (self.web / "app.mjs").write_text(
+            "import { ready,\n marker as m } from './lines.mjs';\n"
+            "import '/side.mjs';\n"
+            "const example = `\nimport './lazy.mjs';\n`;\n"
+            "void import('./lazy.mjs');\n"
+        )
+        (self.web / "lines.mjs").write_text(
+            "export { marker } from './lib/reexport.mjs';\n"
+            "export const ready = true;\n"
+        )
+        (self.web / "lib").mkdir()
+        (self.web / "lib" / "reexport.mjs").write_text(
+            "export * from '../cycle.mjs';\n"
+        )
+        (self.web / "cycle.mjs").write_text("import './lines.mjs'; export const marker = 1;\n")
+        (self.web / "side.mjs").write_text("import './lines.mjs';\n")
+        (self.web / "lazy.mjs").write_text("export {};\n")
+        (self.web / "index.html").write_text(INDEX.replace('<script type="module" src="/app.mjs">',
+            '<script type="module" src="/look.mjs"></script>\n<script type="module" src="/app.mjs">'))
+        (self.web / "look.mjs").write_text("import './appearance.mjs';\n")
+        (self.web / "appearance.mjs").write_text("export {};\n")
+        build = web_build.load(self.web)
+        index = build.index.decode()
+        hints = re.findall(r'<link rel="modulepreload" href="([^"]+)">', index)
+        self.assertCountEqual(hints, [
+            "/b/%s/%s" % (build.stamp, file) for file in
+            ("lines.mjs", "side.mjs", "lib/reexport.mjs", "cycle.mjs", "appearance.mjs")
+        ])
+        self.assertLess(index.index('type="importmap"'), index.index('rel="modulepreload"'))
+        self.assertLess(index.index('rel="modulepreload"'), index.index('type="module"'))
+        self.assertIn('src="/b/%s/look.mjs"' % build.stamp, index)
+        self.assertNotIn('src="/look.mjs"', index)
 
     def test_the_page_names_its_entry_under_its_build_after_its_boot_and_an_import_map_whose_hashes_the_policy_allows(self):
         build = web_build.load(self.web)
@@ -148,6 +183,8 @@ class ServedBuildTests(unittest.TestCase):
         (self.web / "index.html").write_text(INDEX)
         (self.web / "app.mjs").write_text("export const ready = true;\n")
         (self.web / "boot.js").write_text(BOOT)
+        self.compressible = b"export const repetitions = '" + b"Workshop " * 80 + b"';\n"
+        (self.web / "large.mjs").write_bytes(self.compressible)
         self.server = create_server(lambda: None, "new-test", "test-owner", self.web, token="test-session")
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         self.thread.start()
@@ -158,14 +195,37 @@ class ServedBuildTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(2)
 
-    def get(self, path):
+    def get(self, path, headers=None):
         connection = http.client.HTTPConnection(*self.server.server_address, timeout=3)
         try:
-            connection.request("GET", path)
+            connection.request("GET", path, headers=headers or {})
             response = connection.getresponse()
             return response.status, dict(response.getheaders()), response.read()
         finally:
             connection.close()
+
+    def test_static_gzip_negotiates_without_changing_immutable_assets(self):
+        path = "/b/%s/large.mjs" % self.server.build.stamp
+        for accept in ("gzip", "br, GZip;q=0.5", "*;q=0.4"):
+            with self.subTest(accept=accept):
+                status, headers, raw = self.get(path, {"Accept-Encoding": accept})
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Content-Encoding"], "gzip")
+                self.assertEqual(headers["Vary"], "Accept-Encoding")
+                self.assertEqual(headers["Cache-Control"], "public, max-age=31536000, immutable")
+                self.assertEqual(int(headers["Content-Length"]), len(raw))
+                self.assertLess(len(raw), len(self.compressible))
+                self.assertEqual(gzip.decompress(raw), self.compressible)
+        for accept in ("", "br", "gzip;q=0, *;q=0.8", "gzip;q=0.1, identity;q=0.9"):
+            with self.subTest(accept=accept):
+                status, headers, raw = self.get(path, {"Accept-Encoding": accept})
+                self.assertEqual((status, raw), (200, self.compressible))
+                self.assertNotIn("Content-Encoding", headers)
+                self.assertEqual(headers["Vary"], "Accept-Encoding")
+        status, headers, raw = self.get("/", {"Accept-Encoding": "gzip"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("Content-Encoding", headers)
+        self.assertIn(b'content="test-session"', raw)
 
     def test_the_server_says_its_build_serves_under_it_and_refuses_another(self):
         stamp = self.server.build.stamp
