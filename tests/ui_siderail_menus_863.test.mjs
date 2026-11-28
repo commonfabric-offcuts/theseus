@@ -397,3 +397,54 @@ test('863 keyboard and phone hold doors preserve taps, scrolling, selection and 
   press('pointerdown', { pointerType: 'touch' }); tick(); reset();
   assert.notEqual(press('click').prevented, true, 'retiring the menu cancels its old synthetic-click suppression');
 });
+
+test('a retained topic opens ordered actions immediately and confirms the same menu', async () => {
+  const { doc, handles, outline, menus, events } = railFixture();
+  const target = doc.createElement('a');
+  target.dataset.topicId = 't-other';
+  outline.list.append(target);
+  outline.loadedTopic = row => row === target ? { id: 't-other', title: 'Other topic' } : null;
+  const confirmation = deferred(), shown = [], confirmed = [], copied = [];
+  handles.view = (name, args, priority) => {
+    assert.deepEqual([name, args, priority], ['topic', { topic_id: 't-other' }, 'foreground']);
+    return confirmation.promise;
+  };
+  menus.show = ({ items, status }) => {
+    shown.push({ items, status });
+    return { close() {}, settle(items) { confirmed.push(items); } };
+  };
+  menus.copy = async href => { copied.push(href); return true; };
+  const opening = menus.open(target, { x: 20, y: 40 });
+  const [{ items, status }] = shown;
+  assert.equal(status, 'Checking…');
+  assert.deepEqual(items.map(item => item.key), ['state', 'archive', 'read', 'rename', 'settings', 'copy', 'up', 'down']);
+  assert.deepEqual(items.filter(item => !item.awaiting).map(item => item.key), ['settings', 'copy']);
+  events.pointerdown({ target: doc.createElement('button') });
+  await items.find(item => item.key === 'copy').act();
+  assert.deepEqual(copied, ['https://fixture.invalid/?topic=t-other']);
+
+  confirmation.resolve({ instance_id: 'instance', topic: {
+    id: 't-other', title: 'Other topic', creator_id: 'reader', state: 'active', reader_may_say: true,
+  } });
+  await opening;
+  assert.equal(shown.length, 1);
+  assert.deepEqual(confirmed[0].map(item => item.key), items.map(item => item.key));
+});
+
+test('a failed topic check reports why inside the menu and keeps unconfirmed actions muted', async () => {
+  for (const [code, actions, words] of [
+    ['SERVER_BUSY', null, 'Topic is busy. Reopen to retry.'],
+    ['FORBIDDEN', [], 'Topic access changed.'],
+  ]) {
+    const { doc, handles, outline, menus } = railFixture();
+    const row = doc.createElement('a');
+    row.dataset.topicId = 't-other';
+    outline.list.append(row);
+    outline.loadedTopic = () => ({ id: 't-other', title: 'Other topic' });
+    handles.view = async () => { throw Object.assign(Error(code), { code }); };
+    const settled = [];
+    menus.show = () => ({ close() { assert.fail('the menu stays open'); }, settle(...args) { settled.push(args); } });
+    await menus.open(row);
+    assert.deepEqual(settled, [[actions, words]]);
+  }
+});

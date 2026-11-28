@@ -219,13 +219,13 @@ test('where only words show, an image line reads as the image\'s name after an i
 
 const image = (id, type, more = {}) => ({ id, name: `${id}.x`, content_type: type, inline: true, ...more });
 
-test('a card shows each verified inline image its message carries, in the order sent', () => {
-  const item = { attachments: [image('b', 'image/jpeg'), image('a', 'image/png'), image('c', 'image/gif'), image('d', 'image/webp')] };
+test('a card shows each supported picture in the order sent, including older attachments without inline', () => {
+  const item = { attachments: [image('b', 'image/jpeg'), image('a', 'image/png', { inline: false }), image('c', 'image/gif', { inline: false }), image('d', 'image/webp')] };
   assert.deepEqual(messageCardImages(item).map(each => each.id), ['b', 'a', 'c', 'd']);
 });
 
-test('a file, an SVG and an image not verified inline show no thumbnail; a message with none shows nothing', () => {
-  const item = { attachments: [image('notes', 'text/plain', { inline: false }), image('drawing', 'image/svg+xml'), image('raw', 'image/png', { inline: false }), image('kept', 'image/png')] };
+test('a file and an SVG show no thumbnail; a message with none shows nothing', () => {
+  const item = { attachments: [image('notes', 'text/plain', { inline: false }), image('drawing', 'image/svg+xml'), image('kept', 'image/png')] };
   assert.deepEqual(messageCardImages(item).map(each => each.id), ['kept']);
   assert.deepEqual(messageCardImages({ attachments: [] }), []);
   assert.deepEqual(messageCardImages({ body: 'No attachments at all.' }), []);

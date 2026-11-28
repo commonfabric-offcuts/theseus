@@ -823,6 +823,10 @@ export class OutlineRail {
   }
   // A topic page already requested this exact rail through OutcomeScope.
   // Other open outcomes (and outcome homes) refresh their own retained owner.
+  loadedTopic(row) {
+    const owner = row.closest('.ol-outcome');
+    return this.outcomes.get(owner?.dataset.workspaceId)?.rail?.rowItems.get(row);
+  }
   loadTopics(outcome) {
     const rail = this.ownRail(outcome);
     return this.handles?.topicRail === rail ? Promise.resolve(true) : rail.load();

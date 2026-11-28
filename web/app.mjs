@@ -26,7 +26,7 @@ import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply } f
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
-import { Api, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
+import { Api, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
@@ -983,12 +983,16 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
   const host = node('span', undefined, 'attachment-label');
   const available = () => host.isConnected && current();
   const unplaced = () => !document.activeElement || document.activeElement === document.body;
+  const messagePicture = sourceRef?.kind === 'message' && isPictureAttachment(attachment);
+  const read = () => messagePicture
+    ? api.media(bootstrap.instance_id, attachment, sourceRef, { messagePicture: true })
+    : api.media(bootstrap.instance_id, attachment, sourceRef);
   const show = button(`Open ${attachment.name ?? 'attachment'}`, async () => {
     if (!available()) return;
     const held = document.activeElement === show;
     show.disabled = true;
     try {
-      const media = await api.media(bootstrap.instance_id, attachment, sourceRef);
+      const media = await read();
       if (!available()) return;
       const url = URL.createObjectURL(media.blob);
       keepURL(url); host.replaceChildren(); host.classList.remove('attachment-control');
@@ -999,9 +1003,8 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
     } catch (error) { if (available()) notice(error); }
     finally { if (available() && show.isConnected) { show.disabled = false; if (held && unplaced()) show.focus(); } }
   }); host.append(show);
-  // Unknown/non-inline files keep Open alone. Never discover an image by
-  // speculatively reading a file; use the same verified descriptors as cards.
-  if (attachment.inline === true && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(attachment.content_type)) {
+  // Use the same picture types as cards. Other files keep Open alone.
+  if (messagePicture || (attachment.inline === true && isPictureAttachment(attachment))) {
     host.classList.add('attachment-control'); show.classList.add('attachment-open');
     const key = JSON.stringify(['attachment', sourceRef ?? 'own', attachment.id, attachment.sha256]);
     paintThumb(host, key, async () => {
@@ -1009,7 +1012,7 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
       // Open may already have replaced it, or its page may have moved on.
       const currentImage = () => !retired && available() && show.isConnected;
       if (!currentImage()) return null;
-      const media = await api.media(bootstrap.instance_id, attachment, sourceRef);
+      const media = await read();
       return currentImage() && media.inline ? media.blob : null;
     });
   }
@@ -1856,7 +1859,8 @@ function paintCardDocuments(card, item) {
   card.append(strip);
 }
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
-const cardImageBytes = id => async attachment => (await api.media(bootstrap.instance_id, attachment, { kind: 'message', id })).blob;
+const cardImageBytes = id => async attachment => (await api.media(
+  bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
 // The color the reader sees an agent in: their choice, or the agent's own.
 const agentShown = id => colors?.color(id) ?? agentColor(id);
 // Only the label changes; all record lookup, color and routing keep the ID.

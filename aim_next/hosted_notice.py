@@ -49,6 +49,7 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "In an outcome's conversation add --part while work is still owed; ordinary topics do not accept --part.",
         "For completion: reply MESSAGE --tells PERSON \"Built and verified; here is the result.\"",
         "Addressing someone chooses the recipient, not the stack. Existing post --reply-to remains supported.",
+        "Decisions: ask with options and a default; FYIs are tells.",
         "Use a message id from read (m-...), never a delivery id (d-...) with its prefix changed.",
         "    a message to someone says whether it asks or tells them; an ask makes the topic",
         "    wait on them until they write in it, or, in a conversation, until they reply to that ask,",

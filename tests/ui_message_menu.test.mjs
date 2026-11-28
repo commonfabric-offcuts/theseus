@@ -155,3 +155,75 @@ test('copying answers whether the words are on the clipboard', async () => {
   assert.equal(await copyText('x', { clipboard: { writeText: async () => { throw Error('NotAllowedError'); } } }), false);
   assert.equal(await copyText('x', {}), false, 'no clipboard here');
 });
+
+test('a pointer rail menu confirms the same buttons without moving focus or accepting a pending press', () => {
+  const { anchor, doc, win } = page();
+  const rail = doc.createElement('aside'), other = doc.createElement('main');
+  const picked = [];
+  const copy = { key: 'copy', label: 'Copy Link', glyph: 'link', act: () => picked.push('cached copy') };
+  const archive = { key: 'archive', label: 'Archive', glyph: 'link', awaiting: true, act: () => picked.push('archive') };
+  const options = { anchor, at: { x: 900, y: 100 }, items: [archive, copy], label: 'This topic',
+    status: 'Checking…', scrollContainer: rail, doc, win };
+  const menu = openMessageMenu(options);
+  const [archiveButton, copyButton, foot] = menu.root.children;
+  assert.equal(archiveButton.getAttribute('aria-disabled'), 'true');
+  assert.equal(foot.textContent, 'Checking…');
+  assert.equal(doc.activeElement, copyButton);
+  tap(archiveButton);
+  assert.deepEqual(picked, []);
+
+  anchor.box = { ...anchor.box, top: 160 };
+  doc.fire('scroll', { target: other });
+  assert.equal(menu.root.parent, doc.body);
+
+  menu.root.listeners.pointerdown({ target: archiveButton });
+  menu.settle([archive, { ...copy, act: () => picked.push('confirmed copy') }]);
+  assert.deepEqual(menu.root.children, [archiveButton, copyButton, foot]);
+  assert.equal(doc.activeElement, copyButton);
+  assert.equal(archiveButton.getAttribute('aria-disabled'), null);
+  assert.equal(foot.textContent, '');
+  archiveButton.onclick({ detail: 1, stopPropagation() {} });
+  assert.deepEqual(picked, [], 'a press that began on a muted row does not activate it');
+  tap(copyButton);
+  assert.deepEqual(picked, ['confirmed copy']);
+  menu.settle([archive], 'Late result');
+  assert.equal(foot.textContent, '', 'a late read cannot update a closed menu');
+
+  const next = openMessageMenu(options);
+  const [nextArchive, , nextFoot] = next.root.children;
+  next.settle([{ ...archive, label: 'Bring back' }, copy]);
+  assert.equal(nextArchive.textContent, 'Archive');
+  assert.equal(nextArchive.getAttribute('aria-disabled'), 'true');
+  assert.equal(nextFoot.textContent, 'Topic changed. Reopen this menu.');
+  doc.fire('scroll', { target: rail });
+  assert.equal(next.root.parent, null);
+});
+
+test('keyboard activation begun on a muted action is suppressed through confirmation and release', () => {
+  for (const activation of [' ', 'Enter']) {
+    const { anchor, doc, win } = page();
+    const picked = [];
+    const archive = { key: 'archive', label: 'Archive', glyph: 'link', act: () => picked.push('archive') };
+    const copy = { key: 'copy', label: 'Copy Link', glyph: 'link', act() {} };
+    const menu = openMessageMenu({ anchor, items: [{ ...archive, awaiting: true }, copy],
+      label: 'This topic', status: 'Checking…', doc, win });
+    const archiveButton = menu.root.children[0];
+    key(menu.root, 'Home');
+    assert.equal(doc.activeElement, archiveButton);
+    const sendKey = (type, repeat = false) => {
+      const event = { key: activation, repeat, target: archiveButton, prevented: false,
+        preventDefault() { this.prevented = true; }, stopPropagation() {} };
+      menu.root.listeners[type](event);
+      return event.prevented;
+    };
+    assert.equal(sendKey('keydown'), true);
+    menu.settle([archive, copy]);
+    assert.equal(doc.activeElement, archiveButton);
+    assert.equal(sendKey('keydown', true), true);
+    assert.equal(sendKey('keyup'), true);
+    assert.equal(sendKey('keydown'), false);
+    assert.equal(sendKey('keyup'), false);
+    tap(archiveButton);
+    assert.deepEqual(picked, ['archive']);
+  }
+});

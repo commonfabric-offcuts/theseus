@@ -1,6 +1,6 @@
 // A message's images in its card (item 474, docs/topic-reading.md "Images in
 // a card"): on the topic page, in the Conversation and in a dossier, each
-// verified inline image a message carries shows as a thumbnail after its
+// supported picture a message carries shows as a thumbnail after its
 // words, the right rail's size, in the order it was sent. A press on the card
 // outside an image control opens the Reader. A thumbnail expands in the card, and a press on the expanded image
 // opens it in a new tab. A message
@@ -19,6 +19,7 @@
 // picture holds it while it loads; one whose read brings nothing (refused, or
 // the message no longer readable) shows the image's name.
 import { paintThumb } from './image-pick.mjs';
+import { isPictureAttachment } from './api.mjs';
 
 // How near the window a square is read: half a window above and below, so a
 // card scrolled to has its pictures on the way before it shows.
@@ -36,12 +37,10 @@ function whenNear(host, paint) {
 }
 function forget(host) { if (waiting.delete(host)) near.unobserve(host); }
 
-const INLINE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-
-// The attachments a card shows as thumbnails: the verified inline images, in
+// The attachments a card shows as thumbnails: the supported picture types, in
 // the order sent. Other files keep the Reader's Open/Download affordance on
 // the card (app.mjs,1117).
-export const cardImages = item => (item?.attachments ?? []).filter(attachment => attachment?.inline === true && INLINE.includes(attachment.content_type));
+export const cardImages = item => (item?.attachments ?? []).filter(isPictureAttachment);
 
 // Puts card's thumbnails in place after its words (and the excerpt's cue): one
 // strip, each image a square named for a screen reader and under the pointer
