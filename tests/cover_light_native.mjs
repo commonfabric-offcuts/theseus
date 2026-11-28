@@ -154,7 +154,34 @@ try {
           // Copy writes the authored excerpt (Markdown kept), not the painted text.
           await page.waitForFunction(t => navigator.clipboard.readText().then(got => got === t), text[name].excerpt, { timeout: 3000 });
         });
-        await cell('a native mouse-drag selection wins over a lit passage', async ({ page, lights, field, lit }) => {
+        await cell('baseline: a native mouse-drag selection + Return quotes exactly the selection', async ({ page, field, lit }) => {
+          const [a, b] = await field('payload').evaluate(node => {
+            const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); let t;
+            while ((t = walker.nextNode()) && !t.data.includes('Printed')) { /* the second sentence */ }
+            const at = t.data.indexOf('Printed'), box = (from, to) => { const r = document.createRange(); r.setStart(t, from); r.setEnd(t, to); return r.getBoundingClientRect(); };
+            const first = box(at, at + 1), last = box(at + 'Printed copies'.length - 1, at + 'Printed copies'.length);
+            return [{ x: first.left + 1, y: first.top + first.height / 2 }, { x: last.right - 1, y: last.top + last.height / 2 }];
+          });
+          await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 8 }); await page.mouse.up();
+          assert.equal(await page.evaluate(() => getSelection().toString()), 'Printed copies', 'the native drag selected the words');
+          assert.deepEqual(await lit(), [], 'nothing lit during a selection');
+          await page.keyboard.press('Enter');
+          const textarea = page.locator(`#reply-${root}-composer textarea`).first();
+          await textarea.waitFor();
+          assert.equal(await textarea.inputValue(), '> Printed copies\n\n');
+        }, false);
+        await cell('baseline: a focused section heading keeps Return (it toggles; no cover quote opens)', async ({ page, lit }) => {
+          const section = page.locator(`#messages > .reply-stack[data-stack="${rootB}"] > .dossier-cover .cover-section`).first();
+          await section.waitFor();
+          const summary = section.locator('summary');
+          await summary.focus();
+          const before = await section.evaluate(node => node.open);
+          await page.keyboard.press('Enter');
+          assert.equal(await section.evaluate(node => node.open), !before, 'Return toggled the focused heading');
+          assert.equal(await page.locator('.cover-quote-attribution:visible').count(), 0, 'no cover quote opened');
+          void lit;
+        }, false);
+        await cell('with Light: a native mouse-drag selection wins over a lit passage', async ({ page, lights, field, lit }) => {
           await lights('payload');
           const [a, b] = await field('payload').evaluate(node => {
             const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); let t;
@@ -171,7 +198,7 @@ try {
           await textarea.waitFor();
           assert.equal(await textarea.inputValue(), '> Printed copies\n\n');
         });
-        await cell('a focused section heading keeps Return (it toggles; no cover quote opens)', async ({ page, lights, lit }) => {
+        await cell('with Light: a focused section heading keeps Return over a lit passage', async ({ page, lights, lit }) => {
           const section = page.locator(`#messages > .reply-stack[data-stack="${rootB}"] > .dossier-cover .cover-section`).first();
           await section.waitFor();
           const summary = section.locator('summary');
