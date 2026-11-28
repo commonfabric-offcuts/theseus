@@ -61,6 +61,39 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.rejected(self.choose(ask), "QUESTION_NOT_WAITING")
         self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=? AND author_id='owner'", (ask,)), [(reply,)])
 
+    def test_linked_choice_notifies_readers_of_exact_ask_through_resolution_and_reopen(self):
+        root = self.opening['id']
+        ask = self.ask(parent=root)
+
+        def changes(actor):
+            return self.sql("SELECT resource_id,version FROM changes "
+                            "WHERE scope_kind='actor' AND scope_id=? AND resource_kind='question' ORDER BY seq",
+                            (actor,))
+
+        self.assertEqual(changes('owner'), [])
+        reply = self.committed(self.choose(ask))['choice']['reply_id']
+        value = self.source({'kind': 'message', 'id': ask})['question']['choice_rows'][0]
+        self.assertEqual(value['answer']['reply_id'], reply)
+        self.assertEqual(changes('owner'), changes('agent-a'))
+        self.assertEqual([key for key, _ in changes('owner')], [ask])
+        self.assertEqual(changes('outsider'), [])
+        self.committed(self.command('message.unsend', target={'message_id': reply}))
+        value = self.source({'kind': 'message', 'id': ask})['question']['choice_rows'][0]
+        self.assertTrue(value['can_choose'])
+        self.assertIsNone(value['answer'])
+        self.assertEqual([key for key, _ in changes('owner')], [ask, ask])
+        target = {'message_id': ask}
+        self.committed(self.command('message.thumb', {'thumbed': True}, target=target,
+                                    expected={'thumb_revision': 0}))
+        self.assertNotIn('choice_rows', self.source({'kind': 'message', 'id': ask})['question'])
+        self.committed(self.command('message.thumb', {'thumbed': False}, target=target,
+                                    expected={'thumb_revision': 1}))
+        self.assertTrue(self.source({'kind': 'message', 'id': ask})['question']['choice_rows'][0]['can_choose'])
+        events = changes('owner')
+        self.assertEqual([key for key, _ in events], [ask] * 4)
+        versions = [version for _, version in events]
+        self.assertEqual(versions, sorted(set(versions)))
+
     def test_invalid_actor_revision_and_position_leave_wait_unchanged(self):
         self.participation("other-reader", True)
         ask = self.ask()

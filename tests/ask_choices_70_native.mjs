@@ -306,6 +306,16 @@ try {
       }
       assert.equal(await cover.getByText('Options:', { exact: false }).count(), 0);
       await picture(cover, 'cover');
+      const askCard = page.locator('#messages .message-card[data-id="' + id + '"]');
+      const cardRow = askCard.locator('.message-ask-choices').getByRole('group', { name: question, includeHidden: true });
+      const cardDefault = cardRow.getByRole('button', { name: /Keep the morning session.*default/ });
+      const cardFriday = cardRow.getByRole('button', { name: options[1], exact: true });
+      if (!await cardDefault.isVisible()) await press(askCard.locator('.stack-head .stack-who'));
+      await cardDefault.waitFor();
+      await askCard.getByText(question, { exact: true }).waitFor();
+      assert.equal(await cardRow.locator('button').count(), 3);
+      if (mobile) assert.ok((await cardFriday.boundingBox()).height >= 44);
+      await picture(askCard, 'ask-card');
       const coverWait = cover.getByRole('link', { name: 'Waits on you' });
       assert.equal(await noTapHighlight(coverWait), true);
       assert.equal(await noTapHighlight(other), true);
@@ -320,8 +330,9 @@ try {
       if (mobile) await page.screenshot({ path: out + '/' + key + '-reader-crop.png', clip: { x: 0, y: 0, width, height: 640 } });
       const chooseInReader = key === '390-light';
       if (!chooseInReader) await closedReader();
-      const choiceHost = chooseInReader ? info : cover;
-      const actionRow = choiceHost.getByRole('group', { name: question });
+      const chooseInCard = key === '1280-light' || key === '390-dark';
+      const choiceHost = chooseInReader ? info : chooseInCard ? askCard : cover;
+      const actionRow = chooseInCard ? cardRow : choiceHost.getByRole('group', { name: question });
       const actionFriday = actionRow.getByRole('button', { name: options[1], exact: true });
       if (mobile) {
         const opener = chooseInReader ? info.getByRole('button', { name: 'Other…' }) : other;
@@ -377,16 +388,18 @@ try {
       if (key === '1280-dark') {
         await press(friday);
         await row.getByRole('status').getByText('This answer was refused in the test').waitFor();
+        assert.equal(await cardRow.locator('[role=status]').textContent(), await row.getByRole('status').textContent());
         assert.equal(await friday.isEnabled(), true);
+        assert.equal(await cardFriday.isEnabled(), true);
         await picture(cover, 'refusal');
       }
       if (mobile) await press(actionFriday);
       else {
-        await morning.focus();
+        await (chooseInCard ? cardDefault : morning).focus();
         await page.keyboard.press('ArrowRight');
-        assert.equal(await friday.evaluate(el => el === document.activeElement), true);
-        assert.equal(await friday.evaluate(el => getComputedStyle(el).outlineWidth), '2px');
-        await picture(cover, 'keyboard');
+        assert.equal(await actionFriday.evaluate(el => el === document.activeElement), true);
+        assert.equal(await actionFriday.evaluate(el => getComputedStyle(el).outlineWidth), '2px');
+        await picture(choiceHost, 'keyboard');
         await page.keyboard.press(key === '1280-light' ? 'Enter' : 'Space');
       }
       let commandTimeout;
@@ -399,9 +412,14 @@ try {
         await actionRow.getByRole('button', { name: /sending/ }).waitFor();
         assert.equal(await actionRow.locator('button:disabled').count(), 3);
         assert.equal(await row.locator('button:disabled').count(), 3);
+        assert.equal(await cardRow.locator('button:disabled').count(), 3);
         await picture(choiceHost, 'sending');
       } finally { release(); }
-      const answered = page.locator('#messages .ask-choice-group').filter({ hasText: 'answered by' }).first();
+      await cardRow.locator('[data-result=chosen]').waitFor({ state: 'attached' });
+      assert.equal(await cardRow.locator('[data-result=chosen]').innerText(), '✓ ' + options[1]);
+      assert.equal(await cardRow.locator('button').count(), 0);
+      assert.equal(await cardRow.getByRole('button', { name: 'Change' }).count(), 0);
+      const answered = page.locator('#messages .dossier-cover .ask-choice-group').filter({ hasText: 'answered by' }).first();
       await answered.waitFor();
       assert.equal(await answered.locator('button').count(), 0);
       assert.match(await answered.locator('[data-result=chosen]').innerText(), /✓ Move it to Friday afternoon/);

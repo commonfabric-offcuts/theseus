@@ -125,6 +125,30 @@ function text(doc, words, className = '') {
   return element;
 }
 
+export function paintChoiceRows(host, rows, context, { showQuestion = true } = {}) {
+  const key = JSON.stringify([context.viewer, rows, showQuestion]);
+  if (host.dataset.key === key) return;
+  host.dataset.key = key;
+  const doc = host.ownerDocument;
+  const panels = [];
+  for (const row of rows) {
+    const group = choiceControls(doc, row, context);
+    if (!group) continue;
+    const panel = doc.createElement('div');
+    panel.className = 'ask-choice-panel';
+    if (showQuestion) {
+      const question = doc.createElement('p');
+      question.className = 'ask-choice-question';
+      question.textContent = row.text;
+      panel.append(question);
+    }
+    panel.append(group);
+    panels.push(panel);
+  }
+  host.replaceChildren(...panels);
+  host.hidden = panels.length === 0;
+}
+
 export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = runtime?.(), group = text(doc, '', 'ask-choice-group');
