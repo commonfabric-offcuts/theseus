@@ -49,6 +49,8 @@ class AgentPostingCarryCase(ReaderCase):
             ("~~~sample~~~\n\nShip or wait?", True),
             ("\x60\x60\x60sample\x60\x60\x60\n\nShip or wait?", True),
             ("Ship now or after 5 p.m. tomorrow?", True),
+            ("I can ship or wait until 5 p.m. What time?", False),
+            ("I can ship or wait until 5 a.m. When do we start?", False),
             ("Ship or wait?\nI will check tomorrow.", False),
             ("I can ship or wait. What time?", False),
             ("What is the order?", False),

@@ -509,8 +509,9 @@ def _ends_with_alternatives(body):
     words = " ".join(paragraph).rstrip("*_")
     if not words.endswith("?"):
         return False
-    # Dotted initials and abbreviations like p.m. do not end the question.
-    question = re.split(r"(?:[?!]|(?<!\b[A-Za-z]\.[A-Za-z])\.)\s+", words[:-1])[-1]
+    # Keep a lowercase continuation after a dotted abbreviation in the
+    # question, but allow the same period to end a sentence.
+    question = re.split(r"[?!]\s+|(?<!\b[A-Za-z]\.[A-Za-z])\.\s+|\.\s+(?=[A-Z])", words[:-1])[-1]
     return re.search(r"\bor\b", question, re.IGNORECASE) is not None
 
 
