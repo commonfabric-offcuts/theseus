@@ -3227,7 +3227,7 @@ function learnMessageRemoval({ message_id, removal }) {
   if (entry) dropCardDocuments(entry);
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
   else if (card && item) { paintCardAuthor(card.querySelector('.message-author'), item); paintFoldWords(entry, item); paintAwaiting(card, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document); }
-  if (card && item) paintCardChoiceRows(card, item);
+  card?.querySelector(':scope > .message-ask-choices')?.remove();
   const presentation = registry.current, source = presentation?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
     source.removal = removal; source.removal_action = null;
