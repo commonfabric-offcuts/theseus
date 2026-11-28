@@ -309,6 +309,53 @@ class ScheduleDefinitions:
         self._operator_write(write, "completed", "schedule completion")
         return receipt
 
+    def _record_recurrence_plan(self, actor, envelope):
+        """Record a recurrence audit through the fixture-only Core entry point."""
+        from .schedule_timing import plan_recurrence
+
+        if not isinstance(envelope, dict) or envelope.get("instance_id") != self.instance_id:
+            raise Refusal("INSTANCE_MISMATCH", "The recurrence audit belongs to another instance")
+        envelope = _command_envelope(envelope)
+        target, expected, args = envelope["target"], envelope["expected"], envelope["args"]
+        if (envelope["kind"] != "schedule.plan" or set(target) != {"recurrence_id"}
+                or set(expected) != {"authority"} or set(args) != {"timing", "after_ms", "through_ms"}):
+            raise Refusal("INVALID_ARGUMENT", "Name one recurrence and its exact timing and planning window")
+        recurrence_id = _identifier(target["recurrence_id"], "recurrence_id")
+        binding = self.binding
+        if expected["authority"] != {key: binding[key] for key in ("authority_id", "authority_epoch")}:
+            raise AuthorityError("AUTHORITY_CHANGED", "This recurrence audit belongs to another authority epoch")
+        _identifier(actor, "actor")
+        identity = _json([actor, envelope["operation_id"]]).encode("utf-8")
+        journal_id = "schedule-plan:" + hashlib.sha256(identity).hexdigest()
+        fingerprint = hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
+        plan = receipt = None
+
+        def write(db):
+            nonlocal receipt
+            self._actor(db, actor)
+            previous = db.execute("SELECT fingerprint,outcome FROM operations WHERE actor_id=? AND id=?",
+                                  (HEALTH_ACTOR, journal_id)).fetchone()
+            if previous is not None:
+                if previous["fingerprint"] != fingerprint:
+                    raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This recurrence audit already names a different plan")
+                receipt = json.loads(previous["outcome"])
+                return False
+            if plan is None:
+                return False
+            if not self._health_author(db):
+                raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
+            receipt = self._receipt(envelope, "committed", True, dict(plan, recurrence_id=recurrence_id, actor_id=actor))
+            db.execute("INSERT INTO operations (actor_id,id,fingerprint,kind,outcome) VALUES (?,?,?,?,?)",
+                       (HEALTH_ACTOR, journal_id, fingerprint, envelope["kind"], _json(receipt)))
+            return True
+
+        self._operator_write(write, "recorded", "recurrence audit")
+        if receipt is None:
+            # A long IANA calendar window never holds the SQLite write lock.
+            plan = plan_recurrence(args["timing"], args["after_ms"], args["through_ms"])
+            self._operator_write(write, "recorded", "recurrence audit")
+        return receipt
+
     def _command_schedule_save(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"schedule_id"} or set(args) != _FIELDS or args["active"] is not False:
