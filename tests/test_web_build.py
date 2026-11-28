@@ -90,15 +90,21 @@ class WebBuildTests(unittest.TestCase):
         (self.web / "cycle.mjs").write_text("import './lines.mjs'; export const marker = 1;\n")
         (self.web / "side.mjs").write_text("import './lines.mjs';\n")
         (self.web / "lazy.mjs").write_text("export {};\n")
+        (self.web / "index.html").write_text(INDEX.replace('<script type="module" src="/app.mjs">',
+            '<script type="module" src="/look.mjs"></script>\n<script type="module" src="/app.mjs">'))
+        (self.web / "look.mjs").write_text("import './appearance.mjs';\n")
+        (self.web / "appearance.mjs").write_text("export {};\n")
         build = web_build.load(self.web)
         index = build.index.decode()
         hints = re.findall(r'<link rel="modulepreload" href="([^"]+)">', index)
         self.assertCountEqual(hints, [
             "/b/%s/%s" % (build.stamp, file) for file in
-            ("lines.mjs", "side.mjs", "lib/reexport.mjs", "cycle.mjs")
+            ("lines.mjs", "side.mjs", "lib/reexport.mjs", "cycle.mjs", "appearance.mjs")
         ])
         self.assertLess(index.index('type="importmap"'), index.index('rel="modulepreload"'))
         self.assertLess(index.index('rel="modulepreload"'), index.index('type="module"'))
+        self.assertIn('src="/b/%s/look.mjs"' % build.stamp, index)
+        self.assertNotIn('src="/look.mjs"', index)
 
     def test_the_page_names_its_entry_under_its_build_after_its_boot_and_an_import_map_whose_hashes_the_policy_allows(self):
         build = web_build.load(self.web)

@@ -44,6 +44,7 @@ MODULES = frozenset((".js", ".mjs"))
 COMPRESSIBLE = MODULES | {".css", ".svg"}
 # The entry script as index.html writes it, and the prefix every module of a build is served under.
 ENTRY = b'<script type="module" src="/app.mjs"></script>'
+MODULE_TAG = re.compile(rb'(<script type="module" src=")(/[^"?#]+\.(?:js|mjs))("></script>)')
 PREFIX = "/b/"
 # The page's boot, which index.html names as a script before its stylesheets, and which is written there inline: an
 # inline script after a stylesheet would hold the page's parsing until that stylesheet came.
@@ -116,10 +117,9 @@ def module_specifiers(source: bytes):
             yield js_string(tokens[tail + 1])[0]
 
 
-def modulepreloads(files: Dict[str, bytes], stamp: str) -> str:
-    entry = "/app.mjs"
-    queued = deque([entry])
-    visited = {entry}
+def modulepreloads(files: Dict[str, bytes], stamp: str, entries: Iterable[str]) -> str:
+    queued = deque(entries)
+    visited = set(queued)
     emitted = []
     while queued:
         parent = queued.popleft()
@@ -209,7 +209,9 @@ def load(web_root) -> Build:
         if not boot.strip():
             raise ValueError("index.html names its entry script and web/ has no %s to load the page afresh when its build is gone" % BOOT)
         links = index.find(b"<link")
-        if index.count(BOOT_TAG) != 1 or 0 <= links < index.index(BOOT_TAG) or index.index(ENTRY) < index.index(BOOT_TAG):
+        module_tags = list(MODULE_TAG.finditer(index))
+        first_module = module_tags[0].start()
+        if index.count(BOOT_TAG) != 1 or 0 <= links < index.index(BOOT_TAG) or first_module < index.index(BOOT_TAG):
             raise ValueError("index.html names its entry script, and must name %s once, before any stylesheet" % BOOT)
         if "</script" in boot.lower():
             raise ValueError("%s cannot be written inline: it holds </script" % BOOT)
@@ -217,10 +219,15 @@ def load(web_root) -> Build:
         # names a build already (a module's relative import, "/b/<stamp>/lines.mjs") stays as it is.
         text = json.dumps({"imports": {"/": PREFIX + stamp + "/", PREFIX: PREFIX}}, separators=(",", ":"), sort_keys=True)
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
-        hints = modulepreloads(files, stamp)
-        entry = ('<script type="importmap">%s</script>%s<script type="module" src="%s%s/app.mjs"></script>'
-                 % (text, hints, PREFIX, stamp)).encode("utf-8")
-        index = index.replace(ENTRY, entry).replace(BOOT_TAG, ("<script>%s</script>" % boot).encode("utf-8"))
+        hints = modulepreloads(files, stamp, (tag[2].decode("utf-8") for tag in module_tags))
+        setup = ('<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
+        prefix = (PREFIX + stamp).encode("utf-8")
+
+        def named_module(tag):
+            script = tag[1] + prefix + tag[2] + tag[3]
+            return setup + script if tag.start() == first_module else script
+
+        index = MODULE_TAG.sub(named_module, index).replace(BOOT_TAG, ("<script>%s</script>" % boot).encode("utf-8"))
         # Stylesheets share the same immutable namespace as the module graph;
         # relative CSS assets then inherit that namespace too.
         index = re.sub(rb'(<link\b[^>]*\bhref=")/([^"?#]+\.css)(")',
