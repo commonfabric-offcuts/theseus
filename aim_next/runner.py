@@ -8,6 +8,7 @@ import uuid
 from . import delivery
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
+from .database_contention import WriteHold
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
@@ -152,6 +153,7 @@ class Runner:
         guard.verify()
         db = None
         commit_started = False
+        hold = WriteHold()
         try:
             try:
                 db, _ = _connect(self.path, write=True)
@@ -162,7 +164,7 @@ class Runner:
                 if error.__cause__ is not None:
                     raise RunnerError("RUNNER_STORAGE_ERROR", "Runner state could not be confirmed") from error
                 raise
-            db.execute("BEGIN IMMEDIATE")
+            hold.begin(db)
             guard.verify()
             self._check_instance(db)
             now = delivery._now_ms()
@@ -173,6 +175,7 @@ class Runner:
                 guard.verify()
                 commit_started = True
                 db.commit()
+                hold.released()
             return dict(result, instance_id=self.instance_id)
         except sqlite3.Error as error:
             # A COMMIT which took effect before an error is not a rolled-back
@@ -188,12 +191,14 @@ class Runner:
                     try:
                         if db.in_transaction:
                             db.rollback()
+                            hold.released()
                     finally:
                         db.close()
                 except (sqlite3.Error, OSError, KeyboardInterrupt) as error:
                     # A failed rollback must not skip close. A failed close
                     # after COMMIT cannot establish that the act was undone.
                     raise RunnerError("RUNNER_STORAGE_ERROR", "Runner state could not be confirmed") from error
+                hold.publish(self.path, 'runner')
 
     def _runner_state(self, db):
         return db.execute("SELECT * FROM runner_state WHERE id=1").fetchone()

@@ -5277,7 +5277,11 @@ async function initializeHealthPage() {
     read:async()=>checkedView(await api.view('health',{},{readClass:'foreground'}),bootstrap.instance_id)});
   $('health-page').hidden=false;
   live?.listen(event=>page.heard(event));
-  await followCommits(()=>page.load())();
+  page.refresh=followCommits(()=>page.load());
+  if (!live) document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') run(page.refresh);
+  });
+  await page.refresh();
   document.body.dataset.ready='true';
 }
 // A copied image address rechecks its source before showing verified bytes.

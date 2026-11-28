@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal
+from .database_contention import ReadWaits, WINDOW_SECONDS, refresh_after_ms
 from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed
@@ -46,8 +47,9 @@ class RequestError(Exception):
 
 
 class ReadTicket:
-    def __init__(self, number, read_class, deadline, disconnected, event):
+    def __init__(self, number, read_class, arrived, deadline, disconnected, event):
         self.number, self.read_class, self.deadline = number, read_class, deadline
+        self.arrived = arrived
         self.disconnected, self.event = disconnected, event
         self.state = "new"
 
@@ -60,6 +62,7 @@ class ReadAdmission:
         self.lock = threading.Lock()
         self.number = 0
         self.observer = None  # Private fixture observation only; no retained request log.
+        self.waits = ReadWaits()
         self.lanes = {
             "foreground": {"max_waiters": 8, "queue_timeout_ms": 5000, "active": None, "queue": []},
             "background": {"max_waiters": 2, "queue_timeout_ms": 500, "active": None, "queue": []},
@@ -79,6 +82,10 @@ class ReadAdmission:
         with self.lock:
             return self._snapshot()
 
+    def contention(self):
+        with self.lock:
+            return self.waits.snapshot(self.clock())
+
     def _emit(self, kind, ticket):
         if self.observer is not None:
             self.observer({"event": kind, "request_id": ticket.number,
@@ -86,6 +93,8 @@ class ReadAdmission:
                            "at": self.clock(), "lanes": self._snapshot()})
 
     def _settle(self, ticket, state):
+        if state in ("full", "expired") or (state == "granted" and ticket.state == "waiting"):
+            self.waits.record(self.clock(), ticket.arrived, state != "granted")
         ticket.state = state
         self._emit(state, ticket)
         ticket.event.set()
@@ -116,9 +125,10 @@ class ReadAdmission:
         with self.lock:
             lane = self.lanes[read_class]
             now = self.clock()
+            arrived = now if arrived is None else arrived
             self.number += 1
-            ticket = ReadTicket(self.number, read_class,
-                                min(request_deadline, (now if arrived is None else arrived)
+            ticket = ReadTicket(self.number, read_class, arrived,
+                                min(request_deadline, arrived
                                     + lane["queue_timeout_ms"] / 1000.0),
                                 disconnected, self.event_factory())
             self._advance(lane)
@@ -317,13 +327,23 @@ class BusyAnswers:
         self.lock = threading.Lock()
         self.seconds = {}
 
+    def _prune(self, second):
+        self.seconds = {stamp: count for stamp, count in self.seconds.items()
+                        if second - WINDOW_SECONDS < stamp <= second}
+
     def count(self, *, add=False):
         with self.lock:
             now = int(self.clock())
-            self.seconds = {second: count for second, count in self.seconds.items() if now - 60 < second <= now}
+            self._prune(now)
             if add:
                 self.seconds[now] = self.seconds.get(now, 0) + 1
             return sum(self.seconds.values())
+
+    def snapshot(self):
+        with self.lock:
+            now = self.clock()
+            self._prune(int(now))
+            return sum(self.seconds.values()), refresh_after_ms(now, self.seconds)
 
 
 class AIMHTTPServer(ThreadingHTTPServer):
@@ -687,9 +707,16 @@ class Handler(BaseHTTPRequestHandler):
                 begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
+                busy, busy_refresh = self.server.busy_answers.snapshot()
                 result = dict(result, server={"started_ms": self.server.started_ms, "pid": os.getpid(),
                                               "live_feed": self.server.live_feed is not None,
-                                              "database_busy_last_minute": self.server.busy_answers.count()})
+                                              "database_busy_last_minute": busy})
+                if admission is not None:
+                    waits = admission.contention()
+                    writer = result.get("longest_database_write") or {}
+                    refresh = (delay for delay in (busy_refresh, waits.pop("refresh_in_ms"), writer.get("refresh_in_ms"))
+                               if delay is not None)
+                    result["server"].update(read_contention=waits, contention_refresh_in_ms=min(refresh, default=None))
         self._json_response(200, result)
 
     def _upload_framing(self):

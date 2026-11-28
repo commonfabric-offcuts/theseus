@@ -262,7 +262,7 @@ test('what the link says is one pure function of what it has', () => {
 test('a server with no live feed says on its line what that costs', () => {
   const server = live_feed => healthLines(answer({ server: { started_ms: NOW - MIN, pid: 1, live_feed }, schema_version: '30' }), { now: NOW, feed: null }).find(item => item.key === 'server');
   assert.match(server(false).summary, /no live updates$/);
-  assert.match(server(false).details[1], /^Without live updates, this page and the Health link read again only when opened or shown, and a runner that stops answering is told to the team by the next act/);
+  assert.match(server(false).details[1], /^Without live updates, this page and the Health link read again when opened or shown, and a runner that stops answering is told to the team by the next act/);
   assert.deepEqual(server(true).details, ['It serves database version 30.']);
 });
 
@@ -289,6 +289,29 @@ class Node {
   querySelectorAll() { return []; }
 }
 const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
+
+test('Health says recent contention plainly and clears it when the counts expire', { timeout: 1000 }, async () => {
+  const host = new Node('section');
+  let reads = 0;
+  const cleared = new Promise(resolve => {
+    host.replaceChildren = (...nodes) => {
+      host.children = nodes;
+      if (texts(host).includes('None in the last minute')) resolve();
+    };
+  });
+  const page = new HealthPage({ host, doc: { createElement: tag => new Node(tag) }, read: async () => {
+    const active = ++reads === 1;
+    return answer({ server: { started_ms: NOW, live_feed: true, database_busy_last_minute: Number(active),
+      read_contention: { lane_refusals: Number(active), longest_wait_ms: active ? 5010 : 0 },
+      contention_refresh_in_ms: active ? 10 : null } });
+  } });
+  await page.load();
+  assert.ok(texts(host).includes('1 read turned away · 1 busy reply in the last minute'));
+  assert.ok(texts(host).includes('The database was briefly busy: 1 read turned away.'));
+  await cleared;
+  assert.ok(!texts(host).some(line => line.startsWith('The database was briefly busy')));
+  assert.equal(reads, 2);
+});
 
 test('a health answer that does not say what is red is a failed read, never "everything is working"', async () => {
   // First the answers an unchecked page would call healthy: no list of what is red, or no list of agents.
