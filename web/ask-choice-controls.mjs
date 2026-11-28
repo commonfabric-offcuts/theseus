@@ -1,24 +1,33 @@
-import { notTaken, NOT_TAKEN } from './api.mjs';
+import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
 import { timeNode } from './times.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 let runtime = null;
 export const configureAskChoices = provide => { runtime = provide; };
+export const removeChoiceReply = id => runtime?.()?.removeReply(id);
 export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.options) && row.options.length &&
   (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice'));
 
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, current = () => true, refresh = () => {}, other = () => {} }) {
-    Object.assign(this, { api, instanceId, authority, current, refresh, other });
+  constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {}, other = () => {} }) {
+    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other });
     this.states = new Map();
   }
   state(row) { return this.states.get(keyOf(row)); }
   learn(row) {
     const state = this.state(row);
-    if (state && (row.answer?.reply_id || state.request && row.revision > state.request.expected.message_revision)) {
+    const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
+    if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
       this.states.delete(keyOf(row));
+    }
+  }
+  removeReply(id) {
+    for (const [key, state] of this.states) {
+      if (state.reply !== id) continue;
+      this.states.delete(key);
+      if (this.current()) state.changed();
     }
   }
   async choose(row, ordinal, changed) {
@@ -27,6 +36,8 @@ export class AskChoices {
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
     let request = previous?.request;
     if (request && (request.args.ordinal !== ordinal || request.expected.message_revision !== row.revision)) return;
+    const retry = previous?.retry;
+    if (!request && retry?.args.ordinal === ordinal && retry.expected.message_revision === row.revision) request = retry;
     if (!request) {
       const { authority_id, authority_epoch } = this.authority();
       request = { v: 1, instance_id: this.instanceId, operation_id: crypto.randomUUID(), kind: 'message.choose',
@@ -37,20 +48,25 @@ export class AskChoices {
     this.states.set(key, pending); changed();
     let receipt, failure;
     try { receipt = await this.api.command(request); }
-    catch (error) { failure = { error }; }
+    catch (error) { failure = error; receipt = attemptOf(error)?.details; }
     if (this.state(row) !== pending) return;
-    if (receipt?.instance_id === this.instanceId && receipt.status === 'committed' &&
-        receipt.result?.message_id === row.ask_id && receipt.result.choice?.ordinal === ordinal &&
-        receipt.result.choice.option === row.options[ordinal] && receipt.result.choice.reply_id) {
-      this.states.set(key, { reply: receipt.result.choice.reply_id, notice: 'Answer saved.' });
-    } else if (receipt?.instance_id === this.instanceId && ['rejected', 'retryable'].includes(receipt.status)) {
-      const { kind, why } = notTaken({ receipt });
-      this.states.set(key, { notice: why || NOT_TAKEN[kind] || 'The answer was refused.' });
+    const exact = receipt?.instance_id === this.instanceId && receipt.operation_id === request.operation_id && receipt.kind === request.kind;
+    const recorded = exact && receipt.recorded === true;
+    const choice = receipt?.result?.choice;
+    const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
+    const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
+    if (recorded && receipt.status === 'committed' && receipt.result?.message_id === row.ask_id &&
+        choice?.ordinal === ordinal && choice.option === row.options[ordinal] && choice.reply_id) {
+      // An unsend can reach this page before the old choice receipt does.
+      if (this.removed(choice.reply_id)) this.states.delete(key);
+      else this.states.set(key, { reply: choice.reply_id, changed, notice: 'Answer saved.' });
+    } else if (refused && recorded || !previous?.request && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
+      const notice = missed.why || NOT_TAKEN[missed.kind] || 'The answer was refused.';
+      this.states.set(key, { notice, ...(missed.kind === 'busy' ? { retry: request } : {}) });
     } else {
-      const missed = failure ? notTaken(failure) : null;
-      if (missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind))
-        this.states.set(key, { notice: missed.why || NOT_TAKEN[missed.kind] || 'The answer was refused.' });
-      else this.states.set(key, { request, notice: 'Answer unconfirmed. Press the same option again to check.' });
+      // An unrecorded reply describes this attempt alone. An earlier attempt
+      // may already have committed, so keep its exact command for the retry.
+      this.states.set(key, { request, notice: 'Answer unconfirmed. Press the same option again to check.' });
     }
     if (this.current()) {
       changed();

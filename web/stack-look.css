@@ -694,7 +694,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .ask-choice-other { border-style:dashed; color:var(--muted); }
 button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); }
 button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
-.ask-choice-label { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.ask-choice-label { display:block; min-inline-size:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .ask-choice-suffix { flex:none; color:var(--muted); white-space:pre; }
 .ask-choice-chip[data-sending=true],.ask-choice-chip[data-result=chosen] { background:var(--ink); color:var(--panel); border-color:var(--ink); }
 .ask-choice-chip[data-sending=true]>.ask-choice-suffix { color:inherit; }

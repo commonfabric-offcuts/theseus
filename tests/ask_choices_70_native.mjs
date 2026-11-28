@@ -61,6 +61,92 @@ try {
       await press(page.locator('#reader-close'));
       await page.locator('#reader[open]').waitFor({ state: 'hidden' });
     };
+    const checkLongOptions = async () => {
+      const longTopic = 'long-choices-' + key, longQuestion = 'What should the printed workshop schedule say?';
+      const shared = 'Keep the registration desk staffed through the lunch break and send the same reminder to everyone who asked for workshop travel information. ';
+      const choices = [shared + 'Use the north entrance.', shared + 'Use the south entrance.'];
+      await control({ method: 'navigation_topics', topics: [{ id: longTopic, title: 'Workshop schedule' }] });
+      const answer = await control({ method: 'agent_message', operation_id: longTopic, topic_id: longTopic,
+        join: true, whole_topic: true, read: true, body: longQuestion, post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: false,
+          divergence_reason: 'Keep the schedule choice together.',
+          ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: longQuestion,
+            options: choices, default: choices[0], reason: null }] } } });
+      assert.equal(answer.status, 'committed');
+      const askId = answer.result.message_id;
+      await visit('topic=' + longTopic);
+      const cover = page.locator('#messages .dossier-cover').filter({ hasText: longQuestion }).first();
+      const inCover = cover.getByRole('group', { name: longQuestion });
+      const inReader = page.locator('#reader-ask-choices').getByRole('group', { name: longQuestion });
+      const measure = async group => {
+        await group.waitFor();
+        const view = await group.locator('button .ask-choice-label').evaluateAll(labels => labels.map(label => {
+          const css = getComputedStyle(label), range = document.createRange();
+          range.selectNodeContents(label.lastChild);
+          const last = [...range.getClientRects()].at(-1);
+          return { words: label.textContent, lines: Math.round(label.clientHeight / Number.parseFloat(css.lineHeight)),
+            height: label.clientHeight, scroll: label.scrollHeight, bottom: label.getBoundingClientRect().bottom, lastLine: last.bottom };
+        }));
+        assert.deepEqual(view.map(label => label.words), choices);
+        for (const label of view) {
+          assert.ok(label.lines > 2);
+          assert.ok(label.scroll <= label.height + 1 && label.lastLine <= label.bottom + 1, JSON.stringify(label));
+        }
+        return view;
+      };
+      result.longOptions = { cover: await measure(inCover) };
+      await picture(cover, 'long-options-cover');
+      await press(cover.getByRole('link', { name: 'Waits on you' }));
+      await page.locator('#reader[open]').waitFor();
+      result.longOptions.reader = await measure(inReader);
+      await picture(page.locator('#reader-ask-choices'), 'long-options-reader');
+      if (key === '390-light') {
+        let pending, releaseViews;
+        await page.route('**/api/view', async route => {
+          if (pending) await pending;
+          return route.continue();
+        });
+        const exactChoice = command => command.kind === 'message.choose' && command.target.message_id === askId;
+        await page.route('**/api/command', async route => {
+          const command = route.request().postDataJSON();
+          if (!exactChoice(command) || result.reopened) return route.fallback();
+          pending = new Promise(resolve => { releaseViews = resolve; });
+          try {
+            const response = await route.fetch();
+            const receipt = await response.json();
+            assert.equal(receipt.status, 'committed');
+            assert.equal(receipt.result.choice.option, choices[1]);
+            const replyId = receipt.result.choice.reply_id;
+            const unsent = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: 'unsend-' + longTopic, kind: 'message.unsend',
+              target: { message_id: replyId }, expected: { authority: command.expected.authority }, args: {} });
+            assert.equal(unsent.status, 'committed', JSON.stringify(unsent));
+            const reopened = await api.view('source', { kind: 'message', id: askId });
+            assert.equal(reopened.question.choice_rows[0].revision, command.expected.message_revision);
+            assert.equal(reopened.question.choice_rows[0].can_choose, true);
+            result.reopened = { revision: reopened.question.choice_rows[0].revision, replyId };
+            releaseViews(); pending = null;
+            await route.fulfill({ response });
+          } catch (error) {
+            result.errors.push(error.message);
+            await route.abort().catch(() => {});
+          } finally {
+            releaseViews?.(); pending = null;
+          }
+        });
+        const second = inReader.getByRole('button', { name: choices[1], exact: true });
+        await press(second);
+        await waitUntil(() => result.reopened, 'Core did not reopen the exact Ask after unsending the recorded choice');
+        await waitUntil(async () => (await inReader.locator('button:enabled').count()) === 3 &&
+          (await inCover.locator('button:enabled').count()) === 3, 'The reopened Ask did not regain all choices on both surfaces');
+        assert.equal(await page.locator('#messages [data-id="' + result.reopened.replyId + '"]').count(), 0);
+        await press(inReader.getByRole('button', { name: /Use the north entrance/ }));
+        await inReader.locator('[data-result=chosen]').waitFor();
+        const chosen = (await api.view('source', { kind: 'message', id: askId })).question.choice_rows[0].answer;
+        assert.equal(chosen.option, choices[0]);
+        assert.notEqual(chosen.reply_id, result.reopened.replyId);
+        result.reopened.newReplyId = chosen.reply_id;
+      }
+      await closedReader();
+    };
     const checkNavigation = async () => {
       const workspace = 'waiting-paths-' + key;
       const ordinary = workspace + '-topic', build = workspace + '-build';
@@ -256,7 +342,7 @@ try {
         result.commands.push(command);
         if (key === '1280-dark' && !refused) {
           refused = true;
-          return route.fulfill({ json: { instance_id: facts.instance_id, status: 'rejected', recorded: true,
+          return route.fulfill({ json: { instance_id: facts.instance_id, operation_id: command.operation_id, kind: command.kind, status: 'rejected', recorded: true,
             error: { code: 'FIXTURE_REFUSAL', message: 'This answer was refused in the test.' } } });
         }
         started();
@@ -315,6 +401,8 @@ try {
         assert.deepEqual(command.args, { ordinal: 1 });
         delete command.expected.authority;
       }
+      await page.unroute('**/api/command');
+      if (mobile) await checkLongOptions();
       if (key === '1280-light' || key === '390-dark') await checkNavigation();
       assert.deepEqual(result.errors, []);
     } catch (error) {

@@ -22,7 +22,7 @@ import { consumeMenuRoute } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
-import { AskChoices, configureAskChoices } from './ask-choice-controls.mjs';
+import { AskChoices, configureAskChoices, removeChoiceReply } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
@@ -3194,6 +3194,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
 }
 function learnMessageRemoval({ message_id, removal }) {
   questionStates?.remove(message_id);
+  removeChoiceReply(message_id);
   // Bind the shared terminal map before learnRemoval paints. A separate head
   // or its pending read then sees the same fact as the loaded page.
   dossierHeads?.sync(views.messages, views.removals);
@@ -4334,6 +4335,7 @@ async function initialize() {
     },
     recorded: () => { attention?.refresh(); if (commitReload) run(commitReload); }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
+    removed: id => questionStates.removed.has(id),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
     refresh: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
     other: (row, opener) => run(() => replyToChoice(row, opener)) });
