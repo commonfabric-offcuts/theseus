@@ -482,6 +482,13 @@ def _ask_line(line):
     return re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
 
 
+_TIME_CONTINUATION = re.compile(
+    r"(?<=\b[AaPp]\.[Mm]\.)\s+(?:UTC|GMT|PT|PST|PDT|ET|EST|EDT|"
+    r"Pacific|Eastern|Central|Mountain|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|"
+    r"January|February|March|April|May|June|July|August|September|October|November|December)\b"
+)
+
+
 def _ends_with_alternatives(body):
     """Match the final authored question, skipping Markdown quotes and fences."""
     paragraph = []
@@ -509,9 +516,13 @@ def _ends_with_alternatives(body):
     words = " ".join(paragraph).rstrip("*_")
     if not words.endswith("?"):
         return False
-    # Keep a lowercase continuation after a dotted abbreviation in the
-    # question, but allow the same period to end a sentence.
-    question = re.split(r"[?!]\s+|(?<!\b[A-Za-z]\.[A-Za-z])\.\s+|\.\s+(?=[A-Z])", words[:-1])[-1]
+    question = words[:-1]
+    start = 0
+    for boundary in re.finditer(r"[?!]\s+|(?<!\b[A-Za-z]\.[A-Za-z])\.\s+|\.\s+(?=[A-Z])", question):
+        # Time zones and calendar words can continue a question after a.m. or p.m.
+        if not _TIME_CONTINUATION.match(question, boundary.start() + 1):
+            start = boundary.end()
+    question = question[start:]
     return re.search(r"\bor\b", question, re.IGNORECASE) is not None
 
 
