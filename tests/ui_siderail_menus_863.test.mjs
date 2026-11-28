@@ -397,3 +397,33 @@ test('863 keyboard and phone hold doors preserve taps, scrolling, selection and 
   press('pointerdown', { pointerType: 'touch' }); tick(); reset();
   assert.notEqual(press('click').prevented, true, 'retiring the menu cancels its old synthetic-click suppression');
 });
+
+test('a retained topic opens its safe links immediately and refines the same menu after confirmation', async () => {
+  const { doc, handles, outline, menus, events } = railFixture();
+  const target = doc.createElement('a');
+  target.dataset.topicId = 't-other';
+  outline.list.append(target);
+  outline.loadedTopic = row => row === target ? { id: 't-other', title: 'Other topic' } : null;
+  const confirmation = deferred(), shown = [], refined = [], copied = [];
+  handles.view = (name, args, priority) => {
+    assert.deepEqual([name, args, priority], ['topic', { topic_id: 't-other' }, 'foreground']);
+    return confirmation.promise;
+  };
+  menus.show = ({ items }) => {
+    shown.push(items);
+    return { close() {}, update(items) { refined.push(items); return true; } };
+  };
+  menus.copy = async href => { copied.push(href); return true; };
+  const opening = menus.open(target, { x: 20, y: 40 });
+  assert.deepEqual(shown.map(items => items.map(item => item.key)), [['settings', 'copy']]);
+  events.pointerdown({ target: doc.createElement('button') });
+  await shown[0][1].act();
+  assert.deepEqual(copied, ['https://fixture.invalid/?topic=t-other']);
+
+  confirmation.resolve({ instance_id: 'instance', topic: {
+    id: 't-other', title: 'Other topic', creator_id: 'reader', state: 'active', reader_may_say: true,
+  } });
+  await opening;
+  assert.equal(shown.length, 1);
+  assert.ok(refined[0].some(item => item.key === 'rename'));
+});

@@ -1,3 +1,4 @@
+import { isBusy } from './api.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
@@ -76,6 +77,14 @@ export class OutlineMenus {
     const workspaceId = row.dataset.workspaceId, target = row.pageTarget, topicId = row.dataset.topicId, pageId = row.dataset.pageId;
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
+    const topicItems = topic => topicMenuItems(topic, { actor: handles.bootstrap.actor,
+      act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles)) });
+    const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
+    const show = items => (pageId && this.show === openMessageMenu ? openNotebookMenu : this.show)({
+      anchor: row, at, items, label, sheet: true, doc: outline.doc, win: outline.doc.defaultView,
+      scrollContainer: at ? row.closest?.('.rail') : null,
+    });
+    let provisional = null;
     try {
       let items;
       if (workspaceId) {
@@ -85,11 +94,20 @@ export class OutlineMenus {
         items = outcomeMenuItems(answer.workspace, { actor: handles.bootstrap.actor,
           act: key => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles)) });
       } else if (topicId) {
+        const cached = outline.loadedTopic?.(row);
+        if (cached?.id === topicId) {
+          // Open with links from the retained row. The fresh topic decides
+          // permissions and field fences for changes.
+          const links = topicItems(cached).filter(({ key }) => key === 'settings' || key === 'copy');
+          if (links.length) {
+            this.menu = provisional = show(links);
+            if (provisional) this.pending = null;
+          }
+        }
         const answer = await handles.view('topic', { topic_id: topicId }, 'foreground');
         if (!current()) return;
         if (answer.instance_id !== handles.bootstrap.instance_id || answer.topic?.id !== topicId) throw Error('The topic could not be confirmed.');
-        items = topicMenuItems(answer.topic, { actor: handles.bootstrap.actor,
-          act: key => current() && this.perform(handles, () => this.topicAction(answer.topic, key, handles)) });
+        items = topicItems(answer.topic);
       } else if (pageId) {
         const scope=row.notebookScope??{kind:'topic',id:target?.id};
         const answer = await handles.view('memory_current', { item_id: pageId }, 'foreground');
@@ -117,11 +135,17 @@ export class OutlineMenus {
       }
       const hotkeys=railHotkeysFor(outline.doc);
       items.push(...(hotkeys?.menuItems(row,current)??[]));
-      if (!items.length) return;
-      if (current()) this.menu = (pageId&&this.show===openMessageMenu?openNotebookMenu:this.show)({ anchor: row, at, items, label: workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message',
-        sheet: true, doc: outline.doc, win: outline.doc.defaultView });
-      if (current()) hotkeys?.decorateMenu(this.menu,items,at);
-    } catch (error) { if (current()) this.notice(`The menu could not be opened: ${error.message}`); }
+      if (!current()) return;
+      if (!items.length) { provisional?.close(false); return; }
+      if (provisional) {
+        if (!provisional.update?.(items)) return;
+      } else this.menu = show(items);
+      hotkeys?.decorateMenu(this.menu, items, at);
+    } catch (error) {
+      if (!current() || provisional && (provisional.root?.isConnected === false || isBusy(error))) return;
+      provisional?.close(false);
+      this.notice(`The menu could not be opened: ${error.message}`);
+    }
     finally { if (serial === this.serial) this.pending = null; }
   }
   async topicAction(topic, key, handles) {

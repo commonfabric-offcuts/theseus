@@ -634,7 +634,7 @@ const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), 
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', sheet = false, focusKey = null, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', sheet = false, focusKey = null, scrollContainer = null, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
@@ -643,7 +643,10 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   if (!items.length) return null;
   const root = element(doc, 'div', { className: 'message-menu-list' });
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
-  const makeButton = (item, index) => {
+  const bindAction = (button, item) => {
+    button.onclick = event => { event.stopPropagation(); if (button.disabled) return; menu.close(true); return item.act(); };
+  };
+  const makeButton = (item, index, icon = glyphs[index]) => {
     const button = element(doc, 'button', { type: 'button', textContent: item.label });
     button.disabled = Boolean(item.disabled);
     if (item.tooltip) button.title = item.tooltip;
@@ -655,23 +658,23 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
       button.replaceChildren(words);
     }
     // The glyph follows the words in the document and is drawn before them (aim.css), so the row reads as its words.
-    button.append(glyphs[index]);
+    button.append(icon);
     if (item.keys) { button.append(element(doc, 'span', { className: 'menu-keys', textContent: item.keys })); }
-    button.onclick = event => { event.stopPropagation(); if (button.disabled) return; menu.close(true); return item.act(); };
+    bindAction(button, item);
     return button;
   };
   const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
-  const buttons=palette?.buttons??items.map(makeButton);
+  let buttons=palette?.buttons??items.map((item, index) => makeButton(item, index));
   if(!palette)root.append(...buttons);
-  const enabled = buttons.filter(button => !button.disabled);
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
-  const first = requested && !requested.disabled ? requested : palette?.first??enabled[0];
+  const first = requested && !requested.disabled ? requested : palette?.first??buttons.find(button => !button.disabled);
   const keys = event => {
     event.stopPropagation();
     if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); menu.close(true); return; }
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity, ...(palette?{ArrowRight:1,ArrowLeft:-1}:{}) }[event.key];
     if (step === undefined) return;
     event.preventDefault();
+    const enabled = buttons.filter(button => !button.disabled);
     if (!enabled.length) return;
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
@@ -680,6 +683,10 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   const outside = event => { if (!root.contains(event.target) && !(at === null && anchor.contains(event.target))) menu.close(false); };
   const scrolled = event => {
     if (root.contains(event.target)) return;
+    if (at && scrollContainer) {
+      if (event.target === scrollContainer) menu.close(root.contains(doc.activeElement));
+      return;
+    }
     const now = anchor.isConnected === false ? null : anchor.getBoundingClientRect();
     if (now && Math.abs(now.top - box.top) < 1 && Math.abs(now.left - box.left) < 1) return;
     menu.close(root.contains(doc.activeElement));
@@ -688,7 +695,34 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('pointerdown', outside, true);
   doc.addEventListener('scroll', scrolled, true);
-  const menu = { anchor, root, close(restore) {
+  const menu = { anchor, root, update(nextItems) {
+    if (open !== menu || palette) return false;
+    const focused = items[buttons.indexOf(doc.activeElement)]?.key;
+    const nextGlyphs = nextItems.map(item => glyph(item.glyph, doc));
+    const existing = new Map(items.map((item, index) => [item.key, { item, button: buttons[index] }]));
+    const nextButtons = nextItems.map((item, index) => {
+      const previous = existing.get(item.key);
+      const sameButton = previous && ['label', 'glyph', 'disabled', 'tooltip', 'checked', 'description', 'keys']
+        .every(field => item[field] === previous.item[field]);
+      if (sameButton) {
+        bindAction(previous.button, item);
+        return previous.button;
+      }
+      return makeButton(item, index, nextGlyphs[index]);
+    });
+    for (const button of buttons) if (!nextButtons.includes(button)) button.remove();
+    nextButtons.forEach((button, index) => {
+      if (root.children[index] !== button) root.insertBefore(button, root.children[index] ?? null);
+    });
+    items = nextItems;
+    buttons = nextButtons;
+    place();
+    if (focused !== undefined && !root.contains(doc.activeElement)) {
+      const sameChoice = buttons[items.findIndex(item => item.key === focused)];
+      (sameChoice && !sameChoice.disabled ? sameChoice : buttons.find(button => !button.disabled))?.focus({ preventScroll: true });
+    }
+    return true;
+  }, close(restore) {
     doc.removeEventListener('pointerdown', outside, true);
     doc.removeEventListener('scroll', scrolled, true);
     root.remove(); anchor.setAttribute?.('aria-expanded', 'false');
@@ -700,17 +734,18 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();
-  if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
-    root.classList.add('menu-sheet');
-    first?.focus({ preventScroll: true });
-    return menu;
+  function place() {
+    if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
+      root.classList.add('menu-sheet');
+      return;
+    }
+    const width = root.offsetWidth || 0, height = root.offsetHeight || 0;
+    const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
+    const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
+    const top = below + height + 8 <= H || above < 8 ? below : above;
+    Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
   }
-  const width = root.offsetWidth || 0, height = root.offsetHeight || 0;
-  const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
-  // At the pointer for a right-click; else under the ⋯, its right edge on the ⋯'s, or above it with no room below.
-  const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
-  const top = below + height + 8 <= H || above < 8 ? below : above;
-  Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
+  place();
   first?.focus({ preventScroll: true });
   return menu;
 }

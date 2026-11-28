@@ -278,7 +278,7 @@ function busyPause(ms, signal) {
   return new Promise((resolve, reject) => {
     const cancelled = () => {
       clearTimeout(timer); signal?.removeEventListener('abort', cancelled);
-      reject(signal?.reason ?? new DOMException('The change was cancelled.', 'AbortError'));
+      reject(signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError'));
     };
     const timer = setTimeout(() => { signal?.removeEventListener('abort', cancelled); resolve(); }, ms);
     signal?.addEventListener('abort', cancelled, { once: true });
@@ -299,13 +299,17 @@ export class Api {
   }
 
   request(path, data, options) {
-    const foreground = (path === '/api/view' || path === '/api/bootstrap') && options?.readClass !== 'background';
-    timingCall(options?.timing, 'mark', 'api_queue');
-    const admitted = timingCall(options?.timing, 'span', 'api_queue');
-    return attempted(this, () => {
-      const job = () => { admitted?.(); return this.attempt(path, data, options); };
-      return foreground ? foregroundRead(job, options?.signal) : job();
-    }, options?.signal);
+    const read = path === '/api/view' || path === '/api/bootstrap';
+    const foreground = read && options?.readClass !== 'background';
+    const send = () => {
+      timingCall(options?.timing, 'mark', 'api_queue');
+      const admitted = timingCall(options?.timing, 'span', 'api_queue');
+      return attempted(this, () => {
+        const job = () => { admitted?.(); return this.attempt(path, data, options); };
+        return foreground ? foregroundRead(job, options?.signal) : job();
+      }, options?.signal);
+    };
+    return read ? this.retryBusy(send, options?.signal, options?.timing) : send();
   }
   async attempt(path, data, { signal, readClass, timing } = {}) {
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
@@ -364,7 +368,7 @@ export class Api {
   }
   command(envelope, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    return this.change(() => this.request('/api/command', saved, options), options?.signal, options?.timing);
+    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing);
   }
   view(name, args = {}, options) {
     if (name !== 'topic_messages' && name !== 'stack_positions') return this.request('/api/view', { name, args }, options);
@@ -375,17 +379,17 @@ export class Api {
 
   upload(envelope, blob, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    return this.change(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal);
+    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal);
   }
 
-  async change(send, signal, timing) {
+  async retryBusy(send, signal, timing) {
     const pause = async ms => {
       timingCall(timing, 'count', 'retries');
       const done = timingCall(timing, 'span', 'api_busy_wait');
       try { await this.pause(ms, signal); } finally { done?.(); }
     };
     for (let retry = 0; ; retry++) {
-      if (signal?.aborted) throw signal.reason ?? new DOMException('The change was cancelled.', 'AbortError');
+      if (signal?.aborted) throw signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
       let receipt;
       try { receipt = await send(); }
       catch (error) {
