@@ -212,6 +212,7 @@ VIEWS = {
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
     "stack_positions": {"topic_id", "message_ids", "position_format"}, "stack_namer": {"message_id"}, "dossier_cover": {"message_id"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_trash": {"topic_id", "cursor", "limit"},
+    "dossier_archive": {"topic_id", "cursor", "limit"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 
@@ -309,6 +310,9 @@ def _view_arguments(name, args):
             if cursor != "":
                 from .topic_state import order_position
                 order_position(cursor)
+        elif name == "dossier_archive":
+            from .archive_projection import _cursor
+            _cursor(args)
         elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats"):
             if cursor != "":
                 _identifier(cursor, "cursor")
