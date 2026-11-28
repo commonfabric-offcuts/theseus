@@ -774,6 +774,8 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 .message-menu-list button:hover{background:var(--row-current)}
 .message-menu-list button:is([aria-pressed=true],[aria-checked=true]){background:var(--row-current);color:var(--ink)}
 .message-menu-list button:focus-visible{background:transparent}
+.message-menu-list .menu-check{contain:inline-size;block-size:1.5rem;padding:.2rem .85rem;line-height:1rem;font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root .message-menu-list button[aria-disabled=true],:root .message-menu-list.menu-sheet button[aria-disabled=true]:is(:hover,:focus,:active){background:transparent;color:var(--muted)}
 .notebook-drop-target{outline:2px solid var(--ink);outline-offset:2px;background:var(--soft)}
 .notebook-drop-preview{padding:.5rem;font-size:.85rem;color:var(--muted)}
 /* A menu item's glyph (glyphs.mjs, items 602 and 601): it follows the item's words in the document, so the row reads as

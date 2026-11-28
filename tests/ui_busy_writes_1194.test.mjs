@@ -91,7 +91,7 @@ test('recorded, conflict, lost, unreadable and refused-session outcomes do not r
   }
 });
 
-test('uploads retry the identical command and bytes; reads do not retry', async () => {
+test('uploads retry the identical command and bytes', async () => {
   const value = envelope(), original = structuredClone(value), blob = new Blob(['scratch image']), calls = [];
   const api = new Api('scratch', async (_path, options) => {
     calls.push(options); return calls.length === 1 ? response(busy, 503) : response(committed(original));
@@ -99,9 +99,31 @@ test('uploads retry the identical command and bytes; reads do not retry', async 
   assert.equal((await api.upload(value, blob)).status, 'committed');
   assert.deepEqual(calls.map(call => JSON.parse(call.headers['X-AIM-Command'])), [original, original]);
   assert.ok(calls.every(call => call.body === blob));
-  let reads = 0;
-  const reader = new Api('scratch', async () => { reads++; return response(busy, 503); }, async () => assert.fail());
-  await assert.rejects(reader.view('topic'), isBusy); assert.equal(reads, 1);
+});
+
+test('a busy page read waits and retries the same scoped request', async () => {
+  const delays = [], calls = [];
+  const refused = { recorded: false, error: { code: 'SERVER_BUSY', retryable: true } };
+  const answer = { instance_id: 'scratch', topic: { id: 't-123' } };
+  const api = new Api('scratch', async (path, { body, headers }) => {
+    calls.push([path, body, headers['X-AIM-Read-Class']]);
+    return calls.length <= 2 ? response(refused, 503) : response(answer);
+  }, async ms => delays.push(ms));
+  assert.deepEqual(await api.view('topic', { topic_id: 't-123' }, { readClass: 'foreground' }), answer);
+  assert.deepEqual(delays, [250, 750]);
+  assert.deepEqual(calls, Array(3).fill(['/api/view', JSON.stringify({ name: 'topic', args: { topic_id: 't-123' } }), 'foreground']));
+});
+
+test('busy bootstrap backoff is bounded and does not take a retry on authority refusal', async () => {
+  const delays = [];
+  let calls = 0;
+  const api = new Api('scratch', async () => { ++calls; return response(busy, 503); }, async ms => delays.push(ms));
+  await assert.rejects(api.bootstrap(), isBusy);
+  assert.deepEqual(delays, [250, 750, 1500]);
+  assert.equal(calls, 4);
+  api.fetcher = async () => { ++calls; return response({ recorded: false, error: { code: 'INVALID_BINDING' } }, 409); };
+  await assert.rejects(api.view('topic'), error => error.details.error.code === 'INVALID_BINDING');
+  assert.equal(calls, 5);
 });
 
 test('cancellation during a busy backoff prevents the next mutation', async () => {

@@ -213,6 +213,36 @@ class HTTPContractTests(unittest.TestCase):
                 self.store.release_read.set()
             self.assertEqual(blocked.result()[0], 200)
 
+    def test_connections_admit_twenty_concurrent_page_open_reads(self):
+        count = 20
+        # Let the test store admit the whole burst so this isolates the HTTP
+        # connection limit. Other tests cover read and write admission.
+        self.server.read_slots = threading.BoundedSemaphore(count)
+        entered = threading.Condition()
+        started = 0
+        read = self.store.view
+
+        def hold(actor, name, args):
+            nonlocal started
+            with entered:
+                started += 1
+                entered.notify_all()
+            self.store.release_read.wait(3)
+            return read(actor, name, args)
+
+        self.store.view = hold
+        with ThreadPoolExecutor(max_workers=count) as executor:
+            replies = [executor.submit(self.request, "/api/view", {
+                "name": "topic", "args": {"topic_id": "t%d" % index},
+            }) for index in range(count)]
+            try:
+                with entered:
+                    self.assertTrue(entered.wait_for(lambda: started == count, 2),
+                                    "all page views reach the store together")
+            finally:
+                self.store.release_read.set()
+            self.assertEqual([reply.result()[0] for reply in replies], [200] * count)
+
     def test_read_through_reports_never_take_a_command_slot(self):
         held = self.command(kind="topic.read_through", operation_id="through-held", args={"seq": 4, "hold": True})
         with ThreadPoolExecutor(max_workers=2) as executor:
