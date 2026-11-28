@@ -19,6 +19,7 @@ assert.ok(output);
 await mkdir(output, { recursive: true });
 const cells = [];
 let setup = null, browser, fixture, control, exit, errors;
+const diagnostics = [];
 // light: true marks a cell that needs the new hover Light, so a reader of cells.json can label live's reds there as the
 // expected absent-Light result and keep them apart from candidate regressions and setup.
 const record = (name, ok, error, light) => {
@@ -65,13 +66,13 @@ try {
   const openPage = async (context, setupTag) => {
     const page = await context.newPage(), pageErrors = [];
     page.setDefaultTimeout(8000);
-    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('pageerror', error => pageErrors.push(String(error?.stack ?? error)));
     await page.goto(origin + '/?topic=' + topic);
     await page.locator('body[data-ready=true]').waitFor();
     const sheet = page.locator(`#messages > .reply-stack[data-stack="${root}"] > .dossier-cover`);
     const field = name => sheet.locator(`[data-cover-quote-part="${text[name].part}"]`).first();
     try { for (const name of Object.keys(text)) await field(name).waitFor(); }
-    catch (error) { setup = `SETUP ${setupTag}: a cover field with its existing quote binding did not show: ${error.message}`; throw error; }
+    catch (error) { setup = `SETUP ${setupTag}: a cover field with its existing quote binding did not show: ${error?.stack ?? error}`; throw error; }
     const lit = () => page.evaluate(() => [...(globalThis.CSS?.highlights?.get('cover-lit-passage') ?? [])].map(range => range.toString().trim()));
     const hover = async locator => {
       await locator.scrollIntoViewIfNeeded();
@@ -109,10 +110,10 @@ try {
     const cell = async (name, fn, light = true) => {
       let view;
       try { view = await openPage(context, tag); }
-      catch (error) { if (!setup) setup = `SETUP ${tag} ${name}: ${error.message}`; throw error; }
+      catch (error) { if (!setup) setup = `SETUP ${tag} ${name}: ${error?.stack ?? error}`; throw error; }
       try { await fn(view); assert.deepEqual(view.pageErrors, [], 'no page errors'); record(`${tag}: ${name}`, true, null, light); }
       catch (error) { record(`${tag}: ${name}`, false, error, light); await view.page.screenshot({ path: join(output, `fail-${width}-${scheme}-${cells.length}.png`) }).catch(() => {}); }
-      finally { await view.page.close().catch(() => {}); }
+      finally { await view.page.close().catch(error => diagnostics.push({ at: `page.close ${tag} ${name}`, error: String(error?.stack ?? error) })); }
     };
     try {
       await cell('nothing is lit before a pointer moves', async ({ lit }) => assert.deepEqual(await lit(), []), false);
@@ -128,7 +129,7 @@ try {
         await lights('stands'); await page.mouse.wheel(0, 40); await page.waitForTimeout(150);
         assert.deepEqual(await lit(), []);
       });
-      await cell('window blur turns an existing Light out', async ({ page, lights, lit }) => {
+      await cell('a modeled window blur event (dispatched, not native focus loss) turns an existing Light out', async ({ page, lights, lit }) => {
         await lights('payload'); await page.evaluate(() => window.dispatchEvent(new Event('blur')));
         assert.deepEqual(await lit(), []);
       });
@@ -150,7 +151,8 @@ try {
           const copy = await page.evaluate(() => /mac|iphone|ipad|ipod/i.test(navigator.userAgentData?.platform || navigator.platform)) ? 'Meta+c' : 'Control+c';
           await page.evaluate(() => navigator.clipboard.writeText(''));
           await page.keyboard.press(copy);
-          await page.waitForFunction(t => navigator.clipboard.readText().then(got => got === t), text[name].lit, { timeout: 3000 });
+          // Copy writes the authored excerpt (Markdown kept), not the painted text.
+          await page.waitForFunction(t => navigator.clipboard.readText().then(got => got === t), text[name].excerpt, { timeout: 3000 });
         });
         await cell('a native mouse-drag selection wins over a lit passage', async ({ page, lights, field, lit }) => {
           await lights('payload');
@@ -228,7 +230,7 @@ try {
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       const words = page.locator(`#messages > .reply-stack[data-stack="${root}"] > .dossier-cover [data-cover-quote-part="stands"]`).first();
-      try { await words.waitFor(); } catch (error) { setup = `SETUP touch: ${error.message}`; throw error; }
+      try { await words.waitFor(); } catch (error) { setup = `SETUP touch: ${error?.stack ?? error}`; throw error; }
       const litCount = () => page.evaluate(() => [...(globalThis.CSS?.highlights?.get('cover-lit-passage') ?? [])].length);
       try {
         await words.tap();
@@ -251,12 +253,13 @@ try {
 } catch (error) {
   if (!setup) setup = `SETUP: ${String(error?.stack ?? error)}`;
 } finally {
-  await browser?.close().catch(() => {});
+  await browser?.close().catch(error => diagnostics.push({ at: 'browser.close', error: String(error?.stack ?? error) }));
   let result = null;
   if (fixture) { fixture.stdin.end(); result = await exit; }
-  await writeFile(join(output, 'cells.json'), JSON.stringify({ setup, cells, fixture: result }, null, 2) + '\n');
+  const fixtureErrors = errors ? errors() : null;
+  await writeFile(join(output, 'cells.json'), JSON.stringify({ setup, cells, fixture: result, fixtureErrors, diagnostics }, null, 2) + '\n');
   console.log(setup ?? `cells ${cells.filter(c => c.ok).length} pass, ${cells.filter(c => !c.ok).length} fail`);
-  const fixtureClean = result && result.code === 0 && result.signal === null && errors?.() === '';
+  const fixtureClean = result && result.code === 0 && result.signal === null && fixtureErrors === '';
   if (setup || !fixtureClean) process.exit(3);
   process.exit(cells.some(c => !c.ok) ? 1 : 0);
 }
