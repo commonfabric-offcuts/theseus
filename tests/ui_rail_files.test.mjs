@@ -75,3 +75,49 @@ test('a file batch sends one ordinary message and the reopened control checks th
   assert.equal(f.sends.length, 3);
   assert.equal(f.storage.size, 0);
 });
+
+function holdUpload(api) {
+  const upload = api.upload;
+  let release;
+  const waiting = new Promise(resolve => {
+    api.upload = request => new Promise(done => {
+      release = async () => done(await upload(request));
+      resolve();
+    });
+  });
+  return { waiting, release: () => release() };
+}
+
+test('a publication receipt after Cancel cannot recreate its saved post', async () => {
+  const f = fixture(), files = new RailFiles(f.rail), upload = holdUpload(f.rail.handles.api);
+  files.add.onclick(click);
+  files.input.files = [new File(['one'], 'one.txt')];
+  const sending = files.input.onchange();
+  await upload.waiting;
+  files.cancel.onclick();
+  await upload.release();
+  await sending;
+  assert.equal(f.storage.size, 0);
+  assert.equal(files.batch(f.rail.handles), null);
+  assert.deepEqual(f.sends.map(r => r.kind), ['media.begin']);
+});
+
+test('a completed upload repaints Retry in a newly opened view of the original topic', async () => {
+  const f = fixture(), files = new RailFiles(f.rail), original = f.rail.handles;
+  const upload = holdUpload(original.api);
+  files.add.onclick(click);
+  files.input.files = [new File(['one'], 'one.txt')];
+  const sending = files.input.onchange();
+  await upload.waiting;
+  f.rail.handles = { ...original, topic: { id: 'topic-b' } };
+  files.paint();
+  assert.equal(files.add.disabled, false);
+  f.rail.handles = { ...original };
+  files.paint();
+  assert.equal(files.retry.hidden, true);
+  await upload.release();
+  await sending;
+  assert.equal(files.retry.hidden, false);
+  assert.equal(f.storage.size, 0);
+  assert.deepEqual(f.sends.map(r => r.kind), ['media.begin']);
+});

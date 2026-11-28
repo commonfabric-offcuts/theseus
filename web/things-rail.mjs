@@ -222,7 +222,10 @@ export class ThingsRail {
     for (const [key, label] of SECTIONS) {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
-      const summary = element(doc, 'summary', {}, disclosure, element(doc, 'span', { className: 'things-section-name', textContent: label }), sum);
+      const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
+      const summary = element(doc, 'summary', {}, disclosure, name);
+      if (key === 'images') name.append(' ', sum);
+      else summary.append(sum);
       const details = element(doc, 'details', { className: 'things-sec', hidden: true }, summary, body);
       details.dataset.key = key;
       body.id = 'things-' + key + '-body';

@@ -78,7 +78,7 @@ export class RailFiles {
       const handles = rail.handles, batch = this.batch(handles);
       if (!batch || !this.cancellable(batch)) return;
       batch.controller.abort();
-      this.clearBatch(handles);
+      this.clearBatch(handles, batch);
       this.paint();
       this.add.focus();
     };
@@ -114,8 +114,9 @@ export class RailFiles {
     return batch;
   }
 
-  clearBatch(handles) {
+  clearBatch(handles, batch) {
     const key = this.key(handles);
+    if (this.batches.get(key) !== batch) return;
     this.batches.delete(key);
     try { this.rail.win.sessionStorage?.removeItem(key); } catch { /* The exact post can still be checked again. */ }
   }
@@ -131,7 +132,7 @@ export class RailFiles {
     const text = available && (words || batch?.error || (batch?.running ? 'Adding files…' : ''));
     showLine(this.line, text || '');
     this.status.hidden = !text;
-    this.retry.hidden = !batch?.error || batch.terminal;
+    this.retry.hidden = !batch?.error || Boolean(batch.terminal);
     this.cancel.hidden = !batch || !this.cancellable(batch);
   }
 
@@ -140,9 +141,16 @@ export class RailFiles {
     batch.running = true;
     batch.error = '';
     batch.attempted ??= new Set();
-    const current = () => this.rail.handles === handles && this.available(handles);
+    const key = this.key(handles);
+    const ownsBatch = () => this.batches.get(key) === batch;
+    const current = () => this.rail.handles === handles && this.available(handles) && ownsBatch();
+    const showingTopic = () => this.available() && this.key(this.rail.handles) === key;
     const signal = batch.controller.signal;
+    const requireCurrent = () => {
+      if (signal.aborted || !current()) throw Error('Return to this topic to finish adding the files.');
+    };
     const confirm = async (envelope, send) => {
+      requireCurrent();
       let receipt;
       if (batch.attempted.has(envelope.operation_id)) {
         receipt = await handles.api.view('operation', { operation_id: envelope.operation_id }, { signal });
@@ -150,7 +158,7 @@ export class RailFiles {
           throw Error('The saved request could not be checked.');
         if (receipt.status !== 'unknown' || receipt.recorded !== false) return checkReceipt(receipt, envelope);
       }
-      if (signal.aborted || !current()) throw Error('Return to this topic to finish adding the files.');
+      requireCurrent();
       batch.attempted.add(envelope.operation_id);
       if (envelope === batch.post) this.paint();
       return checkReceipt(await send(), envelope);
@@ -185,17 +193,22 @@ export class RailFiles {
             throw Error('The uploaded file did not match the selection.');
           attachments.push({ id });
         }
+        requireCurrent();
         batch.post = request(handles.bootstrap, 'message.post', { topic_id: handles.topic.id },
           { body: describe(attachments.length), attachments });
       }
-      this.rail.win.sessionStorage?.setItem(this.key(handles), JSON.stringify(batch.post));
+      requireCurrent();
+      this.rail.win.sessionStorage?.setItem(key, JSON.stringify(batch.post));
       const result = await confirm(batch.post, () => handles.api.command(batch.post));
       if (typeof result?.message_id !== 'string' || result.topic?.id !== handles.topic.id)
         throw Error('The file message could not be confirmed.');
-      this.clearBatch(handles);
-      if (current()) { this.rail.changed(); this.paint(batch.post.args.body); }
+      this.clearBatch(handles, batch);
+      if (showingTopic()) { this.rail.changed(); this.paint(); }
     } catch (error) {
-      if (!signal.aborted) { batch.error = error.message; if (current()) this.paint(); }
-    } finally { batch.running = false; }
+      if (!signal.aborted) batch.error = error.message;
+    } finally {
+      batch.running = false;
+      if (ownsBatch() && showingTopic()) this.paint();
+    }
   }
 }
