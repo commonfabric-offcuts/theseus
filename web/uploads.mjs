@@ -1,6 +1,6 @@
 import { currentImages, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
-const digest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
 const newAttempt = (role, contentType) => ({ role, media_id: crypto.randomUUID(), begin_operation_id: crypto.randomUUID(),
   publish_operation_id: crypto.randomUUID(), content_type: contentType, phase: 'captured', begin_envelope: null,
   publish_envelope: null, begin_response: null, publish_response: null, last_attempt_error: null, ready_descriptor: null });
@@ -110,7 +110,7 @@ export class Uploads {
     if (!e.bytes_ref || e.bytes_state !== 'durable') throw Error('Retained image bytes are unavailable.');
     const row = await this.journal.readBytes(this.editor.key, e.bytes_ref);
     if (!this.valid() || row?.blob?.size !== e.file.size || ['name', 'size', 'type', 'last_modified'].some(k => row.metadata?.[k] !== e.file[k])) throw Error('Retained image bytes do not match this selection.');
-    const hash = await digest(row.blob);
+    const hash = await fileDigest(row.blob);
     if (e.file.sha256 && e.file.sha256 !== hash) throw Error('Retained image bytes do not match their digest.');
     return { blob: row.blob, hash };
   }
