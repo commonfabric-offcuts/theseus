@@ -6,6 +6,10 @@ SQLite-busy replies. A full queue and an expired permit request count as
 refusals. Disconnected requests do not. Wait time ends at grant or
 refusal, before the Core read begins.
 
+Health names turned-away reads in its top summary. It reads again when
+the displayed counts are due to change so the notice clears while the
+page stays open, even between board commits.
+
 The row also shows the longest observed completed SQLite write hold in
 that minute. The category identifies a Core command, read exposure, or
 runner state update. Timing starts after SQLite grants the write

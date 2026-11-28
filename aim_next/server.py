@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal
-from .database_contention import ReadWaits
+from .database_contention import ReadWaits, WINDOW_SECONDS, refresh_after_ms
 from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed
@@ -327,13 +327,23 @@ class BusyAnswers:
         self.lock = threading.Lock()
         self.seconds = {}
 
+    def _prune(self, second):
+        self.seconds = {stamp: count for stamp, count in self.seconds.items()
+                        if second - WINDOW_SECONDS < stamp <= second}
+
     def count(self, *, add=False):
         with self.lock:
             now = int(self.clock())
-            self.seconds = {second: count for second, count in self.seconds.items() if now - 60 < second <= now}
+            self._prune(now)
             if add:
                 self.seconds[now] = self.seconds.get(now, 0) + 1
             return sum(self.seconds.values())
+
+    def snapshot(self):
+        with self.lock:
+            now = self.clock()
+            self._prune(int(now))
+            return sum(self.seconds.values()), refresh_after_ms(now, self.seconds)
 
 
 class AIMHTTPServer(ThreadingHTTPServer):
@@ -697,11 +707,14 @@ class Handler(BaseHTTPRequestHandler):
                 begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
+                busy, busy_refresh = self.server.busy_answers.snapshot()
                 result = dict(result, server={"started_ms": self.server.started_ms, "pid": os.getpid(),
                                               "live_feed": self.server.live_feed is not None,
-                                              "database_busy_last_minute": self.server.busy_answers.count()})
+                                              "database_busy_last_minute": busy})
                 if admission is not None:
-                    result["server"]["read_contention"] = admission.contention()
+                    waits = admission.contention()
+                    refresh = (delay for delay in (busy_refresh, waits.pop("refresh_in_ms")) if delay is not None)
+                    result["server"].update(read_contention=waits, contention_refresh_in_ms=min(refresh, default=None))
         self._json_response(200, result)
 
     def _upload_framing(self):

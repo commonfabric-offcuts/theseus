@@ -14,6 +14,7 @@ const at = (ms, now) => shownTime(ms, now);
 const faultWords = fault => fault ? ` (${fault.exception_class}: ${fault.message})` : '';
 const WRITE_CATEGORY = Object.freeze({ command: 'Core command', read_exposure: 'Read exposure', runner: 'Runner state update' });
 const lockDuration = value => value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${value} ms`;
+const readsTurnedAway = n => plural(n, 'read turned away', 'reads turned away');
 // Agents whose failures began this close together began failing for one reason.
 const TOGETHER_MS = 2 * 60 * 1000;
 
@@ -171,10 +172,11 @@ export function healthLines(answer, { now, feed } = {}) {
     const live = feedLost(feed) ? 'live updates lost' : server.live_feed ? 'live updates on' : 'no live updates';
     const details = [`It serves database version ${answer.schema_version}.`];
     if (!server.read_contention && Number.isInteger(server.database_busy_last_minute)) details.push(`${server.database_busy_last_minute} database-busy replies in the last minute. This count resets when the server restarts.`);
-    if (!server.live_feed) details.push('Without live updates, this page and the Health link read again only when opened or shown, and a runner that stops answering is told to the team by the next act, not at the moment.');
+    if (!server.live_feed) details.push('Without live updates, this page and the Health link read again when opened or shown, and a runner that stops answering is told to the team by the next act, not at the moment.');
     lines.push({ group: 'Theseus', key: 'server', label: 'Server', summary: `Answering since ${at(server.started_ms, now)} · ${live}`, details, bad: feedLost(feed) });
     const waits = server.read_contention;
     if (waits && Number.isInteger(server.database_busy_last_minute)) {
+      const busy = server.database_busy_last_minute;
       const writer = answer.longest_database_write;
       const category = Object.hasOwn(WRITE_CATEGORY, writer?.category) && WRITE_CATEGORY[writer.category];
       const measurements = [];
@@ -183,7 +185,9 @@ export function healthLines(answer, { now, feed } = {}) {
         ? `Longest observed write hold ${lockDuration(writer.hold_ms)} · ${category}.`
         : 'No completed write hold was observed.');
       lines.push({ group: 'Theseus', key: 'database-contention', label: 'Database contention',
-        summary: `${plural(waits.lane_refusals, 'read refusal')} · ${plural(server.database_busy_last_minute, 'busy reply', 'busy replies')} in the last minute`,
+        summary: waits.lane_refusals || busy
+          ? `${readsTurnedAway(waits.lane_refusals)} · ${plural(busy, 'busy reply', 'busy replies')} in the last minute`
+          : 'None in the last minute',
         details: measurements, bad: false });
     }
   }
@@ -246,6 +250,7 @@ export class HealthPage {
     Object.assign(this, { host, read, control, feed, now, doc });
     this.controlling = new Set(); this.controlError = null;
     this.answer = null; this.open = new Set(); this.failed = false;
+    this.refresh = () => this.load();
     // The commit the answer is true at, and the commit the live feed named when it last came back (health-light.mjs).
     this.seq = -1; this.known = -1; this.floor = -1;
   }
@@ -260,6 +265,7 @@ export class HealthPage {
   }
 
   async load() {
+    clearTimeout(this.contentionTimer);
     const started = this.known;
     try {
       const answer = await this.read();
@@ -268,6 +274,13 @@ export class HealthPage {
       // A server that does not name the commit: the commit known when the read began.
       this.seq = Number.isSafeInteger(answer.commit_seq) ? answer.commit_seq : started;
       this.failed = false;
+      const delay = answer.server?.contention_refresh_in_ms;
+      clearTimeout(this.contentionTimer);
+      if (Number.isInteger(delay) && delay > 0 && delay <= 60000) {
+        this.contentionTimer = setTimeout(() => {
+          if (this.doc.visibilityState !== 'hidden') void this.refresh();
+        }, delay);
+      }
     } catch (error) {
       this.failed = error?.message || 'Health could not be read.';
     }
@@ -298,6 +311,8 @@ export class HealthPage {
     top.setAttribute('role', 'status');
     if (problems.length) for (const words of problems) top.append(this.el('p', words));
     else top.append(this.el('p', 'Everything is working: the agent runner is sending wakes and they are getting through.'));
+    const refused = this.answer.server?.read_contention?.lane_refusals;
+    if (refused > 0) top.append(this.el('p', `The database was briefly busy: ${readsTurnedAway(refused)}.`));
     parts.push(top);
     let group = null;
     const lines = this.el('div', undefined, 'health-lines');

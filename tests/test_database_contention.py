@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from aim_next.database_contention import ReadWaits, longest_write, record_write
-from aim_next.server import ReadAdmission, RequestError
+from aim_next.server import BusyAnswers, ReadAdmission, RequestError
 
 
 class DatabaseContentionCase(unittest.TestCase):
@@ -20,16 +20,31 @@ class DatabaseContentionCase(unittest.TestCase):
         with self.assertRaises(ConnectionResetError):
             admission.acquire('foreground', 10, disconnected=lambda: True, arrived=-2)
         admission.release(active)
-        self.assertEqual(admission.contention(), {'lane_refusals': 1, 'longest_wait_ms': 5000})
+        self.assertEqual(admission.contention(), {'lane_refusals': 1, 'longest_wait_ms': 5000,
+                                                  'refresh_in_ms': 60000})
         now = 65
-        self.assertEqual(admission.contention(), {'lane_refusals': 0, 'longest_wait_ms': None})
+        self.assertEqual(admission.contention(), {'lane_refusals': 0, 'longest_wait_ms': None,
+                                                  'refresh_in_ms': None})
 
     def test_read_window_keeps_the_longest_granted_wait(self):
         waits = ReadWaits()
         waits.record(1, 0.5, False)
         waits.record(2, 1.75, False)
-        self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'longest_wait_ms': 500})
-        self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'longest_wait_ms': 250})
+        self.assertEqual(waits.snapshot(60), {'lane_refusals': 0, 'longest_wait_ms': 500, 'refresh_in_ms': None})
+        self.assertEqual(waits.snapshot(61), {'lane_refusals': 0, 'longest_wait_ms': 250, 'refresh_in_ms': None})
+
+    def test_busy_replies_offer_their_next_window_change(self):
+        now = 10.5
+        answers = BusyAnswers(clock=lambda: now)
+        answers.count(add=True)
+        now = 12
+        answers.count(add=True)
+        now = 69.75
+        self.assertEqual(answers.snapshot(), (2, 250))
+        now = 70
+        self.assertEqual(answers.snapshot(), (1, 2000))
+        now = 72
+        self.assertEqual(answers.snapshot(), (0, None))
 
     def test_writer_aggregate_keeps_only_each_seconds_maximum_and_expires(self):
         with tempfile.TemporaryDirectory() as temporary:

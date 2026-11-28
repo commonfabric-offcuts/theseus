@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -20,6 +21,11 @@ def _recent(buckets, now):
             if now - WINDOW_SECONDS < second <= now}
 
 
+def refresh_after_ms(now, seconds):
+    first = min(seconds, default=None)
+    return None if first is None else max(1, math.ceil((first + WINDOW_SECONDS - now) * 1000))
+
+
 class ReadWaits:
     """Use under the read admission lock."""
 
@@ -34,9 +40,10 @@ class ReadWaits:
         self.buckets[second] = (refusals + int(refused), max(maximum, wait_ms))
 
     def snapshot(self, now):
-        values = _recent(self.buckets, int(now)).values()
-        return {'lane_refusals': sum(count for count, _ in values),
-                'longest_wait_ms': max((wait for _, wait in values), default=None)}
+        recent = _recent(self.buckets, int(now))
+        return {'lane_refusals': sum(count for count, _ in recent.values()),
+                'longest_wait_ms': max((wait for _, wait in recent.values()), default=None),
+                'refresh_in_ms': refresh_after_ms(now, (second for second, (count, _) in recent.items() if count))}
 
 
 def _filename(path):
