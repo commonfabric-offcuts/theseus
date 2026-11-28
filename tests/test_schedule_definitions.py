@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import sqlite3
 from unittest.mock import patch
 
@@ -268,3 +269,120 @@ class ScheduleDefinitionCase(ReaderCase):
         with patch("aim_next.schedule_definitions._now_ms", return_value=due):
             self.assertEqual(self.store._pin_due_schedule("owner", "room-check", 1), run)
         self.assertEqual(self.public_state(), before)
+
+    def pin_for_delivery(self):
+        due = self.committed(self.save(0))["due_ms"]
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            return self.store._pin_due_schedule("owner", "room-check", 1)
+
+    def test_a_pinned_run_recovers_before_send_and_read_ack_leaves_it_unfinished(self):
+        self.participation("agent-b", True)
+        run_id = self.pin_for_delivery()["run_id"]
+        operation = "schedule-send:" + run_id
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE actor_id='theseus' AND id=?", (operation,)), [])
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus' AND operation_id=?", (operation,)), [])
+        self.committed(self.save(1, agent_id="agent-b",
+                                 reply_target={"topic_id": self.conversation_id(), "message_ref": None}))
+
+        reopened = type(self.store)(self.path, "test-instance", expected_binding=self.binding)
+        with self.assertRaises(Refusal) as caught:
+            reopened._deliver_schedule_run("agent-a", "room-check", 1)
+        self.assertEqual(caught.exception.code, "FORBIDDEN")
+        with self.assertRaises(Refusal) as caught:
+            reopened._deliver_schedule_run("owner", "room-check", 2)
+        self.assertEqual(caught.exception.code, "REVISION_CONFLICT")
+        self.assertEqual(caught.exception.current_versions, {"schedule_revision": 1})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receipt, retry = pool.map(lambda store: store._deliver_schedule_run("owner", "room-check", 1),
+                                      (self.store, reopened))
+        self.assertEqual(receipt, retry)
+        delivered = self.committed(receipt)
+        self.assertEqual(receipt["operation_id"], operation)
+        self.assertEqual(delivered["run_id"], run_id)
+        delivery_id, message_id = delivered["delivery_id"], delivered["message_id"]
+        self.assertEqual(self.sql("SELECT id,topic_id,reply_to,body FROM messages "
+                                  "WHERE author_id='theseus' AND operation_id=?", (operation,)),
+                         [(message_id, "t1", None, "Scheduled run `%s`." % run_id)])
+        item = reopened.view("agent-a", "delivery", {"delivery_id": delivery_id})["item"]
+        self.assertEqual((item["message_id"], item["recipient_id"], item["state"], item["reasons"]),
+                         (message_id, "agent-a", "pending", ["addressed", "subscription"]))
+        self.assertEqual(self.sql("SELECT recipient_id,state FROM deliveries WHERE message_id=? ORDER BY recipient_id",
+                                  (message_id,)), [("agent-a", "pending"), ("agent-b", "acknowledged"),
+                                                   ("owner", "acknowledged")])
+
+        pinned = self.sql("SELECT * FROM schedule_runs WHERE id=?", (run_id,))
+        self.assertTrue(self.committed(self.command("delivery.ack", target={"delivery_id": delivery_id},
+                                                   actor="agent-a"))["acknowledged"])
+        self.assertEqual(reopened.view("agent-a", "delivery", {"delivery_id": delivery_id})["item"]["state"],
+                         "acknowledged")
+        self.assertEqual(reopened._deliver_schedule_run("owner", "room-check", 1), receipt)
+        with self.assertRaises(Refusal) as caught:
+            reopened._deliver_schedule_run("agent-a", "room-check", 1)
+        self.assertEqual(caught.exception.code, "FORBIDDEN")
+        self.assertEqual(self.sql("SELECT * FROM schedule_runs WHERE id=?", (run_id,)), pinned)
+
+    def test_delivery_and_receipt_roll_back_together_before_commit(self):
+        run_id = self.pin_for_delivery()["run_id"]
+        before = self.public_state()
+        publish = self.store._publish
+
+        def interrupt_after_publication(db, *args, **kwargs):
+            result, _ = publish(db, *args, **kwargs)
+            self.assertIsNotNone(db.execute("SELECT id FROM deliveries WHERE message_id=?",
+                                           (result["message_id"],)).fetchone())
+            raise RuntimeError("interrupted before operation receipt")
+
+        with patch.object(self.store, "_publish", side_effect=interrupt_after_publication):
+            with self.assertRaisesRegex(RuntimeError, "before operation receipt"):
+                self.store._deliver_schedule_run("owner", "room-check", 1)
+        self.assertEqual(self.public_state(), before)
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE actor_id='theseus'"), [])
+        self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [(run_id,)])
+        reopened = type(self.store)(self.path, "test-instance", expected_binding=self.binding)
+        self.assertEqual(self.committed(reopened._deliver_schedule_run("owner", "room-check", 1))["run_id"], run_id)
+
+    def test_a_lost_commit_result_recovers_the_same_receipt_without_sending(self):
+        run_id = self.pin_for_delivery()["run_id"]
+        write = self.store._operator_write
+
+        def lose_result(*args, **kwargs):
+            write(*args, **kwargs)
+            raise TimeoutError("result lost after commit")
+
+        with patch.object(self.store, "_operator_write", side_effect=lose_result):
+            with self.assertRaisesRegex(TimeoutError, "after commit"):
+                self.store._deliver_schedule_run("owner", "room-check", 1)
+        operations = self.sql("SELECT id,outcome FROM operations WHERE actor_id='theseus'")
+        self.assertEqual(len(operations), 1)
+        [(operation, recorded)] = operations
+        self.assertEqual(operation, "schedule-send:" + run_id)
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "config"},
+                                    {"item_revision": 1}, actor="agent-a"))
+        before = self.public_state()
+        reopened = type(self.store)(self.path, "test-instance", expected_binding=self.binding)
+        with patch.object(reopened, "_publish", side_effect=AssertionError("already sent")):
+            self.assertEqual(reopened._deliver_schedule_run("owner", "room-check", 1), json.loads(recorded))
+        self.assertEqual(self.public_state(), before)
+
+    def test_a_first_send_refuses_missing_runs_lost_reach_and_closed_destinations(self):
+        due = self.committed(self.save(0))["due_ms"]
+        with self.assertRaises(Refusal) as caught:
+            self.store._deliver_schedule_run("owner", "room-check", 1)
+        self.assertEqual(caught.exception.code, "FORBIDDEN")
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            self.store._pin_due_schedule("owner", "room-check", 1)
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "config"},
+                                    {"item_revision": 1}, actor="agent-a"))
+        with self.assertRaises(Refusal) as caught:
+            self.store._deliver_schedule_run("owner", "room-check", 1)
+        self.assertEqual((caught.exception.code, caught.exception.details["pin"]), ("PAGE_DELETED", "config_ref"))
+        self.committed(self.command("memory.delete", {"deleted": False}, {"item_id": "config"},
+                                    {"item_revision": 2}, actor="agent-a"))
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("outcome.end_set", {"state": "archived"}, {"workspace_id": "w1"},
+                                    {"workspace_revision": version}))
+        with self.assertRaises(Refusal) as caught:
+            self.store._deliver_schedule_run("owner", "room-check", 1)
+        self.assertEqual(caught.exception.code, "OUTCOME_ARCHIVED")
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE actor_id='theseus'"), [])
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus'"), [])

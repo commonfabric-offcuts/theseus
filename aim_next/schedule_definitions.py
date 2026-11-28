@@ -2,13 +2,15 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import re
 import uuid
 
 from . import message_edit, removal
-from .contract import Refusal, _identifier, _json, _revision
+from .contract import Refusal, StoreError, _identifier, _json, _revision
 from .delivery import _now_ms
+from .health import HEALTH_ACTOR
 
 
 SCHEDULE_UP = [
@@ -161,6 +163,66 @@ class ScheduleDefinitions:
 
         self._operator_write(write, "pinned", "schedule run")
         return result
+
+    def _deliver_schedule_run(self, actor, schedule_id, schedule_revision):
+        """Commit or reconcile the scheduled notice for a private Core run."""
+        _identifier(schedule_id, "schedule_id")
+        if not _exact_revision(schedule_revision):
+            raise Refusal("INVALID_ARGUMENT", "Choose an exact positive schedule revision")
+        receipt = None
+
+        def write(db):
+            nonlocal receipt
+            self._actor(db, actor)
+            self._schedule_owner(db, actor, schedule_id)
+            run = db.execute("SELECT id,schedule_revision FROM schedule_runs WHERE schedule_id=? AND logical_slot=?",
+                             (schedule_id, _ONCE_SLOT)).fetchone()
+            if run is None:
+                raise Refusal("FORBIDDEN", "No readable scheduled run")
+            if run["schedule_revision"] != schedule_revision:
+                raise Refusal("REVISION_CONFLICT", "The one-time slot is pinned to a different schedule revision",
+                              {"schedule_revision": run["schedule_revision"]})
+            run_id = run["id"]
+            operation = "schedule-send:" + run_id
+            envelope = {"v": 1, "instance_id": self.instance_id, "kind": "schedule.deliver",
+                        "operation_id": operation, "target": {"run_id": run_id}}
+            fingerprint = hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
+            previous = db.execute("SELECT fingerprint,outcome FROM operations WHERE actor_id=? AND id=?",
+                                  (HEALTH_ACTOR, operation)).fetchone()
+            if previous is not None:
+                if previous["fingerprint"] != fingerprint:
+                    raise Refusal("OPERATION_PAYLOAD_MISMATCH", "The scheduled send already names a different operation")
+                receipt = json.loads(previous["outcome"])
+                return False
+
+            row = self._schedule_row(db, schedule_id, run["schedule_revision"])
+            definition = json.loads(row["definition"])
+            self._schedule_reach(db, actor, definition, _now_ms())
+            topic_id = definition["reply_target"]["topic_id"]
+            topic = self._topic(db, actor, topic_id)
+            self._refuse_if_closed(db, actor, topic["workspace_id"])
+            if not self._health_author(db):
+                raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
+
+            agent = definition["agent_id"]
+            snapshot = {"body": "Scheduled run `%s`." % run_id, "intent": "tell",
+                        "attachments": [], "quotes": [], "addressees": [agent]}
+            # The addressed delivery is work. Ordinary subscribers receive a settled notice.
+            result, affected = self._publish(db, HEALTH_ACTOR, operation, topic_id, snapshot,
+                                             topic=topic, record_only=True)
+            message_id = result["message_id"]
+            delivery = db.execute("SELECT id,state FROM deliveries WHERE message_id=? AND recipient_id=? AND revision=1",
+                                  (message_id, agent)).fetchone()
+            if delivery is None or delivery["state"] != "pending":
+                raise StoreError("The scheduled notice did not queue its addressed delivery")
+            receipt = self._receipt(envelope, "committed", True,
+                                    {"run_id": run_id, "message_id": message_id, "delivery_id": delivery["id"]}, affected)
+            db.execute("INSERT INTO operations (actor_id,id,fingerprint,kind,outcome) VALUES (?,?,?,?,?)",
+                       (HEALTH_ACTOR, operation, fingerprint, envelope["kind"], _json(receipt)))
+            return True
+
+        self._operator_write(write, "delivered", "scheduled delivery")
+        return receipt
 
     def _command_schedule_save(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
