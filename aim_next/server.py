@@ -457,14 +457,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             idle.release()
 
-    def _send(self, status: int, body: bytes, content_type: str, *, static=False, immutable=False):
-        self._headers(status, content_type, len(body), static=static, immutable=immutable)
+    def _send(self, status: int, body: bytes, content_type: str, *, static=False, immutable=False, gzip_variant=False, encoded=False):
+        self._headers(status, content_type, len(body), static=static, immutable=immutable, gzip_variant=gzip_variant, encoded=encoded)
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _headers(self, status: int, content_type: str, length=None, *, static=False, immutable=False):
+    def _headers(self, status: int, content_type: str, length=None, *, static=False, immutable=False, gzip_variant=False, encoded=False):
         # Only unambiguously empty requests to public assets reuse a connection.
         # Parser refusals may precede headers; duplicate fields still count.
         headers = getattr(self, 'headers', None)
@@ -477,6 +477,10 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = not keep
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if gzip_variant:
+            self.send_header("Vary", "Accept-Encoding")
+        if encoded:
+            self.send_header("Content-Encoding", "gzip")
         if length is not None:
             self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "public, max-age=31536000, immutable" if immutable else "no-store")
@@ -946,14 +950,18 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             raise RequestError(404, "NOT_FOUND", "No such endpoint.")
         name = unquote(path)
-        body = self.server.build.asset(name, urlsplit(self.path).query)
+        query = urlsplit(self.path).query
+        body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
         if name.lstrip("/") in ("", "index.html"):
             body = body.replace(b"__AIM_SESSION_TOKEN__", html.escape(self.server.session_token, quote=True).encode())
             name = "index.html"
-        self._send(200, body, mimetypes.guess_type(name)[0] or "application/octet-stream",
-                   static=True, immutable=name.startswith(web_build.PREFIX + self.server.build.stamp + '/'))
+        packed = self.server.build.gzip_asset(name, query)
+        encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
+        self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
+                   static=True, immutable=name.startswith(web_build.PREFIX + self.server.build.stamp + '/'),
+                   gzip_variant=packed is not None, encoded=encoded)
 
     def _live_handshake(self):
         """Accept a WebSocket for the live feed, or refuse it with the usual JSON error.
