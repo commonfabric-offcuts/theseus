@@ -46,6 +46,9 @@ class AgentPostingCarryCase(ReaderCase):
             ("> Quoted text?\n\n**Ship or wait?**", True),
             ("> Ship or wait?", False),
             ("~~~markdown\nShip or wait?\n~~~", False),
+            ("~~~sample~~~\n\nShip or wait?", True),
+            ("\x60\x60\x60sample\x60\x60\x60\n\nShip or wait?", True),
+            ("Ship now or after 5 p.m. tomorrow?", True),
             ("Ship or wait?\nI will check tomorrow.", False),
             ("I can ship or wait. What time?", False),
             ("What is the order?", False),
@@ -106,6 +109,40 @@ class AgentPostingCarryCase(ReaderCase):
                     "--divergence-reason", "Separate fixture question", "Ship or wait?", actor=actor)
                 self.assertEqual(code, 0, stderr)
                 self.assertNotIn("--ask-wait with options and a default", stdout + stderr)
+
+    def test_target_ask_in_advises_only_plain_qualifying_published_asks(self):
+        code, _, stderr = self.run_cli("target", "w1", "Initial target.")
+        self.assertEqual(code, 0, stderr)
+        body = "Ship or wait?"
+        for name, as_json, choices in [("plain", False, []), ("structured", True, []),
+                                        ("explicit", False, ["Ship", "Wait"])]:
+            with self.subTest(name=name):
+                topic_id = "target-" + name
+                opening = {"opening_id": "opening-" + name}
+                self.committed(self.command("opening.save", {
+                    "workspace_id": "w1", "topic_id": topic_id, "title": topic_id,
+                    "participants": ["agent-a"], "body": "", "attachments": [],
+                }, target=opening, expected={"opening_revision": 0}))
+                self.committed(self.command("opening.publish", {}, target=opening,
+                                            expected={"opening_revision": 1}))
+                wait = self.wait(None)
+                wait["questions"][0].update(text=body, options=choices,
+                    default=choices[0] if choices else None, reason=None if choices else "Free response.")
+                code, stdout, stderr = self.run_cli(
+                    *(("--json",) if as_json else ()),
+                    "target", "w1", "--ask-in", topic_id, "--ask-wait", json.dumps(wait), body)
+                self.assertEqual(code, 0, stderr)
+                self.assertEqual("--ask-wait with options and a default" in stderr, name == "plain")
+                self.assertNotIn("--ask-wait", stdout)
+                if as_json:
+                    receipt = next(row for row in map(json.loads, stdout.splitlines()) if row.get("status") == "committed")
+                    ask = receipt["result"]["ask_message_id"]
+                else:
+                    self.assertIn("waits on the owner", stdout)
+                    ask = self.sql("SELECT id FROM messages WHERE topic_id=? AND intent='ask'", (topic_id,))[0][0]
+                cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+                stored = cover["waiting"][0]
+                self.assertEqual({key: stored[key] for key in wait["questions"][0]}, wait["questions"][0])
 
     def test_shared_seat_instructions_name_choices_defaults_and_tells(self):
         instructions = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")

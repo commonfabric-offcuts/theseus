@@ -495,7 +495,10 @@ def _ends_with_alternatives(body):
                 fence = None
             continue
         if marker:
-            fence = marker[1]
+            opener, remainder = marker.groups()
+            close = re.search(re.escape(opener[0]) + r"{%d,}" % len(opener), remainder)
+            if close is None or remainder[close.end():].strip():
+                fence = opener
         if marker or not line or line.startswith(">"):
             separated = True
             continue
@@ -506,8 +509,10 @@ def _ends_with_alternatives(body):
     words = " ".join(paragraph).rstrip("*_")
     if not words.endswith("?"):
         return False
-    question = re.split(r"[.?!]\s+", words[:-1])[-1]
+    # Dotted initials and abbreviations like p.m. do not end the question.
+    question = re.split(r"(?:[?!]|(?<!\b[A-Za-z]\.[A-Za-z])\.)\s+", words[:-1])[-1]
     return re.search(r"\bor\b", question, re.IGNORECASE) is not None
+
 
 def _since(ms):
     """When something began, in local time: "since 2026-11-05 22:10"."""
@@ -1667,15 +1672,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
-        # Core accepts ask_wait only on a public agent Ask to people. Use
-        # what was published, including explicit empty choices, without another read.
-        questions = args.get("ask_wait", {}).get("questions", [])
-        if (not self.out.as_json and questions and not any(row["options"] for row in questions)
-                and _ends_with_alternatives(args["body"])):
-            self.out.problem("For decision Asks, use --ask-wait with options and a default.")
+        self.choice_advisory(args["body"], args.get("ask_wait"))
         if options.reply_to:
             self.namer_hint(result["message_id"])
         self.post_edit_hint({"message_id": result["message_id"]})
+
+    def choice_advisory(self, body, ask_wait):
+        # Core accepts this metadata only on public agent Asks to people.
+        # Call after publication so refusals and structured output stay intact.
+        if self.out.as_json or ask_wait is None:
+            return
+        questions = ask_wait["questions"]
+        if questions and not any(row["options"] for row in questions) and _ends_with_alternatives(body):
+            self.out.problem("For decision Asks, use --ask-wait with options and a default.")
 
     def post_edit_hint(self, args):
         if self.out.as_json:

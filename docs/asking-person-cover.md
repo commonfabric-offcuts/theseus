@@ -48,8 +48,9 @@ Raw CLI commands and HTTP still require the complete Core object; this is an
 everyday-CLI convenience, not a weaker publication contract.
 After posting an agent Ask to a person with no options, the plain CLI suggests
 `--ask-wait` with options and a default when the final authored question contains
-the word “or”. The suggestion skips quoted lines and fenced code and has no
-effect on the resulting Ask or structured CLI output.
+the word “or”. This covers post, reply and an Ask sent by `target --ask-in`.
+The suggestion skips quoted lines and fenced code and has no effect on the
+resulting Ask or structured CLI output.
 
 Prepared snapshots retain the exact object. Opening publication
 that carries no ask remains unchanged.
