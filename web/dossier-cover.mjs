@@ -166,6 +166,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   const copy = () => coverCopyWords(cover, ctx);
   const quote = typeof doc.getSelection === 'function' && ctx.rootId && Number.isSafeInteger(cover.revision) && cover.revision > 0
     ? { kind: 'cover', id: ctx.rootId, revision: cover.revision } : null;
+  if (quote) sheet.dataset.coverQuoteRevision = String(quote.revision);
   const quotable = (words, part, body) => {
     if (quote) {
       words.dataset.coverQuotePart = part;
@@ -270,6 +271,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (node !== next) previous.insertBefore(node, next);
     }
     previous.dataset.done = sheet.dataset.done;
+    if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     sheetRows.set(previous, { scope, rows: desired, items, copy, quote });
     return previous;
   }
