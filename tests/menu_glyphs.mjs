@@ -43,6 +43,8 @@ export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label
 // text. The original catalog is written here; unwatched is rendered from a pinned shipped module. Neither reads
 // today's web/glyphs.mjs, so a drawing blanked, swapped or redrawn there fails these checks (misdrawn below).
 export const APPROVED = Object.freeze({
+  // Item 66 uses the same plus in the Files and Links heads.
+  add: { d: 'M12 5v14M5 12h14' },
   // Item 867: overlapping sheets for Copy text; a paint palette for Set color.
   copy: { d: 'M8 8h13v13H8Z M4 16H3V3h13v1' },
   palette: { d: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1.5 1.5 0 0 1 1-2.8h2a4 4 0 0 0 4-4A9 9 0 0 0 12 3 M7 8h.01 M12 6h.01 M17 9h.01 M6 13h.01' },
