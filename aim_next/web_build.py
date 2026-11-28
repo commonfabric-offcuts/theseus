@@ -50,6 +50,9 @@ PREFIX = "/b/"
 # inline script after a stylesheet would hold the page's parsing until that stylesheet came.
 BOOT = "boot.js"
 BOOT_TAG = b'<script src="/boot.js"></script>'
+STARTUP_ARCHIVE = "startup-modules.json.gz"
+STARTUP_CHUNKS = frozenset(("startup-app.mjs", "startup-look.mjs"))
+STARTUP_ARCHIVE_LIMIT = 8 * 1024 * 1024
 
 
 def public(name: str) -> bool:
@@ -137,6 +140,51 @@ def modulepreloads(files: Dict[str, bytes], stamp: str, entries: Iterable[str]) 
     return "".join(emitted)
 
 
+def _hash_files(digest, files):
+    for name, data in sorted(files.items()):
+        digest.update(name.encode("utf-8") + b"\0" + str(len(data)).encode("ascii") + b"\0" + data)
+
+
+def _startup_modules(root, files):
+    """Use the compiled graph only with the exact sources that produced it."""
+    archive = root / STARTUP_ARCHIVE
+    source = {name: data for name, data in files.items() if name.endswith(".mjs")}
+    if not archive.is_file() or archive.is_symlink():
+        return {}
+    try:
+        with gzip.open(archive, "rb") as readable:
+            contents = readable.read(STARTUP_ARCHIVE_LIMIT + 1)
+        if len(contents) > STARTUP_ARCHIVE_LIMIT:
+            return {}
+        packed = json.loads(contents)
+    except (OSError, EOFError, ValueError):
+        return {}
+    if not isinstance(packed, dict) or packed.get("version") != 1 or not isinstance(packed.get("files"), dict):
+        return {}
+    digest = hashlib.sha256()
+    _hash_files(digest, source)
+    if packed.get("source") != digest.hexdigest():
+        return {}
+    modules = packed["files"]
+    names = set(modules)
+    if source.keys() - names or names - source.keys() - STARTUP_CHUNKS:
+        return {}
+    try:
+        return {name: code.encode("utf-8") for name, code in modules.items()}
+    except (AttributeError, UnicodeError):
+        return {}
+
+
+def _compressed(files):
+    result = {}
+    for name, data in files.items():
+        if Path(name).suffix in COMPRESSIBLE:
+            packed = gzip.compress(data, compresslevel=5, mtime=0)
+            if len(packed) < len(data):
+                result[name] = packed
+    return result
+
+
 @dataclass(frozen=True)
 class Build:
     stamp: str
@@ -146,13 +194,20 @@ class Build:
     # The hashes of the page's inline scripts (the boot, the import map) for its Content-Security-Policy; none without an entry.
     script_hashes: Tuple[str, ...] = field(default=())
     gzip_files: Dict[str, bytes] = field(default_factory=dict)
+    startup_modules: Dict[str, bytes] = field(default_factory=dict)
+    gzip_startup_modules: Dict[str, bytes] = field(default_factory=dict)
 
     def asset(self, path: str, query: str = "") -> Optional[bytes]:
         name = self.asset_name(path, query)
+        if path.startswith(PREFIX) and name in self.startup_modules:
+            return self.startup_modules[name]
         return self.index if name == "index.html" else self.files.get(name)
 
     def gzip_asset(self, path: str, query: str = "") -> Optional[bytes]:
-        return self.gzip_files.get(self.asset_name(path, query))
+        name = self.asset_name(path, query)
+        if path.startswith(PREFIX) and name in self.startup_modules:
+            return self.gzip_startup_modules.get(name)
+        return self.gzip_files.get(name)
 
     def asset_name(self, path: str, query: str) -> Optional[str]:
         """The file for a request's path and query, or None for a refused address.
@@ -191,16 +246,12 @@ def load(web_root) -> Build:
             continue
         files[name] = path.read_bytes()
     digest = hashlib.sha256()
-    for name in sorted(files):
-        data = files[name]
-        digest.update(name.encode("utf-8") + b"\0" + str(len(data)).encode("ascii") + b"\0" + data)
+    _hash_files(digest, files)
+    startup = _startup_modules(root, files)
+    if startup:
+        digest.update(b"startup-modules\0")
+        _hash_files(digest, startup)
     stamp = digest.hexdigest()[:20]
-    gzip_files = {}
-    for name, data in files.items():
-        if Path(name).suffix in COMPRESSIBLE:
-            packed = gzip.compress(data, compresslevel=5, mtime=0)
-            if len(packed) < len(data):
-                gzip_files[name] = packed
     index, script_hashes = files.get("index.html"), ()
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
@@ -219,7 +270,7 @@ def load(web_root) -> Build:
         # names a build already (a module's relative import, "/b/<stamp>/lines.mjs") stays as it is.
         text = json.dumps({"imports": {"/": PREFIX + stamp + "/", PREFIX: PREFIX}}, separators=(",", ":"), sort_keys=True)
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
-        hints = modulepreloads(files, stamp, (tag[2].decode("utf-8") for tag in module_tags))
+        hints = modulepreloads({**files, **startup}, stamp, (tag[2].decode("utf-8") for tag in module_tags))
         setup = ('<script type="importmap">%s</script>%s' % (text, hints)).encode("utf-8")
         prefix = (PREFIX + stamp).encode("utf-8")
 
@@ -232,4 +283,5 @@ def load(web_root) -> Build:
         # relative CSS assets then inherit that namespace too.
         index = re.sub(rb'(<link\b[^>]*\bhref=")/([^"?#]+\.css)(")',
                        lambda match: match[1] + (PREFIX + stamp + '/').encode() + match[2] + match[3], index)
-    return Build(stamp=stamp, files=files, index=index, script_hashes=script_hashes, gzip_files=gzip_files)
+    return Build(stamp=stamp, files=files, index=index, script_hashes=script_hashes, gzip_files=_compressed(files),
+                 startup_modules=startup, gzip_startup_modules=_compressed(startup))

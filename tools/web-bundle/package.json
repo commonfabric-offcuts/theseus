@@ -1,0 +1,11 @@
+{
+  "name": "theseus-web-bundle",
+  "private": true,
+  "scripts": {
+    "build": "node bundle.mjs",
+    "check": "node bundle.mjs --check"
+  },
+  "devDependencies": {
+    "rollup": "4.68.9"
+  }
+}

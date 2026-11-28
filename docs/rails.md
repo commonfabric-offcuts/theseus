@@ -504,6 +504,12 @@ move to another build is a load.
   stamp, a hash of those bytes (`aim_next/web_build.py`). A deploy restarts the
   server, so a new release is a new stamp. `GET /api/build` says it, without a
   session.
+- The startup archive groups the page's static imports into a shared module
+  and keeps each original module URL available with the same exports. The
+  server uses the archive when its source hash matches the modules in
+  `web/`. A stale or absent archive falls back to the source modules. After
+  changing a module, run `npm ci` and `npm run build` in `tools/web-bundle`
+  to refresh the archive. The server reads it with Python's standard library.
 - Every module is served under its build, `/b/<stamp>/<name>`. `index.html`
   names its entry that way, so each relative import, the run's
   `./app.mjs?place=N` included, carries the build. An import map before the
