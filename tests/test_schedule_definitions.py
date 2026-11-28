@@ -5,6 +5,7 @@ import sqlite3
 from unittest.mock import patch
 
 from aim_next.contract import Refusal
+from aim_next.health import FAILING_AFTER
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.schedule_definitions import SCHEDULE_UP
 from reader_fixture import ReaderCase
@@ -239,4 +240,31 @@ class ScheduleDefinitionCase(ReaderCase):
                 self.store._pin_due_schedule("owner", "room-check", 1)
         self.assertEqual((caught.exception.code, caught.exception.details["pin"]), ("FORBIDDEN", "source_ref"))
         self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [])
+        self.assertEqual(self.public_state(), before)
+
+    def test_pinning_dispatches_no_scheduled_work_and_settles_a_pending_health_notice(self):
+        due = self.committed(self.save(0))["due_ms"]
+        conversation = self.conversation_id()
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus'"), [])
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO wake_facts "
+                       "(recipient_id,failed_wakes,failing_since_ms,failed_outcome,failed_reason) "
+                       "VALUES ('agent-b',?,?,'error','deadline')", (FAILING_AFTER, due - 1))
+        last_message = self.sql("SELECT max(seq) FROM messages")[0][0]
+        last_delivery = self.sql("SELECT max(seq) FROM deliveries")[0][0]
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            run = self.store._pin_due_schedule("owner", "room-check", 1)
+        self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [(run["run_id"],)])
+
+        [(notice_id, topic, author, body)] = self.sql(
+            "SELECT id,topic_id,author_id,body FROM messages WHERE seq>?", (last_message,))
+        self.assertEqual((topic, author), (conversation, "theseus"))
+        self.assertTrue(body.startswith("Health: agent-b can't be woken"), body)
+        self.assertEqual(self.sql("SELECT message_id,recipient_id,state FROM deliveries "
+                                  "WHERE seq>? ORDER BY recipient_id", (last_delivery,)),
+                         [(notice_id, "agent-a", "pending"), (notice_id, "owner", "acknowledged")])
+
+        before = self.public_state()
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            self.assertEqual(self.store._pin_due_schedule("owner", "room-check", 1), run)
         self.assertEqual(self.public_state(), before)

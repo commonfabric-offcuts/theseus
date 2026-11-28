@@ -74,5 +74,7 @@ readable input revision remains valid after an edit.
 An absent expected revision is `INVALID_ARGUMENT`. A mismatched revision is
 `REVISION_CONFLICT` with the current or already pinned number. A refused
 reference carries the normal Core code and a `details.pin` naming the field.
-Only keyed metadata reads are needed. Pinning adds no scheduler, activation
-route, message, delivery or wake.
+Only keyed metadata reads are needed for the pin. Pinning creates no message,
+delivery or wake from the schedule. The normal Core commit step still keeps
+Health with the commit and can settle an unrelated piece clock or publish an
+unrelated Health notice and its deliveries.
