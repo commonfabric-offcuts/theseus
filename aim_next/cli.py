@@ -478,6 +478,37 @@ def _names(value):
     return [name.strip() for name in value.split(",") if name.strip()]
 
 
+def _ask_line(line):
+    return re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
+
+
+def _ends_with_alternatives(body):
+    """Match the final authored question, skipping Markdown quotes and fences."""
+    paragraph = []
+    separated = False
+    fence = None
+    for raw in body.splitlines():
+        line = _ask_line(raw)
+        marker = re.match(r"^(\x60{3,}|~{3,})(.*)$", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+        if marker or not line or line.startswith(">"):
+            separated = True
+            continue
+        if separated:
+            paragraph.clear()
+            separated = False
+        paragraph.append(line)
+    words = " ".join(paragraph).rstrip("*_")
+    if not words.endswith("?"):
+        return False
+    question = re.split(r"[.?!]\s+", words[:-1])[-1]
+    return re.search(r"\bor\b", question, re.IGNORECASE) is not None
+
 def _since(ms):
     """When something began, in local time: "since 2026-11-05 22:10"."""
     return "since " + time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000.0)) if isinstance(ms, int) else "(time unknown)"
@@ -1636,6 +1667,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
+        # Core accepts ask_wait only on a public agent Ask to people. Use
+        # what was published, including explicit empty choices, without another read.
+        questions = args.get("ask_wait", {}).get("questions", [])
+        if (not self.out.as_json and questions and not any(row["options"] for row in questions)
+                and _ends_with_alternatives(args["body"])):
+            self.out.problem("For decision Asks, use --ask-wait with options and a default.")
         if options.reply_to:
             self.namer_hint(result["message_id"])
         self.post_edit_hint({"message_id": result["message_id"]})
@@ -1727,7 +1764,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         for line in args["body"].splitlines():
             # Agent replies often lead with @names and a quote of the person.
             # Use the agent's own words, not that addressing or quoted writing.
-            line = re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
+            line = _ask_line(line)
             if line and not line.startswith(">"):
                 if first is None:
                     first = line
