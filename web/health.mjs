@@ -12,6 +12,8 @@ const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many
 const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 const at = (ms, now) => shownTime(ms, now);
 const faultWords = fault => fault ? ` (${fault.exception_class}: ${fault.message})` : '';
+const WRITE_CATEGORY = Object.freeze({ command: 'Core command', read_exposure: 'Read exposure', runner: 'Runner state update' });
+const lockDuration = value => value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${value} ms`;
 // Agents whose failures began this close together began failing for one reason.
 const TOGETHER_MS = 2 * 60 * 1000;
 
@@ -168,9 +170,22 @@ export function healthLines(answer, { now, feed } = {}) {
   if (server) {
     const live = feedLost(feed) ? 'live updates lost' : server.live_feed ? 'live updates on' : 'no live updates';
     const details = [`It serves database version ${answer.schema_version}.`];
-    if (Number.isInteger(server.database_busy_last_minute)) details.push(`${server.database_busy_last_minute} database-busy replies in the last minute. This count resets when the server restarts.`);
+    if (!server.read_contention && Number.isInteger(server.database_busy_last_minute)) details.push(`${server.database_busy_last_minute} database-busy replies in the last minute. This count resets when the server restarts.`);
     if (!server.live_feed) details.push('Without live updates, this page and the Health link read again only when opened or shown, and a runner that stops answering is told to the team by the next act, not at the moment.');
     lines.push({ group: 'Theseus', key: 'server', label: 'Server', summary: `Answering since ${at(server.started_ms, now)} · ${live}`, details, bad: feedLost(feed) });
+    const waits = server.read_contention;
+    if (waits && Number.isInteger(server.database_busy_last_minute)) {
+      const writer = answer.longest_database_write;
+      const category = Object.hasOwn(WRITE_CATEGORY, writer?.category) && WRITE_CATEGORY[writer.category];
+      const measurements = [];
+      if (Number.isInteger(waits.longest_wait_ms)) measurements.push(`Longest wait for a read slot ${lockDuration(waits.longest_wait_ms)}.`);
+      measurements.push(category && Number.isInteger(writer.hold_ms)
+        ? `Longest observed write hold ${lockDuration(writer.hold_ms)} · ${category}.`
+        : 'No completed write hold was observed.');
+      lines.push({ group: 'Theseus', key: 'database-contention', label: 'Database contention',
+        summary: `${plural(waits.lane_refusals, 'read refusal')} · ${plural(server.database_busy_last_minute, 'busy reply', 'busy replies')} in the last minute`,
+        details: measurements, bad: false });
+    }
   }
   for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, ...agentLines(agent, now, runner.live) });
   // The Mac's load and core count are each said, or said to be unreadable; never left out.

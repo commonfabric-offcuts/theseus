@@ -22,6 +22,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal
+from .database_contention import ReadWaits
 from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed
@@ -46,8 +47,9 @@ class RequestError(Exception):
 
 
 class ReadTicket:
-    def __init__(self, number, read_class, deadline, disconnected, event):
+    def __init__(self, number, read_class, arrived, deadline, disconnected, event):
         self.number, self.read_class, self.deadline = number, read_class, deadline
+        self.arrived = arrived
         self.disconnected, self.event = disconnected, event
         self.state = "new"
 
@@ -60,6 +62,7 @@ class ReadAdmission:
         self.lock = threading.Lock()
         self.number = 0
         self.observer = None  # Private fixture observation only; no retained request log.
+        self.waits = ReadWaits()
         self.lanes = {
             "foreground": {"max_waiters": 8, "queue_timeout_ms": 5000, "active": None, "queue": []},
             "background": {"max_waiters": 2, "queue_timeout_ms": 500, "active": None, "queue": []},
@@ -79,6 +82,10 @@ class ReadAdmission:
         with self.lock:
             return self._snapshot()
 
+    def contention(self):
+        with self.lock:
+            return self.waits.snapshot(self.clock())
+
     def _emit(self, kind, ticket):
         if self.observer is not None:
             self.observer({"event": kind, "request_id": ticket.number,
@@ -87,6 +94,8 @@ class ReadAdmission:
 
     def _settle(self, ticket, state):
         ticket.state = state
+        if state in ("granted", "full", "expired"):
+            self.waits.record(self.clock(), ticket.arrived, state != "granted")
         self._emit(state, ticket)
         ticket.event.set()
 
@@ -116,9 +125,10 @@ class ReadAdmission:
         with self.lock:
             lane = self.lanes[read_class]
             now = self.clock()
+            arrived = now if arrived is None else arrived
             self.number += 1
-            ticket = ReadTicket(self.number, read_class,
-                                min(request_deadline, (now if arrived is None else arrived)
+            ticket = ReadTicket(self.number, read_class, arrived,
+                                min(request_deadline, arrived
                                     + lane["queue_timeout_ms"] / 1000.0),
                                 disconnected, self.event_factory())
             self._advance(lane)
@@ -690,6 +700,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = dict(result, server={"started_ms": self.server.started_ms, "pid": os.getpid(),
                                               "live_feed": self.server.live_feed is not None,
                                               "database_busy_last_minute": self.server.busy_answers.count()})
+                if admission is not None:
+                    result["server"]["read_contention"] = admission.contention()
         self._json_response(200, result)
 
     def _upload_framing(self):

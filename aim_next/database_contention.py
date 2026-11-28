@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+"""Bounded local aggregates for the Health page."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+
+
+WINDOW_SECONDS = 60
+WRITERS = ('command', 'read_exposure', 'runner')
+MAX_BYTES = 8192
+
+
+def _recent(buckets, now):
+    return {second: value for second, value in buckets.items()
+            if now - WINDOW_SECONDS < second <= now}
+
+
+class ReadWaits:
+    """Use under the read admission lock."""
+
+    def __init__(self):
+        self.buckets = {}
+
+    def record(self, now, arrived, refused):
+        second = int(now)
+        self.buckets = _recent(self.buckets, second)
+        refusals, maximum = self.buckets.get(second, (0, 0))
+        wait_ms = max(0, round((now - arrived) * 1000))
+        self.buckets[second] = (refusals + int(refused), max(maximum, wait_ms))
+
+    def snapshot(self, now):
+        values = _recent(self.buckets, int(now)).values()
+        return {'lane_refusals': sum(count for count, _ in values),
+                'longest_wait_ms': max((wait for _, wait in values), default=None)}
+
+
+def _filename(path):
+    return Path(str(path) + '.write-holds')
+
+
+def _read_buckets(filename, now):
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(filename, flags), 'rb') as stream:
+            raw = stream.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            return {}
+        value = json.loads(raw)
+        if not isinstance(value, dict) or len(value) > WINDOW_SECONDS:
+            return {}
+        return _recent({int(second): sample for second, sample in value.items()
+                        if len(second) <= 16 and second.isascii() and second.isdecimal()
+                        and isinstance(sample, list) and len(sample) == 2
+                        and sample[0] in WRITERS and type(sample[1]) is int and sample[1] >= 0}, now)
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def longest_write(path, clock=time.time):
+    samples = _read_buckets(_filename(path), int(clock())).values()
+    longest = max(samples, key=lambda sample: sample[1], default=None)
+    return dict(category=longest[0], hold_ms=longest[1]) if longest is not None else None
+
+
+def record_write(path, category, hold_ms, clock=time.time):
+    """Merge one completed hold without waiting on another recorder."""
+    filename = _filename(path)
+    lock = str(filename) + '.lock'
+    try:
+        flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(lock, flags, 0o600), 'rb+') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            now = int(clock())
+            buckets = _read_buckets(filename, now)
+            if now in buckets and buckets[now][1] >= hold_ms:
+                return
+            buckets[now] = [category, hold_ms]
+            with tempfile.NamedTemporaryFile(mode='w', prefix=filename.name + '.',
+                                             dir=filename.parent, delete=False) as output:
+                temporary = output.name
+                try:
+                    json.dump(buckets, output, separators=(',', ':'))
+                    output.close()
+                    os.replace(temporary, filename)
+                finally:
+                    try:
+                        os.unlink(temporary)
+                    except FileNotFoundError:
+                        pass
+    except OSError:
+        pass
+
+
+class WriteHold:
+    """Time from SQLite granting BEGIN IMMEDIATE to a completed release."""
+
+    def __init__(self):
+        self.started_ns = None
+        self.hold_ms = None
+
+    def begin(self, db):
+        db.execute("BEGIN IMMEDIATE")
+        self.started_ns = time.monotonic_ns()
+
+    def released(self):
+        if self.started_ns is not None and self.hold_ms is None:
+            self.hold_ms = round((time.monotonic_ns() - self.started_ns) / 1_000_000)
+
+    def publish(self, path, category):
+        if self.hold_ms is not None:
+            record_write(path, category, self.hold_ms)

@@ -11,6 +11,7 @@ from typing import Any
 
 
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
 from .openings import Openings, OPENING_SCHEMA
@@ -425,6 +426,7 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
             envelope = {}
         db = None
         fence = None
+        hold = WriteHold()
         try:
             if envelope.get("instance_id") != self.instance_id:
                 raise Refusal("INSTANCE_MISMATCH", "Command belongs to another instance")
@@ -436,7 +438,10 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
             db, _ = _connect(self.path, write=True)
             # All command checks, including the deduplication lookup, share the
             # write transaction. Python's implicit DML BEGIN is insufficient.
-            db.execute("BEGIN" if preflight is not None else "BEGIN IMMEDIATE")
+            if preflight is None:
+                hold.begin(db)
+            else:
+                db.execute("BEGIN")
             # Revalidate after SQLite has opened and locked its database. The
             # pathname may have been replaced after the fence's first check.
             fence.verify()
@@ -450,6 +455,7 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
                 if previous["fingerprint"] != fingerprint:
                     raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This operation already names different content")
                 db.rollback()
+                hold.released()
                 return json.loads(previous["outcome"])
             self._check_send_reservation(db, actor, envelope)
             self._check_media_reservation(db, actor, envelope)
@@ -481,6 +487,7 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
             # What is red may have changed with this act (health.py); the last step before the commit.
             self._health_commit(db, now)
             db.commit()
+            hold.released()
             return receipt
         except Refusal as exc:
             return self._refusal(envelope, exc)
@@ -499,9 +506,11 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
             if db is not None:
                 if db.in_transaction:
                     db.rollback()
+                    hold.released()
                 db.close()
             if fence is not None:
                 fence.close()
+            hold.publish(self.path, 'command')
 
     def view(self, actor, view_name, args):
         return self._view(actor, view_name, args)
@@ -597,7 +606,8 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
         if between is not None:
             between()
         _write_wait(db)
-        db.execute("BEGIN IMMEDIATE")
+        hold = WriteHold()
+        hold.begin(db)
         fence.verify()
         self._check_instance(db)
         kind = self._actor(db, actor)["kind"]
@@ -606,6 +616,8 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args))
         if not grows and not first:
             db.rollback()
+            hold.released()
+            hold.publish(self.path, 'read_exposure')
             return answer
         db.executemany("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
                        "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
@@ -614,6 +626,8 @@ class Store(ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, P
         # Every commit keeps what is red with it (health.py), at the clock this run read.
         self._health_commit(db, now)
         db.commit()
+        hold.released()
+        hold.publish(self.path, 'read_exposure')
         return answer
 
     def _workspace(self, db, actor, workspace_id, organise=False):

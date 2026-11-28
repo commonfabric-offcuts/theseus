@@ -54,6 +54,7 @@ import re
 import uuid
 
 from .contract import ACTOR_SEAT_ENDED, Refusal
+from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import RECORDS as _RELEASE_RECORDS
@@ -932,7 +933,8 @@ class Health:
         schema = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
         return {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "machine": (self._machine or machine_load)(), "schema_version": schema,
-                "tab_performance": action_performance.health(db, actor, now)}
+                "tab_performance": action_performance.health(db, actor, now),
+                "longest_database_write": longest_write(self.path)}
 
 
 def report_lines(answer, at):
