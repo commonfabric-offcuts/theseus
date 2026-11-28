@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { Api, isPictureAttachment } from '../web/api.mjs';
 
 const file = 'web/app.mjs';
 const original = process.env.ITEM653_ORIGINAL === '1';
@@ -27,7 +29,7 @@ function fixture(code = source, attachment = descriptor, sourceRef = ref) {
     button: (name, action) => Object.assign(new Element('button', name), { action }),
     api: { media: async (...args) => { calls.push(args); return state.read(); } }, bootstrap: { instance_id: 'isolated-653' },
     mediaURLs: new Set(), URL: { createObjectURL: blob => { urls.push(blob); return 'blob:653'; } },
-    paintThumb: (host, key, load) => jobs.push({ host, key, load }), retired: null });
+    isPictureAttachment, paintThumb: (host, key, load) => jobs.push({ host, key, load }), retired: null });
   // Retirement is a live top-level production binding in this context.
   const build = vm.runInContext('(' + code + ')', context);
   const host = build(attachment, sourceRef, () => state.current, n => notices.push(n)), open = host.children[0];
@@ -46,6 +48,37 @@ test('item 653 verified descriptors alone gain a thumbnail, whose key binds exac
     const fallback = fixture(source, attachment); assert.equal(fallback.jobs.length, 0, 'unknown/non-inline file has no speculative read');
     assert.equal(fallback.calls.length, 0); assert.equal(fallback.open.name, 'Open ' + attachment.name);
   }
+});
+
+if (!original) test('Reader offers a thumbnail and Open for older message pictures without inline', async () => {
+  const message = { kind: 'message', id: 'older-message' };
+  const legacy = { ...descriptor, inline: false };
+  const f = fixture(source, legacy, message);
+  assert.equal(f.jobs.length, 1);
+  assert.equal(await f.jobs[0].load(), 'verified bytes');
+  await f.open.action();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls)), Array.from({ length: 2 }, () =>
+    ['isolated-653', legacy, message, { messagePicture: true }]));
+  assert.deepEqual(f.host.children.map(n => [n.tag, n.name]), [['img', undefined], ['a', 'Download portrait.png']]);
+});
+
+if (!original) test('older picture bytes are typed only for a requested message picture with a matching digest', async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const message = { kind: 'message', id: 'older-message' };
+  const legacy = { ...descriptor, inline: false, size_bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const header = { ...legacy, media_id: legacy.id, instance_id: 'isolated-653' };
+  const api = new Api('scratch', async () => new Response(bytes, { headers: { 'X-AIM-Media': JSON.stringify(header) } }));
+  const read = (scope, options) => api.media('isolated-653', legacy, scope, options);
+  const picture = await read(message, { messagePicture: true });
+  assert.deepEqual([picture.inline, picture.blob.type], [true, 'image/png']);
+  for (const result of [await read(message), await read(ref, { messagePicture: true })]) {
+    assert.deepEqual([result.inline, result.blob.type], [false, 'application/octet-stream']);
+  }
+  header.inline = true;
+  await assert.rejects(read(message, { messagePicture: true }), /identity does not match/);
+  header.inline = false;
+  bytes[0] = 0;
+  await assert.rejects(read(message, { messagePicture: true }), /verified digest/);
 });
 
 test('item 653 queued and completed reads reject disposal replacement retirement and withdrawn authority', async () => {

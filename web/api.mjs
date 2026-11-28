@@ -1,5 +1,8 @@
 import { timingCall } from './action-timing.mjs';
 import { POSITION_FORMAT, offeredPositionFormat, expandPositions } from './dossier-positions.mjs';
+
+const pictureTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+export const isPictureAttachment = attachment => pictureTypes.has(attachment?.content_type);
 // An attempt that did not end in an answer the page can use. details is
 // Theseus's own answer, when it gave one: it answers every request it reads
 // with JSON (server.py _error and send_error), so an attempt without it got no
@@ -420,7 +423,9 @@ export class Api {
     return body;
   }
 
-  media(instanceId, attachment, sourceRef) { return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef)); }
+  media(instanceId, attachment, sourceRef, options) {
+    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options));
+  }
   openPdfPreview(instanceId, attachment, sourceRef, doc) {
     const tab = doc.defaultView.open('about:blank', '_blank');
     if (!tab) throw Error('Allow pop-ups to open the PDF.');
@@ -451,7 +456,7 @@ export class Api {
       throw error;
     }
   }
-  async readMedia(instanceId, attachment, sourceRef) {
+  async readMedia(instanceId, attachment, sourceRef, { messagePicture = false } = {}) {
     let response;
     try {
       response = await this.fetcher('/api/media/read', {
@@ -486,7 +491,10 @@ export class Api {
       // A stream that already failed refuses its cancel with that same failure; the one caught here says what happened.
       await reader.cancel().catch(() => {}); throw error;
     }
-    const inline = descriptor.inline === true && ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(descriptor.content_type);
+    // Cards and Reader can also show older message attachments that already
+    // have a picture content type but predate the publication's inline flag.
+    const inline = isPictureAttachment(descriptor) &&
+      (descriptor.inline === true || (messagePicture && sourceRef?.kind === 'message'));
     const blob = new Blob(chunks, { type: inline ? descriptor.content_type : 'application/octet-stream' });
     const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(byte => byte.toString(16).padStart(2, '0')).join('');
     if (length !== descriptor.size_bytes || digest !== descriptor.sha256) throw Error('Attachment bytes do not match the verified digest.');
