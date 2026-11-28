@@ -18,7 +18,7 @@
 // the page when there is room; it reads only while it shows. What it shows
 // is drawn for one topic: when it changes, what was shown goes at once, and a
 // read for a topic left behind draws nothing.
-import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread } from './topic-navigation.mjs';
+import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
@@ -721,13 +721,13 @@ export class ThingsRail {
     // A Build topic's row: its title and what the outline's row would carry after it, then the line under it.
     const topicRow = (row, sub = null) => {
       if (!row.topic) return element(doc, 'span', { className: 'row' }, row.title, sub);
-      const link = this.placeLink({ kind: 'topic', id: row.topic, ...(row.item && questionOf(row.item, reader) ? { message: questionOf(row.item, reader) } : {}) }, row.title);
+      const link = this.placeLink(topicTarget(row.topic, questionOf(row.item, reader), 'waiting'), row.title);
       link.onclick = event => {
         if (!plainClick(event) || !this.handles) return;
         event.preventDefault();
         const unread = landsOnUnread(event.target, event);
         const message = !unread && row.item ? nextQuestionOf(row.item, reader) : null;
-        const target = { kind: 'topic', id: row.topic, ...(unread ? { at: 'unread' } : message ? { message } : {}) };
+        const target = topicTarget(row.topic, message, unread ? 'unread' : 'waiting');
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };
@@ -878,9 +878,7 @@ export class ThingsRail {
   // writing not yet saved still asks first, and a message in the open topic
   // opens in the Reader.
   placeLink(target, title, ...rest) {
-    const link = element(this.doc, 'a', { className: 'row', href: '?' + new URLSearchParams(target.kind === 'topic'
-      ? { topic: target.id, ...(target.message ? { message: target.message } : {}), ...(target.page ? { page: target.page } : {}) }
-      : { workspace: target.id, ...(target.page ? { page: target.page } : {}) }) }, title, ...rest);
+    const link = element(this.doc, 'a', { className: 'row', href: routeHref(target) }, title, ...rest);
     link.onclick = event => {
       if (!plainClick(event) || !this.handles) return;
       event.preventDefault();
