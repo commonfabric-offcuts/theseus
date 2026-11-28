@@ -76,7 +76,16 @@ class Questions:
     def _question_fields(self, db, actor, items):
         # The caller's bounded page, not unrelated messages.
         for item in items:
-            item['question'] = self._question_value(db, actor, item['id']) if item.get('intent') == 'ask' else None
+            item['question'] = self._read_question(db, actor, item['id']) if item.get('intent') == 'ask' else None
+
+    def _read_question(self, db, actor, message_id):
+        from .ask_choice_views import ask_rows
+        question = self._question_value(db, actor, message_id)
+        if question is not None:
+            rows = ask_rows(db, actor, message_id, question["waiting_on"])
+            if rows:
+                question["choice_rows"] = rows
+        return question
 
     def _close_question(self, db, actor, topic, message, kind, successor=None):
         db.execute("INSERT INTO question_closures VALUES (?,?,?,?,?)", (message['id'], kind, actor, _now_ms(), successor))

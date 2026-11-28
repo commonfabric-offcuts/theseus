@@ -392,7 +392,7 @@ class Delivery:
             return self._request_delivery_item(db, row)
         # The message's own sequence and its topic's title prefix let an inbox
         # line or a wake notice name the place without another read.
-        message = dict(db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.intent,m.private_to IS NOT NULL AS whisper,"
+        message = dict(db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.intent,m.reply_to,m.private_to IS NOT NULL AS whisper,"
                                   "substr(CAST(t.title AS BLOB),1,1025) AS title_prefix FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
                                   (row["message_id"],)).fetchone())
         # A delivery shows the message's latest words; a correction shows the words of its own revision (message_edit.py).
@@ -405,7 +405,13 @@ class Delivery:
                                                                    bool(message["whisper"]))
         message["withdrawal"] = self._withdrawal_value(db, row["message_id"])
         self._removal_fields(db, row["recipient_id"], [message])
-        message["question"] = self._question_value(db, row["recipient_id"], row["message_id"]) if message["intent"] == "ask" else None
+        message["question"] = self._read_question(db, row["recipient_id"], row["message_id"]) if message["intent"] == "ask" else None
+        parent = message.pop("reply_to")
+        if parent and not (message["whisper"] or message["removal"]):
+            from .ask_choice_views import reply_choice
+            choice = reply_choice(db, row["recipient_id"], message["id"], parent, message["author_id"])
+            if choice is not None:
+                message["ask_choice"] = choice
         title, truncated = _prefix(message.pop("title_prefix"))
         item = {key: row[key] for key in ("seq", "id", "message_id", "recipient_id", "state")}
         if row["revision"] != 1:
