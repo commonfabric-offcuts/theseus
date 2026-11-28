@@ -539,6 +539,12 @@
 .dossier-cover .md-table-wrap{width:100%}
 .dossier-cover .md-table{width:100%;table-layout:auto}
 .dossier-cover .md-table th:first-child{width:1%}
+.dossier-cover .md-table :is(th,td):not(:first-child) .md-cell {
+  display: block;
+  width: auto;
+  max-width: none;
+  overflow-wrap: anywhere;
+}
 @media(max-width:760px){
   /* Let labels take their natural width up to a phone-sized limit. */
   .dossier-cover .md-table :is(th,td):first-child .md-cell{width:max-content;max-width:min(8rem,25vw)}
