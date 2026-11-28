@@ -35,7 +35,7 @@ test('1160 physical Option-Digit keys navigate through the actual current topic 
   const f=hotkeyFixture(t);f.hotkeys.assign(f.rows[0],'1');
   f.rail.question=()=> 'current-question';
   const e=f.key();assert.equal(e.defaultPrevented,true);
-  assert.deepEqual(f.opens,[['t0','Topic 0','current-question']]);
+  assert.deepEqual(f.opens,[['t0','Topic 0','current-question','waiting']]);
   assert.equal(f.opened.length,0,'loaded rows keep their existing navigation owner');
 });
 

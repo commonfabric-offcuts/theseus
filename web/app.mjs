@@ -3194,7 +3194,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
 }
 function learnMessageRemoval({ message_id, removal }) {
   questionStates?.remove(message_id);
-  removeChoiceReply(message_id);
+  if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
   // Bind the shared terminal map before learnRemoval paints. A separate head
   // or its pending read then sees the same fact as the loaded page.
   dossierHeads?.sync(views.messages, views.removals);

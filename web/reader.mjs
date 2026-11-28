@@ -89,7 +89,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
-    this.askChoicesHost = document.getElementById('reader-ask-choices');
+    this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
     this.mode = 'reply';
     this.positions = new Map();
@@ -1255,7 +1255,7 @@ export class Reader {
     const question = questionPill(document, source, { nameOf: id => this.callbacks.actorName?.(id) ?? id,
       resolve: this.callbacks.resolveQuestion, busy: this.callbacks.resolvingQuestion?.(source.source_ref.id) });
     if (question) this.$('reader-origin').append(' ', question);
-    this.paintAskChoices(source);
+    this.paintAskChoices?.(source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };
       const update = messageUpdateActivity(document, source, context);
