@@ -12,7 +12,7 @@ from aim_next.schedule_definitions import SCHEDULE_UP
 from reader_fixture import ReaderCase
 
 
-class ScheduleDefinitionCase(ReaderCase):
+class ScheduleFixture(ReaderCase):
     def setUp(self):
         super().setUp()
         self.committed(self.memory(item="prompt"))
@@ -32,6 +32,13 @@ class ScheduleDefinitionCase(ReaderCase):
     def read(self, actor="owner", **args):
         return self.store.view(actor, "schedule_definition", dict(schedule_id="room-check", **args))
 
+    def pin_for_delivery(self):
+        due = self.committed(self.save(0))["due_ms"]
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            return self.store._pin_due_schedule("owner", "room-check", 1)
+
+
+class ScheduleDefinitionCase(ScheduleFixture):
     def test_an_inactive_definition_is_pinned_and_creates_no_work(self):
         before = self.public_state()
         envelope = self.envelope("schedule.save", {"schedule_id": "room-check"}, self.definition,
@@ -269,11 +276,6 @@ class ScheduleDefinitionCase(ReaderCase):
         with patch("aim_next.schedule_definitions._now_ms", return_value=due):
             self.assertEqual(self.store._pin_due_schedule("owner", "room-check", 1), run)
         self.assertEqual(self.public_state(), before)
-
-    def pin_for_delivery(self):
-        due = self.committed(self.save(0))["due_ms"]
-        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
-            return self.store._pin_due_schedule("owner", "room-check", 1)
 
     def test_a_pinned_run_recovers_before_send_and_read_ack_leaves_it_unfinished(self):
         self.participation("agent-b", True)
