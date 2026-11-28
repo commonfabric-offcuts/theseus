@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+from unittest.mock import patch
 
+from aim_next.contract import Refusal
+from aim_next.health import FAILING_AFTER
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.schedule_definitions import SCHEDULE_UP
 from reader_fixture import ReaderCase
@@ -140,3 +144,127 @@ class ScheduleDefinitionCase(ReaderCase):
                 db.execute("INSERT INTO schedule_runs VALUES ('run-3','room-check',3,'another-slot')")
             with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable schedule revision"):
                 db.execute("UPDATE schedule_revisions SET due_ms=0")
+
+    def test_due_boundary_pins_exact_inputs_and_racing_checks_keep_one_run(self):
+        message = self.opening["id"]
+        self.committed(self.command("message.edit", {"body": "The exact pinned words"},
+                                    {"message_id": message}, {"message_revision": 1}))
+        source = dict(self.opening, revision=2)
+        target = {"topic_id": "t1", "message_ref": dict(self.opening, revision=1)}
+        saved = self.committed(self.save(0, source_ref=source, reply_target=target))
+        self.committed(self.command("message.edit", {"body": "A later edit"},
+                                    {"message_id": message}, {"message_revision": 2}))
+        self.committed(self.memory(item="prompt", revision=1, body="A later prompt"))
+        self.committed(self.memory(item="config", revision=1, body="A later config"))
+        before = self.public_state()
+        due = saved["due_ms"]
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due - 1):
+            self.assertIsNone(self.store._pin_due_schedule("owner", "room-check", 1))
+        self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [])
+
+        reopened = type(self.store)(self.path, "test-instance", expected_binding=self.binding)
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                run, retry = pool.map(lambda store: store._pin_due_schedule("owner", "room-check", 1),
+                                      (self.store, reopened))
+        self.assertIsNotNone(run)
+        self.assertEqual(run, retry)
+        self.assertEqual(run, {
+            "run_id": run["run_id"], "logical_slot": "once",
+            "schedule_id": "room-check", "schedule_revision": 1, "due_ms": due,
+            "agent_id": "agent-a", "source_ref": source, "prompt_ref": self.memory_ref("prompt"),
+            "config_ref": self.memory_ref("config"), "reply_target": target,
+        })
+        self.assertEqual(self.sql("SELECT id,schedule_id,schedule_revision,logical_slot FROM schedule_runs"),
+                         [(run["run_id"], "room-check", 1, "once")])
+        self.assertEqual(self.public_state(), before)
+
+    def test_first_check_requires_latest_revision_and_a_pinned_slot_cannot_move(self):
+        self.committed(self.save(0))
+        self.committed(self.save(1, reply_target={"topic_id": "t1", "message_ref": None}))
+        with patch("aim_next.schedule_definitions._now_ms", return_value=1795887000500):
+            for actor, revision, code in (("owner", None, "INVALID_ARGUMENT"),
+                                          ("agent-a", 2, "FORBIDDEN"), ("owner", 1, "REVISION_CONFLICT")):
+                with self.subTest(actor=actor, revision=revision):
+                    with self.assertRaises(Refusal) as caught:
+                        self.store._pin_due_schedule(actor, "room-check", revision)
+                    self.assertEqual(caught.exception.code, code)
+                    if code == "REVISION_CONFLICT":
+                        self.assertEqual(caught.exception.current_versions, {"schedule_revision": 2})
+            self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [])
+
+            run = self.store._pin_due_schedule("owner", "room-check", 2)
+            self.assertIsNone(run["reply_target"]["message_ref"])
+            self.committed(self.save(2))
+            with self.assertRaisesRegex(Refusal, "already pinned") as caught:
+                self.store._pin_due_schedule("owner", "room-check", 3)
+            self.assertEqual(caught.exception.current_versions, {"schedule_revision": 2})
+            self.assertEqual(self.store._pin_due_schedule("owner", "room-check", 2), run)
+
+    def test_refused_pins_are_specific_and_do_not_create_or_replace_a_run(self):
+        parent = self.committed(self.command("message.post", {"body": "Reply to this"},
+                                             {"topic_id": "t1"}))["message_id"]
+        reply = {"topic_id": "t1", "message_ref": {"kind": "message", "id": parent, "revision": 1}}
+        due = self.committed(self.save(0, reply_target=reply))["due_ms"]
+        for message, field in ((self.opening["id"], "source_ref"), (parent, "reply_target")):
+            with self.subTest(field=field):
+                message_target = {"message_id": message}
+                with patch("aim_next.delivery._now_ms", return_value=due - 1):
+                    self.committed(self.command("message.edit_open", {"holder": "fixture"}, message_target))
+                with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+                    with self.assertRaises(Refusal) as caught:
+                        self.store._pin_due_schedule("owner", "room-check", 1)
+                self.assertEqual((caught.exception.code, caught.exception.details["pin"]), ("MESSAGE_HELD", field))
+                self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [])
+                self.committed(self.command("message.edit_close", {"holder": "fixture"}, message_target))
+
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            run = self.store._pin_due_schedule("owner", "room-check", 1)
+            self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "config"},
+                                        {"item_revision": 1}, actor="agent-a"))
+            with self.assertRaises(Refusal) as caught:
+                self.store._pin_due_schedule("owner", "room-check", 1)
+        self.assertEqual((caught.exception.code, caught.exception.details["pin"]), ("PAGE_DELETED", "config_ref"))
+        self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [(run["run_id"],)])
+
+    def test_due_check_refuses_when_the_agent_loses_source_reach(self):
+        due = self.committed(self.save(0, agent_id="agent-b"))["due_ms"]
+        self.source(self.opening)
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-b", "present": False},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        self.source(self.opening)
+        before = self.public_state()
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            with self.assertRaises(Refusal) as caught:
+                self.store._pin_due_schedule("owner", "room-check", 1)
+        self.assertEqual((caught.exception.code, caught.exception.details["pin"]), ("FORBIDDEN", "source_ref"))
+        self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [])
+        self.assertEqual(self.public_state(), before)
+
+    def test_pinning_dispatches_no_scheduled_work_and_settles_a_pending_health_notice(self):
+        due = self.committed(self.save(0))["due_ms"]
+        conversation = self.conversation_id()
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE author_id='theseus'"), [])
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO wake_facts "
+                       "(recipient_id,failed_wakes,failing_since_ms,failed_outcome,failed_reason) "
+                       "VALUES ('agent-b',?,?,'error','deadline')", (FAILING_AFTER, due - 1))
+        last_message = self.sql("SELECT max(seq) FROM messages")[0][0]
+        last_delivery = self.sql("SELECT max(seq) FROM deliveries")[0][0]
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            run = self.store._pin_due_schedule("owner", "room-check", 1)
+        self.assertEqual(self.sql("SELECT id FROM schedule_runs"), [(run["run_id"],)])
+
+        [(notice_id, topic, author, body)] = self.sql(
+            "SELECT id,topic_id,author_id,body FROM messages WHERE seq>?", (last_message,))
+        self.assertEqual((topic, author), (conversation, "theseus"))
+        self.assertTrue(body.startswith("Health: agent-b can't be woken"), body)
+        self.assertEqual(self.sql("SELECT message_id,recipient_id,state FROM deliveries "
+                                  "WHERE seq>? ORDER BY recipient_id", (last_delivery,)),
+                         [(notice_id, "agent-a", "pending"), (notice_id, "owner", "acknowledged")])
+
+        before = self.public_state()
+        with patch("aim_next.schedule_definitions._now_ms", return_value=due):
+            self.assertEqual(self.store._pin_due_schedule("owner", "room-check", 1), run)
+        self.assertEqual(self.public_state(), before)

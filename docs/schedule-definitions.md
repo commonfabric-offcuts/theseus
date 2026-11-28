@@ -53,3 +53,28 @@ slice. Registration produces no automatic send, delivery or wake.
 `SCHEDULE_DOWN` drops the three empty tables in dependency order.
 `SCHEDULE_OCCUPIED` refuses the downgrade if any of those tables hold
 a record.
+
+## Pinning one due slot in Core
+
+The internal Store method `_pin_due_schedule(actor, schedule_id, schedule_revision)`
+runs against the selected instance under its authority fence. This slice calls
+it only in isolated fixtures. Core reads its own clock after taking the write
+lock. Before the saved UTC instant it returns `None`. At or after the instant,
+the first call requires the latest schedule revision and checks that the owner
+and agent can read each exact input and the reply target.
+
+The run row stores the run ID and the `once` slot, with a foreign key to the
+immutable schedule revision holding the exact source, prompt and config
+references and the reply target. The result returns those references alongside
+`run_id`, `logical_slot`, `schedule_id`, `schedule_revision`, `due_ms` and
+`agent_id`. A retry for the pinned schedule revision rechecks reach and returns
+the same run ID. A later schedule revision cannot replace this slot. An older
+readable input revision remains valid after an edit.
+
+An absent expected revision is `INVALID_ARGUMENT`. A mismatched revision is
+`REVISION_CONFLICT` with the current or already pinned number. A refused
+reference carries the normal Core code and a `details.pin` naming the field.
+Only keyed metadata reads are needed for the pin. Pinning creates no message,
+delivery or wake from the schedule. The normal Core commit step still keeps
+Health with the commit and can settle an unrelated piece clock or publish an
+unrelated Health notice and its deliveries.
