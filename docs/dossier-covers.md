@@ -293,3 +293,14 @@ stays stable when another wait closes. Labels, link controls, and
 generated item rows have no quote coordinates. The stored revision and
 coordinates remain on the reply. This uses existing cover history and needs no
 schema change.
+
+## Light on cover words
+
+The topic cover uses the existing pointer Light setting and message colours.
+An authored passage in Where it stands, the payload, a wait, or its default,
+under a mouse or trackpad, can be copied with Command+C (Ctrl+C elsewhere) or
+quoted with Return in the dossier root's inline reply. Native selection and the
+Return action of a focused control, link, or section heading retain priority.
+Touch and Light Off show no Light. The quote carries the same root, field, and
+stored cover revision as a dragged selection; its coordinates count Unicode
+code points in the authored field, including its Markdown.

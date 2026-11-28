@@ -1,9 +1,13 @@
 // A cover selection opens the existing reply under the dossier's root.
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { coverQuoteSource } from './dossier-cover.mjs';
+import { passageAt } from './feed-passages.mjs';
 import { drawnText, sourcePosition } from './message-format.mjs';
+import { observePointerLight, pointerLight } from './pointer-light.mjs';
+import { copyKey, onMac } from './writing-input.mjs';
 
 const FIELD = '[data-cover-quote-part]';
+const LIGHT = 'cover-lit-passage';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
@@ -12,8 +16,15 @@ const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Defau
 function selectionSection(words, range) {
   const section = element(range.commonAncestorContainer)?.closest('.cover-section');
   const heading = section && words.contains(section) ? section.querySelector(':scope > summary')?.textContent.trim() : '';
-  const name = heading?.replace(/\s+/g, ' ') || fieldNames[words.dataset.coverQuotePart.split('.')[0]];
+  const name = heading?.replace(/\s+/g, ' ') || fieldNames[words.dataset.coverQuotePart?.split('.')[0]];
   return Array.from(name).slice(0, 160).join('').trimEnd();
+}
+
+function pointed(words, target, doc, x, y) {
+  if (target.closest(CONTROL + ',a[href]')) return null;
+  if (target.closest('summary')) return null;
+  const hit = passageAt(words, doc, x, y);
+  return hit && ![...words.querySelectorAll(CONTROL + ',summary')].some(control => hit.range.intersectsNode(control)) ? hit : null;
 }
 
 function selected(words, doc) {
@@ -29,7 +40,7 @@ function selected(words, doc) {
   return text.trim() ? { start, end, text, section: selectionSection(words, range) } : null;
 }
 
-export function installCoverQuote({ host, template, available, quote }) {
+export function installCoverQuote({ host, template, available, quote, copy }) {
   const doc = host.ownerDocument, win = doc.defaultView;
   const entryOf = node => element(node)?.closest(FIELD);
   const uncovered = () => !doc.querySelector('dialog[open],.message-menu-list');
@@ -57,14 +68,63 @@ export function installCoverQuote({ host, template, available, quote }) {
       accepts: words => Boolean(coverQuoteSource(words)), uncovered,
     } });
 
+  const highlights = win.CSS?.highlights;
+  const mac = onMac(win.navigator);
+  let lit = null;
+  const changes = new win.MutationObserver(() => clear());
+  function clear() {
+    if (!lit) return;
+    lit = null;
+    highlights.delete(LIGHT);
+    changes.disconnect();
+  }
+  observePointerLight(doc, clear);
+  doc.addEventListener('pointermove', event => {
+    const target = element(event.target), words = target?.closest(FIELD);
+    if (!words || !host.contains(words)) { clear(); return; }
+    if (event.pointerType === 'touch' || event.buttons || !pointerLight(doc) ||
+        !highlights || typeof win.Highlight !== 'function' || !uncovered() ||
+        doc.getSelection()?.isCollapsed === false) { clear(); return; }
+    const cover = words.closest('.dossier-cover'), source = coverQuoteSource(words);
+    if (!source || !available(source)) { clear(); return; }
+    const hit = pointed(words, target, doc, event.clientX, event.clientY);
+    if (!hit) { clear(); return; }
+    const { start, end } = hit.span;
+    const text = drawnText(words).slice(start, end).trimEnd();
+    if (!text.trim()) { clear(); return; }
+    if (lit?.words === words && lit.excerpt.start === start && lit.excerpt.end === start + text.length &&
+        lit.excerpt.revision === source.revision) return;
+    clear();
+    lit = { words, range: hit.range, excerpt: { start, end: start + text.length, text,
+      revision: source.revision, section: selectionSection(words, hit.range) } };
+    highlights.set(LIGHT, new win.Highlight(hit.range));
+    changes.observe(cover, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-cover-quote-revision'] });
+    changes.observe(cover.parentElement, { childList: true, attributes: true, attributeFilter: ['data-cover-closed', 'hidden', 'inert'] });
+  }, { passive: true });
+  doc.addEventListener('pointerdown', clear, true);
+  doc.addEventListener('pointerleave', clear);
+  doc.addEventListener('focusin', clear);
+  doc.addEventListener('scroll', clear, { capture: true, passive: true });
+  doc.addEventListener('visibilitychange', clear);
+  doc.addEventListener('selectionchange', () => { if (doc.getSelection()?.isCollapsed === false) clear(); });
+  win.addEventListener('blur', clear);
+  win.addEventListener('resize', clear);
+
   doc.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.repeat ||
-        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+    const returning = event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const copying = copyKey(event, mac);
+    if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat ||
         !available() || !uncovered() || element(event.target)?.closest(RETURN_CONTROL)) return;
-    const words = entryOf(doc.getSelection()?.anchorNode);
-    if (!words || !host.contains(words) || !coverQuoteSource(words)) return;
+    const selection = doc.getSelection(), words = entryOf(selection?.anchorNode);
+    const field = returning && words && host.contains(words) && coverQuoteSource(words);
+    const picked = field && selected(words, doc);
+    const source = lit && coverQuoteSource(lit.words);
+    const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
+      available(source) && host.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
+    if (!field && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    const excerpt = selected(words, doc);
-    if (excerpt) choose(words, excerpt);
+    if (picked) choose(words, picked);
+    else if (hover && returning) { clear(); choose(hover.words, hover.excerpt); }
+    else if (hover && copying) copy(hover.excerpt.text);
   }, { capture: true });
 }
