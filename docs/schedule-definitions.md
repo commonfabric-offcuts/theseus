@@ -159,3 +159,35 @@ weekly example returns `next_due: 2026-11-01T08:30:00.000Z`.
 The planner reads its inputs and the IANA rules, and returns a value.
 Schedule registration and the public definition view keep their existing
 one-time contract. Daily and weekly planning is exercised in fixtures.
+
+## Coalescing missed recurrences in fixtures
+
+`plan_recurrence(timing, after_ms, through_ms)` plans the window after
+`after_ms` up to and including `through_ms`. An elapsed timing supplies
+`{"kind":"elapsed","anchor_ms":<UTC milliseconds>,"interval_ms":<positive integer>}`.
+Its first slot is the anchor. Daily and weekly timing use the wall-clock
+format and gap and overlap rules above.
+
+The result names the timing and window and returns one `latest` slot,
+or null for an empty window. Every earlier eligible slot is represented
+by the `skipped` audit ranges. Each range has exact first and last slots,
+an interval in UTC milliseconds, and a count. A local range combines only
+consecutive calendar slots that also have the same UTC step. Gaps and
+offset changes split the ranges. The range therefore preserves the exact
+skipped instants and the first and last logical slot identities. An
+elapsed range uses the logical IDs `elapsed:0`, `elapsed:1` and so on.
+Elapsed planning uses integer arithmetic independent of the missed count.
+Local planning examines the calendar dates in the window.
+
+The fixture-only Core method `_record_recurrence_plan(actor, envelope)`
+records that result in the protected operation journal. The private
+envelope uses `kind: "schedule.plan"`, a fixture `recurrence_id` target,
+the captured authority pair and the timing and window as arguments. The
+actor's stable operation ID is scoped to that actor. Core checks for a saved
+receipt before planning and again before committing, so an identical retry
+returns the original result and a changed request under the same ID is
+refused. Calendar planning runs outside the receipt transaction.
+
+The plan has a candidate and skipped audit ranges. It has no dispatch or
+backfill path. The planner and audit method are exercised in isolated
+fixtures, with the existing public schedule contract unchanged.
