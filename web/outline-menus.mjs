@@ -1,4 +1,5 @@
-import { isBusy } from './api.mjs';
+import { busyCode } from './api.mjs';
+import { readFailure } from './freshness.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
@@ -77,13 +78,30 @@ export class OutlineMenus {
     const workspaceId = row.dataset.workspaceId, target = row.pageTarget, topicId = row.dataset.topicId, pageId = row.dataset.pageId;
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
-    const topicItems = topic => topicMenuItems(topic, { actor: handles.bootstrap.actor,
+    const topicItems = (topic, includeUnavailable = false) => topicMenuItems(topic, { actor: handles.bootstrap.actor, includeUnavailable,
       act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles)) });
     const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
-    const show = items => (pageId && this.show === openMessageMenu ? openNotebookMenu : this.show)({
-      anchor: row, at, items, label, sheet: true, doc: outline.doc, win: outline.doc.defaultView,
-      scrollContainer: at ? row.closest?.('.rail') : null,
-    });
+    const hotkeys = railHotkeysFor(outline.doc);
+    const withRailActions = items => {
+      if (workspaceId || topicId) {
+        const dimmed = outline.dimming?.dimmed(row);
+        if (typeof dimmed === 'boolean') {
+          const choice = { key: 'dim', label: dimmed ? 'Undim' : 'Dim', glyph: 'all',
+            act: () => current() && this.perform(handles, () => outline.dimming.toggle(row)) };
+          const copy = items.findIndex(item => item.key === 'copy');
+          items.splice(copy < 0 ? items.length : copy, 0, choice);
+        }
+      }
+      items.push(...(hotkeys?.menuItems(row, current) ?? []));
+      return items;
+    };
+    const show = (items, status = null) => {
+      const render = pageId && this.show === openMessageMenu ? openNotebookMenu : this.show;
+      const menu = render({ anchor: row, at, items, label, sheet: true, doc: outline.doc, win: outline.doc.defaultView,
+        scrollContainer: at ? row.closest?.('.rail') : null, status });
+      hotkeys?.decorateMenu(menu, items, at);
+      return menu;
+    };
     let provisional = null;
     try {
       let items;
@@ -95,18 +113,19 @@ export class OutlineMenus {
           act: key => this.perform(handles, () => this.outcomeAction(answer.workspace, key, row, handles)) });
       } else if (topicId) {
         const cached = outline.loadedTopic?.(row);
-        if (cached?.id === topicId) {
-          // Open with links from the retained row. The fresh topic decides
-          // permissions and field fences for changes.
-          const links = topicItems(cached).filter(({ key }) => key === 'settings' || key === 'copy');
-          if (links.length) {
-            this.menu = provisional = show(links);
-            if (provisional) this.pending = null;
-          }
+        if (cached?.id === topicId && cached.kind !== 'conversation') {
+          // Hold every action's place from the first paint. The fresh topic
+          // decides which actions can run and supplies their field fences.
+          const actions = withRailActions(topicItems(cached, true)).map(item =>
+            ({ ...item, awaiting: item.key !== 'settings' && item.key !== 'copy' }));
+          this.menu = provisional = show(actions, 'Checking…');
+          if (provisional) this.pending = null;
         }
         const answer = await handles.view('topic', { topic_id: topicId }, 'foreground');
         if (!current()) return;
-        if (answer.instance_id !== handles.bootstrap.instance_id || answer.topic?.id !== topicId) throw Error('The topic could not be confirmed.');
+        if (answer.instance_id !== handles.bootstrap.instance_id || answer.topic?.id !== topicId) {
+          throw Object.assign(Error('The topic could not be confirmed.'), { code: 'INVALID_BINDING' });
+        }
         items = topicItems(answer.topic);
       } else if (pageId) {
         const scope=row.notebookScope??{kind:'topic',id:target?.id};
@@ -124,27 +143,20 @@ export class OutlineMenus {
             item.topic_id !== target.id || item.stack_position?.root_id !== target.message) throw Error('The dossier could not be confirmed.');
         items = handles.dossierMenu(item, row, (key, label) => this.perform(handles, () => this.dossierAction(item, key, label, row, handles)), words => this.notice(words));
       }
-      if (workspaceId || topicId) {
-        const dimmed = outline.dimming?.dimmed(row);
-        if (typeof dimmed === 'boolean') {
-          const choice = { key: 'dim', label: dimmed ? 'Undim' : 'Dim', glyph: 'all',
-            act: () => current() && this.perform(handles, () => outline.dimming.toggle(row)) };
-          const copy = items.findIndex(item => item.key === 'copy');
-          items.splice(copy < 0 ? items.length : copy, 0, choice);
-        }
-      }
-      const hotkeys=railHotkeysFor(outline.doc);
-      items.push(...(hotkeys?.menuItems(row,current)??[]));
       if (!current()) return;
-      if (!items.length) { provisional?.close(false); return; }
-      if (provisional) {
-        if (!provisional.update?.(items)) return;
-      } else this.menu = show(items);
-      hotkeys?.decorateMenu(this.menu, items, at);
+      withRailActions(items);
+      if (provisional) provisional.settle(items);
+      else if (items.length) this.menu = show(items);
     } catch (error) {
-      if (!current() || provisional && (provisional.root?.isConnected === false || isBusy(error))) return;
-      provisional?.close(false);
-      this.notice(`The menu could not be opened: ${error.message}`);
+      if (!current()) return;
+      if (provisional) {
+        const { kind, code } = readFailure(error);
+        const accessChanged = ['forbidden', 'authority', 'reconnect'].includes(kind);
+        const words = accessChanged ? 'Topic access changed.' :
+          busyCode(code) ? 'Topic is busy. Reopen to retry.' :
+          kind === 'retry' ? 'Topic read unavailable. Reopen to retry.' : 'Could not check topic. Reopen to retry.';
+        provisional.settle(accessChanged ? [] : null, words);
+      } else this.notice(`The menu could not be opened: ${error.message}`);
     }
     finally { if (serial === this.serial) this.pending = null; }
   }

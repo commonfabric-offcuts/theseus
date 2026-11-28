@@ -156,26 +156,45 @@ test('copying answers whether the words are on the clipboard', async () => {
   assert.equal(await copyText('x', {}), false, 'no clipboard here');
 });
 
-test('a pointer rail menu refines its choices in place and ignores other scrolls', () => {
+test('a pointer rail menu confirms the same buttons without moving focus or accepting a pending press', () => {
   const { anchor, doc, win } = page();
   const rail = doc.createElement('aside'), other = doc.createElement('main');
   const picked = [];
-  const copy = { key: 'copy', label: 'Copy Link', glyph: 'link', act: () => picked.push('cached') };
-  const menu = openMessageMenu({ anchor, at: { x: 900, y: 100 }, items: [copy], label: 'This topic', scrollContainer: rail, doc, win });
-  const copyButton = menu.root.children[0];
+  const copy = { key: 'copy', label: 'Copy Link', glyph: 'link', act: () => picked.push('cached copy') };
+  const archive = { key: 'archive', label: 'Archive', glyph: 'link', awaiting: true, act: () => picked.push('archive') };
+  const options = { anchor, at: { x: 900, y: 100 }, items: [archive, copy], label: 'This topic',
+    status: 'Checking…', scrollContainer: rail, doc, win };
+  const menu = openMessageMenu(options);
+  const [archiveButton, copyButton, foot] = menu.root.children;
+  assert.equal(archiveButton.getAttribute('aria-disabled'), 'true');
+  assert.equal(foot.textContent, 'Checking…');
+  assert.equal(doc.activeElement, copyButton);
+  tap(archiveButton);
+  assert.deepEqual(picked, []);
+
   anchor.box = { ...anchor.box, top: 160 };
   doc.fire('scroll', { target: other });
   assert.equal(menu.root.parent, doc.body);
 
-  const rename = { key: 'rename', label: 'Rename', glyph: 'link', act: () => picked.push('rename') };
-  assert.equal(menu.update([rename, { ...copy, act: () => picked.push('confirmed') }]), true);
-  assert.equal(menu.root.children[1], copyButton);
+  menu.root.listeners.pointerdown({ target: archiveButton });
+  menu.settle([archive, { ...copy, act: () => picked.push('confirmed copy') }]);
+  assert.deepEqual(menu.root.children, [archiveButton, copyButton, foot]);
   assert.equal(doc.activeElement, copyButton);
+  assert.equal(archiveButton.getAttribute('aria-disabled'), null);
+  assert.equal(foot.textContent, '');
+  archiveButton.onclick({ detail: 1, stopPropagation() {} });
+  assert.deepEqual(picked, [], 'a press that began on a muted row does not activate it');
   tap(copyButton);
-  assert.deepEqual(picked, ['confirmed']);
-  assert.equal(menu.update([rename]), false, 'a late read cannot reopen a closed menu');
+  assert.deepEqual(picked, ['confirmed copy']);
+  menu.settle([archive], 'Late result');
+  assert.equal(foot.textContent, '', 'a late read cannot update a closed menu');
 
-  const next = openMessageMenu({ anchor, at: { x: 900, y: 100 }, items: [copy], scrollContainer: rail, doc, win });
+  const next = openMessageMenu(options);
+  const [nextArchive, , nextFoot] = next.root.children;
+  next.settle([{ ...archive, label: 'Bring back' }, copy]);
+  assert.equal(nextArchive.textContent, 'Archive');
+  assert.equal(nextArchive.getAttribute('aria-disabled'), 'true');
+  assert.equal(nextFoot.textContent, 'Topic changed. Reopen this menu.');
   doc.fire('scroll', { target: rail });
   assert.equal(next.root.parent, null);
 });
