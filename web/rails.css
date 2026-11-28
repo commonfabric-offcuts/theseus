@@ -335,6 +335,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .rail .rail-foot .look-light-row{min-inline-size:0}
 @media(max-width:760px){
   .rail .rail-foot>:is(.look-switch,.look-light-row,.rail-dim){grid-column:1/-1;justify-self:start}
+  .rail .rail-foot .look-light-row{left:auto;transform:none;justify-content:flex-start;width:auto}
 }
 
 /* 1020: a send notice uses the same visible phone/desktop rail host. */
