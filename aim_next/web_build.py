@@ -25,16 +25,23 @@ than stay blank.
 """
 
 import base64
+from collections import deque
 from dataclasses import dataclass, field
+import gzip
 import hashlib
+import html
 import json
 import re
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Iterable, Optional, Tuple
+from urllib.parse import unquote, urljoin, urlsplit
+
+from tools.steps_for import js_string, tokenize
 
 # What the server serves from web/ (index.html, and these suffixes): the page and what it loads.
 PUBLIC = frozenset((".js", ".mjs", ".css", ".svg", ".png", ".ico", ".woff", ".woff2"))
 MODULES = frozenset((".js", ".mjs"))
+COMPRESSIBLE = MODULES | {".css", ".svg"}
 # The entry script as index.html writes it, and the prefix every module of a build is served under.
 ENTRY = b'<script type="module" src="/app.mjs"></script>'
 PREFIX = "/b/"
@@ -48,6 +55,88 @@ def public(name: str) -> bool:
     return name == "index.html" or Path(name).suffix in PUBLIC
 
 
+def accepts_gzip(headers: Iterable[str]) -> bool:
+    quality = {}
+    for value in headers:
+        for entry in value.split(","):
+            coding, *parameters = entry.lower().split(";")
+            coding = coding.strip()
+            for parameter in parameters:
+                name, _, raw = parameter.partition("=")
+                if name.strip() == "q":
+                    try:
+                        weight = float(raw)
+                    except ValueError:
+                        weight = 0
+                    break
+            else:
+                weight = 1
+            quality[coding] = weight if 0 <= weight <= 1 else 0
+    weight = quality.get("gzip", quality.get("*", 0))
+    return weight > 0 and weight >= quality.get("identity", 0)
+
+
+def module_specifiers(source: bytes):
+    # The repository's JavaScript lexer skips comments, strings and templates
+    # as units. Only top-level module declarations add preload dependencies.
+    tokens = tokenize(source.decode("utf-8"))[0]
+    depth = 0
+    for index, token in enumerate(tokens[:-1]):
+        if token.kind == "punc":
+            if token.text in ("(", "[", "{"):
+                depth += 1
+            elif token.text in (")", "]", "}"):
+                depth -= 1
+        if depth or token.kind != "id" or token.text not in ("import", "export"):
+            continue
+        tail = index + 1
+        first = tokens[tail]
+        if token.text == "import":
+            if first.kind == "str":
+                yield js_string(first)[0]
+                continue
+            if first.kind == "id":
+                tail += 1
+                if tail < len(tokens) and tokens[tail].text == ",":
+                    tail += 1
+        elif first.text not in ("*", "{"):
+            continue
+        if tail >= len(tokens):
+            continue
+        if tokens[tail].text == "{":
+            tail += 1
+            while tail < len(tokens) and tokens[tail].text != "}":
+                tail += 1
+            tail += 1
+        elif tokens[tail].text == "*":
+            tail += 1
+            if tail < len(tokens) and tokens[tail].text == "as":
+                tail += 2
+        if tail + 1 < len(tokens) and tokens[tail].text == "from" and tokens[tail + 1].kind == "str":
+            yield js_string(tokens[tail + 1])[0]
+
+
+def modulepreloads(files: Dict[str, bytes], stamp: str) -> str:
+    entry = "/app.mjs"
+    queued = deque([entry])
+    visited = {entry}
+    emitted = []
+    while queued:
+        parent = queued.popleft()
+        name = unquote(urlsplit(parent).path).lstrip("/")
+        for specifier in module_specifiers(files.get(name, b"")):
+            if not specifier.startswith(("./", "../", "/")) or specifier.startswith("//"):
+                continue
+            url = urljoin(parent, specifier)
+            name = unquote(urlsplit(url).path).lstrip("/")
+            if url in visited or name not in files or Path(name).suffix not in MODULES:
+                continue
+            visited.add(url)
+            queued.append(url)
+            emitted.append('<link rel="modulepreload" href="%s">' % html.escape(PREFIX + stamp + url, quote=True))
+    return "".join(emitted)
+
+
 @dataclass(frozen=True)
 class Build:
     stamp: str
@@ -56,9 +145,17 @@ class Build:
     index: Optional[bytes]
     # The hashes of the page's inline scripts (the boot, the import map) for its Content-Security-Policy; none without an entry.
     script_hashes: Tuple[str, ...] = field(default=())
+    gzip_files: Dict[str, bytes] = field(default_factory=dict)
 
     def asset(self, path: str, query: str = "") -> Optional[bytes]:
-        """The bytes for a request's path and query, or None when this build has nothing at that address.
+        name = self.asset_name(path, query)
+        return self.index if name == "index.html" else self.files.get(name)
+
+    def gzip_asset(self, path: str, query: str = "") -> Optional[bytes]:
+        return self.gzip_files.get(self.asset_name(path, query))
+
+    def asset_name(self, path: str, query: str) -> Optional[str]:
+        """The file for a request's path and query, or None for a refused address.
 
         /b/<stamp>/<name> is this build's file when the stamp is this build's.
         A path with no build is a file as it stands, for a document that is not
@@ -72,13 +169,11 @@ class Build:
             stamp, _, name = path[len(PREFIX):].partition("/")
             if stamp != self.stamp or not name or name == "index.html":
                 return None
-            return self.files.get(name)
+            return name
         name = path.lstrip("/") or "index.html"
-        if name == "index.html":
-            return self.index
         if query and Path(name).suffix in MODULES:
             return None
-        return self.files.get(name)
+        return name
 
 
 def load(web_root) -> Build:
@@ -100,6 +195,12 @@ def load(web_root) -> Build:
         data = files[name]
         digest.update(name.encode("utf-8") + b"\0" + str(len(data)).encode("ascii") + b"\0" + data)
     stamp = digest.hexdigest()[:20]
+    gzip_files = {}
+    for name, data in files.items():
+        if Path(name).suffix in COMPRESSIBLE:
+            packed = gzip.compress(data, compresslevel=5, mtime=0)
+            if len(packed) < len(data):
+                gzip_files[name] = packed
     index, script_hashes = files.get("index.html"), ()
     if index is not None and ENTRY in index:
         if index.count(ENTRY) != 1:
@@ -116,11 +217,12 @@ def load(web_root) -> Build:
         # names a build already (a module's relative import, "/b/<stamp>/lines.mjs") stays as it is.
         text = json.dumps({"imports": {"/": PREFIX + stamp + "/", PREFIX: PREFIX}}, separators=(",", ":"), sort_keys=True)
         script_hashes = tuple("sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii") for script in (boot, text))
-        entry = ('<script type="importmap">%s</script><script type="module" src="%s%s/app.mjs"></script>'
-                 % (text, PREFIX, stamp)).encode("utf-8")
+        hints = modulepreloads(files, stamp)
+        entry = ('<script type="importmap">%s</script>%s<script type="module" src="%s%s/app.mjs"></script>'
+                 % (text, hints, PREFIX, stamp)).encode("utf-8")
         index = index.replace(ENTRY, entry).replace(BOOT_TAG, ("<script>%s</script>" % boot).encode("utf-8"))
         # Stylesheets share the same immutable namespace as the module graph;
         # relative CSS assets then inherit that namespace too.
         index = re.sub(rb'(<link\b[^>]*\bhref=")/([^"?#]+\.css)(")',
                        lambda match: match[1] + (PREFIX + stamp + '/').encode() + match[2] + match[3], index)
-    return Build(stamp=stamp, files=files, index=index, script_hashes=script_hashes)
+    return Build(stamp=stamp, files=files, index=index, script_hashes=script_hashes, gzip_files=gzip_files)
