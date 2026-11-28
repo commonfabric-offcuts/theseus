@@ -17,11 +17,12 @@ export class QuestionStates {
     return this.learn(id, item?.withdrawal ? { state: 'withdrawn', waiting_on: [], may_resolve: false, ...item.withdrawal } : item?.question);
   }
   cover(cover) {
-    const waits = cover?.waiting;
-    if (!waits?.length) return cover;
+    const waits = cover?.waiting ?? [], answers = cover?.answered_choices ?? [];
     const hidden = wait => this.archived || this.closed.has(wait.ask_id ?? wait.message_id) || this.removed.has(wait.ask_id ?? wait.message_id);
-    if (!waits.some(hidden)) return cover;
+    const removed = row => this.removed.has(row.ask_id) || this.removed.has(row.answer?.reply_id);
+    if (!waits.some(hidden) && !answers.some(removed)) return cover;
     const kept = { ...cover, waiting: waits.filter(wait => !hidden(wait)) };
+    if (answers.length) kept.answered_choices = answers.filter(row => !removed(row));
     if (cover.quote_wait_indices) kept.quote_wait_indices = cover.quote_wait_indices.filter((_, index) => !hidden(waits[index]));
     return kept;
   }

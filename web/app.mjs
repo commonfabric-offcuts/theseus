@@ -22,6 +22,7 @@ import { consumeMenuRoute } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
+import { AskChoices, configureAskChoices, removeChoiceReply } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
@@ -2092,12 +2093,24 @@ function landOn(id, { full = false } = {}) {
 // anchored page, preserving the paging gap. With no visible card, the exact
 // source opens through the ordinary Reader owner instead.
 let landingSerial = 0;
-async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false) {
+const waitingLights = new WeakMap();
+function lightWaitingCard(card) {
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  clearTimeout(waitingLights.get(card));
+  card.classList.add('waiting-landing');
+  const fade = card.getAnimations?.().find(animation => animation.animationName === 'waiting-landing-fade');
+  if (fade) fade.currentTime = 0;
+  waitingLights.set(card, setTimeout(() => {
+    card.classList.remove('waiting-landing');
+    waitingLights.delete(card);
+  }, reduceMotion ? 2000 : 2100));
+}
+async function landOnMessage(id, serial = ++landingSerial, current = () => true, dossier = false, exact = false, waiting = false) {
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const mine = () => !retired && !registry.disposed && !topicUnavailable &&
     accessEpoch === listAccessEpoch && serial === landingSerial && generation === registry.generation && windowRequest === windowReadSerial && current();
   if (!mine()) return false;
-  const openExact = () => openSource({ kind: 'message', id }, document.activeElement);
+  const openExact = () => waiting ? null : openSource({ kind: 'message', id }, document.activeElement);
   const local = exact ? feedMessages().get(id) : null;
   if (local && ownWithdrawnQuestion(local, bootstrap.actor)) return Boolean(await openExact());
   if (dossier || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
@@ -2131,7 +2144,8 @@ async function landOnMessage(id, serial = ++landingSerial, current = () => true,
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
   const card = landOn(id, { full: true });
   if (!card) return Boolean(await openExact());
-  card.focus({ preventScroll: true });
+  if (waiting) lightWaitingCard(card);
+  else card.focus({ preventScroll: true });
   return true;
 }
 // The header New act is an in-feed open, never an editor navigation. Delivery
@@ -2693,6 +2707,14 @@ async function replyMessage(id, card, chosen = null) {
   if (reader.dialog.contains(document.activeElement) && document.activeElement?.matches('textarea, [contenteditable=true]')) timingCall(timing, 'endpoint', 'reply_focused');
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
 }
+async function replyToChoice(row, opener) {
+  const ref = { kind: 'message', id: row.ask_id };
+  if (!(reader.dialog.open && reader.source?.source_ref?.id === ref.id)) {
+    const opened = await openSource(ref, opener, marks.capture(ref.id), 'reply', null, { land: true });
+    if (!opened || !registry.isCurrent(opened)) return;
+  }
+  if (reader.dialog.open && reader.source?.source_ref?.id === ref.id) reader.quoteChoiceQuestion(ref.id, row.text);
+}
 // Reply and the first body click open a message's own composer. A second
 // click opens the Reader with that same registered writing.
 function syncCardReplies() {
@@ -3172,6 +3194,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
 }
 function learnMessageRemoval({ message_id, removal }) {
   questionStates?.remove(message_id);
+  if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
   // Bind the shared terminal map before learnRemoval paints. A separate head
   // or its pending read then sees the same fact as the loaded page.
   dossierHeads?.sync(views.messages, views.removals);
@@ -4311,6 +4334,12 @@ async function initialize() {
       paintReaderMark();
     },
     recorded: () => { attention?.refresh(); if (commitReload) run(commitReload); }, reading: id => reading('reaction:' + id) });
+  const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
+    removed: id => questionStates.removed.has(id),
+    current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
+    refresh: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
+    other: (row, opener) => run(() => replyToChoice(row, opener)) });
+  configureAskChoices(() => askChoices);
   const withdrawalPage = shell.page;
   withdrawals = new Withdrawals({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,
     current: () => shell.page === withdrawalPage, learned: result => {
@@ -4570,7 +4599,7 @@ async function initialize() {
   if (atUnread) run(() => firstReading.then(landOnUnread));
   freshness.invalidate('dossier_move', 0); freshness.request();
   if (anchored) {
-    if (anchoredLand) run(async () => { const arrival = menuArrival && consumeMenuRoute(menuArrival); if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier)) return; if (retired || topicUnavailable) return; if (arrival) openDossierMenuRoute(anchored, menuArrival); else if (notebookReturning()) notebookSheetOf().resume(); });
+    if (anchoredLand) run(async () => { const arrival = menuArrival && consumeMenuRoute(menuArrival); if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return; if (retired || topicUnavailable) return; if (arrival) openDossierMenuRoute(anchored, menuArrival); else if (notebookReturning()) notebookSheetOf().resume(); });
     else {
       const entry = entries($('messages')).find(child => child.dataset.id === anchored), card = entry && cardIn(entry);
       run(async () => { await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true }); if (notebookReturning()) notebookSheetOf().resume(); });
@@ -4924,7 +4953,11 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   }
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
-    if (target.land) return run(async () => { if (!await landOnMessage(target.message, landing, undefined, target.land === 'dossier')) return false; if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target); });
+    if (target.land) return run(async () => {
+      if (target.land === 'waiting' && reader?.dialog.open) await reader.close('parent');
+      if (!await landOnMessage(target.message, landing, undefined, target.land === 'dossier', false, target.land === 'waiting')) return false;
+      if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
+    });
     // Ordinary message links keep their Reader-opening behavior.
     // From the Reader's own text, closing gives the focus to what opened the Reader.
     const opener = from?.closest?.('dialog') ? registry.current?.opener : from;

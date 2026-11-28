@@ -12,6 +12,7 @@ import { currentQuestionCover } from './question-state.mjs';
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
@@ -483,16 +484,26 @@ export function coverSheet(doc, cover, context, previous = null) {
     const row = line('cover-wait', quote ? [wait, cover.owner, index] : [wait, cover.owner]);
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
-    const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
-    if (!quote || wait.default == null) note.textContent = detail;
+    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
+    const choices = choiceControls(doc, wait, ctx);
+    if (choices) row.append(choices);
     else {
-      const options = 'options' in wait ? (wait.options.length ? `Options: ${wait.options.join(' | ')} · ` : 'No choices · ') : '';
-      const at = options.length + 'Default: '.length;
-      const value = literalWords(element(doc, 'span'), wait.default, cover.revision);
-      note.append(detail.slice(0, at), quotable(value, `default.${index}`, wait.default), detail.slice(at + wait.default.length));
+      const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
+      if (!quote || wait.default == null) note.textContent = detail;
+      else {
+        const options = 'options' in wait ? (wait.options.length ? `Options: ${wait.options.join(' | ')} · ` : 'No choices · ') : '';
+        const at = options.length + 'Default: '.length;
+        const value = literalWords(element(doc, 'span'), wait.default, cover.revision);
+        note.append(detail.slice(0, at), quotable(value, `default.${index}`, wait.default), detail.slice(at + wait.default.length));
+      }
+      row.append(note);
     }
-    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text), note);
     const answers = coverAnswers(doc, wait, ctx); if (answers) row.append(answers);
+  }
+  for (const wait of cover.answered_choices ?? []) {
+    const row = line('cover-wait', [wait]);
+    const choices = choiceControls(doc, wait, ctx);
+    if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
   }
   const request = coverRequestLine(doc, cover, ctx);
   if (request) sheet.append(remember(request, ['request', coverKey(cover, context)]));
@@ -556,9 +567,15 @@ export function coverPills(doc, cover, context) {
     const pill = waitLink(doc, '', cover.waiting[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
     const count = cover.waiting.length;
     pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(cover.waiting.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-    pill.title = cover.waiting.map(wait => `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+    pill.title = cover.waiting.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
     pills.append(pill);
-    for (const wait of cover.waiting) { const answers = coverAnswers(doc, wait, ctx); if (answers) pills.append(answers); }
+    for (const wait of cover.waiting) {
+      const choices = choiceControls(doc, wait, ctx); if (choices) pills.append(choices);
+      const answers = coverAnswers(doc, wait, ctx); if (answers) pills.append(answers);
+    }
+  }
+  for (const answer of cover.answered_choices ?? []) {
+    const choices = choiceControls(doc, answer, ctx); if (choices) pills.append(choices);
   }
   const refresh = refreshControl(doc, cover, ctx); if (refresh) pills.append(refresh);
   const request = coverRequestLine(doc, cover, ctx); if (request) pills.append(request);
@@ -570,7 +587,7 @@ export function coverPills(doc, cover, context) {
 
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
 export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover)) ? JSON.stringify([
-  cover.stands, cover.waiting, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
+  cover.stands, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
   cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId,
 ]) : '');

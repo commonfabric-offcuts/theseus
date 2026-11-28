@@ -49,15 +49,15 @@ test('1174 no-unread row preserves plain and waiting-question destinations', asy
   assert.deepEqual(f.opened, [['beds', 'Spring beds', null]]);
   const waiting = await fixture(t, { unread: 0, question: 'question' });
   assert.equal(waiting.badge(), null); press(waiting.row());
-  assert.deepEqual(waiting.opened, [['beds', 'Spring beds', 'question']]);
-  assert.deepEqual(parseRoute(new URL(waiting.row().href, 'https://fixture.invalid/')), { kind: 'topic', id: 'beds', message: 'question' });
+  assert.deepEqual(waiting.opened, [['beds', 'Spring beds', 'question', 'waiting']]);
+  assert.deepEqual(parseRoute(new URL(waiting.row().href, 'https://fixture.invalid/')), { kind: 'topic', id: 'beds', message: 'question', land: 'waiting' });
 });
 
 test('1174 refreshed drawn counts change the row destination without replacing its owner', async t => {
   const f = await fixture(t, { unread: 0, question: 'question' }), row = f.row();
   await f.refresh(2); assert.equal(f.row(), row); assert.ok(f.badge()); press(row);
   await f.refresh(0); assert.equal(f.row(), row); assert.equal(f.badge(), null); press(row);
-  assert.deepEqual(f.opened, [['beds', 'Spring beds', null, 'unread'], ['beds', 'Spring beds', 'question']]);
+  assert.deepEqual(f.opened, [['beds', 'Spring beds', null, 'unread'], ['beds', 'Spring beds', 'question', 'waiting']]);
 });
 
 test('1174 modified presses remain browser-owned and retain the unread link', async t => {

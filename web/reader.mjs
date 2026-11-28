@@ -1,5 +1,6 @@
 import { editChangeMark } from './message-changes.mjs';
-import { questionPill } from './question-state.mjs';
+import { questionOf, questionPill } from './question-state.mjs';
+import { choiceControls } from './ask-choice-controls.mjs';
 import { detailParts } from './card-details.mjs';
 import { messageUpdateActivity, refreshLine } from './cover-refresh.mjs';
 import { messageFoldSwipe } from './message-fold-swipe.mjs';
@@ -88,6 +89,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
+    this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
     this.mode = 'reply';
     this.positions = new Map();
@@ -355,7 +357,10 @@ export class Reader {
     // is kept. The same message shown again is no move: the composer, its
     // panel, the focus and the place in the message stay as they are.
     const same = this.dialog.open && sameSource(this.source?.source_ref, source.source_ref);
-    if (!same || this.layoutInstance !== sessions.reply.context.instanceId) this.temporaryWide = false;
+    if (!same || this.layoutInstance !== sessions.reply.context.instanceId) {
+      this.temporaryWide = false;
+      this.compose?.root?.removeAttribute('data-choice-quote');
+    }
     const left = this.dialog.open && this.sessions && !same && holdsWriting(this.sessions.reply.draft);
     if (this.source) this.rememberPlace();
     this.source = source;
@@ -789,7 +794,7 @@ export class Reader {
     try { this.quoteInto(this.passageParts(excerpt, given?null:this.selectedRange()??held?.range), place, given ? revision : cardWords?.revision ?? held?.revision); } finally { this.quoting = false; }
   }
 
-  quoteInto(excerpt, place, revision = undefined) {
+  quoteInto(excerpt, place, revision = undefined, { cite = true, question = false } = {}) {
     if (this.mode === 'note') this.switchMode('reply');
     const editor = this.sessions.reply;
     if (!this.writes(editor)) return;
@@ -804,7 +809,8 @@ export class Reader {
     const addition = prefix + excerpts.join('').split('\n').map(line => `> ${line}`).join('\n') + '\n\n';
     // The quote is writing like any other, so it goes through the editor's
     // edit, which brings in the author a reply is offered to.
-    editor.edit({ quotes: [...editor.draft.quotes, ...excerpts.map(excerpt => ({ source: quoteSource(this.source, revision), excerpt }))] });
+    const showQuestion = question && this.narrow.matches && !editor.draft.body;
+    if (cite) editor.edit({ quotes: [...editor.draft.quotes, ...excerpts.map(excerpt => ({ source: quoteSource(this.source, revision), excerpt }))] });
     // The message's selection is let go before the field takes focus: once
     // the field is focused the document's selection is its caret, and
     // clearing it then leaves no caret drawn until the window is refocused.
@@ -812,6 +818,7 @@ export class Reader {
     this.field.focus({ preventScroll: true });
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
     this.insertText(addition);
+    if (question) this.compose?.root?.setAttribute('data-choice-quote', '');
     // The cursor sits after the quote and its blank line, ready to type, and
     // the field shows it however tall the writing has grown: an engine may
     // leave the caret drawn before a trailing newline, or short of the
@@ -820,6 +827,7 @@ export class Reader {
     this.compose?.fit();
     this.field.setSelectionRange(end, end);
     this.field.scrollTop = this.field.scrollHeight;
+    if (showQuestion) this.field.scrollTop = 0;
     this.disarm();
     this.keepAbove(place);
   }
@@ -840,6 +848,15 @@ export class Reader {
     if (range) selection?.addRange(range);
     this.quote(text, revision);
     return true;
+  }
+
+  quoteChoiceQuestion(id, text) {
+    if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) return;
+    if (!this.reply({ kind: 'message', id })) return;
+    // Question metadata can use different words from the Ask's message body.
+    // Keep those exact words in the anchored reply without claiming a passage
+    // that the message never contained.
+    this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
   }
 
   // Where the words a quote takes are, as it takes them: the words selected,
@@ -951,7 +968,11 @@ export class Reader {
     this.field.placeholder = note ? 'Write a private note only you can see…' : !who ? `Reply${at}…`
       : choice === 'whisper' ? `Whisper to ${who}${at}…` : choice === 'ask' ? `Ask ${who}${at}…` : `Reply to ${who}${at}…`;
     const writing = written(this.editor.draft);
-    if (writing) root.dataset.hasWriting = ''; else delete root.dataset.hasWriting;
+    if (writing) root.dataset.hasWriting = '';
+    else {
+      delete root.dataset.hasWriting;
+      if (!note) root.removeAttribute('data-choice-quote');
+    }
     this.$('draft-tag').hidden = !writing || this.compose?.state !== 'line';
   }
 
@@ -1234,6 +1255,7 @@ export class Reader {
     const question = questionPill(document, source, { nameOf: id => this.callbacks.actorName?.(id) ?? id,
       resolve: this.callbacks.resolveQuestion, busy: this.callbacks.resolvingQuestion?.(source.source_ref.id) });
     if (question) this.$('reader-origin').append(' ', question);
+    this.paintAskChoices?.(source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };
       const update = messageUpdateActivity(document, source, context);
@@ -1249,6 +1271,23 @@ export class Reader {
     }
     this.paintTone(source);
   }
+  paintAskChoices(source) {
+    const host = this.askChoicesHost;
+    if (!host) return;
+    const rows = source && !source.withheld && !source.removal ? questionOf(source)?.choice_rows ?? [] : [];
+    const viewer = this.callbacks.actor?.(), key = JSON.stringify([viewer, rows]);
+    if (host.dataset.key === key) return;
+    host.dataset.key = key;
+    host.replaceChildren();
+    for (const row of rows) {
+      const group = choiceControls(host.ownerDocument, row, { viewer, nameOf: id => this.callbacks.actorName?.(id) ?? id });
+      if (!group) continue;
+      const panel = node('div', undefined, 'reader-ask-choice');
+      panel.append(node('p', row.text, 'reader-ask-question'), group);
+      host.append(panel);
+    }
+    host.hidden = host.childElementCount === 0;
+  }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is
   // the neutral page.
@@ -1260,6 +1299,7 @@ export class Reader {
     disposeReleaseCard(this.sourceBody);
     this.expandReply();
     this.disarm(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
+    this.paintAskChoices(null);
     this.$('reader-title').textContent = 'Source unavailable';
     this.$('reader-origin').textContent = 'Source unavailable'; this.paintTone(null); this.sourceBody.classList.remove('whispering');
     this.paintStatus();

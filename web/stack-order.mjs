@@ -374,14 +374,16 @@ export function newestNew(stack, unread) {
 export function stackCover(stack, { alone = false, provenance = false } = {}) {
   if (stack.sourceStack) return stackCover(stack.sourceStack, { alone, provenance });
   const position = positionOf(stack), acts = actsOf(stack.head);
-  const shown = (value, revision) => {
-    const cover = currentQuestionCover(value ?? null);
+  const shown = (value, revision, answers) => {
+    const available = answers?.length ? { ...(value ?? { waiting: [] }), answered_choices: answers } : value;
+    const cover = currentQuestionCover(available ?? null);
     return provenance && cover ? { ...cover, revision } : cover;
   };
-  if (position && position.root_id !== stack.head.id) return shown(position.cover, position.cover_revision);
+  if (position && position.root_id !== stack.head.id) return shown(position.cover, position.cover_revision, position.answered_choices);
   if (!stack.replies.length && !alone) return null;
-  if (position?.cover_read_seq !== undefined && compareCoverReads(position.cover_read_seq, acts.cover_read_seq) >= 0 && position.cover_revision >= (acts.cover_revision ?? 0)) return shown(position.cover, position.cover_revision);
-  return shown(acts.cover, acts.cover_revision);
+  if (position?.cover_read_seq !== undefined && compareCoverReads(position.cover_read_seq, acts.cover_read_seq) >= 0 && position.cover_revision >= (acts.cover_revision ?? 0))
+    return shown(position.cover, position.cover_revision, position.answered_choices);
+  return shown(acts.cover, acts.cover_revision, acts.answered_choices);
 }
 
 // The index, in the stacks as shown, of the lowest one holding anything new
