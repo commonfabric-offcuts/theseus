@@ -72,6 +72,31 @@ questions remain independent; attention's oldest ask points at an open one.
 Leaving a topic releases that person's waits by the existing reach rule.
 Private answer ids/words never enter public cover history.
 
+## Commit a displayed choice
+
+`message.choose` takes `target.message_id` (the Ask),
+`expected.message_revision` (the revision displayed with the choices), and
+`args.ordinal` (the zero-based position in the addressed person's options).
+Core requires the addressed human, a still-active linked wait, and a revision
+that matches both the current Ask and the linked question. Editing the Ask
+leaves its existing wait in place for a written answer. An explicit go-ahead
+or a record-owned decision keeps its existing settlement path.
+
+Core publishes the stored option verbatim as the person's public reply to the
+Ask, using ordinary reply delivery and exact settlement. The result names the
+Ask and topic in `message_id` and `topic_id` and includes
+`choice: {reply_id, option, ordinal}`. The existing link's JSON stores that
+same `choice` in the same transaction. If ordinary reply removal reopens the
+wait, the active link carries the original question without the choice.
+
+An exact operation replay returns its original receipt. A new press for an
+inactive wait, an outdated revision or an invalid position is refused before
+sending. Thumbs-up that answers Yes and its Undo retain their normal behavior.
+
+After any choice has been written, roll back the choice command while retaining
+the preceding compatibility change. It clears settled choice metadata when a
+wait reopens and excludes it from the active waiting cover.
+
 The existing cover sheet and singleton pills, Reader and CLI readout show the
 actual person, question, literal options and default, or plainly "No choices"
 and "No default promised" with the supplied reason. No new surface is added.
