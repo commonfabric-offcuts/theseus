@@ -337,8 +337,10 @@ export class RecoveryCleanup {
       if (!recognizedDraft(item.snapshot)) return false;
       if (submissions.has(item.id) || !same(item.sourceRef, s.sourceRef) || item.topicId !== context.topicId) return false;
       const prepare = operations.get(item.prepareOperationId), send = operations.get(item.sendOperationId);
+      const expected = { draft_revision: item.snapshot.revision, authority };
+      if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
       const prepareEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.prepareOperationId, kind: 'submission.prepare',
-        target: { topic_id: context.topicId }, expected: { draft_revision: item.snapshot.revision, authority },
+        target: { topic_id: context.topicId }, expected,
         args: { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId } };
       const sendEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.sendOperationId,
         kind: 'message.send', target: { topic_id: context.topicId },

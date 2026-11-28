@@ -44,6 +44,34 @@ class SendReceiptSequence(ReaderCase):
         self.assertEqual(self.sql("SELECT outcome FROM operations WHERE actor_id='owner' AND id=?", (key + "-send",))[0][0], stored)
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE operation_id=?", (key + "-send",)), [(1,)])
 
+    def test_reply_archive_guard_checks_the_destination_at_publication(self):
+        info = self.store.view("owner", "reply_destination", {"topic_id": "t1"})
+        self.assertEqual(set(info["topic"]), {"id", "title", "archived"})
+        self.assertIs(info["topic"]["archived"], False)
+        refused = "archive-race"
+        self.committed(self.save_draft(refused, self.opening, "t1", "Reply while active"))
+        self.committed(self.command("submission.prepare", {"draft_id": refused, "submission_id": refused,
+                                    "send_operation_id": refused + "-send"}, target={"topic_id": "t1"},
+                                    expected={"draft_revision": 1, "reply_archive_confirmed": False}))
+        topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
+        self.committed(self.command("topic.update", {"archived": True}, target={"topic_id": "t1"},
+                                    expected={"topic_revision": topic["version"]}))
+        self.assertIs(self.store.view("owner", "reply_destination", {"topic_id": "t1"})["topic"]["archived"], True)
+        self.rejected(self.store.view("outsider", "reply_destination", {"topic_id": "t1"}), "FORBIDDEN")
+        receipt = self.publish(refused)
+        self.rejected(receipt, "REPLY_TOPIC_ARCHIVED")
+        self.assertTrue(receipt["recorded"])
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE operation_id=?", (refused + "-send",)), [(0,)])
+        confirmed = "archive-confirmed"
+        draft = self.store.view("owner", "editor_state", {"source_ref": self.opening, "topic_id": "t1"})["draft"]
+        self.committed(self.save_draft(refused, self.opening, "t1", "Confirmed archived reply",
+                                       revision=draft["revision"], generation=draft["generation"]))
+        self.committed(self.command("submission.prepare", {"draft_id": refused, "submission_id": confirmed,
+                                    "send_operation_id": confirmed + "-send"}, target={"topic_id": "t1"},
+                                    expected={"draft_revision": 3, "reply_archive_confirmed": True}))
+        result = self.committed(self.publish(confirmed))
+        self.assertEqual(self.source({"kind": "message", "id": result["message_id"]})["body"], "Confirmed archived reply")
+
     def test_historical_receipt_without_seq_is_not_enriched_by_replay_or_recovery(self):
         key, _ = self.prepared()
         publish = self.store._publish

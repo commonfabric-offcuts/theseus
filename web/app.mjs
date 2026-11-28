@@ -12,6 +12,7 @@ import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { CardReplies } from './card-replies.mjs';
+import { replyTarget, paintReplyTarget, confirmReplyTarget } from './reply-target.mjs';
 import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
@@ -431,16 +432,24 @@ async function showCorrection(editor, item, opener, presentation = presentationF
   $('review-content').append(version('Saved private version', state.draft?.body ?? null));
   const label = node('label'), acknowledgement = node('input'); acknowledgement.type = 'checkbox';
   label.append(acknowledgement, document.createTextNode(' ' + PRIOR_PUBLICATION_NOTICE)); $('review-content').append(label);
+  const stillReviewing = () => current() && acknowledgement.checked && localVersion === editor.localVersion;
+  let preparing = false;
+  const updatePrepare = () => { prepare.disabled = preparing || !stillReviewing(); };
   const prepare = button('Prepare this reply again', async () => {
-    if (!current()) return;
-    prepare.disabled = true;
+    if (!stillReviewing() || preparing) return;
+    preparing = true;
+    updatePrepare();
     try {
+      const archive = await checkReplyTarget(editor, presentation, null, item, stillReviewing);
+      if (archive === null || !stillReviewing()) return;
       await registry.sessionFor(editor).correctPreparation(item, state.draft, localVersion,
-        { stay: true, presentation, acknowledgePossiblePriorPublication: acknowledgement.checked });
+        { stay: true, presentation, acknowledgePossiblePriorPublication: true,
+          replyArchiveConfirmed: archive, stillReviewing });
       if (current()) closeReview();
     } catch (error) { if (current()) reviewStatus(error.message); }
+    finally { preparing = false; updatePrepare(); }
   });
-  prepare.disabled = true; acknowledgement.onchange = () => { prepare.disabled = !acknowledgement.checked || localVersion !== editor.localVersion; };
+  updatePrepare(); acknowledgement.onchange = updatePrepare;
   $('review-content').append(prepare);
 }
 
@@ -1034,6 +1043,49 @@ function sourceAttachments(presentation) {
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     }));
   }
+}
+
+function paintComposerTarget(host, editor, presentation) {
+  const topicId = editor?.context.topicId;
+  const destination = topic?.id === topicId ? topic
+    : presentation?.replyDestination ?? { title: conversationPlace(topicId)?.name ?? topicRail?.title(topicId) };
+  paintReplyTarget(host, replyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination));
+}
+
+let checkingReplyTarget = false;
+async function checkReplyTarget(editor, presentation, host,
+  { sourceRef, topicId } = { sourceRef: editor.sourceRef, topicId: editor.context.topicId }, stillReviewing = () => true) {
+  if (sourceRef.kind !== 'message') return undefined;
+  if (checkingReplyTarget) return null;
+  const owner = registry, shown = topic, source = presentation.source, ref = editor.sourceRef;
+  const { localVersion, clientCycleId } = editor;
+  // A confirmation belongs to the same open composer and writing it described.
+  const current = () => !retired && registry === owner && topic?.id === shown?.id &&
+    owner.isCurrent(presentation, editor) && presentation.source === source &&
+    editor.sourceRef === ref && editor.localVersion === localVersion && editor.clientCycleId === clientCycleId &&
+    !editor.unavailable && !editor.authorityRecovery && !presentation.availabilityUnconfirmed && stillReviewing();
+  checkingReplyTarget = true;
+  try {
+    const foreground = owner.cleanup.foreground();
+    let destination;
+    try {
+      destination = checkedView(await foreground.read(options =>
+        api.view('reply_destination', { topic_id: topicId }, options)), bootstrap.instance_id).topic;
+    } finally { foreground.release(); }
+    if (destination?.id !== topicId || typeof destination.archived !== 'boolean')
+      throw Error('The reply destination could not be confirmed. Your writing is kept.');
+    if (!current()) return null;
+    const target = replyTarget(presentation, { sourceRef, topicId }, destination);
+    if (!target) throw Error('The reply’s source could not be confirmed. Your writing is kept.');
+    if (host) {
+      presentation.replyDestination = destination;
+      paintReplyTarget(host, target);
+    }
+    const different = topicId !== shown?.id;
+    if ((different || target.archived) &&
+        !await confirmReplyTarget($('reply-target-confirm'), target, different ? shown?.title : null)) return null;
+    return current() ? target.archived : null;
+  } finally { checkingReplyTarget = false; }
 }
 // A first body click opens its reply immediately. The next nearby click
 // opens the Reader (Edit for an editable own message), even while the first
@@ -4232,7 +4284,8 @@ async function initialize() {
     uploads: editor => registry.sessionFor(editor).uploads,
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
-    send: (editor, p) => registry.send(editor, { presentation: p, stay: true, timing: beginTiming('send') }),
+    paintReplyTarget: paintComposerTarget, checkReplyTarget,
+    send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
     pending: (_p, _editor, item) => Boolean(pendingSendCard(item.id)),
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
@@ -4267,6 +4320,7 @@ async function initialize() {
     },
     // A note that could not be saved says so in the Reader, beside its writing.
     saveNote: editor => registry.saveNote(editor).catch(error => { reader.notice(error); return null; }),
+    paintReplyTarget: paintComposerTarget, checkReplyTarget,
     send: (editor, options) => registry.send(editor, { ...options, presentation: reader.presentation, timing: beginTiming('send') }),
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pending: handoffReaderSend,

@@ -929,6 +929,7 @@ export class Reader {
     this.input?.mentions?.close();
     const note = this.mode === 'note';
     this.images?.close();
+    this.callbacks.paintReplyTarget?.(this.$('reply-target'), note ? null : this.sessions?.reply, this.presentation);
     this.$('writing-label').textContent = note ? 'Private note' : 'Reply';
     this.paintNoteToggle();
     this.$('destination-label').hidden = note || (this.source.source_ref.kind === 'message' && !this.offered);
@@ -1401,14 +1402,21 @@ export class Reader {
     if (this.compose.holdSend()) return;
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
-    editor.edit(sending(editor.draft, this.names(editor), this.kindOf, this.answering()));
-    const draft = editor.draft, presentation = this.presentation, token = this.viewToken;
+    const presentation = this.presentation, token = this.viewToken;
     const returnToCard = Boolean(presentation?.fromCardReply && !stay);
     try {
+      const archive = editor.sourceRef?.kind === 'message' && this.callbacks.checkReplyTarget
+        ? await this.callbacks.checkReplyTarget(editor, presentation, this.$('reply-target')) : undefined;
+      if (archive === null || this.viewToken !== token || this.mode === 'note' || !this.admits(editor, presentation)) return;
+      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, this.answering()));
+      const draft = editor.draft;
       // The controller freezes A synchronously. Reflect that deliberate act
       // before awaiting its journal or network; later receipts only paint status.
       const early = !stay && Boolean(this.callbacks.pending);
-      const sending = this.callbacks.send(editor, { stay: early || returnToCard || stay });
+      const publication = this.callbacks.send(editor, {
+        stay: early || returnToCard || stay,
+        ...(typeof archive === 'boolean' ? { replyArchiveConfirmed: archive } : {}),
+      });
       if (this.editor === editor && editor.draft !== draft) { this.drawEditor(); this.field.focus(); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, notice = this.noticeVersion;
       // An ordinary send can hand off to its retained pending card after
@@ -1424,7 +1432,7 @@ export class Reader {
       let handed = false;
       try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, owns); }
       catch (error) { this.callbacks.error?.(error); }
-      const result = await sending;
+      const result = await publication;
       if (!handed && !early && returnToCard && result?.status === 'confirmed' && current()) await this.callbacks.sent?.(presentation, result, current);
     } catch (error) { this.callbacks.error?.(error); }
   }

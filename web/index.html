@@ -115,6 +115,7 @@
       <dialog id="new-message-sheet" class="composer-home" aria-labelledby="inline-writing-title">
       <section id="inline-composer" class="inline-composer composer" aria-labelledby="inline-writing-title" hidden>
         <h2 id="inline-writing-title" class="sr-only">New Notebook page</h2>
+        <p id="inline-reply-target" class="reply-target" hidden></p>
         <button id="new-message-close" type="button" class="sheet-close" aria-label="Put the new message back in its place, above More" title="Close, keeping the writing">✕</button>
         <div class="pencil-destination">
         <div id="inline-kind" class="pencil-kinds" role="radiogroup" aria-label="Create" hidden>
@@ -151,7 +152,7 @@
         <button id="inline-plus-button" type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image"><span aria-hidden="true">+</span></button>
         <div class="field-box">
           <label class="sr-only" for="inline-writing-body">New message</label>
-          <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
+          <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
           <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
         </div>
         <span id="inline-writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
@@ -193,6 +194,7 @@
       </section>
       <div id="reader-divider" role="separator" tabindex="0" aria-label="Resize reading and writing panes" aria-orientation="vertical" aria-valuemin="20" aria-valuemax="80" aria-valuenow="45" title="Drag or use arrow keys to resize. Double-click to reset."><span aria-hidden="true"></span></div>
       <section class="writing-pane composer" id="reader-composer" aria-label="Your writing">
+        <p id="reply-target" class="reply-target" hidden></p>
         <div id="reader-notice" class="notice" role="status" hidden></div>
         <div class="compose-head">
           <button id="who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this reply"></button>
@@ -225,7 +227,7 @@
         <div class="field-box">
           <span id="draft-tag" class="draft-tag" aria-hidden="true">Draft</span>
           <label class="sr-only" id="writing-label" for="writing-body">Reply</label>
-          <textarea id="writing-body" rows="1" spellcheck="true" aria-describedby="save-state writing-hint" placeholder="Write a reply…"></textarea>
+          <textarea id="writing-body" rows="1" spellcheck="true" aria-describedby="reply-target save-state writing-hint" placeholder="Write a reply…"></textarea>
           <button id="taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
         </div>
         <span id="writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
@@ -233,6 +235,14 @@
         <button id="send-reply" type="button" class="primary compose-send">Send <span aria-hidden="true">⌘↵</span></button>
       </section>
     </div>
+  </dialog>
+  <dialog id="reply-target-confirm" class="reply-target-confirm" aria-labelledby="reply-target-confirm-title" aria-describedby="reply-target-confirm-detail">
+    <form method="dialog">
+      <h2 id="reply-target-confirm-title"></h2>
+      <p id="reply-target-confirm-detail" data-reply-confirm-detail></p>
+      <p class="reply-target"></p>
+      <footer><button value="cancel" autofocus>Cancel</button><button class="primary" value="send">Send reply</button></footer>
+    </form>
   </dialog>
   <dialog id="topic-settings" aria-labelledby="settings-title">
     <div class="settings-body">

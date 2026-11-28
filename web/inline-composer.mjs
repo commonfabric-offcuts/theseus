@@ -413,6 +413,7 @@ export class InlineComposer {
   drawEditor() {
     this.input?.mentions?.close();
     this.images?.close();
+    this.callbacks.paintReplyTarget?.(this.$('reply-target'), this.cardReply ? this.editor : null, this.presentation);
     this.field.value = this.editor.draft.body;
     if (this.coverQuoteLabel) {
       const section = this.editor.draft.quotes.find(quote => quote.source?.kind === 'cover')?.section;
@@ -578,10 +579,12 @@ export class InlineComposer {
     if (this.bar.holdSend()) return;
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
-    editor.edit(sending(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(this.cardReply && p.source?.whisper) }));
-    const draft = editor.draft;
     try {
-      const sent = this.callbacks.send(editor, p);
+      const archive = this.cardReply && this.callbacks.checkReplyTarget
+        ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
+      if (archive === null || !this.admits(p, editor)) return;
+      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(this.cardReply && p.source?.whisper) }));
+      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus(); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion,
