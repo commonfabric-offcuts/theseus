@@ -107,12 +107,19 @@ class AskCover:
             return []
         if row is None or bool(row['active']) == active:
             return []
-        db.execute('UPDATE ask_cover_links SET active=? WHERE ask_id=? AND actor_id=?', (int(active), ask_id, actor))
+        question = row['value']
+        if active:
+            waiting = json.loads(question)
+            if 'choice' in waiting:
+                del waiting['choice']
+                question = _json(waiting)
+        db.execute('UPDATE ask_cover_links SET active=?,value=? WHERE ask_id=? AND actor_id=?',
+                   (int(active), question, ask_id, actor))
         root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?', (row['root_id'],)).fetchone()
         value = stored_value(self._act_value(db, root['id'], 'cover', ''))
         value['waiting'] = [w for w in value['waiting'] if not (w.get('ask_id') == ask_id and w.get('actor_id') == actor)]
         if active:
-            value['waiting'].append(json.loads(row['value']))
+            value['waiting'].append(waiting)
         # Only the public question and the person appear here, never a private answer's identity or words.
         return self._write_linked_cover(db, actor if by is None else by, root, value)
 

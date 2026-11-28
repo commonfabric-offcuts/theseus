@@ -199,7 +199,9 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         source = each.get("ask_id") or each.get("message_id")
         if source and db.execute("SELECT 1 FROM question_closures WHERE message_id=? UNION ALL SELECT 1 FROM message_withdrawals WHERE message_id=? LIMIT 1", (source, source)).fetchone():
             continue
-        waiting.append(dict(each))
+        # A reopened wait describes the question, even if an older runtime
+        # copied the link's settled choice into a saved cover.
+        waiting.append({key: item for key, item in each.items() if key != "choice"})
         if indexed:
             quote_wait_indices.append(index)
     # Only the asked person gets the answer fence. Check the recorded recipients
