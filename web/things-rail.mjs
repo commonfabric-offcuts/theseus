@@ -18,7 +18,7 @@
 // the page when there is room; it reads only while it shows. What it shows
 // is drawn for one topic: when it changes, what was shown goes at once, and a
 // read for a topic left behind draws nothing.
-import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread } from './topic-navigation.mjs';
+import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
@@ -29,6 +29,7 @@ import { KeyTree } from './key-tree.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
+import { RailFiles } from './rail-files.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -190,6 +191,7 @@ export class ThingsRail {
     this.build();
     this.imageMenus = new ImageRailMenu(this);
     this.links = new WorkspaceLinks(this);
+    this.files = new RailFiles(this);
     const rail = this;
     this.notebookMenus = new OutlineMenus({ doc, list: this.sections.get('notebook').body,
       message: this.message, get handles() { return rail.handles; } });
@@ -220,7 +222,10 @@ export class ThingsRail {
     for (const [key, label] of SECTIONS) {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
-      const summary = element(doc, 'summary', {}, disclosure, element(doc, 'span', { className: 'things-section-name', textContent: label }), sum);
+      const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
+      const summary = element(doc, 'summary', {}, disclosure, name);
+      if (key === 'images') name.append(' ', sum);
+      else summary.append(sum);
       const details = element(doc, 'details', { className: 'things-sec', hidden: true }, summary, body);
       details.dataset.key = key;
       body.id = 'things-' + key + '-body';
@@ -488,6 +493,7 @@ export class ThingsRail {
   // with its words, until this one's read lands.
   clear() {
     this.imageMenus?.reset(); this.imageReturn = null; this.links?.reset(); this.notebookMenus?.reset();
+    this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
     this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
@@ -531,10 +537,20 @@ export class ThingsRail {
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
     const images = new Map();
     for (const read of found) for (const image of read.value?.images ?? []) if (!images.has(image.attachment.id)) images.set(image.attachment.id, { ...image, place: read.value.place });
+    // The image inventory serves previews. Other attachments already arrive
+    // in the bounded topic message read and link back to their own message.
+    for (const message of messages) {
+      if (message.withheld || message.removal || message.preview || message.topic_id !== topicId) continue;
+      for (const attachment of message.attachments ?? []) {
+        if (attachment.inline || attachment.content_type === 'application/pdf' || images.has(attachment.id)) continue;
+        images.set(attachment.id, { attachment, download: true, source_ref: { kind: 'message', id: message.id },
+          topic_id: topicId, sent_ms: message.sent_ms, author_id: message.author_id });
+      }
+    }
     this.paint({ topicId, pipeline: pipe.value ?? (pipe.error ? undefined : null), notebook: notes.value === null ? null : notes.value?.items ?? (notes.error ? undefined : []),
       links: linksRead.value ?? (linksRead.error && denied(linksRead.error) ? null : undefined),
       notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next ?? null,
-      messages, images: [...images.values()].sort((a, b) => (b.sent_ms ?? 0) - (a.sent_ms ?? 0)),
+      messages, images: [...images.values()].sort((a, b) => (b.sent_ms ?? 0) - (a.sent_ms ?? 0)).slice(0, 24),
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
@@ -632,6 +648,7 @@ export class ThingsRail {
     const reader = this.handles.bootstrap.actor, nowMs = clock.now();
     const items = found.pipeline ? this.pipelineRows(found.pipeline, book.ids(scopeOf(this.handles.workspaceId))) : null;
     const { previews, prs } = thingsIn(found.messages);
+    this.files?.paint();
     // The pencil of the Notebook listed shows only to someone Core lets write it (reader_may_write).
     if (found.notebook !== undefined) for (const creator of this.creators.values()) creator.setAvailable(found.notebook !== null && found.notebookMayWrite);
     const shown = {
@@ -704,13 +721,13 @@ export class ThingsRail {
     // A Build topic's row: its title and what the outline's row would carry after it, then the line under it.
     const topicRow = (row, sub = null) => {
       if (!row.topic) return element(doc, 'span', { className: 'row' }, row.title, sub);
-      const link = this.placeLink({ kind: 'topic', id: row.topic, ...(row.item && questionOf(row.item, reader) ? { message: questionOf(row.item, reader) } : {}) }, row.title);
+      const link = this.placeLink(topicTarget(row.topic, questionOf(row.item, reader), 'waiting'), row.title);
       link.onclick = event => {
         if (!plainClick(event) || !this.handles) return;
         event.preventDefault();
         const unread = landsOnUnread(event.target, event);
         const message = !unread && row.item ? nextQuestionOf(row.item, reader) : null;
-        const target = { kind: 'topic', id: row.topic, ...(unread ? { at: 'unread' } : message ? { message } : {}) };
+        const target = topicTarget(row.topic, message, unread ? 'unread' : 'waiting');
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };
@@ -805,8 +822,10 @@ export class ThingsRail {
     return link;
   }
   imageSection(images, reader) {
-    if (!images.length) return null;
     const doc = this.doc, handles = this.handles, { api, bootstrap, inTurn } = handles;
+    if (!images.length) return this.files?.available()
+      ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
+      : null;
     return { sum: String(images.length), key: JSON.stringify(['img', images.map(image => [image.source_ref.id, image.attachment.id, image.attachment.sha256])]), node: () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
       const attachment = image.attachment;
       if (attachment.content_type === 'application/pdf') {
@@ -838,6 +857,15 @@ export class ThingsRail {
         };
         return link;
       }
+      if (image.download) {
+        const name = attachment.name ?? 'Attachment';
+        const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '',
+          element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'FILE'),
+          element(doc, 'span', { className: 'file-name' }, name));
+        link.className = 'thumb file-tile'; link.title = name;
+        link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
+        return link;
+      }
       const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
       const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
       link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
@@ -850,9 +878,7 @@ export class ThingsRail {
   // writing not yet saved still asks first, and a message in the open topic
   // opens in the Reader.
   placeLink(target, title, ...rest) {
-    const link = element(this.doc, 'a', { className: 'row', href: '?' + new URLSearchParams(target.kind === 'topic'
-      ? { topic: target.id, ...(target.message ? { message: target.message } : {}), ...(target.page ? { page: target.page } : {}) }
-      : { workspace: target.id, ...(target.page ? { page: target.page } : {}) }) }, title, ...rest);
+    const link = element(this.doc, 'a', { className: 'row', href: routeHref(target) }, title, ...rest);
     link.onclick = event => {
       if (!plainClick(event) || !this.handles) return;
       event.preventDefault();

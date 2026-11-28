@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+from unittest import mock
+
+import reader_fixture as fixtures
+
+
+class AskChoiceCase(fixtures.ReaderCase):
+    def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None):
+        cover = self.store.view("agent-a", "dossier_cover", {"message_id": parent}) if parent else None
+        args = {
+            "body": "Which option?", "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
+            "ask_wait": {
+                "root_id": cover["root_id"] if cover else None,
+                "cover_revision": cover["cover_revision"] if cover else 0,
+                "questions": [
+                    {"actor_id": person, "text": "Which option?", "options": list(options),
+                     "default": options[0] if options else None, "reason": None if options else "An open question"}
+                    for person in people
+                ],
+            },
+        }
+        if parent:
+            args.update(reply_to=parent, reply_without_quote="The question concerns this whole fixture.")
+        return self.committed(self.command("message.post", args, target={"topic_id": topic}, actor="agent-a"))["message_id"]
+
+    def choose(self, ask, ordinal=1, revision=1, actor="owner", op=None):
+        return self.command("message.choose", {"ordinal": ordinal}, target={"message_id": ask},
+                            expected={"message_revision": revision}, actor=actor, op=op)
+
+    def link(self, ask, actor="owner"):
+        active, value = self.sql("SELECT active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?", (ask, actor))[0]
+        return active, json.loads(value)
+
+    def waiting(self, ask):
+        cover = self.store.view("owner", "dossier_cover", {"message_id": ask})["cover"]
+        return {(row["ask_id"], row["actor_id"]) for row in cover["waiting"]} if cover else set()
+
+    def test_literal_choice_exact_wait_and_retry(self):
+        self.participation("other-reader", True)
+        literal = "  @other-reader – **café**  "
+        ask = self.ask(people=("owner", "other-reader"), options=(literal, literal))
+        other_ask = self.ask(parent=ask)
+        before = self.link(ask)[1]
+        receipt = self.choose(ask, op="choose-once")
+        result = self.committed(receipt)
+        reply = result["choice"]["reply_id"]
+        choice = {"reply_id": reply, "option": literal, "ordinal": 1}
+        self.assertEqual(result, {"message_id": ask, "topic_id": "t1", "choice": choice})
+        self.assertEqual(self.link(ask), (0, dict(before, choice=choice)))
+        self.assertEqual(self.waiting(ask), {(ask, "other-reader"), (other_ask, "owner")})
+        self.assertEqual(self.sql("SELECT ask_message_id FROM topic_waiting WHERE topic_id='t1' AND actor_id='owner'"),
+                         [(other_ask,)])
+        self.assertEqual(self.sql("SELECT author_id,body,reply_to,addressees,intent,private_to FROM messages WHERE id=?", (reply,)),
+                         [("owner", literal, ask, '["agent-a"]', "tell", None)])
+        self.assertEqual(self.source({"kind": "message", "id": reply}, actor="agent-a")["body"], literal)
+        self.assertEqual(self.choose(ask, op="choose-once"), receipt)
+        self.rejected(self.choose(ask, ordinal=0, op="choose-once"), "OPERATION_PAYLOAD_MISMATCH")
+        self.rejected(self.choose(ask), "QUESTION_NOT_WAITING")
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=? AND author_id='owner'", (ask,)), [(reply,)])
+
+    def test_invalid_actor_revision_and_position_leave_wait_unchanged(self):
+        self.participation("other-reader", True)
+        ask = self.ask()
+        before = self.public_state()
+        link = self.link(ask)
+        for actor in ("agent-a", "agent-b", "other-reader"):
+            self.rejected(self.choose(ask, actor=actor), "NOT_ASKED")
+        self.rejected(self.choose(ask, actor="outsider"), "FORBIDDEN")
+        for ordinal in (True, -1, 2, "1", None):
+            self.rejected(self.choose(ask, ordinal=ordinal), "INVALID_ARGUMENT")
+        self.rejected(self.choose(ask, revision=0), "REVISION_CONFLICT")
+        self.rejected(self.command("message.choose", {"ordinal": 0}, target={"message_id": ask}), "INVALID_ARGUMENT")
+        self.assertEqual(self.public_state(), before)
+        self.assertEqual(self.link(ask), link)
+        self.committed(self.command("message.edit", {"body": "Revised question?"}, target={"message_id": ask},
+                                    expected={"message_revision": 1}, actor="agent-a"))
+        self.rejected(self.choose(ask), "REVISION_CONFLICT")
+        self.rejected(self.choose(ask, revision=2), "CHOICE_REVISION_STALE")
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+
+    def test_ineligible_questions_and_already_written_answer(self):
+        no_choices = self.ask(options=())
+        self.rejected(self.choose(no_choices, ordinal=0), "INVALID_ARGUMENT")
+        formal = self.ask(go_ahead=True)
+        self.rejected(self.choose(formal), "QUESTION_NOT_WAITING")
+        ask = self.ask()
+        self.committed(self.command("message.post", {"body": "My own words", "reply_to": ask}, target={"topic_id": "t1"}))
+        self.rejected(self.choose(ask), "QUESTION_NOT_WAITING")
+        self.assertNotIn("choice", self.link(ask)[1])
+        withdrawn = self.ask()
+        self.committed(self.command("message.withdraw", target={"message_id": withdrawn}, actor="agent-a"))
+        self.rejected(self.choose(withdrawn), "QUESTION_NOT_WAITING")
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE reply_to IN (?,?,?)", (no_choices, formal, withdrawn)), [(0,)])
+
+    def test_two_concurrent_presses_publish_one_reply(self):
+        ask = self.ask()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            presses = [pool.submit(self.choose, ask, ordinal, op="press-%s" % ordinal) for ordinal in (0, 1)]
+            receipts = [press.result() for press in presses]
+        self.assertCountEqual([receipt["status"] for receipt in receipts], ["committed", "rejected"])
+        for ordinal, receipt in enumerate(receipts):
+            if receipt["status"] == "committed":
+                choice = receipt["result"]["choice"]
+                self.assertEqual(choice["ordinal"], ordinal)
+                self.assertEqual(self.link(ask)[1]["choice"], choice)
+                self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=?", (ask,)), [(choice["reply_id"],)])
+            else:
+                self.rejected(receipt, "QUESTION_NOT_WAITING")
+
+    def test_conversation_and_thumb_undo_and_reply_removal(self):
+        topic = self.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+        ask = self.ask(topic=topic)
+        target = {"message_id": ask}
+        self.assertTrue(self.committed(self.command("message.thumb", {"thumbed": True}, target=target,
+                                                     expected={"thumb_revision": 0}))["answered"])
+        self.rejected(self.choose(ask), "QUESTION_NOT_WAITING")
+        self.committed(self.command("message.thumb", {"thumbed": False}, target=target, expected={"thumb_revision": 1}))
+        receipt = self.choose(ask, op="conversation-choice")
+        reply = self.committed(receipt)["choice"]["reply_id"]
+        self.assertEqual(self.waiting(ask), set())
+        self.assertEqual(self.sql("SELECT * FROM conversation_waits WHERE ask_id=?", (ask,)), [])
+        self.committed(self.command("message.unsend", target={"message_id": reply}))
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+        self.assertEqual(self.sql("SELECT actor_id FROM conversation_waits WHERE ask_id=?", (ask,)), [("owner",)])
+        self.assertNotIn("choice", self.link(ask)[1])
+        self.assertEqual(self.choose(ask, op="conversation-choice"), receipt)
+        self.assertEqual(self.committed(self.choose(ask, ordinal=0))["choice"]["option"], "First")
+
+    def test_failure_after_link_update_rolls_back_reply_wait_and_receipt(self):
+        ask = self.ask()
+        before = self.records()
+        publish = self.store._command_message_choose
+
+        def fail_after_choice(*args):
+            publish(*args)
+            raise RuntimeError("injected before the Core receipt")
+
+        with mock.patch.object(self.store, "_command_message_choose", side_effect=fail_after_choice):
+            with self.assertRaisesRegex(RuntimeError, "injected before the Core receipt"):
+                self.choose(ask, op="interrupted-choice")
+        self.assertEqual(self.records(), before)
+        self.committed(self.choose(ask, op="interrupted-choice"))

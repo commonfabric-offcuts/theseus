@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .contract import Refusal, _json
+from .contract import Refusal, _json, _revision
 from .cover_values import stored_value
 from .stacks import StackRoots
 
@@ -28,6 +28,43 @@ def literal(value, limit, name):
 
 
 class AskCover:
+    def _command_message_choose(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"ordinal"} or type(args["ordinal"]) is not int or args["ordinal"] < 0:
+            raise Refusal("INVALID_ARGUMENT", "Name the displayed position of one choice")
+        ask = self._reacted_message(db, actor, envelope["target"], with_revision=True)
+        if self._actor_kind(db, actor) != "human" or actor not in json.loads(ask["addressees"]):
+            raise Refusal("NOT_ASKED", "Only a person this question asks can choose")
+        ask_id, topic_id = ask["id"], ask["topic_id"]
+        topic = self._topic(db, actor, topic_id)
+        self._refuse_if_closed(db, actor, topic["workspace_id"])
+        link = db.execute("SELECT active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+                          (ask_id, actor)).fetchone()
+        if (link is None or not link["active"] or topic["replaced_by"] is not None
+                or not self._reply_settles_ask(db, topic, ask, actor, None, False, False)
+                or not self._ask_waits(db, topic, ask, actor)):
+            raise Refusal("QUESTION_NOT_WAITING", "This choice no longer answers an active question")
+
+        current = ask["message_revision"]
+        _revision(envelope["expected"], "message_revision", current)
+        question = json.loads(link["value"])
+        if question["revision"] != current:
+            raise Refusal("CHOICE_REVISION_STALE", "The question was edited; answer its current words in a reply")
+        ordinal = args["ordinal"]
+        if ordinal >= len(question["options"]):
+            raise Refusal("INVALID_ARGUMENT", "That position is not a choice for this question")
+        option = question["options"][ordinal]
+        reply, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
+            "body": option, "attachments": [], "quotes": [], "addressees": [ask["author_id"]],
+            "reply_to": ask_id, "intent": "tell",
+        })
+        choice = {"reply_id": reply["message_id"], "option": option, "ordinal": ordinal}
+        changed = db.execute("UPDATE ask_cover_links SET value=? WHERE ask_id=? AND actor_id=? AND active=0",
+                             (_json(dict(question, choice=choice)), ask_id, actor)).rowcount
+        if changed != 1:
+            raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
+        return {"message_id": ask_id, "topic_id": topic_id, "choice": choice}, affected
+
     def _check_ask_wait(self, db, actor, topic, snapshot, intent, private):
         # Notices use the existing internal publication boundary with a disabled
         # author. Only a public Ask needs the author/recipient kind lookup.
@@ -107,12 +144,19 @@ class AskCover:
             return []
         if row is None or bool(row['active']) == active:
             return []
-        db.execute('UPDATE ask_cover_links SET active=? WHERE ask_id=? AND actor_id=?', (int(active), ask_id, actor))
+        question = row['value']
+        if active:
+            waiting = json.loads(question)
+            if 'choice' in waiting:
+                del waiting['choice']
+                question = _json(waiting)
+        db.execute('UPDATE ask_cover_links SET active=?,value=? WHERE ask_id=? AND actor_id=?',
+                   (int(active), question, ask_id, actor))
         root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?', (row['root_id'],)).fetchone()
         value = stored_value(self._act_value(db, root['id'], 'cover', ''))
         value['waiting'] = [w for w in value['waiting'] if not (w.get('ask_id') == ask_id and w.get('actor_id') == actor)]
         if active:
-            value['waiting'].append(json.loads(row['value']))
+            value['waiting'].append(waiting)
         # Only the public question and the person appear here, never a private answer's identity or words.
         return self._write_linked_cover(db, actor if by is None else by, root, value)
 

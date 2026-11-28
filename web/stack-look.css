@@ -574,6 +574,11 @@
 .row-pill[data-state=done],.row-pill[data-state=done] svg{color:var(--accent)}
 .row-pill[data-state=waiting]{color:var(--warn)}
 .cover-wait>a.topic-state,a.pill-waits{text-decoration:none}
+/* A Waiting tap can move its opener behind the Reader before the browser
+   drops its touch overlay. Keep that rectangle out of the reading pane. */
+:is(.cover-wait>a.topic-state,a.pill-waits,#topic-description a.topic-state,.state-question,.ol-waiting){
+  -webkit-tap-highlight-color:transparent
+}
 .cover-wait>a.topic-state:hover,a.pill-waits:hover{text-decoration:underline}
 .only-new .dossier-cover,.reply-stack[data-compact=true]>.dossier-cover,.message-card[data-folded=true]>.row-pills{display:none}
 
@@ -679,6 +684,38 @@
 .cover-answer:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
 .cover-answer:disabled { opacity:.55; cursor:wait; }
 .cover-answer-status:empty { display:none; }
+.ask-choice-group { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
+.ask-choice-chip {
+  display:block; inline-size:max-content; min-inline-size:0; max-inline-size:100%; min-block-size:2rem;
+  padding:.18rem .65rem; border:1px solid var(--line); border-radius:999px;
+  background:transparent; color:var(--ink); font:inherit; font-size:.85rem; line-height:1.16; text-align:start;
+}
+button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent; }
+.ask-choice-chip[data-wrapped] { inline-size:100%; border-radius:.6rem; padding:.5rem .75rem; }
+.ask-choice-other { border-style:dashed; border-color:var(--muted); color:var(--muted); }
+button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); }
+button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.ask-choice-label { white-space:pre-wrap; overflow-wrap:anywhere; }
+.ask-choice-suffix { color:var(--muted); white-space:nowrap; }
+.ask-choice-chip[data-sending=true],.ask-choice-chip[data-result=chosen] { background:var(--ink); color:var(--panel); border-color:var(--ink); }
+.ask-choice-chip[data-sending=true]>.ask-choice-suffix { color:inherit; }
+.ask-choice-chip[data-result=other] { border-color:transparent; color:var(--muted); }
+.ask-choice-detail,.ask-choice-status { flex-basis:100%; color:var(--muted); font-size:.8rem; }
+.ask-choice-status:empty { display:none; }
+#reader-ask-choices { flex:none; max-block-size:45%; overflow:auto; }
+.reader-ask-choice { min-width:0; padding:.45rem 0; margin-block:.12rem .5rem; border-bottom:1px solid var(--line); }
+.reader-ask-question { color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
+#messages .message-card.waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
+@media (prefers-reduced-motion:no-preference) {
+  #messages .message-card.waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
+}
+@keyframes waiting-landing-fade {
+  from { outline-color:var(--focus); }
+  to { outline-color:transparent; }
+}
+@media (max-width:760px), (pointer:coarse) {
+  button.ask-choice-chip { min-inline-size:44px; min-block-size:44px; }
+}
 .no-agent-notified { display:inline-flex; align-items:center; }
 
 /* The same red as dossier New, on each message that arrived this visit. */

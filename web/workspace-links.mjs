@@ -44,7 +44,7 @@ export class WorkspaceLinks {
     this.rail = rail; this.doc = rail.doc; this.commands = new RailMenuCommands();
     this.records = []; this.mayWrite = false; this.serial = 0;
     const doc = this.doc, part = rail.sections.get('previews');
-    this.pencil = node(doc, 'button', { type: 'button', className: 'notebook-create link-create', title: 'Add link', hidden: true }, glyph('pencil', doc));
+    this.pencil = node(doc, 'button', { type: 'button', className: 'notebook-create rail-add link-create', title: 'Add link', hidden: true }, glyph('add', doc));
     this.pencil.setAttribute('aria-label', 'Add link'); this.pencil.setAttribute('aria-expanded', 'false');
     part.summary.append(this.pencil); this.pencil.onclick = event => {
       event.preventDefault(); event.stopPropagation();

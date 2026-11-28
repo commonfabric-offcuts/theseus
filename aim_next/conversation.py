@@ -588,7 +588,7 @@ class Conversation:
                 "reply_to": row["reply_to"], "exchange_id": row["exchange_id"], "sent_ms": row["sent_ms"], "intent": row["intent"],
                 "version": current, "current_revision": current, "revision": current, "edited_ms": edited_ms, "struck": seen,
                 "withdrawal": self._withdrawal_value(db, row["id"]),
-                "question": self._question_value(db, actor, row["id"]) if row["intent"] == "ask" else None,
+                "question": self._read_question(db, actor, row["id"]) if row["intent"] == "ask" else None,
                 "allowed_actions": ["quote", "note.save"], "dossier": self._source_dossier(db, actor, row),
                 "acts": self._source_acts(db, actor, row),
                 **whispers.whisper_fields(row), **self._source_reactions(db, actor, row)}
@@ -639,7 +639,13 @@ class Conversation:
         return quotes
 
     def _view_source(self, db, actor, args):
-        return self._source(db, actor, args.get("source_ref", args), include_edit_echo=True)
+        from .ask_choice_views import reply_choice
+        source = self._source(db, actor, args.get("source_ref", args), include_edit_echo=True)
+        if source.get("reply_to") and not (source.get("withheld") or source.get("removal") or source.get("whisper")):
+            choice = reply_choice(db, actor, source["source_ref"]["id"], source["reply_to"], source["author"])
+            if choice is not None:
+                source["ask_choice"] = choice
+        return source
 
     def _view_topic(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
@@ -789,6 +795,12 @@ class Conversation:
         self._withdrawal_fields(db, items)
         self._removal_fields(db, actor, items)
         self._question_fields(db, actor, items)
+        from .ask_choice_views import reply_choice
+        for item in items:
+            if item["reply_to"] and not (item["withheld"] or item["removal"] or item["whisper"]):
+                choice = reply_choice(db, actor, item["id"], item["reply_to"], item["author_id"])
+                if choice is not None:
+                    item["ask_choice"] = choice
         from .release_cards import enrich
         enrich(db, items)
         reading_fields(db, actor, unread_groups(db, actor, topic["id"]), items)

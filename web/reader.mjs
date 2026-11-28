@@ -1,5 +1,6 @@
 import { editChangeMark } from './message-changes.mjs';
-import { questionPill } from './question-state.mjs';
+import { questionOf, questionPill } from './question-state.mjs';
+import { choiceControls } from './ask-choice-controls.mjs';
 import { detailParts } from './card-details.mjs';
 import { messageUpdateActivity, refreshLine } from './cover-refresh.mjs';
 import { messageFoldSwipe } from './message-fold-swipe.mjs';
@@ -25,6 +26,7 @@ import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from
 import { paintWithdrawal } from './question-withdrawal.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf, wasEdited } from './message-edit-writing.mjs';
+import { LightTableRows, rowAnchor, tableRowAt } from './light-table-rows.mjs';
 import { overhang } from './lit-field.mjs';
 import { coverSheet, coverKey, coverStatus, coverSummary, payloadPill, structuredCover } from './dossier-cover.mjs';
 import { paintReleaseCard, disposeReleaseCard } from './release-card.mjs';
@@ -87,6 +89,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
+    this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
     this.mode = 'reply';
     this.positions = new Map();
@@ -354,7 +357,10 @@ export class Reader {
     // is kept. The same message shown again is no move: the composer, its
     // panel, the focus and the place in the message stay as they are.
     const same = this.dialog.open && sameSource(this.source?.source_ref, source.source_ref);
-    if (!same || this.layoutInstance !== sessions.reply.context.instanceId) this.temporaryWide = false;
+    if (!same || this.layoutInstance !== sessions.reply.context.instanceId) {
+      this.temporaryWide = false;
+      this.compose?.root?.removeAttribute('data-choice-quote');
+    }
     const left = this.dialog.open && this.sessions && !same && holdsWriting(this.sessions.reply.draft);
     if (this.source) this.rememberPlace();
     this.source = source;
@@ -613,13 +619,18 @@ export class Reader {
 
   light(target, extend, pressed = false) {
     if (!pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document)) { this.disarm(); return; }
-    const span = target.closest('[data-start]');
-    if (!span || !this.sourceBody.contains(span)) return;
+    const row = tableRowAt(this.sourceBody, target), span = target.closest('[data-start]');
+    if (!row && (!span || !this.sourceBody.contains(span) || target.closest('.md-table-wrap'))) return;
     if (extend) this.adoptSelection();
-    const start = Number(span.dataset.start), end = Number(span.dataset.end);
+    const { start, end } = row ?? { start: Number(span.dataset.start), end: Number(span.dataset.end) };
     const anchor = extend && this.hover ? this.hover.anchor : { start, end };
     this.hover = { anchor, start: Math.min(anchor.start, start), end: Math.max(anchor.end, end), pressed: pressed || Boolean(extend && this.hover?.pressed) };
-    for (const part of this.sourceBody.children) part.classList.toggle('hover-quote', Number(part.dataset.start) < this.hover.end && Number(part.dataset.end) > this.hover.start);
+    this.tableLight ??= new LightTableRows();
+    this.tableLight.paint(this.sourceBody, this.hover);
+    for (const part of this.sourceBody.children) {
+      const lit = Number(part.dataset.start) < this.hover.end && Number(part.dataset.end) > this.hover.start;
+      part.classList.toggle('hover-quote', lit && !part.matches('.md-table-wrap') && !this.tableLight.whole);
+    }
     this.paintQuote();
   }
 
@@ -662,7 +673,7 @@ export class Reader {
     if (from === null || to === null) return;
     const parts = [...this.sourceBody.children].filter(part => Number(part.dataset.start) < to && Number(part.dataset.end) > from);
     if (!parts.length) return;
-    const anchor = { start: Number(parts[0].dataset.start), end: Number(parts.at(-1).dataset.end) };
+    const anchor = rowAnchor(this.sourceBody, { start: from, end: to }, { start: Number(parts[0].dataset.start), end: Number(parts.at(-1).dataset.end) });
     this.hover = { anchor, ...anchor };
     selection.removeAllRanges();
   }
@@ -686,6 +697,7 @@ export class Reader {
     this.hover = null;
     this.pointer = null;
     for (const span of this.sourceBody.querySelectorAll('.hover-quote')) span.classList.remove('hover-quote');
+    this.tableLight?.clear();
     this.paintQuote();
   }
 
@@ -782,7 +794,7 @@ export class Reader {
     try { this.quoteInto(this.passageParts(excerpt, given?null:this.selectedRange()??held?.range), place, given ? revision : cardWords?.revision ?? held?.revision); } finally { this.quoting = false; }
   }
 
-  quoteInto(excerpt, place, revision = undefined) {
+  quoteInto(excerpt, place, revision = undefined, { cite = true, question = false } = {}) {
     if (this.mode === 'note') this.switchMode('reply');
     const editor = this.sessions.reply;
     if (!this.writes(editor)) return;
@@ -797,7 +809,8 @@ export class Reader {
     const addition = prefix + excerpts.join('').split('\n').map(line => `> ${line}`).join('\n') + '\n\n';
     // The quote is writing like any other, so it goes through the editor's
     // edit, which brings in the author a reply is offered to.
-    editor.edit({ quotes: [...editor.draft.quotes, ...excerpts.map(excerpt => ({ source: quoteSource(this.source, revision), excerpt }))] });
+    const showQuestion = question && this.narrow.matches && !editor.draft.body;
+    if (cite) editor.edit({ quotes: [...editor.draft.quotes, ...excerpts.map(excerpt => ({ source: quoteSource(this.source, revision), excerpt }))] });
     // The message's selection is let go before the field takes focus: once
     // the field is focused the document's selection is its caret, and
     // clearing it then leaves no caret drawn until the window is refocused.
@@ -805,6 +818,7 @@ export class Reader {
     this.field.focus({ preventScroll: true });
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
     this.insertText(addition);
+    if (question) this.compose?.root?.setAttribute('data-choice-quote', '');
     // The cursor sits after the quote and its blank line, ready to type, and
     // the field shows it however tall the writing has grown: an engine may
     // leave the caret drawn before a trailing newline, or short of the
@@ -813,6 +827,7 @@ export class Reader {
     this.compose?.fit();
     this.field.setSelectionRange(end, end);
     this.field.scrollTop = this.field.scrollHeight;
+    if (showQuestion) this.field.scrollTop = 0;
     this.disarm();
     this.keepAbove(place);
   }
@@ -835,6 +850,15 @@ export class Reader {
     return true;
   }
 
+  quoteChoiceQuestion(id, text) {
+    if (this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed) return;
+    if (!this.reply({ kind: 'message', id })) return;
+    // Question metadata can use different words from the Ask's message body.
+    // Keep those exact words in the anchored reply without claiming a passage
+    // that the message never contained.
+    this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
+  }
+
   // Where the words a quote takes are, as it takes them: the words selected,
   // or the passages lit, and of them what shows (all of them when none
   // does), held as heights from the top of the passage they end in, which
@@ -842,7 +866,7 @@ export class Reader {
   // code block, a long table.
   quotedPlace() {
     if (!this.compose) return null;
-    const selection = window.getSelection(), lit = [...this.sourceBody.querySelectorAll('.hover-quote')];
+    const selection = window.getSelection(), lit = [...this.sourceBody.querySelectorAll('.hover-quote,.light-table-row')];
     let passage = null, words = null;
     let measure = null;
     if (selection?.rangeCount && !selection.isCollapsed) {
@@ -944,7 +968,11 @@ export class Reader {
     this.field.placeholder = note ? 'Write a private note only you can see…' : !who ? `Reply${at}…`
       : choice === 'whisper' ? `Whisper to ${who}${at}…` : choice === 'ask' ? `Ask ${who}${at}…` : `Reply to ${who}${at}…`;
     const writing = written(this.editor.draft);
-    if (writing) root.dataset.hasWriting = ''; else delete root.dataset.hasWriting;
+    if (writing) root.dataset.hasWriting = '';
+    else {
+      delete root.dataset.hasWriting;
+      if (!note) root.removeAttribute('data-choice-quote');
+    }
     this.$('draft-tag').hidden = !writing || this.compose?.state !== 'line';
   }
 
@@ -1227,6 +1255,7 @@ export class Reader {
     const question = questionPill(document, source, { nameOf: id => this.callbacks.actorName?.(id) ?? id,
       resolve: this.callbacks.resolveQuestion, busy: this.callbacks.resolvingQuestion?.(source.source_ref.id) });
     if (question) this.$('reader-origin').append(' ', question);
+    this.paintAskChoices?.(source);
     if (source.source_ref.kind === 'message') {
       const context = { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id, topicId: source.topic_id };
       const update = messageUpdateActivity(document, source, context);
@@ -1242,6 +1271,23 @@ export class Reader {
     }
     this.paintTone(source);
   }
+  paintAskChoices(source) {
+    const host = this.askChoicesHost;
+    if (!host) return;
+    const rows = source && !source.withheld && !source.removal ? questionOf(source)?.choice_rows ?? [] : [];
+    const viewer = this.callbacks.actor?.(), key = JSON.stringify([viewer, rows]);
+    if (host.dataset.key === key) return;
+    host.dataset.key = key;
+    host.replaceChildren();
+    for (const row of rows) {
+      const group = choiceControls(host.ownerDocument, row, { viewer, nameOf: id => this.callbacks.actorName?.(id) ?? id });
+      if (!group) continue;
+      const panel = node('div', undefined, 'reader-ask-choice');
+      panel.append(node('p', row.text, 'reader-ask-question'), group);
+      host.append(panel);
+    }
+    host.hidden = host.childElementCount === 0;
+  }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is
   // the neutral page.
@@ -1253,6 +1299,7 @@ export class Reader {
     disposeReleaseCard(this.sourceBody);
     this.expandReply();
     this.disarm(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
+    this.paintAskChoices(null);
     this.$('reader-title').textContent = 'Source unavailable';
     this.$('reader-origin').textContent = 'Source unavailable'; this.paintTone(null); this.sourceBody.classList.remove('whispering');
     this.paintStatus();
@@ -1508,7 +1555,7 @@ export class Reader {
     // ⌘C with a passage lit and no words selected copies the passage's words,
     // as Return would quote them, as on the topic page (message-menu.mjs).
     if (!inEditor && copyKey(event, this.mac) && this.hover && window.getSelection()?.isCollapsed !== false && this.source) {
-      event.preventDefault(); copyText(this.passageParts(this.selectedPassage()).join('').trimEnd()).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;
+      event.preventDefault(); copyText(this.tableLight?.copied() ?? this.passageParts(this.selectedPassage()).join('').trimEnd()).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;
     }
     if (!inEditor && event.metaKey && event.shiftKey && event.code === 'KeyC' && this.source?.source_ref.kind === 'message') {
       event.preventDefault(); copyText(this.source.body).then(copied => { if (!copied) this.notice(COPY_REFUSED); }); return;

@@ -113,6 +113,17 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .things-sec>summary .sum{color:var(--muted);font-weight:500;font-size:.82rem}
 /* The Notebook's pencil, the topic's or the outcome's, sits just after the section's name; the count keeps the end of the row (notebook-create.mjs). */
 .things-sec>summary .notebook-create{order:1;margin:0 auto 0 -.35rem}.things-sec>summary .sum{order:2}.things-sec>summary:has(.notebook-create){-webkit-tap-highlight-color:transparent}
+/* Files and Links share the Notebook pencil's slot and size. */
+#things .things-sec>summary .rail-add{color:var(--muted)}
+#things .things-sec>summary .rail-add:hover{color:var(--ink);background:var(--row-hover)}
+#things .things-sec>summary .rail-add:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+#things .things-sec[data-key=images]>summary .file-create{margin-inline:auto 0;flex:none}
+#things .things-sec[data-key=images]>summary .things-section-name>.sum{margin:0}
+@media(max-width:760px),(pointer:coarse){
+  #things .things-sec>summary .rail-add{min-width:44px;min-height:44px}
+}
+.rail-file-status{margin:0 0 .5rem;font-size:.82rem}
+.rail-file-status button{margin:.2rem .25rem .15rem 0}
 .things-body{padding:0 0 .6rem}
 /* More pages: a quiet line under the Notebook's rows, a full touch target. */
 .things-more{display:block;min-height:2.75rem;margin:.1rem 0 0;padding:.2rem .5rem;border-color:transparent;background:transparent;color:var(--accent);font-size:.85rem}

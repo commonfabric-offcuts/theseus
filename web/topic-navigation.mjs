@@ -23,7 +23,7 @@ const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
-  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier'].includes(route[key]) : validId(route[key]))) badRoute();
+  if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting'].includes(route[key]) : validId(route[key]))) badRoute();
   // Landing-only links name a message, and never imply opening its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
@@ -40,7 +40,7 @@ export function routeHref(route) {
   routeKey(route);
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
-  const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === 'dossier' ? 'dossier' : 'only'}:{}),...(route.at?{at:route.at}:{}),...page} : route.kind === 'conversation' ? {conversation:route.id} :
+  const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} : route.kind === 'conversation' ? {conversation:route.id} :
     route.kind === 'workspace' ? {workspace:route.id,...page} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
       {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
@@ -48,7 +48,8 @@ export function routeHref(route) {
 }
 // A topic, opened at one of its messages when one is named, or at its oldest
 // unread message when at is 'unread' (item 613).
-export const topicTarget = (id, message = null, at = null) => ({kind:'topic',id,...(message?{message}:{}),...(at?{at}:{})});
+export const topicTarget = (id, message = null, at = null) => ({kind:'topic',id,...(message?{message}:{}),
+  ...(at === 'waiting' ? message ? { land: 'waiting' } : {} : at ? { at } : {})});
 // A new opening in an outcome whose topic answers one message.
 export const startFrom = (workspace, message) => ({kind:'opening',workspace,opening:crypto.randomUUID(),topic:crypto.randomUUID(),from:message});
 export function parseRoute(url) {
@@ -61,8 +62,8 @@ export function parseRoute(url) {
   else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
   else if (keys.length===1 && p.has('topic')) route={kind:'topic',id:p.get('topic')};
   else if (keys.length===2 && p.has('topic') && p.has('message')) route={kind:'topic',id:p.get('topic'),message:p.get('message')};
-  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier'].includes(p.get('land')))
-    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'dossier' ? 'dossier' : true};
+  else if (keys.length===3 && p.has('topic') && p.has('message') && ['only', 'dossier', 'waiting'].includes(p.get('land')))
+    route={kind:'topic',id:p.get('topic'),message:p.get('message'),land:p.get('land') === 'only' ? true : p.get('land')};
   // A topic opened at its oldest unread message: what its unread count leads to (item 613).
   else if (keys.length===2 && p.has('topic') && p.has('at')) route={kind:'topic',id:p.get('topic'),at:p.get('at')};
   // A Notebook page's link: its topic's or its outcome's, the page, and perhaps its revision.
@@ -448,7 +449,7 @@ export class TopicRail {
     if (!link) {
       link = document.createElement('a'); link.className = 'nav-item'; link.dataset.topicId = item.id;
       // The row and its unread count share the oldest-unread destination (1174).
-      // Without unread, a topic waiting on the reader still opens its question.
+      // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
       this.links.set(item.id, link);
     }
@@ -466,7 +467,7 @@ export class TopicRail {
     if (Number.isSafeInteger(item.cover_waiting) && item.cover_waiting > 0) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
     link.href = routeHref(Number.isSafeInteger(item.unread) && item.unread > 0
-      ? topicTarget(item.id, null, 'unread') : topicTarget(item.id, this.question(item.id)));
+      ? topicTarget(item.id, null, 'unread') : topicTarget(item.id, this.question(item.id), 'waiting'));
     if (item.id === this.selected?.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
     this.rowItems.set(link, item);
@@ -478,7 +479,8 @@ export class TopicRail {
     const item = this.rowItems.get(this.links.get(id));
     if ((Number.isSafeInteger(item?.unread) && item.unread > 0) || landsOnUnread(event.target, event))
       return this.open(id, this.title(id), null, 'unread');
-    return this.open(id, this.title(id), this.question(id, true));
+    const message = this.question(id, true);
+    return message ? this.open(id, this.title(id), message, 'waiting') : this.open(id, this.title(id), null);
   }
   // A second presentation reads the rows this rail actually drew, including
   // order held under the pointer. Visibility comes from the outline's own
@@ -492,12 +494,16 @@ export class TopicRail {
     if (this.denied || list.details && (!list.details.open || !displayed(list.details))) return [];
     return [...list.host.children].filter(displayed).map(link => ({ link, item: this.rowItems.get(link) })).filter(row => row.item);
   }
-  firstUnread() {
+  unreadDestination() {
     for (const list of this.shownLists()) {
+      if (list.details && !list.details.open) continue;
       const row = this.shownRows(list).find(({ item }) => Number.isSafeInteger(item.unread) && item.unread > 0);
-      if (row) return row.item;
+      if (row) return { topic: row.item };
+      // Exhaust this list before choosing from a later one or falling back
+      // to the outcome. The same bounded pages supply the rail's More rows.
+      if (!list.pages.started || list.pages.next !== null) return { more: list };
     }
-    return null;
+    return {};
   }
   // Values and acts are the boundary to another presentation. Only this
   // owner knows its DOM, CSS filter and held order; a card never reads them.
@@ -669,8 +675,7 @@ export function arrange(host, nodes, fixed = null) {
 // the row holds no earlier count; a row without unread messages gets none.
 const drawn = new WeakMap();
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-// The message of the question a topic waits on the reader for, or null: its
-// row opens the topic there, so the Reader shows the question (item 148).
+// The message the reader is being asked, for a topic-row landing in its feed.
 const questionsOf = (item, reader) => (Array.isArray(item?.asks) ? item.asks : [])
   .filter(ask => ask?.actor_id === reader && typeof ask.message_id === 'string')
   .map(ask => ({ topic_id: item.id, message_id: ask.message_id, ms: ask.since_ms }));

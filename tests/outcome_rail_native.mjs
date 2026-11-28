@@ -2814,12 +2814,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     for (const n of [2, 3]) { await back(c, row + ' .topic-state', 'before row press ' + n); rowed.push(await asked(c, row, 'row press ' + n)); }
     assert.deepEqual(rowed, ['OLDEST question in C', 'NEWER question in C', 'OLDEST question in C'], 'after Back the row opens the Conversation\'s next question, then round to its oldest');
     assert.deepEqual(c.errors, []); await c.close();
-    // The outcome page's own topic list: a row waiting on the reader opens the topic at its question, and its link says so.
+    // The outcome's topic list takes a waiting row to the exact question in its feed.
     const t = await open(oid + '-topics', '/?workspace=' + oid);
     const listed = `#topics a[data-topic-id="${b}"]`;
     await until(() => t.evaluate(`Boolean(document.querySelector(${JSON.stringify(listed)})?.getClientRects().length)`), 'the outcome\'s page lists topic B');
-    assert.ok(new URL(await t.evaluate(`document.querySelector(${JSON.stringify(listed)}).href`)).searchParams.get('message'), 'the row\'s link names the question\'s message');
-    assert.equal(await asked(t, listed, 'topic B in the outcome\'s list'), 'NEWER question in B', 'the row opens the topic at its question');
+    const rowRoute = new URL(await t.evaluate(`document.querySelector(${JSON.stringify(listed)}).href`));
+    const pending = rowRoute.searchParams.get('message');
+    assert.ok(pending, 'the link names the exact question');
+    assert.equal(rowRoute.searchParams.get('land'), 'waiting');
+    await t.point(listed);
+    await until(() => t.evaluate(`Boolean(document.querySelector(${JSON.stringify('#messages .message-card.waiting-landing[data-id="' + pending + '"]')})) && !document.querySelector('#reader[open]')`).catch(() => false), 'the question is lit in the feed');
     assert.equal(await t.evaluate(`new URL(location.href).searchParams.get('topic')`), b);
     assert.deepEqual(t.errors, []); await t.close();
   });
