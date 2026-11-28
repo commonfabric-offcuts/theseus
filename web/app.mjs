@@ -7,7 +7,7 @@ import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
-import { QuestionStates, configureQuestionStates, Resolutions } from './question-state.mjs';
+import { QuestionStates, configureQuestionStates, questionOf, Resolutions } from './question-state.mjs';
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
@@ -22,7 +22,7 @@ import { consumeMenuRoute } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
-import { AskChoices, configureAskChoices, removeChoiceReply } from './ask-choice-controls.mjs';
+import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
@@ -1661,8 +1661,10 @@ function paintViews(kind, reactionId = null) {
       messageEntries.set(item.id, entry);
       observeReadEntry(entry);
     }
-    paintCardDocuments(cardIn(messageEntries.get(item.id)), item);
-    paintReplyContext(cardIn(messageEntries.get(item.id)), item, messages);
+    const drawnCard = cardIn(messageEntries.get(item.id));
+    paintCardDocuments(drawnCard, item);
+    paintReplyContext(drawnCard, item, messages);
+    paintCardChoiceRows(drawnCard, item);
     // A whispered answer arrived: the whisper it answers no longer waits for one.
     const asked = item.whisper && item.reply_to ? views.messages.get(item.reply_to) : null;
     if (asked?.no_answer && item.author_id === asked.private_to) {
@@ -2338,6 +2340,22 @@ function paintReplyContext(card, item, messages = feedMessages()) {
   if (!line) { line = node('span', undefined, 'message-reply-to'); card.insertBefore(line, card.querySelector(':scope > .message-preview')); }
   // The excerpt is cut, so an address at its end remains words.
   paintReplyLine(line, item, context);
+}
+function paintCardChoiceRows(card, item) {
+  const rows = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item)?.choice_rows ?? [] : [];
+  let host = card.querySelector(':scope > .message-ask-choices');
+  if (!rows.length) { host?.remove(); return; }
+  if (!host) {
+    host = node('div', undefined, 'message-ask-choices');
+    host.onclick = event => event.stopPropagation();
+    const anchor = card.querySelector(':scope > .message-preview-cue') ??
+      card.querySelector(':scope > .message-preview');
+    anchor.after(host);
+  }
+  const writable = !topic?.archived && !topic?.replaced_by && !outcomeReached && !topicUnavailable;
+  paintChoiceRows(host, writable ? rows : rows.map(row => ({ ...row, can_choose: false })),
+    { viewer: bootstrap.actor, nameOf: displayActor },
+    { showQuestion: rows.length > 1 || item.preview || rows[0].text !== item.body.trim() });
 }
 function paintCardAuthor(author, item) {
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
@@ -3165,7 +3183,11 @@ function learnQuestionState({ message_id, question }) {
     source.question = known; reader.paintOrigin(source);
   }
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
-  if (author && item) { paintCardAuthor(author, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document); }
+  if (author && item) {
+    paintCardAuthor(author, item);
+    paintCardChoiceRows(card, item);
+    paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document);
+  }
   paintReaderThumb$();
 }
 // The actor's withdrawal event also covers replies whose original is outside
@@ -3189,6 +3211,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   learnWithdrawal(item, withdrawal);
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) { paintCardAuthor(author, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document); }
+  if (card && item) paintCardChoiceRows(card, item);
   if (learnWithdrawnReplyContext(message_id, messages) || item) stackMessages();
   menu?.paint();
   const source = registry.current?.source;
@@ -3208,6 +3231,7 @@ function learnMessageRemoval({ message_id, removal }) {
   if (entry) dropCardDocuments(entry);
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
   else if (card && item) { paintCardAuthor(card.querySelector('.message-author'), item); paintFoldWords(entry, item); paintAwaiting(card, item); paintReactions(card, item, bootstrap.actor, bootstrap.actor_kind, document); }
+  card?.querySelector(':scope > .message-ask-choices')?.remove();
   const presentation = registry.current, source = presentation?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
     source.removal = removal; source.removal_action = null;
@@ -3327,7 +3351,8 @@ async function messageEdited(key, version, read, current) {
     // Hold the source revision and its reactions with the words under Copy.
     if (deferFencePaint(reader.sourceBody, apply)) return;
     Object.assign(p.source, { body: latest.body, revision: revisionOf(latest), edited_ms: latest.edited_ms ?? null,
-      struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card });
+      struck: latest.struck ?? null, acts: latest.acts ?? p.source.acts, release_card: latest.release_card,
+      question: latest.question });
     reader.redrawSource();
   };
   if (deferReleaseCard(reader.sourceBody, latest, apply, {
@@ -3384,6 +3409,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     paintCardDocuments(card, item);
     paintReleaseCard(card, item);
     paintFoldWords(entry, item);
+    paintCardChoiceRows(card, item);
     if (keepingWhole) {
       // Keep the old whole source while its revision is read, rather than
       // briefly shrinking this reply's source to the arriving excerpt.
@@ -3764,7 +3790,14 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
         const id = key.slice('question:'.length);
         const source = registry.current?.source;
         if (!views.messages.has(id) && !dossierHeads?.records.has(id) && source?.source_ref?.id !== id) return true;
-        const answer = checkedView(await read('source', { kind: 'message', id }), bootstrap.instance_id);
+        let answer;
+        try { answer = checkedView(await read('source', { kind: 'message', id }), bootstrap.instance_id); }
+        catch (error) {
+          if (!current()) return false;
+          // A removal or a membership change can overtake the question event.
+          if ((error?.details?.error ?? error?.error ?? error)?.code === 'FORBIDDEN') return true;
+          throw error;
+        }
         if (!current()) return false;
         learnQuestionState({ message_id: id, question: answer.question });
         freshness.invalidate('acts', 0, true); return true;
@@ -4138,7 +4171,14 @@ async function initialize() {
     // refuses an edit there anyway. Archived or completed (item 404), the header says so, with Bring back for its owner.
     const readKept = () => api.view('outcome_light', { workspace_id: workspace.id }, { readClass: 'background' }).then(answer => {
       const light = checkedView(answer, bootstrap.instance_id);
-      outcomeReached = keptToRead(light);
+      const reached = keptToRead(light);
+      if (outcomeReached !== reached) {
+        outcomeReached = reached;
+        for (const [id, entry] of messageEntries) {
+          const item = feedMessages().get(id);
+          if (item?.question?.choice_rows?.length) paintCardChoiceRows(cardIn(entry), item);
+        }
+      }
       paintKeptLine($('outcome-kept'), light, workspace.owner_id === bootstrap.actor ? async () => {
         const current = validate(await api.view('workspace', { workspace_id: workspace.id })).workspace;
         await sendEnd(pipelineSend, workspace.id, 'open', current.version);

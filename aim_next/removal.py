@@ -263,14 +263,18 @@ class Removal:
                           + (' AND m.id=?' if exact else '') + ' ORDER BY a.seq',
                           (topic['id'], actor, message['seq']) + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
-            linked = db.execute('SELECT 1 FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask['id'], actor)).fetchone()
+            linked = db.execute("SELECT json_array_length(value, '$.options') FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+                                (ask['id'], actor)).fetchone()
             if (linked and message['reply_to'] != ask['id']
                     or message['private_to'] is not None and message['private_to'] != ask['author_id']
                     or record_ask(db, ask['id'], topic['workspace_id'], topic['id'])
                     or self._answered_since(db, topic, actor, ask)
                     or answered_yes(self._reaction_row(db, actor, ask['id'], 'thumb'))):
                 continue
-            affected.extend(self._set_linked_wait(db, actor, ask['id'], True, by=actor))
+            reopened = self._set_linked_wait(db, actor, ask['id'], True, by=actor)
+            if reopened and linked[0]:
+                self._question_changed(db, actor, ask, topic['version'] + 1)
+            affected.extend(reopened)
             if conversation:
                 db.execute('INSERT OR IGNORE INTO conversation_waits(ask_id,actor_id) VALUES (?,?)', (ask['id'], actor))
             else:

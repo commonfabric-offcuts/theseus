@@ -1,6 +1,6 @@
 import { editChangeMark } from './message-changes.mjs';
 import { questionOf, questionPill } from './question-state.mjs';
-import { choiceControls } from './ask-choice-controls.mjs';
+import { paintChoiceRows } from './ask-choice-controls.mjs';
 import { detailParts } from './card-details.mjs';
 import { messageUpdateActivity, refreshLine } from './cover-refresh.mjs';
 import { messageFoldSwipe } from './message-fold-swipe.mjs';
@@ -1275,18 +1275,7 @@ export class Reader {
     const host = this.askChoicesHost;
     if (!host) return;
     const rows = source && !source.withheld && !source.removal ? questionOf(source)?.choice_rows ?? [] : [];
-    const viewer = this.callbacks.actor?.(), key = JSON.stringify([viewer, rows]);
-    if (host.dataset.key === key) return;
-    host.dataset.key = key;
-    host.replaceChildren();
-    for (const row of rows) {
-      const group = choiceControls(host.ownerDocument, row, { viewer, nameOf: id => this.callbacks.actorName?.(id) ?? id });
-      if (!group) continue;
-      const panel = node('div', undefined, 'reader-ask-choice');
-      panel.append(node('p', row.text, 'reader-ask-question'), group);
-      host.append(panel);
-    }
-    host.hidden = host.childElementCount === 0;
+    paintChoiceRows(host, rows, { viewer: this.callbacks.actor?.(), nameOf: id => this.callbacks.actorName?.(id) ?? id });
   }
   // The page the source is read on: an agent's message wears its color, as
   // its card does under the pointer (callbacks.paneClass); anything else is
