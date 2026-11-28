@@ -198,3 +198,32 @@ test('a pointer rail menu confirms the same buttons without moving focus or acce
   doc.fire('scroll', { target: rail });
   assert.equal(next.root.parent, null);
 });
+
+test('keyboard activation begun on a muted action is suppressed through confirmation and release', () => {
+  for (const activation of [' ', 'Enter']) {
+    const { anchor, doc, win } = page();
+    const picked = [];
+    const archive = { key: 'archive', label: 'Archive', glyph: 'link', act: () => picked.push('archive') };
+    const copy = { key: 'copy', label: 'Copy Link', glyph: 'link', act() {} };
+    const menu = openMessageMenu({ anchor, items: [{ ...archive, awaiting: true }, copy],
+      label: 'This topic', status: 'Checking…', doc, win });
+    const archiveButton = menu.root.children[0];
+    key(menu.root, 'Home');
+    assert.equal(doc.activeElement, archiveButton);
+    const sendKey = (type, repeat = false) => {
+      const event = { key: activation, repeat, target: archiveButton, prevented: false,
+        preventDefault() { this.prevented = true; }, stopPropagation() {} };
+      menu.root.listeners[type](event);
+      return event.prevented;
+    };
+    assert.equal(sendKey('keydown'), true);
+    menu.settle([archive, copy]);
+    assert.equal(doc.activeElement, archiveButton);
+    assert.equal(sendKey('keydown', true), true);
+    assert.equal(sendKey('keyup'), true);
+    assert.equal(sendKey('keydown'), false);
+    assert.equal(sendKey('keyup'), false);
+    tap(archiveButton);
+    assert.deepEqual(picked, ['archive']);
+  }
+});

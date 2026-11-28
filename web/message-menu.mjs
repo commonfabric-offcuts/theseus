@@ -644,6 +644,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   const root = element(doc, 'div', { className: 'message-menu-list' });
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
   let blockedPress = null;
+  const blockedKeys = new Set();
   const bindAction = (button, item) => {
     button.onclick = event => {
       event.stopPropagation();
@@ -681,11 +682,25 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
       const button = event.target.closest?.('button');
       blockedPress = button?.getAttribute('aria-disabled') === 'true' ? button : null;
     });
+    root.addEventListener('keyup', event => {
+      if (!blockedKeys.delete(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
   }
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
   const first = requested && !requested.disabled ? requested : palette?.first??buttons.find(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true');
   const keys = event => {
     event.stopPropagation();
+    if (foot && (event.key === ' ' || event.key === 'Enter')) {
+      // Native button activation can span confirmation. Keep the key held
+      // while muted from activating on repeat or on release.
+      const button = event.target?.closest?.('button');
+      if (button?.getAttribute('aria-disabled') === 'true') blockedKeys.add(event.key);
+      else if (!event.repeat) blockedKeys.delete(event.key);
+      if (blockedKeys.has(event.key)) event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); menu.close(true); return; }
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity, ...(palette?{ArrowRight:1,ArrowLeft:-1}:{}) }[event.key];
     if (step === undefined) return;
