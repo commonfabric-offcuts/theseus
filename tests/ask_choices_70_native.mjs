@@ -78,19 +78,30 @@ try {
       const inCover = cover.getByRole('group', { name: longQuestion });
       const inReader = page.locator('#reader-ask-choices').getByRole('group', { name: longQuestion });
       const measure = async group => {
-        await group.waitFor();
+        await group.locator('button[data-wrapped]').nth(1).waitFor();
         const view = await group.locator('button .ask-choice-label').evaluateAll(labels => labels.map(label => {
-          const css = getComputedStyle(label), range = document.createRange();
-          range.selectNodeContents(label.lastChild);
-          const last = [...range.getClientRects()].at(-1);
-          return { words: label.textContent, lines: Math.round(label.clientHeight / Number.parseFloat(css.lineHeight)),
-            height: label.clientHeight, scroll: label.scrollHeight, bottom: label.getBoundingClientRect().bottom, lastLine: last.bottom };
+          const chip = label.parentElement, css = getComputedStyle(chip), box = chip.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const lines = [...range.getClientRects()], last = lines.at(-1), suffix = chip.querySelector('.ask-choice-suffix');
+          const suffixBox = suffix.getBoundingClientRect();
+          return { words: label.textContent, lines: new Set(lines.map(line => Math.round(line.top))).size,
+            boxWidth: box.width, groupWidth: chip.parentElement.clientWidth,
+            bodyOnLeft: Math.abs(lines[0].left - box.left - parseFloat(css.paddingLeft) - parseFloat(css.borderLeftWidth)) < 1,
+            marginToLastLine: box.bottom - last.bottom, radius: css.borderTopLeftRadius,
+            border: css.borderTopWidth, padding: [css.paddingTop, css.paddingLeft],
+            suffix: suffix.textContent.trim(), suffixInline: Math.abs(last.top - suffixBox.top) < 1 && suffixBox.left >= last.right - 1 };
         }));
         assert.deepEqual(view.map(label => label.words), choices);
         for (const label of view) {
-          assert.ok(label.lines > 2);
-          assert.ok(label.scroll <= label.height + 1 && label.lastLine <= label.bottom + 1, JSON.stringify(label));
+          assert.ok(label.lines > 2 && label.marginToLastLine >= 0, JSON.stringify(label));
+          assert.ok(Math.abs(label.boxWidth - label.groupWidth) < 2 && label.bodyOnLeft);
+          assert.equal(label.radius, '9.6px');
+          assert.equal(label.border, '1px');
+          assert.deepEqual(label.padding, ['8px','12px']);
         }
+        assert.equal(view[0].suffix, '· default');
+        assert.equal(view[0].suffixInline, true, JSON.stringify(view[0]));
         return view;
       };
       result.longOptions = { cover: await measure(inCover) };
@@ -99,6 +110,15 @@ try {
       await page.locator('#reader[open]').waitFor();
       result.longOptions.reader = await measure(inReader);
       await picture(page.locator('#reader-ask-choices'), 'long-options-reader');
+      if (key === '390-dark') {
+        await page.setViewportSize({ width: 1280, height: 844 });
+        const south = inReader.locator('button[data-wrapped]').filter({ hasText: 'Use the south entrance.' });
+        await south.waitFor({ state: 'hidden' });
+        assert.equal(await inReader.locator('button[data-wrapped]').filter({ hasText: 'Use the north entrance.' }).count(), 1);
+        await page.setViewportSize({ width, height: 844 });
+        await measure(inReader);
+        result.longOptions.respondedToResize = true;
+      }
       if (key === '390-light') {
         let pending, releaseViews;
         await page.route('**/api/view', async route => {
@@ -270,7 +290,12 @@ try {
       const defaultBorder = await border(morning);
       assert.equal(defaultBorder.width, '1px');
       assert.deepEqual(await border(friday), defaultBorder);
-      assert.deepEqual(await border(other), defaultBorder);
+      assert.equal(await morning.getAttribute('data-wrapped'), null);
+      const shortRadius = await morning.evaluate(el => getComputedStyle(el).borderTopLeftRadius);
+      assert.equal(shortRadius, '999px');
+      assert.equal(await other.evaluate(el => getComputedStyle(el).borderStyle), 'dashed');
+      assert.equal((await border(other)).width, '1px');
+      assert.notEqual((await border(other)).color, defaultBorder.color);
       assert.equal(await morning.locator('.ask-choice-suffix').evaluate(el => getComputedStyle(el).color ===
         getComputedStyle(el.closest('button')).color), false);
       result.targets = [];

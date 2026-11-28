@@ -76,6 +76,42 @@ export class AskChoices {
 }
 
 const paintRow = new WeakMap();
+const choiceLayouts = new WeakMap();
+const choiceObservers = new WeakMap();
+
+function watchChoiceShape(group, chips) {
+  const doc = group.ownerDocument;
+  const Resize = doc.defaultView?.ResizeObserver;
+  if (!Resize) return () => {};
+  let observer = choiceObservers.get(doc);
+  if (!observer) {
+    observer = new Resize(entries => {
+      for (const { target } of entries) {
+        if (target.isConnected) choiceLayouts.get(target)?.();
+        else observer.unobserve(target);
+      }
+    });
+    choiceObservers.set(doc, observer);
+  }
+  let width = 0;
+  const layout = (changed = false) => {
+    const available = group.clientWidth;
+    if (!available || available === width && !changed) return;
+    width = available;
+    // Measure with the normal chip's padding. The wider padding for a block
+    // must not make an option remain wrapped after the viewport grows.
+    for (const chip of chips) chip.removeAttribute('data-wrapped');
+    const wrapped = chips.map(chip => {
+      const fragments = [...chip.children].flatMap(words => [...words.getClientRects()]).filter(rect => rect.width > 0);
+      return fragments.some(rect => rect.top - fragments[0].top > 1);
+    });
+    for (const [index, chip] of chips.entries()) chip.toggleAttribute('data-wrapped', wrapped[index]);
+  };
+  choiceLayouts.set(group, layout);
+  observer.observe(group);
+  return () => layout(true);
+}
+
 function showUpdate(doc, key) {
   for (const group of doc.querySelectorAll('.ask-choice-group')) {
     const entry = paintRow.get(group);
@@ -95,7 +131,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
   const answer = row.answer;
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
-  const defaultOrdinal = row.options.indexOf(row.default);
+  const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
   owner?.learn(row);
   const controls = [];
@@ -103,7 +139,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
     const chip = doc.createElement(actionable ? 'button' : 'span');
     chip.className = 'ask-choice-chip';
     const label = text(doc, answer?.ordinal === ordinal ? '✓ ' + option : option, 'ask-choice-label');
-    const suffix = text(doc, !answer && ordinal === defaultOrdinal ? ' · default' : '', 'ask-choice-suffix');
+    const suffix = text(doc, !answer && ordinal === defaultOrdinal ? defaultWords : '', 'ask-choice-suffix');
     chip.title = option;
     if (answer) chip.dataset.result = answer.ordinal === ordinal ? 'chosen' : 'other';
     chip.append(label, suffix);
@@ -141,6 +177,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
     const detail = [row.default == null ? 'No default promised' : defaultOrdinal < 0 ? 'Default: ' + row.default : '', row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
+  const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
   if (actionable) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const paint = () => {
@@ -149,10 +186,11 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
         const sending = Boolean(state?.busy && ordinal === index);
         chip.dataset.sending = String(sending);
         chip.disabled = Boolean(state?.busy || state?.reply || state?.request && ordinal !== index);
-        suffix.textContent = sending ? ' · sending…' : index === defaultOrdinal ? ' · default' : '';
+        suffix.textContent = sending ? ' · sending…' : index === defaultOrdinal ? defaultWords : '';
       }
       controls.at(-1).disabled = Boolean(state?.busy || state?.reply || state?.request);
       status.textContent = state?.notice ?? '';
+      layout();
     };
     paintRow.set(group, { key: keyOf(row), paint }); paint();
   }

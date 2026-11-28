@@ -686,16 +686,17 @@
 .cover-answer-status:empty { display:none; }
 .ask-choice-group { display:flex; align-items:center; flex-wrap:wrap; gap:.35rem; min-width:0; inline-size:100%; margin-block:.2rem; }
 .ask-choice-chip {
-  display:inline-flex; align-items:center; min-inline-size:0; max-inline-size:100%; min-block-size:2rem;
+  display:block; inline-size:max-content; min-inline-size:0; max-inline-size:100%; min-block-size:2rem;
   padding:.18rem .65rem; border:1px solid var(--line); border-radius:999px;
-  background:transparent; color:var(--ink); font:inherit; font-size:.85rem; line-height:1.16;
+  background:transparent; color:var(--ink); font:inherit; font-size:.85rem; line-height:1.16; text-align:start;
 }
 button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent; }
-.ask-choice-other { border-style:dashed; color:var(--muted); }
+.ask-choice-chip[data-wrapped] { inline-size:100%; border-radius:.6rem; padding:.5rem .75rem; }
+.ask-choice-other { border-style:dashed; border-color:var(--muted); color:var(--muted); }
 button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); }
 button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
-.ask-choice-label { display:block; min-inline-size:0; white-space:pre-wrap; overflow-wrap:anywhere; }
-.ask-choice-suffix { flex:none; color:var(--muted); white-space:pre; }
+.ask-choice-label { white-space:pre-wrap; overflow-wrap:anywhere; }
+.ask-choice-suffix { color:var(--muted); white-space:nowrap; }
 .ask-choice-chip[data-sending=true],.ask-choice-chip[data-result=chosen] { background:var(--ink); color:var(--panel); border-color:var(--ink); }
 .ask-choice-chip[data-sending=true]>.ask-choice-suffix { color:inherit; }
 .ask-choice-chip[data-result=other] { border-color:transparent; color:var(--muted); }
