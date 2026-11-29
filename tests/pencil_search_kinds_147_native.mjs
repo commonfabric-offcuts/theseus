@@ -37,7 +37,7 @@ async function seed() {
   await control({ method: 'agent_page', operation_id: 'search-147-card', item_id: 'n-147-card', topic_id: 't1',
     title: 'Trail register', body: [
       '## First samples', '', 'An earlier pass.', '', `<!-- theseus-card: ${JSON.stringify(earlier)} -->`, '',
-      '## Collected specimens', '', 'The outside set includes cobaltfern.', '', `<!-- theseus-card: ${JSON.stringify(card)} -->`,
+      '## **Collected specimens**', '', 'The outside set includes **cobaltfern**.', '', `<!-- theseus-card: ${JSON.stringify(card)} -->`,
     ].join('\n') });
   const file = await control({ method: 'agent_message', sender: 'person', source: 'topic',
     operation_id: 'search-147-file', body: 'A sheet from the expedition.',
@@ -79,6 +79,8 @@ async function verify(context, facts, run) {
 
   await search.fill('instrument log');
   const pageResult = options.filter({ hasText: 'Outside instrument log' });
+  await pageResult.waitFor();
+  assert.equal(await pageResult.locator('span').textContent(), 'Overview of fieldwork.');
   await pageResult.click();
   await notebook.locator('#notebook-sheet-title').filter({ hasText: 'Outside instrument log' }).waitFor();
   await notebook.locator('.notebook-sheet-close').click();
@@ -86,8 +88,10 @@ async function verify(context, facts, run) {
   await searchFor('cobaltfern');
   const cardResult = options.filter({ hasText: 'Notebook card' });
   await cardResult.waitFor();
-  assert.match(await cardResult.textContent(), /Trail register/);
-  assert.doesNotMatch(await cardResult.textContent(), /##/);
+  assert.equal(await cardResult.locator('strong').textContent(), 'Collected specimens');
+  assert.match(await cardResult.locator('span').textContent(), /^Trail register · .*includes cobaltfern/);
+  assert.equal(await cardResult.locator('mark').textContent(), 'cobaltfern');
+  assert.doesNotMatch(await cardResult.textContent(), /#{1,6}|\*\*/);
   await capture('Notebook card search result');
   await search.press('Enter');
   await notebook.locator('.deck-card[aria-current=true]').filter({ hasText: 'Collected specimens' }).waitFor();
@@ -98,7 +102,9 @@ async function verify(context, facts, run) {
   await page.locator(`[data-id="${facts.fileMessage}"]:focus`).waitFor();
 
   await searchFor('equipment catalog');
-  await options.filter({ hasText: 'Outside equipment catalog' }).waitFor();
+  const linkResult = options.filter({ hasText: 'Outside equipment catalog' });
+  await linkResult.waitFor();
+  assert.equal(await linkResult.locator('span').textContent(), new URL(facts.link).host);
   const opened = context.waitForEvent('page');
   await search.press('Enter');
   const linked = await opened;

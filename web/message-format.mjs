@@ -145,7 +145,7 @@ const endOf = node => (node.nodeType === 3 ? sourcePosition(node, node.data.leng
 // them) falls in the message's text, or null for a node this did not draw.
 // end: the boundary ends the selection, so a link it falls inside is taken
 // to its end.
-export function sourcePosition(node, offset, end = false) {
+export function sourcePosition(node, offset, end = false, includeDelimiters = true) {
   const span = SOURCE.get(node);
   if (span?.decoration) return 0;
   if (node.nodeType === 3) {
@@ -160,7 +160,7 @@ export function sourcePosition(node, offset, end = false) {
       return linkPosition(a, link, before + offset, textsIn(a).reduce((n, text) => n + text.data.length, 0), end);
     }
     const length = node.data.length;
-    if (offset <= 0 || offset >= length) {
+    if (includeDelimiters && (offset <= 0 || offset >= length)) {
       const edge = outerEdge(node, offset <= 0 ? 'start' : 'end');
       if (edge !== null) return edge;
     }
@@ -1243,14 +1243,15 @@ export function passageSpans(text, doc = globalThis.document, displayRules = [])
 // drew, as a Range: from the first drawn character at or after from, to the
 // end of the last before to; null when none of them is drawn. sourcePosition
 // read backwards, so a range made here selects back to the same characters.
-export function rangeOf(host, from, to) {
+export function rangeOf(host, from, to, { includeDelimiters = true } = {}) {
+  const position = (node, offset, end) => sourcePosition(node, offset, end, includeDelimiters);
   const doc = host.ownerDocument, walker = doc.createTreeWalker(host, 4);
   let start = null, end = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const a = sourcePosition(node, 0), b = sourcePosition(node, node.data.length, true);
+    const a = position(node, 0), b = position(node, node.data.length, true);
     if (a === null || b === null || b <= a) continue;
-    if (!start && b > from) start = [node, offsetAt(node, from, false)];
-    if (a < to) end = [node, offsetAt(node, to, true)];
+    if (!start && b > from) start = [node, offsetAt(node, from, false, position)];
+    if (a < to) end = [node, offsetAt(node, to, true, position)];
   }
   if (!start || !end) return null;
   const range = doc.createRange();
@@ -1259,12 +1260,12 @@ export function rangeOf(host, from, to) {
 }
 // In a text node: the first offset at or after the character at (a start),
 // or the last offset whose boundary is at or before it (an end).
-function offsetAt(node, at, end) {
+function offsetAt(node, at, end, position) {
   let lo = 0, hi = node.data.length;
   if (!end) {
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (sourcePosition(node, mid) >= at) hi = mid; else lo = mid + 1; }
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (position(node, mid) >= at) hi = mid; else lo = mid + 1; }
     return lo;
   }
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (sourcePosition(node, mid, true) <= at) lo = mid; else hi = mid - 1; }
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (position(node, mid, true) <= at) lo = mid; else hi = mid - 1; }
   return lo;
 }

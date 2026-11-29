@@ -1,3 +1,5 @@
+import { omitTitle, searchExcerpt } from './search-excerpt.mjs';
+
 // The pencil owns its query and can render only the bounded search answer.
 const KIND_LABELS = {
   dossier: 'Dossier',
@@ -101,42 +103,36 @@ export class PencilSearch {
     option.setAttribute('aria-selected', 'false');
 
     const title = doc.createElement('strong');
-    const titleMatch = row.excerpt && row.excerpt === row.title;
+    const parts = searchExcerpt(doc, row);
+    const card = row.kind === 'page' && row.match.field === 'card';
+    const presentation = omitTitle(parts, row.title, card);
     const nameMatch = row.kind === 'person' && row.excerpt?.startsWith(row.title + ' ') &&
       row.match.end <= [...row.title].length;
-    if (titleMatch || nameMatch) this.markMatch(title, { ...row, excerpt: row.title });
-    else title.textContent = row.title;
+    this.markMatch(title, presentation.title);
     option.append(title);
 
     const dossier = row.kind === 'dossier';
-    const topic = row.path?.at(-1);
     if (!dossier) {
       const kind = doc.createElement('small');
-      kind.textContent = row.kind === 'page' && row.match.field === 'card' ? 'Notebook card' : KIND_LABELS[row.kind];
+      kind.textContent = card ? 'Notebook card' : KIND_LABELS[row.kind];
       option.append(kind);
     }
-    if (dossier || row.excerpt && !titleMatch && !nameMatch) {
-      const excerpt = doc.createElement('span');
-      if (dossier && topic) excerpt.append(topic + (row.excerpt && !titleMatch ? ' · ' : ''));
-      if (row.excerpt && !titleMatch) {
-        // Card excerpts can start with a Markdown heading before the match.
-        // Keep Core's offsets when taking that prefix out of the label.
-        const prefix = row.match.field === 'card' ? /^#{1,6} +/.exec(row.excerpt)?.[0] : null;
-        if (prefix && row.match.start >= prefix.length) {
-          const { start, end } = row.match;
-          this.markMatch(excerpt, { excerpt: row.excerpt.slice(prefix.length), match: { start: start - prefix.length, end: end - prefix.length } });
-        } else this.markMatch(excerpt, row);
-      }
-      option.append(excerpt);
+    const lead = dossier ? row.path?.at(-1) : card ? row.pageTitle : '';
+    const excerpt = doc.createElement('span');
+    if (row.kind === 'link') excerpt.textContent = new URL(row.match.address).host;
+    else {
+      if (lead) excerpt.append(lead + (presentation.excerpt.some(Boolean) ? ' · ' : ''));
+      if (!nameMatch) this.markMatch(excerpt, presentation.excerpt);
     }
+    if (excerpt.textContent) option.append(excerpt);
     return option;
   }
 
-  markMatch(host, { excerpt, match: { start, end } }) {
-    // Core's offsets count Unicode code points in the returned excerpt.
-    const text = [...excerpt], mark = host.ownerDocument.createElement('mark');
-    mark.textContent = text.slice(start, end).join('');
-    host.append(text.slice(0, start).join(''), mark, text.slice(end).join(''));
+  markMatch(host, [before, hit, after]) {
+    if (!hit) { host.append(before, after); return; }
+    const mark = host.ownerDocument.createElement('mark');
+    mark.textContent = hit;
+    host.append(before, mark, after);
   }
 
   select(index, scroll = false) {
