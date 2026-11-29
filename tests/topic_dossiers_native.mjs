@@ -74,7 +74,8 @@ try {
       assert.equal(await section(page, roots[11]).count(), 0);
       const earlier = page.getByRole('button', { name: 'Show earlier dossiers', exact: true });
       assert.equal(await earlier.count(), 1);
-      assert.equal(await page.locator('.topic-dossier-count').textContent(), '20 dossiers');
+      // The topic fixture creates an opening dossier before the field notes.
+      assert.equal(await page.locator('.topic-dossier-count').textContent(), (subjects.length + 1) + ' dossiers');
       assert.ok(await earlier.evaluate(button => Boolean(button.compareDocumentPosition(document.getElementById('messages')) & Node.DOCUMENT_POSITION_FOLLOWING)));
       if (width === 1280) await page.waitForFunction(() => document.querySelector('.archive-shelf-count')?.textContent.startsWith('10'));
       await page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
