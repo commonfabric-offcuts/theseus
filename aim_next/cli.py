@@ -1976,13 +1976,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         self.out.plain("recorded %s on %s at revision %d (operation %s)" % details)
         source = self.read_back("source", {"source_ref": ref}, {
             "what": "decision on %s was recorded" % message, "kind": "message.answer", "it": "reply %s" % reply},
-            "read it with `read %s`" % result["topic_id"])
-        if (source["source_ref"] != ref or source["reply_to"] != message
-                or source["author"] != self.actor or source["topic_id"] != result["topic_id"]):
+            "read it with `retry %s`" % self.operation)
+        if source["source_ref"] != ref or source["reply_to"] != message or source["author"] != self.actor:
             _diagnostic(self.out.stderr, "READ_BACK_MISMATCH: operation %s recorded reply %s, but it read back with a different identity" %
                         (self.operation, reply))
             raise Failed(1, recorded=True)
-        self.out.plain("reply %s in %s" % (reply, result["topic_id"]))
+        self.out.plain("reply %s in %s" % (reply, source["topic_id"]))
         if source.get("withheld") or source.get("removal"):
             self.out.plain("reply words unavailable")
         else:

@@ -113,7 +113,7 @@ class GoAheadCLICase(AgentVerbCase):
         self.assertIn("reply %s in t1\n🚫 Don't\n" % receipt["result"]["reply_id"], out)
         self.assertEqual(self.waiters(), [])
 
-    def test_lost_receipt_recovers_the_original_reply_without_dispatch(self):
+    def test_lost_receipt_recovers_the_original_reply_after_its_dossier_moves(self):
         ask = self.ask()
         original = Store.command
 
@@ -129,14 +129,29 @@ class GoAheadCLICase(AgentVerbCase):
         self.assertEqual(code, 1)
         self.assertIn("retry recover", err)
         self.assertEqual(self.saved("owner"), ["recover.request.json"])
+        recorded = self.store.view("owner", "operation", {"operation_id": "recover"})
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "destination", "title": "Destination",
+            "participants": ["agent-a"], "body": "", "attachments": [],
+        }, target={"opening_id": "answer-destination"}, expected={"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": "answer-destination"},
+                                    expected={"opening_revision": 1}))
+        self.committed(self.command("stack.move", {"topic_id": "destination"}, target={"message_id": ask},
+                                    expected={"source_topic_id": "t1", "move_revision": 0}))
         messages = self.sql("SELECT id FROM messages ORDER BY seq")
         with mock.patch.object(Store, "command", side_effect=AssertionError("The recorded decision must not dispatch again")):
             code, out, err = self.run_cli("--json", "retry", "recover", actor="owner")
+            plain_code, plain_out, plain_err = self.run_cli("retry", "recover", actor="owner")
         self.assertEqual((code, err), (0, ""))
         receipt = self.reply(out, ask, "yes", 1, "✅ Go ahead")
-        self.assertEqual(receipt["operation_id"], "recover")
+        self.assertEqual(receipt, recorded)
+        self.assertEqual(receipt["result"]["topic_id"], "t1")
+        self.assertEqual(json.loads(out.splitlines()[-1])["topic_id"], "destination")
+        self.assertEqual((plain_code, plain_err), (0, ""))
+        self.assertIn("reply %s in destination\n" % receipt["result"]["reply_id"], plain_out)
         self.assertEqual(self.sql("SELECT id FROM messages ORDER BY seq"), messages)
-        self.assertEqual(self.waiters(), [])
+        destination = self.store.view("owner", "topic", {"topic_id": "destination"})["topic"]
+        self.assertEqual(destination["asks"], [])
 
     def test_only_the_person_asked_can_answer_and_only_on_a_go_ahead_ask(self):
         ask = self.ask()
