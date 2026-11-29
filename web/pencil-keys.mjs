@@ -4,6 +4,11 @@ import { reach } from './arrow-reach.mjs';
 
 const textField = node => Boolean(node?.closest?.('input, textarea, select, [contenteditable]'));
 
+export function pencilShortcut(event, primary = 'message') {
+  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return null;
+  return { KeyN: 'note-card', KeyD: primary, KeyM: primary, KeyS: 'search', KeyC: 'conversation' }[event.code] ?? null;
+}
+
 // Each main pencil field owns a short-lived input-method tail.
 // Input capture corrects an exact residue before WritingInput sees its value.
 export class PencilInput {
@@ -103,8 +108,7 @@ export function pencilWritingKey(event, composer) {
 
 export function pencilKey(event, composer) {
   const { root, sheet, field } = composer, doc = root.ownerDocument;
-  const kind = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
-    ? { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search', KeyC: 'conversation' }[event.code] : null;
+  const kind = pencilShortcut(event, composer.outcome ? 'conversation' : 'message');
   const ownedText = node => root.contains(node) && textField(node);
   const consumed = Boolean(kind && (ownedText(event.target) || ownedText(doc.activeElement)));
   const ownsChord = Boolean(kind && (consumed || !(textField(event.target) || textField(doc.activeElement))));
@@ -139,7 +143,7 @@ export function pencilKey(event, composer) {
       // pop starts at the writing's end for a pointer opening; these keys keep
       // the selection already being written, even across a modal opening.
       const start = field.selectionStart, end = field.selectionEnd, direction = field.selectionDirection, target = composer.noteTarget;
-      if (!sheet?.open) { composer.pop(); composer.noteTarget = target; }
+      if (!sheet?.open) { composer.pop(composer.outcome ? kind : undefined); composer.noteTarget = target; }
       if (composer.chooseKind(kind)) {
         if (kind !== 'search') field.focus({ preventScroll: true });
         field.setSelectionRange(start, end, direction);
