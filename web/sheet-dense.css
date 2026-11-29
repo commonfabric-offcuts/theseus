@@ -46,6 +46,13 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-search mark{background:var(--mark);color:var(--ink)}
   .pencil-search>p{margin:.4rem .6rem 0;color:var(--sheet-quiet);font-size:.82rem}
   .pencil-search>p:empty{margin:0}
+  .pencil-conversation-feedback{align-items:baseline;gap:.35rem .75rem;flex-wrap:wrap;color:var(--sheet-quiet);font-size:.78rem}
+  .pencil-conversation-feedback:not([hidden]){display:flex}
+  .pencil-conversation-feedback>p:empty{display:none}
+  .pencil-conversation-feedback>p:first-child{flex-basis:100%}
+  .pencil-conversation-feedback>a{color:var(--accent)}
+  .pencil-conversation-feedback>button{padding:.15rem .45rem;border-radius:.4rem}
+  #inline-composer[data-conversation-sent] :is(#inline-writing-body,#inline-taller-field,#inline-plus-button,#inline-attachments,#inline-send){display:none}
   #inline-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--sheet-hair))!important}
 
   /* Header: Message | Note as a quiet segmented control, flush left. */
