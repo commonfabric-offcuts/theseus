@@ -772,7 +772,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   color: inherit;
   font: inherit;
 }
-.starred-fold-feedback > button:hover { color: var(--ink); }
+.starred-fold-feedback > button:hover { background: var(--row-hover); color: var(--ink); }
 @media (max-width: 760px) {
   .starred-fold-feedback > button { min-width: 44px; min-height: 44px; }
 }
