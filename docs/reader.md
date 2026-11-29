@@ -121,7 +121,7 @@ alone adds Quote selection (only while words are selected or a passage is
 lit) and Wide/Stacked where the window can choose.
 Start a new dossier quotes the full message and its link in New message,
 then moves any reply text and its effective audience; an occupied destination,
-image or unsettled writing refuses the move. See shared-message-menus-861.md.
+image or unsettled writing refuses the move.
 Pressing the ⋯ or + can move the focus and let
 the selection go, so what Quote selection quotes there is what was chosen
 as it was pressed, by a pointer, a finger or the keys. ↑ and ↓ in the

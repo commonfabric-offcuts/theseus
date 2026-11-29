@@ -5615,7 +5615,6 @@
         "tests/headless_seat_1002_native.mjs",
         "tests/fixtures/headless_seat_1002.py",
         "tests/fixtures/fake_codex_app_server.py",
-        "docs/headless-seat-1002.md",
         "web/outcome-page-layout.mjs"
       ]
     },
@@ -5645,7 +5644,6 @@
         "tests/headless_seat_1002_native.mjs",
         "tests/fixtures/headless_seat_1002.py",
         "tests/fixtures/fake_codex_app_server.py",
-        "docs/headless-seat-1002.md",
         "web/outcome-page-layout.mjs"
       ]
     }

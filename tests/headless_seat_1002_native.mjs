@@ -17,7 +17,7 @@ const hash = text => createHash('sha256').update(text).digest('hex');
 const sourceFiles = ['aim_next/hosted_seats.py', 'aim_next/seat_host.py', 'aim_next/effects_runner.py', 'aim_next/runner.py',
   'aim_next/codex_host.py', 'aim_next/store.py', 'aim_next/migrations.py', 'aim_next/validation.py', 'aim_next/cli.py', 'tools/deploy.py',
   'web/headless-seat.mjs', 'web/seat-journal.mjs', 'web/outcome-page-layout.mjs', 'web/app.mjs', 'web/outcome-refresh.mjs', 'web/people.mjs', 'web/aim.css',
-  'tests/headless_seat_1002_native.mjs', 'tests/fixtures/headless_seat_1002.py', 'tests/fixtures/fake_codex_app_server.py', 'docs/headless-seat-1002.md'];
+  'tests/headless_seat_1002_native.mjs', 'tests/fixtures/headless_seat_1002.py', 'tests/fixtures/fake_codex_app_server.py'];
 const sourceHashes = Object.fromEntries(await Promise.all(sourceFiles.map(async name => [name, hash(await readFile(path.join(root, name)))])));
 const result = { source: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(), source_files: sourceHashes,
   cases: [], errors: [], cleanup: [] };
