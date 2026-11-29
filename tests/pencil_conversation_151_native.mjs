@@ -103,8 +103,9 @@ async function verify(context, facts, run) {
     assert.equal(await field.inputValue(), writing);
   }
   await sheet.getByRole('button', { name: 'Retry send', exact: true }).click();
-  const open = sheet.getByRole('link', { name: 'Open in Conversation ↗' });
+  const open = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
   await open.waitFor();
+  if (run.width === 390) assert.ok((await open.boundingBox()).height >= 44, 'the Conversation link has a full touch target');
   assert.equal(await sheet.locator('#inline-conversation-status').textContent(), 'Sent');
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[0], attempts[1], 'retry uses the original operation and frozen request');

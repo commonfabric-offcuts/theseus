@@ -52,4 +52,5 @@
     &>.pencil-destination{max-width:100%;flex-wrap:wrap;justify-content:flex-start}
     &>.compose-head>.save-status{max-width:100%}
   }
+  .pencil-conversation-feedback>a:not([hidden]){display:inline-flex;align-items:center;min-height:44px}
 }
