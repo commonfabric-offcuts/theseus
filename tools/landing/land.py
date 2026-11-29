@@ -33,10 +33,7 @@ def read_pr():
     ]))
 
 def read_merge(merge):
-    github_git(WT, '-c', 'core.hooksPath=/dev/null', 'fetch', '--no-tags', REMOTE, merge)
-    github_git(LIVE, '-c', 'core.hooksPath=/dev/null', 'core.fsmonitor=false',
-               'fetch', '--no-tags', REMOTE, merge)
-    return git('show', '-s', '--format=%P', merge).split(), git('rev-parse', merge+'^{tree}')
+    return github_commands.read_merge(WT, LIVE, REMOTE, merge)
 
 def item(name):
     raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
