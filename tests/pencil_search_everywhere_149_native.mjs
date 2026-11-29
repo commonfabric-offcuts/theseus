@@ -27,6 +27,8 @@ async function seed() {
     args: { id: other, title: 'Beyond this outcome', team: ['fixture-outside-agent'] } });
   assert.equal(receipt.status, 'committed');
   await control({ method: 'navigation_topics', topics: [{ id: otherTopic, workspace_id: other, title: 'Farharbor readings' }] });
+  await control({ method: 'agent_message', sender: 'person', whole_topic: true,
+    operation_id: '149-other-dossier', topic_id: otherTopic, body: 'A driftwatch datum beyond the harbor.' });
   await control({ method: 'agent_page', operation_id: '149-deck', item_id: 'n-149-deck', topic_id: 't1',
     title: 'Survey notebook', body: '## Tidal notes\n\nA saltmarsh reading.\n\n<!-- theseus-card: ' + JSON.stringify(card) + ' -->' });
   return facts.origin;
@@ -50,6 +52,7 @@ async function verify(context, origin, run) {
   await field.fill('A draft that must stay here.');
   await sheet.getByRole('tab', { name: 'Search' }).click();
   const query = sheet.locator('#inline-search-query');
+  const scopeLine = sheet.locator('#inline-search-scope');
   const scope = name => sheet.getByRole('option', { name, exact: true });
   const result = words => sheet.getByRole('option').filter({ hasText: words });
   const selected = () => query.getAttribute('aria-activedescendant');
@@ -62,14 +65,19 @@ async function verify(context, origin, run) {
 
   await query.fill('farharbor');
   await sheet.locator('#inline-search-status').filter({ hasText: 'Nothing in Isolated wiring matches "farharbor".' }).waitFor();
+  assert.equal(await scopeLine.isVisible(), false);
   const everywhere = scope('Search everywhere');
   assert.equal(await selected(), await everywhere.getAttribute('id'));
   await capture('Search everywhere from no matches');
   await query.press('Enter');
-  await result('Farharbor readings').waitFor();
+  const farharbor = result('Farharbor readings');
+  await farharbor.waitFor();
+  assert.equal(await scopeLine.isVisible(), true);
+  assert.equal(await scopeLine.textContent(), 'Everywhere');
+  assert.equal(await farharbor.locator(':scope > span').first().textContent(), 'Beyond this outcome');
   assert.equal(await query.inputValue(), 'farharbor');
   assert.equal(await query.getAttribute('aria-label'), 'Search everywhere');
-  assert.equal(await selected(), await result('Farharbor readings').getAttribute('id'));
+  assert.equal(await selected(), await farharbor.getAttribute('id'));
   await capture('Results across outcomes');
 
   const opened = context.waitForEvent('page');
@@ -87,6 +95,7 @@ async function verify(context, origin, run) {
   assert.equal(await selected(), await scope('Search this outcome').getAttribute('id'));
   await query.press('Enter');
   await everywhere.waitFor();
+  assert.equal(await scopeLine.isVisible(), false);
   assert.equal(await query.inputValue(), 'farharbor');
   assert.equal(await query.getAttribute('aria-label'), 'Search this outcome');
   assert.deepEqual(calls.slice(0, 3).map(call => [call.query, call.workspace_id ?? null, call.everywhere === true]),
@@ -95,7 +104,9 @@ async function verify(context, origin, run) {
   await query.fill('fixture-outside');
   await everywhere.waitFor();
   await query.press('Enter');
-  await result('fixture-outside-agent').waitFor();
+  const person = result('fixture-outside-agent');
+  await person.waitFor();
+  assert.equal(await person.locator(':scope > span').first().textContent(), 'Beyond this outcome');
   const openedTeam = context.waitForEvent('page');
   await query.press('Meta+Enter');
   const teamTab = await openedTeam;
@@ -104,13 +115,20 @@ async function verify(context, origin, run) {
   await teamTab.close();
 
   await query.fill('saltmarsh');
-  await result('Tidal notes').waitFor();
+  const notebookCard = result('Tidal notes');
+  await notebookCard.waitFor();
+  assert.equal(await notebookCard.locator(':scope > span').first().textContent(), 'Isolated wiring');
   const openedCard = context.waitForEvent('page');
   await query.press('Meta+Enter');
   const cardTab = await openedCard;
   await cardTab.waitForURL(url => url.searchParams.get('cards') === 'n-149-deck' && url.searchParams.get('card') === card.id);
   await cardTab.locator('.deck-card[aria-current=true]').filter({ hasText: 'Tidal notes' }).waitFor();
   await cardTab.close();
+
+  await query.fill('driftwatch');
+  const dossier = sheet.getByRole('group', { name: /^Dossiers/ }).getByRole('option');
+  await dossier.waitFor();
+  assert.match(await dossier.locator(':scope > span').first().textContent(), /^Beyond this outcome › Farharbor readings/);
   assert.deepEqual(run.errors, []);
   run.requests = calls;
 }

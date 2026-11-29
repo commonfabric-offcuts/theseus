@@ -16,8 +16,8 @@ const PAUSE = 150;
 const PARTIAL = 'Showing first matches; keep typing to narrow';
 
 export class PencilSearch {
-  constructor({ panel, input, list, status, read, open, current, tab, scopeName }) {
-    Object.assign(this, { panel, input, list, status, read, open, current, tab, scopeName });
+  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName }) {
+    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName });
     this.active = false;
     this.everywhere = false;
     this.groups = [];
@@ -131,6 +131,7 @@ export class PencilSearch {
     this.input.setAttribute('aria-expanded', String(this.rows.length > 0));
     this.list.hidden = !this.rows.length;
     this.list.replaceChildren(...nodes);
+    this.scope.hidden = !this.everywhere;
     this.status.textContent = partial ? PARTIAL : words;
     if (this.rows.length) {
       const retained = selected ? this.rows.findIndex(row => {
@@ -199,7 +200,15 @@ export class PencilSearch {
       kind.textContent = card ? 'Notebook card' : 'Notebook page';
       option.append(kind);
     }
-    const lead = dossier ? row.path?.at(-1) : card ? row.pageTitle : '';
+    if (this.everywhere && !dossier) {
+      const location = row.kind === 'person' ? row.team?.title || 'People directory' : row.path?.[0];
+      if (location) {
+        const outcome = doc.createElement('span');
+        outcome.textContent = location;
+        option.append(outcome);
+      }
+    }
+    const lead = dossier ? (this.everywhere ? row.path?.join(' › ') : row.path?.at(-1)) : card ? row.pageTitle : '';
     const excerpt = doc.createElement('span');
     if (row.kind === 'link') excerpt.textContent = new URL(row.match.address).host;
     else {
