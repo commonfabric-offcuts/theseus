@@ -15,18 +15,23 @@ export class RailTopicFold {
     if (!this.win) return;
     const open = () => area.hasAttribute('data-topic-revealed') || area.hasAttribute('data-topic-keys');
     const folded = () => area.hasAttribute('data-topic-fold') && !open();
+    const projected = link => area.hasAttribute('data-topic-current') && link?.getAttribute('aria-current') === 'page';
     const atPeek = event => {
       const link = event.target.closest?.('a[data-topic-id]');
-      return link && area.contains(link) && (link.dataset.railFold === 'peek' ||
-        (area.hasAttribute('data-topic-current') && link.getAttribute('aria-current') === 'page'));
+      return link && area.contains(link) && (link.dataset.railFold === 'peek' || projected(link)) ? link : null;
     };
     const reveal = () => { this.cancelRest(); area.setAttribute('data-topic-revealed', ''); };
     this.down = event => {
       this.pending = null;
       // A modified click must hit the same projected link at pointerup.
-      if (!plainPrimary(event) || !folded() || !atPeek(event)) return;
+      if (!plainPrimary(event) || !folded()) return;
+      const link = atPeek(event);
+      if (!link) return;
+      // The projected current row moves when the list opens. Keep it under
+      // the mouse until the browser has picked the click's target.
+      if (event.pointerType !== 'touch' && projected(link)) { this.cancelRest(); return; }
       this.openingPress = true;
-      if (event.pointerType === 'touch') this.pending = event.target.closest('a[data-topic-id]');
+      if (event.pointerType === 'touch') this.pending = link;
       reveal();
     };
     this.click = event => {
@@ -39,7 +44,7 @@ export class RailTopicFold {
     this.revealMove = event => {
       const zone = this.revealZone;
       const y = zone && event.clientY - host.getBoundingClientRect().top;
-      if (!folded() || event.pointerType === 'touch' || !this.win.matchMedia?.('(hover: hover)').matches ||
+      if (!folded() || event.buttons || event.pointerType === 'touch' || !this.win.matchMedia?.('(hover: hover)').matches ||
           !zone || !atPeek(event) || !(y >= zone.start && y <= zone.end) || !Number.isFinite(event.clientX)) {
         this.cancelRest(); return;
       }
@@ -63,6 +68,11 @@ export class RailTopicFold {
       if (!area.contains(event.target)) area.removeAttribute('data-topic-keys');
     };
     this.dismissClick = event => {
+      if (event.detail !== 0 && plainPrimary(event) && folded() && projected(atPeek(event))) {
+        area.setAttribute('data-topic-keys', '');
+        reveal();
+        return;
+      }
       const inside = area.contains(event.target);
       const keyboardClick = event.detail === 0 && area.hasAttribute('data-topic-keys');
       if (!inside || !(this.openingPress || keyboardClick)) this.closeReveal();
