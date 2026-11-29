@@ -507,3 +507,8 @@ the people in the whisper.
 A named `topic_messages {topic_id, dossier_id, cursor, limit?}` continuation
 reads members of that dossier older than the cursor. The first named read
 includes the root, and continuations return replies without repeating it.
+
+The topic feed places **Show earlier dossiers** just after the loaded dossiers.
+Scrolling down towards the control loads the next page and keeps the current
+reading position. The control follows that page and shows the loaded count
+against Core's open dossier total.

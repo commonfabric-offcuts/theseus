@@ -67,6 +67,17 @@ try {
         if (name === 'topic_dossiers') reads.push(args);
       }
     });
+    let releasePage;
+    const heldPage = new Promise(resolve => { releasePage = resolve; });
+    const olderRead = request => {
+      if (new URL(request.url()).pathname !== '/api/view') return false;
+      const query = request.postDataJSON();
+      return query.name === 'topic_dossiers' && Array.isArray(query.args.cursor);
+    };
+    await page.route('**/api/view', async route => {
+      if (olderRead(route.request())) await heldPage;
+      await route.continue();
+    });
     try {
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -74,14 +85,27 @@ try {
       assert.equal(await section(page, roots[11]).count(), 0);
       const earlier = page.getByRole('button', { name: 'Show earlier dossiers', exact: true });
       assert.equal(await earlier.count(), 1);
-      // The topic fixture creates an opening dossier before the field notes.
       const count = page.locator('.topic-dossier-count');
       assert.equal(await count.textContent(), `8 of ${subjects.length + 1} shown`);
-      assert.ok(await earlier.evaluate(button => Boolean(button.compareDocumentPosition(document.getElementById('messages')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+      const follows = root => earlier.evaluate((button, id) =>
+        button.closest('.topic-window-gaps').parentElement.id === 'messages' &&
+        Boolean(document.querySelector('#messages .reply-stack[data-stack="' + id + '"]')
+          .compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING), root);
+      assert.ok(await follows(roots[12]), 'the control follows the initial page');
+      assert.ok((await earlier.boundingBox()).y > (await section(page, tall).boundingBox()).y);
       if (width === 1280) await page.waitForFunction(() => document.querySelector('.archive-shelf-count')?.textContent.startsWith('10'));
-      await page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
-      if (width === 390) await earlier.tap();
-      else {
+      const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (width === 1280 && theme === 'light') {
+        await page.mouse.move(width / 2, 500);
+        await page.mouse.wheel(0, -250);
+        await frame();
+        assert.equal(reads.filter(query => Array.isArray(query.cursor)).length, 0, 'upward scroll leaves the first page alone');
+      }
+      await earlier.scrollIntoViewIfNeeded();
+      if (width === 1280 && theme === 'light') {
+        await page.screenshot({ path: join(out, '1280-feed-end.png'), animations: 'disabled' });
+      }
+      if (width === 1280) {
         await page.mouse.move(0, 0);
         const normal = await earlier.evaluate(el => getComputedStyle(el).backgroundColor);
         await earlier.hover();
@@ -89,26 +113,39 @@ try {
           border: getComputedStyle(el).borderTopColor }));
         assert.notEqual(hovered.background, normal);
         assert.notEqual(hovered.border, 'rgba(0, 0, 0, 0)');
-        if (theme === 'light') await page.mouse.wheel(0, -250);
-        else await earlier.click();
       }
+      const requested = page.waitForRequest(olderRead);
+      if (width === 390) await earlier.tap();
+      else if (theme === 'light') {
+        const approach = await earlier.evaluate(button => {
+          const gap = button.getBoundingClientRect().top + scrollY - innerHeight;
+          scrollTo(0, Math.max(0, gap - 320));
+          return gap - scrollY + 130;
+        });
+        await frame();
+        await page.mouse.move(width / 2, 650);
+        await page.mouse.wheel(0, approach);
+      } else await earlier.click();
+      await requested;
+      await frame();
+      const before = await section(page, roots[12]).boundingBox();
+      const y = await page.evaluate(() => scrollY);
+      releasePage();
       await section(page, roots[11]).waitFor();
-      await page.waitForFunction(root => {
-        const box = document.querySelector('#messages .reply-stack[data-stack="' + root + '"]')?.getBoundingClientRect();
-        return box && box.bottom > 0 && box.top < innerHeight;
-      }, roots[11]);
-      assert.ok(reads.some(query => Array.isArray(query.cursor)), 'earlier dossiers used the dossier cursor');
+      assert.ok(await follows(roots[4]), 'the control follows the newly loaded page');
       assert.equal(await page.getByRole('button', { name: 'More messages', exact: true }).count(), 0);
       assert.equal(await count.textContent(), `16 of ${subjects.length + 1} shown`);
       const earlierBox = await section(page, roots[11]).boundingBox();
       const newerBox = await section(page, roots[12]).boundingBox();
-      const earlierPosition = earlierBox.y < newerBox.y ? 'above' : 'below';
+      const scrollDelta = await page.evaluate(() => scrollY) - y;
+      assert.ok(earlierBox.y > newerBox.y, 'earlier dossiers follow newer ones');
+      assert.ok(Math.abs(newerBox.y - before.y) <= 2 && Math.abs(scrollDelta) <= 2, 'paging keeps the viewport still');
       assert.deepEqual(errors, []);
-      report.cases.push({ name, reads, earlierPosition });
+      report.cases.push({ name, reads, earlierPosition: 'below', scrollDelta });
     } catch (error) {
       await page.screenshot({ path: join(out, name + '-failure.png') }).catch(() => {});
       throw error;
-    } finally { await context.close(); }
+    } finally { releasePage(); await context.close(); }
   }
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
   try {

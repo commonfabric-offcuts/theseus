@@ -1910,10 +1910,7 @@ function paintWindowGaps() {
   windowGapHost ??= node('nav', undefined, 'topic-window-gaps');
   const feed = $('messages'), dossierPaging = views.dossierPaging;
   windowGapHost.setAttribute('aria-label', dossierPaging ? 'Topic dossier pages' : 'More topic messages');
-  if (windowGapHost.parentElement !== feed.parentElement) {
-    if (dossierPaging) feed.before(windowGapHost);
-    else feed.after(windowGapHost);
-  }
+  if (!dossierPaging && windowGapHost.parentElement !== feed.parentElement) feed.after(windowGapHost);
   const gaps = [...(coldArrivals ? [{ ...coldArrivals, arrival: true, original: coldArrivals }] : []),
     ...(dossierPaging ? [] : views.windowGaps)];
   const before = new Map([...windowGapHost.children].map(control => [control.dataset.windowGap, control]));
@@ -2091,6 +2088,7 @@ function feedOf() {
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id,
     archiveCount: () => views?.dossierPaging?.counts?.archived,
+    pageEnd: () => views?.dossierPaging ? windowGapHost : null,
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
       if (cursor) return () => run(() => loadDossierMembers(root, cursor));
@@ -3655,9 +3653,7 @@ async function loadEarlierDossiers(focus = false) {
     if (!openDossierPage(paging, access) || !admitDossierPage(page, paging, false, windowReadStart)) return;
     if (window.scrollY === y) {
       const added = page.dossiers.find(row => !loaded.has(row.root_id) && dossierSection(row.root_id));
-      const section = dossierSection(added?.root_id);
-      section?.scrollIntoView({ block: 'start' });
-      if (focus) section?.querySelector('.stack-toggle, .message-card')?.focus({ preventScroll: true });
+      if (focus) dossierSection(added?.root_id)?.querySelector('.stack-toggle, .message-card')?.focus({ preventScroll: true });
     }
   } finally {
     paging.flight = null;
@@ -4927,7 +4923,9 @@ async function initialize() {
     await freshness?.request({ refresh: true, retry: true });
   });
   wakeOnPress($('messages'));
-  olderFeed = new OlderFeed({ feed: $('messages'), ready: () => !retired && laidOut && !topicUnavailable && !registry.disposed &&
+  olderFeed = new OlderFeed({ feed: $('messages'),
+    end: dossierPaging ? () => windowGapHost?.querySelector('[data-window-gap="dossiers"]') : null,
+    ready: () => !retired && laidOut && !topicUnavailable && !registry.disposed &&
     document.visibilityState === 'visible' && !authorityReviewPending() &&
     (dossierPaging ? dossierPaging.cursor && !dossierPaging.flight : views.olderCursor !== null && !listLoads.has('messages')) &&
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
