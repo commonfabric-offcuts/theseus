@@ -58,6 +58,7 @@ import { glyph } from './glyphs.mjs';
 import { RailDimming } from './rail-dimming.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
 import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
+import { reportScriptFault } from './page-notices.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -409,7 +410,11 @@ export class OutlineRail {
       if (wants('outcomes')) this.readOutcomesKey = outcomesKey;
       this.failed = false;
     }
-    catch (error) { if (!mine()) return true; this.failed = error; this.listRead = true; this.paint(); return false; }
+    catch (error) {
+      if (!mine()) return true;
+      if (reportScriptFault(error)) return false;
+      this.failed = error; this.listRead = true; this.paint(); return false;
+    }
     this.listRead = true;
     this.paint();
     const reads = [];
@@ -465,6 +470,7 @@ export class OutlineRail {
     try { this.pages.accept(await this.own(handles)('workspaces', { limit: PAGE, cursor: this.pages.next }), this.pages.next); }
     catch (error) { failed = error; }
     if (run !== this.run) return;
+    if (reportScriptFault(failed)) return;
     if (failed) this.failed = failed;
     this.paint();
   }
@@ -619,6 +625,7 @@ export class OutlineRail {
       }
       await this.open(questionTarget(ask), ask.title);
     } catch (error) {
+      if (run !== this.run || reportScriptFault(error)) return;
       this.message.textContent = readFailure(error).message; this.message.hidden = false;
     } finally { outcome.asking = false; }
   }
@@ -757,7 +764,7 @@ export class OutlineRail {
     };
     book.place(scope, shown, send, before).then(result => {
       if (result.conflict) { this.tree.say('Your order changed on another device; this shows it now.'); this.readOrder(scope, within); }
-      else if (result.failed) this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
+      else if (result.failed && !reportScriptFault(result.failed)) this.tree.say(`Your order could not be saved, so it is back as it was: ${result.failed.message}`);
     });
   }
   // The order as Core holds it now, read with the first page of its list: the

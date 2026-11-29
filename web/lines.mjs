@@ -1,5 +1,5 @@
 import { unreached, unanswered, answeredAfter, attemptOf, heard, isBusy } from './api.mjs';
-import { finishPageNotice } from './page-notices.mjs';
+import { finishPageNotice, reportScriptFault } from './page-notices.mjs';
 
 // The lines the page writes what went wrong into: its status line, the
 // Reader's notice, the composer's and the navigation line. A writer hands a
@@ -22,8 +22,6 @@ import { finishPageNotice } from './page-notices.mjs';
 const parts = what => [what].flat().filter(part => part !== '' && part !== null && part !== undefined);
 const failure = part => typeof part?.message === 'string';
 const words = part => typeof part === 'string' || failure(part);
-const scriptFault = part => part instanceof TypeError || part instanceof ReferenceError ||
-  part instanceof RangeError || part instanceof SyntaxError || part instanceof URIError || part instanceof EvalError;
 
 export const lineText = what => [...new Set(parts(what).filter(words).map(part => isBusy(part) && (!part.cause || part.message === part.cause.message) ? 'Try again in a moment.' : failure(part) ? part.message : part))].join(' ');
 
@@ -47,14 +45,10 @@ heard(() => { for (const [element, line] of connection) settle(element, line); }
 
 export function showLine(element, what) {
   let given = parts(what);
-  if (element.parentElement?.id === 'page-notices') {
-    const faults = given.filter(scriptFault);
-    if (faults.length) {
-      for (const fault of faults) console.error(fault);
-      // A background script fault should leave any current notice alone.
-      given = given.filter(part => !scriptFault(part));
-      if (!given.length) return;
-    }
+  if (given.length && element.parentElement?.id === 'page-notices') {
+    given = given.filter(part => !reportScriptFault(part));
+    // A background script fault should leave any current notice alone.
+    if (!given.length) return;
   }
   const failures = given.filter(failure);
   if (failures.length && given.every(words) && failures.every(unreached)) {

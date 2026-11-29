@@ -9,6 +9,7 @@ import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { topicMenuItems } from './topic-menu-items.mjs';
 import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
+import { reportScriptFault } from './page-notices.mjs';
 
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
@@ -156,7 +157,7 @@ export class OutlineMenus {
           busyCode(code) ? 'Topic is busy. Reopen to retry.' :
           kind === 'retry' ? 'Topic read unavailable. Reopen to retry.' : 'Could not check topic. Reopen to retry.';
         provisional.settle(accessChanged ? [] : null, words);
-      } else this.notice(`The menu could not be opened: ${error.message}`);
+      } else if (!reportScriptFault(error)) this.notice(`The menu could not be opened: ${error.message}`);
     }
     finally { if (serial === this.serial) this.pending = null; }
   }
@@ -215,6 +216,6 @@ export class OutlineMenus {
     if (this.outline.handles !== handles || handles.readable?.() === false) { this.notice('The page changed. Open the menu again.'); return; }
     try {
       if (await act() === false && this.outline.handles === handles) this.notice('The action was not performed because the destination did not open.');
-    } catch (error) { if (this.outline.handles === handles) this.notice(`The action could not be performed: ${error.message}`); }
+    } catch (error) { if (this.outline.handles === handles && !reportScriptFault(error)) this.notice(`The action could not be performed: ${error.message}`); }
   }
 }
