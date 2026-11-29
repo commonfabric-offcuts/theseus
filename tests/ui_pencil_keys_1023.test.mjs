@@ -61,6 +61,19 @@ test('1023 an unrelated dialog keeps its Alt key when the pencil does not own th
   assert.equal(used, false); assert.equal(event.defaultPrevented, undefined); assert.deepEqual(f.calls, []);
 });
 
+for (const [letter, key] of [['D', '∂'], ['M', 'µ'], ['N', 'ñ']]) test(
+  `1023 ordinary Option-${letter} stays with an editor outside the pencil`, () => {
+    const f = fixture();
+    const title = { closest: () => title };
+    f.doc.activeElement = title;
+    const { used, event } = f.press({ key, code: 'Key' + letter, altKey: true });
+    assert.equal(used, false);
+    assert.equal(event.defaultPrevented, undefined);
+    assert.equal(f.composer.sheet.open, false);
+    assert.equal(f.doc.activeElement, title);
+    assert.deepEqual(f.calls, []);
+  });
+
 for (const extra of [{ isComposing: true }, { keyCode: 229 }, { defaultPrevented: true }]) test(`1023 composition/already-owned events remain untouched ${JSON.stringify(extra)}`, () => {
   const f = fixture(); const { used } = f.press({ key: 'Dead', code: extra.defaultPrevented ? 'KeyN' : 'KeyA', altKey: true, ...extra });
   assert.equal(used, false); assert.deepEqual(f.calls, []);

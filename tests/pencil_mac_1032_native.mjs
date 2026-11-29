@@ -140,6 +140,40 @@ try {
       for(const row of result.sequence){assert.equal(row.events[0].prevented,true,'first physical keydown consumed at step '+row.step);assert.equal(row.afterDown.kind,'inline-kind-'+row.wanted);assert.equal(row.afterDown.body,row.before.body,'no key residue at step '+row.step);assert.equal(row.afterDown.sheet,true);}
       assert.equal(result.sequence[0].before.sheet,false,'real closed-sheet opening');assert.equal(result.sequence[0].before.body,original);assert.ok(result.sequence[2].events[0].composing,'later chord follows actual composition');
     });
+    for (const [letter, glyph, keyCode, nativeCode] of [['D', '∂', 68, 2], ['M', 'µ', 77, 46], ['N', 'ñ', 78, 45]]) {
+      await check(`ordinary-option-${letter.toLowerCase()}-types-in-topic-title`, async ({ result }) => {
+        await page.locator('#topic-title').hover();
+        await page.locator('#topic-title-rename').click();
+        const title = page.locator('#topic-rename');
+        const original = await title.evaluate(input => {
+          input.setSelectionRange(input.value.length, input.value.length);
+          return input.value;
+        });
+        assert.equal((await snapshot(page)).active, 'topic-rename');
+
+        await page.evaluate(code => {
+          document.addEventListener('keydown', event => {
+            if (event.code === code) window.titleChordEvent = event;
+          }, { capture: true, once: true });
+        }, 'Key' + letter);
+        const session = await context.newCDPSession(page);
+        const code = 'Key' + letter;
+        const key = { key: glyph, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: nativeCode, modifiers: 1 };
+        await session.send('Input.dispatchKeyEvent', { type: 'keyDown', ...key, text: glyph, unmodifiedText: letter.toLowerCase() });
+        await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+        result.titleChord = await page.evaluate(() => {
+          const event = window.titleChordEvent;
+          return { code: event.code, key: event.key, composing: event.isComposing,
+            trusted: event.isTrusted, prevented: event.defaultPrevented };
+        });
+        result.titleAfter = await snapshot(page);
+        result.titleValue = await title.inputValue();
+        assert.equal(result.titleAfter.sheet, false, 'the title key must leave the pencil closed');
+        assert.equal(result.titleAfter.active, 'topic-rename');
+        assert.deepEqual(result.titleChord, { code, key: glyph, composing: false, trusted: true, prevented: false });
+        assert.equal(result.titleValue, original + glyph);
+      });
+    }
     await check('unrelated-native-IME-stays-writing',async({field,result})=>{
       await page.locator('#new-message').click();await field.click();
       const session=await context.newCDPSession(page), before=await snapshot(page);

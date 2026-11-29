@@ -71,8 +71,9 @@ export function pencilKey(event, composer) {
   // Mac Option-N starts as Dead/229; Option-D and Option-M can arrive while
   // that input method is composing. In pencil-owned text, prevent these chords
   // before composition is admitted, including a pop from outside writing.
-  // Other text keeps its input-method owner.
-  if (event.defaultPrevented || !ownsChord && (event.isComposing || event.keyCode === 229) || composer.cardReply ||
+  // Other editors keep their text input, including ordinary Option chords.
+  if (!ownsChord && (kind || event.isComposing || event.keyCode === 229)) return false;
+  if (event.defaultPrevented || composer.cardReply ||
       composer.disposed || root.hidden || !root.isConnected) return false;
   let reset = false, lost = false;
   const cancelInput = () => { if (!reset) { const result = composer.pencilInput?.take(); reset = result === true; lost = result === false; } };
