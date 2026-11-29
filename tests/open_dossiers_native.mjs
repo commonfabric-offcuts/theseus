@@ -97,6 +97,7 @@ try {
       assert.equal(await box.evaluate(el => el.matches(':modal')), phone);
       assert.equal(await row(box, starred).locator('.open-dossier-mark').getAttribute('data-state'), 'starred');
       assert.equal(await row(box, pending).locator('.open-dossier-mark').getAttribute('data-state'), 'waiting');
+      assert.equal(await row(box, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       if (!phone) assert.ok((await title.boundingBox()).y < (await box.boundingBox()).y);
       await snap('title-list');
       if (!phone && colorScheme === 'light' && look === 'bookends') {
@@ -108,6 +109,7 @@ try {
         releaseMore();
         await row(box, roots[0]).waitFor();
         assert.equal(await box.locator('button[data-open-dossier]').count(), total);
+        assert.equal(await row(box, decision).locator('.open-dossier-detail').textContent(), 'Feature · Delivered');
       }
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
@@ -119,7 +121,14 @@ try {
       assert.equal(await rail.evaluate(part => part.parentElement.firstElementChild === part), true);
       await readState(starred, 'starred');
       await readState(pending, 'waiting');
+      assert.equal(await row(rail, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       await snap('rail');
+      if (!phone) {
+        const target = row(rail, pending);
+        await target.hover();
+        assert.equal(await target.evaluate(el => getComputedStyle(el).borderTopColor),
+          await target.locator('.open-dossier-detail').evaluate(el => getComputedStyle(el).color));
+      }
       assert.equal(await section(roots[22]).count(), 0);
       const before = requests.length;
       await press(row(rail, roots[22]));

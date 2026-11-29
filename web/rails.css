@@ -272,7 +272,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .open-dossier-row{width:100%;min-height:2rem;display:grid;grid-template-columns:.8rem minmax(0,1fr) auto;gap:.45rem;align-items:center;
   padding:.26rem .4rem;border:1px solid transparent;border-radius:.35rem;background:transparent;text-align:left;color:var(--ink);font-size:.82rem;line-height:1.24;
   -webkit-touch-callout:none;user-select:none}
-.open-dossier-row:hover{background:var(--row-hover)}
+.open-dossier-row:hover{background:var(--row-hover);border-color:var(--muted)}
 .open-dossier-row[aria-current=true]{background:var(--row-current)}
 .open-dossier-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

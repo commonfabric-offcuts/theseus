@@ -268,7 +268,7 @@ export class OpenDossiers {
 
   paintRow(controls, row) {
     const { button, mark, title, detail, unread } = controls;
-    const words = [row.kind, row.stage].filter(Boolean).join(' · ');
+    const words = [row.kind === 'Other' ? null : row.kind, row.stage].filter(Boolean).join(' · ');
     const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`, row.starred && 'starred', words].filter(Boolean).join(', ');
     if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
     if (this.current === row.root_id) button.setAttribute('aria-current', 'true');
