@@ -1,7 +1,7 @@
 import { editorKey } from './editor.mjs';
 import { uploadProof } from './upload-cleanup.mjs';
 import { supportsAdmission } from './freshness.mjs';
-import { Deadline } from './api.mjs';
+import { Deadline, repeatBusyRead } from './api.mjs';
 
 const copy = value => structuredClone(value);
 export const same = (a, b) => {
@@ -372,4 +372,12 @@ export class RecoveryCleanup {
     const last = await read(options => this.api.bootstrap(options));
     return !this.stopped() && validBootstrap(last) && same(pair(first.authority), pair(last.authority));
   }
+}
+
+export function foregroundRead(cleanup, operation, current) {
+  return repeatBusyRead(async () => {
+    const foreground = cleanup.foreground();
+    try { return await foreground.read(operation); }
+    finally { foreground.release(); }
+  }, current);
 }

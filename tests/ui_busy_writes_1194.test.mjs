@@ -141,3 +141,78 @@ test('Health names database-busy replies in the last minute without a new red la
   assert.match(server.details.join(' '), /7 database-busy replies in the last minute/);
   assert.equal(server.bad, false);
 });
+
+test('owned reads keep trying typed busy replies beyond the initial backoff', async () => {
+  const delays = [], calls = [];
+  const api = new Api('scratch', async (path, options) => {
+    calls.push([path, options.body]);
+    if (calls.length <= 5) return response({ error: { code: 'DATABASE_BUSY', message: 'Raw database wording' } }, 503);
+    return response({ instance_id: 'busy1194', items: [] });
+  }, async ms => delays.push(ms));
+  assert.deepEqual(await api.view('workspaces', { limit: 20 }, { whileBusy: () => true }), { instance_id: 'busy1194', items: [] });
+  assert.deepEqual(calls, Array(6).fill(calls[0]));
+  assert.deepEqual(delays.slice(0, 3), [250, 750, 1500]);
+  assert.ok(delays.slice(3).every(ms => ms >= 3000 && ms < 4000));
+});
+
+test('an owned busy retry stops when its reader is replaced', async () => {
+  let calls = 0, current = true;
+  const api = new Api('scratch', async () => {
+    calls++;
+    return response({ error: { code: 'SERVER_BUSY' } }, 503);
+  }, async () => { current = false; });
+  await assert.rejects(api.view('workspaces', {}, { whileBusy: () => current }), { name: 'AbortError' });
+  assert.equal(calls, 1);
+});
+
+for (const result of ['committed', 'unknown']) {
+  test('automatic confirmation respects an exact ' + result + ' result after a busy lookup', async () => {
+    const { EditorRegistry } = await import('../web/app-session.mjs');
+    const original = envelope(), authority = { ...original.expected.authority, continuity: 'initial' };
+    const jobs = new Map(), calls = [], published = [];
+    let nextTimer = 0, receipts = 0;
+    const api = {
+      async view(name, args) {
+        assert.equal(name, 'operation');
+        assert.equal(args.operation_id, original.operation_id);
+        calls.push(args.operation_id);
+        if (++receipts === 1) return busy;
+        return result === 'committed' ? committed(original)
+          : { instance_id: original.instance_id, operation_id: original.operation_id, recorded: false, status: 'unknown' };
+      },
+      async command() { assert.fail('a lookup cannot replay an uncertain public send'); },
+    };
+    const registry = new EditorRegistry({ api, journal: journal(),
+      bootstrap: { instance_id: original.instance_id, actor: 'person', authority },
+      timers: { setTimeout: fn => { jobs.set(++nextTimer, fn); return nextTimer; }, clearTimeout: id => jobs.delete(id) },
+      published: (_editor, item) => published.push(item.id),
+    });
+    const editor = new Editor({ instanceId: original.instance_id, actor: 'person',
+      sourceRef: { kind: 'topic', id: 'topic' }, topicId: 'topic', kind: 'reply' }, { id: 'draft', revision: 0, generation: 'g', body: 'Later writing' });
+    const session = new EditorSession(editor, { api, journal: registry.journal, authority, runtime: registry.runtime, published: registry.published });
+    registry.sessions.set(editor.key, session);
+    session.registered = () => !registry.disposed && registry.sessions.get(editor.key) === session;
+    const item = { id: 'submission', sendOperationId: original.operation_id, preparationConfirmed: true, status: 'prepared' };
+    editor.submissions.push(item);
+    const attempt = session.attempt(original, { submissionId: item.id });
+    attempt.dispatched = true;
+    const next = async () => {
+      assert.equal(jobs.size, 1, 'one lookup is scheduled for this writing');
+      const [id, run] = jobs.entries().next().value;
+      jobs.delete(id); await run();
+    };
+    registry.scheduleRecovery(session);
+    registry.scheduleRecovery(session);
+    assert.equal(registry.checkingConfirmation(editor, item), true);
+    await next();
+    assert.equal(registry.checkingConfirmation(editor, item), true);
+    await next();
+    assert.equal(registry.checkingConfirmation(editor, item), false);
+    assert.equal(jobs.size, 0);
+    assert.deepEqual(calls, [original.operation_id, original.operation_id]);
+    assert.equal(item.status, result === 'committed' ? 'confirmed' : 'prepared');
+    assert.deepEqual(published, result === 'committed' ? ['submission'] : []);
+    assert.equal(editor.draft.body, 'Later writing');
+    registry.dispose();
+  });
+}

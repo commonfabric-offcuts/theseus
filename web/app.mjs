@@ -27,7 +27,8 @@ import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply } f
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
-import { Api, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
+import { foregroundRead } from './cleanup.mjs';
+import { Api, busyCode, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
@@ -525,10 +526,11 @@ function paintSubmittedWriting() {
     nameOf: displayActor, displayRules: displayRules(), end: $('new-message-sheet'),
     readImage: (editor, item, attachment) => registry.sessionFor(editor).uploads.previewSubmission(item, attachment),
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
+    checking: (editor, item) => registry.placingSubmissions?.has(item) || registry.checkingConfirmation?.(editor, item),
     target: pendingSendTarget,
     placed: id => Boolean(id && messageEntries.get(id)?.isConnected && drawn($('messages'), id)),
     check: (editor, item) => run(async () => {
-      if (item.status !== 'confirmed') await registry.checkConfirmation(editor);
+      if (item.status !== 'confirmed') await registry.checkConfirmation(editor, item);
       if (item.status === 'confirmed') { await landOnMessage(item.receipt.result.message_id); paintSubmittedWriting(); }
     }),
     restored: (editor, item, card) => {
@@ -555,24 +557,22 @@ function placeSubmittedWriting(editor, item) {
   const currentTopic = topic, access = listAccessEpoch, generation = registry.generation;
   const current = () => topic === currentTopic && access === listAccessEpoch && generation === registry.generation &&
     !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending();
+  registry.placingSubmissions.add(item);
   const task = (async () => {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
     if (!views.messages.has(id)) {
-      const foreground = registry.cleanup.foreground();
-      try {
-        let seq = item.receipt.result.seq;
-        if (!Number.isSafeInteger(seq) || seq < 1) {
-          const source = checkedView(await foreground.read(options => api.view('source', { kind: 'message', id }, { ...options, timing })), bootstrap.instance_id);
-          if (!current() || source.source_ref?.id !== id || source.topic_id !== item.topicId) return false;
-          seq = source.seq;
-        }
-        if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Check confirmation.');
-        const cursor = seq + 1;
-        const page = checkedView(await foreground.read(options => api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing })), bootstrap.instance_id);
-        if (!current()) return false;
-        views.messagesPage(page, { anchored: true, cursor });
-      } finally { foreground.release(); }
+      let seq = item.receipt.result.seq;
+      if (!Number.isSafeInteger(seq) || seq < 1) {
+        const source = checkedView(await foregroundRead(registry.cleanup, options => api.view('source', { kind: 'message', id }, { ...options, timing }), current), bootstrap.instance_id);
+        if (!current() || source.source_ref?.id !== id || source.topic_id !== item.topicId) return false;
+        seq = source.seq;
+      }
+      if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Check confirmation.');
+      const cursor = seq + 1;
+      const page = checkedView(await foregroundRead(registry.cleanup, options => api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing }), current), bootstrap.instance_id);
+      if (!current()) return false;
+      views.messagesPage(page, { anchored: true, cursor });
     }
     if (current()) {
       const pending = pendingSendCard(item.id);
@@ -584,9 +584,13 @@ function placeSubmittedWriting(editor, item) {
       if (messageEntries.get(id)?.isConnected) timingCall(timing, 'endpoint', 'send_canonical_dom');
     }
     return current() && Boolean(messageEntries.get(id)?.isConnected);
-  })().catch(error => { if (current()) status(error); return false; });
+  })().catch(() => false);
   submittedPlacements.set(item.id, task);
-  task.finally(() => { if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id); });
+  task.then(placed => {
+    if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
+    registry.placingSubmissions.delete(item);
+    if (!placed && current()) paintSubmittedWriting();
+  });
   return task;
 }
 function paintReview() {
@@ -665,7 +669,8 @@ async function showPending(key, opener) {
       if (current() && !card.querySelector('pre')) card.append(node('pre', detail.body));
       draw();
     }));
-    card.append(button('Check confirmation', async () => { await registry.checkPending(writing(), item.id); draw(); }));
+    const check = button('Check confirmation', async () => { await registry.checkPending(writing(), item.id); draw(); });
+    check.dataset.checkConfirmation = ''; card.append(check);
     if (local.has(item.id) && statusKey !== 'confirmed' && (item.detached || item.receipt?.kind === 'submission.prepare')) {
       card.append(button('Prepare this reply again', () => {
         const now = writing(), kept = now?.submissions.find(entry => entry.id === item.id);
@@ -698,6 +703,8 @@ async function showPending(key, opener) {
       }
       if (aside) continue;
       card.querySelector('h3').textContent = (item.detached ? 'Earlier runtime · ' : '') + (names[statusKey] ?? 'Confirmation unknown');
+      card.querySelector('[data-check-confirmation]').hidden =
+        ['confirmed', 'committed', 'refused', 'rejected'].includes(statusKey) || Boolean(registry.checkingConfirmation?.(editor, item));
       const reason = registry.pendingReason(editor, item);
       let explanation = card.querySelector('[data-refusal]');
       if (reason && !explanation) { explanation = node('p', '', 'muted'); explanation.dataset.refusal = ''; card.append(explanation); }
@@ -3626,7 +3633,7 @@ function revisionOffer(presentation) {
 function updateStatus(state) {
   if (state.kind === 'authority') { ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); }
   updateState = state;
-  const quiet = state.kind === 'current' || state.kind === 'defer';
+  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && busyCode(state.code);
   $('updates-status').hidden = quiet;
   $('updates-message').textContent = state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
     : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '
@@ -3808,9 +3815,9 @@ async function checkSourceAvailability(read, current, topicDenied) {
 async function retrySource() {
   const p = registry.current;
   if (!p || p.availabilityChecking || p.editors.reply.authorityRecovery) return;
-  const foreground = registry.cleanup.foreground(), current = () => registry.isSourceCurrent(p);
+  const current = () => registry.isSourceCurrent(p);
   try {
-    await checkSourceAvailability(async (name, args) => checkedView(await foreground.read(options => api.view(name, args, options)), bootstrap.instance_id), current, false);
+    await checkSourceAvailability(async (name, args) => checkedView(await foregroundRead(registry.cleanup, options => api.view(name, args, options), current), bootstrap.instance_id), current, false);
   } catch (error) {
     if (current()) {
       const failure = readFailure(error);
@@ -3818,7 +3825,6 @@ async function retrySource() {
       registry.current.accessMessage = 'Could not confirm source access. Your private writing is kept. ' + failure.message;
     }
   } finally {
-    foreground.release();
     if (current()) {
       reader.paintStatus();
       const failed = registry.current.sourceUnavailable || registry.current.availabilityUnconfirmed;
@@ -4360,7 +4366,7 @@ async function initialize() {
     place: topicId => conversationPlace(topicId),
     audiencePainted: topicId => paintReaderAudience(topicId),
     recipientsPainted: (names, topicId) => paintReaderAudience(topicId, names),
-    reconcile: editor => run(() => registry.checkConfirmation(editor)),
+    reconcile: (editor, item) => run(() => registry.checkConfirmation(editor, item)),
     renderPending: () => paintReview(),
     recover: (editor, item) => run(() => showCorrection(editor, item, document.activeElement, reader.presentation)),
     error: error => reader.notice(error),
@@ -4616,7 +4622,7 @@ async function initialize() {
     denied: error => readFailure(error).kind === 'forbidden',
     read: async args => {
       if (authorityReviewPending()) throw Error('The runtime changed. Review saved writing before reloading.');
-      const answer = checkedView(await registry.cleanup.list(options => readTopicList((name, query) => api.view(name, query, options), args)), bootstrap.instance_id);
+      const answer = checkedView(await repeatBusyRead(() => registry.cleanup.list(options => readTopicList((name, query) => api.view(name, query, options), args)), railReadCurrent), bootstrap.instance_id);
       if (registry.disposed || authorityReviewPending()) throw Error('The runtime changed. Reload after reviewing saved writing.');
       return answer;
     },
@@ -4727,6 +4733,8 @@ function runTopicMenuAction(current, key) {
   }
   return false;
 }
+const railReadCurrent = () => !retired && (!registry || !registry.disposed);
+
 function readyRails(workspaceId, handles = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -5128,7 +5136,7 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
   const close=lineFromButton({button:$('new-outcome'),after:$('new-outcome').closest('.rail-heading'),line});
   const read=async args=>{
     if(registry&&authorityReviewPending())throw Error('The runtime changed. Review saved writing before reloading.');
-    const answer=checkedView(await (registry ? registry.cleanup.list(options=>api.view('workspaces',args,options)) : api.view('workspaces',args,{readClass:'foreground'})),bootstrap.instance_id);
+    const answer=checkedView(await (registry ? repeatBusyRead(() => registry.cleanup.list(options=>api.view('workspaces',args,options)), railReadCurrent) : api.view('workspaces',args,{readClass:'foreground',whileBusy:railReadCurrent})),bootstrap.instance_id);
     if(registry&&(registry.disposed||authorityReviewPending()))throw Error('The runtime changed. Review saved writing before reloading.');
     return answer;
   };
@@ -5348,7 +5356,7 @@ async function initializePipelinePage(route) {
   enableNewTopic(route.id);
   topicRail=new TopicRail({reader:bootstrap.actor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground'}),args),bootstrap.instance_id),
+    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
   pagesInPlace(route.id,()=>{});
   here={workspaceId:route.id,title:route.id,view:null,conversation:false};
@@ -5436,7 +5444,7 @@ async function initializeMeasurementsPage(route) {
   enableNewTopic(route.id);
   topicRail=new TopicRail({reader:bootstrap.actor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground'}),args),bootstrap.instance_id),
+    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
   pagesInPlace(route.id,()=>{});
   outcomeScope=new OutcomeScope({workspaceId:route.id,kind:'measurements',rail:document.querySelector('.rail'),home:$('outcomes-home'),attention,open:openDestination,
@@ -5460,7 +5468,7 @@ async function initializeToolPage(route) {
     enableNewTopic(route.id);
     topicRail=new TopicRail({reader:bootstrap.actor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.id,null),host:$('topics'),more:$('more-topics'),
       retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-      read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground'}),args),bootstrap.instance_id),
+      read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
       open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
     pagesInPlace(route.id,()=>{});
     here={workspaceId:route.id,title:page.answer.tool.home.title,view:null,conversation:false};
@@ -5704,7 +5712,7 @@ async function initializeOpeningPage(route) {
   enableNewTopic(route.workspace);
   topicRail=new TopicRail({reader:bootstrap.actor,pageMax:pageMax(),pages:new TopicPages(bootstrap.instance_id,route.workspace,null),host:$('topics'),more:$('more-topics'),
     retry:$('retry-topics'),message:$('topics-status'),...topicFolds(),key:$('topics-key'),denied:error=>readFailure(error).kind==='forbidden',
-    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground'}),args),bootstrap.instance_id),
+    read:async args=>checkedView(await readTopicList((name, query)=>api.view(name,query,{readClass:'foreground',whileBusy:railReadCurrent}),args),bootstrap.instance_id),
     open:(id,title,message,at)=>openDestination(topicTarget(id,message,at),title)});
   pagesInPlace(route.workspace,()=>{});
   here={workspaceId:route.workspace,title:answer.workspace.title,view:null,conversation:false};

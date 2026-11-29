@@ -96,7 +96,7 @@ export function clearPendingSends(host) {
 }
 
 export function paintPendingSends(host, editors, { topicId, placed = () => false, target = () => null,
-  check = () => {}, underway = () => false, restored = () => {}, current = () => true,
+  check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
   readImage = async () => null, displayRules = [], end = null } = {}) {
@@ -131,14 +131,17 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       const blob = await readImage(editor, item, attachment);
       return current() && !item.detached ? blob : null;
     });
-    const active = underway(editor, item) && !item.blocked;
+    const automatic = checking(editor, item);
+    const active = automatic || underway(editor, item) && !item.blocked;
     const state = item.status === 'confirmed' ? 'Sent — placing…' : item.status === 'refused'
       ? item.restoredWriting ? 'Not sent — writing restored' : 'Not sent — writing kept here'
       : item.blocked || !active ? 'Confirmation unknown — writing kept here' : 'Sending…';
-    if (status.textContent !== state) status.textContent = state;
+    const words = automatic ? '' : state;
+    if (status.textContent !== words) status.textContent = words;
     card.dataset.sendState = item.status;
     if (item.restoredWriting) restored(editor, item, card);
-    const retry = card.querySelector('.pending-send-check'); retry.hidden = active;
+    const retry = card.querySelector('.pending-send-check'); retry.hidden = active || item.status === 'refused';
+    retry.textContent = item.status === 'confirmed' ? 'Show sent reply' : 'Check confirmation';
     retry.onclick = event => { event?.stopPropagation(); check(editor, item); };
     // The frozen reply destination resolves a dossier container, never the
     // immediate parent card. Canonical records and local submissions stay apart.

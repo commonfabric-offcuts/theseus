@@ -1,8 +1,9 @@
+import { isBusy } from './api.mjs';
 import { timingCall } from './action-timing.mjs';
 import { Editor, editorKey, restoreEditor, holdsWriting, noWriting } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
 import { EditorSession, RuntimeAuthority } from './session.mjs';
-import { RecoveryCleanup, eligible } from './cleanup.mjs';
+import { RecoveryCleanup, eligible, foregroundRead } from './cleanup.mjs';
 import { Uploads } from './uploads.mjs';
 import { writingValue, imageValues } from './writing-comparison.mjs';
 import { uploadWork, readableUploads, copyNeedsImageReview, refusedCopyAtDraft, copyChoiceKey, currentImages, samePin } from './upload-state.mjs';
@@ -49,6 +50,7 @@ export class EditorRegistry {
     this.sessions = new Map(); this.pages = new Map(); this.scheduled = new Map(); this.localWrites = new Map(); this.serverSaves = new Map();
     // When this page last saw each writing kept on this device, and saved to Theseus.
     this.savedTimes = new Map();
+    this.recoveryTimers = new Map(); this.checkedAttempts = new WeakSet(); this.placingSubmissions = new WeakSet();
     this.pendingDetails = new Map(); this.pendingReceipts = new Map(); this.registering = new Map();
     // The replies this page set aside (setAside), which are in doubt no more.
     this.asides = new Set();
@@ -102,20 +104,18 @@ export class EditorRegistry {
     }
     if (this.initializingInline) return this.initializingInline;
     const initialize = async () => {
-      const foreground = this.cleanup.foreground(), sourceRef = { kind: 'topic', id: topic.id };
-      try {
-        const state = await foreground.read(options => this.api.view('editor_state', { source_ref: sourceRef, topic_id: topic.id, limit: this.pendingPageSize, unsent: true }, options));
-        this.validateState(state, sourceRef, topic.id);
-        if (state.note !== null) throw Error('A topic composer cannot hold a private note.');
-        if (this.disposed) return null;
-        const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId: topic.id, kind: 'reply' };
-        this.setPending(editorKey(context), copy(state.submissions));
-        const reply = await this.register(context, state.draft);
-        if (this.disposed) return null;
-        reply.unavailable = !state.source_available || !state.destination_available;
-        this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply', destinationAvailable: !reply.unavailable };
-        await this.present(this.inline); this.activity(); return this.inline;
-      } finally { foreground.release(); }
+      const sourceRef = { kind: 'topic', id: topic.id };
+      const state = await foregroundRead(this.cleanup, options => this.api.view('editor_state', { source_ref: sourceRef, topic_id: topic.id, limit: this.pendingPageSize, unsent: true }, options), () => !this.disposed);
+      this.validateState(state, sourceRef, topic.id);
+      if (state.note !== null) throw Error('A topic composer cannot hold a private note.');
+      if (this.disposed) return null;
+      const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId: topic.id, kind: 'reply' };
+      this.setPending(editorKey(context), copy(state.submissions));
+      const reply = await this.register(context, state.draft);
+      if (this.disposed) return null;
+      reply.unavailable = !state.source_available || !state.destination_available;
+      this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply', destinationAvailable: !reply.unavailable };
+      await this.present(this.inline); this.activity(); return this.inline;
     };
     this.initializingInline = initialize();
     try { return await this.initializingInline; } finally { this.initializingInline = null; }
@@ -127,13 +127,12 @@ export class EditorRegistry {
     const id = sourceRef.id;
     if (this.cards.has(id)) return this.cards.get(id);
     if (this.cardOpenings.has(id)) return this.cardOpenings.get(id);
-    const foreground = this.cleanup.foreground();
     const load = async () => {
       const sourceAuthority = copy(this.runtime.current);
-      const [source, state] = await foreground.read(options => pairedReads([
+      const [source, state] = await foregroundRead(this.cleanup, options => pairedReads([
         this.api.view('source', sourceRef, { ...options, timing }),
         this.api.view('editor_state', { source_ref: sourceRef, topic_id: topic.id, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
-      ]));
+      ]), () => !this.disposed);
       this.validateState(state, sourceRef, topic.id);
       if (source?.error || source?.instance_id !== this.bootstrap.instance_id || !same(source.source_ref, sourceRef) || !state.source_available)
         throw Error('This message is not available to you.');
@@ -149,7 +148,7 @@ export class EditorRegistry {
     };
     const loading = load(); this.cardOpenings.set(id, loading);
     try { return await loading; }
-    finally { foreground.release(); if (this.cardOpenings.get(id) === loading) this.cardOpenings.delete(id); }
+    finally { if (this.cardOpenings.get(id) === loading) this.cardOpenings.delete(id); }
   }
   async hideCard(p, { current = () => true } = {}) {
     if (!p || this.cards.get(p.source.source_ref.id) !== p || this.disposed || p.closing || !current()) return false;
@@ -259,7 +258,7 @@ export class EditorRegistry {
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
-      changed: current => this.changed(current),
+      changed: current => { this.scheduleRecovery(session); this.changed(current); },
       published: (current, item, timing) => this.published(current, item, timing),
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
@@ -276,9 +275,10 @@ export class EditorRegistry {
     session.sharedThrough = this.pages.get(key)?.through ?? 0;
     Object.defineProperties(editor, { reviewWriterId: { value: this.journal.writerId }, reviewAuthority: { get: () => session.authority } });
     session.registered = () => this.sessions.get(key) === session && !this.disposed;
+    session.confirmationPending = item => Boolean(this.confirmationWork(session, item));
     // From here this writing can be in doubt, so the page is told now, as
     // setPending tells it of every later list.
-    this.changed(editor);
+    this.scheduleRecovery(session); this.changed(editor);
     if (context.kind === 'reply') {
       editor.recoveryDiscovery = true;
       editor.recoveryServerDraft = copy(remote ?? null);
@@ -323,7 +323,6 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null } = {}) {
-    const foreground = this.cleanup.foreground();
     const token = ++this.generation;
     this.pendingOpen = token;
     this.activity();
@@ -331,10 +330,10 @@ export class EditorRegistry {
     await this.keepBeforeStep(this.interactive);
     if (this.cards?.size) await this.keepEditorsLocal([...this.cards.values()].flatMap(p => Object.values(p.editors)));
     const sourceAuthority = copy(this.runtime.current);
-    const [sourceAnswer, state] = await foreground.read(options => pairedReads([
+    const [sourceAnswer, state] = await foregroundRead(this.cleanup, options => pairedReads([
       this.api.view('source', sourceRef, { ...options, timing }),
       this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
-    ]));
+    ]), () => !this.disposed && token === this.generation);
     // A message the person may not read, such as a whisper they are not in, is
     // refused exactly as one that is not there (docs/whispers.md): a link to
     // either opens nothing of it, and says so in plain words (docs/links.md).
@@ -382,7 +381,7 @@ export class EditorRegistry {
     } catch (error) {
       if (token !== this.generation || this.disposed) return null;
       throw error;
-    } finally { foreground.release(); if (this.pendingOpen === token) this.pendingOpen = null; this.activity(); }
+    } finally { if (this.pendingOpen === token) this.pendingOpen = null; this.activity(); }
   }
 
   // Escape before the Reader shows, or a page that is leaving: the open under
@@ -618,7 +617,61 @@ export class EditorRegistry {
     }
     return newest;
   }
-  checkConfirmation(editor) { return this.sessionFor(editor).reconcile(); }
+  confirmationWork(session, item) {
+    if (!item || !session.registered?.() || session.recovery || session.editor.unavailable || item.detached || this.asides.has(item.id) ||
+        session.underWay(item.id) || !['preparing', 'prepared'].includes(item.status) ||
+        item.blocked?.retryable === false || item.saveConflict) return null;
+    const entry = session.heldAttempt(item);
+    if (entry?.receipt || entry?.error?.retryable === false) return null;
+    if (entry && isBusy(entry.error) && (!entry.dispatched || entry.envelope.kind !== 'message.send')) return { kind: 'resume', item };
+    return entry?.dispatched && !this.checkedAttempts.has(entry) ? { kind: 'lookup', entry, item } : null;
+  }
+
+  checkingConfirmation(editor, item) {
+    const session = this.sessions.get(editor.key);
+    return session?.editor === editor && Boolean(this.confirmationWork(session, item));
+  }
+
+  scheduleRecovery(session, delay = 350) {
+    if (!session) return;
+    const { editor } = session;
+    if (!session.registered?.() || session.recovery || editor.unavailable || this.recoveryTimers.has(session)) return;
+    const reply = () => editor.submissions.map(item => this.confirmationWork(session, item)).find(Boolean);
+    const saving = () => {
+      const entry = session.unsettledSave();
+      return !editor.conflict && entry && isBusy(entry.error) && !this.serverSaves.has(editor.key);
+    };
+    if (!reply() && !saving()) return;
+    const timer = this.timers.setTimeout(async () => {
+      try {
+        if (!session.registered() || session.recovery || editor.unavailable) return;
+        const work = reply();
+        if (work?.kind === 'resume') await session.resumeHeld(work.item);
+        else if (work?.kind === 'lookup') {
+          try {
+            const result = await this.checkConfirmation(editor, work.item, { background: true });
+            if (result === 'recorded') {
+              if (session.registered() && !editor.unavailable && !this.asides.has(work.item.id)) await session.resumeHeld(work.item);
+            } else if (result === 'unresolved') this.checkedAttempts.add(work.entry);
+          } catch (error) {
+            if (!isBusy(error)) this.checkedAttempts.add(work.entry);
+          }
+        } else if (saving()) await this.flush(editor);
+      } catch (error) {
+        if (session.registered()) editor.journalError = error.message;
+      } finally {
+        this.recoveryTimers.delete(session);
+        if (session.registered()) {
+          this.scheduleRecovery(session, Math.min(delay * 2, 5000));
+          this.changed(editor);
+        }
+      }
+    }, delay);
+    timer?.unref?.();
+    this.recoveryTimers.set(session, timer);
+  }
+
+  checkConfirmation(editor, item, options) { return this.sessionFor(editor).reconcile(item, options); }
   status(editor) { return this.saveSign(editor).text; }
   // The saving sign beside the writing: its words, and its state (saving,
   // device, saved or attention) the page marks them with. It says whether
@@ -852,7 +905,7 @@ export class EditorRegistry {
   async checkPending(editor, id) {
     this.sessionFor(editor);
     const local = editor.submissions.find(item => item.id === id);
-    if (local) return this.checkConfirmation(editor);
+    if (local) return this.checkConfirmation(editor, local);
     const item = this.pending(editor).items.find(item => item.id === id);
     if (!item) throw Error('This pending reply is not on the selected page.');
     const receipt = await this.api.view('operation', { operation_id: item.send_operation_id });
@@ -996,7 +1049,7 @@ export class EditorRegistry {
     const sent = id => local.get(id)?.status === 'confirmed' || listed.get(id)?.send_status === 'committed' ||
       !unread && !listed.has(id) && local.get(id)?.status === 'prepared' && local.get(id).prepareReceipt?.result?.seq <= page.through;
     const items = [...new Map([...listed, ...local]).values()].filter(({ id }) => !sent(id) &&
-      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true && !this.asides?.has(id)), ids = new Set(items.map(item => item.id));
+      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true && !session.confirmationPending?.(local.get(id)) && !this.asides?.has(id)), ids = new Set(items.map(item => item.id));
     const count = unread ? (ids.size ? ids.size + '+' : 'more') : ids.size;
     return { ids, items, unread, count, label: ids.size || unread ? `Review ${count} ${count === 1 ? 'reply' : 'replies'}` : null };
   }
@@ -1014,6 +1067,8 @@ export class EditorRegistry {
   }
   dispose() {
     this.disposed = true; ++this.generation;
+    for (const timer of this.recoveryTimers.values()) this.timers.clearTimeout(timer);
+    this.recoveryTimers.clear();
     for (const { editor, timingFor } of this.sessions.values()) {
       this.cancelSave(editor);
       for (const item of editor.submissions) timingCall(timingFor(item), 'retire');

@@ -1,4 +1,4 @@
-import { unreached, unanswered, answeredAfter, attemptOf, heard } from './api.mjs';
+import { unreached, unanswered, answeredAfter, attemptOf, heard, isBusy } from './api.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 
 // The lines the page writes what went wrong into: its status line, the
@@ -23,7 +23,7 @@ const parts = what => [what].flat().filter(part => part !== '' && part !== null 
 const failure = part => typeof part?.message === 'string';
 const words = part => typeof part === 'string' || failure(part);
 
-export const lineText = what => [...new Set(parts(what).filter(words).map(part => failure(part) ? part.message : part))].join(' ');
+export const lineText = what => [...new Set(parts(what).filter(words).map(part => isBusy(part) && (!part.cause || part.message === part.cause.message) ? 'Try again in a moment.' : failure(part) ? part.message : part))].join(' ');
 
 // Each connection line until something answers after its latest failure: what
 // it says, and when that failure was.
