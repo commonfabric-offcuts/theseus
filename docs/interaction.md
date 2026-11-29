@@ -353,7 +353,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   Pages and cards open in the Notebook sheet, files go to their source, people
   go to their Team entry, and saved links open in a new tab. A complete group
   shows its count and offers Show all when more matches are available. Partial
-  results ask you to narrow the query. A screen reader
+  results ask you to narrow the query. Search everywhere keeps those words
+  and searches across outcomes. Command-Return opens the selected search
+  result in a new tab. A screen reader
   announces the selected mode when it changes.
   The shortcuts use physical KeyD, KeyN, KeyS and KeyM with Alt. The Mac's dead key,
   ∂, ß and µ stay out of the pencil's text even when a guard holds the mode change.

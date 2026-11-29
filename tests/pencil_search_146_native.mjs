@@ -89,9 +89,10 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   await query.fill('unfoundpencilsearch');
   const status = sheet.locator('#inline-search-status');
   await status.filter({ hasText: 'Nothing in Isolated wiring matches "unfoundpencilsearch".' }).waitFor();
-  assert.equal(await query.getAttribute('aria-expanded'), 'false');
-  await query.press('Enter');
-  assert.equal(await sheet.evaluate(node => node.open), true);
+  assert.equal(await query.getAttribute('aria-expanded'), 'true');
+  const everywhere = sheet.getByRole('option', { name: 'Search everywhere', exact: true });
+  assert.equal(await everywhere.count(), 1);
+  assert.equal(await query.getAttribute('aria-activedescendant'), await everywhere.getAttribute('id'));
   await capture('No search results');
 
   await query.fill('"unfinished');
@@ -99,7 +100,10 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   await query.fill(jump);
   await results.nth(1).waitFor();
   await query.press('ArrowUp');
+  assert.equal(await query.getAttribute('aria-activedescendant'), await everywhere.getAttribute('id'));
+  await query.press('ArrowUp');
   assert.equal(await query.getAttribute('aria-activedescendant'), await results.nth(1).getAttribute('id'));
+  await query.press('ArrowDown');
   await query.press('ArrowDown');
   assert.equal(await query.getAttribute('aria-activedescendant'), await results.first().getAttribute('id'));
   await query.press('Enter');
@@ -159,7 +163,7 @@ async function checkRequests({ page, sheet, query, results, tab }) {
     assert.equal(await results.count(), 0, 'the obsolete result was never drawn');
     releaseNew();
     await sheet.locator('#inline-search-status').filter({ hasText: 'Nothing in Isolated wiring matches "unfoundpencilsearch".' }).waitFor();
-    assert.equal(await results.count(), 0);
+    assert.deepEqual(await results.allTextContents(), ['Search everywhere']);
     assert.deepEqual(calls, ['aperture', 'unfoundpencilsearch'].map(query => ({
       query, workspace_id: 'w1', kinds: ['dossier', 'page', 'file', 'person', 'link', 'topic'], limit: 5,
     })));

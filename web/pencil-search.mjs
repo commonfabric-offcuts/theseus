@@ -16,9 +16,10 @@ const PAUSE = 150;
 const PARTIAL = 'Showing first matches; keep typing to narrow';
 
 export class PencilSearch {
-  constructor({ panel, input, list, status, read, open, current, tab, scopeName }) {
-    Object.assign(this, { panel, input, list, status, read, open, current, tab, scopeName });
+  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName }) {
+    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName });
     this.active = false;
+    this.everywhere = false;
     this.groups = [];
     this.rows = [];
     this.options = [];
@@ -49,7 +50,7 @@ export class PencilSearch {
     this.changed();
   }
 
-  changed() {
+  changed(delay = PAUSE) {
     clearTimeout(this.timer);
     this.timer = null;
     this.version++;
@@ -61,7 +62,7 @@ export class PencilSearch {
       this.timer = null;
       this.ready = true;
       this.run(query);
-    }, PAUSE);
+    }, delay);
   }
 
   async run(query) {
@@ -71,15 +72,16 @@ export class PencilSearch {
     const current = () => this.active && this.version === version && this.current();
     this.flight = true;
     try {
-      const answer = await this.read(query, KINDS, LIMIT, current);
+      const answer = await this.read(query, KINDS, LIMIT, current, null, this.everywhere);
       if (!current()) return;
       const byKind = new Map(answer.groups.map(group => [group.kind, group]));
       const groups = KINDS.flatMap(kind => {
         const group = byKind.get(kind);
         return group?.results.length ? [{ ...group, results: group.results.slice(0, LIMIT) }] : [];
       });
-      const empty = `Nothing in ${this.scopeName()} matches "${query}".`;
-      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty });
+      const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
+      const empty = `Nothing${scope} matches "${query}".`;
+      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty, offerScope: true });
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
@@ -97,7 +99,7 @@ export class PencilSearch {
     this.flight = true;
     this.status.textContent = 'Loading more matches…';
     try {
-      const answer = await this.read(query, KINDS, MORE_LIMIT, current, group.more);
+      const answer = await this.read(query, KINDS, MORE_LIMIT, current, group.more, this.everywhere);
       if (!current()) return;
       const next = answer.groups.find(value => value.kind === group.kind);
       if (!next) throw Error('The next search page has a different kind.');
@@ -105,7 +107,7 @@ export class PencilSearch {
       const results = [...group.results, ...next.results.slice(0, MORE_LIMIT).filter(row => !existing.has(row.id))];
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
-      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected });
+      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected, offerScope: true });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
@@ -114,19 +116,29 @@ export class PencilSearch {
     }
   }
 
-  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null } = {}) {
+  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null, offerScope = false } = {}) {
     this.groups = groups;
     this.rows = []; this.options = []; this.index = -1;
     const nodes = groups.map(group => this.group(group, partial));
+    if (offerScope) {
+      const row = { scope: true, title: this.everywhere ? 'Search this outcome' : 'Search everywhere' };
+      const option = this.option(row, this.rows.length);
+      this.rows.push(row);
+      this.options.push(option);
+      nodes.push(option);
+    }
     this.input.removeAttribute('aria-activedescendant');
     this.input.setAttribute('aria-expanded', String(this.rows.length > 0));
     this.list.hidden = !this.rows.length;
     this.list.replaceChildren(...nodes);
+    this.scope.hidden = !this.everywhere;
     this.status.textContent = partial ? PARTIAL : words;
     if (this.rows.length) {
-      const retained = selected ? this.rows.findIndex(row => selected.more
-        ? row.more?.kind === selected.more.kind
-        : row.kind === selected.kind && row.id === selected.id) : -1;
+      const retained = selected ? this.rows.findIndex(row => {
+        if (selected.scope) return row.scope === true;
+        if (selected.more) return row.more?.kind === selected.more.kind;
+        return row.kind === selected.kind && row.id === selected.id;
+      }) : -1;
       const index = retained >= 0 ? retained : Math.min(selectedIndex, this.rows.length - 1);
       this.select(index, index > 0);
     }
@@ -168,8 +180,8 @@ export class PencilSearch {
     option.setAttribute('aria-selected', 'false');
 
     const title = doc.createElement('strong');
-    if (row.more) {
-      option.className = 'pencil-search-more';
+    if (row.more || row.scope) {
+      option.className = row.scope ? 'pencil-search-scope' : 'pencil-search-more';
       title.textContent = row.title;
       option.append(title);
       return option;
@@ -188,7 +200,15 @@ export class PencilSearch {
       kind.textContent = card ? 'Notebook card' : 'Notebook page';
       option.append(kind);
     }
-    const lead = dossier ? row.path?.at(-1) : card ? row.pageTitle : '';
+    if (this.everywhere && !dossier) {
+      const location = row.kind === 'person' ? row.teamTitle || 'People directory' : row.path?.[0];
+      if (location) {
+        const outcome = doc.createElement('span');
+        outcome.textContent = location;
+        option.append(outcome);
+      }
+    }
+    const lead = dossier ? (this.everywhere ? row.path?.join(' › ') : row.path?.at(-1)) : card ? row.pageTitle : '';
     const excerpt = doc.createElement('span');
     if (row.kind === 'link') excerpt.textContent = new URL(row.match.address).host;
     else {
@@ -217,7 +237,7 @@ export class PencilSearch {
 
   key(event) {
     if (!this.active || this.composing || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.altKey || event.ctrlKey || event.shiftKey || event.metaKey && event.key !== 'Enter') return;
     if (event.key === 'ArrowUp' && !this.rows.length) {
       this.tab.focus();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -225,20 +245,27 @@ export class PencilSearch {
       const step = event.key === 'ArrowDown' ? 1 : -1;
       this.select((this.index + step + this.rows.length) % this.rows.length, true);
     } else if (event.key === 'Enter') {
-      if (!event.repeat) this.choose(this.index);
+      if (!event.repeat) this.choose(this.index, event.metaKey);
     } else return;
     event.preventDefault();
     event.stopPropagation();
   }
 
-  choose(index) {
+  choose(index, newTab = false) {
     const row = this.rows[index];
     if (!row || !this.active || !this.current()) return;
     if (row.more) {
       this.select(index);
       return this.more(row.more, index);
     }
-    this.setActive(false);
-    this.open(row);
+    if (row.scope) {
+      this.everywhere = !this.everywhere;
+      this.input.setAttribute('aria-label', row.title);
+      this.input.placeholder = row.title + '…';
+      this.changed(0);
+      return;
+    }
+    if (!newTab) this.setActive(false);
+    this.open(row, { newTab });
   }
 }
