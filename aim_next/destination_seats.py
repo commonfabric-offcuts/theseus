@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from . import destination_hosted as hosted, destination_profiles as profiles, profile, recovery_io as io, route_pins
+from . import broker_routes as routes, destination_hosted as hosted, destination_profiles as profiles, profile, recovery_io as io, route_pins
 from .contract import StoreError
 from .store import _connect
 
@@ -19,8 +19,11 @@ MANIFEST_LIMIT = 12 * 1024 * 1024
 PLAN_FIELDS = frozenset(('profile', 'config', 'cwd', 'cli', 'codex_home', 'codex_executable',
                          'model', 'reasoning_effort', 'permission_mode'))
 INT_FIELDS = frozenset(('version', 'ready_seq', 'created_ms', 'end_ms', 'end_version'))
+# Recorded seat settings (1384, schema 70): NULL keeps the legacy/default behaviour (the host template's values); a recorded
+# value is a printable model identity or one of the hosted efforts, and the staged plan must keep it (see _documents).
+SETTINGS_FIELDS = ('model', 'reasoning_effort')
 TEXT_FIELDS = ('id', 'workspace_id', 'agent_id', 'inviter_id', 'owner_id', 'role', 'state', 'stage',
-               'runner_token', 'thread_id', 'reason', 'first_message_id', 'end_state', 'end_by', 'template_id')
+               'runner_token', 'thread_id', 'reason', 'first_message_id', 'end_state', 'end_by', 'template_id') + SETTINGS_FIELDS
 ROW_FIELDS = frozenset(TEXT_FIELDS) | INT_FIELDS
 
 
@@ -43,6 +46,8 @@ def _snapshot(row):
     io.require(all(profile._identity(row[k]) for k in ('id', 'workspace_id', 'agent_id', 'inviter_id', 'owner_id'))
                and type(row['version']) is int and row['version'] > 0 and type(row['role']) is str
                and bool(row['role'].strip()), 'SEATS_INVALID_REQUEST')
+    io.require((row['model'] is None or profile._identity(row['model']) and row['model'].isprintable()) and
+               row['reasoning_effort'] in (None,) + routes.HOSTED_EFFORTS, 'SEATS_INVALID_REQUEST')
 
 
 def _plan(raw):
@@ -202,6 +207,7 @@ def _documents(request, hr, hout, pout, manifest, observations):
     for entry in request['seats']:
         observed = observations[entry['seat_id']]; row = observed['row']; _snapshot(row); _require_ready(row)
         plan = _plan(observed['plan_bytes']); actor = row['agent_id']
+        io.require(all(row[key] is None or row[key] == plan[key] for key in SETTINGS_FIELDS), 'SEATS_PROVENANCE_CONFLICT')
         source_entry = next(r for r in hr['actors'] if r['actor_id'] == actor)
         context = next(r for r in hr['profiles_request']['profiles'] if json.loads(r['source_bytes'])['actor_id'] == actor)
         profile_entry = next(e for e in manifest['profiles_manifest']['entries'] if e['actor_id'] == actor)

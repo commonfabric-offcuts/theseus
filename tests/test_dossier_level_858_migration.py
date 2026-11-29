@@ -9,13 +9,16 @@ from aim_next.stacks import ACT_MESSAGE_REFRESH
 from aim_next.store import Store, SCHEMA_VERSION
 from test_dossier_level_858 import DossierLevel858Case
 
+OLD_LAYOUT = next(step[0] for step in migrations.STEPS if step[2] is migrations.LINK_SCHEMA)
+LEVEL_TARGET = next(step[1] for step in migrations.STEPS if step[2] is migrations.LEVEL_UP)
+
 
 class DossierLevelMigration858(DossierLevel858Case):
     def old_layout(self):
         root = self.post()
         self.committed(self.star(root))
         self.committed(self.fold(root))
-        migrations.migrate(self.path, 'test-instance', self.binding, '65')
+        migrations.migrate(self.path, 'test-instance', self.binding, OLD_LAYOUT)
         with sqlite3.connect(str(self.path)) as db:
             # Historical table is unchanged, independently compared with the
             # actual65 layout. Leave a real sequence gap beyond its last row.
@@ -33,9 +36,9 @@ class DossierLevelMigration858(DossierLevel858Case):
     def test_858_migration_keeps_rows_revisions_indexes_and_sequence_gap_both_ways(self):
         root = self.old_layout()
         before = self.snapshot()
-        migrations.migrate(self.path, 'test-instance', self.binding)
+        migrations.migrate(self.path, 'test-instance', self.binding, LEVEL_TARGET)
         self.assertEqual(self.snapshot(), before)
-        migrations.migrate(self.path, 'test-instance', self.binding, '65')
+        migrations.migrate(self.path, 'test-instance', self.binding, OLD_LAYOUT)
         self.assertEqual(self.snapshot(), before)
         migrations.migrate(self.path, 'test-instance', self.binding)
         self.store = Store(self.path, 'test-instance', expected_binding=self.binding)
@@ -51,7 +54,7 @@ class DossierLevelMigration858(DossierLevel858Case):
         self.committed(self.level(root, None, revision=1))
         before = self.path.read_bytes()
         with self.assertRaises(migrations.MigrationError) as raised:
-            migrations.migrate(self.path, 'test-instance', self.binding, '65')
+            migrations.migrate(self.path, 'test-instance', self.binding, OLD_LAYOUT)
         self.assertEqual(raised.exception.code, 'RECORDS_WOULD_BE_LOST')
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.position(root)['level_revision'], 2)
