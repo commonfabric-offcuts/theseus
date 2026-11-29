@@ -24,7 +24,7 @@ function reader() {
   const r = Object.assign(Object.create(Reader.prototype), {
     // A Reader always has its callbacks; these offer no other destination.
     $, mode: 'reply', positions: new Map(), layoutInstance: 'i1', viewToken: 0, callbacks: {},
-    card: null, dialog: { open: true }, sourceBody: { scrollTop: 0, focus() {} },
+    card: null, dialog: { open: true }, sourceBody: { scrollTop: 0, focus() {} }, sourcePictures: new Element('div'),
     notice() {}, disarm() {}, paintOrigin() {}, drawAttachments() {}, drawEditor() {}, paintPending() {}, applyLayout() {},
     drawSource: body => shown.push(body),
   });
