@@ -502,6 +502,33 @@ test('an outcome page back from a refusal shows its topics only once what stands
     assert.deepEqual(shown(), { topics: true, standing: true }, `once the ${name} read lands, the page is back whole`);
   }
 });
+test('a confirmed ordinary topic starts with a dossier page and retains its older cursor', async () => {
+  const f = fixture(undefined, { performance, history: { state: null } }), read = f.api.view;
+  f.topic.kind = 'topic';
+  f.registry.initializeInline = async () => f.p;
+  const cursor = [10, 2, 1], pages = [];
+  f.views.messagesPage = (page, options) => { pages.push({ page, options }); return true; };
+  f.api.view = async (name, args, options) => {
+    if (name === 'topic') return { ...await read(name, args, options), summary: { latest_message_id: 'm3' } };
+    if (name === 'topic_dossiers') {
+      f.calls.push({ name, args });
+      return { instance_id: 'fixture', topic_id: 't1', commit_seq: 4, counts: { open: 2, archived: 0 },
+        items: [{ id: 'm3', seq: 3, stack_position: { root_id: 'm3' } }],
+        dossiers: [{ root_id: 'm3', message_cursor: null }], next_cursor: cursor, newest_seq: 3, relevant_versions: { topic: 1 } };
+    }
+    return read(name, args, options);
+  };
+  await f.initialize();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.filter(call => call.name === 'topic_dossiers'))),
+    [{ name: 'topic_dossiers', args: { topic_id: 't1' } }]);
+  assert.equal(f.calls.some(call => call.name === 'topic_messages'), false);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].options.initial, true);
+  assert.equal(pages[0].options.sparse, true);
+  assert.equal(f.views.newest, 3);
+  assert.equal(f.views.messageTarget, 'm3');
+  assert.deepEqual(f.views.dossierPaging.cursor, cursor);
+});
 test('inline startup failure disables ownerless input but paints lists, enables freshness and keeps one registry on a commit', async () => {
   const f = fixture(), live = stream(); f.registry.inline = null; f.useLive(live);
   f.registry.initializeInline = async () => { throw Object.assign(Error('Read deadline expired'), { code: 'READ_TIMEOUT' }); };

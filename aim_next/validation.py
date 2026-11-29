@@ -191,6 +191,7 @@ VIEWS = {
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
     "reply_destination": {"topic_id"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_images": {"topic_id", "limit", "include_pdfs"},
     "memory_stars": {"topic_id", "cursor", "limit"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
@@ -298,7 +299,7 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "items is \"open\" or absent")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
-        if set(args) - {"topic_id", "dossier_id", "limit", "position_format"}:
+        if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format"}:
             raise Refusal("INVALID_ARGUMENT", "A dossier landing has its own page")
     if (name == "editor_state" and args.get("topic_id") is None
             and isinstance(args.get("source_ref"), dict) and args["source_ref"].get("kind") not in ("new_topic", "topic")):
@@ -324,6 +325,9 @@ def _view_arguments(name, args):
             if cursor != "":
                 from .topic_state import order_position
                 order_position(cursor)
+        elif name == "topic_dossiers":
+            from .dossier_feed import cursor_key
+            cursor_key(cursor)
         elif name == "dossier_archive":
             from .archive_projection import _cursor
             _cursor(args)

@@ -758,8 +758,9 @@ export class TopicViews {
       // Anchored page validation expects an upper cursor. It does not move the paging frontier.
       if (!this.messagesPage(answer, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, windowEpoch })) throw behind();
     }
-    this.newest = Math.max(0, ...[...this.messages.values()].map(item => item.seq));
+    this.newest = Math.max(this.dossierPaging ? this.newest : 0, ...[...this.messages.values()].map(item => item.seq));
     this.paint('messages');
+    if (this.dossierPaging) this.paint('dossierCounts');
     return true;
   }
   async refresh(key, version, read, current = () => true) {
@@ -771,9 +772,12 @@ export class TopicViews {
           !answer.summary || answer.summary.topic_id !== this.topicId ||
           !(answer.summary.latest_message_id === null || typeof answer.summary.latest_message_id === 'string')) throw invalid('The topic summary is malformed.');
       if (answer.topic.version < Math.max(version, this.topic?.version ?? 0)) throw behind();
+      const changedTip = answer.summary.latest_message_id !== this.messageTarget;
       this.topic = answer.topic; this.participants = answer.participants; this.messageTarget = answer.summary.latest_message_id;
       this.paint('topic');
-      if (this.messageTarget && !this.messages.has(this.messageTarget)) this.invalidate('messages', answer.topic.version);
+      if (this.messageTarget && !this.messages.has(this.messageTarget) &&
+          (!this.dossierPaging || changedTip && answer.topic.version > this.dossierPaging.topicVersion))
+        this.invalidate('messages', answer.topic.version);
       this.invalidate('neighbors', answer.topic.version); return true;
     }
     if (key === 'messages') {
@@ -783,7 +787,10 @@ export class TopicViews {
       const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: 30 });
       if (!current()) return false;
       if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
-      if (!answer.items.length && !this.messages.has(this.messageTarget)) throw behind();
+      if (!answer.items.length && !this.messages.has(this.messageTarget)) {
+        if (this.dossierPaging) return true;
+        throw behind();
+      }
       return this.messages.has(this.messageTarget);
     }
     if (key.startsWith('whisper:')) {

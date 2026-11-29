@@ -757,7 +757,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, preview = null }) {
+function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, preview = null, moreReplies = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -805,7 +805,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   });
   const meta = piece('meta', () => element(doc, 'span', 'stack-meta'));
   const count = piece('count', () => element(doc, 'span', 'stack-count'));
-  detailText(count, `${head.count} ${replies(head.count)}`);
+  detailText(count, `${head.count} ${replies(head.count)}${moreReplies ? ' shown' : ''}`);
   const repliers = head.repliers.length ? piece('repliers', () => element(doc, 'span', 'stack-repliers')) : null;
   if (repliers) detailText(repliers, ` · ${head.repliers.map(nameOf).join(', ')}`);
   const checking = state.checking.get(stack.id);
@@ -1097,8 +1097,9 @@ function paintStack(section, stack, byId, context) {
     p.preview = coverPreview(doc, cover, coverContext);
     p.previewKey = key;
   }
+  const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
-    discloseNew: level === 'folded' && !state.only, preview: coverClosed ? p.preview : null });
+    discloseNew: level === 'folded' && !state.only, preview: coverClosed ? p.preview : null, moreReplies: Boolean(loadEarlier) });
   section.dataset.coverClosed = String(coverClosed);
   p.toggle.dataset.state = level;
   Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(!separate && !whole && coordination && level === 'head' && state.renaming !== stack.id && !stack.replies.some(item => item.yours?.note === true || state.writing.has(item.id))) });
@@ -1135,6 +1136,14 @@ function paintStack(section, stack, byId, context) {
     }
   }
   const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen });
+  if (loadEarlier && (drawnOpen || single)) {
+    const button = line(section, 'earlier-replies', () => {
+      const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
+      node.type = 'button'; return node;
+    });
+    button.onclick = () => loadEarlier();
+    desired.push(button);
+  }
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const row of rows) {
@@ -1458,6 +1467,7 @@ export function arrangeStacks(list, messages, options = {}) {
   }
   // Where the feed is not drawn (app.mjs drawFeed), the composer at rest goes
   // to the page's end instead, as a dialog in a box not drawn shows nothing.
+  if (options.pageEnd) top.push(options.pageEnd);
   const resting = home && !home.open && !list.hidden;
   if (resting) top.push(home);
   else if (home && !home.open && home.parentElement === list) list.parentElement.append(home);
@@ -1475,7 +1485,7 @@ export function arrangeStacks(list, messages, options = {}) {
   // Entries the page has that Core's messages do not name stay where they are,
   // and so does anything else that is not a dossier, More or the composer at
   // rest (a line, or what holds the composer's place while it is up).
-  reconcile(list, top, moved, node => (node === home ? resting : node.dataset.id ? messages.has(node.dataset.id) : !node.dataset.line && (node === state.controls || node === state.more || node.classList.contains('reply-stack'))));
+  reconcile(list, top, moved, node => (node === home ? resting : node.dataset.id ? messages.has(node.dataset.id) : !node.dataset.line && (node === options.pageEnd || node === state.controls || node === state.more || node.classList.contains('reply-stack'))));
   for (const [id, section] of state.sections) if (!live.has(id)) { section.remove(); state.sections.delete(id); }
   // The archive shelf: the dossiers below More, in their order, for the right rail's foot; after reconcile, so the
   // sections it reads its replicas' look from are on the page.
@@ -1498,7 +1508,7 @@ export function arrangeStacks(list, messages, options = {}) {
   // What is hidden here is what shownView says is hidden: below a closed More,
   // unless Only new draws the New items there.
   const { asideShown } = shownView(state);
-  for (const node of top) if (node !== state.controls && node !== home) node.hidden = withdrawn.has(node.dataset.id) || state.waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || aside.includes(node) && !asideShown;
+  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden = withdrawn.has(node.dataset.id) || state.waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || aside.includes(node) && !asideShown;
   // Detaching a card can reset its table or long-message scroll. Restore
   // only boxes known from their scroll events inside a node actually moved,
   // after every nested/outer move, without reading positions or descendants.

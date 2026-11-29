@@ -685,7 +685,51 @@ class Conversation:
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
                 "outcome_target": target, "relevant_versions": {"topic": topic["version"]}, "allowed_actions": ["draft.save", "message.send"]}
 
-    def _view_topic_messages(self, db, actor, args):
+    def _view_topic_dossier_counts(self, db, actor, args):
+        from .dossier_feed import page_roots, window_scope
+        topic = self._topic(db, actor, args.get("topic_id"))
+        window = window_scope(args["window"]) if "window" in args else None
+        _, counts, gaps = page_roots(db, actor, topic["id"], window=window)
+        commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
+        result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
+        if window is not None:
+            result["gaps"] = gaps
+        return result
+
+    def _view_topic_dossiers(self, db, actor, args):
+        from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
+        topic = self._topic(db, actor, args.get("topic_id"))
+        limit = min(PAGE_SIZE, _page_size(args))
+        roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")),
+                                     cursor_key(args.get("through")))
+        members = recent_members(db, actor, topic["id"], roots[:limit])
+        preview_ids = []
+        for root, replies in members.items():
+            preview_ids.append(root)
+            preview_ids.extend(row["id"] for row in replies[:REPLIES])
+        answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=preview_ids)
+        handed = {item["id"] for item in answer["items"]}
+        dossiers = []
+        for root, replies in members.items():
+            if root not in handed:
+                break
+            shown = [row["seq"] for row in replies if row["id"] in handed]
+            earlier = None
+            if len(shown) < len(replies):
+                earlier = min(shown) if shown else replies[0]["seq"] + 1
+            dossiers.append({"root_id": root, "message_cursor": earlier})
+        if roots and not dossiers:
+            raise Refusal("VIEW_TOO_LARGE", "A dossier preview cannot fit in the bounded response")
+        newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
+                            {"topic": topic["id"], "actor": actor}).fetchone()[0]
+        unread = answer["oldest_unread"]
+        through = list(key(roots[len(dossiers) - 1])) if dossiers else None
+        answer.update(topic_id=topic["id"], counts=counts, dossiers=dossiers, newest_seq=newest or 0,
+                      unread_dossier_id=StackRoots(db, actor).root(unread["id"]) if unread else None,
+                      next_cursor=through if len(dossiers) < len(roots) else None)
+        return answer
+
+    def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -715,16 +759,24 @@ class Conversation:
         # page never stalls on, counts or folds a whisper between others.
         values = {"topic": topic["id"], "actor": actor, "cursor": cursor, "limit": limit + 1}
         dossier = args.get("dossier_id")
-        if dossier is not None:
+        if dossier_preview_ids is not None:
+            records = db.execute("SELECT " + columns + " FROM messages m" + parent +
+                                 " WHERE m.id IN (SELECT value FROM json_each(?))",
+                                 (json.dumps(dossier_preview_ids),))
+            by_id = {record["id"]: record for record in records}
+            rows, limit = [by_id[mid] for mid in dossier_preview_ids], len(dossier_preview_ids)
+        elif dossier is not None:
             root = self._message_access(db, actor, dossier)
             if root["topic_id"] != topic["id"] or StackRoots(db, actor).root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
             # Admit the root even when the newest members fill the rest of
             # the page. Unrelated topic messages never enter the walk.
+            before = args.get("cursor")
             rows = db.execute(MEMBERS + " SELECT " + columns + " FROM members"
                               " JOIN messages m ON m.id=members.id" + parent +
+                              " WHERE :before IS NULL OR (m.id<>:root AND m.seq<:before)"
                               " ORDER BY (m.id<>:root), m.seq DESC LIMIT :limit",
-                              {"root": dossier, "actor": actor, "limit": limit + 1}).fetchall()
+                              {"root": dossier, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
         elif args.get("message_ids") is not None:
             # Named messages of this topic, in page shape (a page refreshing one it holds, docs/message-edit.md).
             ids = self._named_messages(db, actor, topic, args["message_ids"])
@@ -796,7 +848,7 @@ class Conversation:
             items.append(item)
             size += encoded
             last = row["seq"]
-        if dossier is not None:
+        if dossier is not None or dossier_preview_ids is not None:
             items.sort(key=lambda item: item["seq"])
         elif backwards:
             items.reverse()
@@ -828,12 +880,16 @@ class Conversation:
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
-        while len(_json(plain(answer)).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        byte_limit = LIMITS["summary_utf8_bytes"] - (4096 if dossier_preview_ids is not None else 0)
+        while len(_json(plain(answer)).encode("utf-8")) > byte_limit:
             if args.get("message_ids") is not None:
                 raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
             if len(items) <= 1:
                 raise Refusal("VIEW_TOO_LARGE", "A preview cannot fit in the bounded response")
-            if dossier is not None:
+            if dossier_preview_ids is not None:
+                farthest = next(mid for mid in reversed(dossier_preview_ids) if any(row["id"] == mid for row in items))
+                items[:] = [row for row in items if row["id"] != farthest]
+            elif dossier is not None:
                 oldest = next(index for index, item in enumerate(items) if item["id"] != dossier)
                 items.pop(oldest)
                 answer["next_cursor"] = next((item["seq"] for item in items if item["id"] != dossier), items[0]["seq"])

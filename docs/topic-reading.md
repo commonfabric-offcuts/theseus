@@ -482,3 +482,47 @@ so does unrelated layout, including the sheet, Reader or composer. A whole-page
 observer does not grant arrival ownership. Existing synchronous writing,
 caret/selection, acted-card/title and More repaint owners keep their rules.
 Generic writing and card acts still do not accept waiting arrivals.
+
+## Opening a topic by dossier
+
+`topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
+dossier order, starting with their highest-ranked dossiers. A cursor is the
+last admitted root's `[order_key, order_tie, seq]`. A page contains the root
+and up to two recent visible replies for each of at most eight selected dossiers. `items` are
+the existing message previews, oldest first. `dossiers` lists the admitted
+roots in page order, each with `root_id` and a `message_cursor` when more
+replies are available. `newest_seq` is the topic's latest visible message
+sequence, even when the initial dossier page does not include that message.
+`unread_dossier_id` is the canonical root of the oldest unread message, when
+there is one.
+
+The count of open and archived dossiers comes from the same reader-specific
+canonical roots, visibility, and archive boundary as the feed. Joined-away
+roots and trashed dossiers do not contribute. `topic_dossier_counts {topic_id}`
+refreshes these exact counts without reading previews. Core visits indexed
+metadata in the selected topic. Message previews and their acts are read only
+for the selected dossier page. A reader's private replies are visible only to
+the people in the whisper.
+
+A named `topic_messages {topic_id, dossier_id, cursor, limit?}` continuation
+reads members of that dossier older than the cursor. The first named read
+includes the root, and continuations return replies without repeating it.
+
+The topic feed places **Show earlier dossiers** just after the loaded dossiers.
+Scrolling down towards the control loads the next page and keeps the current
+reading position. The control follows that page and shows the loaded count
+against Core's open dossier total.
+
+After the browser evicts records, it supplies the retained roots and the
+last admitted order key as `window: {root_ids, through}` to
+`topic_dossier_counts`. A null boundary means the reader has reached the
+end of the topic. Core identifies each contiguous missing range within
+the visited window, giving its exact dossier count, date span, adjacent
+retained root and paging bounds. The browser places one control at each
+range. A `topic_dossiers` read with the range's `cursor` and `through`
+loads a bounded page into that position independently of earlier paging.
+
+If the missing-range read fails, the feed end offers **Retry finding missing
+dossiers**. A retry rereads the retained window and restores its range
+controls. Reaching the earlier-page frontier remains complete even when
+that separate read needs a retry.
