@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """The rebuildable search projection. Triggers touch only the changed source."""
 
+from .message_edit import words
 from .search_query import SEARCH_TOKENIZER
 
 
@@ -9,11 +10,12 @@ def rows(body, source='message', kind='dossier', field='message', ref="''"):
     return f"SELECT '{source}',m.id,'{kind}','topic',m.topic_id,'{field}',{ref},{body}"
 
 
-MESSAGE_WORDS = """coalesce((SELECT r.body FROM message_revisions r WHERE r.message_id=m.id
-                              ORDER BY r.revision DESC LIMIT 1),m.body)"""
 CURRENT_MESSAGE = """NOT EXISTS (SELECT 1 FROM message_removals x WHERE x.message_id=m.id)
                      AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id)"""
-MESSAGES = rows(MESSAGE_WORDS) + ' FROM messages m WHERE ' + CURRENT_MESSAGE
+MESSAGE_FROM = ' FROM messages m WHERE ' + CURRENT_MESSAGE
+MESSAGES = rows(words(plain=True)) + MESSAGE_FROM
+# Post and edit triggers already have the accepted words in the inserted row.
+WRITTEN_MESSAGE = rows('NEW.body') + MESSAGE_FROM
 MESSAGE_FILES = (rows('f.name', kind='file', field='file', ref='f.id')
                  + """ FROM messages m JOIN json_each(m.attachments) a
                        JOIN media_intents f ON f.id=json_extract(a.value,'$.id') AND f.state='ready'
@@ -43,8 +45,10 @@ RELEASES = (rows("""coalesce(json_extract(k.value,'$.payload.title'),'') || ' ' 
                   WHERE """ + CURRENT_MESSAGE)
 # The landing kit's earlier release dossiers use its stable actor-prefixed
 # operation id. Require the corresponding release and its recorded item.
-LEGACY_RELEASES = (rows(MESSAGE_WORDS, source='release', kind='release', field='release')
+LEGACY_RELEASES = (rows('d.words', source='release', kind='release', field='release')
                    + """ FROM messages m JOIN releases r ON r.number=CAST(substr(m.operation_id,length(m.author_id)+10) AS INTEGER)
+                         JOIN search_documents d ON d.source='message' AND d.source_id=m.id
+                                                  AND d.scope_id=m.topic_id AND d.field='message'
                          WHERE m.reply_to IS NULL
                            AND EXISTS (SELECT 1 FROM json_each(r.items) i
                                        WHERE m.operation_id=m.author_id||'-dossier-'||r.number||'-'||i.value)
@@ -105,14 +109,16 @@ def _trigger(name, event, table, sql, when=''):
 
 
 def _source_triggers():
-    message = (MESSAGES, MESSAGE_FILES)
+    message = (WRITTEN_MESSAGE, MESSAGE_FILES)
     cover = (*COVERS, NAMES)
     release = (RELEASES, LEGACY_RELEASES)
     related = ((message, 'message'), (cover, 'cover'), (release, 'release'))
-    for suffix, event in (('add', 'INSERT'), ('move', 'UPDATE OF topic_id')):
-        yield _trigger(f'message_{suffix}', event, 'messages',
-                       ''.join(_refresh(source, 'NEW.id', projections, 'm.id=NEW.id')
-                               for projections, source in related))
+    yield _trigger('message_add', 'INSERT', 'messages',
+                   ''.join(_refresh(source, 'NEW.id', projections, 'm.id=NEW.id')
+                           for projections, source in related))
+    yield _trigger('message_move', 'UPDATE OF topic_id', 'messages',
+                   "UPDATE search_documents SET scope_id=NEW.topic_id "
+                   "WHERE source IN ('message','cover','release') AND source_id=NEW.id AND scope_id=OLD.topic_id;")
     yield _trigger('message_edit', 'INSERT', 'message_revisions',
                    _refresh('message', 'NEW.message_id', message, 'm.id=NEW.message_id')
                    + _refresh('release', 'NEW.message_id', release, 'm.id=NEW.message_id'))

@@ -133,6 +133,8 @@ class ScheduleDefinitionCase(ScheduleFixture):
                                           "('schedule_definitions','schedule_revisions','schedule_runs')")),
                              3 if target == after else 0)
 
+        # The current Store writes only after the historical round trip returns to its schema.
+        migrate(self.path, "test-instance", self.binding)
         self.committed(self.save(0))
         with self.assertRaisesRegex(MigrationError, "records that exist") as caught:
             migrate(self.path, "test-instance", self.binding, before)
