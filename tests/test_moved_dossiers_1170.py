@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest import mock
 
+from aim_next import Store
+from fixtures.scale_1250 import construction_batch
 from reader_fixture import ReaderCase
 
 
@@ -34,6 +36,50 @@ class MovedPointersCase(ReaderCase):
         answer = self.store.view(actor, 'dossier_moves', dict(topic_id=topic, **paging))
         self.assertNotIn('error', answer, answer)
         return answer
+
+    def test_pending_subscriptions_move_without_recounting_unrelated_deliveries(self):
+        self.quiet_topic('destination')
+        self.committed(self.command('participation.set', {'actor_id': 'agent-a', 'present': True},
+                                    target={'topic_id': 'destination'}))
+        old_source = self.post('Older source delivery')
+        root = self.post('Dossier to move')
+        with construction_batch(self.path):
+            for number in range(11):
+                self.post('Moved reply %d' % number, reply_to=root)
+            for topic in ('t1', 'destination'):
+                for number in range(800):
+                    self.committed(self.command('message.post', {'body': 'Unrelated delivery %d' % number},
+                                                target={'topic_id': topic}))
+
+        def head(message_id):
+            return self.sql("SELECT seq FROM deliveries WHERE recipient_id='agent-a' AND message_id=?", (message_id,))[0][0]
+
+        source_head, destination_head = head(self.opening['id']), head(root)
+        self.assertLess(head(old_source), destination_head)
+        previous_schedule = self.sql("SELECT * FROM recipient_schedule WHERE recipient_id='agent-a'")
+        original = Store._move_deliveries
+        steps = []
+
+        def count_steps(store, db, ids, destination):
+            db.set_progress_handler(lambda: steps.append(1) or 0, 100)
+            try:
+                return original(store, db, ids, destination)
+            finally:
+                db.set_progress_handler(None, 0)
+
+        with mock.patch.object(Store, '_move_deliveries', count_steps):
+            self.move(root)
+        self.assertEqual(self.sql("SELECT topic_id,pending_count,first_pending_seq FROM delivery_groups "
+                                  "WHERE recipient_id='agent-a' AND kind='subscription' ORDER BY topic_id"),
+                         [('destination', 812, destination_head), ('t1', 802, source_head)])
+        self.assertEqual(self.sql("SELECT * FROM recipient_schedule WHERE recipient_id='agent-a'"), previous_schedule)
+        self.assertLess(len(steps), 250, '12 transfers must not scan both 800-row backlogs for each pending delivery')
+
+        self.move(self.opening['id'])
+        self.assertEqual(self.sql("SELECT topic_id,pending_count,first_pending_seq FROM delivery_groups "
+                                  "WHERE recipient_id='agent-a' AND kind='subscription' ORDER BY topic_id"),
+                         [('destination', 813, source_head), ('t1', 801, head(old_source))])
+        self.assertEqual(self.sql("SELECT * FROM recipient_schedule WHERE recipient_id='agent-a'"), previous_schedule)
 
     def test_pointer_keeps_the_recorded_mover_time_and_current_shared_name(self):
         self.quiet_topic('destination')
