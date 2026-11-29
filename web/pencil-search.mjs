@@ -1,5 +1,13 @@
 // The pencil owns its query and can render only the bounded search answer.
-const KINDS = ['dossier', 'topic'];
+const KIND_LABELS = {
+  dossier: 'Dossier',
+  page: 'Notebook page',
+  file: 'File',
+  person: 'Person',
+  link: 'Link',
+  topic: 'Topic',
+};
+const KINDS = Object.keys(KIND_LABELS);
 const LIMIT = 5;
 const PAUSE = 150;
 
@@ -94,20 +102,31 @@ export class PencilSearch {
 
     const title = doc.createElement('strong');
     const titleMatch = row.excerpt && row.excerpt === row.title;
-    if (titleMatch) this.markMatch(title, row); else title.textContent = row.title;
+    const nameMatch = row.kind === 'person' && row.excerpt?.startsWith(row.title + ' ') &&
+      row.match.end <= [...row.title].length;
+    if (titleMatch || nameMatch) this.markMatch(title, { ...row, excerpt: row.title });
+    else title.textContent = row.title;
     option.append(title);
 
     const dossier = row.kind === 'dossier';
     const topic = row.path?.at(-1);
     if (!dossier) {
       const kind = doc.createElement('small');
-      kind.textContent = 'Topic';
+      kind.textContent = row.kind === 'page' && row.match.field === 'card' ? 'Notebook card' : KIND_LABELS[row.kind];
       option.append(kind);
     }
-    if (dossier || row.excerpt && !titleMatch) {
+    if (dossier || row.excerpt && !titleMatch && !nameMatch) {
       const excerpt = doc.createElement('span');
       if (dossier && topic) excerpt.append(topic + (row.excerpt && !titleMatch ? ' · ' : ''));
-      if (row.excerpt && !titleMatch) this.markMatch(excerpt, row);
+      if (row.excerpt && !titleMatch) {
+        // Card excerpts can start with a Markdown heading before the match.
+        // Keep Core's offsets when taking that prefix out of the label.
+        const prefix = row.match.field === 'card' ? /^#{1,6} +/.exec(row.excerpt)?.[0] : null;
+        if (prefix && row.match.start >= prefix.length) {
+          const { start, end } = row.match;
+          this.markMatch(excerpt, { excerpt: row.excerpt.slice(prefix.length), match: { start: start - prefix.length, end: end - prefix.length } });
+        } else this.markMatch(excerpt, row);
+      }
       option.append(excerpt);
     }
     return option;

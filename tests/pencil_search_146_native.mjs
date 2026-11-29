@@ -161,7 +161,7 @@ async function checkRequests({ page, sheet, query, results, tab }) {
     await sheet.locator('#inline-search-status').filter({ hasText: 'Nothing in Isolated wiring matches "unfoundpencilsearch".' }).waitFor();
     assert.equal(await results.count(), 0);
     assert.deepEqual(calls, ['aperture', 'unfoundpencilsearch'].map(query => ({
-      query, workspace_id: 'w1', kinds: ['dossier', 'topic'], limit: 5,
+      query, workspace_id: 'w1', kinds: ['dossier', 'page', 'file', 'person', 'link', 'topic'], limit: 5,
     })));
   } finally {
     releaseOld();

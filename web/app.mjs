@@ -129,6 +129,7 @@ import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs
 import { newestNew } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
+import { linkURL } from './workspace-links.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
 import { headerClick } from './reply-stacks.mjs';
@@ -4731,13 +4732,23 @@ async function initialize() {
         return answer;
       },
       open: result => run(() => {
+        const opener = $('new-message');
+        if (result.kind === 'link') {
+          window.open(linkURL(result.match.address), '_blank', 'noopener,noreferrer');
+          return;
+        }
+        if (result.kind === 'person') {
+          return openDestination({ kind: 'workspace', id: topic.workspace_id, person: result.match.actor_id }, result.title, opener);
+        }
         const target = parseRoute(new URL(result.url, location.href));
+        if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
+        if (target.page) return openNotebook(target.page, { opener });
         if (target.kind !== 'topic') return;
         if (target.message) {
-          if (result.match.field === 'message') target.land = true;
+          if (result.kind === 'file' || result.match.field === 'message') target.land = true;
           else { target.message = result.match.dossier_id; target.land = 'dossier'; }
         }
-        return openDestination(target, result.title, $('new-message'));
+        return openDestination(target, result.title, opener);
       }),
     },
     images: topicImages, imageBytes,
@@ -5790,6 +5801,9 @@ async function initializeOutcomePage(route) {
       if (!choice) return false; choice.act(); return true;
     } });
     await reload();
+    if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
+      status('This person is no longer on the team.');
+    }
     if (route.act === 'onboarding' && consumeMenuRoute(route)) {
       if (permitted && onboarding.workspace?.owner_id === bootstrap.actor) onboarding.open();
       else status('The onboarding prompt is no longer available to you.');
