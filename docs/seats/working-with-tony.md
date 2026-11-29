@@ -9,15 +9,13 @@ neither, so the Signal rule is stated here.
 
 Use [the supplied runtime and task paths](../runtime-roots.md) for the selected Theseus invocation and current task destinations.
 
-- When something needs Tony (a question only he can answer, work waiting on his
-  word, a seat or service gone quiet, a time he holds slipping), use the current
-  available operator-supplied Signal command to send one line first: under
-  about 600 characters, saying what needs him and where to read more. Preserve
-  that command's supplied paths/quoting. Report actual delivery confirmation;
-  missing confirmation is unverified delivery, not permission to claim success.
-  Put the detail on the authorized board topic whether Signal confirms or not.
-  If the route is unavailable, say so on the board and put the detail there.
-  Keep play-by-play off Signal.
+- Use Signal first when only Tony can answer, work waits on his word, a seat
+  or service goes quiet, or a time he holds slips. In Tony's account, run
+  `~/.local/bin/signal-fyi.sh "one line"`. It sends from the board's Signal
+  number and prints `sent: … applied`. Keep the line under about 600
+  characters and say where to read more. Put the detail on the board, and
+  record an undelivered Signal message there if there was no receipt. Keep
+  play-by-play off Signal.
 - Reply under his message, quoting the passage you answer, in plain words. Start
   with `@tony` when the message is for him.
 - Take every time from the clock (`date`, a record's own timestamp), in Pacific
