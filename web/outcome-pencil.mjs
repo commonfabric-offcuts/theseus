@@ -25,7 +25,11 @@ export class OutcomePencil {
       if (mode !== 'search' && mode !== 'conversation') return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) this.open(mode);
+      if (!event.repeat) {
+        this.open(mode);
+        const input = mode === 'search' ? this.composer?.searchInput : this.composer?.pencilInput;
+        input?.take();
+      }
     };
     button.addEventListener('click', this.click);
     this.document.addEventListener('keydown', this.key, true);

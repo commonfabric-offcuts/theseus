@@ -58,6 +58,8 @@ async function verify(context, facts, run) {
   await page.getByRole('button', { name: 'Open pencil', exact: true }).waitFor();
   await page.keyboard.press('Alt+s');
   await query.waitFor();
+  await page.keyboard.insertText('ß');
+  assert.equal(await query.inputValue(), '', 'the first shortcut consumes the Mac input tail');
   assert.deepEqual(await sheet.getByRole('tab').allTextContents(), ['Search', 'Conversation']);
   assert.equal(await tab('Search').getAttribute('aria-selected'), 'true');
   await query.fill('copper');
