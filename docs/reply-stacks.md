@@ -337,7 +337,7 @@ their acts.
 - **Inside a dossier (item 471).** A message shown whole keeps its agent
   name's badge, as it had before; a folded row's name is plain words. A press on the header
   of a message the dossier shows whole (who wrote it and when) folds it for
-  the reader alone, as x does; a starred message stays open, and says so. Its
+  the reader alone, as x does; a starred message stays open and offers Unstar just below its header. Its
   words, its bar and Return open the Reader, and a control in the header (the
   star, the reply arrow) answers its own press. On a phone the first tap
   lights the message, as on any card, and a tap on the header after it

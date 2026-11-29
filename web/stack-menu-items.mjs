@@ -9,7 +9,7 @@ export function stackMenuItems(s, act) {
   if (s.position) items.push(choice('aside', s.below ? 'Bring back' : 'Archive', s.below ? 'back' : 'archive', [!s.below], { keys: !s.below && !s.reader ? '⌘→' : '' }));
   if (s.trash) items.push(choice('trash', 'Move to trash', 'trash'));
   if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
-  else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred) }));
+  else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));
   if (s.reader || !s.found) return { first: items, last: [] };
   if (s.head && s.hasReplies) items.push(choice('level', s.open ? 'Show latest and unread replies' : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));
   if (s.joined) items.push(choice('split', 'Split back out', 'split'));

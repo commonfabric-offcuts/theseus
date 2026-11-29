@@ -6036,11 +6036,13 @@ test('919 the Reader star agrees on first paint and immediately after unstar', a
   assert.equal(d.f.get('reader-star').textContent, '☆');
 });
 
-test('917 a starred message retains a disabled Fold menu row with the same reason', async () => {
+test('101 a starred message lets Fold explain the refusal without sending a command', async () => {
   const d = await foldPage908({ starred: true });
   const choice = d.feed.menuItems(d.item, { reader: true }).first.find(item => item.key === 'fold');
-  assert.ok(choice); assert.equal(choice.disabled, true);
+  assert.ok(choice); assert.equal(choice.disabled, false);
   assert.match(choice.label, /Starred messages stay in view; unstar it to fold\./);
+  assert.equal(choice.act(), false);
+  assert.equal(d.commands.length, 0);
 });
 
 test('919 starred first card paints its filled star and dossier cue without a pointer event', async () => {

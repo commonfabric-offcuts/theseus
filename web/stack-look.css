@@ -751,3 +751,28 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   background:var(--stack-read-sheet);color:var(--ink);font-size:.82rem;overflow-wrap:anywhere}
 .edit-echo-change{display:grid;grid-template-columns:3.3rem minmax(0,1fr);gap:.45rem;margin:.15rem 0;white-space:pre-wrap}
 .edit-echo-change strong{color:var(--muted);font-size:.76rem}
+
+.starred-fold-feedback {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: .55rem;
+  margin: .2rem 0 .35rem;
+  color: var(--muted);
+  font-size: .78rem;
+  line-height: 1.35;
+}
+.starred-fold-feedback > button {
+  flex: none;
+  min-height: 1.8rem;
+  padding: .15rem .55rem;
+  border: 1px solid currentColor;
+  border-radius: .4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.starred-fold-feedback > button:hover { color: var(--ink); }
+@media (max-width: 760px) {
+  .starred-fold-feedback > button { min-width: 44px; min-height: 44px; }
+}

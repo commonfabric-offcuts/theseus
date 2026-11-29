@@ -113,7 +113,10 @@ export class Reader {
       const source = this.source;
       const available = () => this.dialog.open && this.source === source
         && !this.presentation?.sourceUnavailable && !this.presentation?.availabilityUnconfirmed;
-      return available() ? () => { if (available()) this.callbacks.foldMessage?.(source); } : null;
+      if (!available()) return null;
+      const act = () => { if (available()) this.callbacks.foldMessage?.(source); };
+      act.drag = this.callbacks.starredFoldDrag?.(source);
+      return act;
     });
   }
   $(id) { return this.dialog.querySelector(`#${id}`); }
@@ -358,6 +361,7 @@ export class Reader {
     // is kept. The same message shown again is no move: the composer, its
     // panel, the focus and the place in the message stay as they are.
     const same = this.dialog.open && sameSource(this.source?.source_ref, source.source_ref);
+    if (!same) this.callbacks.clearStarredFold?.();
     if (!same || this.layoutInstance !== sessions.reply.context.instanceId) {
       this.temporaryWide = false;
       this.compose?.root?.removeAttribute('data-choice-quote');
@@ -1453,6 +1457,7 @@ export class Reader {
   }
 
   finishClose() {
+    this.callbacks.clearStarredFold?.();
     this.input?.mentions?.close();
     // An edit under way is left as Escape leaves it: its writing stays on the device.
     this.editing?.leave({ closing: true });

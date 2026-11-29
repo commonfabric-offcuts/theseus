@@ -2853,7 +2853,7 @@ async function foldReaderMessage(source) {
   const current = readerFeedItem();
   const item = source?.source_ref?.kind === 'message' && current?.id === source.source_ref.id ? current : null;
   const reason = feed.foldReason(item, true);
-  if (reason) { feed.refuseFold(reason); reader.notice(reason); return; }
+  if (reason) { feed.refuseFold(reason, item, reader); return; }
   try {
     await feed.setFold(item, true, { focus: false });
     await closeReaderAfterAction(presentation);
@@ -3029,7 +3029,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
-  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone, reader: inReader, at: inReader ? anchor : null,
+  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null,
     rename: act => inReader ? run(() => leaveReaderForRename(presentation, act)) : act(),
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = item.stack_position?.can_move || item.dossier?.can_move
@@ -4778,6 +4778,8 @@ async function initialize() {
     }),
     answered: closeReaderAfterAnswer,
     foldMessage: foldReaderMessage,
+    starredFoldDrag: source => source && source === readerMessage() ? stackFeed?.starredDrag(readerFeedItem(), reader) : null,
+    clearStarredFold: () => stackFeed?.starredFoldFeedback?.clear(),
     people: whisperPeople, actor: () => bootstrap.actor,
   });
   // The Reader's ⋯ offers Wide or Stacked only where the window can choose, so

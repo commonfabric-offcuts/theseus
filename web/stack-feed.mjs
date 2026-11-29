@@ -1,4 +1,5 @@
 import { wheelSwipe } from './message-fold-swipe.mjs';
+import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
 import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
@@ -184,6 +185,7 @@ export class StackFeed {
     earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.archiveReads = new Map();
+    this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
     this.readNamed = readNamed; this.archiveTopic = archiveTopic; this.landArchive = landArchive;
     this.archiveAvailable = true; this.headerStars = new Set();
@@ -218,9 +220,22 @@ export class StackFeed {
     // sideways scrolls it instead. Native selection handles keep their drag.
     list.addEventListener('touchstart', event => {
       const touch = event.touches?.length === 1 ? event.touches[0] : null;
-      this.swipe = touch && doc.getSelection()?.isCollapsed !== false && !scrollsSideways(event.target, list) ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, target: event.target } : null;
+      this.swipe?.drag?.end();
+      this.swipe = touch && doc.getSelection()?.isCollapsed !== false && !scrollsSideways(event.target, list) ? {
+        id: touch.identifier, x: touch.clientX, y: touch.clientY, target: event.target, drag: this.starredDragAt(event.target),
+      } : null;
     }, { passive: true });
-    list.addEventListener('touchcancel', () => { this.swipe = null; }, { passive: true });
+    list.addEventListener('touchmove', event => {
+      const start = this.swipe;
+      if (!start?.drag) return;
+      const touch = [...event.touches].find(each => each.identifier === start.id);
+      if (event.touches.length !== 1 || !touch || Math.abs(touch.clientY - start.y) > 40 || doc.getSelection()?.isCollapsed === false) {
+        start.drag.end(); start.drag = null; return;
+      }
+      const across = touch.clientX - start.x;
+      start.drag.move(across > Math.abs(touch.clientY - start.y) ? across : 0);
+    }, { passive: true });
+    list.addEventListener('touchcancel', () => { this.swipe?.drag?.end(); this.swipe = null; }, { passive: true });
     list.addEventListener('touchend', event => this.swiped(event), { passive: false });
     // Two fingers across a laptop's trackpad do the same. Not passive: while a
     // swipe over a message goes across, the page keeps it from the browser,
@@ -590,7 +605,10 @@ export class StackFeed {
   // settled still goes again as Theseus answers, so it is made once whatever
   // the reader does next, and what it says lands on the page it left
   // (app.mjs, retired elements). Once none is left, it listens no more.
-  dispose() { this.gone = true; this.shelf?.leave(); if (!this.doubts.size) this.deafen(); }
+  dispose() {
+    this.gone = true; this.starredFoldFeedback?.clear(); this.swipe?.drag?.end();
+    this.shelf?.leave(); if (!this.doubts.size) this.deafen();
+  }
   // Hearing each time Theseus answers anything (api.mjs heard), at most once.
   listen() { this.unheard ??= heard(() => this.askAgain()); }
   deafen() { this.unheard?.(); this.unheard = null; }
@@ -972,7 +990,7 @@ export class StackFeed {
   // reader on every device: their own act in Core (message.fold), shown at
   // once. A starred message is not folded. ⌘Z puts it back; focus: the message
   // takes the focus, so ⌘Z is at hand (not on a phone's swipe).
-  setFold(item, on, { focus = true, undoable = true } = {}) {
+  setFold(item, on, { focus = true, undoable = true, readerView = null } = {}) {
     const acts = item && this.actsOf(item.id, item);
     if (on && acts?.folded && !acts.starred) {
       if (this.hasOpenCardReply(item.id) && this.closeReplyToFold) {
@@ -990,7 +1008,7 @@ export class StackFeed {
       }
     }
     const reason = this.foldReason(item, on);
-    if (reason) return this.refuseFold(reason);
+    if (reason) return this.refuseFold(reason, item, readerView);
     if (Boolean(acts.folded) === on) return false;
     this.state.peeked.delete(item.id);
     const closeReply = on && this.captureEmptyReply?.(item.id);
@@ -1020,8 +1038,38 @@ export class StackFeed {
     if (!acts.folded) return null;
     return item.yours?.note === true ? NOTE_FOLD : 'Already folded.';
   }
-  refuseFold(reason) {
-    this.status(reason); this.say(reason); return false;
+  starredFoldSurface(item, readerView, card) {
+    if (!item || !this.actsOf(item.id, item).starred) return null;
+    if (readerView && !readerView.card) {
+      const surface = readerView.sourceBody;
+      const source = readerView.source;
+      const current = () => !this.gone && readerView.dialog.open && readerView.source === source &&
+        source?.source_ref?.id === item.id && !readerView.presentation?.sourceUnavailable &&
+        !readerView.presentation?.availabilityUnconfirmed && this.actsOf(item.id, item).starred;
+      return { surface, host: surface?.closest('.reading-pane'), star: readerView.$('reader-star'), current };
+    }
+    const surface = card ?? cardIn(this.entryFor(item.id));
+    return { surface, host: surface, header: lineOf(surface), star: surface?.querySelector('.card-star'),
+      current: () => !this.gone && surface?.isConnected && this.actsOf(item.id, item).starred };
+  }
+  starredDrag(item, readerView = null, card = null) {
+    const target = this.starredFoldSurface(item, readerView, card);
+    return target?.current() ? starredFoldDrag(target.surface, target.current) : null;
+  }
+  starredDragAt(target) {
+    const gesture = this.gestureTarget(target);
+    return gesture?.whole ? null : this.starredDrag(gesture?.item, null, target?.closest?.('.message-card'));
+  }
+  refuseFold(reason, item, readerView) {
+    const target = reason === STARRED_FOLD_REASON ? this.starredFoldSurface(item, readerView) : null;
+    const shown = target && this.starredFoldFeedback?.show({ ...target, unstar: () => this.star(item),
+      announcement: readerView ? reason : null });
+    if (!shown) {
+      this.status(reason);
+      readerView?.notice(reason);
+    }
+    this.say(reason);
+    return false;
   }
   // The bar's Fold (item 473), as ⋯ offers it: 'unfold' on a folded message,
   // 'fold' on one that is not, and null on a starred one (a star keeps a
@@ -1359,6 +1407,7 @@ export class StackFeed {
   swiped(event) {
     const start = this.swipe;
     this.swipe = null;
+    start?.drag?.end();
     const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === start?.id);
     const across = touch && start ? touch.clientX - start.x : 0;
     if (!start || this.doc.getSelection()?.isCollapsed === false || Math.abs(across) < 80 || Math.abs(touch.clientY - start.y) > 40) return;
@@ -1370,7 +1419,9 @@ export class StackFeed {
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader') || scrollsSideways(target, this.list)) return null;
-      return (across, option) => { if (!this.gone) this.swipeAct(target, swipeFolds(across), option); };
+      const act = (across, option) => { if (!this.gone) this.swipeAct(target, swipeFolds(across), option); };
+      act.drag = this.starredDragAt(target);
+      return act;
     });
   }
   // Stack keys on a message or its chevron, never in writing. Plain arrows
@@ -1426,14 +1477,14 @@ export class StackFeed {
   // same and each item's glyph (glyphs.mjs, items 602 and 601); on a phone,
   // the stack's moves and joins sit behind "Move or join…".
   // first: what the message offers; last: its stack's moves and joins.
-  menuItems(item, { phone = false, more = () => {}, reader = false, at = null, rename = act => act() } = {}) {
+  menuItems(item, { phone = false, more = () => {}, reader = false, readerView = null, at = null, rename = act => act() } = {}) {
     const entry = this.entryFor(item.id), found = entry && stackOf(this.list, entry);
     const stack = found?.stack, level = stack && levelOf(this.state, stack.id), position = stack && positionOf(stack);
     const line = () => at ?? lineOf(this.entryFor(item.id) && cardIn(this.entryFor(item.id)));
     const dossierStarred = found?.head && positionOf(stack)?.starred?.length > 0;
     const acts = this.actsOf(item.id, item);
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
-    return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded,
+    return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean(found?.head && position && !position.trashed),
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
       found: Boolean(found), reader, phone, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
@@ -1444,7 +1495,7 @@ export class StackFeed {
       if (key === 'rename') return rename(() => this.startRename(stack));
       if (key === 'aside') return this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);
-      if (key === 'fold') return this.setFold(item, value, { focus: !reader });
+      if (key === 'fold') return this.setFold(item, value, { focus: !reader, readerView });
       if (key === 'level') { setLevel(this.state, stack, value, { save: true }); this.arrange(); this.focusOn(stack.id); return; }
       if (key === 'split') return this.split(item);
       if (key === 'split-sources') return this.splitSources(item, more);

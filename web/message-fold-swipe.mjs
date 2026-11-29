@@ -12,6 +12,10 @@ function sideways(target, surface) {
 // One wheel stream can reach the feed after the Reader closes. Keep its
 // consumed state on that document until a quiet gap starts a new gesture.
 const bursts = new WeakMap();
+function endWheelDrag(burst) {
+  if (burst.timer != null) clearTimeout(burst.timer);
+  burst.act?.drag?.end();
+}
 export function wheelSwipe(surface, event, prepare, accepts = () => true) {
   const doc = surface.ownerDocument;
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
@@ -19,13 +23,17 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true) {
   const x = event.deltaX * unitX, y = event.deltaY * unitY;
   let burst = bursts.get(doc);
   if (burst && event.timeStamp - burst.last >= GAP) {
+    endWheelDrag(burst);
     bursts.delete(doc);
     burst = null;
   }
   if (event.ctrlKey || event.metaKey) return;
   if (Math.abs(y) > Math.abs(x)) {
     if (burst?.done) burst.last = event.timeStamp;
-    else bursts.delete(doc);
+    else if (burst) {
+      endWheelDrag(burst);
+      bursts.delete(doc);
+    }
     return;
   }
   if (burst?.done) {
@@ -34,16 +42,25 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true) {
     return;
   }
   if (!burst || burst.surface !== surface) {
+    if (burst) endWheelDrag(burst);
     burst = { surface, x: 0, y: 0, act: prepare(event.target), done: false };
     bursts.set(doc, burst);
   }
   burst.last = event.timeStamp;
   burst.x += x;
   burst.y += y;
-  if (!burst.act || !accepts(burst.x) || Math.abs(burst.x) <= Math.abs(burst.y)) return;
+  if (!burst.act) return;
+  const across = accepts(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
+  if (burst.act.drag) {
+    burst.act.drag.move(across ? -burst.x : 0);
+    if (burst.timer != null) clearTimeout(burst.timer);
+    burst.timer = setTimeout(() => endWheelDrag(burst), GAP);
+  }
+  if (!across) return;
   event.preventDefault();
   if (Math.abs(burst.x) < ACROSS) return;
   const act = burst.act;
+  endWheelDrag(burst);
   burst.done = true; burst.act = null; burst.surface = null;
   act(burst.x, event.altKey);
 }
@@ -53,11 +70,24 @@ export function messageFoldSwipe(surface, prepare) {
   const start = target => target?.closest?.(CONTROL) || sideways(target, surface) || window.getSelection()?.isCollapsed === false ? null : prepare();
   surface.addEventListener('touchstart', event => {
     const touch = event.touches?.length === 1 ? event.touches[0] : null;
+    finger?.act?.drag?.end();
     finger = touch ? { id: touch.identifier, x: touch.clientX, y: touch.clientY, act: start(event.target) } : null;
   }, { passive: true });
-  surface.addEventListener('touchcancel', () => { finger = null; }, { passive: true });
+  surface.addEventListener('touchmove', event => {
+    const drag = finger?.act?.drag;
+    if (!drag) return;
+    const touch = [...event.touches].find(each => each.identifier === finger.id);
+    if (event.touches.length !== 1 || !touch || Math.abs(touch.clientY - finger.y) > VERTICAL ||
+        window.getSelection()?.isCollapsed === false) {
+      drag.end(); finger.act.drag = null; return;
+    }
+    const across = touch.clientX - finger.x;
+    drag.move(across > Math.abs(touch.clientY - finger.y) ? across : 0);
+  }, { passive: true });
+  surface.addEventListener('touchcancel', () => { finger?.act?.drag?.end(); finger = null; }, { passive: true });
   surface.addEventListener('touchend', event => {
     const began = finger; finger = null;
+    began?.act?.drag?.end();
     const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === began?.id);
     if (!began?.act || !touch || touch.clientX - began.x < ACROSS || Math.abs(touch.clientY - began.y) > VERTICAL) return;
     if (window.getSelection()?.isCollapsed !== false) { event.preventDefault(); began.act(); }
