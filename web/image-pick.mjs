@@ -80,6 +80,14 @@ export function openThumbnail(image, event) {
   return true;
 }
 
+export function setInlineImageRatio(image) {
+  const setRatio = () => {
+    if (image.naturalHeight) image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
+  };
+  if (image.naturalHeight) setRatio();
+  else image.addEventListener('load', setRatio, { once: true });
+}
+
 function inlineCardImage(row, image, name) {
   const doc = row.ownerDocument;
   const actions = node(doc, 'span', undefined, 'card-image-actions');
@@ -93,11 +101,7 @@ function inlineCardImage(row, image, name) {
   image.dataset.cardImageControl = fold.dataset.cardImageControl = open.dataset.cardImageControl = '';
   actions.append(fold, open);
   image.after(actions);
-  const intrinsicSize = () => {
-    if (image.naturalHeight) image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
-  };
-  if (image.complete) intrinsicSize();
-  else image.addEventListener('load', intrinsicSize, { once: true });
+  setInlineImageRatio(image);
   let expanded = false;
   const showSize = large => {
     expanded = large;
@@ -135,10 +139,11 @@ function inlineCardImage(row, image, name) {
   showSize(false);
 }
 
-const show = (image, picture, row, inlineName) => {
+const show = (image, picture, row, inlineName, alt) => {
   picture.images.add(image); image.src = picture.url; image.hidden = false;
   image.tabIndex = 0; image.setAttribute('role', 'link');
-  image.alt = image.title = 'Open image in a new tab';
+  image.alt = alt ?? 'Open image in a new tab';
+  image.title = 'Open image in a new tab';
   if (inlineName) inlineCardImage(row, image, inlineName);
 };
 // A thumbnail in the row, at its start unless place(image) puts it elsewhere:
@@ -149,7 +154,7 @@ const show = (image, picture, row, inlineName) => {
 // own bytes, when its turn comes and only if it is still in the page; with
 // later, behind every read that is not (readInTurn). One that brings none
 // leaves its row, so the row's next paint reads the picture again.
-export function paintThumb(row, key, load, place = image => row.prepend(image), { later = false, inlineName = null } = {}) {
+export function paintThumb(row, key, load, place = image => row.prepend(image), { later = false, inlineName = null, alt } = {}) {
   letGo();
   let image = row.querySelector(':scope > img.image-thumb');
   if (image?.dataset.key === key) { if (!inlineName) place(image); return; }
@@ -162,13 +167,13 @@ export function paintThumb(row, key, load, place = image => row.prepend(image), 
   image.onclick = event => openThumbnail(image, event);
   image.onkeydown = event => { if (event.key === 'Enter') openThumbnail(image, event); };
   place(image);
-  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName); return; }
+  if (pictures.has(key)) { show(image, pictures.get(key), row, inlineName, alt); return; }
   const shown = image;
   readInTurn(() => (shown.isConnected ? load() : null), { later }).catch(() => null).then(blob => {
     if (!blob || !shown.isConnected) { shown.remove(); return; }
     letGo();
     if (!pictures.has(key)) keep(key, blob);
-    placed.add(shown); show(shown, pictures.get(key), row, inlineName);
+    placed.add(shown); show(shown, pictures.get(key), row, inlineName, alt);
   });
 }
 

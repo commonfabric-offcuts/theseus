@@ -452,9 +452,18 @@ export async function imageChecks({ check: harnessCheck, page: harnessPage, unti
     await until(() => p.box(sentCard), 'sent message is discoverable');
     await p.evaluate(`document.querySelector(${JSON.stringify(sentCard)}).scrollIntoView({block:'center'})`);
     await p.point(sentCard);
-    await until(() => p.evaluate('document.querySelector("#reader").open && Boolean(document.querySelector("#source-attachments button"))'), 'sent image Open action');
-    await p.point('#source-attachments button');
-    await until(() => p.evaluate('document.querySelector("#source-attachments img")?.naturalWidth > 0'), 'exact sent bytes rendered');
+    await until(() => p.evaluate('document.querySelector("#reader").open && document.querySelector("#source-body .reader-picture img")?.naturalWidth > 0'), 'sent image rendered inside the message');
+    const picture = await p.evaluate(`(() => {
+      const body = document.querySelector('#source-body'), image = body.querySelector('.reader-picture img');
+      const open = body.querySelector('.reader-picture-open'), style = getComputedStyle(body);
+      const width = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return { width, image: image.getBoundingClientRect().toJSON(), open: open.getBoundingClientRect().toJSON(),
+        words: body.querySelector('[data-start]').getBoundingClientRect().toJSON(), label: open.textContent };
+    })()`);
+    assert.ok(Math.abs(picture.width - picture.image.width) < 2, 'image fills the message width');
+    assert.ok(picture.words.bottom <= picture.image.top && picture.image.bottom <= picture.open.top,
+      'image and new-tab control follow the words in the scrolling message');
+    assert.equal(picture.label, 'Open in new tab');
     await shot(p, 'image-opened');
     assert.deepEqual(p.errors, []);
   });

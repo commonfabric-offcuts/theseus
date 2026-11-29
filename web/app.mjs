@@ -123,7 +123,7 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
-import { paintThumb } from './image-pick.mjs';
+import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -1039,20 +1039,60 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
 }
 // One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
 async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
+// Reader pictures share the thumbnail reader's verified bytes and lifecycle,
+// and scroll below the message's words at the width of its reading pane.
+function readerPicture(attachment, sourceRef, current, notice) {
+  const host = node('div', undefined, 'reader-picture');
+  const name = attachment.name || 'Image';
+  const available = () => !retired && host.isConnected && current();
+  const key = JSON.stringify(['attachment', sourceRef, attachment.id, attachment.sha256]);
+  const paint = () => paintThumb(host, key, async () => {
+    if (!available()) return null;
+    try {
+      const media = await api.media(bootstrap.instance_id, attachment, sourceRef, { messagePicture: true });
+      if (!available()) return null;
+      if (!media.inline) throw Error('This picture is unavailable.');
+      notice('');
+      return media.blob;
+    } catch (error) { if (available()) notice(error); return null; }
+  }, image => {
+    host.prepend(image);
+    setInlineImageRatio(image);
+  }, { alt: name });
+  const retry = button(`Retry ${name}`, paint);
+  retry.classList.add('reader-picture-retry');
+  const open = node('button', 'Open in new tab', 'reader-picture-open');
+  open.type = 'button';
+  open.onclick = event => {
+    if (available()) openThumbnail(host.querySelector('img'), event);
+  };
+  host.append(retry, open);
+  paint();
+  return host;
+}
 function sourceAttachments(presentation) {
-  reader.drawAttachments($('source-attachments'), presentation.source.attachments);
+  const { source_ref: ref, attachments = [] } = presentation.source;
+  const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
+  const files = (attachments ?? []).filter(attachment => !picture(attachment));
+  const pictures = reader.sourcePictures;
+  pictures?.replaceChildren();
+  const host = $('source-attachments');
+  reader.drawAttachments(host, files);
   const current = () => registry.isSourceCurrent(presentation) && !registry.current.sourceUnavailable && !registry.current.availabilityUnconfirmed;
   // A refusal names its attachment. An open clears the notice only if this
   // attachment wrote it last and it still says that, so it never wipes another
   // attachment's refusal or anything said since.
   let last = null;
-  for (const attachment of presentation.source.attachments ?? []) {
+  for (const attachment of attachments ?? []) {
     const mine = {};
-    $('source-attachments').append(attachmentControl(attachment, presentation.source.source_ref, current, failure => {
+    const notice = failure => {
       if (failure) { mine.said = [`${attachment.name ?? 'attachment'}:`, failure]; last = mine; reader.notice(mine.said); }
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
-    }));
+    };
+    if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice));
+    else host.append(attachmentControl(attachment, ref, current, notice));
   }
+  reader.placeEnd?.();
 }
 
 function paintComposerTarget(host, editor, presentation) {

@@ -21,7 +21,7 @@ function fixture(t, { phone = false, saved = 'stacked' } = {}) {
   const dialog = { open: false, dataset: {}, showModal() { this.open = true; }, show() { this.open = true; }, close() { this.open = false; } };
   const r = Object.assign(Object.create(Reader.prototype), {
     $, dialog, field, layout, layoutInstance: 'i906', narrow: { matches: phone }, positions: new Map(), viewToken: 0, card: null,
-    sourceBody: { scrollTop: 0, focus() {} }, input: { readOnly: () => false },
+    sourceBody: { scrollTop: 0, focus() {} }, sourcePictures: document.createElement('div'), input: { readOnly: () => false },
     callbacks: { admits: () => true, writes: () => true }, compose: { writes() {}, fold() {}, fit() {} },
     notice() {}, disarm() {}, paintTitle() {}, paintOrigin() {}, drawSource() {}, drawAttachments() {}, paintPending() {},
     drawEditor() { field.value = this.sessions.reply.draft.body; },

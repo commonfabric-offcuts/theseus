@@ -89,6 +89,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
+    this.sourcePictures = node('div', undefined, 'reader-pictures');
     this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
     this.mode = 'reply';
@@ -408,6 +409,7 @@ export class Reader {
     this.$('reader-stepping').hidden = source.source_ref.kind !== 'message';
     this.$('previous-message').disabled = !canPrevious;
     this.$('next-message').disabled = !canNext;
+    this.sourcePictures.replaceChildren();
     this.drawSource(source.body ?? '');
     this.drawAttachments(this.$('source-attachments'), source.attachments);
     this.drawEditor();
@@ -585,17 +587,21 @@ export class Reader {
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
       notebook: source?.source_ref?.kind === 'memory',
       displayRules: source?.source_ref?.kind === 'message' ? this.callbacks.displayRules?.() ?? [] : [],
-      images: page ? pageImages(source, attachment => this.callbacks.pageImage(attachment, source.source_ref)) : null });
+      images: page ? pageImages(source, attachment => this.callbacks.pageImage(attachment, source.source_ref)) : null,
+      afterDraw: () => this.placeEnd() });
     paintReleaseCard(this.sourceBody, source, { mount: node => {
       const parent = this.sourceBody.parentElement ?? this.sourceBody.parentNode;
       if (parent) parent.insertBefore(node, this.sourceBody);
     } });
-    this.placeEnd();
   }
 
   // The end line is there only on a phone, where the header's arrows are out
   // of a thumb's reach; elsewhere the message's passages are all it holds.
   placeEnd() {
+    const pictures = this.sourcePictures;
+    if (pictures?.childElementCount) {
+      if (pictures.parentElement !== this.sourceBody) this.sourceBody.append(pictures);
+    } else pictures?.remove();
     if (this.narrow.matches && this.source?.source_ref?.kind === 'message') this.sourceBody.append(this.endLine);
     else this.endLine?.remove();
   }
@@ -1288,7 +1294,7 @@ export class Reader {
   hideUnavailableSource() {
     disposeReleaseCard(this.sourceBody);
     this.expandReply();
-    this.disarm(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
+    this.disarm(); this.sourcePictures?.replaceChildren(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
     this.paintAskChoices(null);
     this.$('reader-title').textContent = 'Source unavailable';
     this.$('reader-origin').textContent = 'Source unavailable'; this.paintTone(null); this.sourceBody.classList.remove('whispering');
@@ -1456,6 +1462,8 @@ export class Reader {
     // The naming sheet is a modal of its own: it goes with the Reader.
     if (this.naming?.sheet.open) this.naming.sheet.close();
     this.dialog.close();
+    this.sourcePictures?.replaceChildren();
+    this.sourcePictures?.remove();
     this.placeReply(null);
     this.disarm();
     // An opener the open itself hid (Read it, once the last mark clears)
@@ -1539,7 +1547,9 @@ export class Reader {
     if (selectAllKey(event, this.mac) && !target.closest('input,textarea,select')) {
       event.preventDefault();
       const range = document.createRange(), selection = window.getSelection();
-      range.selectNodeContents(this.sourceBody); selection.removeAllRanges(); selection.addRange(range);
+      range.selectNodeContents(this.sourceBody);
+      if (this.sourcePictures?.parentElement === this.sourceBody) range.setEndBefore(this.sourcePictures);
+      selection.removeAllRanges(); selection.addRange(range);
       return;
     }
     if (target === this.field && this.writingReadOnly()) return;
