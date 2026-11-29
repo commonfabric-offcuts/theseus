@@ -60,7 +60,10 @@ export class InlineComposer {
     }
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
-      button?.addEventListener('click', () => this.chooseKind(kind));
+      button?.addEventListener('click', () => {
+        const leavingSearch = this.mode === 'search' && kind !== 'search';
+        if (this.chooseKind(kind, { fromStrip: leavingSearch }) && leavingSearch) button.focus({ preventScroll: true });
+      });
       button?.addEventListener('keydown', event => {
         if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
