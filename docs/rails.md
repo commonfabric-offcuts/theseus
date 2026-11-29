@@ -509,7 +509,9 @@ move to another build is a load.
   server uses the archive when its source hash matches the modules in
   `web/`. A stale or absent archive falls back to the source modules. After
   changing a module, run `npm ci` and `npm run build` in `tools/web-bundle`
-  to refresh the archive. The server reads it with Python's standard library.
+  to refresh the archive. The landing test compares the committed archive's
+  digest with the carry's modules. The server reads the archive with Python's
+  standard library.
 - Every module is served under its build, `/b/<stamp>/<name>`. `index.html`
   names its entry that way, so each relative import, the run's
   `./app.mjs?place=N` included, carries the build. An import map before the
