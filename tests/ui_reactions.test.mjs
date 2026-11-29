@@ -47,7 +47,7 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   const item = { id: 'm', author_id: 'aim-core', reactions: reactions({ thumbs: [{ actor_id: 'dan' }, { actor_id: 'tony' }] }) };
   paintReactions(c, item, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-count mine', '👍 2dan, you', 'thumb']]);
-  assert.equal(line(c).children[0].title, '👍 dan, you: read and understood');
+  assert.equal(line(c).children[0].title, 'Thumbs-up: dan, you. Press to take yours off.');
   assert.equal(line(c).children[0].tagName, 'BUTTON');
   assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'true');
   assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: dan, you. Press to take yours off.');
@@ -55,11 +55,13 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   const { doc: d2, card: other } = card();
   paintReactions(other, item, 'eve', 'human', d2);
   assert.deepEqual(parts(other), [['reaction-count', '👍 2dan, tony', 'thumb']]);
+  assert.equal(line(other).children[0].title, 'Thumbs-up: dan, tony. Press to add yours.');
   assert.equal(line(other).children[0].getAttribute('aria-pressed'), 'false');
   // The author's own message: the count reads, but is no press.
   const { doc: d3, card: own } = card();
   paintReactions(own, item, 'aim-core', 'agent', d3);
   assert.deepEqual(parts(own), [['reaction-count', '👍 2dan, tony', null]]);
+  assert.equal(line(own).children[0].title, 'Thumbs-up: dan, tony.');
   assert.equal(line(own).children[0].tagName, 'SPAN');
 });
 

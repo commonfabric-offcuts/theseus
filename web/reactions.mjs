@@ -89,8 +89,8 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     }
     const words = names ? `Thumbs-up: ${names}.` : 'Thumbs-up: none yet.';
     const action = mine ? 'Press to take yours off.' : 'Press to add yours.';
-    count.title = names ? `👍 ${names}: read and understood` : 'Give the first thumbs-up';
-    count.setAttribute('aria-label', allowed ? `${words} ${action}` : words);
+    count.title = allowed ? `${words} ${action}` : words;
+    count.setAttribute('aria-label', count.title);
     if (allowed) {
       count.type = 'button';
       count.dataset.react = 'thumb';

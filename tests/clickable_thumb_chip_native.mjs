@@ -81,6 +81,7 @@ try {
       assert.equal(await ghost.isVisible(), false, key);
       assert.equal(await card(ownPlain).locator('.reaction-first').count(), 0);
       assert.match(await card(own).locator('span.reaction-count').getAttribute('aria-label'), /aim-ux/);
+      assert.equal(await card(own).locator('span.reaction-count').getAttribute('title'), 'Thumbs-up: aim-ux.');
       assert.equal(await count(own).count(), 0);
       assert.equal(await staleChip.getAttribute('aria-pressed'), 'false');
       assert.match(await staleChip.getAttribute('aria-label'), /before the latest edit/);
@@ -110,7 +111,7 @@ try {
       // Adding yours to someone else's count, via keyboard on laptop and a tap on phone.
       const chip = count(others);
       await waitForPress(chip, false);
-      assert.match(await chip.getAttribute('title'), /aim-ux/);
+      assert.equal(await chip.getAttribute('title'), 'Thumbs-up: aim-ux. Press to add yours.');
       assert.match(await chip.getAttribute('aria-label'), /Press to add yours/);
       if (phone) await chip.tap();
       else if (coherentLook) await chip.click();
@@ -118,6 +119,7 @@ try {
       await waitForPress(chip, true);
       if (!phone && !coherentLook) assert.equal(await chip.evaluate(node => node === document.activeElement), true);
       assert.equal(await chip.locator('.reaction-number').textContent(), '2');
+      assert.match(await chip.getAttribute('title'), /aim-ux, you\. Press to take yours off\.$/);
       assert.match(await chip.getAttribute('aria-label'), /you.*Press to take yours off/);
       assert.equal(await hoverThumb.getAttribute('aria-pressed'), 'true');
       if (coherentLook && engine === 'chromium') {
