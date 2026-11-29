@@ -4749,8 +4749,8 @@ async function initialize() {
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
     search: {
       scopeName: () => here.title,
-      read: async (query, kinds, limit, current) => {
-        const answer = checkedView(await api.view('search', { query, workspace_id: topic.workspace_id, kinds, limit },
+      read: async (query, kinds, limit, current, more) => {
+        const answer = checkedView(await api.view('search', { query, workspace_id: topic.workspace_id, kinds, limit, ...(more ? { more } : {}) },
           { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
         const dossiers = answer.groups.find(group => group.kind === 'dossier');
         if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
