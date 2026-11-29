@@ -92,12 +92,15 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  const {doc,host}=fixture(),get=id=>doc.byId(id);for(const id of ['updates-status','updates-message','updates-retry'])get(id);
  const notice=get('updates-status');notice.className='notice';host.append(notice);notice.append(get('updates-message'),get('updates-retry'));
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body);
- let reconnects=0;const update=vm.runInNewContext(body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,dossierHeads:null,views:null,run:fn=>fn(),reconnect:()=>reconnects++});
+ let reconnects=0, clearedDossiers=0;
+ const update=vm.runInNewContext(body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,
+  dossierHeads:null,views:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++});
  update({kind:'retry',code:'SERVER_BUSY',message:''});assert.equal(notice.hidden,true);
  update({kind:'retry'});assert.equal(notice.hidden,false);assert.equal(get('updates-retry').textContent,'Retry updates');assert.equal(get('updates-retry').hidden,false);
  const close=notice.querySelector('button.page-notice-close');assert.ok(close);close.onclick();
  for(const kind of ['current','retry','manual','authority','forbidden','reconnect']){update({kind,message:'Manual state'});assert.equal(notice.hidden,true,kind);}
  assert.equal(reconnects,1,'underlying recovery still runs after presentation is closed');
+ assert.equal(clearedDossiers,1,'authority loss clears the roster even if the update notice was closed');
 });
 
 test('1036 actual WakeLights paint keeps a dismissed wake warning hidden across fresh wake facts',()=>{
