@@ -34,9 +34,14 @@ function measure(line, kind) {
   const glyph = range.getBoundingClientRect();
   const slot = star.getBoundingClientRect();
   const lineBox = line.getBoundingClientRect();
+  const timestamp = line.querySelector('.message-time');
+  const edit = line.querySelector('.message-header-tail > .message-edited');
   const overlap = Math.min(last.right, glyph.right) - Math.max(last.left, glyph.left);
   return {
     label: label.textContent, name: name.textContent, nameLines,
+    editPrefix: edit?.textContent.slice(0, 2),
+    timeSuffix: timestamp.textContent.trimEnd().slice(-1),
+    editBelowTime: edit ? edit.getBoundingClientRect().top > timestamp.getBoundingClientRect().top + 1 : false,
     sameLine: glyph.top < last.bottom && glyph.bottom > last.top,
     overlap, gap: slot.left - last.right, left: slot.left - lineBox.left, top: slot.top - lineBox.top, width: slot.width, height: slot.height,
     font: parseFloat(getComputedStyle(star).fontSize), visibility: getComputedStyle(star).visibility,
@@ -122,6 +127,11 @@ try {
           if (!baseline) {
             assert.equal(lit.name, name);
             if (kind === 'time') assert.match(lit.label, / PM\b/);
+            else {
+              assert.equal(lit.editPrefix, '·\u00a0', 'the separator travels with Edited');
+              assert.notEqual(lit.timeSuffix, '·', 'the timestamp has no trailing separator');
+            }
+            if (phone && kind === 'edited') assert.equal(lit.editBelowTime, true, 'Edited wraps to the next line');
             assert.equal(lit.sameLine, true, kind + ' and star stay together');
             assert.ok(lit.gap >= lit.font * 0.3 - 0.25, JSON.stringify(lit));
             assert.ok(lit.overlap < 0, JSON.stringify(lit));
