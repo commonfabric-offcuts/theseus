@@ -4,7 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [out] = process.argv.slice(2);
+const [out, ...options] = process.argv.slice(2);
+const interrupt = options.includes('--interrupt'), widths = options.includes('--desktop') ? [1280] : [1280, 390];
 assert.ok(out);
 await mkdir(out, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -24,13 +25,21 @@ try {
     seeded.unshift(answer.result.message_id);
   }
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const width of [1280, 390]) {
+  for (const width of widths) {
     const phone = width === 390;
     const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 },
       colorScheme: 'light', isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(14000);
     const errors = [];
+    let windowConnectionLost = interrupt, lost = 0;
+    await page.route('**/api/view', async route => {
+      const query = route.request().postDataJSON();
+      if (windowConnectionLost && query.name === 'topic_dossier_counts' && query.args.window?.through === null) {
+        lost++;
+        await route.abort('connectionreset');
+      } else await route.continue();
+    });
     page.on('pageerror', error => errors.push(error.message));
     const dossiers = id => page.locator('#messages .reply-stack[data-stack="' + id + '"]');
     const responseTo = (name, args) => page.waitForResponse(response => {
@@ -56,6 +65,21 @@ try {
       }
       assert.equal(terminal, null);
       assert.ok(pages >= 37);
+      if (interrupt) {
+        const retry = page.getByRole('button', { name: 'Retry finding missing dossiers', exact: true });
+        await retry.waitFor();
+        assert.equal(lost, 1, 'the first gap projection response lost its connection');
+        assert.equal(await page.locator('.topic-dossier-count').textContent(), '300 of 301 shown');
+        assert.equal(await page.locator('.topic-dossier-gap').count(), 0);
+        assert.equal(await earlier.count(), 0);
+        await retry.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(out, width + '-retry-missing-dossiers.png'), animations: 'disabled' });
+        const rechecked = responseTo('topic_dossier_counts', args => args.window?.through === null);
+        windowConnectionLost = false;
+        await press(retry);
+        assert.ok((await (await rechecked).json()).gaps.length);
+        await retry.waitFor({ state: 'detached' });
+      }
       await page.waitForFunction(() => document.querySelector('.topic-dossier-gap')?.isConnected);
       assert.equal(await page.locator('.topic-dossier-count').textContent(), '300 of 301 shown');
       const gap = page.locator('#messages > .topic-dossier-gap');
@@ -82,7 +106,7 @@ try {
       const records = await page.evaluate(() => window[Symbol.for('theseus.topicWorkingSet')]());
       assert.ok(records.fullRecords <= 300, JSON.stringify(records));
       assert.deepEqual(errors, []);
-      report.cases.push({ width, pages, anchor, recovered: missing, fullRecords: records.fullRecords });
+      report.cases.push({ width, pages, anchor, recovered: missing, fullRecords: records.fullRecords, lost });
     } catch (error) {
       await page.screenshot({ path: join(out, width + '-failure.png') }).catch(() => {});
       throw error;

@@ -1852,7 +1852,7 @@ function queueWindowEvictions(ids) {
   for (const id of ids) windowEvictions.add(id);
   if (views?.dossierPaging && ids.length) {
     views.dossierPaging.hasEvicted = true;
-    queueMicrotask(refreshDossierCounts);
+    queueMicrotask(() => refreshDossierCounts(true));
   }
 }
 function releaseWindowReferences() {
@@ -1936,11 +1936,14 @@ function paintWindowGaps() {
     count.textContent = `${shown} of ${total} shown`;
     controls.unshift(count);
   }
-  if (dossierPaging?.cursor) {
-    const older = before.get('dossiers') ?? node('button', 'Show earlier dossiers');
+  if (dossierPaging?.cursor || dossierPaging?.gapReadFailed) {
+    const older = before.get('dossiers') ?? node('button');
+    const retry = dossierPaging.gapReadFailed;
+    const label = retry ? 'Retry finding missing dossiers' : 'Show earlier dossiers';
+    if (older.textContent !== label) older.textContent = label;
     older.type = 'button'; older.dataset.windowGap = 'dossiers';
-    older.disabled = Boolean(dossierPaging.flight);
-    older.onclick = event => run(() => loadEarlierDossiers(event.detail === 0));
+    older.disabled = Boolean(retry ? dossierPaging.countFlight : dossierPaging.flight);
+    older.onclick = retry ? () => run(refreshDossierCounts) : event => run(() => loadEarlierDossiers(event.detail === 0));
     controls.unshift(older);
   }
   if (views.windowPressure) {
@@ -3625,35 +3628,53 @@ function paintDossierGaps() {
   for (const [id, control] of paging.gapButtons) if (!next.has(id)) control.remove();
   paging.gapButtons = next;
 }
-function refreshDossierCounts() {
+function refreshDossierCounts(scopeOnly = false) {
   const paging = views?.dossierPaging;
   if (!paging || !registry || registry.disposed || topicUnavailable || authorityReviewPending()) return;
+  if (paging.countFlight) {
+    if (!scopeOnly || JSON.stringify(dossierWindow(paging)) !== paging.countReadingWindow) paging.countDirty = true;
+    return paging.countFlight;
+  }
   paging.countDirty = true;
-  if (paging.countFlight) return;
   const access = listAccessEpoch;
   paging.countFlight = (async () => {
-    while (paging.countDirty && !retired && openDossierPage(paging, access)) {
+    while (paging.countDirty && openDossierPage(paging, access)) {
       paging.countDirty = false;
       const scope = dossierWindow(paging);
-      const answer = checkedView(await registry.cleanup.list(options =>
-        api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }) }, options)), bootstrap.instance_id);
-      if (!openDossierPage(paging, access)) return;
-      keepListAnchor(() => {
-        paintDossierCounts(answer, paging);
-        if (scope && answer.commit_seq >= paging.countAt && JSON.stringify(dossierWindow(paging)) === JSON.stringify(scope)) {
-          if (!Array.isArray(answer.gaps) || answer.gaps.some(gap => (gap.after !== null && !scope.root_ids.includes(gap.after)) ||
-            !dossierCursor(gap.cursor) || !dossierCursor(gap.through) || gap.through === null ||
-            !Number.isSafeInteger(gap.count) || gap.count < 1 ||
-            !(gap.first_ms === null && gap.last_ms === null ||
-              Number.isSafeInteger(gap.first_ms) && Number.isSafeInteger(gap.last_ms) &&
-              gap.first_ms >= -8640000000000000 && gap.first_ms <= gap.last_ms && gap.last_ms <= 8640000000000000)))
-            throw Error('The missing dossier ranges could not be confirmed.');
-          paging.gaps = answer.gaps;
-          paintDossierGaps();
+      paging.countReadingWindow = JSON.stringify(scope);
+      try {
+        const answer = checkedView(await registry.cleanup.list(options =>
+          api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }) }, options)), bootstrap.instance_id);
+        if (!openDossierPage(paging, access)) return;
+        keepListAnchor(() => {
+          paintDossierCounts(answer, paging);
+          if (scope && answer.commit_seq >= paging.countAt && JSON.stringify(dossierWindow(paging)) === paging.countReadingWindow) {
+            if (!Array.isArray(answer.gaps) || answer.gaps.some(gap => (gap.after !== null && !scope.root_ids.includes(gap.after)) ||
+              !dossierCursor(gap.cursor) || !dossierCursor(gap.through) || gap.through === null ||
+              !Number.isSafeInteger(gap.count) || gap.count < 1 ||
+              !(gap.first_ms === null && gap.last_ms === null ||
+                Number.isSafeInteger(gap.first_ms) && Number.isSafeInteger(gap.last_ms) &&
+                gap.first_ms >= -8640000000000000 && gap.first_ms <= gap.last_ms && gap.last_ms <= 8640000000000000)))
+              throw Error('The missing dossier ranges could not be confirmed.');
+            paging.gaps = answer.gaps;
+            paging.gapReadFailed = false;
+            paintDossierGaps();
+            paintWindowGaps();
+          }
+        });
+      } catch {
+        if (scope && openDossierPage(paging, access)) {
+          paging.gapReadFailed = true;
+          keepListAnchor(paintWindowGaps);
         }
-      });
+      }
     }
-  })().catch(() => {}).finally(() => { paging.countFlight = null; });
+  })().finally(() => {
+    paging.countFlight = null;
+    if (paging.gapReadFailed && openDossierPage(paging, access)) keepListAnchor(paintWindowGaps);
+  });
+  if (paging.gapReadFailed) keepListAnchor(paintWindowGaps);
+  return paging.countFlight;
 }
 function openDossierPage(paging, access) {
   return paging === views?.dossierPaging && access === listAccessEpoch && !retired && !topicUnavailable &&
@@ -3688,7 +3709,7 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   if (!recovering) paging.cursor = cursor;
   paintDossierCounts(page, paging);
   paintViews('messages');
-  if (paging.hasEvicted) refreshDossierCounts();
+  if (paging.hasEvicted) refreshDossierCounts(true);
   return true;
 }
 function dossierSection(root) {
@@ -4987,7 +5008,7 @@ async function initialize() {
     end: dossierPaging ? () => windowGapHost?.querySelector('[data-window-gap="dossiers"]') : null,
     ready: () => !retired && laidOut && !topicUnavailable && !registry.disposed &&
     document.visibilityState === 'visible' && !authorityReviewPending() &&
-    (dossierPaging ? dossierPaging.cursor && !dossierPaging.flight : views.olderCursor !== null && !listLoads.has('messages')) &&
+    (dossierPaging ? dossierPaging.cursor && !dossierPaging.flight && !dossierPaging.gapReadFailed : views.olderCursor !== null && !listLoads.has('messages')) &&
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
     load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());

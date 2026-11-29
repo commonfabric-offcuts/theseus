@@ -521,3 +521,8 @@ the visited window, giving its exact dossier count, date span, adjacent
 retained root and paging bounds. The browser places one control at each
 range. A `topic_dossiers` read with the range's `cursor` and `through`
 loads a bounded page into that position independently of earlier paging.
+
+If the missing-range read fails, the feed end offers **Retry finding missing
+dossiers**. A retry rereads the retained window and restores its range
+controls. Reaching the earlier-page frontier remains complete even when
+that separate read needs a retry.
