@@ -41,6 +41,18 @@ def read_merge(merge):
 def item(name):
     raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
     return json.JSONDecoder().raw_decode(raw)[0]['item']
+
+def before_merge(attempt):
+    receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
+    observed = item(receipt)
+    carry_read = None
+    if not REUSE_COMBINE and not (observed.get('piece') or {}).get('freeze') and 'carry_read' in SPEC:
+        ref = SPEC['carry_read']
+        raw = run(CLI + ['read', ref['topic'], '--after', str(ref['seq'] - 1), '--limit', '1'])
+        carry_read = decisions.message_from_read([json.loads(line) for line in raw.splitlines() if line.strip()],
+                                                 ref['id'])
+    return decisions.merge_authority(SPEC, observed, REUSE_COMBINE, carry_read)
+
 def stage(name, argv):
     # Stage moves may need fable's authority; a refusal is recorded, never worked around.
     try: (OUT/name).write_text(run(CLI+argv)); return True
@@ -218,16 +230,12 @@ try:
     assert rehearsal.returncode==0, 'the upgrade rehearsal on the fresh backup failed; nothing was merged or stopped'
     # The runner must be one the deploy can see before anything is merged: a refusal here changes nothing.
     print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
-    # The piece's stage is read again right before the merge. A stage move after the preflight's read (a successor freeze
-    # passes the piece through Review) would otherwise leave a merged PR whose combine is refused, with nothing deployed.
-    if PIECE:
-        _stage=item('ITEM-STAGE-PREMERGE.json')['stage']['stage_id']
-        assert _stage in (('combine','checks') if REUSE_COMBINE else ('wait',)), ('the piece left Wait before the merge; nothing was merged', _stage)
     phase='merge'
     pr=github_commands.merge_pull(
         ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
          '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
         read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
+        before_merge=before_merge,
     )
     save('MERGED.json',pr)
     merge=pr['mergeCommit']['oid']

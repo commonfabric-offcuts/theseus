@@ -69,6 +69,36 @@ def proof(spec, piece, carry_read=None):
         freeze.get('by') or 'fable', clock(freeze['at_ms']))
 
 
+def merge_authority(spec, current, reuse_combine, carry_read=None):
+    """Validate the bound piece and return the candidate authorization to compare on retry."""
+    piece = current.get('piece') or {}
+    kind = 'release' if reuse_combine else 'piece'
+    if (piece.get('id') != spec['piece'] or piece.get('kind') != kind
+            or (piece.get('topic') or {}).get('id') != spec['topic']
+            or sorted(piece.get('items') or []) != sorted(spec['items'])):
+        raise RuntimeError('The landing item is no longer in its bound piece and topic')
+    stage = (current.get('stage') or {}).get('stage_id')
+    if reuse_combine:
+        if stage not in ('combine', 'checks'):
+            raise RuntimeError(f'The release piece left Combine and Checks (current stage: {stage})')
+        commit = piece.get('commit')
+        candidate = piece.get('train_candidate')
+        freeze = piece.get('freeze')
+        freeze_head = (freeze or {}).get('head_commit')
+        bound_candidate = (commit == spec['source'] or candidate == spec['source']
+                           or (len(spec['items']) == 1 and freeze_head in (spec['approved_head'], spec['source'])))
+        if (str(piece.get('release_number')) != str(spec['release'])
+                or commit not in (None, spec['source'])
+                or candidate not in (None, spec['source'])
+                or not bound_candidate):
+            raise RuntimeError('The release piece no longer names the approved landing candidate')
+        return freeze, commit, candidate, piece.get('train_sources')
+    if stage != 'wait':
+        raise RuntimeError(f'The piece left Wait (current stage: {stage})')
+    proof(spec, piece, carry_read)
+    return piece.get('freeze'), piece.get('approval'), carry_read
+
+
 def message_from_read(rows, message_id):
     """One message as a --json read returned it, whole, or None when the read does not hold it.
 

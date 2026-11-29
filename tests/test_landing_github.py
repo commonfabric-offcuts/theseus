@@ -11,12 +11,15 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools' / 'landing'))
+import decisions
 import github_commands as github
 
 BASE, HEAD, MERGE, TREE = ('a' * 40, 'b' * 40, 'c' * 40, 'd' * 40)
 BRANCH = 'release/first'
 PR = 42
 TRANSIENT = (1, '', 'HTTP 504: Gateway Timeout')
+SPEC = dict(piece='p-landing', topic='t-landing', items=[133], release=115,
+            approved_head=HEAD, source=HEAD)
 
 
 def pull(state, **changes):
@@ -26,11 +29,19 @@ def pull(state, **changes):
     return (0, json.dumps(value), '')
 
 
+def board_item(stage='wait', **changes):
+    piece = dict(id=SPEC['piece'], kind='piece', topic={'id': SPEC['topic']}, items=SPEC['items'],
+                 freeze={'head_commit': HEAD, 'at_ms': 1000}, approval={'at_ms': 2000, 'seq': 10})
+    piece.update(changes)
+    return dict(piece=piece, stage={'stage_id': stage})
+
+
 class GitHubCommands(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
+        self.gate_attempts = []
         self.gh = self.root / 'gh'
         self.gh.write_text(f'#!{sys.executable}\n' + '''\
 import json
@@ -64,17 +75,22 @@ sys.exit(status)
     def read(self):
         return github.read_command([str(self.gh), 'pr', 'view', str(PR)])
 
-    def merge(self, parents=(BASE, HEAD), tree=TREE):
+    def merge(self, parents=(BASE, HEAD), tree=TREE, board=None, reuse_combine=False):
         checked = []
 
         def read_merge(oid):
             checked.append(oid)
             return parents, tree
 
+        def before_merge(attempt):
+            self.gate_attempts.append(attempt)
+            observed = board(attempt) if board else board_item()
+            return decisions.merge_authority(SPEC, observed, reuse_combine)
+
         pr = github.merge_pull(
             [str(self.gh), 'pr', 'merge', str(PR), '--match-head-commit', HEAD],
             lambda: json.loads(self.read()), number=PR, branch=BRANCH, base=BASE, head=HEAD,
-            tree=TREE, read_merge=read_merge,
+            tree=TREE, read_merge=read_merge, before_merge=before_merge,
         )
         self.assertEqual(checked, [MERGE])
         return pr
@@ -115,13 +131,59 @@ sys.exit(status)
 
     def test_timeout_after_commit_reuses_the_verified_merge(self):
         self.responses(TRANSIENT, pull('MERGED'))
-        self.assertEqual(self.merge()['state'], 'MERGED')
+        board = lambda attempt: board_item(stage='wait' if attempt == 1 else 'review')
+        self.assertEqual(self.merge(board=board)['state'], 'MERGED')
         self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']])
+        self.assertEqual(self.gate_attempts, [1])
 
     def test_open_pr_at_approved_head_retries_merge_once(self):
         self.responses(TRANSIENT, pull('OPEN'), TRANSIENT, pull('MERGED'))
         self.assertEqual(self.merge()['state'], 'MERGED')
         self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']] * 2)
+        self.assertEqual(self.gate_attempts, [1, 2])
+
+    def test_open_pr_does_not_retry_if_the_piece_left_wait(self):
+        self.responses(TRANSIENT, TRANSIENT, pull('OPEN'))
+
+        with self.assertRaisesRegex(RuntimeError, 'left Wait'):
+            self.merge(board=lambda attempt: board_item(stage='wait' if attempt == 1 else 'review'))
+        self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view'], ['pr', 'view']])
+        self.assertEqual(self.gate_attempts, [1, 2])
+
+    def test_open_pr_cannot_retry_after_its_piece_or_approved_candidate_changes(self):
+        for changes, error, text in (
+            ({'id': 'p-successor'}, RuntimeError, 'bound piece'),
+            ({'freeze': {'head_commit': 'e' * 40}}, ValueError, 'not the landing head'),
+            ({'approval': None}, ValueError, 'no approval'),
+            ({'approval': {'at_ms': 3000, 'seq': 11}}, RuntimeError, 'board approval changed'),
+        ):
+            with self.subTest(changes=changes):
+                (self.root / 'calls').write_text('')
+                self.responses(TRANSIENT, pull('OPEN'))
+                with self.assertRaisesRegex(error, text):
+                    self.merge(board=lambda attempt: board_item(**(changes if attempt == 2 else {})))
+                self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']])
+
+    def test_combined_release_can_retry_in_checks_with_the_same_candidate(self):
+        self.responses(TRANSIENT, pull('OPEN'), (0, 'merged', ''), pull('MERGED'))
+
+        def board(attempt):
+            return board_item(stage='combine' if attempt == 1 else 'checks', kind='release',
+                              release_number=SPEC['release'], commit=HEAD, approval=None)
+
+        self.assertEqual(self.merge(board=board, reuse_combine=True)['state'], 'MERGED')
+        self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']] * 2)
+
+    def test_combined_release_cannot_retry_for_a_different_candidate(self):
+        self.responses(TRANSIENT, pull('OPEN'))
+
+        def board(attempt):
+            return board_item(stage='checks', kind='release', release_number=SPEC['release'],
+                              commit=HEAD if attempt == 1 else 'e' * 40, approval=None)
+
+        with self.assertRaisesRegex(RuntimeError, 'approved landing candidate'):
+            self.merge(board=board, reuse_combine=True)
+        self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']])
 
     def test_open_pr_after_two_failures_stops(self):
         self.responses(TRANSIENT, pull('OPEN'), TRANSIENT, pull('OPEN'))

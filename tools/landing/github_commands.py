@@ -61,9 +61,14 @@ class RetryingClient:
         return retry_read(lambda: self.client.get(path), self.failure)
 
 
-def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge):
+def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, before_merge):
     """Recover a committed merge, or retry once after a transient failure and a fresh OPEN read."""
     for attempt in range(2):
+        authority = before_merge(attempt + 1)
+        if attempt == 0:
+            first_authority = authority
+        elif authority != first_authority:
+            raise RuntimeError('The board approval changed before the merge retry')
         failure = None
         try:
             print(run(argv), flush=True)
