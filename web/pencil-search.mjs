@@ -104,7 +104,8 @@ export class PencilSearch {
       const existing = new Set(group.results.map(row => row.id));
       const results = [...group.results, ...next.results.slice(0, MORE_LIMIT).filter(row => !existing.has(row.id))];
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
-      this.paint(groups, { partial: answer.partial, selectedIndex });
+      const selected = this.rows[this.index];
+      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
@@ -113,7 +114,7 @@ export class PencilSearch {
     }
   }
 
-  paint(groups, { words = '', partial = false, selectedIndex = 0 } = {}) {
+  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null } = {}) {
     this.groups = groups;
     this.rows = []; this.options = []; this.index = -1;
     const nodes = groups.map(group => this.group(group, partial));
@@ -122,7 +123,13 @@ export class PencilSearch {
     this.list.hidden = !this.rows.length;
     this.list.replaceChildren(...nodes);
     this.status.textContent = partial ? PARTIAL : words;
-    if (this.rows.length) this.select(Math.min(selectedIndex, this.rows.length - 1), selectedIndex > 0);
+    if (this.rows.length) {
+      const retained = selected ? this.rows.findIndex(row => selected.more
+        ? row.more?.kind === selected.more.kind
+        : row.kind === selected.kind && row.id === selected.id) : -1;
+      const index = retained >= 0 ? retained : Math.min(selectedIndex, this.rows.length - 1);
+      this.select(index, index > 0);
+    }
   }
 
   group(group, partial) {
@@ -227,7 +234,10 @@ export class PencilSearch {
   choose(index) {
     const row = this.rows[index];
     if (!row || !this.active || !this.current()) return;
-    if (row.more) return this.more(row.more, index);
+    if (row.more) {
+      this.select(index);
+      return this.more(row.more, index);
+    }
     this.setActive(false);
     this.open(row);
   }

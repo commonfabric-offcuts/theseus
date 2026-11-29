@@ -96,7 +96,7 @@ async function verify(page, origin, run) {
   await page.unroute('**/api/view', partialRoute);
 
   let release;
-  const hold = new Promise(resolve => { release = resolve; });
+  let hold = new Promise(resolve => { release = resolve; });
   await page.route('**/api/view', async route => {
     if (searchRequest(route.request())?.more) await hold;
     await route.continue();
@@ -115,6 +115,22 @@ async function verify(page, origin, run) {
     release();
     await status.filter({ hasText: 'Nothing in Isolated wiring matches "searchphrasewithnomatch".' }).waitFor();
     assert.equal(await options.count(), 0);
+
+    hold = new Promise(resolve => { release = resolve; });
+    await query.fill('ridge');
+    await showAll.waitFor();
+    await query.press('ArrowUp');
+    const selectionPage = page.waitForRequest(request => Boolean(searchRequest(request)?.more));
+    await query.press('Enter');
+    await selectionPage;
+    await query.press('ArrowUp');
+    const fifth = await options.nth(4).getAttribute('id');
+    assert.equal(await query.getAttribute('aria-activedescendant'), fifth);
+    release();
+    await showMore.waitFor();
+    assert.equal(await query.getAttribute('aria-activedescendant'), fifth, 'the fifth topic stays selected when the next page arrives');
+    await query.press('Enter');
+    await page.waitForURL(url => url.searchParams.get('topic') === 't-148-36');
   } finally { release(); }
 
   run.requests = calls;
