@@ -32,10 +32,16 @@ try {
     const page = await context.newPage(), pageErrors = [];
     page.setDefaultTimeout(5000); page.on('pageerror', e => pageErrors.push(e.message));
     await page.goto(`${origin}/?topic=t1`); await page.locator('body[data-ready=true]').waitFor();
-    const message = page.locator('#inline-kind-message'), note = page.locator('#inline-kind-note-card'), field = page.locator('#inline-writing-body');
+    const tabs = {
+      message: page.locator('#inline-kind-message'),
+      note: page.locator('#inline-kind-note-card'),
+      search: page.locator('#inline-kind-search'),
+    };
+    const last = await tabs.search.count() ? 'search' : 'note';
+    const field = page.locator('#inline-writing-body');
     await field.fill('965 kept writing');
-    const pick = async kind => { const el = kind === 'message' ? message : note; if (width === 390) await el.tap(); else await el.click(); };
-    const checked = async kind => { assert.equal(await (kind === 'message' ? message : note).getAttribute('aria-selected'), 'true'); };
+    const pick = async kind => { if (width === 390) await tabs[kind].tap(); else await tabs[kind].click(); };
+    const checked = async kind => { assert.equal(await tabs[kind].getAttribute('aria-selected'), 'true'); };
     async function check(name, act) {
       let error; const before = await snapshot(page);
       try { await act(); assert.deepEqual(pageErrors, []); } catch (caught) { error = caught.stack; }
@@ -44,13 +50,17 @@ try {
       if (error) await page.screenshot({ path: `${evidence}/${engine}-${width}-${colorScheme}-${name}.png` });
       await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
     }
-    await check('single-right-at-note-stops', async () => { await pick('note'); await page.keyboard.press('ArrowRight'); await checked('note'); assert.equal((await snapshot(page)).active, 'inline-kind-note-card'); });
+    await check('single-right-at-final-tab-stops', async () => {
+      await pick('note'); await page.keyboard.press('ArrowRight'); await checked(last);
+      await page.keyboard.press('ArrowRight'); await checked(last);
+      assert.equal((await snapshot(page)).active, await tabs[last].getAttribute('id'));
+    });
     await check('single-step-pointer-and-ends', async () => {
       await pick('message'); await page.keyboard.press('ArrowRight'); await checked('note');
       assert.equal((await snapshot(page)).active, 'inline-kind-note-card');
       await page.keyboard.press('ArrowLeft'); await checked('message');
       await page.keyboard.press('ArrowLeft'); await checked('message');
-      await page.keyboard.press('End'); await checked('note'); await page.keyboard.press('Home'); await checked('message');
+      await page.keyboard.press('End'); await checked(last); await page.keyboard.press('Home'); await checked('message');
       await pick('note'); await checked('note'); await pick('message'); await checked('message');
     });
     for (const key of ['ArrowUp', 'ArrowDown', 'Tab', 'Escape']) await check(`${key}-leaves`, async () => {

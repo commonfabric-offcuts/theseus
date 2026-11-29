@@ -32,9 +32,17 @@ async function fresh(context, origin, errors) {
 async function checkSheet({ page, sheet, field, query, results, tab }, { message, width, capture }) {
   const jump = 'aperture';
   const draft = 'Title of an unfinished message\nKeep these words.';
-  await page.locator('#new-message').click();
+  assert.equal(await sheet.evaluate(node => node.open), false);
   await field.fill(draft);
   await field.evaluate(node => node.setSelectionRange(3, 8, 'backward'));
+  await field.press('Alt+s');
+  assert.equal(await sheet.evaluate(node => node.open), true);
+  assert.equal(await query.evaluate(node => document.activeElement === node), true);
+  await query.press('Tab');
+  assert.equal(await tab('Dossier').getAttribute('aria-selected'), 'true');
+  assert.deepEqual(await field.evaluate(node => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection]),
+    [draft, 3, 8, 'backward'], 'Option-S preserves a selection in the resting composer');
+
   await field.press('Tab');
   assert.equal(await tab('Note').getAttribute('aria-selected'), 'true');
   await field.press('Tab');
