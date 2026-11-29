@@ -28,7 +28,7 @@ import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdat
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
-import { Api, busyCode, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
+import { Api, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
@@ -562,17 +562,20 @@ function placeSubmittedWriting(editor, item) {
     const id = item.receipt.result.message_id;
     if (!current()) return false;
     if (!views.messages.has(id)) {
-      let seq = item.receipt.result.seq;
-      if (!Number.isSafeInteger(seq) || seq < 1) {
-        const source = checkedView(await foregroundRead(registry.cleanup, options => api.view('source', { kind: 'message', id }, { ...options, timing }), current), bootstrap.instance_id);
-        if (!current() || source.source_ref?.id !== id || source.topic_id !== item.topicId) return false;
-        seq = source.seq;
-      }
-      if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Check confirmation.');
-      const cursor = seq + 1;
-      const page = checkedView(await foregroundRead(registry.cleanup, options => api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing }), current), bootstrap.instance_id);
-      if (!current()) return false;
-      views.messagesPage(page, { anchored: true, cursor });
+      const placement = await foregroundRead(registry.cleanup, async options => {
+        let seq = item.receipt.result.seq;
+        if (!Number.isSafeInteger(seq) || seq < 1) {
+          const source = checkedView(await api.view('source', { kind: 'message', id }, { ...options, timing }), bootstrap.instance_id);
+          if (!current() || source.source_ref?.id !== id || source.topic_id !== item.topicId) return null;
+          seq = source.seq;
+        }
+        if (!Number.isSafeInteger(seq) || seq < 1) throw Error('The sent message could not be placed. Show the sent reply to try again.');
+        const cursor = seq + 1;
+        const page = checkedView(await api.view('topic_messages', { topic_id: item.topicId, audience: 'all', direction: 'before', cursor, limit: 30 }, { ...options, timing }), bootstrap.instance_id);
+        return { page, cursor };
+      }, current);
+      if (!placement || !current()) return false;
+      views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor });
     }
     if (current()) {
       const pending = pendingSendCard(item.id);
@@ -589,7 +592,7 @@ function placeSubmittedWriting(editor, item) {
   task.then(placed => {
     if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
     registry.placingSubmissions.delete(item);
-    if (!placed && current()) paintSubmittedWriting();
+    if (!placed && current() && pendingSendCard(item.id)) paintSubmittedWriting();
   });
   return task;
 }
@@ -3634,7 +3637,7 @@ function revisionOffer(presentation) {
 function updateStatus(state) {
   if (state.kind === 'authority') { ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); }
   updateState = state;
-  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && busyCode(state.code);
+  const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '';
   $('updates-status').hidden = quiet;
   $('updates-message').textContent = state.kind === 'retry' ? 'Updates delayed. Your writing is kept. '
     : state.kind === 'authority' ? 'The runtime changed. Review your saved writing before reconnecting. '

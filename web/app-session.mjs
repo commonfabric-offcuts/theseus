@@ -1,4 +1,4 @@
-import { isBusy } from './api.mjs';
+import { isBusy, repeatBusyRead } from './api.mjs';
 import { timingCall } from './action-timing.mjs';
 import { Editor, editorKey, restoreEditor, holdsWriting, noWriting } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
@@ -275,7 +275,6 @@ export class EditorRegistry {
     session.sharedThrough = this.pages.get(key)?.through ?? 0;
     Object.defineProperties(editor, { reviewWriterId: { value: this.journal.writerId }, reviewAuthority: { get: () => session.authority } });
     session.registered = () => this.sessions.get(key) === session && !this.disposed;
-    session.confirmationPending = item => Boolean(this.confirmationWork(session, item));
     // From here this writing can be in doubt, so the page is told now, as
     // setPending tells it of every later list.
     this.scheduleRecovery(session); this.changed(editor);
@@ -323,6 +322,8 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null } = {}) {
+    // Reserve before local keeping so queued cleanup cannot overtake the open.
+    let foreground = this.cleanup.foreground();
     const token = ++this.generation;
     this.pendingOpen = token;
     this.activity();
@@ -330,10 +331,18 @@ export class EditorRegistry {
     await this.keepBeforeStep(this.interactive);
     if (this.cards?.size) await this.keepEditorsLocal([...this.cards.values()].flatMap(p => Object.values(p.editors)));
     const sourceAuthority = copy(this.runtime.current);
-    const [sourceAnswer, state] = await foregroundRead(this.cleanup, options => pairedReads([
-      this.api.view('source', sourceRef, { ...options, timing }),
-      this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
-    ]), () => !this.disposed && token === this.generation);
+    const [sourceAnswer, state] = await repeatBusyRead(async () => {
+      foreground ??= this.cleanup.foreground();
+      try {
+        return await foreground.read(options => pairedReads([
+          this.api.view('source', sourceRef, { ...options, timing }),
+          this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
+        ]));
+      } catch (error) {
+        foreground.release(); foreground = null;
+        throw error;
+      }
+    }, () => !this.disposed && token === this.generation);
     // A message the person may not read, such as a whisper they are not in, is
     // refused exactly as one that is not there (docs/whispers.md): a link to
     // either opens nothing of it, and says so in plain words (docs/links.md).
@@ -381,7 +390,7 @@ export class EditorRegistry {
     } catch (error) {
       if (token !== this.generation || this.disposed) return null;
       throw error;
-    } finally { if (this.pendingOpen === token) this.pendingOpen = null; this.activity(); }
+    } finally { foreground?.release(); if (this.pendingOpen === token) this.pendingOpen = null; this.activity(); }
   }
 
   // Escape before the Reader shows, or a page that is leaving: the open under
@@ -1049,7 +1058,7 @@ export class EditorRegistry {
     const sent = id => local.get(id)?.status === 'confirmed' || listed.get(id)?.send_status === 'committed' ||
       !unread && !listed.has(id) && local.get(id)?.status === 'prepared' && local.get(id).prepareReceipt?.result?.seq <= page.through;
     const items = [...new Map([...listed, ...local]).values()].filter(({ id }) => !sent(id) &&
-      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true && !session.confirmationPending?.(local.get(id)) && !this.asides?.has(id)), ids = new Set(items.map(item => item.id));
+      !local.has(local.get(id)?.correctedBy) && session.underWay(id) !== true && !this.asides?.has(id)), ids = new Set(items.map(item => item.id));
     const count = unread ? (ids.size ? ids.size + '+' : 'more') : ids.size;
     return { ids, items, unread, count, label: ids.size || unread ? `Review ${count} ${count === 1 ? 'reply' : 'replies'}` : null };
   }

@@ -77,7 +77,7 @@ test('1234 actual pending-card and canonical-placement painters acknowledge only
   let painted = 0;
   const doc = { activeElement: null, defaultView: { innerHeight: 900, scrollBy() {} }, getSelection: () => ({ isCollapsed: true }) };
   const host = { ownerDocument: doc, querySelectorAll: () => [] };
-  const ctx = { timingCall, keepPendingSendPlace, registry: { sessions: new Map([['editor', session]]), sessionFor: () => session, cleanup: {}, generation: 1, disposed: false },
+  const ctx = { timingCall, keepPendingSendPlace, registry: { sessions: new Map([['editor', session]]), sessionFor: () => session, cleanup: {}, placingSubmissions: new WeakSet(), generation: 1, disposed: false },
     views: { messages: new Map([['canonical', {}]]) }, topic: { id: 'topic' }, retired: false, topicUnavailable: false, authorityReviewPending: () => false,
     pendingSendCard: () => item.status === 'preparing' ? pending : null, messageEntries: new Map([['canonical', canonical]]),
     paintPendingSends: () => { painted++; }, $: () => host, bootstrap: { actor_kind: 'human' }, displayActor() {}, displayRules: () => ({}), pendingSendTarget() {},
