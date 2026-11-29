@@ -89,6 +89,8 @@ try {
       // The first thumb uses the same write and keeps its pressed state truthful while held.
       await card(first).focus();
       await ghost.waitFor();
+      assert.equal(await ghost.getAttribute('title'), 'Thumbs-up: none yet. Press to mark it read and understood.');
+      assert.equal(await ghost.getAttribute('aria-label'), await ghost.getAttribute('title'));
       if (phone) {
         const bounds = await ghost.boundingBox();
         assert.ok(bounds.width >= 44 && bounds.height >= 44);

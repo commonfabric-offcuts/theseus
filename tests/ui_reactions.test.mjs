@@ -97,6 +97,8 @@ test('a card with nothing to say carries no line, and a line already showing wha
   paintReactions(c, { ...item, reactions: reactions({ version: 5 }) }, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-first', '👍', 'thumb']]);
   assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(line(c).children[0].title, 'Thumbs-up: none yet. Press to mark it read and understood.');
+  assert.equal(line(c).children[0].getAttribute('aria-label'), line(c).children[0].title);
   paintReactions(c, { id: 'm', author_id: 'tony' }, 'tony', 'human', doc);
   assert.equal(c.children.length, 0, 'an own message with no thumbs carries no offer or line');
 });

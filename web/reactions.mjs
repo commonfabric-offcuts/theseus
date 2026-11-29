@@ -88,7 +88,8 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
       count.dataset.thumbNames = names;
     }
     const words = names ? `Thumbs-up: ${names}.` : 'Thumbs-up: none yet.';
-    const action = mine ? 'Press to take yours off.' : 'Press to add yours.';
+    const add = first ? 'Press to mark it read and understood.' : 'Press to add yours.';
+    const action = mine ? 'Press to take yours off.' : add;
     count.title = allowed ? `${words} ${action}` : words;
     count.setAttribute('aria-label', count.title);
     if (allowed) {
