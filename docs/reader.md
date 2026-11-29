@@ -147,7 +147,9 @@ A press or Tab into the field makes it the composer:
 
 - **The who chip** says in words what Send will do and who sees it:
   "Ask build-master · everyone here", or, dashed, "Whisper to build-master · only you
-  two". A press opens the who panel: the full sentence of who sees it first,
+  two". On a phone, a long recipient name is shortened with an ellipsis
+  while the action and the complete audience stay visible. A press opens
+  the who panel: the full sentence of who sees it first,
   then How (Whisper, Tell, Ask), To, and In where the reply could go to
   another topic; Done closes it. On a laptop To is the topic's people,
   tapped to name them, and a field for anyone else; on a phone naming is
@@ -374,16 +376,15 @@ written. Whether it whispers, tells or asks follows the composer's own rule
 (docs/whispers.md): a Tell unless the person presses Whisper or Ask, and a
 reply to a whisper, to its one agent, a whisper.
 
-**The line under the chip** says who it goes to as it is typed, in the
-composer's quiet words: "To auditor", "To auditor and build-master", or the
+**The line under the chip** says who it goes to as it is typed on a laptop,
+in the composer's quiet words: "To auditor", "To auditor and build-master", or the
 default, "To build-master" for a reply to build-master and "To everyone here" for the
 topic (`web/whisper-choice.mjs` `toWords`). The chip, Send's word and the
 who panel's sentence follow the same names; the who panel's chips still
-show who was named by a tap, and the name field still names them. The line
-is small type set close under the chip, adding no gap of its own, and on a
-phone the composer's padding gives a little, so it costs the message little
-more than its own words: with a long reply, a phone with the keyboard up
-still shows 7 lines of the message and a stacked laptop Reader 17
+show who was named by a tap, and the name field still names them. On a phone,
+the Reader shows the chip alone where this line would repeat it. With a long
+reply, a phone with the keyboard up still shows 7 lines of the message and a
+stacked laptop Reader 17
 (`web/aim.css`; the floors are the `native-compose` "phone …" and "laptop
 stacked …" cases).
 

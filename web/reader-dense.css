@@ -134,3 +134,11 @@ dialog#reader[open]:not([data-card-reply]){
 dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer{box-sizing:border-box;height:calc(100% - 1.3rem);margin:.6rem .7rem .7rem .3rem}
 dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer textarea{padding:.3rem .1rem;border-radius:0;background:transparent}
 }
+
+@media (max-width: 760px) {
+  #reader-composer > .compose-head:has(> .who-chip:not([hidden])) > .to-note { display: none; }
+  #reader-composer .who-chip-label { display: flex; min-width: 0; }
+  #reader-composer :is(.who-chip-action, .who-chip-audience) { flex: none; white-space: pre; }
+  #reader-composer .who-chip-audience:not(:empty) { margin-inline-start: .3em; }
+  #reader-composer .who-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
