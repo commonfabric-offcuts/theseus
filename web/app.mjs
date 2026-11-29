@@ -2779,6 +2779,37 @@ function readerDossierName(source) {
   if (!dossier) return null;
   return dossier.name?.text || (dossier.alone ? '' : messagePreview(dossier.first)) || null;
 }
+// Search names unnamed dossiers from their roots. Read only the exact roots
+// in the bounded search answer, one topic at a time.
+async function searchDossierTitles(rows, current) {
+  const groups = new Map(), titles = new Map();
+  for (const row of rows) {
+    if (row.title !== row.path?.at(-1)) {
+      titles.set(row.id, row.title);
+      continue;
+    }
+    const topicId = new URLSearchParams(row.url?.slice(1)).get('topic');
+    if (!topicId) continue;
+    const ids = groups.get(topicId) ?? [];
+    ids.push(row.id);
+    groups.set(topicId, ids);
+  }
+  for (const [topicId, ids] of groups) {
+    if (!current()) break;
+    try {
+      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: ids },
+        { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+      for (const item of page.items) {
+        const position = item.stack_position;
+        if (item.topic_id === topicId && ids.includes(item.id) && position?.root_id === item.id && !item.withheld) {
+          titles.set(item.id, position.name?.text || messagePreview(item));
+        }
+      }
+    } catch { /* A moved or unavailable root cannot supply its title. */ }
+  }
+  return rows.map(row => ({ ...row, title: titles.get(row.id) || 'Untitled dossier' }));
+}
+
 // The cover of that dossier (item 624), on the same terms: the Reader shows it as one line above the message.
 function readerDossierCover(source) {
   const ref = source?.source_ref;
@@ -4691,8 +4722,14 @@ async function initialize() {
     notebook: { api, bootstrap, mayWrite: memoryAnswer.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
     search: {
-      read: async (query, kinds, limit, current) => checkedView(await api.view('search',
-        { query, workspace_id: topic.workspace_id, kinds, limit }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id),
+      scopeName: () => here.title,
+      read: async (query, kinds, limit, current) => {
+        const answer = checkedView(await api.view('search', { query, workspace_id: topic.workspace_id, kinds, limit },
+          { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+        const dossiers = answer.groups.find(group => group.kind === 'dossier');
+        if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
+        return answer;
+      },
       open: result => run(() => {
         const target = parseRoute(new URL(result.url, location.href));
         if (target.kind !== 'topic') return;

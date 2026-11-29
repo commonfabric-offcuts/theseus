@@ -10,7 +10,7 @@ const out = process.argv[2];
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit, errors } = fixtureControl(fixture);
-const build = pencilBuild(['pencil-search.mjs', 'inline-composer.mjs', 'pencil-keys.mjs', 'sheet-dense.css']);
+const build = pencilBuild(['pencil-search.mjs', 'inline-composer.mjs', 'pencil-keys.mjs', 'sheet-dense.css', 'look.css']);
 const runs = [];
 const captures = [];
 let browser;
@@ -43,9 +43,12 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   assert.equal(await sheet.locator('#inline-mode-status').textContent(), 'Search mode');
   await query.fill(jump);
   await results.nth(1).waitFor();
-  assert.match(await results.nth(0).textContent(), /An aperture reading/);
+  assert.equal(await results.nth(0).locator('strong').textContent(), 'Instrument readings from the field station.');
+  assert.match(await results.nth(0).locator('span').textContent(), /^Read here · An aperture reading/);
   assert.equal(await results.nth(0).locator('mark').textContent(), 'aperture');
   assert.match(await results.nth(1).textContent(), /Aperture workshop/);
+  assert.equal(await results.nth(1).locator('strong mark').textContent(), 'Aperture');
+  assert.notEqual(await results.first().locator('mark').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   assert.equal(await query.getAttribute('aria-expanded'), 'true');
   assert.equal(await query.getAttribute('aria-activedescendant'), await results.first().getAttribute('id'));
   const tabRects = await sheet.getByRole('tab').evaluateAll(nodes => nodes.map(node => {
@@ -77,7 +80,7 @@ async function checkSheet({ page, sheet, field, query, results, tab }, { message
   assert.equal(await query.evaluate(node => document.activeElement === node), true);
   await query.fill('unfoundpencilsearch');
   const status = sheet.locator('#inline-search-status');
-  await status.filter({ hasText: 'No results in this outcome.' }).waitFor();
+  await status.filter({ hasText: 'Nothing in Isolated wiring matches "unfoundpencilsearch".' }).waitFor();
   assert.equal(await query.getAttribute('aria-expanded'), 'false');
   await query.press('Enter');
   assert.equal(await sheet.evaluate(node => node.open), true);
@@ -147,7 +150,7 @@ async function checkRequests({ page, sheet, query, results, tab }) {
     await newRequested;
     assert.equal(await results.count(), 0, 'the obsolete result was never drawn');
     releaseNew();
-    await sheet.locator('#inline-search-status').filter({ hasText: 'No results in this outcome.' }).waitFor();
+    await sheet.locator('#inline-search-status').filter({ hasText: 'Nothing in Isolated wiring matches "unfoundpencilsearch".' }).waitFor();
     assert.equal(await results.count(), 0);
     assert.deepEqual(calls, ['aperture', 'unfoundpencilsearch'].map(query => ({
       query, workspace_id: 'w1', kinds: ['dossier', 'topic'], limit: 5,

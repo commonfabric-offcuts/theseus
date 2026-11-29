@@ -4,8 +4,8 @@ const LIMIT = 5;
 const PAUSE = 150;
 
 export class PencilSearch {
-  constructor({ panel, input, list, status, read, open, current, tab }) {
-    Object.assign(this, { panel, input, list, status, read, open, current, tab });
+  constructor({ panel, input, list, status, read, open, current, tab, scopeName }) {
+    Object.assign(this, { panel, input, list, status, read, open, current, tab, scopeName });
     this.active = false;
     this.rows = [];
     this.index = -1;
@@ -61,7 +61,8 @@ export class PencilSearch {
       if (!current()) return;
       const rows = KINDS.flatMap(kind =>
         (answer.groups.find(group => group.kind === kind)?.results ?? []).slice(0, LIMIT).map(row => ({ ...row, kind })));
-      this.paint(rows, rows.length ? '' : answer.partial ? 'Search couldn’t finish. Try a narrower search.' : 'No results in this outcome.');
+      const empty = answer.partial ? 'Search couldn’t finish. Try a narrower search.' : `Nothing in ${this.scopeName()} matches "${query}".`;
+      this.paint(rows, rows.length ? '' : empty);
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
@@ -92,21 +93,31 @@ export class PencilSearch {
     option.setAttribute('aria-selected', 'false');
 
     const title = doc.createElement('strong');
-    title.textContent = row.title;
-    const location = doc.createElement('small');
-    const topic = row.path?.at(-1);
-    location.textContent = row.kind === 'topic' ? 'Topic' : topic && topic !== row.title ? topic : 'Dossier';
-    option.append(title, location);
+    const titleMatch = row.excerpt && row.excerpt === row.title;
+    if (titleMatch) this.markMatch(title, row); else title.textContent = row.title;
+    option.append(title);
 
-    if (row.excerpt && (row.kind !== 'topic' || row.excerpt !== row.title)) {
+    const dossier = row.kind === 'dossier';
+    const topic = row.path?.at(-1);
+    if (!dossier) {
+      const kind = doc.createElement('small');
+      kind.textContent = 'Topic';
+      option.append(kind);
+    }
+    if (dossier || row.excerpt && !titleMatch) {
       const excerpt = doc.createElement('span');
-      const text = [...row.excerpt], { start, end } = row.match;
-      const mark = doc.createElement('mark');
-      mark.textContent = text.slice(start, end).join('');
-      excerpt.append(text.slice(0, start).join(''), mark, text.slice(end).join(''));
+      if (dossier && topic) excerpt.append(topic + (row.excerpt && !titleMatch ? ' · ' : ''));
+      if (row.excerpt && !titleMatch) this.markMatch(excerpt, row);
       option.append(excerpt);
     }
     return option;
+  }
+
+  markMatch(host, { excerpt, match: { start, end } }) {
+    // Core's offsets count Unicode code points in the returned excerpt.
+    const text = [...excerpt], mark = host.ownerDocument.createElement('mark');
+    mark.textContent = text.slice(start, end).join('');
+    host.append(text.slice(0, start).join(''), mark, text.slice(end).join(''));
   }
 
   select(index, scroll = false) {

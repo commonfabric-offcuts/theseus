@@ -44,7 +44,7 @@ export class InlineComposer {
       this.kinds.push('search');
       this.search = new PencilSearch({
         panel: this.$('search-panel'), input: this.$('search-query'), list: this.$('search-results'), status: this.$('search-status'),
-        tab: this.$('kind-search'), read: callbacks.search.read,
+        tab: this.$('kind-search'), read: callbacks.search.read, scopeName: callbacks.search.scopeName,
         current: () => this.mode === 'search' && !this.root.hidden && this.root.isConnected && this.admits(),
         open: row => {
           this.mode = this.kind;
