@@ -9,10 +9,11 @@
   --rail-hair:color-mix(in srgb,var(--line) 75%,var(--paper));
   --rail-hover:color-mix(in srgb,var(--ink) 5%,var(--paper));
 
-  .workspace-layout{grid-template-columns:16.5rem minmax(0,1fr)}
+  /* Keep rail grid tracks off pages whose left rail is hidden. */
+  .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr)}
   @media (min-width:1181px){
-    &[data-rails] .workspace-layout{grid-template-columns:16.5rem minmax(0,1fr) 18rem}
-    &[data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:16.5rem minmax(0,1fr)}
+    &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:16.5rem minmax(0,1fr) 18rem}
+    &[data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:16.5rem minmax(0,1fr)}
   }
   .rail{padding:1rem .55rem 1rem .2rem}
   .rail .brand{margin:0 0 .7rem .35rem;gap:.25rem}
@@ -174,10 +175,10 @@
   .rail-resize::after{content:"";position:absolute;inset:0 3px;background:transparent;transition:background .12s}
   .rail-resize:hover::after,.rail-resize:focus-visible::after,.rail-resize[data-dragging]::after{background:var(--accent)}
   .rail-resize:focus-visible{outline:none}
-  :root[data-rail-w] .workspace-layout{grid-template-columns:var(--rail-w) minmax(0,1fr)}
-  :root[data-rail-w][data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}
-  @media (min-width:1181px){:root[data-rail-w][data-rails] .workspace-layout{grid-template-columns:var(--rail-w) minmax(0,1fr) 18rem}
-    :root[data-rail-w][data-rails] .workspace-layout:has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
+  :root[data-rail-w] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr)}
+  :root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}
+  @media (min-width:1181px){:root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-w) minmax(0,1fr) 18rem}
+    :root[data-rail-w][data-rails] .workspace-layout:where(:has(>.rail:not([hidden]))):has(#outcome-page:not([hidden]) .outcome-topic-cards){grid-template-columns:var(--rail-w) minmax(0,1fr)}}
   body.rail-resizing{cursor:col-resize;user-select:none}
 }
 .rail-resize{display:none}
@@ -189,7 +190,7 @@
   :root:not([data-rail-roomy]){--rail-col:16.5rem}
   :root[data-rail-w]{--rail-col:var(--rail-w)}
   :root:is(:not([data-rail-roomy]),[data-rail-w]){
-    body.notebook-docked .workspace-layout{grid-template-columns:var(--rail-col) minmax(0,1fr) minmax(0,1fr)}
+    body.notebook-docked .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-col) minmax(0,1fr) minmax(0,1fr)}
     dialog.notebook-sheet-dialog.notebook-docked[open]{width:calc((100vw - var(--rail-col))/2 - 1.5rem)}
     body.notebook-docked #new-message-sheet[open][data-width-edges]{left:calc(var(--rail-col) + 1rem);
       width:min(var(--composer-width,var(--widest)),calc((100vw - var(--rail-col))/2 - 2rem));max-width:calc((100vw - var(--rail-col))/2 - 2rem);
