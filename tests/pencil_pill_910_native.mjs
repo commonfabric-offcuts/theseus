@@ -58,9 +58,9 @@ try {
     for (const place of ['inline', 'sheet']) {
       if (place === 'sheet') await page.locator('#new-message').click();
       const note = page.locator('#inline-kind-note-card');
-      assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-checked'), 'true', `${place} defaults to Message`);
+      assert.equal(await page.locator('#inline-kind-message').getAttribute('aria-selected'), 'true', `${place} defaults to Dossier`);
       assert.equal(await note.innerText(), 'Note');
-      assert.equal(await page.locator('#inline-kind [role=radio]').count(), 2);
+      assert.equal(await page.locator('#inline-kind [role=tab]').count(), 2);
       await page.locator('#inline-writing-body').fill('Kept title\nKept words');
       await page.locator('#inline-writing-body').evaluate(field => field.setSelectionRange(1, 4));
       await page.locator('#inline-kind-message').click();
@@ -76,7 +76,7 @@ try {
           clippedTitle: getComputedStyle(title).clip, titleText: title.textContent,
           label: document.querySelector('#new-message-sheet').getAttribute('aria-labelledby'),
           value: field.value, start: field.selectionStart, end: field.selectionEnd,
-          checked: [...pill.querySelectorAll('button')].map(button => button.getAttribute('aria-checked')) };
+          checked: [...pill.querySelectorAll('button')].map(button => button.getAttribute('aria-selected')) };
       });
       await writeFile(path.join(out, `${width}-${colorScheme}-${place}.json`), JSON.stringify(metric, null, 2) + '\n');
       await page.locator('#inline-composer').screenshot({ path: path.join(out, `${width}-${colorScheme}-${place}.png`) });
@@ -89,7 +89,7 @@ try {
       assert.equal(metric.value, 'Kept title\nKept words'); assert.equal(metric.start, 1); assert.equal(metric.end, 4);
       assert.deepEqual(metric.checked, ['true', 'false']);
       await page.locator('#inline-kind-message').press('ArrowRight');
-      assert.equal(await note.getAttribute('aria-checked'), 'true');
+      assert.equal(await note.getAttribute('aria-selected'), 'true');
       assert.equal(await page.locator('#inline-send .send-word').innerText(), 'Start page');
       await page.locator('#inline-composer').screenshot({ path: path.join(out, `${width}-${colorScheme}-${place}.png`) });
       results.push({ width, colorScheme, place, ...metric });

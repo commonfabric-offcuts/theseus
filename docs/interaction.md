@@ -345,15 +345,16 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   outcome's row, its Conversation; anywhere else on a topic or a
   Conversation, the right rail included, the page's own place. In writing
   it stays Send, and it never opens a second box.
-- **Option-N, Option-D and Option-M** select a mode in the topic's pencil
-  composer, including while typing. Option-N opens Note. Option-D opens Dossier
-  (Message mode), and Option-M does the same. They keep the writing, selection
-  and chosen Notebook destination.
-  The shortcuts use physical KeyN, KeyD and KeyM with Alt. The Mac's dead key,
+- **Option-D, Option-N and Option-M** select a mode in the topic's pencil
+  composer, including while typing. Option-D opens Dossier. Option-N opens
+  Note. Option-M also opens Dossier. The tabs share the writing field and
+  keep its selection and the chosen Notebook destination. A screen reader
+  announces the selected mode when it changes.
+  The shortcuts use physical KeyD, KeyN and KeyM with Alt. The Mac's dead key,
   ∂ and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.
-  After clicking Note or Message, Return and Command-Return both use the usual
-  Send guards while focus stays on the pill. In the open pencil sheet, or with
+  After clicking Dossier or Note, Return and Command-Return both use the usual
+  Send guards while focus stays on the tab. In the open pencil sheet, or with
   focus inside its inline composer, Return sends when no text field holds the
   caret, as after clicking Note. Return in text remains a newline and
   Command-Return sends. A page picker or nested naming dialog keeps its

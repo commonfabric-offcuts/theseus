@@ -25,7 +25,7 @@ const snapshot = page => page.evaluate(() => {
   const f = document.querySelector('#inline-writing-body');
   return { body: f.value, start: f.selectionStart, end: f.selectionEnd, active: document.activeElement?.id,
     sheet: document.querySelector('#new-message-sheet').open,
-    kind: document.querySelector('#inline-kind [aria-checked=true]')?.id,
+    kind: document.querySelector('#inline-kind [aria-selected=true]')?.id,
     keys: window.observed1023 ?? [] };
 });
 try {
@@ -144,16 +144,51 @@ try {
       const body = '1023 newline\nSecond line'; assert.equal(await field.inputValue(), body);
       await send('message.send', () => field.press('Meta+Enter'), result, body);
     });
+    await check('mode-tabs-name-and-announce-the-shared-draft', async ({ field }) => {
+      await page.locator('#new-message').click();
+      const tabs = page.getByRole('tablist', { name: 'Pencil mode' });
+      assert.equal(await tabs.count(), 1, 'the mode strip is exposed as a tab list');
+      const dossier = tabs.getByRole('tab', { name: 'Dossier' });
+      const note = tabs.getByRole('tab', { name: 'Note' });
+      const status = page.locator('#inline-mode-status');
+      assert.equal(await status.getAttribute('role'), 'status');
+      async function mode(name, selected, other) {
+        assert.equal(await selected.getAttribute('aria-selected'), 'true');
+        assert.equal(await other.getAttribute('aria-selected'), 'false');
+        assert.equal(await selected.getAttribute('tabindex'), '0');
+        assert.equal(await other.getAttribute('tabindex'), '-1');
+        const panel = page.getByRole('tabpanel', { name, exact: true });
+        assert.equal(await panel.getAttribute('id'), await selected.getAttribute('aria-controls'));
+        assert.equal(await panel.locator('#inline-writing-body').count(), 1);
+        assert.equal(await status.textContent(), name + ' mode');
+      }
+      await mode('Dossier', dossier, note);
+      await field.fill('Keep these exact words');
+      await field.evaluate(node => node.setSelectionRange(2, 6, 'backward'));
+      const before = await snapshot(page);
+      await field.press('Alt+KeyN');
+      await mode('Note', note, dossier);
+      assert.equal((await snapshot(page)).active, 'inline-writing-body');
+      assert.deepEqual(await field.evaluate(node => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection]),
+        [before.body, before.start, before.end, 'backward']);
+      await note.press('ArrowLeft');
+      await mode('Dossier', dossier, note);
+      assert.equal((await snapshot(page)).active, 'inline-kind-message');
+      await dossier.press('ArrowRight');
+      await mode('Note', note, dossier);
+      assert.equal((await snapshot(page)).active, 'inline-kind-note-card');
+      assert.equal(await field.inputValue(), before.body);
+    });
     if (!baseline) await check('guide-and-legend-name-opening-and-pill-defaults', async () => {
       const words = await page.evaluate(async () => {
         const url = new URL('pane-keys.mjs', document.querySelector('script[type=module]').src).href;
         const keys = await import(url), guide = await import(url.replace('pane-keys.mjs', 'interaction-guide.mjs'));
         return { keys: keys.KEY_WORDS.flat().join(' '), guide: guide.RULES.flat().join(' ') };
       });
-      assert.match(words.keys, /Option-D or Option-M opens Dossier/);
-      assert.match(words.guide, /Option-D \(or Option-M\) opens Dossier/);
+      assert.match(words.keys, /Option-D · Option-N · Option-M opens Dossier with Option-D\. Option-N opens Note\. Option-M also opens Dossier\./);
+      assert.match(words.guide, /Option-D opens Dossier in the pencil sheet\. Option-N opens Note\. Option-M also opens Dossier\./);
       for (const text of Object.values(words)) {
-        assert.match(text, /After clicking Note or Message, Return (?:or|and) ⌘Return/);
+        assert.match(text, /After clicking Dossier or Note, Return (?:or|and) ⌘Return/);
         assert.match(text, /Return (?:still )?makes a new line/);
       }
     });

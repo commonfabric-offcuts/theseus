@@ -65,7 +65,7 @@ try {
       if (sheet) { await page.locator('#new-message').click(); await page.locator('#new-message-sheet[open]').waitFor(); }
       else await page.locator('#inline-writing-body').click();
       await page.locator('#inline-kind-note-card').click();
-      await page.waitForFunction(() => document.querySelector('#inline-kind-note-card').getAttribute('aria-checked') === 'true');
+      await page.waitForFunction(() => document.querySelector('#inline-kind-note-card').getAttribute('aria-selected') === 'true');
       if (onto) { const label = (await page.locator('#inline-note-page option').allTextContents()).find(o => o.includes(onto)); assert.ok(label, 'the page to add to is offered'); await page.locator('#inline-note-page').selectOption({ label }); }
       await page.locator('#inline-writing-body').fill(`${title}\nTwo rows of beans.`);
       await watch(title, onto ? 'fixture-notebook' : null);

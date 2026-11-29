@@ -100,9 +100,9 @@ try {
         result.openUnchanged=true;
         await page.locator('#new-message-close').click();await page.locator('#new-message-sheet[open]').waitFor({state:'hidden'});
         await page.locator('#inline-kind-note-card').click();
-        await page.waitForFunction(()=>document.querySelector('#inline-kind-note-card').getAttribute('aria-checked')==='true');
+        await page.waitForFunction(()=>document.querySelector('#inline-kind-note-card').getAttribute('aria-selected')==='true');
         await page.locator('#inline-kind-message').click();
-        await page.waitForFunction(()=>document.querySelector('#inline-kind-message').getAttribute('aria-checked')==='true');
+        await page.waitForFunction(()=>document.querySelector('#inline-kind-message').getAttribute('aria-selected')==='true');
         await field.click();await page.keyboard.type(`995 ${engine} ${key}`);await field.press('Enter');await page.keyboard.type('Second line');
         const body=`995 ${engine} ${key}\nSecond line`;assert.equal(await field.inputValue(),body);
         await page.waitForFunction(()=>document.querySelector('#inline-save-state')?.dataset.save==='saved');

@@ -192,7 +192,7 @@ export class InlineComposer {
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
     return state;
   }
-  // Every opening starts on Message; a Note takes a press (item 925).
+  // Every opening starts on Dossier; a Note takes a press (item 925).
   defaultKind() { return 'message'; }
   chooseKind(kind) {
     if (!this.callbacks.notebook || (kind !== 'message' && this.callbacks.notebook.mayWrite !== true) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind)) return false;
@@ -217,11 +217,26 @@ export class InlineComposer {
     const note = this.kind !== 'message';
     // A Note is written on the Notebook's paper (prototype, paper-flight.css).
     document.getElementById('inline-composer')?.setAttribute('data-kind', this.kind);
-    this.$('kind').hidden = this.callbacks.notebook?.mayWrite !== true;
+    const canChoose = this.callbacks.notebook?.mayWrite === true;
+    this.$('kind').hidden = !canChoose;
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
-      button.setAttribute('aria-checked', String(kind === this.kind)); button.tabIndex = kind === this.kind ? 0 : -1;
-      button.disabled = this.pageBusy() || (kind !== 'message' && this.callbacks.notebook?.mayWrite !== true);
+      button.setAttribute('aria-selected', String(kind === this.kind)); button.tabIndex = kind === this.kind ? 0 : -1;
+      button.disabled = this.pageBusy() || (kind !== 'message' && !canChoose);
+    }
+    if (!this.cardReply) {
+      const panel = this.$('mode-panel'), status = this.$('mode-status');
+      status.hidden = !canChoose;
+      if (canChoose) {
+        const tab = this.$('kind-' + this.kind);
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        const words = tab.textContent + ' mode';
+        if (status.textContent !== words) status.textContent = words;
+      } else {
+        panel.removeAttribute('role');
+        panel.removeAttribute('aria-labelledby');
+      }
     }
     this.$('who-chip').hidden = note;
     for (const name of ['plus-button', 'attachments']) this.$(name).hidden = false;

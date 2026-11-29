@@ -6819,18 +6819,18 @@ test('911 actual app connects the current topic rail and existing Notebook sheet
 test('925 two choices use one writing field, keep caret and default to Message on every opening', () => {
   const f = pencil894();
   assert.equal(f.get('inline-kind').hidden, false);
-  assert.equal(f.get('inline-kind-message').getAttribute('aria-checked'), 'true');
+  assert.equal(f.get('inline-kind-message').getAttribute('aria-selected'), 'true');
   const words = f.editor.draft.body, caret = f.editor.draft.caret;
   for (const kind of ['note-card', 'message']) {
     f.choose(kind); assert.equal(f.editor.draft.body, words); assert.deepEqual(f.editor.draft.caret, caret);
-    assert.equal(f.get('inline-kind-' + kind).getAttribute('aria-checked'), 'true');
+    assert.equal(f.get('inline-kind-' + kind).getAttribute('aria-selected'), 'true');
   }
   f.choose('note-card'); f.sheet.close(); f.inline.pop();
-  assert.equal(f.get('inline-kind-message').getAttribute('aria-checked'), 'true', 'a Note chosen last time does not carry over');
+  assert.equal(f.get('inline-kind-message').getAttribute('aria-selected'), 'true', 'a Note chosen last time does not carry over');
   assert.equal(f.requests.length, 0);
   const html = webSource('index.html');
-  assert.match(html, /id="inline-kind"[^>]*role="radiogroup"[^>]*aria-label="Create"/);
-  assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="radio"/g) ?? []).length, 2);
+  assert.match(html, /id="inline-kind"[^>]*role="tablist"[^>]*aria-label="Pencil mode"/);
+  assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="tab"/g) ?? []).length, 2);
 });
 
 test('894 radio arrows and Home/End select, focus and wrap with one tab stop', () => {

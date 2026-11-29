@@ -24,7 +24,7 @@ const snapshot = page => page.evaluate(() => {
   const f = document.querySelector('#inline-writing-body');
   return { body: f.value, start: f.selectionStart, end: f.selectionEnd, active: document.activeElement?.id,
     sheet: document.querySelector('#new-message-sheet').open,
-    kind: document.querySelector('#inline-kind [aria-checked=true]')?.id,
+    kind: document.querySelector('#inline-kind [aria-selected=true]')?.id,
     keys: window.observed1018 ?? [] };
 });
 try {

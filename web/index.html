@@ -118,10 +118,11 @@
         <p id="inline-reply-target" class="reply-target" hidden></p>
         <button id="new-message-close" type="button" class="sheet-close" aria-label="Put the new message back in its place, above More" title="Close, keeping the writing">✕</button>
         <div class="pencil-destination">
-        <div id="inline-kind" class="pencil-kinds" role="radiogroup" aria-label="Create" hidden>
-          <button id="inline-kind-message" type="button" role="radio" aria-checked="true" tabindex="0">Message</button>
-          <button id="inline-kind-note-card" type="button" role="radio" aria-checked="false" tabindex="-1">Note</button>
+        <div id="inline-kind" class="pencil-kinds" role="tablist" aria-label="Pencil mode" hidden>
+          <button id="inline-kind-message" type="button" role="tab" aria-selected="true" aria-controls="inline-mode-panel" tabindex="0">Dossier</button>
+          <button id="inline-kind-note-card" type="button" role="tab" aria-selected="false" aria-controls="inline-mode-panel" tabindex="-1">Note</button>
         </div>
+        <span id="inline-mode-status" class="sr-only" role="status" hidden>Dossier mode</span>
         <select id="inline-note-page" class="note-page-choice" aria-label="Notebook page" hidden><option value="">New page</option></select>
         </div>
         <div id="inline-notice" class="notice" role="status" hidden></div>
@@ -150,7 +151,7 @@
         <div id="inline-attachments" class="attachments image-strip"></div>
         <input id="inline-image-file" type="file" accept="image/*" hidden>
         <button id="inline-plus-button" type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image"><span aria-hidden="true">+</span></button>
-        <div class="field-box">
+        <div id="inline-mode-panel" class="field-box">
           <label class="sr-only" for="inline-writing-body">New message</label>
           <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
           <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
