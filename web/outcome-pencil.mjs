@@ -33,6 +33,8 @@ export class OutcomePencil {
     };
     button.addEventListener('click', this.click);
     this.document.addEventListener('keydown', this.key, true);
+    this.depart = () => this.dispose();
+    this.document.defaultView.addEventListener('pagehide', this.depart, { once: true });
   }
 
   available() {
@@ -109,6 +111,7 @@ export class OutcomePencil {
     this.disposed = true;
     this.button.removeEventListener('click', this.click);
     this.document.removeEventListener('keydown', this.key, true);
+    this.document.defaultView.removeEventListener('pagehide', this.depart);
     this.composer?.dispose();
     this.registry?.dispose();
     this.journal?.close();

@@ -471,18 +471,18 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
-  pop(kind = this.defaultKind()) {
+  pop(kind) {
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     this.noteTarget = '';
-    this.chooseKind?.(kind);
+    this.chooseKind?.(kind ?? this.defaultKind());
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
-    this.mainField().focus();
+    (kind === 'search' ? this.search.input : this.field).focus();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
   show(p, { keepOpen = false } = {}) {
