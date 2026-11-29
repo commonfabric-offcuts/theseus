@@ -4521,9 +4521,9 @@ async function initialize() {
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
-  const dossierPaging = views.dossierPaging = here.conversation ? null : {
+  const dossierPaging = views.dossierPaging = topic.kind === 'topic' ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
-  };
+  } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
   }
