@@ -69,6 +69,8 @@ def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, b
             first_authority = authority
         elif authority != first_authority:
             raise RuntimeError('The board approval changed before the merge retry')
+        else:
+            print(f'Retrying merge once for PR #{number} after the board check.', flush=True)
         failure = None
         try:
             print(run(argv), flush=True)
@@ -97,7 +99,6 @@ def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, b
             raise RuntimeError(f'PR #{number} no longer names the expected release base: {pr}')
         if attempt or not _transient(failure):
             raise failure
-        print(f'PR #{number} is still open at the approved head and expected base. Retrying merge once.', flush=True)
 
 
 if __name__ == '__main__':

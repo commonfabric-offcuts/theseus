@@ -169,7 +169,8 @@ sys.exit(status)
 
         def board(attempt):
             return board_item(stage='combine' if attempt == 1 else 'checks', kind='release',
-                              release_number=SPEC['release'], commit=HEAD, approval=None)
+                              release_number=SPEC['release'], commit=HEAD, approval=None,
+                              freeze={'head_commit': HEAD, 'at_ms': 1000, 'source_piece_version': attempt})
 
         self.assertEqual(self.merge(board=board, reuse_combine=True)['state'], 'MERGED')
         self.assertEqual(self.calls(), [['pr', 'merge'], ['pr', 'view']] * 2)

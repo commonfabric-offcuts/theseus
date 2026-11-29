@@ -92,7 +92,11 @@ def merge_authority(spec, current, reuse_combine, carry_read=None):
                 or candidate not in (None, spec['source'])
                 or not bound_candidate):
             raise RuntimeError('The release piece no longer names the approved landing candidate')
-        return freeze, commit, candidate, piece.get('train_sources')
+        # A release's freeze includes the current source piece version, which
+        # can advance without changing the freeze or the approval it records.
+        frozen_source = {key: value for key, value in (freeze or {}).items()
+                         if key != 'source_piece_version'}
+        return frozen_source, commit, candidate, piece.get('train_sources')
     if stage != 'wait':
         raise RuntimeError(f'The piece left Wait (current stage: {stage})')
     proof(spec, piece, carry_read)
