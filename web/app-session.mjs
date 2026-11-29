@@ -1,4 +1,4 @@
-import { isBusy, repeatBusyRead } from './api.mjs';
+import { isBusy, repeatBusyRead, unconfirmed } from './api.mjs';
 import { timingCall } from './action-timing.mjs';
 import { Editor, editorKey, restoreEditor, holdsWriting, noWriting } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
@@ -54,6 +54,7 @@ export class EditorRegistry {
     this.pendingDetails = new Map(); this.pendingReceipts = new Map(); this.registering = new Map();
     // The replies this page set aside (setAside), which are in doubt no more.
     this.asides = new Set();
+    this.asideChanges = new Map();
     this.cards = new Map(); this.cardOpenings = new Map();
     this.current = null; this.inline = null; this.generation = 0; this.disposed = false; this.leaving = null; this.closing = null;
     this.neighborGeneration = 0;
@@ -258,6 +259,7 @@ export class EditorRegistry {
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
+      publicationHeld: id => this.publicationHeld(editor, id),
       changed: current => { this.scheduleRecovery(session); this.changed(current); },
       published: (current, item, timing) => this.published(current, item, timing),
       persisted: (saved, snapshot) => {
@@ -626,8 +628,13 @@ export class EditorRegistry {
     }
     return newest;
   }
+  publicationHeld(editor, id) {
+    return this.asideChanges.has(id) || this.asides.has(id) ||
+      this.pages.get(editor.key)?.aside?.some(item => item.id === id);
+  }
+
   confirmationWork(session, item) {
-    if (!item || !session.registered?.() || session.recovery || session.editor.unavailable || item.detached || this.asides.has(item.id) ||
+    if (!item || !session.registered?.() || session.recovery || session.editor.unavailable || item.detached || this.publicationHeld(session.editor, item.id) ||
         session.underWay(item.id) || !['preparing', 'prepared'].includes(item.status) ||
         (item.status === 'preparing' && item.blocked?.retryable === false) || item.saveConflict) return null;
     const entry = session.heldAttempt(item);
@@ -660,7 +667,7 @@ export class EditorRegistry {
           try {
             const result = await this.checkConfirmation(editor, work.item, { background: true });
             if (result === 'recorded') {
-              if (session.registered() && !editor.unavailable && !this.asides.has(work.item.id)) await session.resumeHeld(work.item);
+              if (session.registered() && !editor.unavailable) await session.resumeHeld(work.item);
             } else if (result === 'unresolved') this.checkedAttempts.add(work.entry);
           } catch (error) {
             if (!isBusy(error)) this.checkedAttempts.add(work.entry);
@@ -957,17 +964,36 @@ export class EditorRegistry {
   async setAside(editor, id, aside) {
     const session = this.sessionFor(editor);
     if (session.underWay(id) === true) throw Error('This reply is on its way. Wait for it to finish.');
-    const local = editor.submissions.find(item => item.id === id);
-    const words = aside ? copy(local?.snapshot ?? this.pendingDetails.get(id) ?? await this.inspectPending(editor, id)) : null;
+    if (this.asideChanges.get(id) === 'pending') throw Error('Wait for the change to this reply to finish.');
+    // Reserve before reading any retained writing or sending to Core. A lost
+    // reply to this request can still mean Core took Set aside.
+    let uncertain = this.asideChanges.has(id);
+    this.asideChanges.set(id, 'pending');
     const record = async restored => {
       const { authority_id, authority_epoch } = this.runtime.current;
-      const receipt = await this.api.command({ v: 1, instance_id: this.bootstrap.instance_id, operation_id: `aside:${id}:${crypto.randomUUID()}`,
-        kind: 'submission.set_aside', target: {}, expected: { authority: { authority_id, authority_epoch } },
-        args: { submission_id: id, aside, ...(restored ? { restored } : {}) } });
-      if (receipt?.status !== 'committed' || receipt.instance_id !== this.bootstrap.instance_id || receipt.result?.submission_id !== id ||
-          receipt.result.aside !== aside) throw Error(receipt?.error?.message ?? 'Theseus did not confirm this. Try again.');
+      const operation = `aside:${id}:${crypto.randomUUID()}`;
+      let receipt;
+      try {
+        receipt = await this.api.command({ v: 1, instance_id: this.bootstrap.instance_id, operation_id: operation,
+          kind: 'submission.set_aside', target: {}, expected: { authority: { authority_id, authority_epoch } },
+          args: { submission_id: id, aside, ...(restored ? { restored } : {}) } });
+      } catch (error) {
+        if (!restored && unconfirmed(error)) uncertain = true;
+        throw error;
+      }
+      const exact = receipt?.instance_id === this.bootstrap.instance_id && receipt?.operation_id === operation;
+      if (exact && receipt.status === 'committed' && receipt.result?.submission_id === id && receipt.result.aside === aside) {
+        if (!restored) uncertain = false;
+        return;
+      }
+      const refused = receipt?.error?.code !== 'REQUEST_UNCONFIRMED' &&
+        (receipt?.recorded === false || exact && receipt.status === 'rejected');
+      if (!restored && !refused) uncertain = true;
+      throw Object.assign(Error(receipt?.error?.message ?? 'Theseus did not confirm this. Try again.'), { details: receipt });
     };
     try {
+      const local = editor.submissions.find(item => item.id === id);
+      const words = aside ? copy(local?.snapshot ?? this.pendingDetails.get(id) ?? await this.inspectPending(editor, id)) : null;
       await record(false);
       if (aside) this.asides.add(id); else this.asides.delete(id);
       const current = this.sessions.get(editor.key) === session;
@@ -997,7 +1023,17 @@ export class EditorRegistry {
           editor.edit(emptyWriting()); this.edited(editor);
         }
       }
-    } finally { await this.readPending(editor); }
+    } finally {
+      try { await this.readPending(editor); }
+      finally {
+        if (uncertain && !this.asidesOf(editor).some(item => item.id === id)) this.asideChanges.set(id, 'unconfirmed');
+        else this.asideChanges.delete(id);
+        if (!this.disposed && this.sessions.get(editor.key) === session) {
+          if (aside && !this.publicationHeld(editor, id)) this.scheduleRecovery(session);
+          this.changed(editor);
+        }
+      }
+    }
   }
   // This writing's replies set aside, as Core's list of replies not sent last
   // answered: each with its words and whether they went back into the writing.

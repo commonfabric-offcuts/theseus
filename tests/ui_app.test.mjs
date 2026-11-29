@@ -647,6 +647,62 @@ test('server-only pending details are fetched explicitly and confirmation perfor
   assert.equal(f.registry.pending(editor).items[0].send_status, 'unknown', 'its send never landed');
 });
 
+for (const lost of [false, true]) {
+  test('Set aside prevents a scheduled busy send after its Core commit' + (lost ? ' and lost response' : ''), async t => {
+    const timers = new Map(), committed = deferred(), release = deferred();
+    let timer = 0, sends = 0;
+    const f = await fixture(t, { timers: {
+      setTimeout: run => { timers.set(++timer, run); return timer; },
+      clearTimeout: id => timers.delete(id),
+      now: () => 0,
+    } });
+    t.after(() => release.resolve());
+    const presentation = await f.open(0), editor = presentation.editors.reply;
+    const command = f.transport.command;
+    f.transport.command = async envelope => {
+      if (envelope.kind === 'message.send' && ++sends === 1) return {
+        instance_id: envelope.instance_id, operation_id: envelope.operation_id, kind: envelope.kind,
+        status: 'retryable', recorded: false, error: { code: 'SERVER_BUSY', retryable: true },
+      };
+      const receipt = await command(envelope);
+      if (envelope.kind === 'submission.set_aside') {
+        assert.equal(receipt.status, 'committed');
+        committed.resolve();
+        await release.promise;
+        if (lost) throw Error('The Set aside answer was lost.');
+      }
+      return receipt;
+    };
+
+    editor.edit({ body: 'A busy reply to set aside' });
+    const item = await f.registry.send(editor, { presentation, stay: true });
+    assert.equal(item.status, 'prepared');
+    assert.equal(f.registry.doubt(editor).label, 'Review 1 reply');
+    assert.equal(timers.size, 1, 'the busy send has a retry scheduled');
+    editor.edit({ body: 'Later private writing' });
+
+    const setting = f.registry.setAside(editor, item.id, true);
+    const outcome = setting.then(() => null, error => error.message);
+    await Promise.race([committed.promise, outcome.then(error => assert.fail(error ?? 'Set aside finished without its delayed receipt'))]);
+    try {
+      const [id, retry] = timers.entries().next().value;
+      timers.delete(id);
+      await retry();
+      await f.registry.resumeHeld();
+      assert.equal(sends, 1, 'neither the timer nor reconnect can start a second send during Set aside');
+    } finally { release.resolve(); }
+    assert.equal(await outcome, lost ? 'The Set aside answer was lost.' : null);
+
+    // Reconnect can also see the aside in Core's list without a local receipt.
+    f.registry.asides.clear();
+    await f.registry.resumeHeld();
+    assert.equal(sends, 1);
+    assert.deepEqual(f.registry.asidesOf(editor).map(reply => reply.id), [item.id]);
+    assert.equal((await f.api.view('operation', { operation_id: item.sendOperationId })).status, 'unknown');
+    assert.equal(editor.draft.body, 'Later private writing');
+  });
+}
+
 test('pending detail mismatch cannot disclose another source snapshot', async t => {
   const f = await fixture(t); await serverReply(f, f.facts.sources[0], 'Prepared elsewhere', { send: false });
   const p = await f.open(0), editor = p.editors.reply;

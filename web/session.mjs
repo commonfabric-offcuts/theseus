@@ -68,7 +68,7 @@ export class RuntimeAuthority {
 }
 
 export class EditorSession {
-  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
+  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), publicationHeld = () => false, changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
     if (!validAuthority(authority)) throw new Error('Establish valid bootstrap authority before opening an editor session.');
     if (!(runtime instanceof RuntimeAuthority) || runtime.instanceId !== editor.context.instanceId) throw new Error('Editors must share their instance runtime authority.');
     if (snapshot && snapshot.key !== editor.key) throw new Error('Recovery belongs to another editor.');
@@ -76,6 +76,7 @@ export class EditorSession {
     this.api = api;
     this.journal = journal;
     this.id = id;
+    this.publicationHeld = publicationHeld;
     this.changed = changed;
     this.prepared = prepared;
     this.published = published;
@@ -478,6 +479,7 @@ export class EditorSession {
     if (this.uploads?.current().some(e => !this.uploads.pinned(e))) throw new Error('Review the runtime change before sending these images.');
     const previous = this.editor.submissions.find(item => item.status === 'preparing' && !item.detached);
     if (previous) {
+      if (this.publicationHeld(previous.id)) throw Error('Finish reviewing the earlier reply before sending. Your writing is kept.');
       return this.sends.get(previous.id) ?? this.start(previous, options, true);
     }
     const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
@@ -538,8 +540,8 @@ export class EditorSession {
   // first, so one held as the page reconnected is taken up too.
   async resumeHeld(only = null) {
     await Promise.allSettled([this.queue, ...this.sends.values()]);
-    if (this.recovery) return [];
-    return Promise.all(this.editor.submissions.flatMap(item => (only && only !== item) || item.detached || this.sends.has(item.id) ? []
+    if (this.recovery || this.registered?.() === false) return [];
+    return Promise.all(this.editor.submissions.flatMap(item => (only && only !== item) || item.detached || this.publicationHeld(item.id) || this.sends.has(item.id) ? []
       : item.status === 'preparing' ? [this.start(item, { stay: true }, true)]
         : item.status === 'prepared' ? [this.track(item.id, this.sendPrepared(item).then(() => item))] : []));
   }
@@ -610,7 +612,7 @@ export class EditorSession {
 
   async sendPrepared(item) {
     const timing = actionContexts.get(item);
-    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached) return null;
+    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached || this.publicationHeld(item.id)) return null;
     return this.dispatch(this.attempt(this.envelope('message.send', item.sendOperationId,
       { topic_id: item.topicId }, {}, { submission_id: item.id }, item.authority), { submissionId: item.id }), { timing });
   }
@@ -638,6 +640,7 @@ export class EditorSession {
     const marker = Symbol('correction');
     const sending = this.enqueue(async () => {
       const requireUnpublished = () => {
+        if (this.publicationHeld(refused.id)) throw Error('This reply is set aside or being reviewed. Its writing is kept.');
         const published = refused.status === 'confirmed' || (refused.receipt?.status === 'committed' && refused.receipt.kind === 'message.send');
         if (published) throw new Error('This reply is already confirmed as published. It cannot be prepared again.');
       };
