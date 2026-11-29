@@ -63,29 +63,45 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
   return chip;
 }
 
-// The card's own line: a count of thumbs-up with their names on hover (where
-// nothing hovers, a phone, the lit card's count reads the names instead), and
-// for a go-ahead ask, the answers given and, for a person it asks, the two
-// choices. Each part is a word inside the card, never a control of its own
-// (a card is a button); a press on one is taken by MessageMenu, which also
-// offers every act as a real button in the bar over the lit card.
+// The card's own line: a current thumbs-up switch and any earlier thumbs,
+// along with the answers and choices for a go-ahead ask. MessageMenu shares
+// the switch's action with the bar over the lit card.
 export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null) {
-  const value = reactionsOf(item), answerable = mayAnswer(item, viewer, kind);
-  const key = JSON.stringify([value.version, item.edited_ms, item.go_ahead === true, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, value.thumbs.map(t => t.actor_id), pending]);
+  const value = reactionsOf(item), answerable = mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
+  const key = JSON.stringify([value.version, item.edited_ms, item.go_ahead === true, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => t.actor_id), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
-  const empty = !value.thumbs.length && !item.go_ahead && pending === null;
+  const first = allowed && !item.removal && !value.thumbs.length;
+  const empty = !first && !value.thumbs.length && !item.go_ahead && pending === null;
   if (empty) { line?.remove(); return; }
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
+  const focus = doc.activeElement?.dataset?.react === 'thumb' && line.contains(doc.activeElement);
   line.dataset.key = key; line.replaceChildren();
   const current = currentThumbs(item), earlier = earlierThumbs(item);
-  if (current.length) {
-    const names = thumbNames(current, viewer);
-    const count = node(doc, 'span', '👍 ', 'reaction-count');
-    count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names.join(', '), 'reaction-who'));
-    count.title = `👍 ${names.join(', ')}: read and understood`;
-    if (mayThumb(item, viewer)) count.dataset.react = 'thumb';
-    count.classList.toggle('mine', thumbed(item, viewer));
+  let count;
+  if (current.length || first) {
+    const names = thumbNames(current, viewer).join(', '), mine = thumbed(item, viewer);
+    count = node(doc, allowed ? 'button' : 'span', current.length ? '👍 ' : '👍', current.length ? 'reaction-count' : 'reaction-first');
+    count.dataset.thumbChip = '';
+    if (current.length) {
+      count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
+      count.dataset.thumbNames = names;
+    }
+    const words = names ? `Thumbs-up: ${names}.` : 'Thumbs-up: none yet.';
+    const add = first ? 'Press to mark it read and understood.' : 'Press to add yours.';
+    const action = mine ? 'Press to take yours off.' : add;
+    count.title = allowed ? `${words} ${action}` : words;
+    count.setAttribute('aria-label', count.title);
+    if (allowed) {
+      count.type = 'button';
+      count.dataset.react = 'thumb';
+      count.setAttribute('aria-pressed', String(mine));
+      if (pending !== null) {
+        count.setAttribute('aria-busy', 'true');
+        count.setAttribute('aria-disabled', 'true');
+      }
+    }
+    count.classList.toggle('mine', mine);
     line.append(count);
   }
   if (earlier.length) line.append(earlierThumbChip(doc, item, earlier, viewer));
@@ -95,6 +111,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     saving.setAttribute('aria-label', thumbPendingWords(pending));
     saving.setAttribute('role', 'status'); line.append(saving);
   }
+  if (focus) (count ?? card).focus({ preventScroll: true });
 }
 
 export const thumbPendingWords = on => on ? 'Saving thumbs-up…' : 'Removing thumbs-up…';

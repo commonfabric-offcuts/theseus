@@ -23,6 +23,7 @@ import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
+import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
@@ -2808,8 +2809,12 @@ function readerItem() {
 // A thumbs-up that read its message places New at the oldest unread again.
 async function thumbMessage(item, on, said = null) {
   const timing = beginTiming('thumb');
+  const feed = stackFeed;
   clearVisitNew(item.id);
   const receipt = await reactions.thumb(item, on, said, timing);
+  if (receipt?.status === 'committed' && stackFeed === feed) {
+    feed?.say(receipt.result.thumbed ? 'Thumbs-up added.' : 'Thumbs-up removed.');
+  }
   if (receipt?.result?.settled === true && receipt.result.topic_id === views?.topicId) {
     views.placeAfresh();
     if (commitReload) run(commitReload);
@@ -3202,6 +3207,10 @@ function openDossierMenuRoute(id, route) {
 function messageContextMenu(event) {
   if (retired || event.defaultPrevented) return;
   if (event.target.closest('#reader')) return;
+  if ((event.pointerType === 'touch' || menu?.touch) && event.target.closest('[data-thumb-chip]')) {
+    event.preventDefault();
+    return;
+  }
   if (event.target.closest('a, input, textarea, select, [contenteditable]') || window.getSelection()?.isCollapsed === false) return;
   // A message on its own or in a reply stack (reply-stacks.mjs).
   const section = event.target.closest('.reply-stack');
@@ -4907,6 +4916,11 @@ async function initialize() {
     eligible: (id, entry) => !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed &&
       !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
+  // The hold consumes its touch click before MessageMenu handles a tap.
+  const cancelThumbHold = menuDoor($('messages'), target => target.closest('[data-thumb-chip]'), chip => {
+    if (chip.dataset.thumbNames) noteAt(chip, 'Thumbs-up: ' + chip.dataset.thumbNames, document, 'reaction-names-popover');
+  }, { context: false });
+  window.addEventListener('pagehide', cancelThumbHold);
   menu = new MessageMenu({ host: $('messages'), acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
     editChoice: (item, card) => messageMenuItems(item, null, card).find(choice => choice.label === 'Edit'),
@@ -4980,7 +4994,7 @@ async function initialize() {
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
-    if (target.closest('a, input, textarea, select, [contenteditable]')) return null;
+    if (target.closest('[data-thumb-chip], a, input, textarea, select, [contenteditable]')) return null;
     const section = target.closest('.reply-stack');
     if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
     return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
