@@ -24,9 +24,16 @@ async function seed() {
   const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
   const receipt = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '149-new-workspace',
     kind: 'workspace.create', target: {}, expected: { authority: { authority_id, authority_epoch } },
-    args: { id: other, title: 'Beyond this outcome', team: ['fixture-outside-agent'] } });
+    args: { id: other, title: 'Beyond this outcome', team: [] } });
   assert.equal(receipt.status, 'committed');
-  await control({ method: 'navigation_topics', topics: [{ id: otherTopic, workspace_id: other, title: 'Farharbor readings' }] });
+  await control({ method: 'navigation_topics', topics: [{ id: otherTopic, workspace_id: other, title: 'Farharbor readings' },
+    { id: 't-149-directory', workspace_id: other, title: 'Fixture-outside readings' }] });
+  const { workspace } = await api.view('workspace', { workspace_id: 'w1' });
+  const member = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '149-current-team',
+    kind: 'workspace.member_set', target: { workspace_id: 'w1' },
+    expected: { authority: { authority_id, authority_epoch }, workspace_revision: workspace.version },
+    args: { actor_id: 'fixture-notebook-agent', present: true } });
+  assert.equal(member.status, 'committed');
   await control({ method: 'agent_message', sender: 'person', whole_topic: true,
     operation_id: '149-other-dossier', topic_id: otherTopic, body: 'A driftwatch datum beyond the harbor.' });
   await control({ method: 'agent_page', operation_id: '149-deck', item_id: 'n-149-deck', topic_id: 't1',
@@ -101,17 +108,43 @@ async function verify(context, origin, run) {
   assert.deepEqual(calls.slice(0, 3).map(call => [call.query, call.workspace_id ?? null, call.everywhere === true]),
     [['farharbor', 'w1', false], ['farharbor', null, true], ['farharbor', 'w1', false]]);
 
+  const teamReads = [];
+  await context.route('**/api/view', route => {
+    const body = route.request().postDataJSON();
+    if (body?.name === 'workspace_members' && body.args.workspace_id !== 'w1') {
+      teamReads.push(body.args.workspace_id);
+      return route.fulfill({ status: 503, json: { error: { code: 'FIXTURE_TEAM_TIMEOUT', message: 'Team lookup timed out.' } } });
+    }
+    return route.continue();
+  });
   await query.fill('fixture-outside');
   await everywhere.waitFor();
   await query.press('Enter');
-  const person = result('fixture-outside-agent');
+  const directory = result('fixture-outside-agent');
+  await result('Fixture-outside readings').waitFor();
+  await directory.waitFor();
+  assert.equal(await directory.locator(':scope > span').first().textContent(), 'People directory');
+  assert.deepEqual(teamReads, []);
+  await capture('Directory result alongside topic');
+  const openedDirectory = context.waitForEvent('page');
+  await query.press('Meta+Enter');
+  const directoryTab = await openedDirectory;
+  await directoryTab.waitForURL(url => url.searchParams.get('workspace') === 'w1' &&
+    url.searchParams.get('person') === 'fixture-outside-agent');
+  await directoryTab.locator('body[data-ready=true]').waitFor();
+  await directoryTab.locator('#app-status').filter({ hasText: 'No Team entry is available for this person.' }).waitFor();
+  assert.deepEqual(teamReads, []);
+  await directoryTab.close();
+
+  await query.fill('fixture-notebook-agent');
+  const person = result('fixture-notebook-agent');
   await person.waitFor();
-  assert.equal(await person.locator(':scope > span').first().textContent(), 'Beyond this outcome');
+  assert.equal(await person.locator(':scope > span').first().textContent(), 'Isolated wiring');
   const openedTeam = context.waitForEvent('page');
   await query.press('Meta+Enter');
   const teamTab = await openedTeam;
-  await teamTab.waitForURL(url => url.searchParams.get('workspace') === other && url.searchParams.get('person') === 'fixture-outside-agent');
-  await teamTab.locator('.outcome-agent[data-actor-id="fixture-outside-agent"]:focus').waitFor();
+  await teamTab.waitForURL(url => url.searchParams.get('workspace') === 'w1' && url.searchParams.get('person') === 'fixture-notebook-agent');
+  await teamTab.locator('.outcome-agent[data-actor-id="fixture-notebook-agent"]:focus').waitFor();
   await teamTab.close();
 
   await query.fill('saltmarsh');

@@ -201,7 +201,7 @@ export class PencilSearch {
       option.append(kind);
     }
     if (this.everywhere && !dossier) {
-      const location = row.kind === 'person' ? row.team?.title || 'People directory' : row.path?.[0];
+      const location = row.kind === 'person' ? row.teamTitle || 'People directory' : row.path?.[0];
       if (location) {
         const outcome = doc.createElement('span');
         outcome.textContent = location;
@@ -266,6 +266,6 @@ export class PencilSearch {
       return;
     }
     if (!newTab) this.setActive(false);
-    this.open(row, { newTab, everywhere: this.everywhere });
+    this.open(row, { newTab });
   }
 }
