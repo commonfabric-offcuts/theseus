@@ -21,7 +21,7 @@ function envelope(bootstrap, kind, target, expected, args) {
 
 // What became of one command: its committed result, or an Error in plain words.
 // keep(): the request may have been recorded, so the caller keeps it to send again.
-async function sent(api, request, keep, again = AGAIN) {
+export async function sent(api, request, keep, again = AGAIN) {
   let receipt;
   try { receipt = await api.command(copy(request)); }
   catch (error) { keep(); throw Error(`Not confirmed: ${error.message}.${again}`, { cause: error }); }

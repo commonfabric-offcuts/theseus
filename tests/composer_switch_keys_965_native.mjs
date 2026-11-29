@@ -36,8 +36,11 @@ try {
       message: page.locator('#inline-kind-message'),
       note: page.locator('#inline-kind-note-card'),
       search: page.locator('#inline-kind-search'),
+      conversation: page.locator('#inline-kind-conversation'),
     };
-    const last = await tabs.search.count() ? 'search' : 'note';
+    const order = [];
+    for (const [kind, tab] of Object.entries(tabs)) if (await tab.count()) order.push(kind);
+    const last = order.at(-1), penultimate = order.at(-2);
     const field = page.locator('#inline-writing-body');
     await field.fill('965 kept writing');
     const pick = async kind => { if (width === 390) await tabs[kind].tap(); else await tabs[kind].click(); };
@@ -51,7 +54,7 @@ try {
       await writeFile(`${evidence}/observations.json`, JSON.stringify(results, null, 2));
     }
     await check('single-right-at-final-tab-stops', async () => {
-      await pick('note'); await page.keyboard.press('ArrowRight'); await checked(last);
+      await pick(penultimate); await tabs[penultimate].focus(); await page.keyboard.press('ArrowRight'); await checked(last);
       await page.keyboard.press('ArrowRight'); await checked(last);
       assert.equal((await snapshot(page)).active, await tabs[last].getAttribute('id'));
     });

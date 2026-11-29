@@ -452,6 +452,18 @@ export class EditorRegistry {
     saved.then(settled, settled);
     return saved;
   }
+  ownsInlineDraft(presentation, editor) {
+    return !this.disposed && this.inline === presentation && presentation?.editors.reply === editor &&
+      this.sessions.get(editor.key)?.editor === editor;
+  }
+  async keepInlineDraft(presentation, editor) {
+    if (!this.ownsInlineDraft(presentation, editor) || editor.unavailable || editor.authorityRecovery || editor.conflict) return false;
+    const version = editor.localVersion;
+    const receipt = await this.flush(editor);
+    const held = receipt ? receipt.status === 'committed' : !this.sessionFor(editor).unsettledSave();
+    return this.ownsInlineDraft(presentation, editor) && held &&
+      !editor.authorityRecovery && !editor.conflict && editor.ackVersion >= version && !editor.dirty;
+  }
   send(editor, options = {}) {
     if (options.presentation && !this.isCurrent(options.presentation, editor)) throw Error('Return to this writing before sending.');
     if (editor.unavailable) throw Error('The source or destination is unavailable. Your writing is kept on this device.');

@@ -47,7 +47,7 @@ export class PencilInput {
   input(event) {
     if (!this.eligible()) { this.clear(); return; }
     const glyph = event.data, f = this.field, t = this.tail;
-    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df'].includes(glyph)) { this.clear(); return; }
+    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df', '\u00e7'].includes(glyph)) { this.clear(); return; }
     const caret = f.selectionStart;
     if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
     const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
@@ -81,7 +81,7 @@ export function pencilModeTab(event, composer) {
 
 // Called on the main writing field, after its mention and image pickers.
 export function pencilWritingKey(event, composer) {
-  const { field, kind, root } = composer;
+  const { field, mode, kind, root } = composer;
   if (event.target !== field) return false;
   if (event.key === 'Tab') return pencilModeTab(event, composer);
   const up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
@@ -90,7 +90,7 @@ export function pencilWritingKey(event, composer) {
   const caret = field.selectionStart;
   if (caret !== field.selectionEnd) return false;
   if (up && caret === 0) {
-    const selected = composer.$('kind-' + kind);
+    const selected = composer.$('kind-' + (mode ?? kind));
     if (composer.$('kind').hidden || selected.disabled) return false;
     selected.focus();
   } else if (!down || caret !== field.value.length || !reach(field, 'down', { within: root })) {
@@ -104,7 +104,7 @@ export function pencilWritingKey(event, composer) {
 export function pencilKey(event, composer) {
   const { root, sheet, field } = composer, doc = root.ownerDocument;
   const kind = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
-    ? { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] : null;
+    ? { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search', KeyC: 'conversation' }[event.code] : null;
   const ownedText = node => root.contains(node) && textField(node);
   const consumed = Boolean(kind && (ownedText(event.target) || ownedText(doc.activeElement)));
   const ownsChord = Boolean(kind && (consumed || !(textField(event.target) || textField(doc.activeElement))));
@@ -132,7 +132,8 @@ export function pencilKey(event, composer) {
       sheet?.classList.contains('notebook-mode') ||
       doc.querySelector('dialog[open]:not(#new-message-sheet):not(.notebook-docked)')) return consumed;
   if (kind) {
-    if (composer.pageBusy() || kind === 'note-card' && composer.callbacks.notebook?.mayWrite !== true || kind === 'search' && !composer.search) return consumed;
+    if (composer.pageBusy() || kind === 'note-card' && composer.callbacks.notebook?.mayWrite !== true ||
+        kind === 'search' && !composer.search || kind === 'conversation' && !composer.conversation) return consumed;
     if (!consumed) consume();
     if (!event.repeat) {
       // pop starts at the writing's end for a pointer opening; these keys keep
@@ -148,7 +149,8 @@ export function pencilKey(event, composer) {
     return true;
   }
   if (composer.mode === 'search' || event.target === composer.$?.('kind-search')) return false;
-  const modePill = node => Boolean(node) && ['message', 'note-card'].some(kind => composer.$?.('kind-' + kind) === node);
+  if (composer.$?.('conversation-feedback')?.contains?.(event.target)) return false;
+  const modePill = node => Boolean(node) && ['message', 'note-card', 'conversation'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||
       event.metaKey && !modePill(doc.activeElement) && !modePill(event.target) ||
       !root.contains(doc.activeElement) || !root.contains(event.target) ||

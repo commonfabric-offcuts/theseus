@@ -16,6 +16,8 @@ import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
 import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
 import { PencilSearch } from './pencil-search.mjs';
+import { PencilConversation } from './pencil-conversation.mjs';
+import { holdsWriting } from './editor.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
@@ -60,6 +62,17 @@ export class InlineComposer {
       });
       this.searchInput = new PencilInput(this, { field: this.search.input });
       this.search.input.addEventListener('keydown', event => pencilModeTab(event, this));
+    }
+    if (!cardReply && callbacks.conversation) {
+      this.kinds.push('conversation');
+      this.conversation = new PencilConversation({ ...callbacks.conversation, changed: () => {
+        if (!this.disposed) this.paintStatus();
+      } });
+      this.$('kind-conversation').hidden = false;
+      this.$('conversation-new').addEventListener('click', () => {
+        this.conversation.newQuestion();
+        this.field.focus({ preventScroll: true });
+      });
     }
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
@@ -212,25 +225,42 @@ export class InlineComposer {
   pageJobs(editor = this.editor) { return this.notebookJobs.get(editor) ?? []; }
   pageBusy() { return this.pageJobs().some(job => job.busy); }
   state() {
-    const note = this.kind !== 'message', busy = this.pageBusy();
+    const conversing = this.mode === 'conversation';
+    const note = this.kind !== 'message' && !conversing, busy = this.pageBusy() || conversing && this.conversation.sending;
     const state = writingState(this.editor, { active: this.admits(), note, status: this.callbacks.status, sign: this.callbacks.sign });
     const barrier = note && imageBarrier(this.editor);
     if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
     state.sendDisabled ||= Boolean(busy || (note && (this.callbacks.notebook?.mayWrite !== true || state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
+    if (conversing) {
+      const { destination, loading, pending, result } = this.conversation;
+      if (pending) state.sendDisabled = Boolean(!this.admits() || state.readOnly || loading || result ||
+        this.editor.authorityRecovery || this.editor.unavailable);
+      else state.sendDisabled ||= Boolean(loading || result || !destination || this.editor.draft.whisper);
+    }
     return state;
   }
   // Every opening starts on Dossier; a Note takes a press (item 925).
   defaultKind() { return 'message'; }
   mainField() { return this.mode === 'search' ? this.search.input : this.field; }
   chooseKind(kind, { fromStrip = false } = {}) {
-    if ((!this.callbacks.notebook && !this.search) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
+    if ((!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
     const switchedField = (this.mode === 'search') !== (kind === 'search');
     this.mode = kind;
-    if (kind !== 'search') this.kind = kind;
+    if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
     this.bar.close(); this.images?.close(); this.input?.mentions?.close();
     if (kind === 'note-card') this.loadNotePages();
+    if (kind === 'conversation') {
+      const earlier = this.conversation.recoverWriting();
+      const editor = this.editor, p = this.presentation;
+      if (earlier && !holdsWriting(editor.draft) && !this.state().readOnly) {
+        editor.edit(earlier);
+        this.drawEditor();
+        Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
+      }
+      this.conversation.load();
+    }
     this.paintStatus();
     if (switchedField && !fromStrip) this.mainField().focus({ preventScroll: true });
     return true;
@@ -249,11 +279,12 @@ export class InlineComposer {
     } finally { if (this.noteReading === reading) this.noteReading = null; }
   }
   paintKind() {
-    const note = this.kind !== 'message';
-    const canNote = this.callbacks.notebook?.mayWrite === true;
-    const canChoose = canNote || Boolean(this.search);
     const mode = this.mode ?? this.kind;
     const searching = mode === 'search';
+    const conversing = mode === 'conversation';
+    const note = this.kind !== 'message' && !conversing;
+    const canNote = this.callbacks.notebook?.mayWrite === true;
+    const canChoose = canNote || Boolean(this.search || this.conversation);
     // A Note is written on the Notebook's paper (paper-flight.css).
     document.getElementById('inline-composer')?.setAttribute('data-kind', mode);
     if (this.search) {
@@ -273,7 +304,7 @@ export class InlineComposer {
       if (canChoose) {
         const tab = this.$('kind-' + mode);
         panel.setAttribute('role', 'tabpanel');
-        panel.setAttribute('aria-labelledby', this.$('kind-' + this.kind).id);
+        panel.setAttribute('aria-labelledby', this.$('kind-' + (searching ? this.kind : mode)).id);
         const words = tab.textContent + ' mode';
         if (status.textContent !== words) status.textContent = words;
       } else {
@@ -281,9 +312,9 @@ export class InlineComposer {
         panel.removeAttribute('aria-labelledby');
       }
     }
-    this.$('who-chip').hidden = note;
+    this.$('who-chip').hidden = note || conversing;
     for (const name of ['plus-button', 'attachments']) this.$(name).hidden = false;
-    if (note) for (const name of ['who-panel', 'writing-to']) this.$(name).hidden = true;
+    if (note || conversing) for (const name of ['who-panel', 'writing-to']) this.$(name).hidden = true;
     const select = this.$('note-page');
     if (select) {
       select.hidden = searching || !note || !canNote; select.disabled = this.pageBusy();
@@ -294,9 +325,27 @@ export class InlineComposer {
       select.replaceChildren(...pages.map(page => { const option = document.createElement('option'); option.value = page.id; option.textContent = page.name; return option; }));
       select.value = this.noteTarget;
     }
-    this.$('writing-title').textContent = this.cardReply ? 'Reply' : searching ? 'Search this outcome' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message';
-    this.field.setAttribute('aria-label', this.cardReply ? 'Reply' : note ? 'Note' : 'New message');
+    this.$('writing-title').textContent = this.cardReply ? 'Reply' : searching ? 'Search this outcome' : conversing ? 'Conversation' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message';
+    this.field.setAttribute('aria-label', this.cardReply ? 'Reply' : conversing ? 'Conversation' : note ? 'Note' : 'New message');
     if (note) this.$('send').querySelector('.send-word').textContent = this.noteTarget ? 'Add card' : 'Start page';
+    if (this.conversation) this.paintConversation(conversing);
+  }
+  paintConversation(active) {
+    const { loading, words, result } = this.conversation;
+    const published = active && Boolean(result);
+    this.root.toggleAttribute('data-conversation-sent', published);
+    this.$('conversation-feedback').hidden = !active;
+    this.$('conversation-to').textContent = active ? `To ${this.callbacks.conversation.title()} · Conversation` : '';
+    const status = this.$('conversation-status');
+    const line = active ? words || (loading ? 'Reading Conversation…' : this.editor.draft.whisper ? 'Switch to Dossier to send a whisper.' : '') : '';
+    if (status.textContent !== line) status.textContent = line;
+    const open = this.$('conversation-open');
+    open.hidden = !published;
+    if (published) open.href = result;
+    else open.removeAttribute('href');
+    this.$('conversation-new').hidden = !published;
+    if (active) this.$('send').querySelector('.send-word').textContent =
+      this.conversation.pending && !this.conversation.sending && !published ? 'Retry send' : 'Send';
   }
   offerPages(error = null, p = this.presentation, editor = this.editor) {
     const jobs = this.pageJobs(editor).filter(job => job.id || job.starter.pending);
@@ -512,7 +561,7 @@ export class InlineComposer {
   paintChoice(readOnly = this.state().readOnly) {
     const editor = this.editor;
     if (!editor) return;
-    if (this.kind && this.kind !== 'message') { this.paintKind(); return; }
+    if (this.mode === 'conversation' || this.kind && this.kind !== 'message') { this.paintKind(); return; }
     paintChoice(this.$('intent-row'), { draft: editor.draft, names: this.names(editor), kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly,
@@ -632,6 +681,7 @@ export class InlineComposer {
   async send() {
     const p = this.presentation, editor = this.editor, opening = this.opening;
     if (this.mode === 'search' || !this.admits(p, editor) || this.state().sendDisabled) return;
+    if (this.mode === 'conversation') return this.sendToConversation(p, editor);
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
@@ -657,6 +707,35 @@ export class InlineComposer {
       const result = await sent;
       return await this.finishSend(completion, result);
     } catch (error) { this.notice(error, p, editor); }
+  }
+  async sendToConversation(p, editor) {
+    const cycle = editor.clientCycleId;
+    const uploadVersion = editor.uploadState?.revision ?? 0;
+    const readyImages = currentImages(editor).map(image => image.selection_id);
+    const { ownsDraft, keepDraft } = this.callbacks.conversation;
+    const owns = () => ownsDraft(p, editor) && !editor.unavailable && !editor.authorityRecovery && !editor.conflict;
+    const unchanged = () => owns() && editor.clientCycleId === cycle &&
+      (editor.uploadState?.revision ?? 0) === uploadVersion && !imageBarrier(editor) &&
+      this.conversation.holdsDraft(editor.draft);
+    const clear = () => editor.edit({
+      body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null,
+      caret: { start: 0, end: 0, direction: 'none' },
+    });
+    try {
+      if (!await this.conversation.send(editor.draft)) return;
+      if (unchanged()) {
+        if (readyImages.length) {
+          if (!await this.callbacks.uploads(editor).consume(readyImages, unchanged, clear)) return;
+        } else clear();
+        if (this.admits(p, editor)) this.drawEditor();
+      }
+      const reconciled = () => owns() && !this.conversation.holdsDraft(editor.draft);
+      if (reconciled() && await keepDraft(p, editor) && reconciled()) this.conversation.remember(null);
+      if (this.admits(p, editor) && this.mode === 'conversation' && this.sheet?.open) {
+        this.$('conversation-open').focus({ preventScroll: true });
+      }
+    } catch (error) { this.notice(error, p, editor); }
+    finally { if (this.admits(p, editor)) this.paintStatus(); }
   }
   published(item) {
     const completion = this.sendOpening;
