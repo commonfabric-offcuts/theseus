@@ -106,6 +106,37 @@ class WebBuildTests(unittest.TestCase):
         self.assertIn('src="/b/%s/look.mjs"' % build.stamp, index)
         self.assertNotIn('src="/look.mjs"', index)
 
+    def test_stamped_startup_bundle_uses_the_same_graph_and_falls_back_after_source_changes(self):
+        raw = web_build.load(self.web)
+        app = "import { ready } from './startup-app.mjs';"
+        chunk = "export const ready = true;\n" + "// bundled source\n" * 20
+        source = hashlib.sha256()
+        for name in ("app.mjs", "lines.mjs"):
+            data = raw.files[name]
+            source.update(name.encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
+        archive = self.web / web_build.STARTUP_ARCHIVE
+        archive.write_bytes(gzip.compress(json.dumps({
+            "version": 1, "source": source.hexdigest(),
+            "files": {"app.mjs": app, "lines.mjs": "export { ready } from './startup-app.mjs';",
+                      "startup-app.mjs": chunk},
+        }).encode()))
+        bundled = web_build.load(self.web)
+        stamped = "/b/%s/" % bundled.stamp
+        self.assertNotEqual(bundled.stamp, raw.stamp)
+        self.assertEqual(bundled.asset(stamped + "app.mjs", "place=2"), app.encode())
+        self.assertEqual(bundled.asset("/app.mjs"), raw.files["app.mjs"])
+        self.assertIsNone(bundled.asset("/startup-app.mjs"))
+        self.assertIsNone(bundled.asset("/" + web_build.STARTUP_ARCHIVE))
+        self.assertEqual(gzip.decompress(bundled.gzip_asset(stamped + "startup-app.mjs")), chunk.encode())
+        self.assertIn(('rel="modulepreload" href="%sstartup-app.mjs"' % stamped).encode(), bundled.index)
+        self.assertNotIn(('rel="modulepreload" href="%slines.mjs"' % stamped).encode(), bundled.index)
+
+        (self.web / "lines.mjs").write_text("export const ready = false;\n")
+        changed = web_build.load(self.web)
+        self.assertFalse(changed.startup_modules)
+        self.assertIsNone(changed.asset(stamped + "app.mjs"))
+        self.assertEqual(changed.asset("/b/%s/app.mjs" % changed.stamp), raw.files["app.mjs"])
+
     def test_the_page_names_its_entry_under_its_build_after_its_boot_and_an_import_map_whose_hashes_the_policy_allows(self):
         build = web_build.load(self.web)
         index = build.index.decode()
@@ -173,6 +204,14 @@ class WebBuildTests(unittest.TestCase):
                     self.assertTrue(all(s.startswith(b"./") for s in specifiers), specifiers)
                     if name == "app.mjs":
                         self.assertIn(b"./message-edit-writing.mjs", specifiers, "the scan reads the imports it checks")
+
+    def test_repository_startup_bundle_matches_its_sources(self):
+        build = web_build.load(REPO_WEB)
+        self.assertIn("startup-app.mjs", build.startup_modules,
+                      "Run npm ci and npm run build in tools/web-bundle after changing a module.")
+        preloads = re.findall(rb'<link rel="modulepreload" href="([^"]+)">', build.index)
+        self.assertIn(("/b/%s/startup-app.mjs" % build.stamp).encode(), preloads)
+        self.assertLess(len(preloads), 8)
 
 
 class ServedBuildTests(unittest.TestCase):
