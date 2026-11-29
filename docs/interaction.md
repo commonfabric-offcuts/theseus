@@ -353,12 +353,15 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   The shortcuts use physical KeyD, KeyN and KeyM with Alt. The Mac's dead key,
   ∂ and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.
+  Tab and Shift-Tab cycle the modes from the main writing field after the
+  mention and image pickers have had their turn. Tab on other controls moves
+  focus as usual. With a collapsed caret, ↑ at the start of the draft goes to
+  the selected tab, and ↓ at the end goes to the controls below.
   After clicking Dossier or Note, Return and Command-Return both use the usual
-  Send guards while focus stays on the tab. In the open pencil sheet, or with
-  focus inside its inline composer, Return sends when no text field holds the
-  caret, as after clicking Note. Return in text remains a newline and
-  Command-Return sends. A page picker or nested naming dialog keeps its
-  own Return; other reading and editing surfaces retain their keys.
+  Send guards while focus stays on the tab. Return on the composer's non-text
+  controls uses the Send guards. Outside the composer, Return uses the focused
+  control's action. Return in text remains a newline and Command-Return sends.
+  Page pickers and nested naming dialogs keep their own Return.
 - **Where a move leaves the focus.** Return on a row keeps the keys on that
   row, drawn again for the page reached, and so does a click or a tap on a
   row of the outline: the page opens and the row wears the keys' ring, so ↑
