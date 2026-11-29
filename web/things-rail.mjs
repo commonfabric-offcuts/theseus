@@ -508,6 +508,7 @@ export class ThingsRail {
     const handles = this.handles;
     if (!handles) return true;
     const serial = ++this.serial, workspace = handles.workspaceId, topicId = this.topicId;
+    const current = () => serial === this.serial && handles === this.handles;
     // Give the visible rail a foreground turn, one read at a time per page.
     // Keep room for the feed and other clients, and skip reads overtaken by a move.
     let tail = Promise.resolve();
@@ -515,7 +516,7 @@ export class ThingsRail {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
         const readClass = this.shows() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
-        return handles.view(name, args, readClass);
+        return handles.view(name, args, readClass, current);
       });
       tail = next.catch(() => {});
       return next;

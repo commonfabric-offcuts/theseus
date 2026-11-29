@@ -25,7 +25,7 @@
 // still ends in a load, never in a page assembled from two builds.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { depart, stay } from './api.mjs';
+import { repeatBusyRead, depart, stay } from './api.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -283,7 +283,10 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass) => own(() => handles.view(name, args, readClass)) });
+    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true) => repeatBusyRead(() => own(() => {
+      if (!wanted()) throw new Superseded();
+      return handles.view(name, args, readClass);
+    }), () => current() && wanted(), () => new Superseded()) });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
     if (this.landing === 'page') this.land();
@@ -303,7 +306,7 @@ export class Shell {
       if (!this.up) { let resolve; const promise = new Promise(done => { resolve = done; }); this.up = { promise, resolve }; }
       await this.up.promise;
     }
-    return this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass); });
+    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass); }), current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address

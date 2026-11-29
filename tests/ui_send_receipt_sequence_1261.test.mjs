@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { timingCall } from '../web/action-timing.mjs';
 import { checkedView } from '../web/freshness.mjs';
+import { foregroundRead } from '../web/cleanup.mjs';
 
 // Execute the unchanged actual app owner with explicit API/DOM ports. This
 // proves calls, receipt compatibility and current-page fences, not native UI.
@@ -22,10 +23,10 @@ function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
   if (loaded) { messages.set('m', {id:'m'}); entries.set('m', {isConnected:true}); }
   const context = {
     topic:{id:'t'},listAccessEpoch:1,retired:false,topicUnavailable:false,authorityReviewPending:()=>false,
-    registry:{generation:1,disposed:false,cleanup:{foreground:()=>({read:work=>work({}),release:()=>release++})}},
+    registry:{generation:1,disposed:false,placingSubmissions:new WeakSet(),cleanup:{foreground:()=>({read:work=>work({}),release:()=>release++})}},
     api:{view:async(name,args)=>{ calls.push({name,args}); if (name === block) await gate;
       return name === 'source' ? {instance_id:'i',source_ref:{kind:'message',id:'m'},topic_id:'t',seq:7,...source} : {instance_id:'i',items:[{id:'m',seq:args.cursor-1}]}; }},
-    timingCall, bootstrap:{instance_id:'i'},checkedView,messageEntries:entries,
+    timingCall, bootstrap:{instance_id:'i'},checkedView,foregroundRead,messageEntries:entries,
     views:{messages,messagesPage:(page,options)=>{ assert.equal(options.anchored,true); messages.set('m',page.items[0]); entries.set('m',{isConnected:true}); }},
     pendingSendCard:()=>null,document:{activeElement:null},paintSubmittedWriting:()=>paint++,status:error=>notices.push(error.message),
   };

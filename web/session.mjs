@@ -5,7 +5,7 @@ import { meaningfulSnapshot, same as sameSnapshot } from './cleanup.mjs';
 import { holdsWriting, noWriting } from './editor.mjs';
 import { uploadWork, currentImages } from './upload-state.mjs';
 import { writingValue } from './writing-comparison.mjs';
-import { sessionRefused, Deadline } from './api.mjs';
+import { sessionRefused, Deadline, isBusy } from './api.mjs';
 const copy = value => structuredClone(value);
 // What an attempt that got no recorded answer holds. A session's refusal says
 // retrying with that session cannot help; the page's next session can carry
@@ -68,7 +68,7 @@ export class RuntimeAuthority {
 }
 
 export class EditorSession {
-  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
+  constructor(editor, { api, journal, snapshot = null, authority, runtime, id = () => crypto.randomUUID(), publicationHeld = () => false, changed = () => {}, prepared = () => {}, published = () => {}, persisted = () => {} }) {
     if (!validAuthority(authority)) throw new Error('Establish valid bootstrap authority before opening an editor session.');
     if (!(runtime instanceof RuntimeAuthority) || runtime.instanceId !== editor.context.instanceId) throw new Error('Editors must share their instance runtime authority.');
     if (snapshot && snapshot.key !== editor.key) throw new Error('Recovery belongs to another editor.');
@@ -76,6 +76,7 @@ export class EditorSession {
     this.api = api;
     this.journal = journal;
     this.id = id;
+    this.publicationHeld = publicationHeld;
     this.changed = changed;
     this.prepared = prepared;
     this.published = published;
@@ -436,13 +437,21 @@ export class EditorSession {
         await this.persist(timing);
         return null;
       }
+      if (entry.envelope.kind === 'message.send' && error.details?.recorded === false && isBusy(error)) {
+        entry.dispatched = false;
+        await this.persist(timing);
+        return null;
+      }
       await this.persist(timing);
       await this.authorityChanged(entry);
       return retries > 0 ? this.dispatch(entry, { retries: retries - 1, resumePreparation, timing }) : null;
     }
     if (await this.apply(entry, receipt, timing)) return entry.receipt;
     entry.error = copy(receipt?.error ?? { code: 'RECEIPT_MISMATCH', message: 'No matching recorded outcome was returned.', retryable: false });
+    const busy = entry.envelope.kind === 'message.send' && receipt?.recorded === false && isBusy(receipt);
+    if (busy) entry.dispatched = false;
     await this.persist(timing);
+    if (busy) return null;
     await this.authorityChanged(entry);
     return retries > 0 ? this.dispatch(entry, { retries: retries - 1, resumePreparation, timing }) : null;
   }
@@ -470,6 +479,7 @@ export class EditorSession {
     if (this.uploads?.current().some(e => !this.uploads.pinned(e))) throw new Error('Review the runtime change before sending these images.');
     const previous = this.editor.submissions.find(item => item.status === 'preparing' && !item.detached);
     if (previous) {
+      if (this.publicationHeld(previous.id)) throw Error('Finish reviewing the earlier reply before sending. Your writing is kept.');
       return this.sends.get(previous.id) ?? this.start(previous, options, true);
     }
     const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
@@ -528,10 +538,10 @@ export class EditorSession {
   // never reached Core, and nothing an error says no retry mends. Everything
   // waits while a runtime change is under review. Acts under way finish
   // first, so one held as the page reconnected is taken up too.
-  async resumeHeld() {
+  async resumeHeld(only = null) {
     await Promise.allSettled([this.queue, ...this.sends.values()]);
-    if (this.recovery) return [];
-    return Promise.all(this.editor.submissions.flatMap(item => item.detached || this.sends.has(item.id) ? []
+    if (this.recovery || this.registered?.() === false) return [];
+    return Promise.all(this.editor.submissions.flatMap(item => (only && only !== item) || item.detached || this.publicationHeld(item.id) || this.sends.has(item.id) ? []
       : item.status === 'preparing' ? [this.start(item, { stay: true }, true)]
         : item.status === 'prepared' ? [this.track(item.id, this.sendPrepared(item).then(() => item))] : []));
   }
@@ -602,7 +612,7 @@ export class EditorSession {
 
   async sendPrepared(item) {
     const timing = actionContexts.get(item);
-    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached) return null;
+    if (!item.preparationConfirmed || item.status !== 'prepared' || item.detached || this.publicationHeld(item.id)) return null;
     return this.dispatch(this.attempt(this.envelope('message.send', item.sendOperationId,
       { topic_id: item.topicId }, {}, { submission_id: item.id }, item.authority), { submissionId: item.id }), { timing });
   }
@@ -630,6 +640,7 @@ export class EditorSession {
     const marker = Symbol('correction');
     const sending = this.enqueue(async () => {
       const requireUnpublished = () => {
+        if (this.publicationHeld(refused.id)) throw Error('This reply is set aside or being reviewed. Its writing is kept.');
         const published = refused.status === 'confirmed' || (refused.receipt?.status === 'committed' && refused.receipt.kind === 'message.send');
         if (published) throw new Error('This reply is already confirmed as published. It cannot be prepared again.');
       };
@@ -734,16 +745,31 @@ export class EditorSession {
     return sending;
   }
 
-  reconcile() {
+  heldAttempt(item) {
+    // An older journal may still carry its preparation block after A advanced.
+    if (item.status === 'preparing' && item.blocked?.operationId) {
+      const attempted = this.attempts.find(entry => entry.envelope.operation_id === item.blocked.operationId && !entry.receipt);
+      if (attempted) return attempted;
+    }
+    return this.attempts.findLast(entry => entry.submissionId === item.id && !entry.receipt);
+  }
+
+  reconcile(item = null, { background = false } = {}) {
     return this.enqueue(async () => {
-      for (const entry of this.attempts) {
+      if (background && (!this.registered?.() || this.recovery || item.detached || this.underWay(item.id))) return 'waiting';
+      const entries = item ? [this.heldAttempt(item)].filter(Boolean) : this.attempts;
+      let confirmed = false;
+      for (const entry of entries) {
         if (entry.receipt) continue;
-        const receipt = await this.api.view('operation', { operation_id: entry.envelope.operation_id });
-        await this.apply(entry, receipt);
+        const read = options => this.api.view('operation', { operation_id: entry.envelope.operation_id }, options);
+        const receipt = background ? await this.runtime.read(options => read({ ...options, readClass: 'background' })) : await read();
+        if (background && (!this.registered?.() || this.recovery || item.detached)) return 'waiting';
+        if (receipt?.error && isBusy(receipt)) throw Object.assign(Error('Confirmation is temporarily unavailable.'), { details: receipt });
+        confirmed = await this.apply(entry, receipt) || confirmed;
       }
-      // Checking confirmation is read-only at the authority. Unknown does not
-      // authorize a fresh operation or a replay, including after restore.
+      // A lookup never authorizes replay of an unconfirmed public send.
       await this.persist();
+      return confirmed ? 'recorded' : 'unresolved';
     });
   }
 }

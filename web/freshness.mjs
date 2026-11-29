@@ -18,7 +18,7 @@ export function supportsAdmission(bootstrap) {
 export function readFailure(value) {
   const error = value?.details?.error ?? value?.error ?? value;
   const code = error?.code, status = value?.status ?? 0;
-  const result = kind => ({ kind, code: code ?? 'READ_FAILED', message: error?.message ?? value?.message ?? 'The view could not be read.' });
+  const result = kind => ({ kind, code: code ?? 'READ_FAILED', message: busyCode(code) ? '' : error?.message ?? value?.message ?? 'The view could not be read.' });
   if (['AUTHORITY_CHANGED', 'INVALID_BINDING'].includes(code)) return result('authority');
   if (code === 'READ_SUPERSEDED') return result('superseded');
   if (code === 'CLEANUP_DEFERRED') return result('defer');

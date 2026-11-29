@@ -138,7 +138,8 @@ export const busyCode = code => BUSY_CODES.has(code);
 // words of its own with such an answer as its cause.
 export function isBusy(value) {
   for (let at = value, seen = new Set(); typeof at === 'object' && at !== null && !seen.has(at); seen.add(at), at = at.cause) {
-    if (busyCode((at.details ?? at).error?.code)) return true;
+    const answer = at.details ?? at;
+    if (busyCode(answer.error?.code ?? answer.code)) return true;
   }
   return false;
 }
@@ -289,6 +290,17 @@ function busyPause(ms, signal) {
   });
 }
 
+// Start a fresh bounded read after admission refused the previous one. Sleep
+// outside the read slot so another visible read can go in the meantime.
+export async function repeatBusyRead(read, current, cancelled = () => new DOMException('The read was cancelled.', 'AbortError')) {
+  for (let delay = 350; current(); delay = Math.min(delay * 2, 5000)) {
+    try { return await read(); }
+    catch (error) { if (!isBusy(error)) throw error; }
+    await busyPause(delay + Math.random() * 100);
+  }
+  throw cancelled();
+}
+
 export class Api {
   constructor(token, fetcher = globalThis.fetch.bind(globalThis), pause = busyPause) {
     this.token = token;
@@ -312,7 +324,9 @@ export class Api {
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal);
     };
-    return read ? this.retryBusy(send, options?.signal, options?.timing) : send();
+    return read ? this.retryBusy(send, options?.signal, options?.timing, {
+      read: true, current: options?.whileBusy,
+    }) : send();
   }
   async attempt(path, data, { signal, readClass, timing } = {}) {
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
@@ -371,7 +385,7 @@ export class Api {
   }
   command(envelope, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing);
+    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing, { current: options?.whileBusy });
   }
   view(name, args = {}, options) {
     if (name !== 'topic_messages' && name !== 'stack_positions') return this.request('/api/view', { name, args }, options);
@@ -382,28 +396,30 @@ export class Api {
 
   upload(envelope, blob, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal);
+    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal, options?.timing, { current: options?.whileBusy });
   }
 
-  async retryBusy(send, signal, timing) {
+  async retryBusy(send, signal, timing, { current, read = false } = {}) {
     const pause = async ms => {
       timingCall(timing, 'count', 'retries');
       const done = timingCall(timing, 'span', 'api_busy_wait');
       try { await this.pause(ms, signal); } finally { done?.(); }
     };
+    // A busy read can go again for its owner. A write requires a definite
+    // unrecorded refusal for this delivery of the saved operation.
+    const retryable = answer => isBusy(answer) && (answer?.recorded === false || Boolean(read && current));
     for (let retry = 0; ; retry++) {
-      if (signal?.aborted) throw signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+      if (signal?.aborted || current && !current()) throw signal?.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+      const delay = BUSY_BACKOFF_MS[retry] ?? (current ? 3000 + Math.random() * 1000 : null);
       let receipt;
       try { receipt = await send(); }
       catch (error) {
-        // Only an explicit unrecorded busy answer permits automatic resend.
-        // A lost/unreadable answer still needs ordinary reconciliation.
-        if (error?.details?.recorded !== false || !isBusy(error.details) || retry === BUSY_BACKOFF_MS.length) throw error;
-        await pause(BUSY_BACKOFF_MS[retry]);
+        if (!retryable(error?.details) || delay === null) throw error;
+        await pause(delay);
         continue;
       }
-      if (receipt?.recorded !== false || !isBusy(receipt) || retry === BUSY_BACKOFF_MS.length) return receipt;
-      await pause(BUSY_BACKOFF_MS[retry]);
+      if (!retryable(receipt) || delay === null) return receipt;
+      await pause(delay);
     }
   }
   async sendUpload(envelope, blob, { signal } = {}) {

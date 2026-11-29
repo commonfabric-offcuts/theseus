@@ -203,7 +203,7 @@ export class Uploads {
       if (a.begin_response?.status !== 'committed' || a.begin_response.recorded !== true) {
         await this.transition(() => { a.phase = 'begin-unknown'; a.retry_allowed = false; });
         if (!this.selected(e) || !this.pinned(e)) return;
-        if (!await this.accept(e, a, 'begin', await this.api.command(a.begin_envelope))) return;
+        if (!await this.accept(e, a, 'begin', await this.api.command(a.begin_envelope, { whileBusy: () => this.selected(e) && this.pinned(e) }))) return;
       }
       if (!this.selected(e) || !this.pinned(e) || a.publish_response?.recorded === true) return;
       // One actual publication fetch per document. An aborted fetch owns its
@@ -215,7 +215,7 @@ export class Uploads {
         await this.transition(() => { a.phase = 'publish-unknown'; a.retry_allowed = false; });
         if (!this.selected(e) || !this.pinned(e)) return;
         const abort = new AbortController(); this.aborters.set(e.selection_id, abort);
-        await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal: abort.signal }));
+        await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal: abort.signal, whileBusy: () => this.selected(e) && this.pinned(e) }));
       });
       this.registry.uploadTail = transport; await transport;
       if (this.selected(e) && e.association) this.registry.schedule(this.editor);

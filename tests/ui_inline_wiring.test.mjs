@@ -1623,6 +1623,48 @@ test('a reply on its way has no Review button; one whose send ended without a co
 
 // Item 118: a refusal that was prepared again is carried by its correction, so
 // the two are one reply: in doubt while the correction is, and not once it went.
+test('preparing a reply again keeps its confirmation through busy destination reads', async () => {
+  const f = fixture();
+  const ref = { kind: 'message', id: 'correction-source' };
+  const draft = { id: 'd', revision: 2, generation: 'b', body: 'Current private writing' };
+  const rawBusy = new AttemptError('This read could not enter its bounded lane.', 503,
+    { recorded: false, error: { code: 'SERVER_BUSY', retryable: true } });
+  Object.assign(f.editor, { sourceRef: ref, localVersion: 2, clientCycleId: 'cycle' });
+  f.editor.context.sourceRef = ref;
+  f.p.source = { source_ref: ref, body: 'Original source' };
+  f.get('version-review').showModal = function () { this.open = true; };
+  let reads = 0, corrections = 0;
+  f.api.view = async (name, args) => {
+    if (name === 'editor_state') return { ...f.state(ref), draft };
+    assert.equal(name, 'reply_destination');
+    assert.equal(args.topic_id, f.topic.id);
+    if (++reads === 1) throw rawBusy;
+    return { instance_id: f.bootstrap.instance_id, topic: { ...f.topic, archived: false } };
+  };
+  f.registry.sessionFor = () => ({ correctPreparation: async (_item, reviewed, version, options) => {
+    corrections++;
+    assert.deepEqual(reviewed, draft);
+    assert.equal(version, 2);
+    assert.equal(options.stillReviewing(), true);
+    assert.equal(options.replyArchiveConfirmed, false);
+    throw rawBusy;
+  } });
+  await f.runObservation(`showCorrection(registry.inline.editors.reply, {
+    sourceRef: registry.inline.editors.reply.sourceRef, topicId: topic.id,
+    snapshot: { body: 'Earlier reply', attachments: [] }
+  }, $('review-versions'), registry.inline)`);
+  const controls = f.get('review-content').children;
+  const prepare = controls.find(node => node.textContent === 'Prepare this reply again');
+  const acknowledgement = controls.find(node => node.tagName === 'LABEL').children[0];
+  assert.equal(prepare.disabled, true);
+  acknowledgement.checked = true;
+  acknowledgement.onchange();
+  await prepare.onclick();
+  assert.equal(reads, 2);
+  assert.equal(corrections, 1);
+  assert.equal(f.get('review-status').textContent, 'Try again in a moment.');
+});
+
 test('a refused reply prepared again shows a Review button only while its correction is in doubt, here or from an earlier runtime', () => {
   const f = fixture();
   const modal = { ...f.editor, key: 'modal', context: { ...f.editor.context, sourceRef: { kind: 'message', id: 'm1' } }, submissions: [] };
