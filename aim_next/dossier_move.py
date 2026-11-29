@@ -206,11 +206,14 @@ class DossierMove:
                     key = (row["recipient_id"], destination["id"], participant[0])
                     db.execute("INSERT INTO delivery_groups(recipient_id,kind,topic_id,participant_epoch) VALUES (?,'subscription',?,?) ON CONFLICT DO NOTHING", key)
                     group = db.execute("SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id=? AND participant_epoch=?", key).fetchone()[0]
-                    if row["state"] == "pending":
+                    if row["state"] == "pending" and group != row["group_id"]:
                         db.execute("UPDATE deliveries SET group_id=? WHERE id=?", (group, row["id"]))
-                        for gid in (row["group_id"], group):
-                            db.execute("UPDATE delivery_groups SET pending_count=(SELECT count(*) FROM deliveries WHERE group_id=? AND state='pending'),"
-                                       "first_pending_seq=(SELECT min(seq) FROM deliveries WHERE group_id=? AND state='pending') WHERE id=?", (gid, gid, gid))
+                        # One pending delivery crossed between these groups.
+                        # Keep both heads current for later acknowledgements in this move.
+                        db.execute("UPDATE delivery_groups SET pending_count=pending_count+CASE WHEN id=? THEN -1 ELSE 1 END,"
+                                   "first_pending_seq=(SELECT seq FROM deliveries INDEXED BY pending_group_deliveries "
+                                   "WHERE group_id=delivery_groups.id AND state='pending' ORDER BY seq LIMIT 1) WHERE id IN (?,?)",
+                                   (row["group_id"], row["group_id"], group))
                     db.execute("UPDATE delivery_reasons SET participant_epoch=? WHERE delivery_id=? AND reason='subscription'", (participant[0], row["id"]))
                 elif row["state"] == "pending" and row["active"]:
                     self._acknowledge(db, row["recipient_id"], row)
