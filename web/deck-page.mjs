@@ -767,6 +767,11 @@ export class DeckPage {
     const card=this.deck.cards[index];
     return card ? {text:cardText(card),near:index,id:cardDetails(card.words).ids[0]??null} : null;
   }
+  isEditingCard(index) {
+    const editing = this.editing;
+    return index >= 0 && editing && !editing.fresh && typeof editing.text === 'string' &&
+      index === findCard(this.deck, editing.text, editing.near);
+  }
   cardAt(ref) {
     if(!ref||this.listening?.signal.aborted)return -1;
     if(!ref.id)return findCard(this.deck,ref.text,ref.near);
@@ -828,7 +833,8 @@ export class DeckPage {
       this.cardNotice(copied?'Card link copied.':`Could not copy. Select this text and use Copy: ${words}`);
       return copied;
     }
-    const card=this.deck.cards[at],written=this.written(card);
+    const card = this.isEditingCard(at) ? textCard(this.boxText(this.editing)) : this.deck.cards[at];
+    const written = this.written(card);
     const words=plainCardText(card.title,written.words,this.doc);
     const html=()=>{
       const heading=this.doc.createElement('h2');
@@ -905,8 +911,8 @@ export class DeckPage {
     if(row){if(!row.isConnected)return;index=Number(row.dataset.index);}
     if(!this.deck.cards[index])return;
     if(this.editing){
-      const e=this.editing,target=this.deck.cards[index],ref=this.cardRef(index);
-      const editingTarget=!e.fresh&&index===findCard(this.deck,e.text,e.near);
+      const target=this.deck.cards[index],ref=this.cardRef(index);
+      const editingTarget=this.isEditingCard(index);
       const at=this.finish({target});if(this.editing||at<0)return;
       index=editingTarget?at:this.cardAt({...ref,near:at});if(index<0)return;
       anchor=this.list.querySelector(`.deck-card[data-index="${index}"]`)?.querySelector('.deck-menu')??anchor;
@@ -1087,6 +1093,11 @@ export class DeckPage {
   cardTitle(card) {
     return this.node('h3', card.title ? 'deck-title' : 'deck-title muted', card.title || 'Untitled');
   }
+  editingControls(index) {
+    const controls = this.node('div', 'deck-bubbles');
+    controls.append(this.cardOverflow(index));
+    return controls;
+  }
 
   paint() {
     if (deferFencePaint(this.host, () => this.paint())) return;
@@ -1152,7 +1163,7 @@ export class DeckPage {
       const chevron = parent ? this.node('span', 'deck-title deck-chevron') : null;
       if (chevron) { chevron.append(this.foldButton(at)); holder.append(chevron); }
       holder.append(editing.field);
-      if(!editing.fresh&&at>=0){const controls=this.node('div','deck-bubbles');controls.append(this.cardOverflow(at));holder.append(controls);}
+      if (!editing.fresh && at >= 0) holder.append(this.editingControls(at));
       if (editing.images?.length) holder.append(this.pictures(editing.images.map(line => cardImages(line).images[0]), editing));
       holder.addEventListener('mousedown', event => { if (event.target === holder) event.preventDefault(); });
       if (editing.fresh) rows.splice(at > 0 ? at : editing.after === null ? 0 : rows.length, 0, holder);
