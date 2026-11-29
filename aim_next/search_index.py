@@ -53,11 +53,14 @@ PAGES_FROM = """ FROM memory_items i JOIN memory_revisions r
                  ON r.item_id=i.id AND r.revision=i.current_revision"""
 PAGES = """SELECT 'page',i.id,'page',i.scope_kind,i.scope_id,'page','',r.title || char(10) || r.body
            """ + PAGES_FROM + ' WHERE r.deleted=0'
+DRAFT_TITLES = """SELECT 'page',i.id,'page',i.scope_kind,i.scope_id,'draft_title','',r.title
+                 """ + PAGES_FROM + ' WHERE r.deleted=0 AND r.draft=1'
 PAGE_FILES = """SELECT 'page',i.id,'file',i.scope_kind,i.scope_id,'file',f.id,f.name
                 """ + PAGES_FROM + """
                 JOIN json_each(r.attachments) a
                 JOIN media_intents f ON f.id=json_extract(a.value,'$.id') AND f.state='ready'
                 WHERE r.deleted=0"""
+PAGE_DOCUMENTS = (PAGES, DRAFT_TITLES, PAGE_FILES)
 TOPICS = """SELECT 'topic',t.id,'topic','topic',t.id,'title','',t.title FROM topics t WHERE 1"""
 OUTCOMES = """SELECT 'outcome',w.id,'outcome','workspace',w.id,'outcome','',
                      w.title || char(10) || w.purpose FROM workspaces w WHERE 1"""
@@ -68,7 +71,7 @@ PEOPLE = """SELECT 'person',a.id,'person','instance','','person','',a.name || ' 
 ITEMS = """SELECT 'item',CAST(i.number AS TEXT),'item','workspace',i.workspace_id,'item','',
                   i.title || char(10) || i.description FROM pipeline_items i WHERE i.section<>'dropped'"""
 
-PROJECTIONS = (MESSAGES, MESSAGE_FILES, *COVERS, NAMES, RELEASES, LEGACY_RELEASES, PAGES, PAGE_FILES,
+PROJECTIONS = (MESSAGES, MESSAGE_FILES, *COVERS, NAMES, RELEASES, LEGACY_RELEASES, *PAGE_DOCUMENTS,
                TOPICS, OUTCOMES, LINKS, PEOPLE, ITEMS)
 INSERT = """INSERT INTO search_documents(source,source_id,kind,scope_kind,scope_id,field,ref,words) """
 TOKENIZER_SQL = SEARCH_TOKENIZER.replace("'", "''")
@@ -121,14 +124,14 @@ def _source_triggers():
                    _refresh('cover', 'NEW.message_id', cover, 'm.id=NEW.message_id'),
                    "NEW.kind IN ('cover','name')")
     yield _trigger('page_revision', 'INSERT', 'memory_revisions',
-                   _refresh('page', 'NEW.item_id', (PAGES, PAGE_FILES), 'i.id=NEW.item_id'),
+                   _refresh('page', 'NEW.item_id', PAGE_DOCUMENTS, 'i.id=NEW.item_id'),
                    'NEW.revision=(SELECT current_revision FROM memory_items WHERE id=NEW.item_id)')
     for suffix, event in (('add', 'INSERT'), ('edit', 'UPDATE OF value')):
         yield _trigger('release_' + suffix, event, 'metadata',
                        _refresh('release', 'substr(NEW.key,25)', release, 'm.id=substr(NEW.key,25)'),
                        "NEW.key GLOB 'release_card.v1:message:*'")
     for source, table, identifier, columns, projections in (
-        ('page', 'memory_items', 'i.id', 'current_revision,scope_id,scope_kind', (PAGES, PAGE_FILES)),
+        ('page', 'memory_items', 'i.id', 'current_revision,scope_id,scope_kind', PAGE_DOCUMENTS),
         ('topic', 'topics', 't.id', 'title,workspace_id', (TOPICS,)),
         ('outcome', 'workspaces', 'w.id', 'title,purpose', (OUTCOMES,)),
         ('link', 'workspace_links', 'l.seq', 'title,url,removed', (LINKS,)),

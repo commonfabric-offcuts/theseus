@@ -48,9 +48,13 @@ WHERE search_fts MATCH :expression
   AND (:workspace IS NULL OR w.id=:workspace OR (d.source='person' AND (
        EXISTS (SELECT 1 FROM workspace_members p WHERE p.workspace_id=:workspace AND p.actor_id=d.source_id)
        OR EXISTS (SELECT 1 FROM workspaces x WHERE x.id=:workspace AND x.owner_id=d.source_id))))
-  AND NOT (:agent AND (d.source='page' AND EXISTS (
-       SELECT 1 FROM memory_items p JOIN memory_revisions r ON r.item_id=p.id AND r.revision=p.current_revision
-       WHERE p.id=d.source_id AND r.draft=1)))
+  AND (d.source<>'page' OR CASE
+       WHEN d.field='draft_title' THEN :agent
+       WHEN NOT :agent THEN 1
+       ELSE NOT EXISTS (
+           SELECT 1 FROM memory_items p JOIN memory_revisions r ON r.item_id=p.id AND r.revision=p.current_revision
+           WHERE p.id=d.source_id AND r.draft=1)
+       END)
 """
 
 
@@ -146,7 +150,8 @@ class SearchResults:
         if page is None or page['deleted']:
             return None
         location = {row['scope_kind']: row['scope_id'], 'page': identity}
-        match = {'field': row['field'], 'page_id': identity, 'revision': page['revision']}
+        field = 'title' if row['field'] == 'draft_title' else row['field']
+        match = {'field': field, 'page_id': identity, 'revision': page['revision']}
         if row['kind'] == 'file':
             found = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
             if found is None:

@@ -86,10 +86,13 @@ class SearchCase(ReaderCase):
         self.assertEqual(self.group('asterheld', actor='agent-a')['total'], 0)
         self.assertEqual(self.group('asterheld')['total'], 1)
 
-    def test_pages_follow_current_revisions_and_hide_drafts_from_agents(self):
+    def test_pages_follow_current_revisions_and_show_only_draft_titles_to_agents(self):
         self.committed(self.memory(actor='owner', title='Orchid', body='Pergolafirst', draft=True))
         self.assertEqual(self.group('pergolafirst', kind='page')['total'], 1)
         self.assertEqual(self.group('pergolafirst', actor='agent-a', kind='page')['total'], 0)
+        title = self.group('orchid', actor='agent-a', kind='page')['results'][0]
+        self.assertEqual((title['match']['field'], title['excerpt']), ('title', 'Orchid'))
+        self.assertEqual(self.group('orchid', kind='page')['results'][0]['match']['count'], 1)
         self.committed(self.memory(actor='owner', title='Orchid', body='Pergolasecond', revision=1, draft=False))
         self.assertEqual(self.group('pergolafirst', kind='page')['total'], 0)
         self.assertEqual(self.group('pergolasecond', actor='agent-a', kind='page')['total'], 1)

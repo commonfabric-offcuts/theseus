@@ -117,7 +117,7 @@ class RecoveryActivationCase(unittest.TestCase):
     def records(self, path):
         db = sqlite3.connect(str(path))
         try:
-            return {name: db.execute('SELECT * FROM "' + name + '" ORDER BY rowid').fetchall()
+            return {name: sorted(db.execute('SELECT * FROM "' + name + '"'), key=repr)
                     for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
                     if name != 'metadata'}
         finally:
