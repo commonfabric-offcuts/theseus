@@ -1063,8 +1063,9 @@ export class StackFeed {
     return this.starredDrag(this.messages().get(entry.dataset.id), null, cardIn(entry));
   }
   refuseFold(reason, item, readerView) {
-    const target = reason === STARRED_FOLD_REASON ? this.starredFoldSurface(item, readerView) : null;
-    const shown = target && this.starredFoldFeedback?.show({ ...target, unstar: () => this.star(item),
+    const feedback = this.starredFoldFeedback;
+    const target = feedback && reason === STARRED_FOLD_REASON ? this.starredFoldSurface(item, readerView) : null;
+    const shown = target && feedback.show({ ...target, unstar: () => this.star(item),
       announcement: readerView ? reason : null });
     if (!shown) {
       this.status(reason);
