@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Read the reader's dossier order and counts, without reading message bodies."""
 
-from .contract import Refusal
+from .contract import Refusal, _identifier
 from .stacks import MEMBERS, StackRoots, _dossier_totals
 from .whispers import VISIBLE
 
@@ -25,13 +25,22 @@ def key(row):
     return (row["rank"], row["tie"], row["seq"])
 
 
-def page_roots(db, actor, topic_id, limit=0, before=None):
+def window_scope(value):
+    if not isinstance(value, dict) or set(value) != {"root_ids", "through"}:
+        raise Refusal("INVALID_ARGUMENT", "Name retained dossier roots and the window boundary")
+    roots = value["root_ids"]
+    if not isinstance(roots, list) or len(roots) > 300:
+        raise Refusal("INVALID_ARGUMENT", "Name up to 300 retained dossier roots")
+    return {_identifier(root, "root_id") for root in roots}, cursor_key(value["through"])
+
+
+def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
     rows = db.execute(
-        "SELECT m.id,m.seq,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
+        "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_extract(a.value,'$.through') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS through"
         " FROM messages m INDEXED BY topic_messages"
@@ -46,17 +55,38 @@ def page_roots(db, actor, topic_id, limit=0, before=None):
         " ORDER BY rank DESC,tie DESC,m.seq DESC",
         {"actor": actor, "topic": topic_id})
     selected, open_count, archived = [], 0, 0
+    gaps, anchor, gap = [], None, None
     for row in rows:
-        through = row["through"]
-        if through is not None:
+        archived_through = row["through"]
+        if archived_through is not None:
             _, other, _ = _dossier_totals(db, actor, row["id"])
-            if other is None or other <= through:
+            if other is None or other <= archived_through:
                 archived += 1
                 continue
         open_count += 1
-        if limit and len(selected) <= limit and (before is None or key(row) < before):
+        position = key(row)
+        if (limit and len(selected) <= limit and (before is None or position < before)
+                and (through is None or position >= through)):
             selected.append(row)
-    return selected, {"open": open_count, "archived": archived}
+        if window is not None:
+            retained, boundary = window
+            if boundary is not None and position < boundary:
+                continue
+            if row["id"] in retained:
+                anchor, gap = row, None
+                continue
+            if gap is None:
+                gap = {"after": anchor["id"] if anchor else None,
+                       "cursor": list(key(anchor)) if anchor else None,
+                       "through": None, "count": 0, "first_ms": None, "last_ms": None}
+                gaps.append(gap)
+            gap["through"] = list(position)
+            gap["count"] += 1
+            stamp = row["sent_ms"]
+            if stamp is not None:
+                gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
+                gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
+    return selected, {"open": open_count, "archived": archived}, gaps
 
 
 def recent_members(db, actor, topic_id, roots):

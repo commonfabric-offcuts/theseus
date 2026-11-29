@@ -71,3 +71,24 @@ class TopicDossiersCase(StackCase):
         seen = self.store.view("agent-a", "topic_dossiers", args)
         self.assertEqual(seen["counts"]["open"], before["open"] + 1)
         self.assertIn(hidden, [row["root_id"] for row in seen["dossiers"]])
+
+    def test_window_projects_in_place_gaps_and_restores_only_the_requested_range(self):
+        roots = [self.post("Dossier %d" % n) for n in range(6)]
+        frontier = self.page(limit=4)["next_cursor"]
+        args = {"topic_id": "t1", "window": {"root_ids": [roots[4], roots[2]], "through": frontier}}
+        counts = self.store.view("owner", "topic_dossier_counts", args)
+        self.assertNotIn("error", counts, counts)
+        gaps = counts["gaps"]
+        self.assertEqual([(row["after"], row["count"]) for row in gaps], [(None, 1), (roots[4], 1)])
+        for gap, wanted in zip(gaps, [roots[5], roots[3]]):
+            self.assertIsNotNone(gap["first_ms"])
+            answer = self.store.view("owner", "topic_dossiers", {
+                "topic_id": "t1", "cursor": gap["cursor"], "through": gap["through"]})
+            self.assertEqual([row["root_id"] for row in answer["dossiers"]], [wanted])
+            self.assertIsNone(answer["next_cursor"])
+        args["window"]["through"] = None
+        args["window"]["root_ids"].append(roots[5])
+        self.archive(roots[1])
+        counts = self.store.view("owner", "topic_dossier_counts", args)
+        self.assertEqual(counts["counts"], {"open": 6, "archived": 1})
+        self.assertEqual([(row["after"], row["count"]) for row in counts["gaps"]], [(roots[4], 1), (roots[2], 2)])

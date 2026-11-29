@@ -1850,6 +1850,10 @@ function topicWindowOptions() {
 }
 function queueWindowEvictions(ids) {
   for (const id of ids) windowEvictions.add(id);
+  if (views?.dossierPaging && ids.length) {
+    views.dossierPaging.hasEvicted = true;
+    queueMicrotask(refreshDossierCounts);
+  }
 }
 function releaseWindowReferences() {
   if (!windowEvictions.size) return;
@@ -2034,7 +2038,9 @@ function syncDossierHeads() {
   }
   if (views.windowOptions) releaseWindowReferences();
 }
-function stackMessages() { syncDossierHeads(); feedOf().arrange(); paintDossierSourceStatus(); paintWindowGaps(); paintSubmittedWriting(); }
+function stackMessages() {
+  syncDossierHeads(); feedOf().arrange(); paintDossierSourceStatus(); paintWindowGaps(); paintDossierGaps(); paintSubmittedWriting();
+}
 function paintStarredStatus() {
   const line = $('starred-status'), words = $('starred-status-words'), retry = $('starred-retry');
   const hidden = Boolean(topicUnavailable || authorityReviewPending() || !views.starredPending), quiet = !views.starredError;
@@ -3588,6 +3594,37 @@ function paintDossierCounts(answer, paging) {
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
 }
+function dossierWindow(paging) {
+  if (!paging.hasEvicted) return null;
+  const roots = new Set([...views.messages.values()].map(item => item.stack_position?.root_id ?? item.id));
+  return { root_ids: [...roots].sort(), through: paging.cursor };
+}
+const dossierGapDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+function paintDossierGaps() {
+  const paging = views?.dossierPaging;
+  if (!paging?.hasEvicted) return;
+  const list = $('messages'), state = stackState(list);
+  const next = new Map();
+  for (const gap of paging.gaps) {
+    const anchor = gap.after === null ? null : state.sections.get(gap.after) ??
+      state.sections.get(state.stacks.find(stack => stack.dossier === gap.after)?.id);
+    if (gap.after !== null && anchor?.parentElement !== list) continue;
+    const control = paging.gapButtons.get(gap.after) ?? node('button', undefined, 'topic-dossier-gap');
+    control.type = 'button'; control.dataset.dossierGap = gap.after ?? '';
+    const noun = gap.count === 1 ? 'dossier' : 'dossiers';
+    const dates = gap.first_ms === null ? '' : dossierGapDate.formatRange(gap.first_ms, gap.last_ms);
+    const label = dates ? `Show ${gap.count} ${noun} from ${dates}` : `Show ${gap.count} missing ${noun} here`;
+    if (control.textContent !== label) control.textContent = label;
+    control.disabled = Boolean(paging.flight);
+    control.onclick = event => run(() => loadEarlierDossiers(event.detail === 0, gap));
+    if (anchor) {
+      if (anchor.nextElementSibling !== control) anchor.after(control);
+    } else if (list.firstElementChild !== control) list.prepend(control);
+    next.set(gap.after, control);
+  }
+  for (const [id, control] of paging.gapButtons) if (!next.has(id)) control.remove();
+  paging.gapButtons = next;
+}
 function refreshDossierCounts() {
   const paging = views?.dossierPaging;
   if (!paging || !registry || registry.disposed || topicUnavailable || authorityReviewPending()) return;
@@ -3597,9 +3634,24 @@ function refreshDossierCounts() {
   paging.countFlight = (async () => {
     while (paging.countDirty && !retired && openDossierPage(paging, access)) {
       paging.countDirty = false;
+      const scope = dossierWindow(paging);
       const answer = checkedView(await registry.cleanup.list(options =>
-        api.view('topic_dossier_counts', { topic_id: paging.topicId }, options)), bootstrap.instance_id);
-      if (openDossierPage(paging, access)) paintDossierCounts(answer, paging);
+        api.view('topic_dossier_counts', { topic_id: paging.topicId, ...(scope && { window: scope }) }, options)), bootstrap.instance_id);
+      if (!openDossierPage(paging, access)) return;
+      keepListAnchor(() => {
+        paintDossierCounts(answer, paging);
+        if (scope && answer.commit_seq >= paging.countAt && JSON.stringify(dossierWindow(paging)) === JSON.stringify(scope)) {
+          if (!Array.isArray(answer.gaps) || answer.gaps.some(gap => (gap.after !== null && !scope.root_ids.includes(gap.after)) ||
+            !dossierCursor(gap.cursor) || !dossierCursor(gap.through) || gap.through === null ||
+            !Number.isSafeInteger(gap.count) || gap.count < 1 ||
+            !(gap.first_ms === null && gap.last_ms === null ||
+              Number.isSafeInteger(gap.first_ms) && Number.isSafeInteger(gap.last_ms) &&
+              gap.first_ms >= -8640000000000000 && gap.first_ms <= gap.last_ms && gap.last_ms <= 8640000000000000)))
+            throw Error('The missing dossier ranges could not be confirmed.');
+          paging.gaps = answer.gaps;
+          paintDossierGaps();
+        }
+      });
     }
   })().catch(() => {}).finally(() => { paging.countFlight = null; });
 }
@@ -3607,10 +3659,13 @@ function openDossierPage(paging, access) {
   return paging === views?.dossierPaging && access === listAccessEpoch && !retired && !topicUnavailable &&
     !registry.disposed && !authorityReviewPending();
 }
-function admitDossierPage(page, paging, initial = false, windowReadStart = views.windowKnowledge) {
+function dossierCursor(value) {
+  return value === null || Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+}
+function admitDossierPage(page, paging, initial = false, windowReadStart = views.windowKnowledge, recovering = false) {
   const { dossiers, next_cursor: cursor, newest_seq: newest } = page;
   if (!Array.isArray(dossiers) || !Array.isArray(page.items) || !Number.isSafeInteger(newest) || newest < 0 ||
-      cursor !== null && (!Array.isArray(cursor) || cursor.length !== 3 || !cursor.every(Number.isFinite)))
+      !dossierCursor(cursor))
     throw Error('The dossier page could not be confirmed.');
   const roots = new Map(dossiers.map(row => [row.root_id, row.message_cursor]));
   if (roots.size !== dossiers.length || [...roots].some(([id, earlier]) =>
@@ -3630,35 +3685,38 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
     views.newest = paging.newest = newest;
     paging.topicVersion = page.relevant_versions.topic;
   }
-  paging.cursor = cursor;
+  if (!recovering) paging.cursor = cursor;
   paintDossierCounts(page, paging);
   paintViews('messages');
+  if (paging.hasEvicted) refreshDossierCounts();
   return true;
 }
 function dossierSection(root) {
   const section = stackState($('messages')).sections?.get(root);
   return section?.getClientRects().length ? section : null;
 }
-async function loadEarlierDossiers(focus = false) {
+async function loadEarlierDossiers(focus = false, gap = null) {
   const paging = views?.dossierPaging;
-  if (!paging?.cursor || paging.flight || !openDossierPage(paging, listAccessEpoch)) return;
-  const access = listAccessEpoch, windowReadStart = views.windowKnowledge, before = paging.cursor, y = window.scrollY;
+  if (!paging || !gap && !paging.cursor || paging.flight || !openDossierPage(paging, listAccessEpoch)) return;
+  const access = listAccessEpoch, windowReadStart = views.windowKnowledge, y = window.scrollY;
+  const cursor = gap ? gap.cursor : paging.cursor;
+  const args = { topic_id: paging.topicId, ...(cursor && { cursor }), ...(gap && { through: gap.through }) };
   const frontier = registry.cleanup.foreground();
-  const loaded = new Set(views.messages.keys());
-  paging.flight = frontier.read(options => api.view('topic_dossiers', { topic_id: paging.topicId, cursor: before }, options));
-  paintWindowGaps();
+  const loaded = focus ? new Set(views.messages.keys()) : null;
+  paging.flight = frontier.read(options => api.view('topic_dossiers', args, options));
+  paintWindowGaps(); paintDossierGaps();
   try {
     const page = checkedView(await paging.flight, bootstrap.instance_id);
     await pressHold.over();
-    if (!openDossierPage(paging, access) || !admitDossierPage(page, paging, false, windowReadStart)) return;
-    if (window.scrollY === y) {
+    if (!openDossierPage(paging, access) || !admitDossierPage(page, paging, false, windowReadStart, Boolean(gap))) return;
+    if (focus && window.scrollY === y) {
       const added = page.dossiers.find(row => !loaded.has(row.root_id) && dossierSection(row.root_id));
-      if (focus) dossierSection(added?.root_id)?.querySelector('.stack-toggle, .message-card')?.focus({ preventScroll: true });
+      dossierSection(added?.root_id)?.querySelector('.stack-toggle, .message-card')?.focus({ preventScroll: true });
     }
   } finally {
     paging.flight = null;
     frontier.release();
-    if (openDossierPage(paging, access)) paintWindowGaps();
+    if (openDossierPage(paging, access)) { paintWindowGaps(); paintDossierGaps(); }
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null) {
@@ -4442,7 +4500,9 @@ async function initialize() {
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
-  const dossierPaging = views.dossierPaging = here.conversation ? null : { topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1 };
+  const dossierPaging = views.dossierPaging = here.conversation ? null : {
+    topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
+  };
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
   }

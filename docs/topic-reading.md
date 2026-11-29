@@ -512,3 +512,12 @@ The topic feed places **Show earlier dossiers** just after the loaded dossiers.
 Scrolling down towards the control loads the next page and keeps the current
 reading position. The control follows that page and shows the loaded count
 against Core's open dossier total.
+
+After the browser evicts records, it supplies the retained roots and the
+last admitted order key as `window: {root_ids, through}` to
+`topic_dossier_counts`. A null boundary means the reader has reached the
+end of the topic. Core identifies each contiguous missing range within
+the visited window, giving its exact dossier count, date span, adjacent
+retained root and paging bounds. The browser places one control at each
+range. A `topic_dossiers` read with the range's `cursor` and `through`
+loads a bounded page into that position independently of earlier paging.

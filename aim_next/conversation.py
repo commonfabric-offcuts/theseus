@@ -686,17 +686,22 @@ class Conversation:
                 "outcome_target": target, "relevant_versions": {"topic": topic["version"]}, "allowed_actions": ["draft.save", "message.send"]}
 
     def _view_topic_dossier_counts(self, db, actor, args):
-        from .dossier_feed import page_roots
+        from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
-        _, counts = page_roots(db, actor, topic["id"])
+        window = window_scope(args["window"]) if "window" in args else None
+        _, counts, gaps = page_roots(db, actor, topic["id"], window=window)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
-        return {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
+        result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
+        if window is not None:
+            result["gaps"] = gaps
+        return result
 
     def _view_topic_dossiers(self, db, actor, args):
         from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
-        roots, counts = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")))
+        roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")),
+                                     cursor_key(args.get("through")))
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():
@@ -718,9 +723,10 @@ class Conversation:
         newest = db.execute("SELECT max(m.seq) FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE,
                             {"topic": topic["id"], "actor": actor}).fetchone()[0]
         unread = answer["oldest_unread"]
+        through = list(key(roots[len(dossiers) - 1])) if dossiers else None
         answer.update(topic_id=topic["id"], counts=counts, dossiers=dossiers, newest_seq=newest or 0,
                       unread_dossier_id=StackRoots(db, actor).root(unread["id"]) if unread else None,
-                      next_cursor=list(key(roots[len(dossiers) - 1])) if len(dossiers) < len(roots) else None)
+                      next_cursor=through if len(dossiers) < len(roots) else None)
         return answer
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None):

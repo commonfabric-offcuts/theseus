@@ -191,7 +191,7 @@ VIEWS = {
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
     "reply_destination": {"topic_id"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format"}, "source": {"source_ref", "kind", "id", "revision"},
-    "topic_dossiers": {"topic_id", "cursor", "limit"}, "topic_dossier_counts": {"topic_id"},
+    "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_images": {"topic_id", "limit", "include_pdfs"},
     "memory_stars": {"topic_id", "cursor", "limit"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
