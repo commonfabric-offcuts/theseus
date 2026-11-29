@@ -114,7 +114,7 @@ export const KEY_WORDS = [
   ['⇧⌘→ ⇧⌘←', 'open every outcome, or fold every one'],
   ['→ ←', 'open or fold, then move between the outline, the messages and the right rail'],
   ['⌘Return', 'starts a new message in the topic the keys are on, or in the outcome\'s Conversation'],
-  ['Option-N · Option-D · Option-M', 'opens Note with Option-N. Option-D or Option-M opens Dossier (Message mode). The shortcuts work while typing without inserting a character. After clicking Note or Message, Return or ⌘Return sends; in a text field Return makes a new line and ⌘Return sends'],
+  ['Option-D · Option-N · Option-M', 'opens Dossier with Option-D. Option-N opens Note. Option-M also opens Dossier. The shortcuts work while typing without inserting a character. After clicking Dossier or Note, Return or ⌘Return sends. In a text field Return makes a new line and ⌘Return sends'],
   ['⌘↑ ⌘↓', 'move an outcome, or a topic within its outcome, up or down; your order is kept wherever you sign in'],
   ['⌥-click · ⇧⌥-click', 'dim or undim a topic or outcome name in the left rail with Option-click. Option-Shift-click keeps only that topic and its outcome, or the clicked outcome’s branch, bright. Command-click opens the link in a new tab.'],
   ['⌘Z', 'puts the last move back'],

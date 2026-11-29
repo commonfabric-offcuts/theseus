@@ -19,7 +19,7 @@ function retainChildren() {
   }
 }
 const snapshot = page => page.evaluate(() => ({ active: document.activeElement?.id, activeTag: document.activeElement?.tagName,
-  choice: [...document.querySelectorAll('#inline-kind [role=radio]')].map(el => [el.id, el.getAttribute('aria-checked'), el.tabIndex]),
+  choice: [...document.querySelectorAll('#inline-kind [role=tab]')].map(el => [el.id, el.getAttribute('aria-selected'), el.tabIndex]),
   sheet: document.querySelector('#new-message-sheet')?.open, words: document.querySelector('#inline-writing-body')?.value }));
 try {
   const facts = await control({ method: 'ready' }); origin = facts.origin;
@@ -35,7 +35,7 @@ try {
     const message = page.locator('#inline-kind-message'), note = page.locator('#inline-kind-note-card'), field = page.locator('#inline-writing-body');
     await field.fill('965 kept writing');
     const pick = async kind => { const el = kind === 'message' ? message : note; if (width === 390) await el.tap(); else await el.click(); };
-    const checked = async kind => { assert.equal(await (kind === 'message' ? message : note).getAttribute('aria-checked'), 'true'); };
+    const checked = async kind => { assert.equal(await (kind === 'message' ? message : note).getAttribute('aria-selected'), 'true'); };
     async function check(name, act) {
       let error; const before = await snapshot(page);
       try { await act(); assert.deepEqual(pageErrors, []); } catch (caught) { error = caught.stack; }

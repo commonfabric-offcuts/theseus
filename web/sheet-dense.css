@@ -35,7 +35,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-kinds{grid-area:kinds;justify-self:start;align-self:center;gap:1px;padding:1px;border-radius:.45rem;outline:0;border:1px solid var(--sheet-hair);background:transparent}
   .pencil-kinds button{min-height:0;height:calc(var(--sheet-chip-h) - 4px);padding:0 .6rem;border:0;border-radius:.35rem;font-size:.75rem;font-weight:550;color:var(--sheet-quiet)}
   .pencil-kinds button:hover{color:var(--ink);background:transparent}
-  .pencil-kinds [aria-checked=true]{background:var(--soft);border:0;color:var(--ink);font-weight:650}
+  .pencil-kinds [aria-selected=true]{background:var(--soft);border:0;color:var(--ink);font-weight:650}
   .compose-head{display:contents}
   .compose-head>.who-chip{grid-area:who;min-width:0;max-width:16rem;min-height:0;height:var(--sheet-chip-h);display:inline-flex;align-items:center;gap:.3rem;padding:0 .5rem 0 .55rem;
     border:1px solid var(--sheet-hair);border-radius:.45rem;background:transparent;font-size:.75rem;font-weight:600}
