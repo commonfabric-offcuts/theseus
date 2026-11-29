@@ -104,13 +104,17 @@ export function audienceWords({ choice, switched }, names, everyone, { answering
 // "Ask fable and warp · everyone here", or "Everyone here" with nobody named;
 // posted elsewhere (place), "Tell fable · in the conversation", or
 // "Everyone in the conversation".
-export function chipWords(state, names, everyone = [], options = {}) {
+function chipParts(state, names, everyone, options) {
   const [who] = audienceWords(state, names, everyone, options);
   const elsewhere = who.replace(/^Everyone in /, '');
   const short = who.startsWith('Only you and ') ? 'only you two' : who === 'Everyone in this topic' ? 'everyone here' : `in ${elsewhere}`;
-  if (!names.length) return who === 'Everyone in this topic' ? 'Everyone here' : who;
+  if (!names.length) return [who === 'Everyone in this topic' ? 'Everyone here' : who, '', ''];
   const verb = state.choice === 'whisper' ? 'Whisper to' : state.choice === 'ask' ? 'Ask' : 'Tell';
-  return `${verb} ${list(names)} · ${short}`;
+  return [`${verb} `, list(names), ` · ${short}`];
+}
+
+export function chipWords(state, names, everyone = [], options = {}) {
+  return chipParts(state, names, everyone, options).join('');
 }
 
 // Who the message goes to, in the composer's quiet line under the who chip
@@ -184,7 +188,16 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place); if (to.textContent !== words) to.textContent = words; to.hidden = false; }
   if (chip) {
-    chip.textContent = chipWords(state, shownNames, shownEveryone, { answeringWhisper, place });
+    const label = chip.querySelector('.who-chip-label');
+    if (label) {
+      const parts = chipParts(state, shownNames, shownEveryone, { answeringWhisper, place });
+      parts.forEach((part, index) => {
+        const word = label.children[index];
+        if (word.textContent !== part) word.textContent = part;
+      });
+    } else {
+      chip.textContent = chipWords(state, shownNames, shownEveryone, { answeringWhisper, place });
+    }
     chip.classList.toggle('whispering', state.choice === 'whisper');
   }
   return state;
