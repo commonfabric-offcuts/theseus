@@ -112,5 +112,13 @@ export class OutcomePageLayout {
     if (this.selected && !this.rows.has(this.selected)) { this.selected = null; this.cards.filter(null); }
     arrange(this.list, rows, this.doc.activeElement);
   }
+  focusPerson(id) {
+    const button = this.rows.get(id)?.button;
+    if (!button?.isConnected) return false;
+    this.choose('agents');
+    button.scrollIntoView({ block: 'nearest' });
+    button.focus({ preventScroll: true });
+    return true;
+  }
   dispose() { this.media?.removeEventListener?.('change', this.changed); this.unlisten?.(); }
 }

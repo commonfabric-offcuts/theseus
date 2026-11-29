@@ -1,5 +1,15 @@
+import { omitTitle, searchExcerpt } from './search-excerpt.mjs';
+
 // The pencil owns its query and can render only the bounded search answer.
-const KINDS = ['dossier', 'topic'];
+const KIND_LABELS = {
+  dossier: 'Dossier',
+  page: 'Notebook page',
+  file: 'File',
+  person: 'Person',
+  link: 'Link',
+  topic: 'Topic',
+};
+const KINDS = Object.keys(KIND_LABELS);
 const LIMIT = 5;
 const PAUSE = 150;
 
@@ -93,31 +103,36 @@ export class PencilSearch {
     option.setAttribute('aria-selected', 'false');
 
     const title = doc.createElement('strong');
-    const titleMatch = row.excerpt && row.excerpt === row.title;
-    if (titleMatch) this.markMatch(title, row); else title.textContent = row.title;
+    const parts = searchExcerpt(doc, row);
+    const card = row.kind === 'page' && row.match.field === 'card';
+    const presentation = omitTitle(parts, row.title, card);
+    const nameMatch = row.kind === 'person' && row.excerpt?.startsWith(row.title + ' ') &&
+      row.match.end <= [...row.title].length;
+    this.markMatch(title, presentation.title);
     option.append(title);
 
     const dossier = row.kind === 'dossier';
-    const topic = row.path?.at(-1);
     if (!dossier) {
       const kind = doc.createElement('small');
-      kind.textContent = 'Topic';
+      kind.textContent = card ? 'Notebook card' : KIND_LABELS[row.kind];
       option.append(kind);
     }
-    if (dossier || row.excerpt && !titleMatch) {
-      const excerpt = doc.createElement('span');
-      if (dossier && topic) excerpt.append(topic + (row.excerpt && !titleMatch ? ' · ' : ''));
-      if (row.excerpt && !titleMatch) this.markMatch(excerpt, row);
-      option.append(excerpt);
+    const lead = dossier ? row.path?.at(-1) : card ? row.pageTitle : '';
+    const excerpt = doc.createElement('span');
+    if (row.kind === 'link') excerpt.textContent = new URL(row.match.address).host;
+    else {
+      if (lead) excerpt.append(lead + (presentation.excerpt.some(Boolean) ? ' · ' : ''));
+      if (!nameMatch) this.markMatch(excerpt, presentation.excerpt);
     }
+    if (excerpt.textContent) option.append(excerpt);
     return option;
   }
 
-  markMatch(host, { excerpt, match: { start, end } }) {
-    // Core's offsets count Unicode code points in the returned excerpt.
-    const text = [...excerpt], mark = host.ownerDocument.createElement('mark');
-    mark.textContent = text.slice(start, end).join('');
-    host.append(text.slice(0, start).join(''), mark, text.slice(end).join(''));
+  markMatch(host, [before, hit, after]) {
+    if (!hit) { host.append(before, after); return; }
+    const mark = host.ownerDocument.createElement('mark');
+    mark.textContent = hit;
+    host.append(before, mark, after);
   }
 
   select(index, scroll = false) {

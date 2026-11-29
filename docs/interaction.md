@@ -349,8 +349,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   composer, including while typing. Option-D opens Dossier. Option-N opens
   Note. Option-S opens Search within the outcome. Option-M also opens Dossier.
   The writing tabs share a field and keep its selection and Notebook destination.
-  Search keeps its own query. Up and Down select a result and Return opens it in
-  place. A screen reader announces the selected mode when it changes.
+  Search keeps its own query. Up and Down select a result and Return opens it.
+  Pages and cards open in the Notebook sheet, files go to their source, people
+  go to their Team entry, and saved links open in a new tab. A screen reader
+  announces the selected mode when it changes.
   The shortcuts use physical KeyD, KeyN, KeyS and KeyM with Alt. The Mac's dead key,
   ∂, ß and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.

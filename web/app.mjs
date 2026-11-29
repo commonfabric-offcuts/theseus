@@ -129,6 +129,9 @@ import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs
 import { newestNew } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
+import { linkURL } from './workspace-links.mjs';
+import { parseDeck } from './deck.mjs';
+import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
 import { headerClick } from './reply-stacks.mjs';
@@ -2810,6 +2813,29 @@ async function searchDossierTitles(rows, current) {
   return rows.map(row => ({ ...row, title: titles.get(row.id) || 'Untitled dossier' }));
 }
 
+// Each returned card names the page revision and the saved card. The
+// Notebook parser supplies its heading even when the excerpt starts below it.
+async function searchCardTitles(rows, current) {
+  const titled = [];
+  for (const row of rows) {
+    if (!current()) break;
+    const { card_id, page_id, revision } = row.match;
+    let cardTitle;
+    if (row.match.field === 'card') {
+      try {
+        const page = checkedView(await api.view('source', { kind: 'memory', id: page_id, revision },
+          { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+        if (!page.withheld && page.source_ref?.id === page_id && page.source_ref.revision === revision) {
+          const card = parseDeck(page.body).cards.find(card => cardDetails(card.words).ids.includes(card_id));
+          cardTitle = card && messagePreview({ body: card.title });
+        }
+      } catch { /* An unavailable page cannot supply the card’s title. */ }
+    }
+    titled.push(row.match.field === 'card' ? { ...row, pageTitle: row.title, title: cardTitle || 'Notebook card' } : row);
+  }
+  return titled;
+}
+
 // The cover of that dossier (item 624), on the same terms: the Reader shows it as one line above the message.
 function readerDossierCover(source) {
   const ref = source?.source_ref;
@@ -4728,16 +4754,28 @@ async function initialize() {
           { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
         const dossiers = answer.groups.find(group => group.kind === 'dossier');
         if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
+        const pages = answer.groups.find(group => group.kind === 'page');
+        if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);
         return answer;
       },
       open: result => run(() => {
+        const opener = $('new-message');
+        if (result.kind === 'link') {
+          window.open(linkURL(result.match.address), '_blank', 'noopener,noreferrer');
+          return;
+        }
+        if (result.kind === 'person') {
+          return openDestination({ kind: 'workspace', id: topic.workspace_id, person: result.match.actor_id }, result.title, opener);
+        }
         const target = parseRoute(new URL(result.url, location.href));
+        if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
+        if (target.page) return openNotebook(target.page, { opener });
         if (target.kind !== 'topic') return;
         if (target.message) {
-          if (result.match.field === 'message') target.land = true;
+          if (result.kind === 'file' || result.match.field === 'message') target.land = true;
           else { target.message = result.match.dossier_id; target.land = 'dossier'; }
         }
-        return openDestination(target, result.title, $('new-message'));
+        return openDestination(target, result.title, opener);
       }),
     },
     images: topicImages, imageBytes,
@@ -5790,6 +5828,9 @@ async function initializeOutcomePage(route) {
       if (!choice) return false; choice.act(); return true;
     } });
     await reload();
+    if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
+      status('This person is no longer on the team.');
+    }
     if (route.act === 'onboarding' && consumeMenuRoute(route)) {
       if (permitted && onboarding.workspace?.owner_id === bootstrap.actor) onboarding.open();
       else status('The onboarding prompt is no longer available to you.');
