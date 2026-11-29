@@ -4,11 +4,11 @@ import { reach } from './arrow-reach.mjs';
 
 const textField = node => Boolean(node?.closest?.('input, textarea, select, [contenteditable]'));
 
-// Only the main pencil field owns this short-lived input-method tail.
+// Each main pencil field owns a short-lived input-method tail.
 // Input capture corrects an exact residue before WritingInput sees its value.
 export class PencilInput {
-  constructor(composer, { now = () => performance.now() } = {}) {
-    this.composer = composer; this.field = composer.field; this.doc = composer.root.ownerDocument; this.now = now;
+  constructor(composer, { field = composer.field, now = () => performance.now() } = {}) {
+    this.composer = composer; this.field = field; this.doc = composer.root.ownerDocument; this.now = now;
     this.listeners = []; this.tail = null; this.resetting = false;
     const on = (node, name, fn) => { node.addEventListener(name, fn, true); this.listeners.push([node, name, fn]); };
     on(this.doc, 'pointerdown', () => this.clear());
@@ -47,7 +47,7 @@ export class PencilInput {
   input(event) {
     if (!this.eligible()) { this.clear(); return; }
     const glyph = event.data, f = this.field, t = this.tail;
-    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202'].includes(glyph)) { this.clear(); return; }
+    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202', '\u00df'].includes(glyph)) { this.clear(); return; }
     const caret = f.selectionStart;
     if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
     const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
@@ -63,30 +63,38 @@ export class PencilInput {
   }
 }
 
+// The main field cycles modes after its own picker has had the key.
+export function pencilModeTab(event, composer) {
+  if (event.key !== 'Tab' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.metaKey || event.ctrlKey || event.altKey || event.target.readOnly || !composer.admits() ||
+      composer.$('kind').hidden) return false;
+  const kinds = composer.kinds.filter(kind => !composer.$('kind-' + kind).disabled);
+  if (kinds.length < 2) return false;
+  const mode = composer.mode ?? composer.kind;
+  const step = event.shiftKey ? -1 : 1;
+  const next = kinds[(kinds.indexOf(mode) + step + kinds.length) % kinds.length];
+  if (!event.repeat && !composer.chooseKind(next)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  return true;
+}
+
 // Called on the main writing field, after its mention and image pickers.
 export function pencilWritingKey(event, composer) {
-  const { field, kinds, kind, root } = composer;
-  const tab = event.key === 'Tab';
+  const { field, kind, root } = composer;
+  if (event.target !== field) return false;
+  if (event.key === 'Tab') return pencilModeTab(event, composer);
   const up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
-  if (!(tab || up || down) || event.target !== field || event.defaultPrevented ||
-      event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey ||
-      event.altKey || field.readOnly || !composer.admits()) return false;
-
-  if (tab) {
-    if (composer.$('kind').hidden || kinds.length < 2) return false;
-    const step = event.shiftKey ? -1 : 1;
-    const next = kinds[(kinds.indexOf(kind) + step + kinds.length) % kinds.length];
-    if (!event.repeat && !composer.chooseKind(next)) return false;
-  } else {
-    const caret = field.selectionStart;
-    if (event.shiftKey || caret !== field.selectionEnd) return false;
-    if (up && caret === 0) {
-      const selected = composer.$('kind-' + kind);
-      if (composer.$('kind').hidden || selected.disabled) return false;
-      selected.focus();
-    } else if (!down || caret !== field.value.length || !reach(field, 'down', { within: root })) {
-      return false;
-    }
+  if (!(up || down) || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || field.readOnly || !composer.admits()) return false;
+  const caret = field.selectionStart;
+  if (caret !== field.selectionEnd) return false;
+  if (up && caret === 0) {
+    const selected = composer.$('kind-' + kind);
+    if (composer.$('kind').hidden || selected.disabled) return false;
+    selected.focus();
+  } else if (!down || caret !== field.value.length || !reach(field, 'down', { within: root })) {
+    return false;
   }
   event.preventDefault();
   event.stopPropagation();
@@ -96,7 +104,7 @@ export function pencilWritingKey(event, composer) {
 export function pencilKey(event, composer) {
   const { root, sheet, field } = composer, doc = root.ownerDocument;
   const kind = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
-    ? { KeyN: 'note-card', KeyD: 'message', KeyM: 'message' }[event.code] : null;
+    ? { KeyN: 'note-card', KeyD: 'message', KeyM: 'message', KeyS: 'search' }[event.code] : null;
   const ownedText = node => root.contains(node) && textField(node);
   const consumed = Boolean(kind && (ownedText(event.target) || ownedText(doc.activeElement)));
   const ownsChord = Boolean(kind && (consumed || !(textField(event.target) || textField(doc.activeElement))));
@@ -107,8 +115,14 @@ export function pencilKey(event, composer) {
   if (!ownsChord && (kind || event.isComposing || event.keyCode === 229)) return false;
   if (event.defaultPrevented || composer.cardReply ||
       composer.disposed || root.hidden || !root.isConnected) return false;
-  let reset = false, lost = false;
-  const cancelInput = () => { if (!reset) { const result = composer.pencilInput?.take(); reset = result === true; lost = result === false; } };
+  let reset, lost = false;
+  const cancelInput = () => {
+    const input = doc.activeElement === composer.search?.input ? composer.searchInput : composer.pencilInput;
+    if (!input || input === reset) return;
+    const result = input.take();
+    if (result === true) reset = input;
+    if (result === false) lost = true;
+  };
   const consume = () => { event.preventDefault(); event.stopPropagation(); if (kind) cancelInput(); };
   // A held mode change must not turn a recognized shortcut into typing in
   // this pencil's own fields (including its nested naming dialog).
@@ -118,7 +132,7 @@ export function pencilKey(event, composer) {
       sheet?.classList.contains('notebook-mode') ||
       doc.querySelector('dialog[open]:not(#new-message-sheet):not(.notebook-docked)')) return consumed;
   if (kind) {
-    if (composer.pageBusy() || kind === 'note-card' && composer.callbacks.notebook?.mayWrite !== true) return consumed;
+    if (composer.pageBusy() || kind === 'note-card' && composer.callbacks.notebook?.mayWrite !== true || kind === 'search' && !composer.search) return consumed;
     if (!consumed) consume();
     if (!event.repeat) {
       // pop starts at the writing's end for a pointer opening; these keys keep
@@ -126,11 +140,14 @@ export function pencilKey(event, composer) {
       const start = field.selectionStart, end = field.selectionEnd, direction = field.selectionDirection, target = composer.noteTarget;
       if (!sheet?.open) { composer.pop(); composer.noteTarget = target; }
       if (composer.chooseKind(kind)) {
-        field.focus({ preventScroll: true }); field.setSelectionRange(start, end, direction); cancelInput();
+        if (kind !== 'search') field.focus({ preventScroll: true });
+        field.setSelectionRange(start, end, direction);
+        cancelInput();
       }
     }
     return true;
   }
+  if (composer.mode === 'search' || event.target === composer.$?.('kind-search')) return false;
   const modePill = node => Boolean(node) && ['message', 'note-card'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||
       event.metaKey && !modePill(doc.activeElement) && !modePill(event.target) ||

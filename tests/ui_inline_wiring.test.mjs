@@ -6830,7 +6830,7 @@ test('925 two choices use one writing field, keep caret and default to Message o
   assert.equal(f.requests.length, 0);
   const html = webSource('index.html');
   assert.match(html, /id="inline-kind"[^>]*role="tablist"[^>]*aria-label="Pencil mode"/);
-  assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="tab"/g) ?? []).length, 2);
+  assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="tab"/g) ?? []).length, 3);
 });
 
 test('894 pencil arrows and Home/End select tabs and stop at the ends', () => {

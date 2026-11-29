@@ -121,6 +121,7 @@
         <div id="inline-kind" class="pencil-kinds" role="tablist" aria-label="Pencil mode" hidden>
           <button id="inline-kind-message" type="button" role="tab" aria-selected="true" aria-controls="inline-mode-panel" tabindex="0">Dossier</button>
           <button id="inline-kind-note-card" type="button" role="tab" aria-selected="false" aria-controls="inline-mode-panel" tabindex="-1">Note</button>
+          <button id="inline-kind-search" type="button" role="tab" aria-selected="false" aria-controls="inline-search-panel" tabindex="-1">Search</button>
         </div>
         <span id="inline-mode-status" class="sr-only" role="status" hidden>Dossier mode</span>
         <select id="inline-note-page" class="note-page-choice" aria-label="Notebook page" hidden><option value="">New page</option></select>
@@ -155,6 +156,11 @@
           <label class="sr-only" for="inline-writing-body">New message</label>
           <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
           <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
+        </div>
+        <div id="inline-search-panel" class="pencil-search" role="tabpanel" aria-labelledby="inline-kind-search" hidden>
+          <input id="inline-search-query" type="text" role="combobox" aria-label="Search this outcome" aria-autocomplete="list" aria-controls="inline-search-results" aria-expanded="false" placeholder="Search this outcome…" autocomplete="off" enterkeyhint="search">
+          <div id="inline-search-results" role="listbox" aria-label="Search results" hidden></div>
+          <p id="inline-search-status" role="status"></p>
         </div>
         <span id="inline-writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
         <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>

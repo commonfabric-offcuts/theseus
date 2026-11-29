@@ -7,6 +7,7 @@
    A surface that changes material redefines the tokens on itself, so what is inside it follows; the docked
    Notebook's page sets its own tokens (aim.css), so a look sets them on that page too. Every screen;
    look-touch.css fits the switches and the Paper rails to a phone. */
+dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 .look-switch{display:none}
 .rail-foot .look-light-row{display:flex;align-items:center;justify-content:center;gap:.25rem;position:relative;left:50%;transform:translateX(-50%);width:100%;min-width:max-content;max-width:100%;grid-column:1/-1}
 .rail-foot .look-light-row>.look-switch{flex-shrink:0}

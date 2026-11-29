@@ -345,16 +345,17 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   outcome's row, its Conversation; anywhere else on a topic or a
   Conversation, the right rail included, the page's own place. In writing
   it stays Send, and it never opens a second box.
-- **Option-D, Option-N and Option-M** select a mode in the topic's pencil
+- **Option-D, Option-N, Option-S and Option-M** select a mode in the topic's pencil
   composer, including while typing. Option-D opens Dossier. Option-N opens
-  Note. Option-M also opens Dossier. The tabs share the writing field and
-  keep its selection and the chosen Notebook destination. A screen reader
-  announces the selected mode when it changes.
-  The shortcuts use physical KeyD, KeyN and KeyM with Alt. The Mac's dead key,
-  ∂ and µ stay out of the pencil's text even when a guard holds the mode change.
+  Note. Option-S opens Search within the outcome. Option-M also opens Dossier.
+  The writing tabs share a field and keep its selection and Notebook destination.
+  Search keeps its own query. Up and Down select a result and Return opens it in
+  place. A screen reader announces the selected mode when it changes.
+  The shortcuts use physical KeyD, KeyN, KeyS and KeyM with Alt. The Mac's dead key,
+  ∂, ß and µ stay out of the pencil's text even when a guard holds the mode change.
   These keys type as usual in editors outside the pencil.
-  Tab and Shift-Tab cycle the modes from the main writing field after the
-  mention and image pickers have had their turn. Tab on other controls moves
+  Tab and Shift-Tab cycle modes from Search and from the main writing field
+  after the mention and image pickers have had their turn. Tab on other controls moves
   focus as usual. With a collapsed caret, ↑ at the start of the draft goes to
   the selected tab, and ↓ at the end goes to the controls below.
   After clicking Dossier or Note, Return and Command-Return both use the usual
