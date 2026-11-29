@@ -24,15 +24,20 @@ only that page is.
 - A change to how a page looks sends small previews (390 and 1280 px, light and
   dark where it matters) for Designer before Review. Review waits for
   Designer's word. warp carries previews to Designer; tony-hands relays.
+- For a change that touches web/app.mjs or another shared page module, run the
+  whole Node comparison on the frozen head before asking Designer or the
+  auditor, and cite its result in the ask.
 - Freeze the exact candidate and ask the auditor once. Fix what a hold names;
   ask again with only the delta.
 - Land through the landing machine and report Live in the item's topic.
   Database changes take the judged path described in Landing on Dev.
 - When a change edits an existing test's expectation, name it in the landing's
   execution changes.
-- After each done note, start the next item in the same turn and post
-  "starting". Stop only for a decision that is Tony's, a database change whose
-  plan needs his go, or a rule on his page that says to stop.
+- After each done note, start the next item in the same turn, post "starting",
+  and keep building it in that turn. A turn ends with an item in Build only
+  while it waits on the auditor, Designer, or Tony. Stop only for a decision
+  that is Tony's, a database change whose plan needs his go, or a rule on his
+  page that says to stop.
 
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
