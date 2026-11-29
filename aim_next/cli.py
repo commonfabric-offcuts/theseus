@@ -193,7 +193,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B (--go-ahead|--no-go-ahead) | --tells A,B] [--part] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B (--go-ahead|--no-go-ahead) | --tells A,B] [--reply-to MESSAGE] [--divergence-reason TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| thumb MESSAGE [--off] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
+         "| thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--stands TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
          "[--why TEXT] [--what TEXT] [--how TEXT] [--when TEXT] [--who TEXT] [--where TEXT] [--log TEXT] "
@@ -360,6 +360,12 @@ def _parser():
     thumb = verb("thumb")
     thumb.add_argument("message")
     thumb.add_argument("--off", action="store_true")
+    answer = verb("answer")
+    answer.add_argument("message")
+    decision = answer.add_mutually_exclusive_group(required=True)
+    decision.add_argument("--go-ahead", dest="answer", action="store_const", const="yes")
+    decision.add_argument("--no-go-ahead", dest="answer", action="store_const", const="no")
+    answer.add_argument("--operation")
     # mint MESSAGE [--expected N] WORDS: the name of the dossier MESSAGE is in, from the agent that names it (item 479).
     mint = verb("mint")
     mint.add_argument("message")
@@ -1942,6 +1948,46 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         words = "thumbed up" if result["thumbed"] else "took back the thumbs-up on"
         self.out.plain("%s %s%s" % (words, result["message_id"], "" if result["changed"] else " (already so)"))
 
+    def do_answer(self):
+        target = {"message_id": self.options.message}
+        args = {"answer": self.options.answer}
+        operation = self.operation_of()
+        if operation is not None and (self.outbox() / (operation + ".request.json")).exists():
+            directory, request, envelope = self._saved_operation()
+            if envelope["kind"] != "message.answer" or envelope["target"] != target or envelope["args"] != args:
+                self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names a different request" % operation)
+            # A decision can change after this operation. Replay its saved
+            # revision and receipt, even when the current decision differs.
+            result = self._retry_saved(directory, request, envelope)
+        else:
+            reactions = self.view("reactions", target)["reactions"]
+            result = self.command("message.answer", target, args, {"answer_revision": reactions["answer_revision"]},
+                                  operation=operation)
+        self.show_answer(result)
+
+    def show_answer(self, result):
+        message = result["message_id"]
+        details = (result["answer"], message, result["answer_revision"], self.operation)
+        if not result["changed"]:
+            self.out.plain("%s already recorded on %s at revision %d (operation %s)" % details)
+            return
+        reply = result["reply_id"]
+        ref = {"kind": "message", "id": reply}
+        self.out.plain("recorded %s on %s at revision %d (operation %s)" % details)
+        source = self.read_back("source", {"source_ref": ref}, {
+            "what": "decision on %s was recorded" % message, "kind": "message.answer", "it": "reply %s" % reply},
+            "read it with `read %s`" % result["topic_id"])
+        if (source["source_ref"] != ref or source["reply_to"] != message
+                or source["author"] != self.actor or source["topic_id"] != result["topic_id"]):
+            _diagnostic(self.out.stderr, "READ_BACK_MISMATCH: operation %s recorded reply %s, but it read back with a different identity" %
+                        (self.operation, reply))
+            raise Failed(1, recorded=True)
+        self.out.plain("reply %s in %s" % (reply, result["topic_id"]))
+        if source.get("withheld") or source.get("removal"):
+            self.out.plain("reply words unavailable")
+        else:
+            self.out.plain(source["body"])
+
     def do_ack(self):
         for delivery in self.options.deliveries:
             try:
@@ -2011,17 +2057,22 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                       'recovery_state': state, 'result': result})
         self.out.plain('%s: %s; no request was sent' % (envelope['operation_id'], state))
 
-    def do_retry(self):
-        directory, request, envelope = self._saved_operation()
+    def _retry_saved(self, directory, request, envelope):
         state, receipt = self._reconcile_operation(directory, envelope)
         # Core's immutable result wins over a lost local receipt. Only an
         # absent result re-enters command(), with the exact saved identity.
-        result = self.dispatch(directory, request, send=(lambda actor, command: receipt)
-                               if state in ('committed_unseen', 'terminal') else None)
+        return self.dispatch(directory, request, send=(lambda actor, command: receipt)
+                             if state in ('committed_unseen', 'terminal') else None)
+
+    def do_retry(self):
+        directory, request, envelope = self._saved_operation()
+        result = self._retry_saved(directory, request, envelope)
         operation = envelope['operation_id']
         self.out.plain("recorded %s (%s)" % (operation, envelope["kind"]))
         if envelope["kind"] == "opening.save":
             self.out.plain(self.publish_hint(envelope["target"].get("opening_id"), envelope["args"].get("topic_id"), recorded=True))
+        elif envelope["kind"] == "message.answer":
+            self.show_answer(result)
         return result
 
     def do_watch(self):
