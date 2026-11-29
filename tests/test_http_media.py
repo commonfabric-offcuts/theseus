@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from base64 import b64decode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -372,74 +373,84 @@ class MediaHTTPTests(ReaderCase):
         self.assertNotEqual(json.loads(response[2]).get('status'), 'committed')
         self.assertEqual(self.store.view('owner', 'media', {'media_id': 'blob-one'})['state'], 'pending')
 
-    def test_upload_slot_is_separate_from_read_and_foreground_lanes(self):
+    def test_two_image_uploads_share_a_bounded_lane_independent_of_reads_and_commands(self):
+        self.server.request_timeout = 4.0
         self.ready('existing')
-        data = b'x' * 65536
-        envelope = self.begin('waiting', data)
-        entered = threading.Event()
+        fixtures = Path(__file__).with_name('fixtures') / 'media'
+        images = [(fixtures / name).read_bytes() for name in ('one.png', 'palette.png', 'sixteen.png')]
+        envelopes = [self.begin('waiting-%d' % index, data, 'image/png', 'fixture.png')
+                     for index, data in enumerate(images)]
+        entered = {envelope['operation_id']: threading.Event() for envelope in envelopes[:2]}
         actual = Store.publish_media
 
         def observed(store, actor, value, stream):
-            if value['operation_id'] == envelope['operation_id']:
-                entered.set()
+            arrived = entered.get(value['operation_id'])
+            if arrived is not None:
+                arrived.set()
             return actual(store, actor, value, stream)
 
         with mock.patch.object(Store, 'publish_media', observed):
-            sock = self.raw_upload(envelope, len(data))
-            self.assertTrue(entered.wait(1), 'first upload did not enter Core')
-            self.assert_error(self.upload(envelope, data), 'SERVER_BUSY', 503)
+            uploads = []
+            for envelope, data in zip(envelopes[:2], images[:2]):
+                sock = self.raw_upload(envelope, len(data))
+                self.assertTrue(entered[envelope['operation_id']].wait(1), 'upload did not enter Core')
+                uploads.append((sock, data))
+            refused = self.assert_error(self.upload(envelopes[2], images[2]), 'SERVER_BUSY', 503)
+            self.assertTrue(refused['error']['retryable'])
             self.assertEqual(self.read_media('existing')[0], 200)
             view = self.request('/api/view', b'{"name":"topic","args":{"topic_id":"t1"}}')
             self.assertEqual(json.loads(view[2])['topic']['id'], 't1')
             command = self.envelope('workspace.create', {}, {'id': 'w2', 'title': 'Foreground'})
             self.committed(json.loads(self.request('/api/command', json.dumps(command).encode())[2]))
-            sock.sendall(data)
-            self.committed(json.loads(self.raw_response(sock)[2]))
-        self.assertEqual(self.read_media('waiting')[2], data)
-        self.ready('after-upload')
+            for sock, data in uploads:
+                sock.sendall(data)
+            receipts = [json.loads(self.raw_response(sock)[2]) for sock, _ in uploads]
+        receipts.append(json.loads(self.upload(envelopes[2], images[2])[2]))
+        for index, (envelope, data, receipt) in enumerate(zip(envelopes, images, receipts)):
+            self.committed(receipt)
+            self.assertEqual(self.read_media('waiting-%d' % index)[2], data)
+            self.assertEqual(json.loads(self.upload(envelope, data)[2]), receipt)
 
-    def test_read_slot_released_after_output_and_independent_of_upload(self):
-        self.ready()
-        entered, release = threading.Event(), threading.Event()
+    def test_two_image_reads_hold_their_slots_until_output_and_leave_upload_independent(self):
+        self.server.request_timeout = 4.0
+        fixtures = Path(__file__).with_name('fixtures') / 'media'
+        images = {name: (fixtures / (name + '.png')).read_bytes() for name in ('one', 'palette', 'sixteen')}
+        for media_id, data in images.items():
+            self.ready(media_id, data, 'image/png', media_id + '.png')
+        entered = {media_id: threading.Event() for media_id in ('one', 'palette')}
+        release = threading.Event()
         actual = Store.open_media
-        failures = []
-        answers = []
-        opened = []
 
         def held(store, actor, args):
             resource = actual(store, actor, args)
-            opened.append(resource)
-            if len(opened) != 1:
+            arrived = entered.get(args['media_id'])
+            if arrived is None:
                 return resource
             original_read = resource.read
+
             def read(size):
-                entered.set()
+                arrived.set()
                 if not release.wait(2):
                     raise AssertionError('fixture release not received')
                 return original_read(size)
             resource.read = read
             return resource
 
-        def client():
+        with mock.patch.object(Store, 'open_media', held), ThreadPoolExecutor(max_workers=2) as pool:
+            reads = {}
             try:
-                answers.append(self.read_media())
-            except BaseException as error:
-                failures.append(error)
-
-        with mock.patch.object(Store, 'open_media', held):
-            worker = threading.Thread(target=client)
-            worker.start()
-            try:
-                self.assertTrue(entered.wait(1), 'first read never reached byte output')
-                self.assert_error(self.read_media(), 'SERVER_BUSY', 503)
+                for media_id, arrived in entered.items():
+                    reads[media_id] = pool.submit(self.read_media, media_id)
+                    self.assertTrue(arrived.wait(1), 'read never reached byte output')
+                refused = self.assert_error(self.read_media('sixteen'), 'SERVER_BUSY', 503)
+                self.assertTrue(refused['error']['retryable'])
                 self.ready('parallel-upload')
             finally:
                 release.set()
-                worker.join(3)
-        self.assertFalse(worker.is_alive())
-        self.assertEqual(failures, [])
-        self.assertEqual(answers[0][2], b'exact media bytes')
-        self.assertEqual(self.read_media()[0], 200)
+            for media_id, pending in reads.items():
+                status, _, data = pending.result(timeout=3)
+                self.assertEqual((status, data), (200, images[media_id]))
+        self.assertEqual(self.read_media('sixteen')[2], images['sixteen'])
 
     def test_recorded_retry_releases_upload_before_unused_body_drain(self):
         envelope, receipt = self.ready()
@@ -458,7 +469,8 @@ class MediaHTTPTests(ReaderCase):
             self.assertEqual(json.loads(response[2]), receipt)
             self.assertTrue(draining.wait(1))
             self.assertEqual(observed[0], 0)
-            self.ready('not-held-by-drain')
+            with self.server.upload_slots:
+                self.ready('not-held-by-drain')
             sock.shutdown(socket.SHUT_WR)
 
     def test_partial_refusal_counts_consumed_prefix_and_releases_before_drain(self):
@@ -484,7 +496,8 @@ class MediaHTTPTests(ReaderCase):
             self.assert_error(self.raw_response(sock), 'MEDIA_INVALID')
             self.assertTrue(draining.wait(1))
             self.assertEqual(observed[0], 3)
-            self.ready('next')
+            with self.server.upload_slots:
+                self.ready('next')
             sock.shutdown(socket.SHUT_WR)
 
     def test_actual_input_deadline_includes_size_and_preserves_buffered_body(self):
