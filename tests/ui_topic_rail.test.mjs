@@ -193,6 +193,37 @@ test('a reload whose later page fails leaves the list as it was and says so', as
   assert.deepEqual(f.rail.pages.items.map(x=>x.id),['z','a','b']);assert.equal(f.retry.hidden,false);
 });
 
+test('117 a topic-list script failure preserves the existing notice and Retry', async t => {
+  const f = fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  const fault = new TypeError('reading this.writing.running');
+  f.queue.push(() => Promise.reject(Object.assign(Error('Access changed'), { status: 403 })));
+  assert.equal(await f.rail.load(), false);
+  const notice = 'Workspace topics are unavailable. Retry to check access.';
+  assert.equal(f.message.textContent, notice);
+
+  f.queue.push(() => Promise.reject(fault));
+  assert.equal(await f.retry.onclick(), false);
+  assert.equal(f.message.textContent, notice);
+  assert.equal(f.message.hidden, false);
+  assert.equal(f.retry.hidden, false);
+
+  const paint = f.rail.paint.bind(f.rail);
+  f.rail.paint = () => { throw fault; };
+  f.queue.push(f.page(['a']));
+  assert.equal(await f.retry.onclick(), false);
+  assert.equal(f.message.textContent, notice);
+  assert.equal(f.message.hidden, false);
+  assert.equal(f.retry.hidden, false);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), [fault, fault]);
+
+  f.rail.paint = paint;
+  f.queue.push(f.page(['a']));
+  assert.equal(await f.retry.onclick(), true);
+  assert.equal(f.message.hidden, true);
+  assert.equal(f.retry.hidden, true);
+});
+
 test('the open topic\'s row carries the count the list read for it', async t => {
   const f=fixture(t),unread=(id,count,addressed=0)=>({...f.item(id),unread:count,addressed});
   f.queue.push({instance_id:'i1',items:[unread('a',1),unread('z',3,1)],next_cursor:null});await f.rail.load();

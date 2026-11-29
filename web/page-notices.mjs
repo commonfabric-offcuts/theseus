@@ -2,6 +2,15 @@
 // The shell replaces page nodes on navigation; moving the same host keeps it.
 const notices = new WeakMap();
 
+// Keep native script diagnostics in the console. Transport and Core
+// refusals carry their own error objects and still reach the notice.
+export function reportScriptFault(error) {
+  if (!(error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError ||
+      error instanceof SyntaxError || error instanceof URIError || error instanceof EvalError)) return false;
+  console.error(error);
+  return true;
+}
+
 export function finishPageNotice(notice, onClose) {
   if (notice?.parentElement?.id !== 'page-notices') return;
   let state = notices.get(notice);

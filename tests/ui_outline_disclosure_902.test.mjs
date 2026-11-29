@@ -606,6 +606,31 @@ test('372 phone drawer retains its visible cycle control and loses it on desktop
   assert.ok(outcome.waiting);assert.notEqual(outcome.waiting,button);
 });
 
+test('117 the phone Waiting control preserves an existing notice when its read or navigation hits a script fault', async t => {
+  const f = await fixture(t, { phone: true, outcomes: [item('w1', { light: { light: 'waiting', short: { kind: 'asks', count: 1 } } })] });
+  const log = t.mock.method(console, 'error', () => {});
+  const waiting = f.outcome('w1').waiting;
+  const refusal = Object.assign(Error('This question is unavailable.'), { code: 'FORBIDDEN' });
+  const fault = new TypeError('question opener is undefined');
+  f.outline.read = async () => { throw refusal; };
+  await waiting.onclick();
+  assert.equal(f.outline.message.textContent, refusal.message);
+
+  f.outline.read = async () => { throw fault; };
+  await waiting.onclick();
+  assert.equal(f.outline.message.textContent, refusal.message);
+  assert.equal(f.outline.message.hidden, false);
+
+  f.outline.read = async () => ({ facts: [
+    { kind: 'ask', topic_id: 't-w1', message_id: 'm-first', ms: 1, title: 'Waiting topic' },
+  ] });
+  f.outline.open = async () => { throw fault; };
+  await waiting.onclick();
+  assert.equal(f.outline.message.textContent, refusal.message);
+  assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), [fault, fault]);
+  assert.equal(f.outcome('w1').asking, false);
+});
+
 test('981 waiting keeps every row and manual fold, paints said/cover waits and preserves its count without a read',async t=>{
   const f=await fixture(t,{outcomes:waitingOutcomes981(),topicRows:waitingRows981});
   for(const id of ['w1','w2','w3'])f.outline.setOpen(f.outcome(id),true);

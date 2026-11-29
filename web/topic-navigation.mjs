@@ -5,6 +5,7 @@ import { paintState, paintWork, waitingQuestion } from './topic-state.mjs';
 import { book, scopeOf, arrangeItems, orderOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
+import { reportScriptFault } from './page-notices.mjs';
 
 const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
 const afterId = (id,previous) => {
@@ -627,7 +628,8 @@ export class TopicRail {
         }
         const focused = document.activeElement;
         this.denied = false;
-        this.message.hidden = true; this.retry.hidden = true; this.paint(asked);
+        this.paint(asked);
+        this.message.hidden = true; this.retry.hidden = true;
         const pressed = this.lists.find(list => list.more === focused);
         if ((pressed || focused === this.retry) && focused.hidden) {
           const links = [...(pressed ?? this.lists[0]).host.children];
@@ -636,6 +638,7 @@ export class TopicRail {
         return true;
       }).catch(error => {
         if (epoch !== this.epoch || error?.code === 'READ_SUPERSEDED') return true;
+        if (reportScriptFault(error)) return false;
         const focused = document.activeElement;
         if (this.isDenied(error)) { this.denied = true; this.paint(asked); }
         this.failedMore = target && !first && !this.denied ? target : false;

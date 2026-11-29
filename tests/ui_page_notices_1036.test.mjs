@@ -47,6 +47,39 @@ test('1036 moving the same host preserves close state, fresh notices and existin
  const next=doc.createElement('div');next.className='notice';host.append(next);showLine(next,'A different notice.');assert.equal(next.hidden,false);assert.ok(next.querySelector('button.page-notice-close'));
 });
 
+test('117 a page script fault is logged without becoming a left-rail notice', t => {
+ const log = t.mock.method(console, 'error', () => {});
+ const { notice } = fixture();
+ const fault = new TypeError("undefined is not an object (evaluating 'this.writing.running')");
+
+ showLine(notice, fault);
+ assert.equal(notice.hidden, true);
+ assert.equal(notice.textContent, '');
+ assert.equal(log.mock.calls[0].arguments[0], fault);
+
+ showLine(notice, 'Review saved writing.');
+ showLine(notice, fault);
+ assert.equal(notice.textContent, 'Review saved writing.');
+});
+
+test('117 the rail keeps Reload and actionable failures while dropping raw script words', t => {
+ const log = t.mock.method(console, 'error', () => {});
+ const { doc, notice } = fixture();
+ const reload = doc.createElement('button');
+ reload.textContent = 'Reload this page';
+ const script = new ReferenceError('writer is not defined');
+ const refusal = Object.assign(Error('Access to this topic changed.'), { code: 'FORBIDDEN' });
+
+ showLine(notice, [script, reload]);
+ assert.equal(notice.hidden, false);
+ assert.equal(notice.textContent, '');
+ assert.equal(notice.children.includes(reload), true);
+ assert.equal(log.mock.calls[0].arguments[0], script);
+
+ showLine(notice, [script, refusal]);
+ assert.equal(notice.textContent, refusal.message);
+});
+
 test('1036 closing an Add in flight keeps its real operation and prevents its late result repaint',async()=>{
  const {host}=fixture();host.replaceChildren();let resolve,request;const pending=new Promise(r=>resolve=r);
  const owner=new MentionNotices({host,instanceId:'i',authority:()=>({authority_id:'a',authority_epoch:'e'}),api:{view:async()=>({instance_id:'i',message_id:'m',scope:{kind:'topic',id:'t',title:'This topic',revision:1,may_add:true},items:[{actor_id:'outside',name:'Outside',kind:'agent',may_add:true}],next_cursor:null}),command:args=>{request=args;return pending;}}});

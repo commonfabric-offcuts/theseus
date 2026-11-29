@@ -1,5 +1,5 @@
 import { unreached, unanswered, answeredAfter, attemptOf, heard, isBusy } from './api.mjs';
-import { finishPageNotice } from './page-notices.mjs';
+import { finishPageNotice, reportScriptFault } from './page-notices.mjs';
 
 // The lines the page writes what went wrong into: its status line, the
 // Reader's notice, the composer's and the navigation line. A writer hands a
@@ -44,7 +44,13 @@ const settle = (element, { given, at }) => {
 heard(() => { for (const [element, line] of connection) settle(element, line); });
 
 export function showLine(element, what) {
-  const given = parts(what), failures = given.filter(failure);
+  let given = parts(what);
+  if (given.length && element.parentElement?.id === 'page-notices') {
+    given = given.filter(part => !reportScriptFault(part));
+    // A background script fault should leave any current notice alone.
+    if (!given.length) return;
+  }
+  const failures = given.filter(failure);
   if (failures.length && given.every(words) && failures.every(unreached)) {
     const line = { given, at: Math.max(...failures.map(part => attemptOf(part).at)) };
     connection.set(element, line);
