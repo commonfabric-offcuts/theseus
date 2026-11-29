@@ -143,6 +143,64 @@ test('lost preparation reply reloads original receipt and keeps unsaved B withou
   assert.equal(restored.submissions[0].status, 'confirmed');
 });
 
+test('automatic recovery checks both lost receipts and protects later writing', async t => {
+  const f = await fixture(t), jobs = new Map(), lookups = [], publications = [];
+  let timer = 0;
+  const registry = new EditorRegistry({ api: f.transport, journal: f.storage,
+    bootstrap: { instance_id: f.context.instanceId, actor: f.context.actor, authority: f.authority },
+    timers: { setTimeout: fn => { jobs.set(++timer, fn); return timer; }, clearTimeout: id => jobs.delete(id) },
+  });
+  t.after(() => registry.dispose());
+  registry.sessions.set(f.editor.key, f.session);
+  f.session.registered = () => !registry.disposed;
+  f.session.changed = () => registry.scheduleRecovery(f.session);
+  f.session.published = (_, item) => publications.push(item.id);
+  f.transport.command = async envelope => {
+    f.calls.push(copy(envelope));
+    const receipt = await f.api.command(envelope);
+    if (['submission.prepare', 'message.send'].includes(envelope.kind)) {
+      assert.equal(receipt.status, 'committed');
+      throw Error('The recorded response was lost.');
+    }
+    return receipt;
+  };
+  f.transport.view = async (name, args) => {
+    if (name === 'operation') lookups.push(args.operation_id);
+    return f.api.view(name, args);
+  };
+  const runRecovery = async () => {
+    assert.equal(jobs.size, 1);
+    const [id, run] = jobs.entries().next().value;
+    jobs.delete(id);
+    await run();
+  };
+
+  const body = 'Original reply with two lost receipts';
+  f.editor.edit({ body });
+  const sending = f.session.send();
+  f.editor.edit({ body: 'Later private writing', caret: { start: 5, end: 5 } });
+  const item = await sending;
+  const prepareBlock = copy(item.blocked);
+  assert.equal(prepareBlock.operationId, item.prepareOperationId);
+  await runRecovery();
+  assert.equal(item.status, 'prepared');
+  assert.equal(item.blocked, null);
+  assert.deepEqual(lookups, [item.prepareOperationId]);
+  assert.deepEqual(publications, []);
+  // Earlier clients kept this settled block in their journals.
+  item.blocked = prepareBlock;
+  await runRecovery();
+  assert.deepEqual(lookups, [item.prepareOperationId, item.sendOperationId]);
+  assert.equal(item.status, 'confirmed');
+  assert.deepEqual(publications, [item.id]);
+  assert.equal(jobs.size, 0);
+  assert.equal(f.editor.draft.body, 'Later private writing');
+  assert.deepEqual(f.editor.draft.caret, { start: 5, end: 5 });
+  assert.equal(f.calls.filter(call => call.kind === 'submission.prepare').length, 1);
+  assert.equal(f.calls.filter(call => call.kind === 'message.send').length, 1);
+  assert.equal(await published(f, body), 1);
+});
+
 test('979 later publication is notified only after its exact receipt is kept, without public replay', async t => {
   const f = await fixture(t), published = [];
   f.session.published = (editor, item) => {

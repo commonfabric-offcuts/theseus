@@ -235,6 +235,7 @@ export class Editor {
     const next = receipt.result?.next_draft;
     if (receipt.status !== 'committed' || receipt.result?.submission_id !== item.id || receipt.result?.send_operation_id !== item.sendOperationId || !next?.id || !next.generation || !Number.isInteger(next.revision)) return false;
     item.preparationConfirmed = true;
+    item.blocked = null;
     item.status = 'prepared';
     item.prepareReceipt = copy(receipt);
     // Bind the existing local B. Never replace its text with an empty server B.

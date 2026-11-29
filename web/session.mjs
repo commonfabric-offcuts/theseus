@@ -743,8 +743,12 @@ export class EditorSession {
   }
 
   heldAttempt(item) {
-    if (item.blocked?.operationId) return this.attempts.find(entry => entry.envelope.operation_id === item.blocked.operationId);
-    return [...this.attempts].reverse().find(entry => entry.submissionId === item.id && !entry.receipt);
+    // An older journal may still carry its preparation block after A advanced.
+    if (item.status === 'preparing' && item.blocked?.operationId) {
+      const attempted = this.attempts.find(entry => entry.envelope.operation_id === item.blocked.operationId && !entry.receipt);
+      if (attempted) return attempted;
+    }
+    return this.attempts.findLast(entry => entry.submissionId === item.id && !entry.receipt);
   }
 
   reconcile(item = null, { background = false } = {}) {

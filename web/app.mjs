@@ -447,7 +447,7 @@ async function showCorrection(editor, item, opener, presentation = presentationF
         { stay: true, presentation, acknowledgePossiblePriorPublication: true,
           replyArchiveConfirmed: archive, stillReviewing });
       if (current()) closeReview();
-    } catch (error) { if (current()) reviewStatus(error.message); }
+    } catch (error) { if (current()) reviewStatus(lineText(error)); }
     finally { preparing = false; updatePrepare(); }
   });
   updatePrepare(); acknowledgement.onchange = updatePrepare;
@@ -1059,11 +1059,11 @@ function paintComposerTarget(host, editor, presentation) {
   paintReplyTarget(host, replyTarget(presentation, { sourceRef: editor?.sourceRef, topicId }, destination));
 }
 
-let checkingReplyTarget = false;
+let checkingReplyTarget = null;
 async function checkReplyTarget(editor, presentation, host,
   { sourceRef, topicId } = { sourceRef: editor.sourceRef, topicId: editor.context.topicId }, stillReviewing = () => true) {
   if (sourceRef.kind !== 'message') return undefined;
-  if (checkingReplyTarget) return null;
+  if (checkingReplyTarget?.()) return null;
   const owner = registry, shown = topic, source = presentation.source, ref = editor.sourceRef;
   const { localVersion, clientCycleId } = editor;
   // A confirmation belongs to the same open composer and writing it described.
@@ -1071,17 +1071,13 @@ async function checkReplyTarget(editor, presentation, host,
     owner.isCurrent(presentation, editor) && presentation.source === source &&
     editor.sourceRef === ref && editor.localVersion === localVersion && editor.clientCycleId === clientCycleId &&
     !editor.unavailable && !editor.authorityRecovery && !presentation.availabilityUnconfirmed && stillReviewing();
-  checkingReplyTarget = true;
+  checkingReplyTarget = current;
   try {
-    const foreground = owner.cleanup.foreground();
-    let destination;
-    try {
-      destination = checkedView(await foreground.read(options =>
-        api.view('reply_destination', { topic_id: topicId }, options)), bootstrap.instance_id).topic;
-    } finally { foreground.release(); }
+    const { topic: destination } = await foregroundRead(owner.cleanup, async options =>
+      checkedView(await api.view('reply_destination', { topic_id: topicId }, options), bootstrap.instance_id), current);
+    if (!current()) return null;
     if (destination?.id !== topicId || typeof destination.archived !== 'boolean')
       throw Error('The reply destination could not be confirmed. Your writing is kept.');
-    if (!current()) return null;
     const target = replyTarget(presentation, { sourceRef, topicId }, destination);
     if (!target) throw Error('The reply’s source could not be confirmed. Your writing is kept.');
     if (host) {
@@ -1092,7 +1088,12 @@ async function checkReplyTarget(editor, presentation, host,
     if ((different || target.archived) &&
         !await confirmReplyTarget($('reply-target-confirm'), target, different ? shown?.title : null)) return null;
     return current() ? target.archived : null;
-  } finally { checkingReplyTarget = false; }
+  } catch (error) {
+    if (!current()) return null;
+    throw error;
+  } finally {
+    if (checkingReplyTarget === current) checkingReplyTarget = null;
+  }
 }
 // A first body click opens its reply immediately. The next nearby click
 // opens the Reader (Edit for an editable own message), even while the first

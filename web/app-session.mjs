@@ -620,7 +620,7 @@ export class EditorRegistry {
   confirmationWork(session, item) {
     if (!item || !session.registered?.() || session.recovery || session.editor.unavailable || item.detached || this.asides.has(item.id) ||
         session.underWay(item.id) || !['preparing', 'prepared'].includes(item.status) ||
-        item.blocked?.retryable === false || item.saveConflict) return null;
+        (item.status === 'preparing' && item.blocked?.retryable === false) || item.saveConflict) return null;
     const entry = session.heldAttempt(item);
     if (entry?.receipt || entry?.error?.retryable === false) return null;
     if (entry && isBusy(entry.error) && (!entry.dispatched || entry.envelope.kind !== 'message.send')) return { kind: 'resume', item };
