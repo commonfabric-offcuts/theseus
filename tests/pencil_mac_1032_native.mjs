@@ -1,15 +1,14 @@
 // Actual HTTP/Core app and native keys. No product body or handler substitution.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, writeFile, rm, access } from 'node:fs/promises';
 import net from 'node:net';
 import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_ENGINE ?? 'chromium';
 const evidence = process.argv[2], baseline = process.argv.includes('--red');
 await mkdir(evidence, { recursive: true });
-const hashes = {};
-for (const file of ['inline-composer.mjs', 'pane-keys.mjs', 'interaction-guide.mjs', 'pencil-keys.mjs']) hashes[file] = createHash('sha256').update(await readFile('web/' + file)).digest('hex');
+const build = pencilBuild(['inline-composer.mjs', 'pane-keys.mjs', 'interaction-guide.mjs', 'pencil-keys.mjs']);
 const load=Number(execFileSync('/usr/bin/uptime',{encoding:'utf8'}).match(/load averages?:\s*([0-9.]+)/)?.[1]); assert.ok(load<12, 'load below12/18: '+load);
 console.log(JSON.stringify({load}));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
@@ -57,13 +56,7 @@ try {
         await page.goto(origin + '/?topic=t1'); await page.locator('body[data-ready=true]').waitFor();
         result.responses = {};
         {
-          result.served = {};
-          for (const [file, expected] of Object.entries(hashes)) {
-            const url = await page.evaluate(file => performance.getEntriesByType('resource').find(e => new URL(e.name).pathname.endsWith('/' + file))?.name, file);
-            assert.ok(url, 'actual module loaded: ' + file);
-            const bytes = await (await page.request.get(url)).body();
-            result.served[file] = createHash('sha256').update(bytes).digest('hex'); assert.equal(result.served[file], expected);
-          }
+          result.served = await verifyPencilBuild(page, build);
         }
         const field = page.locator('#inline-writing-body'); await field.fill('1023 kept words');
         await field.press('Home'); await field.press('ArrowRight'); await field.press('ArrowRight');
@@ -101,10 +94,11 @@ try {
       ['dead-229-modal','note-card',{key:'Dead',code:'KeyN',windowsVirtualKeyCode:229,nativeVirtualKeyCode:45}],
       ['micro-77-modal','message',{key:'µ',code:'KeyM',windowsVirtualKeyCode:77,nativeVirtualKeyCode:46}],
       ['micro-during-composition-modal','message',{key:'µ',code:'KeyM',windowsVirtualKeyCode:77,nativeVirtualKeyCode:46,composition:true}],
+      ['partial-differential-modal','message',{key:'∂',code:'KeyD',windowsVirtualKeyCode:68,nativeVirtualKeyCode:2,text:'∂',unmodifiedText:'d'}],
       ['driver-alt-n-modal','note-card',null],['driver-alt-m-modal','message',null],
     ]) await check(name, async ({field,result,message,note}) => {
       await page.evaluate(async () => {
-        const url=performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname.endsWith('/inline-composer.mjs')).name;
+        const url=new URL('inline-composer.mjs', document.querySelector('script[type=module]').src).href;
         const {InlineComposer}=await import(url), pop=InlineComposer.prototype.pop;
         InlineComposer.prototype.pop=function(...args){window.composer1032=this;return pop.apply(this,args);};
       });
@@ -122,7 +116,7 @@ try {
       result.owner=await page.evaluate(()=>{const c=composer1032;return{rootHidden:c.root.hidden,connected:c.root.isConnected,ownsField:c.root.contains(c.field),active:c.field===document.activeElement,sheet:c.sheet.open,admits:c.admits(),busy:c.pageBusy(),disposed:c.disposed??false,cardReply:c.cardReply,dialogs:[...document.querySelectorAll('dialog[open]')].map(e=>e.id)};});
       if(shape?.composition){const session=await context.newCDPSession(page);await session.send('Input.imeSetComposition',{text:'保',selectionStart:1,selectionEnd:1});}
       result.modalBefore=await snapshot(page);
-      if(shape){const session=await context.newCDPSession(page);const {composition,...eventShape}=shape;await session.send('Input.dispatchKeyEvent',{type:'keyDown',modifiers:1,...eventShape,...(target==='message'?{text:'µ',unmodifiedText:'m'}:{})});result.afterKeyDown=await snapshot(page);result.afterKeyDownEvents=await page.evaluate(()=>trace1032);await session.send('Input.dispatchKeyEvent',{type:'keyUp',modifiers:1,...eventShape});}
+      if(shape){const session=await context.newCDPSession(page);const {composition,...eventShape}=shape;await session.send('Input.dispatchKeyEvent',{type:'keyDown',modifiers:1,...(target==='message'?{text:'µ',unmodifiedText:'m'}:{}),...eventShape});result.afterKeyDown=await snapshot(page);result.afterKeyDownEvents=await page.evaluate(()=>trace1032);await session.send('Input.dispatchKeyEvent',{type:'keyUp',modifiers:1,...eventShape});}
       else await field.press(target==='message'?'Alt+KeyM':'Alt+KeyN');
       result.events=await page.evaluate(()=>trace1032);result.modalAfter=await snapshot(page);
       if(shape){assert.equal(result.afterKeyDown.kind,'inline-kind-'+target, 'keydown itself switches the mode before keyup');assert.equal(result.afterKeyDownEvents.find(e=>e.type==='keydown'&&e.code===shape.code)?.preventedAfter,true,'recognized keydown is consumed');}
@@ -173,7 +167,7 @@ finally {
     const url = new URL(origin), socket = net.createConnection({ host: url.hostname, port: +url.port });
     socket.once('connect', () => { socket.destroy(); resolve(false); }); socket.once('error', () => resolve(true));
   });
-  await writeFile(evidence + '/results.json', JSON.stringify({ engine, browserVersion, baseline, hashes, results, cleanup, failure: failure?.stack ?? null }, null, 2));
+  await writeFile(evidence + '/results.json', JSON.stringify({ engine, browserVersion, baseline, build, results, cleanup, failure: failure?.stack ?? null }, null, 2));
 }
 assert.equal(cleanup.fixtureExit.code, 0); assert.equal(cleanup.fixtureAbsent, true); assert.equal(cleanup.portClosed, true);
 assert.equal(cleanup.browserClosed, true); assert.deepEqual(cleanup.remainingOwned, []); assert.deepEqual(cleanup.profileProcesses, []); assert.equal(cleanup.profileRemoved, true);

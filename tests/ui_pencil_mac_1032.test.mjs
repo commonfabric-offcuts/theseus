@@ -21,7 +21,7 @@ function fixture() {
   return { calls, composer, field, pills, doc, outside, press };
 }
 
-for(const shape of [{key:'Dead',code:'KeyN',keyCode:229},{key:'µ',code:'KeyM',keyCode:77,isComposing:true}])test('1032 modal owned '+JSON.stringify(shape),()=>{
+for(const shape of [{key:'Dead',code:'KeyN',keyCode:229},{key:'µ',code:'KeyM',keyCode:77,isComposing:true},{key:'∂',code:'KeyD',keyCode:68,isComposing:true}])test('1032 modal owned '+JSON.stringify(shape),()=>{
  const f=fixture();f.composer.sheet.open=true;f.composer.kind=shape.code==='KeyN'?'message':'note-card';
  const {used,event}=f.press({...shape,altKey:true});assert.equal(used,true);assert.equal(event.defaultPrevented,true);
  assert.equal(f.composer.kind,shape.code==='KeyN'?'note-card':'message');assert.deepEqual([f.field.selectionStart,f.field.selectionEnd],[2,5]);
@@ -31,7 +31,7 @@ for(const shape of [{key:'a',code:'KeyA',keyCode:229},{key:'Dead',code:'KeyN',ke
 });
 test('1032 held modal chord consumes without changing mode',()=>{const f=fixture();f.composer.sheet.open=true;f.composer.admits=()=>false;const {used,event}=f.press({altKey:true,key:'Dead',code:'KeyN',keyCode:229});assert.equal(used,true);assert.equal(event.defaultPrevented,true);assert.deepEqual(f.calls,[]);});
 
-for(const shape of [{key:'Dead',code:'KeyN',keyCode:229},{key:'µ',code:'KeyM',keyCode:77,isComposing:true}])test('1032 another text owner keeps its composing '+shape.code,()=>{
+for(const shape of [{key:'Dead',code:'KeyN',keyCode:229},{key:'µ',code:'KeyM',keyCode:77,isComposing:true},{key:'∂',code:'KeyD',keyCode:68,isComposing:true}])test('1032 another text owner keeps its composing '+shape.code,()=>{
  const f=fixture(), other={closest(){return this;}};f.doc.activeElement=other;
  const {used,event}=f.press({...shape,altKey:true,target:other});assert.equal(used,false);assert.equal(event.defaultPrevented,undefined);assert.deepEqual(f.calls,[]);
 });

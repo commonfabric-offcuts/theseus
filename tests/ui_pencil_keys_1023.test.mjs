@@ -21,9 +21,10 @@ function fixture() {
   return { calls, composer, field, pills, doc, outside, press };
 }
 
-test('1023 physical Option-M opens the Message sheet and keeps selection/destination', () => {
+for (const [letter, key] of [['M', 'µ'], ['D', '∂']]) test(
+  `1023 physical Option-${letter} opens the Message sheet and keeps selection/destination`, () => {
   const f = fixture();
-  const { used, event } = f.press({ key: 'µ', code: 'KeyM', altKey: true });
+  const { used, event } = f.press({ key, code: 'Key' + letter, altKey: true });
   assert.equal(used, true); assert.equal(event.defaultPrevented, true);
   assert.equal(f.composer.sheet.open, true); assert.deepEqual(f.calls, ['pop', 'message']);
   assert.equal(f.composer.noteTarget, 'kept-page');

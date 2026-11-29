@@ -45,7 +45,7 @@ export class PencilInput {
   input(event) {
     if (!this.eligible()) { this.clear(); return; }
     const glyph = event.data, f = this.field, t = this.tail;
-    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5'].includes(glyph)) { this.clear(); return; }
+    if (!['insertCompositionText', 'insertText'].includes(event.inputType) || !['\u02dc', '~', '\u0303', '\u00b5', '\u2202'].includes(glyph)) { this.clear(); return; }
     const caret = f.selectionStart;
     if (caret !== f.selectionEnd || f.value.slice(caret - 1, caret) !== glyph) { this.clear(); return; }
     const removed = f.value.slice(0, caret - 1) + f.value.slice(caret);
@@ -64,12 +64,12 @@ export class PencilInput {
 export function pencilKey(event, composer) {
   const { root, sheet, field } = composer, doc = root.ownerDocument;
   const kind = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
-    ? { KeyN: 'note-card', KeyM: 'message' }[event.code] : null;
+    ? { KeyN: 'note-card', KeyD: 'message', KeyM: 'message' }[event.code] : null;
   const ownedText = node => root.contains(node) && textField(node);
   const consumed = Boolean(kind && (ownedText(event.target) || ownedText(doc.activeElement)));
   const ownsChord = Boolean(kind && (consumed || !(textField(event.target) || textField(doc.activeElement))));
-  // Mac Option-N starts as Dead/229; Option-M can arrive while that input
-  // method is composing. In pencil-owned text, prevent these physical chords
+  // Mac Option-N starts as Dead/229; Option-D and Option-M can arrive while
+  // that input method is composing. In pencil-owned text, prevent these chords
   // before composition is admitted, including a pop from outside writing.
   // Other text keeps its input-method owner.
   if (event.defaultPrevented || !ownsChord && (event.isComposing || event.keyCode === 229) || composer.cardReply ||

@@ -5,10 +5,12 @@ import {mkdir,mkdtemp,writeFile,readFile,rm,access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import net from 'node:net';
 import {fixtureControl} from './fixture_control.mjs';
+import {pencilBuild, verifyPencilBuild} from './pencil_browser_build.mjs';
 const api=await import(process.env.AIM_PLAYWRIGHT_CORE),engine=process.env.AIM_ENGINE??'chromium',out=process.argv[2],width=+(process.env.AIM_WIDTH??1280),look=process.env.AIM_LOOK??'bookends',baseline=process.argv.includes('--baseline');
 await mkdir(out,{recursive:true});const producerBody=await readFile(new URL(import.meta.url));await writeFile(out+'/producer.mjs',producerBody);
 const sha=b=>createHash('sha256').update(b).digest('hex'),producer=sha(producerBody),files=['app.mjs','pencil-keys.mjs','inline-composer.mjs','compose-bar.mjs','pane-keys.mjs','session.mjs','interaction-guide.mjs'];
 const hashes=Object.fromEntries(await Promise.all(files.map(async p=>[p,sha(await readFile('web/'+p))])));
+const build=pencilBuild(files);
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),tree=execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim();
 const load=+execFileSync('/usr/bin/uptime',{encoding:'utf8'}).match(/load averages?:\s*([0-9.]+)/)[1];assert.ok(load<12);
 const ps=()=>execFileSync('/bin/ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).split('\n').flatMap(s=>{const m=s.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/);return m?[{pid:+m[1],ppid:+m[2],command:m[3]}]:[];});
@@ -22,18 +24,20 @@ try{
  await page.addInitScript(look=>{if(look==='paper')localStorage.setItem('theseus-look','paper');window.trace1049=[];for(const type of ['keydown','keyup','keypress','compositionstart','compositionupdate','compositionend','beforeinput','input'])addEventListener(type,e=>{const r={phase:window.phase1049??'driver',type,key:e.key,code:e.code,keyCode:e.keyCode,alt:e.altKey,repeat:e.repeat,isComposing:e.isComposing,data:e.data,inputType:e.inputType,trusted:e.isTrusted,target:e.target?.id};Object.defineProperty(r,'prevented',{enumerable:true,get:()=>e.defaultPrevented});trace1049.push(r);},true);},look);
  await page.goto(facts.origin+'/?topic=t1');await page.locator('body[data-ready=true]').waitFor();await page.locator('#new-message').click();const field=page.locator('#inline-writing-body');await field.fill('1049 keep these exact words');await field.press('Home');await field.press('ArrowRight');await field.press('ArrowRight');await field.press('Shift+ArrowRight');await field.press('Shift+ArrowRight');
  const snap=()=>page.evaluate(()=>{const f=document.getElementById('inline-writing-body');return{body:f.value,start:f.selectionStart,end:f.selectionEnd,direction:f.selectionDirection,active:document.activeElement?.id,sheet:document.getElementById('new-message-sheet').open,kind:document.querySelector('#inline-kind [aria-checked=true]')?.id};});
- await mkdir(out+'/served',{recursive:true});for(const p of files){const url=await page.evaluate(p=>performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname.endsWith('/'+p))?.name,p);assert.ok(url,'actual loaded '+p);const body=await(await page.request.get(url)).body();row.servedURLs[p]=url;row.served[p]=sha(body);assert.equal(row.served[p],hashes[p]);await writeFile(out+'/served/'+p,body);}
+ await mkdir(out+'/served',{recursive:true});
+ const served=await verifyPencilBuild(page,build,(name,bytes)=>writeFile(out+'/served/'+name,bytes));
+ for(const [name,{url,sha256}] of Object.entries(served)){row.servedURLs[name]=url;row.served[name]=sha256;}
  row.platform=await page.evaluate(()=>({platform:navigator.platform,userAgent:navigator.userAgent}));row.before=await snap();
  const chord=async(key,label)=>{const before=await snap(),at=await page.evaluate(()=>trace1049.length);await page.keyboard.press(key);const after=await snap(),events=await page.evaluate(at=>trace1049.slice(at),at);row.chords.push({label,key,before,after,events,wanted:key==='n'?'inline-kind-note-card':'inline-kind-message',modeMatches:after.kind===(key==='n'?'inline-kind-note-card':'inline-kind-message'),writingKept:before.body===after.body,selectionKept:before.start===after.start&&before.end===after.end&&before.direction===after.direction});};
  await page.keyboard.down('Alt');await chord('n','same-N-first');await chord('n','same-N-second');await chord('m','same-M-first');await chord('m','same-M-second');await page.keyboard.up('Alt');
  await page.keyboard.down('Alt');for(let i=0;i<50;i++)await chord(i%2?'m':'n','alternating-'+(i+1));await page.keyboard.up('Alt');
  await page.keyboard.type('x');await page.keyboard.down('Alt');await chord('n','after-letter-N');await page.keyboard.up('Alt');await page.keyboard.type('y');await page.keyboard.down('Alt');await chord('m','after-letter-M');await page.keyboard.up('Alt');
  row.synthetic=[];row.saveBodies=[];page.on('request',request=>{try{const q=request.postDataJSON();if(q?.kind==='draft.save')row.saveBodies.push(q.args.body);}catch{}});
- for(const [code,glyph,type]of [['KeyN','\u02dc','insertCompositionText'],['KeyN','~','insertText'],['KeyN','\u0303','insertCompositionText'],['KeyM','µ','insertText']]){
+ for(const [code,glyph,type]of [['KeyN','\u02dc','insertCompositionText'],['KeyN','~','insertText'],['KeyN','\u0303','insertCompositionText'],['KeyM','µ','insertText'],['KeyD','∂','insertText']]){
   const label=code+'-'+glyph.codePointAt(0).toString(16),body='1049 synthetic '+label+' valid writing';await field.fill(body);await field.evaluate(n=>n.setSelectionRange(2,6,'backward'));
   const observed=await page.evaluate(({code,glyph,type,label})=>{
    const f=document.getElementById('inline-writing-body'),snap=()=>({body:f.value,start:f.selectionStart,end:f.selectionEnd,direction:f.selectionDirection,active:document.activeElement?.id,kind:document.querySelector('#inline-kind [aria-checked=true]')?.id});
-   window.phase1049='synthetic-'+label;const at=trace1049.length,before=snap(),key=new KeyboardEvent('keydown',{key:code==='KeyN'?'Dead':'µ',code,altKey:true,isComposing:true,keyCode:229,bubbles:true,cancelable:true});Object.defineProperty(key,'keyCode',{value:229});f.dispatchEvent(key);
+   window.phase1049='synthetic-'+label;const at=trace1049.length,before=snap(),key=new KeyboardEvent('keydown',{key:code==='KeyN'?'Dead':glyph,code,altKey:true,isComposing:true,keyCode:229,bubbles:true,cancelable:true});Object.defineProperty(key,'keyCode',{value:229});f.dispatchEvent(key);
    f.dispatchEvent(new CompositionEvent('compositionstart',{data:'',bubbles:true}));f.dispatchEvent(new CompositionEvent('compositionupdate',{data:glyph,bubbles:true}));
    f.setRangeText(glyph,f.selectionStart,f.selectionEnd,'end');const corrupted=f.value;f.dispatchEvent(new CompositionEvent('compositionend',{data:glyph,bubbles:true}));f.dispatchEvent(new InputEvent('input',{data:glyph,inputType:type,isComposing:false,bubbles:true}));
    const after=snap(),events=trace1049.slice(at);window.phase1049='driver';return{label,before,corrupted,after,events,synthetic:true};
