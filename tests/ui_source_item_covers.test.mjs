@@ -51,7 +51,7 @@ test('757 an answer without a cover clock clears the former root projection afte
 
 test('757 sheet preserves manual lines before and after two independently linked item rows', () => {
   const sheet = coverSheet(miniDocument(), cover, context);
-  assert.deepEqual(sheet.children.map(n => n.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-line cover-items', 'cover-line cover-wait']);
+  assert.deepEqual(sheet.children.map(n => n.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-line cover-items', 'cover-line cover-wait', 'cover-footer']);
   assert.equal(sheet.querySelector('.cover-linked-items').open, false, '1262 groups the same original rows under an initially closed disclosure');
   assert.equal(sheet.querySelector('.cover-section-heading').text, '2 items: 1 build, 1 review');
   assert.deepEqual(of(sheet, 'cover-item').map(n => n.text), ['Make the reader clearer · Build', 'Speed up the feed · Review']);
@@ -69,7 +69,7 @@ test('757 singleton and Reader summary retain separate rows without inventing pa
   assert.deepEqual(pills.children.map(n => n.className), ['row-pill pill-payload', 'cover-item', 'cover-item', 'row-pill pill-waits'], 'singleton keeps generated rows before manual waits');
   assert.equal(of(pills, 'pill-payload').length, 1);
   const generated = { ...cover, stands: null, payload: null, waiting: [] };
-  assert.equal(coverSummary(generated), 'Make the reader clearer · Build; Speed up the feed · Review');
+  assert.equal(coverSummary(generated, miniDocument()), 'Make the reader clearer · Build; Speed up the feed · Review');
   assert.equal(of(coverPills(miniDocument(), generated, context), 'pill-payload').length, 0);
   const newer = { ...cover, items: [rows[0], { ...rows[1], state: 'Wait' }] };
   assert.notEqual(coverKey(cover, context), coverKey(newer, context), 'stage change redraws the cover');
