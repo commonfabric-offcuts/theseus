@@ -21,6 +21,4 @@ Older receipts already record the Git-read first parent in `merge`. A
 controller can read that legacy representation with the same independent Git
 checks; it must never invent a `base_at_run` observation in an older archive.
 
-The producer change lands through its own premerge judgment first. The
-controller consumer follows it; the old controller can ignore the additive
-field while continuing its existing base check.
+The base-at-run field is additive. A controller that does not read it continues using its existing base check.

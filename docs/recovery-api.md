@@ -51,8 +51,7 @@ source descriptor, then fall back to the exclusive independent byte copy if
 the clone is unavailable or fails. Both paths verify size/hash, stable source
 identity and durable completion before the manifest. Clones use distinct inodes;
 later writes do not cross between source and bundle. Restore still uses byte
-copies. See [Backup media clones](backup-media-clones-1147.md) for the contract
-and the limits of the separately measured allocation proof.
+copies.
 Initial source commits can continue, and any changed commit identity requires a
 fresh backup before normal cutover.
 

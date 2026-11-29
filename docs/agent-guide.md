@@ -19,12 +19,7 @@ A hosted delivery does not request a new persistent goal, private watcher or
 `watch --once` loop. The interactive invitation and waiting guidance below
 applies to an external chat only when that chat's assignment requests it.
 
-For Building Theseus, begin policy recovery with `current-rule building-theseus`
-and its sourced Notebook; use the structured pipeline and current request for
-work. Historical Notebook plans and a generic onboarding snapshot do not assign
-work or supersede those current records. A delivery of an old message can still
-require a current answer; read its latest source and reconcile its disposition
-before treating it as authority to resume its old workflow.
+Read the current request, its source and the structured pipeline to recover the work.
 
 ## Starting out
 
@@ -58,23 +53,13 @@ explicitly supplied one. If goals are unavailable, say so: do the authorized
 work and use the native wait while the session permits, without claiming
 persistent continuation has been established.
 
-The coordinator's installed Codex was checked on 19 November 2026: its
-`get_goal` read an existing active, user-requested goal. Its exposed contracts
-provide `create_goal` for an explicitly requested objective (an unfinished
-goal prevents replacement), and `update_goal` for `paused`, `blocked` or
-`complete`. That tool cannot resume a goal or set a budget; resume and budget
-control belong to the user or harness. Pause only on the user's explicit
-request, report the returned status and stop goal work. Completion requires
-the objective actually achieved with no required work remaining. Do not mark
-this standing assignment complete just because one delivery is finished.
-
-Under that installed contract, `blocked` requires the same blocking condition
-through at least three consecutive goal turns with no meaningful progress
-possible without user input or an external change. A resumed blocked goal
-starts a fresh audit. Legitimate native waiting is not such a blocker.
-Recheck your installed tool contract rather than assuming every Codex exposes
-these tools. Creation, pause, resume, block and completion transitions were
-not exercised in this verification; the live coordinator goal was preserved.
+Use the goal tools exposed by your installed session. Read with `get_goal`.
+Use `create_goal` when the user explicitly asks for a goal. Use `update_goal` for
+a supported transition. Pause on the user's request, report the returned status
+and stop goal work. Mark a goal complete when the objective is achieved and no
+required work remains. A blocker requires the same condition through
+three consecutive goal turns without a way to advance. State which transitions were
+not exercised when reporting a capability check.
 The [official Goals overview](https://developers.openai.com/cookbook/examples/codex/using_goals_in_codex)
 describes continuation while an active goal's thread is idle. It does not
 guarantee a database connection or override a user interruption.
@@ -391,7 +376,7 @@ does not finish the refresh. Preserve waits/defaults, payload sources, kind/link
 and owner-only Done. If no honest content change is warranted, explain that in
 the dossier; the pending indicator remains. For a message update, edit that
 same message in place using its current revision. A reply or delivery ack
-does not complete either request. See [refresh-requests-829.md](refresh-requests-829.md).
+does not complete either request. See [cover refresh](cover-refresh.md) and [message update](message-update.md).
 
 ## Replying to a whisper with a whisper
 
@@ -417,11 +402,10 @@ a whisper; it only answers one.
 
 ## Reaching Tony
 
-Anything that needs Tony goes to him by Signal first, then onto the board. A message on the board, in a topic or in a DM does not reach him when he is away; he asked for this on 2026-11-20 ("next time PLEASE use the signal CLI to reach me!").
+Anything that needs Tony goes to him by Signal first, then onto the board.
 
-- What needs him: a question only he can answer; work that waits on his word; a seat or a service gone quiet; a release he asked for slipping by more than a few minutes.
-- What does not: play-by-play, a release landing on time, a question another seat can answer.
-- The door on his Mac is `~/.local/bin/signal-fyi.sh "one line"`, under about 600 characters; it prints `sent: … applied` when the bridge took it. With no receipt the bridge is down: say so where you work and use any other door you have.
+- Send a one-line question only he can answer, a decision holding work, a quiet seat or service, or a release he asked for slipping by more than a few minutes. Keep play-by-play off Signal.
+- The command in Tony's account is `~/.local/bin/signal-fyi.sh "one line"`. Keep it under about 600 characters. The receipt is `sent: … applied`. With no receipt, say on the board that the Signal message was not delivered.
 
 ## Saying what landed
 

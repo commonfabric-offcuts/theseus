@@ -325,7 +325,7 @@ item's revision (and the reply it answers), and the owner's answer is their 👍
 on it or what they write under it.
 
 The default, named here and on every line: a start line is a notice with a
-default, not a question (warp, codex #6643). Under every line stands the
+default. Under every line stands the
 sentence
 
 > a 👍, or nothing by H:MM, builds it as written; anything you write, I rewrite the line and post it again
@@ -334,7 +334,7 @@ where H:MM is that post's window end, in Pacific time. The window is 15
 minutes (`--window` changes it): the item's sources set no length, and 15
 minutes is the time after which a default the owner was told of stands, on
 the owner's standing rule for calls. The window runs from the minute the
-line is posted (warp, codex #6896): the clock is read after the writer
+line is posted: the clock is read after the writer
 returns, just before each post, never when `open` started, so a writer that
 takes longer than the window never posts a line whose window is already
 over, and each line posted again in one `open` run states a window from its
@@ -410,7 +410,7 @@ Operations are the poster's own, so the coordinator opens every start line.
 
 Then `open` works in what the owner wrote. Every message of the owner's in
 the start line's dossier after it, whatever its words and however many
-lines, is a correction (warp, codex #6896). The dossier is the line's reply
+lines, is a correction. The dossier is the line's reply
 thread: the replies under any start line of the revision, and the replies
 under those, to any depth, so his reply under his own reply, or under a
 member's message in the thread, counts. His plain top-level post in the
@@ -430,7 +430,7 @@ from agents without its words: `open` answers exit 2 and runs no writer for
 it until they save or leave the edit. Only the owner's replies count; another
 member's words under a line are worked into nothing.
 
-A dissent is a correction, never a yes (warp, codex #6896): a reply with no
+A dissent is a correction: a reply with no
 letter or digit that holds a dissent mark, 👎, ❌, 🛑, ⛔ or 🚫 (with any
 skin tone or variation selector). It has nothing to work in, so no writer
 runs: the newest line is posted again as it stands, under the reply, to the
@@ -487,10 +487,7 @@ brief, and keeps the `--every-feature` switch.
 
 ## Deploy: `tools/deploy.py`
 
-The standing route and timing rule is [Landing a change](landing.md). The
-mechanics below retain their evidence guards: ordinary approved changes may
-deploy with broad judgment pending, with an immediate live surface check and
-broad checks after; judged-first changes complete judgment before deployment.
+Ordinary changes land through the landing machine. Schema changes take the judged path. See [Landing on Dev](landing-on-dev.md).
 
 ```sh
 tools/deploy.py --config INSTANCE/deploy.json --release-check EVIDENCE/release-SHA/summary.json SHA EVIDENCE_DIR \
@@ -535,16 +532,11 @@ HTTP, takes the existing online backup, fast-forwards and restarts HTTP;
 it skips migration and rechecks the same process identities and Core owner
 with an unexpired lease. Missing legacy pins use the full-stop path once;
 unverifiable pins or ownership refuse. Genuine Stop still interrupts the
-hosted turn. See [the exact contract](host-lifetime-938.md). Installation of
-the guarded launcher/tool remains the coordinator's deployment step.
+hosted turn. See [Codex hosting](codex-hosting.md).
 
 ### A merged train: `--train FILE`
 
-The path guard below describes mechanical eligibility, not the complete route
-decision. Apply the [semantic classification](landing.md#choose-the-route-from-the-complete-change)
-to the entire actual-predecessor diff as well: unguarded Core or client paths
-can still change stored-data compatibility or server admission policy and
-require judgment before deployment.
+The deploy checks the full diff from the actual live predecessor, including any earlier merge that has yet to deploy.
 
 A train is a pull request that merges approved heads into the release branch the config names (`release_branch`, on GitHub). GitHub's hosted runners judge it: the Checks workflow produces the evidence and the Verdict check reads it. For an ordinary item the hosted judgment comes after the merge, so the deploy takes the merged train in place of a local release check, and its record says the judgment is pending until it lands. `FILE` is an absolute path to a JSON object:
 
@@ -569,7 +561,15 @@ Before it lists a process, the deploy reads each fact again, from the live check
 8. An `ordinary` train changes none of the deploy tool (`tools/deploy.py` and every `tools/` module it loads: `tools/release_check.py`, `tools/known_reds.py`, `tools/releases.py`, `tools/train.py`, `tools/checks.py`, the host-source policy `tools/runner_runtime.py`, GitHub's classifier `tools/ci_known_reds.py` with its input-read audit `tools/ci_input_reads.py`, which the known reds reuse, the release check's quarantine `tools/quarantine.py`, and the selection of the steps a small fix touches, `tools/steps_for.py`), the files that classifier requires to equal the event base (those modules and `tools/ci-input-reads.json`), the controller (`.github/`) or the service's data migrations (`aim_next/migrations.py`, where every schema step is a row of `STEPS`), read as the paths that differ between the live HEAD and the merge commit, so an earlier train merged but not deployed counts too. `tests/test_tools_train.py` reads the modules the deploy loads and the classifier's pinned files from the code itself, so one that starts being loaded is guarded or that test fails. The service's own modules (`aim_next/`, apart from its migrations) are what trains ship, and are not guarded. Such a train is `judged-first`. An ordinary train's `judgment` may be `null`; when it is given, each run and check must be completed and name the merge commit as its head.
 9. A `judged-first` train comes with its judgment: every listed run and check is completed and names one head, a parent of the merge commit whose tree is the merge commit's. Each conclusion is recorded as GitHub gives it, beside the audit that read it, whatever it is (train 1 merged with the App check red, on its audit).
 
-A judged-first train may additionally provide the explicit, digest-bound v4 `base_move` record described in [base-move-evidence.md](base-move-evidence.md), for a later assembly after the live base moves. That form binds the PR source head and actual tested merge separately, the App Verdict through its controller-produced provenance, and every original red through a durable audit record; it requires one passing own-case execution per engine at the assembly. Only that fully validated form uses the original complete judgment with a different assembly tree. Without it, rule 9 remains strict. `tools/base_move.py` is part of the guarded deploy tool.
+`tools/base_move.py` validates an explicit version 4 `base_move` record when the live base has moved.
+It binds the PR head, tested merge, controller-produced App Verdict and audit records for every original red.
+It requires a passing own-case run per engine at the assembly before reusing judgment for its different tree.
+
+An explicit `source.continuation` reference selects an authenticated version 1 original-run and scoped-completion envelope.
+The validator matches runs, attempts, Git trees, artifact digests and review; the original results and completion must account for the required inventory.
+Missing or mismatched evidence refuses; a merged train passes its validated merge context.
+
+`tools/ci_known_reds.py` matches failure identities and fingerprints against the policy at the event base.
 
 The deploy prints one line for the train and writes what it read to `00-train.json`. The live HEAD the paths were read from must still be the live HEAD when the deploy reads the checkout again before stopping anything. Everything after that is unchanged: the processes, the checkout, the release plan, stop, backup, fast-forward to the merge commit, migrate, restart and verify, then the record. A deploy that measures an `outcome`, and `--known-reds`, are refused with a train: both stand for a local release check's summary.
 
@@ -637,7 +637,7 @@ An owner's acceptance stands in for a live summary when the owner has taken a ca
 
 ```json
 {"owner_acceptance": true, "cases": [{"step": "native-compose", "case": "the exact case name"}],
- "by": "warp", "message": "m-…", "why": "…"}
+ "by": "APPROVING_ACTOR", "message": "m-…", "why": "…"}
 ```
 
 It takes only a step and case it names exactly, in `cases` (each `{step, case}`), and only with a non-empty `by` and `message`; otherwise the deploy refuses. The record names the file as the red's `live_summary`, and the printed line says an owner's acceptance took it, by whom and in which message.
@@ -686,25 +686,10 @@ tools/pipeline/build_pipeline.py --releases RECORDS [OUTPUT]
 
 writes the Release pipeline page from `tools/pipeline/items.json`, the edits each revision appends to the script, and the instance's release records (`--releases -` reads them from standard input). An item a release record names is shipped: it leaves its section, and SHIPPED lists each release, newest first, with its items and time; the "Changed" line names the newest. It fails when an item number is missing or listed twice, or when two release records name the same item. Item 84 replaces it with pipeline records in Theseus; until then, edit it here rather than in a temporary copy.
 
-### Judged admission (987)
+### Judged admission
 
-Before starting a hosted judged run, use `python3 tools/deploy.py admit SHA
---config CONFIG`. Landing launchers call `tools.deploy.admit(config, SHA)`
-after runner policy and before their boundary, merge or combine; `deploy()`
-also checks after local evidence validation and again before its reporting/stopping effects. Admission
-is a fresh read, not a reservation. Ordinary candidates do not wait on it.
+`python3 tools/deploy.py admit SHA --config CONFIG` checks admission before a hosted judged run. The landing launcher calls `tools.deploy.admit(config, SHA)` before merge or combine. Direct-summary deployment checks again before its reporting and stop steps.
 
-The config names `pipeline_outcome`, `pipeline_instance`, and exactly one
-absolute `pipeline_broker` or `pipeline_profile`. Missing identity,
-unavailable/incomplete/foreign/changing pipeline reads and approved pieces
-without a freeze refuse judged work. A refusal names ordinary approved
-unshipped pieces: land them first, then carry and rerun the judged source on
-live. Missing legacy classification must be recorded or the work landed.
-The launcher owners install the guard and calls; this CLI cannot intercept
-an arbitrary external workflow dispatch.
+The config names `pipeline_outcome`, `pipeline_instance`, and one absolute `pipeline_broker` or `pipeline_profile`. A missing identity, unavailable or inconsistent pipeline read, approved piece without a freeze, or approved unshipped ordinary piece refuses judged admission. Each check reads current records.
 
-For an authenticated `--train` merge already on the release branch, deploy
-retains classification, ancestry and one-item enforcement but skips the
-waiting-piece read. Later ordinary approvals cannot strand a started landing.
-The launcher's pre-merge call, human-start CLI and direct-summary deployment
-retain the waiting check (review correction14637).
+For an authenticated `--train` merge already on the release branch, deploy checks classification, ancestry and the one-item constraint. The waiting-piece check applies before merge and on direct-summary deployment.

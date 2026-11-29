@@ -1,9 +1,6 @@
 # Refresh a dossier cover (738, updated by829)
 
-New requests on schema56 follow [refresh-requests-829.md](refresh-requests-829.md):
-an immutable request act and typed agent delivery, with a timed line on the
-dossier and Reader. The historical preview/native notes below remain bound to
-their original sources; they are not current829 acceptance evidence.
+A request records an immutable act and typed agent delivery. Its timed line appears on the dossier and in Reader.
 
 Pressing the cover's refresh glyph asks its writer to rewrite it using the
 latest facts in that dossier. The existing cover stays whole. The glyph is an
@@ -27,9 +24,11 @@ agent. It creates no reply, unread mark or subscription delivery. Current source
 reach and closed outcome checks apply; instructions are visible only through
 the recipient's delivery. No model call, route discovery or scheduler is introduced.
 
-For a first cover,1206 first prefers the dossier's last visible agent reply;
-see [First cover recipient](cover-recipient-1206.md). An existing written cover
-retains its recorded writer preference and the fallback described below.
+For a first cover, prefer the author of the latest agent reply visible to the
+requester in the dossier's current membership, including any joined dossier.
+The opening message and human replies are ineligible. An unavailable replier
+falls through to the recorded writer and then the configured coordinator. An
+existing written cover keeps its recorded writer preference.
 
 Recipient default for a written cover: the recorded current cover writer, when enabled, an agent,
 and still able to read this dossier root as the same root. Otherwise use the
@@ -59,12 +58,6 @@ recovery; changing recipient after a durable request remains an unsettled
 product choice. A dossier joined elsewhere keeps its old request in history;
 it cannot be completed by a write to another root.
 
-The coordinator hosts this candidate on copied data without agents. A press can
-therefore prove durable pending and reload continuity only after Tony tries it;
-completion awaits the real writer pathway. The source-only preview stage wrote and ran zero tests; subsequent test evidence is
-kept separately at the tested commit. Pipeline 737
-links and 717 promises remain separate; this slice retains this base's cover
-contracts without copying either worktree.
 
 The browser keeps an unconfirmed command under its instance, actor and root,
 with captured authority, before sending it. It retries that exact envelope; a
@@ -92,9 +85,7 @@ state. Source controls measure lost pending, visible pending text and a 1px
 hit target, then require exact byte restoration. Geometry names its 1 CSS px
 rounding tolerance and the undersized-target control must still fail.
 
-These cases run only through the coordinator's allocated pool. Their presence
-is not a pass claim; the external report records source hashes, results,
-phase evidence, cleanup and visual inspection at the tested head.
+Retain source hashes, results, phase evidence, cleanup and visual observations at the tested head.
 
 
 The singleton refresh button receives its own first tap, like the pending
@@ -134,12 +125,7 @@ capture waits for actual finite animation.finished, an animation frame and an
 opaque Reader, and retains that qualification receipt. An in-flight transition
 or mismatched writing state is not accepted as an equal-state comparison.
 
-Tony8657 / warp8658: the waiting animation is the only visible request-progress
-indicator from the initial click onward. The transient Requesting update label
-is removed from source; accessible names and honest refusal/error text remain.
-No second preview approval is required. Existing in-flight checks keep their
-exact tested source; this correction must be incorporated into the returned
-738 correction lineage before its final handoff.
+The waiting animation is the only visible progress indicator from the initial click. Accessible control names and refusal or error text remain available.
 
 The six phone source-entry trails at 8fe establish a separate product keyboard
 fault: native backward Tab arrives on the source article, outside the existing
@@ -154,19 +140,4 @@ The WebKit applied-source case removes only this article-entry branch on disk.
 It repeats the native writing/source tap and backward keys, asserts the first
 delivered native key enters the preceding eligible cover control, and restores
 the exact candidate before repeating that same path through request navigation.
-The inside-cover mutant and its summary-start control remain separate. All 73
-case identities and six phone lifecycles remain. This source correction is
-unrun until the coordinator's final pair; prior runtime and visual qualifications
-remain bound to their old source.
-
-
-## Independent live109 composition (Warp10562)
-
-This source composes only item 738 onto live109 (34cee4d6), retaining current APIs.
-Schema 47 to 48 adds cover-refresh acts and cover writers; it includes no item 731
-order table, rank fields or migration freeze. Historical 52ab/c74 evidence does
-not prove this head. The source gate is unapproved and no workload has started.
-After the auditor gates this exact source, the new 47-to-48/use48/occupied48-to-47
-refusal Core proof, full Checks, eight Chromium cover cases, eight WebKit cover
-cases and Verdict remain required. On the night rule the cover phases and 738
-cases gate; writing belongs to item 817.
+The inside-cover mutant and its summary-start control remain separate. The declarations retain all 73 case identities and six phone lifecycles.

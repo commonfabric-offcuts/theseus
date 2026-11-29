@@ -25,7 +25,7 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   A manually written wait may name its source `message_id`. Its pill opens
   that message when readable, otherwise the recorded `ask_id` of an ask-backed
   wait when readable, otherwise the dossier's root. Omitted or null adds no
-  source and existing records are never backfilled ([item 770](wait-source-770.md)).
+  source and existing records are never backfilled.
 - **The payload**: what the dossier produced, in at most 500 characters, and
   the message of the dossier that delivered it. It may also carry a link
   (http or https) and a kind: answer, decision, preview, page or release.
@@ -280,7 +280,7 @@ index. Counts recheck current owner, archive state, first-message visibility
 and dossier root identity, seeking only this outcome's current candidates or
 a bounded topic page. No read or server migrates a store.
 
-## Question-linked waits (item 759, warp9191)
+## Question-linked waits
 
 New agent asks to people append their supplied question/options/default to the
 cover in the publication transaction. Each names the actual asked actor, ask

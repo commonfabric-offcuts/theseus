@@ -1,10 +1,6 @@
 # Composer width (item 650)
 
-Settled start line: “Drag either side of the composer to set its width; it grows
-and shrinks symmetrically, left and right only, and stays centred.” Tony's
-original words (Fast Trains #6795, read through the item broker): “drag the
-composer's left or right edge to set its width; it grows and shrinks
-symmetrically, only left and right, and stays centred.”
+Drag either side of the composer to set its width. It grows and shrinks symmetrically around its center.
 
 The Reader (stacked and Wide) and the New message sheet offer their left and
 right outer edges. Moving either edge changes both sides by the same amount
@@ -15,9 +11,7 @@ the initial size is unchanged. The page clips neither side: width is
 bounded by the existing maximum and the window; the minimum leaves room for
 the existing composer controls. Width is only a presentation choice in the
 open page, never writing, a destination, a send or a private-note action.
-Tony #8665 approves the drag feel at 58523903; Warp #8667 requires separate
-stacked and Wide widths before shipping and waives another preview. Each
-Reader layout keeps its own last chosen outer width. Item 872 keeps these three
+Each Reader layout keeps its own last chosen outer width. The browser remembers these three
 choices across in-place page replacement and reload, per browser and Theseus
 instance: Reader Stacked, Reader Wide, and New message. `ReaderLayout` in
 `layout.mjs` is the screen-preference storage owner for widths as well as mode
@@ -33,8 +27,8 @@ Missing or malformed choices use the existing defaults: min(72rem, viewport -
 browser storage leaves the current page's in-memory choices working; it cannot
 promise persistence after reconstruction.
 
-Warp12104 names the phone rule for 872: at viewport <=760px, Reader and New
-message open at the window's full width **each time**. No saved width applies
+At viewport widths of 760px or less, Reader and New message open at the
+window's full width **each time**. No saved width applies
 there. During use, 650's edge drag and arrow keys still narrow the surface down
 to 280px (or the window width if smaller). That narrowing lasts until close;
 ordinary redraws preserve it. Phone gestures save no width, so they cannot
@@ -107,48 +101,7 @@ All measured geometry assertions use named tolerances: 2px for CSS geometry,
 these bounds cannot hide a missing or asymmetric resize. Red-before shots
 come from the base application with the new cases only; no before shot is
 manufactured. Source snapshots accompany the screenshots.
-
-The historical correction declarations include native mode/default/close/reopen/
-reload roundtrips and wrong-mode, undersize and drift mutants with restored
-controls. Fifteen actual native starts remain spent, three remain, zero new.
-The976 pair remains bound to1e462; the phone hit correction has source approval,
-not new native acceptance. The disabled340/240/412 plan remains unrun.
-The historical composition under Warp10353 was source-only: no new test, syntax/module/
-product execution or runtime proof. The complete historical limits remain in
-the650-fix9636 REPORT/SPEC; the returned650-compose10353 packet records conflicts
-and omissions. That historical landing order is superseded by Warp11225; see the historical integration below.
-
-
-## Historical 650 integration — November 19
-
-Warp11225 puts 650 onto current live, with a focused comparison and frozen
-source review before its single-item release. The approved first-parent delta
-of dcfc62fe is carried onto release125 (50215d5875227a1bbb5823304b504a74a7939f7e).
-All four product files merge automatically. The sole hand-resolved conflict
-retains both 650 and 783 fixture restoration and cleanup guards in ui_http.py.
-The current 721 card placement, 838 reply geometry, 768 display-rule namespace
-and 785 arrival ownership remain.
-
-The first quick run records baseline 276 tests, 270 passes and six failures;
-the candidate records 297 tests, 290 passes and seven failures. Six in each
-run stop at the same missing PYTHONPYCACHEPREFIX prerequisite, before opening
-the 721 fixture. Supplying that fixture's named cache prefix gives baseline
-276/276. The extra candidate failure was a stale harness expectation that
-Tab removal should target the constructor: the current integrated adapter
-correctly selects the later placement assignment. The fixture now checks
-both forms separately, rejects duplicate/unknown overwrites, and retains
-its ineffective-constructor and effective-placement mutation controls.
-
-The final candidate has 298/298 passing focused checks, zero failures/skips.
-The new integration check verifies that embedded card replies hide and disable
-both edges, preserve the floating width, and restore working controls on return.
-Two Python full-Build runtime tests also pass, including exact restoration and
-rejection of invalid transitions. These are focused checks, not a full suite
-or browser evidence. Historical native packets and limits above remain bound
-to their original sources; there are zero new native/browser starts.
-
-That integration kept choices for the element's lifetime. Item 872 supersedes
-that lifetime rule with the browser/instance preferences described above.
+The embedded card reply hides and disables both edges. Leaving that surface restores the floating width and working controls.
 `ui_width_preferences_872.test.mjs` reconstructs actual Reader and New message
 adapters with fresh DOM and an in-memory Storage adapter, exercises their real
 width handlers and layout owner, and checks phone reopen, clamping, isolation,

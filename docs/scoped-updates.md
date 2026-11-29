@@ -1,8 +1,7 @@
 # Scoped updates in the reader
 
 This guide describes the matching reader and HTTP server. The retained instance's
-release receipt identifies what is installed and running. The original
-[implementation plan](scoped-updates-plan.md) remains the design and review record.
+release receipt identifies what is installed and running.
 
 ## Reading and writing
 

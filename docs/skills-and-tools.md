@@ -18,7 +18,7 @@ One JSON file per skill or tool, `skills/<id>.json`, with exactly these keys:
 ```json
 {"id": "mutant-runner", "kind": "tool", "name": "Mutant runner",
  "summary": "Breaks one line on purpose to show a check catches it",
- "home": "building-theseus",
+ "home": "OUTCOME",
  "files": ["tools/mutant.py", "tests/test_tools_mutant.py"],
  "check": {"python": "tests/test_tools_mutant.py"}}
 ```

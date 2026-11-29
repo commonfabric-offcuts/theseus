@@ -1,8 +1,6 @@
 # Scoped-update review follow-ups
 
-This records the remaining limits from Fable's review of
-`3270cbeeba4b01ad6305cf16616f80e60d992627` (AIM `m-9d8865cf`, 2026-11-04).
-It is a follow-up list, not a claim that the release is installed. The release
+This records the scoped update implementation's remaining limits. The release
 receipt identifies the published revision and corrections actually verified.
 
 The final review requires five corrections before release: resync access-loss

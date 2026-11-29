@@ -5,8 +5,7 @@ which pipeline items it shipped, and the release check's measurements. The
 record is the instance's own fact about itself. The pipeline page reads it to
 mark items shipped, and the Measurements page (item 12) can be filled from it.
 
-[Landing a change](landing.md) is the canonical rule for the two routes,
-approval and source identity, immediate live checks, recovery and tool rollout.
+[Landing on Dev](landing-on-dev.md) describes the release paths and their checks.
 Opening or merging a PR is not verified live: read the record and runtime and
 verify the changed surface. Broad judgment may still be pending, as recorded
 below; the separate landing timestamps and measures do not change this schema.
@@ -275,9 +274,9 @@ ran before that tool kept a summary, so its measurements are `null`: the only
 count for it is a sentence written by hand on the pipeline page, and a record
 holds what a check measured, not what someone wrote down.
 
-For a reviewed base move, `measurements.train.base_move` v4 keeps the evidence record defined in [base-move-evidence.md](base-move-evidence.md). Its original `judgment`, raw failed-step flags/counts, controller refusal and source summary reference remain unchanged; a durable source audit binds every original red. The separate record names the new live base, assembly, resolution review and own-case artifacts, without claiming another full run.
+For a reviewed base move, `measurements.train.base_move` v4 records the evidence validated by `tools/base_move.py`. Its original `judgment`, raw failed-step flags/counts, controller refusal and source summary reference remain unchanged; a durable source audit binds every original red. The separate record names the new live base, assembly, resolution review and own-case artifacts, without claiming another full run.
 
-### Compact storage for new deploy records (warp8521)
+### Compact storage for deploy records
 
 Every new deploy record, train or local summary, uses this storage form after
 the existing full guard passes. Historical records/backfills keep their original

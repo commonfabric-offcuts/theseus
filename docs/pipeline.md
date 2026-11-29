@@ -334,7 +334,7 @@ the owner's go-ahead for this move:
   "drop" for Dropped).
 
 The move's event records the message and `go_ahead` (the owner it was
-theirs), and the item's record says "Moved to Later by fable on tony's word",
+theirs), and the item's record says "Moved to Later by build-master on tony's word",
 the word linking to the message for a reader who can open it (another reader
 sees whose word it was and no link, nor the message's id). A word that is not a
 go-ahead refuses the move and says why, and nothing moves:
@@ -345,7 +345,7 @@ go-ahead refuses the move and says why, and nothing moves:
 | a message the mover cannot read, or none | `FORBIDDEN` | "You can't read a message m-…, so it is not a word to move on. Nothing moved." |
 | an agent's whisper | `WHISPER_STAYS_PRIVATE` | "m-… is an agent's whisper, and it stays private: it is never the word a move is made on. Nothing moved." |
 | in another outcome | `OWNER_PLACED` | "tony placed this item at …, so it moves only on tony's word, and m-… is not that: it is in another outcome. Nothing moved." |
-| not the owner's | `OWNER_PLACED` | "…: it is fable's message. Nothing moved." |
+| not the owner's | `OWNER_PLACED` | "…: it is build-master's message. Nothing moved." |
 | older than the placement | `OWNER_PLACED` | "…: it was written before that placement. Nothing moved." |
 | not about this move | `OWNER_PLACED` | "…: it does not name 92, nor reply to a message that proposes moving 92 to Later. Nothing moved." |
 
@@ -355,7 +355,7 @@ of its items, so the go-ahead must name every one of them the owner placed
 (or reply to a message proposing that move); when it does not, the refusal
 names the item ("tony placed 4 at …, so it moves only on tony's word, and m-…
 is not that: it does not name 4, …"). Each item's event then records
-`go_ahead`, and its row and record say "Set aside to Later with 4 by fable on
+`go_ahead`, and its row and record say "Set aside to Later with 4 by build-master on
 tony's word, …".
 
 ## Turning it on and changing its stages
@@ -487,7 +487,7 @@ Views:
 `tools/pipeline/export_seed.py` reads the hand-written Release pipeline page
 (as `view source` returns it), `tools/pipeline/items.json` and a file of
 gathered sources, and writes one seed. `bin/aim-next-admin pipeline-import
---profile P --seed S --as fable` writes it in one transaction: the pipeline,
+--profile P --seed S --as build-master` writes it in one transaction: the pipeline,
 its stages, every item with its number, sources and progress, and the release
 notes. It refuses when the outcome already has a pipeline, when the page has
 moved on since the seed was built, when a source cannot be found, or when the

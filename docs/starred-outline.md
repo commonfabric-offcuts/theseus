@@ -79,4 +79,4 @@ the loaded topic parent's outline navigation and failure behavior; their row
 opens the actual page as it stands. Outcome-scoped pages appear under an
 explicit Conversation parent within their outcome. Current titles follow
 revisions, and deletion removes the projection without erasing any reader's
-star. See [the page menu contract](notebook-menu-792.md).
+star. See [Notebook page actions](notebook-pages.md).

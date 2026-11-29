@@ -3,7 +3,6 @@
 Use the inputs selected for this seat and its current assignment. A machine's
 account name, the shell's working directory and an old report do not select a
 Theseus instance.
-The [retained board relocation catalog](board-relocation.md) describes history-preserving tools and their execution limits separately from supplied task paths.
 
 ## Launch inputs
 
@@ -65,11 +64,7 @@ was observed; it is not a default for a new task. Recover an uncertain send
 from the original bound outbox under the same operation ID before any retry.
 A changed path does not establish that an operation failed or can be replayed.
 
-The role files' explicitly historical deployment references have this meaning
-even when the original location is unavailable. A move needs its own supported
-continuity contract and current operator authority; this guide neither
-relocates credentials/authority nor changes installed kickoffs, refresh scripts,
-services or runners. Missing supplied inputs and binding refusals stay visible.
+A move needs a supported continuity contract and current operator authority. Keep missing inputs and binding refusals visible.
 
 ## Two supplied mappings
 
@@ -79,9 +74,9 @@ to create files. The launch and assignment supply all values in each column.
 | Input or result | Mapping A | Mapping B |
 | --- | --- | --- |
 | Selected CLI script | `/fixture/a/repo/bin/aim-next` | `/fixture/Other Account/repo/bin/aim-next` |
-| Selected actor | `page-lane5` | `page-lane5` |
+| Selected actor | `reviewer` | `reviewer` |
 | Selected profile | `/fixture/a/instance/seat.json` | `/fixture/Other Account/instance/seat.json` |
-| Selected role | `/fixture/a/repo/docs/seats/page-lane5.md` | `/fixture/Other Account/repo/docs/seats/page-lane5.md` |
+| Selected role | `/fixture/a/repo/docs/seats/reviewer.md` | `/fixture/Other Account/repo/docs/seats/reviewer.md` |
 | Supplied working directory | `/fixture/a/work` | `/fixture/Other Account/work` |
 | Assigned source destination | `/fixture/a/sources` | `/fixture/Other Account/sources` |
 | Assigned evidence destination | `/fixture/a/work/proof` | `/fixture/Other Account/work/proof` |

@@ -68,7 +68,7 @@ after the clipboard accepts it. If copying is unavailable or refused it says
 or using a modifier does not copy. This applies wherever messages, Reader
 passages and Notebook Display pages/cards render these references. `~/` and
 `file:` destinations are copied as written, without resolving a filesystem
-path. See [local-file-copy-1190.md](local-file-copy-1190.md).
+path.
 
 ## Written query links and topic names
 
@@ -205,8 +205,7 @@ including Star/Unstar, Archive/Bring back and Rename on a loaded dossier's
 first message. Both offer Start a topic from this, Add to pipeline and Start
 a new dossier. The latter quotes the full message and its link in the existing
 New message composer; in the Reader it also moves the reply text and its
-effective audience, only when both drafts can safely make that move
-(shared-message-menus-861.md). The feed alone adds its arrangement actions
+effective audience, only when both drafts can safely make that move. The feed alone adds its arrangement actions
 and Show full message; the Reader alone adds Quote selection and layout.
 Edit on the person's own message turns the Reader to its edit mode in
 place, and back to the message when it ends, the focus on its ⋯.

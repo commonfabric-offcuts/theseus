@@ -7,7 +7,7 @@ message is the same composer with no message above it.
 ## Reading
 
 While reading, the only thing under the message is one quiet line: `+`, a
-field that says who a reply would go to ("Ask fable · everyone here"), and
+field that says who a reply would go to ("Ask build-master · everyone here"), and
 👍 for a reply of one thumb; `+` and 👍 wear no ring or fill until pointed at.
 Nothing under the message is boxed. A draft already written shows a Draft
 tag on the line, and one waiting to be reviewed shows its chip ("1 reply may
@@ -121,7 +121,7 @@ alone adds Quote selection (only while words are selected or a passage is
 lit) and Wide/Stacked where the window can choose.
 Start a new dossier quotes the full message and its link in New message,
 then moves any reply text and its effective audience; an occupied destination,
-image or unsettled writing refuses the move. See shared-message-menus-861.md.
+image or unsettled writing refuses the move.
 Pressing the ⋯ or + can move the focus and let
 the selection go, so what Quote selection quotes there is what was chosen
 as it was pressed, by a pointer, a finger or the keys. ↑ and ↓ in the
@@ -146,18 +146,18 @@ The existing fold command owns optimistic display, refusal and recovery.
 A press or Tab into the field makes it the composer:
 
 - **The who chip** says in words what Send will do and who sees it:
-  "Ask fable · everyone here", or, dashed, "Whisper to fable · only you
+  "Ask build-master · everyone here", or, dashed, "Whisper to build-master · only you
   two". A press opens the who panel: the full sentence of who sees it first,
   then How (Whisper, Tell, Ask), To, and In where the reply could go to
   another topic; Done closes it. On a laptop To is the topic's people,
   tapped to name them, and a field for anyone else; on a phone naming is
   two steps (below).
 - **Where it goes**, when In sends the reply to the outcome's conversation:
-  the chip says so ("Ask fable · in the conversation"), and so does the
+  the chip says so ("Ask build-master · in the conversation"), and so does the
   panel's sentence ("Everyone in the conversation will see this"). A line
   under the chip says it goes there with a link to this message, who
   answers there, and that nobody in this topic is woken. With nothing
-  written, the field says it too ("Reply to fable in the conversation…").
+  written, the field says it too ("Reply to build-master in the conversation…").
 - **The save status** sits beside the chip: Saved, or what is wrong. The chip
   is as wide as its words, short of the room "Saved to Theseus" needs, and
   never moves as the status changes. An image
@@ -345,7 +345,7 @@ anywhere else, +, moving to another message) names no one: the name stays
 typed in To with the reply it was typed for, back in To when that reply is
 shown again, and never named in another. Send waits while a name is typed
 and not named, since with or without them it would reach people the chip
-did not say: To opens on that name, and the composer says "warp is typed in
+did not say: To opens on that name, and the composer says "auditor is typed in
 To but not named yet." for as long as that is true. It goes as soon as they
 are named (Return, a tap on them, a way out that names), To is cleared or
 holds another name, or other writing is shown, so it never stands beside a
@@ -361,7 +361,7 @@ Writing in either composer (the Reader's reply and the topic's composer)
 that starts with one or more @names, each naming a member of the topic, goes
 to exactly those members, in place of the default: the author a reply
 answers, or everyone with nobody named. "@auditor can you reply here?",
-written as a reply to fable's message, goes to auditor, not fable. A member
+written as a reply to build-master's message, goes to auditor, not build-master. A member
 is someone the topic's messages can be sent to: its participants and the
 outcome's team, switched on, other than the writer, named by actor id or
 name in any case (an id wins over a name; a name two members share names
@@ -375,8 +375,8 @@ written. Whether it whispers, tells or asks follows the composer's own rule
 reply to a whisper, to its one agent, a whisper.
 
 **The line under the chip** says who it goes to as it is typed, in the
-composer's quiet words: "To auditor", "To auditor and fable", or the
-default, "To fable" for a reply to fable and "To everyone here" for the
+composer's quiet words: "To auditor", "To auditor and build-master", or the
+default, "To build-master" for a reply to build-master and "To everyone here" for the
 topic (`web/whisper-choice.mjs` `toWords`). The chip, Send's word and the
 who panel's sentence follow the same names; the who panel's chips still
 show who was named by a tap, and the name field still names them. The line
@@ -542,10 +542,7 @@ A source fold remains its own act while that writing is read-only. The title
 button shares the header's 44px phone-layout and coarse-pointer floor, which
 remains in force when native mixed input changes the primary pointer.
 The HTTP seams measure client behavior; they do not claim a backend permission
-transition. WebKit's phone-width input is desktop wheel with native taps. The
-unavailable native WebKit finger path remains harness item 720. Final physical
-phone acceptance is Tony's swipe on the coordinator's working preview, pending
-before independent review. Measured geometry uses named tolerances (#7715).
+transition. WebKit's phone-width input uses desktop wheel and native taps. Measured geometry uses named tolerances.
 
 The 8675 harness continuation observes trusted native touch termination on
 the original target, which may be detached when the source changes. A

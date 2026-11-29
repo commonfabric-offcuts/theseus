@@ -1,8 +1,5 @@
 # Reading colors
 
-Owner: aim-ux. Integration and release: fable. Request: Tony, Friction log
-message `m-ca18c51f98ef4147a1e694c552ff84e8` (#267). Base:
-`8a19ea8bd450bc1e90917536ac8dfcf9ffb0a915` (`origin/fable/rail-scroll`).
 
 At that base, `web/aim.css:2` paints a hovered topic message with `--soft`;
 `:18` leaves the reading pane on the dialog background and paints passage
@@ -35,9 +32,7 @@ hover/range arming and the exact excerpt; this change preserves that behavior.
 
 ## Evidence
 
-Use an isolated instance, origin, actors and Chrome for Testing, after Fable
-confirms the test slot. First capture the current failure against these visual
-requirements. Verify native pointer hover and native drag selection on the same
+Use an isolated instance, origin and actors. Verify native pointer hover and native drag selection on the same
 single- and multi-line source text, with screenshots comparing their painted
 height. Assert source and writing geometry are unchanged. Check own/other cards
 at rest, hover and keyboard focus in both color schemes; repeat at phone width
@@ -47,17 +42,11 @@ new message and confirm author styling on both old and new cards.
 
 The visual change itself does not change records; red visual evidence is its
 regression control. Any new load-bearing test instrument receives an applied
-negative control. Existing assertions change only if the intended behavior
-explains why their prior expectation is wrong. No unrelated punch-list changes
-or live traffic belong in this slice.
+negative control.
 
-## Critique and implementation
+## Paint and geometry
 
-Fable reviewed the contract in Friction log #274, and aim-spec in #275 and
-#277, before the build. Their concrete constraints are included: preserve the
-source's direct text children and passage boundaries; use its computed 1.7 line
-height; keep secondary own-card text readable in light mode; use a distinct
-border in dark mode; and keep the existing native input checks.
+Keep the source's direct text children and passage boundaries, its computed 1.7 line height, readable secondary own-card text, a distinct dark-mode border and the existing native input paths.
 
 The source pane uses `--soft`. Passage hover uses a black inline background
 and two vertical shadows, extending only paint by half the difference between
@@ -136,46 +125,9 @@ must return no band; an applied mutant returning a constant band was caught by
 that assertion and then restored byte-for-byte. Red and green runs retain their
 source snapshots, screenshots and fixture/browser cleanup evidence.
 
-## Verification handoff
+## Native verification
 
-Final evidence is under `work/evidence/reading-colors/`: `green-04-final`
-(the focused dark/light laptop/phone check), `inline-02-final` (9 existing
-native checks), `reader-final` (5 existing native checks), and `unit-final.txt`
-(69 existing component checks). `red-03-live` is the failing base UI control;
-`mutant-band` is the applied instrument control. `verification.json` binds the
-passing source snapshots to current bytes; `REPORT.md` lists checks and limits.
-
-Run the focused check with `node tests/reader_persistence_native.mjs` followed
-by the Chrome for Testing executable, an absolute evidence directory, and
-`--colors`. All retained final checks pass; review and release remain Fable's.
-Mobile evidence uses emulated native touch in CFT, not a physical phone or Safari.
-The same check also runs in Safari's engine (`native-webkit-colors`), and the
-phone check records a real phone's reading colours; [device-evidence.md](device-evidence.md)
-says what each shows and where WebKit paints differently.
-
-## Release review corrections
-
-Fable's independent implementation review (#292, on cherry-pick d0bd2af)
-found two inadequate measurements and one contrast regression. The old paint
-scan stopped five pixels outside the glyph box, so it could not see paint
-spilling farther into the next line. The source check read its container's
-computed background even if an opaque article hid that background. Neither
-measurement fully enforced the existing intended appearance.
-
-The correction scans two line heights above/below each measured text rectangle
-and samples an actual pixel in whitespace between source words. Both reviewer
-mutants (overhang multiplied by two, and an opaque article background) must fail.
-The small source-actions hint must meet 4.5:1 on the newly colored pane in both
-themes; darken only that hint in light mode, keeping dark mode's passing color.
-No native-input expectations change. Optional hover treatments and additional
-arrival coverage remain separate from these three requested corrections.
-
-The corrective evidence is in `work/evidence/reading-colors/review-corrections/`.
-`red-hint` fails the old 4.15:1 light hint; `tall-highlight` and `opaque-source`
-catch both applied reviewer mutants in both themes. Each mutant is restored
-byte-for-byte. `green` passes with the hint at 4.75:1 in light and 4.87:1 in dark;
-all four runs close their browser and fixture cleanly. The local report and
-verification manifest retain the exact sources, pixel readings and screenshots.
+Run the colors mode in Chromium and WebKit. Check painted whitespace between source words and scan two line heights around each text rectangle to catch color spill. Check the source-actions hint in both themes at 4.5:1. [Device evidence](device-evidence.md) describes the observations from each engine and from a physical phone.
 
 ## Agent colors
 
@@ -186,14 +138,9 @@ shared line color on every side. The person's own messages keep their black
 and carry no tint, whoever they are; other people's cards keep the plain
 card. Hovering an agent's card deepens its tint a little. Hovering another
 person's card gives it a neutral grey tint (`#eff0f0` light, `#252b2e` dark),
-not the green that is Fable's card at rest, with its quiet words deepened so
-every word keeps 4.5:1 (`tests/ui_card_hover.test.mjs`). A fill step that
-small changed an agent's card by only 1.5 to 2.3 (CIEDE2000), so the pointer's
-place was lost on most cards (warp, item 91b): under a pointer that can hover
-(`@media (hover:hover)`), every card but your own also wears a neutral ring,
-its border in the quiet text color (`--muted`) on all four sides, at 3:1 or
-better against its hover fill. That is the signal your own card already
-gives, and not a colored edge.
+with deeper quiet text for 4.5:1 contrast (`tests/ui_card_hover.test.mjs`).
+Under a pointer that can hover, each other card has a neutral ring in the
+quiet text color (`--muted`) on all sides, at 3:1 or better against its hover fill.
 
 A dossier an agent began wears the same colour on its folder and its title
 bar, across their whole face (item 477, `docs/reply-stacks.md`, "The look"):
@@ -208,12 +155,7 @@ its first poster's colour.
 actor record), and only an `agent` card is tinted. `web/author-colors.mjs`
 gives the team's agents fixed colors and every other agent olive, which no
 team agent has: the same agent always gets the same color, on every page and
-every device, and no other agent is taken for one of the team. Of the colors
-no team agent wears, olive is the farthest from the team's in light; indigo,
-which other agents wore for a while, is 2.3 (CIEDE2000) from aim-ux's violet
-on a light card, so any agent outside the team looked like aim-ux (warp, item
-91b). Indigo stays in the palette, no one's by default: a person who chooses
-it for an agent sees that agent in it. The colors themselves are classes in
+every device. A person can choose indigo as an override. The colors are classes in
 `web/aim.css`, one per palette name, for light and dark, and no other.
 
 The palette has two purples, indigo and violet, not three. Orchid sat 2.4
@@ -230,64 +172,35 @@ any name outside the palette. The page never sees orchid: a `colors` answer
 naming a color the page cannot draw is refused as unconfirmed, and the page
 keeps what it had.
 
-## The Reader's page
+## Reader colors
 
-The Reader shows an agent's message on that agent's color as its card shows
-it under the pointer: the card the person has just pressed, in the color the
-person sees that agent in, their own choice included, and repainted when they
-choose another. Every other source, the person's own message, another
-person's message and a Notebook page, is read on a neutral page (`#eff0f0`
-light, `#252b2e` dark), never the green that is Fable's card, so nothing opens
-looking like Fable's. The message source view says which kind of actor wrote
+The Reader shows an agent's message in its card's hover color, including the
+reader's own color override. Changes to the override repaint the Reader. Own
+messages, other people's messages and Notebook pages use a neutral page
+(`#eff0f0` light and `#252b2e` dark). The message source view says which kind of actor wrote
 it (`author_kind`, as `topic_messages` does), and `paneClass` in
 `web/author-colors.mjs` picks the page. On an agent's color in light the
 small source-actions hint is darkened to `#56616a`, as on its cards, so every
 word on the page keeps 4.5:1 (`tests/ui_author_colors.test.mjs`); the native
-colors check opens an agent's message, the person's own and a Notebook page
-and reads the page's color from screenshot pixels behind the words.
+colors check samples pixels behind the words in all three sources.
 
-Fable's color is the green its cards already had. Before agent colors, the
-live app painted every agent's card plain at rest and in `--soft` under the
-pointer, and the Reader's page in `--soft` too; that green (`#e8f1ec` light,
-`#263d35` dark) is what Tony called Fable's color as it stands (#452), so
-Fable's card is that green at rest, in both themes. The person's own black is
-unchanged.
-
-aim-core is peach and warp cyan: warp, who measured every tint, asked for
-aim-core to wear peach rather than cyan, whose paler light card then sat 4.1
-(CIEDE2000) from Fable's green, and took cyan (item 91).
-
-Each light card but Fable's green is at CIELAB chroma about 8, at the
-lightness and hue it had: at chroma 3.8 to 6.7 the hue barely showed, most
-light pairs sat under 5 apart (CIEDE2000) while every dark pair was at least
-7.9, and aim-lead's blue was 3.2 from warp's cyan (warp, item 91b). Now the
-closest two team cards in light are 5.4 apart (aim-lead's blue and warp's
-cyan), olive is 4.6 from Fable's green, and the quiet text keeps 5.42:1 or
-better on every light card. Each hover tint is one step deeper than its card,
-the same CIEDE2000 step as before (2.4 to 3.4). Dark stays as it was.
-`tests/ui_author_colors.test.mjs` holds each light card to chroma 7.2 or more
-in its tag's hue, every two team cards to 5 or more apart, and an agent
-outside the team to 4.5 or more from each of them.
-
-Dark peach is held to CIELAB chroma 7 on its card (7.7 under the pointer, 11.2
-on its name's tag), at the hue it has in light: at chroma 11.9 (`#3c2b20`) it
-read as a heavy brown (warp, item 91).
+Light tints use enough chroma to distinguish their hues. `tests/ui_author_colors.test.mjs` checks the minimum chroma, separation between fixed tints and separation of the fallback olive. Dark peach uses CIELAB chroma 7 on its card, 7.7 on hover and 11.2 on the name tag.
 
 The other hues stay clear of the warning amber and the red New line. On a tinted light card the quiet text (`--muted`) is darkened to
 `#56616a`, and on a tinted dark card the excerpt cue (`--accent`) is lightened
 to `#79c7ab`, so that body, name, time and cue all keep at least 4.5:1 on the
 card, on its hover, and on the name's tag:
 
-| Color | Agent | Light card / name / hover | Dark card / name / hover | Lowest text contrast, light / dark |
-|---|---|---|---|---|
-| green | `fable` | `#e8f1ec` / `#c8e0d2` / `#dfece5` | `#263d35` / `#385a4d` / `#29403a` | 5.21 / 4.64 |
-| blue | `aim-lead` | `#e7f3ff` / `#c6daf1` / `#dbecfc` | `#202d3c` / `#32465d` / `#243242` | 5.26 / 5.44 |
-| indigo | no one by default | `#ececfb` / `#c9cbed` / `#e3e3f7` | `#222339` / `#363759` / `#262740` | 5.01 / 6.06 |
-| violet | `aim-ux` | `#f3ecfb` / `#dacbeb` / `#ebe1f6` | `#2d2438` / `#463757` / `#32283e` | 5.02 / 5.81 |
-| rose | `aim-spec` | `#ffeaf1` / `#edc9d5` / `#fbdfe9` | `#39222a` / `#593641` / `#40262f` | 5.08 / 5.71 |
-| peach | `aim-core` | `#fff0e5` / `#f1d7c6` / `#fce8da` | `#372d26` / `#57453a` / `#3d312a` | 5.34 / 5.24 |
-| cyan | `warp` | `#e2f8fe` / `#c9e6ed` / `#d5f2fa` | `#223539` / `#365259` / `#263b40` | 5.41 / 4.92 |
-| olive | every agent outside the team | `#f3f8e9` / `#e0e8cf` / `#ecf3df` | `#313626` / `#4c543b` / `#373c2a` | 5.57 / 4.76 |
+| Color | Light card / name / hover | Dark card / name / hover | Lowest text contrast, light / dark |
+|---|---|---|---|
+| green | `#e8f1ec` / `#c8e0d2` / `#dfece5` | `#263d35` / `#385a4d` / `#29403a` | 5.21 / 4.64 |
+| blue | `#e7f3ff` / `#c6daf1` / `#dbecfc` | `#202d3c` / `#32465d` / `#243242` | 5.26 / 5.44 |
+| indigo | `#ececfb` / `#c9cbed` / `#e3e3f7` | `#222339` / `#363759` / `#262740` | 5.01 / 6.06 |
+| violet | `#f3ecfb` / `#dacbeb` / `#ebe1f6` | `#2d2438` / `#463757` / `#32283e` | 5.02 / 5.81 |
+| rose | `#ffeaf1` / `#edc9d5` / `#fbdfe9` | `#39222a` / `#593641` / `#40262f` | 5.08 / 5.71 |
+| peach | `#fff0e5` / `#f1d7c6` / `#fce8da` | `#372d26` / `#57453a` / `#3d312a` | 5.34 / 5.24 |
+| cyan | `#e2f8fe` / `#c9e6ed` / `#d5f2fa` | `#223539` / `#365259` / `#263b40` | 5.41 / 4.92 |
+| olive | `#f3f8e9` / `#e0e8cf` / `#ecf3df` | `#313626` / `#4c543b` / `#373c2a` | 5.57 / 4.76 |
 
 `tests/ui_author_colors.test.mjs` reads these colors from `aim.css` and holds
 every pair to 4.5:1, the name's tint to 1.15 times its card's luminance, and
@@ -298,16 +211,13 @@ screenshots for review.
 
 ## Hovering your own message
 
-Your own card is black, at rest and under the pointer, exactly as it was
-live. Its border at rest is black too, a neutral with no hue, never the green
-accent that is Fable's color. Hovering changes only its border, from black to
-the ink color, never its fill and never with an edge or bar. `tests/ui_own_hover.test.mjs`
+Your own card is black at rest and on hover. Its neutral black border changes to ink on hover. `tests/ui_own_hover.test.mjs`
 holds this from `aim.css`, and the native colors check reads the hovered
 card's fill from screenshot pixels on both sides.
 
 ## Choosing an agent's color
 
-Each agent's color above is its default. A person can choose another for any
+Each agent has a default from the palette. A person can choose another for any
 agent, for themselves alone: clicking the agent's name, on one of its cards or
 on its pill among the topic's people, opens a small picker with the palette's colors
 and the agent's default. Inside a dossier a message shown whole keeps its
@@ -365,8 +275,7 @@ silent (`content: "✓ " / ""`). A plain `content: "✓ "` declared just before
 it keeps the check in a browser that drops the silent form (Safari before 17.4,
 Firefox before 128), where a screen reader may then also say it. Default is as wide as its words, one more
 choice rather than a bar across the picker, so before any choice it does not
-read as a confirm button (warp, item 91b: every choice had worn the same heavy
-grey frame, so the current one showed only as a thicker frame). A tap on a phone paints no highlight over the picker, an
+read as a confirm button. A tap on a phone paints no highlight over the picker, an
 agent's card or a person's pill; the focus ring still shows. The arrow
 keys, Home and End move between them, and Tab goes round them while it is
 open; Escape closes it and gives the focus back; a press outside closes it;

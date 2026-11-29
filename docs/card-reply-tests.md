@@ -1,11 +1,6 @@
 # Item 721 — approved behavior and test ownership
 
-Testing starts from approved preview 93825af00eee9bfb7dc1c67afb27c3e13e6cf787.
-Tony #8502 (`m-c083ba0ec2cf4e95b9f4abce3b9b6d14`) says “yes - full approval”,
-replying to revised same-copy request #8482. Warp #8503 starts this stage.
-The original #7824 mockup gate and its #8399 named-default waiver remain in
-card-reply-preview.md and the historical reports. The held a7 preview is not
-an approval. The addressing row shown in 938 remains the named default.
+The checks use the shared addressing row, including its current destinations and answer modes.
 
 `reader_compose_native.mjs` includes `item_721_compose.mjs` in native-compose,
 filtered by “item 721”, in both engines. It uses native hover/tap Reply,
@@ -31,4 +26,3 @@ Separate native read-only and recovery cases install and read back a scoped,
 unsupported saved-copy row in real IndexedDB, then use native writing and
 Review controls. Full adoption and recipient/destination permutations outside
 these own cases remain explicit evidence gaps until exercised.
-Only the two allocated compose calls and single node-units call may run.

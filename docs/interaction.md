@@ -238,7 +238,7 @@ selects1. The rail menu uses the same choice writer.
   starts with @ and the name of someone in the topic ("@auditor can you
   look?") goes to them alone by name, in place of the author a reply answers
   or everyone, and a quiet line under the who chip says so as the words are
-  typed: "To auditor", or "To fable" and "To everyone here" with no @name.
+  typed: "To auditor", or "To build-master" and "To everyone here" with no @name.
   An @word naming nobody in the topic stays words and the default stands;
   the @names stay in the message as written. Core records whom the line
   showed, so the person named answers it in place. (docs/reader.md, "Naming

@@ -1,8 +1,6 @@
 # Ordinary dossier order — emergency correction
 
-Under Tony10240 and Warp10243, based on live106
-`12cad5cca1bfa5a42b96a97c026c5ab22c9cbc12`. This corrects the shipped
-starred-first default; it does not claim item803 again or assign a new item.
+This describes the starred-first default.
 
 Every dossier uses the feed's ordinary order: existing personal placement,
 otherwise its ordinary lifting message. Stars are never ordering keys.
@@ -29,9 +27,3 @@ activity still follows the pre-existing lifting rule. "Never moves" removes
 star-dependent sorting/regrouping and preserves reading through required reveals;
 it does not repeal those existing operations. Browser scroll bounds and the
 existing fallback when an anchored message is removed still apply.
-
-NO TESTS RUN. No new checks or test files; no product, module, syntax,
-diagnostic, mutation, native, browser, hosted or Pool execution. Native prior0,
-allocated0, free18. Source readback and Git metadata only. Freeze a local source
-commit and packet REPORT; root owns PR/parser/merge/ordinary guard and the final
-Pipeline trailer. No push, deploy, board/stage/flight writes or review gate.

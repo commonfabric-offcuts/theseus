@@ -1,6 +1,6 @@
 # Notebook Cards: a Notebook page as a deck
 
-Current1096 menu contract: Cards use inline No colour/eight hue swatches and Copy link marks, then Copy text, Chat, Add image into the chosen card, Start new Topic/Dossier, Delete card and move/merge/edit keys. Page and Reader layouts are specified in notebook-menus-1096.md. See [Notebook menus](notebook-menus-1096.md).
+The Cards menu has No colour and eight color swatches, Copy link, Copy text, Chat, Add image targeting the chosen card, Start new Topic/Dossier, Delete card and move/merge/edit keys. The menu opens on its first ordinary row. Arrows traverse enabled choices, and Escape or Tab closes it. Phone menus use a bottom sheet with 44px controls.
 
 
 A tool for sorting ideas and capturing notes, usable from any outcome. Any
@@ -387,13 +387,19 @@ beside its parent; with nowhere to go, Tab and ⇧Tab move the focus as they do
 elsewhere. A new card goes beside the picked one, after its children, or with
 ⌥Return right above it, at its depth.
 
+In Notebook Cards, unmodified Left at a collapsed caret at offset zero or
+Right at the full text length finishes the same card and shows it with
+display focus. Children keep their folded or open state. A finish uses the
+standard save and empty-card behavior. Selections, interior carets, modified
+arrows and IME composition keep their existing key routing.
+
 While a card is being written, ⌘↑ and ⌘↓ move it by the same rules; what is
-written, and the cursor, stay where they were. At either collapsed text boundary (offset zero or the actual text length),
-Tab and ⇧Tab indent and outdent the card, including a new empty box after
-⌘Return (1156). Whitespace, trailing newlines and Unicode remain part of the
-text; a nonempty selection reaching an end is not a boundary caret. A blocked first-card indent or top-level outdent
-keeps the words and focus. Shift-Tab at the collapsed very last text position
-also outdents the card and retains its editor, exact words and caret (1058).
+written, and the cursor, stay where they were. At a collapsed text boundary,
+Tab indents and Shift+Tab outdents the card one level, retaining its editor,
+words, caret and subtree through the standard save and Undo path. An empty
+field is both boundaries, including a new box after ⌘Return. Whitespace,
+trailing newlines and Unicode count toward the text length. A blocked first-card
+indent or top-level outdent leaves the card, editor, selection and focus in place.
 Elsewhere, including nonempty selections reaching either end,
 they indent and outdent the current line or selected lines, through the
 single `WritingInput.indentKey` rule: two spaces in, up to two spaces or one
@@ -533,8 +539,7 @@ its proportions. Click, tap or press Return on the expanded image or use
 **Fold**, or Escape on an image control returns to the
 thumbnail with focus. Each image folds independently and reload starts with
 thumbnails. The thumbnail is a 3rem square with `object-fit:contain`,
-the page attachment list's convention: the whole image fits without cropping
-([image-buttons-653.md](image-buttons-653.md)). The page's list of
+the page attachment list's convention: the whole image fits without cropping. The page's list of
 images under the head leaves an image a card shows to the card, unless it needs
 Retry. × takes the image off the page too, unless another card still shows it.
 Undo, bringing back the card's line, puts the image back on the page (and so
@@ -766,9 +771,7 @@ Text and Cards share Star, Rename and Delete in the existing ⋯ menu, in the
 composer and on the full page. Rename edits the title in place using the same
 revision journal as the words. Delete confirms once, retains the page's history
 and offers Undo. Core supplies deletion permission: the page's creator or the
-outcome's owner, with access, in an open outcome. A reader's star is personal.
-The command, migration, recovery and old-link rules are in
-[the page menu contract](notebook-menu-792.md).
+outcome's owner, with access, in an open outcome. A reader's star is personal. See [Notebook page actions](notebook-pages.md).
 
 ### Historical 867 review 12306: replaced expectations
 

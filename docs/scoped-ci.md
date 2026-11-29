@@ -40,5 +40,3 @@ their existing rules; there is no inferred exception without the explicit record
 
 The historical nightly proposal stays in the retained source archive. This
 composition adds no schedule or controller and retains the installed job layout.
-
-Full schema and build-only boundary: [scoped-inputs.md](scoped-inputs.md).

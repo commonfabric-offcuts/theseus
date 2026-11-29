@@ -35,9 +35,7 @@ There is no scan of all releases on a card read.
 Source-topic cover invalidations carry no destination identity or content and
 refresh only loaded positions. Read snapshots fence late generated rows.
 
-The current reconciliation contract and evidence limits are in
-`source-item-covers-757-reconciliation.md`. Native previews and checks run
-on isolated synthetic data; no historical allocation or preview gate resumes.
+Native previews and checks use isolated synthetic data.
 
 ## Bounded correction 9893; migration history remains provisional
 
@@ -54,5 +52,4 @@ late-response fences and loaded lifecycle refresh remain in effect.
 The old isolated schema48 history remains in the retained branch. The current
 step is61→62 after987, reconciled with actual release278, with the preceding steps unchanged. Its
 derived objects reconstruct from retained facts; focused upgrade, downgrade,
-rollback and fresh-layout checks cover the new step. It pays its own judged
-carry/deploy route under the current gauntlet rule.
+rollback and fresh-layout checks cover the migration.

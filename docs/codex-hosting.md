@@ -186,9 +186,7 @@ symlink, at its own canonical path), in either order; anything else refuses
 with `invalid_writable_roots`. The config's destination is compared with Core's
 pin, and the returned `HostedConfig.destination` is the pin's.
 These two roots validate existing routing metadata; workspace-mode execution
-uses 662's narrower native permission profile, not the database-directory grant.
-See [the read-boundary contract](hosted-read-boundary-662.md) for protected paths,
-raw-store denial, outbox writes, local Core transport and material limits.
+uses a narrower native permission profile. The broker mediates Core access; raw store access is denied.
 
 Version 2 adds exactly `permission_mode` (`workspace` or `full`),
 `reasoning_effort` (null, low, medium, high, xhigh), and `instructions` (the

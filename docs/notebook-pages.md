@@ -2,7 +2,7 @@
 
 An outcome's Notebook pages are on the right rail of its topics and its
 Conversation, and first on its own page as a scrolling row of labeled document
-icons (item 847, [outcome-cards-847.md](outcome-cards-847.md)). An icon shows
+icons. An icon shows
 Cards or Text: the last view used for that page in this browser, per instance
 and person, defaulting to Cards; an explicit link view takes precedence.
 This preference changes no page revision or Draft mark. A page someone has read
@@ -276,4 +276,4 @@ permits it. Delete asks once and appends a retained deletion revision. Undo
 restores it with another revision. A deleted page leaves listings and the
 reader's starred outline, while its immutable history, personal stars and
 private writing remain. Exact old source/attachment links report deletion
-until restored. See [the full contract](notebook-menu-792.md).
+until restored. See [Notebook Cards](decks.md) for menu behavior.

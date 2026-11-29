@@ -120,8 +120,7 @@ to the surviving public message. An agent's held preview has no words and
 revision-exposure boundary, including the two-phase recheck before recording.
 The extra query batches only the returned topics' summary IDs and streams
 their current bodies, never topic history or one query per card. This changes
-no grouping, position, paging, unread or topic state. See
-[the page contract](outcome-page-960.md) for the subsequent client composition.
+no grouping, position, paging, unread or topic state.
 
 The topic list in the sidebar, and on the outcome page, shows the topics that
 are neither done nor archived, in the server's order, with More for the next

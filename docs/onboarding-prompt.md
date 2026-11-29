@@ -1,8 +1,6 @@
 # Outcome onboarding prompt (item 790)
 
-Contract written before implementation, on live99 source
-`a34f72f0b3555a274fd4ae5adb07123ff89c3a85`, under Tony9784 option 1,
-Warp9806/9837. This is an interactive agent handoff. Item 791 is excluded.
+The onboarding prompt gives an owner an interactive agent handoff.
 
 The outcome page has a quiet ⋯ with **Onboarding prompt…**, visible only to
 its current owner. The row opens a sheet with Codex and Claude choices. A
@@ -62,8 +60,7 @@ for Claude. No model names, API differences, unsupported tool names or claims
 that Claude cannot read AGENTS.md. Primary sources fetched 2026-11-18:
 
 - [OpenAI: custom instructions with AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
-  grounds the instruction-file wording. OpenAI Docs skill read at
-  `/Users/commonfabric/.codex/skills/.system/openai-docs/SKILL.md`.
+  grounds the instruction-file wording.
 - [Claude Code: project memory](https://code.claude.com/docs/en/memory)
   grounds CLAUDE.md wording; it also documents optional AGENTS.md support.
 - Local `docs/agent-cli.md`, `aim_next/invite.py`, `docs/agents.md`,
@@ -80,60 +77,6 @@ CPython 3.9. Node runs with concurrency 1; one local workload at a time.
 Native cases are literal `^reading item 790`, connected to native-reading and
 native-webkit-reading. Laptop and phone prove owner menu, both variants,
 actual browser copy/paste, readable failure and retry, current facts and
-non-owner absence. Generated browser expressions are syntax-checked below
-the browser. Dry enumeration precedes freezing a clean commit. Budget:
-0 prior starts, 2 allocated (maximum 1 Chromium, then 1 WebKit), 16 unallocated
-under the 18-start ceiling. Read raw Chromium results before requesting
-WebKit at the same frozen head. Product fault requiring an edit stops this
-round; no local browser/server, full suites, retries or frozen edits. Pool
-submission is requested through the coordinator; this builder never pushes
-or reads pool credentials. Independent review follows return; this document
-and builder report do not approve the piece.
+non-owner absence. Generated browser expressions are syntax-checked below the browser. The focused paste diagnostic asserts the selected recorder's result.
 
-## Composition on live 120, 19 November
-
-Warp11182 authorizes this piece on live120 (5e62cd5c), using focused quick
-checks and an independent source read, with no preview or browser run.
-The three original commits through fdaba199 are composed together. The only
-conflicts are integration points: retain every current Store mixin and add
-Onboarding, retain the native suite imports and add its onboarding import,
-and retain current CSS before appending the onboarding rules. No schema,
-record mutation, permission relaxation or clipboard behavior changes.
-
-The old Review3 hold was the selected-paste recorder assertion. Auditor10103
-approved its correction at fdaba199: raw-only success asserts the selected
-raw record rather than a failing unselected command record. Composition and
-its fresh source read remained; there is no outstanding product finding in
-that review. The current permission boundary is still owner-only before any
-context read, and the six focused Core controls are retained unchanged.
-
-Historical browser results remain historical: original Chromium2/6,
-WebKit6/6, then diagnostic Chromium7/7; the latter proved native editing-command
-paste when raw Meta+V did not paste. The instrument correction adds no new
-browser observation. No browser, physical-phone or final clipboard proof is
-claimed for this composition. The prior WebKit Claude-current-retry gap and
-five missing native source captures remain as documented in the earlier
-investigation and selected-record contract.
-
-Defaults remain explicit: owner-only entry, Codex/Claude choice with current
-facts read on every copy/retry, readable text when clipboard permission fails,
-and one separate owner identity-setup step. Rules context is stated unavailable;
-ordinary Notebook pages are not inferred to be rules. At more than100 release
-records, bounded Pipeline Now context is stated unavailable, never guessed.
-No credential file is read or copied and no autonomous runner starts.
-
-Current focused comparison: live120 Core18/18 and Node116/116; candidate
-Core24/24 (six added onboarding checks) and Node138/138 (22 added onboarding
-and paste-recorder controls), all exit0 with zero failures or skips. These
-are focused checks, not a browser or complete-suite claim. The final source
-also contains the test-only 832 merge6202e0c3; every Core/web byte is unchanged
-by that rebase, and its inline fixture passed its own396 checks. Evidence is
-coordinator-20261117/790-live120-11182/QUICK-COMPARISON.json.
-
-### Carried onto live 121
-
-After838 and832 shipped, the approved83cb355a feature was merged with actual
-live12124e8114a without conflict. No change was made for Warp11211's withdrawn
-release-bound request;11212 clears the existing bounded behavior. The current
-six Core onboarding checks and138 focused Node checks pass again, with zero
-failures and no browser run. The new121 reply behavior remains present.
+The prompt reads current facts on copy and retry. It reports rules context as unavailable when no rules are supplied and reports bounded Pipeline Now context as unavailable above 100 release records.

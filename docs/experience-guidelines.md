@@ -1,9 +1,8 @@
 # Experience guidelines
 
-This document lists the experience Theseus provides and what holds each part in
-place. The short version is the Notebook page "Experience guidelines" in the
-Building Theseus outcome. That page points here, and this document carries the
-full text with its checks.
+This document describes Theseus's interaction rules and the checks that hold them in place.
+
+For a design handoff, record the default, the action, the resulting state and the applicable keyboard, pointer, touch, focus and Undo paths. Say which interactions were observed natively and which are illustrated or modeled. Run interactive previews on an isolated checkout, port and scratch database. Keep the exact source and evidence in the assigned durable location, and use the supplied publication URL for a published preview.
 
 A guideline an agent has read shows only that it was available. Whether it was
 followed is shown by the check named beside it, or, where nothing automated can
@@ -176,7 +175,7 @@ closes its containing sheet, dialog or Reader. Empty titles and new lines
 close without writing; intentionally empty notes save. Refusal keeps the
 field and its reason. Messages retain their CmdReturn action and drafts;
 invitations and search/pickers keep their existing dismissal. IME keys are
-ignored. The exact inventory and proof limits are in [1172](escape-keeps-1172.md).
+ignored.
 
 A press outside a pop-up closes it and keeps unsent writing and images.
 Outside writing, Escape and the close control keep work the same way. A
@@ -635,8 +634,7 @@ state runs at 320, 375, 390 and laptop, with light/dark screenshots.
 
 Text and Cards share Star, Rename and Delete in ⋯. A star is personal and
 appears under the page's topic (or Conversation); Rename keeps the revision
-stream; Delete confirms once and retains history for Undo. The contracts and
-limits are in [notebook-menu-792.md](notebook-menu-792.md).
+stream; Delete confirms once and retains history for Undo. See [Notebook page actions](notebook-pages.md).
 
 `tests/notebook_menu_792_native.mjs`, through `tests/topic_reading_native.mjs`
 (`native-reading`, `native-webkit-reading`), names the `reading item 792`
