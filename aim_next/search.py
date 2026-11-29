@@ -10,8 +10,8 @@ from urllib.parse import urlencode
 
 from .contract import LIMITS, READABLE, Refusal, _json
 from .message_edit import mark, plain, withheld
-from .notebook_cards import matching_card
-from .search_query import marked_excerpt, match_expression
+from .notebook_cards import searchable_cards
+from .search_query import SEARCH_TOKENIZER, marked_excerpt, match_expression
 from .stacks import StackRoots, current_acts
 from .whispers import VISIBLE
 
@@ -29,9 +29,10 @@ SELECT d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,
        m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms,
        CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,
        coalesce(edited.revision,1) AS revision,
-       CASE WHEN d.source='page' AND d.field='page'
-            THEN instr(highlight(search_fts,0,:open,:close),:open)-1 END AS hit_offset,
-       snippet(search_fts,0,:open,:close,'…',24) AS marked
+       CASE WHEN d.source='page' AND d.field='page' THEN
+            CASE WHEN instr(d.words,'<!-- theseus-card: ') = 0
+                 THEN highlight(search_fts,0,:open,:close) END
+            ELSE snippet(search_fts,0,:open,:close,'…',24) END AS marked
 FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 LEFT JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN d.scope_id END
@@ -91,6 +92,42 @@ def _snippet(raw, opening, closing):
     return marked_excerpt(before + match + tail, len(before), len(before) + len(match))
 
 
+class NotebookMatches:
+    """Check saved cards of a matched, readable page with the same FTS grammar."""
+
+    def __init__(self, expire):
+        self.expire = expire
+        self.db = None
+
+    def close(self):
+        if self.db is not None:
+            self.db.close()
+
+    def read(self, title, body, params):
+        projected = searchable_cards(body, self.expire)
+        if projected is None:
+            return None, None
+        visible, cards = projected
+        if self.db is None:
+            self.db = sqlite3.connect(':memory:')
+            self.db.set_progress_handler(self.expire, 250)
+            tokenizer = SEARCH_TOKENIZER.replace("'", "''")
+            self.db.execute(f"CREATE VIRTUAL TABLE notebook_fts USING fts5(words,tokenize='{tokenizer}')")
+        self.db.execute('DELETE FROM notebook_fts')
+        self.db.executemany('INSERT INTO notebook_fts(rowid,words) VALUES (?,?)',
+                            ((number, text) for number, (_, text) in enumerate(cards, 1)))
+        match = """SELECT rowid,highlight(notebook_fts,0,:open,:close)
+                   FROM notebook_fts WHERE notebook_fts MATCH :expression ORDER BY rowid LIMIT 1"""
+        found = self.db.execute(match, params).fetchone()
+        if found:
+            return found[1], cards[found[0] - 1][0]
+        # All words can occur across cards or in the page title. Keep a page
+        # hit when the complete query has no single saved card destination.
+        self.db.execute('INSERT INTO notebook_fts(rowid,words) VALUES (0,?)', (title + '\n' + visible,))
+        found = self.db.execute(match, params).fetchone()
+        return (found[1] if found else None), None
+
+
 def _label(text):
     return ' '.join((text or '').split())[:160]
 
@@ -147,7 +184,7 @@ class SearchResults:
         identity = row['source_id']
         if identity not in self.pages:
             self.pages[identity] = self.db.execute(
-                'SELECT r.title,r.author_id,r.revision,r.deleted,r.body FROM memory_items p JOIN memory_revisions r '
+                'SELECT r.title,r.author_id,r.revision,r.deleted FROM memory_items p JOIN memory_revisions r '
                 'ON r.item_id=p.id AND r.revision=p.current_revision WHERE p.id=?', (identity,)).fetchone()
         page = self.pages[identity]
         if page is None or page['deleted']:
@@ -161,11 +198,6 @@ class SearchResults:
                 return None
             match['media_id'] = row['ref']
             return 'file', row['ref'], found['name'], page['author_id'], None, False, match, location
-        if row['hit_offset'] is not None:
-            card = matching_card(page['body'], row['hit_offset'] - len(page['title']) - 1)
-            if card:
-                match.update(field='card', card_id=card)
-                location = {'cards': identity, 'view': 'cards', 'card': card}
         return 'page', identity, page['title'], page['author_id'], None, False, match, location
 
     def read(self, row):
@@ -270,6 +302,7 @@ class Search:
             return int(budget_finished)
 
         projector = SearchResults(db, actor)
+        notebook = NotebookMatches(expire)
         db.set_progress_handler(expire, 250)
         try:
             statement = MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC LIMIT {MAX_MATCH_ROWS + 1}'
@@ -283,7 +316,17 @@ class Search:
                 group, identity, title, author, updated, archived, match, location = result
                 if group not in groups or group == 'dossier' and archived_only and not archived:
                     continue
-                excerpt = _snippet(row['marked'], opening, closing)
+                marked = row['marked']
+                if marked is None and group == 'page':
+                    body = db.execute('SELECT body FROM memory_revisions WHERE item_id=? AND revision=?',
+                                      (identity, match['revision'])).fetchone()[0]
+                    marked, card = notebook.read(title, body, params)
+                    if card:
+                        match.update(field='card', card_id=card)
+                        location = {'cards': identity, 'view': 'cards', 'card': card}
+                if marked is None:
+                    continue
+                excerpt = _snippet(marked, opening, closing)
                 if excerpt is None:
                     continue
                 old = groups[group].get(identity)
@@ -305,6 +348,7 @@ class Search:
                 raise
         finally:
             db.set_progress_handler(None, 0)
+            notebook.close()
 
         output = []
         group_budget = (LIMITS['summary_utf8_bytes'] - 2048) // len(groups)

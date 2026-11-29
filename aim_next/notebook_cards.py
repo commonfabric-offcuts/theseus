@@ -72,24 +72,31 @@ def _saved_id(line):
     return identities[0]
 
 
-def matching_card(body, offset):
-    """Find the saved target for an exact Unicode match position in a current page."""
-    if not 0 <= offset < len(body):
-        return None
+def searchable_cards(body, expired):
+    """Project current Notebook writing and its saved cards, without hidden markers."""
     lines = body.split('\n')
-    current, identity, fence, start = None, None, None, 0
+    visible, cards = [], []
+    card, identity, fence = None, None, None
     for index, raw in enumerate(lines):
+        if index % 128 == 0 and expired():
+            return None
         line = raw.removesuffix('\r')
         following = lines[index + 1].removesuffix('\r') if index + 1 < len(lines) else ''
         before, fence = fence, _fence_after(line, following, fence)
         if before is None and fence is None:
             if _HEADING.fullmatch(line):
-                if start > offset:
-                    break
-                current, identity = start, None
-            elif current is not None and identity is None and '<!-- theseus-card: ' in line:
-                identity = _saved_id(line)
-        if current is not None and identity and start + len(raw) >= offset:
-            return identity
-        start += len(raw) + 1
-    return identity if current is not None else None
+                if identity:
+                    cards.append((identity, '\n'.join(card)))
+                card, identity = [], None
+            elif '<!-- theseus-card: ' in line:
+                saved = _saved_id(line)
+                if saved:
+                    if card is not None and identity is None:
+                        identity = saved
+                    continue
+        visible.append(raw)
+        if card is not None:
+            card.append(raw)
+    if identity:
+        cards.append((identity, '\n'.join(card)))
+    return '\n'.join(visible), cards

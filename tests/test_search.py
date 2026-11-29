@@ -121,6 +121,31 @@ class SearchCase(ReaderCase):
         self.assertNotIn('card_id', replacement['match'])
         self.assertEqual(replacement['match']['revision'], 2)
 
+    def test_notebook_card_target_follows_the_excerpt_when_a_term_occurs_earlier(self):
+        first_id, second_id = 'c-' + '1' * 32, 'c-' + '2' * 32
+        first, second = ('<!-- theseus-card: ' + json.dumps({
+            'id': card_id, 'aliases': [], 'color': None,
+        }) + ' -->' for card_id in (first_id, second_id))
+        for revision, spacing in enumerate(('', 'spacing ' * 64)):
+            with self.subTest(spacing=len(spacing)):
+                body = ('## First card\n\nAn orchid.\n\n' + first + '\n\n' + spacing +
+                        '\n\n## Second card\n\nAn orchid fern.\n\n' + second)
+                self.committed(self.memory(actor='owner', title='Plant notes', body=body, revision=revision))
+                hit = self.group('orchid fern', actor='agent-a', kind='page')['results'][0]
+                match = hit['match']
+                self.assertIn('orchid fern', hit['excerpt'])
+                self.assertNotIn('theseus-card', hit['excerpt'])
+                self.assertEqual(hit['excerpt'][match['start']:match['end']], 'orchid')
+                self.assertEqual(match['card_id'], second_id)
+                self.assertEqual(parse_qs(urlparse(hit['url']).query)['card'], [second_id])
+
+        self.committed(self.memory(actor='owner', title='Plant notes', revision=2,
+                                   body=body.replace('An orchid fern.', 'A fern.')))
+        hit = self.group('orchid fern', actor='agent-a', kind='page')['results'][0]
+        self.assertNotIn('card_id', hit['match'])
+        self.assertNotIn('theseus-card', hit['excerpt'])
+        self.assertEqual(self.group('theseus-card', actor='agent-a', kind='page')['total'], 0)
+
     def test_archive_and_trash_have_personal_search_visibility(self):
         root = self.post('Magnoliagrove')
         through = self.sql('SELECT seq FROM messages WHERE id=?', (root,))[0][0]
