@@ -482,3 +482,28 @@ so does unrelated layout, including the sheet, Reader or composer. A whole-page
 observer does not grant arrival ownership. Existing synchronous writing,
 caret/selection, acted-card/title and More repaint owners keep their rules.
 Generic writing and card acts still do not accept waiting arrivals.
+
+## Opening a topic by dossier
+
+`topic_dossiers {topic_id, limit?, cursor?}` returns a page in the reader's
+dossier order, starting with their highest-ranked dossiers. A cursor is the
+last admitted root's `[order_key, order_tie, seq]`. A page contains the root
+and up to two recent visible replies for each of at most eight selected dossiers. `items` are
+the existing message previews, oldest first. `dossiers` lists the admitted
+roots in page order, each with `root_id` and a `message_cursor` when more
+replies are available. `newest_seq` is the topic's latest visible message
+sequence, even when the initial dossier page does not include that message.
+`unread_dossier_id` is the canonical root of the oldest unread message, when
+there is one.
+
+The count of open and archived dossiers comes from the same reader-specific
+canonical roots, visibility, and archive boundary as the feed. Joined-away
+roots and trashed dossiers do not contribute. `topic_dossier_counts {topic_id}`
+refreshes these exact counts without reading previews. Core visits indexed
+metadata in the selected topic. Message previews and their acts are read only
+for the selected dossier page. A reader's private replies are visible only to
+the people in the whisper.
+
+A named `topic_messages {topic_id, dossier_id, cursor, limit?}` continuation
+reads members of that dossier older than the cursor. The first named read
+includes the root, and continuations return replies without repeating it.

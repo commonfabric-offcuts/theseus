@@ -1135,6 +1135,15 @@ function paintStack(section, stack, byId, context) {
     }
   }
   const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen });
+  const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
+  if (loadEarlier && (drawnOpen || single)) {
+    const button = line(section, 'earlier-replies', () => {
+      const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
+      node.type = 'button'; return node;
+    });
+    button.onclick = () => loadEarlier();
+    desired.push(button);
+  }
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const row of rows) {

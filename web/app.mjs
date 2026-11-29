@@ -1633,7 +1633,7 @@ function loadedAfter(list, before, last) {
 // where it is once nothing holds it (TopicViews.held).
 function placeLine() {
   placeNewLine($('messages'), lineSeq($('messages'), views.line?.seq ?? null), document,
-    views.olderCursor === null ? null : () => run(loadToUnread), views.line?.sent_ms ?? null, views.held);
+    (views.dossierPaging || views.olderCursor !== null) ? () => run(loadToUnread) : null, views.line?.sent_ms ?? null, views.held);
   paintFoldedNames($('messages'), views.messages);
 }
 function paintViews(kind, reactionId = null) {
@@ -1643,10 +1643,16 @@ function paintViews(kind, reactionId = null) {
   // visible list belongs to the right rail, so a memory update moves no feed.
   if (kind === 'memory') return;
   if (kind === 'offer') { reader?.paintOffer(); return; }
+  if (kind === 'dossierCounts') { refreshDossierCounts(); return; }
   // All but the header and the people, which repaint in place, move the list:
   // under a press held down they wait for it to end, so the click lands where it began.
   if (kind !== 'topic' && pressHold.down) { pressHold.after(kind, () => paintViews(kind)); return; }
   if (kind === 'acts' || kind === 'edited') stackFeed?.shelf?.refresh();
+  const dossierPaging = views?.dossierPaging;
+  if (dossierPaging && (kind === 'acts' || kind === 'messages' && dossierPaging.newest < views.newest)) {
+    dossierPaging.newest = views.newest;
+    refreshDossierCounts();
+  }
   if (kind === 'messages' && stackFeed && stackFeed.archiveNewest !== views.newest) {
     if (stackFeed.archiveNewest !== undefined) stackFeed.shelf?.refresh();
     stackFeed.archiveNewest = views.newest;
@@ -1840,7 +1846,7 @@ function topicWindowOptions() {
     if (sectionHead) pins.add(sectionHead);
     if (submission.status === 'confirmed') pins.add(submission.receipt.result.message_id);
   }
-  return { pins, budget: Math.max(0, 300 - external.size), anchor: held ?? listActAnchor?.id ?? visible[0] ?? null };
+  return { pins, budget: Math.max(0, 300 - external.size), ...(views?.dossierPaging && { maxRuns: 300 }), anchor: held ?? listActAnchor?.id ?? visible[0] ?? null };
 }
 function queueWindowEvictions(ids) {
   for (const id of ids) windowEvictions.add(id);
@@ -1849,6 +1855,7 @@ function releaseWindowReferences() {
   if (!windowEvictions.size) return;
   for (const id of windowEvictions) {
     const entry = messageEntries.get(id), seq = Number(entry?.dataset.seq);
+    if (!views.messages.has(id)) views.dossierPaging?.replies.delete(id);
     if (newAbove.delete(id) && Number.isSafeInteger(seq)) coldArrivals = {
       before: Math.max(coldArrivals?.before ?? 0, seq + 1), after: Math.min(coldArrivals?.after ?? seq - 1, seq - 1) };
     if (entry) {
@@ -1901,9 +1908,14 @@ async function readWindowGap(gap) {
 function paintWindowGaps() {
   if (!views?.windowOptions) return;
   windowGapHost ??= node('nav', undefined, 'topic-window-gaps');
-  windowGapHost.setAttribute('aria-label', 'More topic messages');
-  if (windowGapHost.parentElement !== $('messages').parentElement) $('messages').after(windowGapHost);
-  const gaps = [...(coldArrivals ? [{ ...coldArrivals, arrival: true, original: coldArrivals }] : []), ...views.windowGaps];
+  const feed = $('messages'), dossierPaging = views.dossierPaging;
+  windowGapHost.setAttribute('aria-label', dossierPaging ? 'Topic dossier pages' : 'More topic messages');
+  if (windowGapHost.parentElement !== feed.parentElement) {
+    if (dossierPaging) feed.before(windowGapHost);
+    else feed.after(windowGapHost);
+  }
+  const gaps = [...(coldArrivals ? [{ ...coldArrivals, arrival: true, original: coldArrivals }] : []),
+    ...(dossierPaging ? [] : views.windowGaps)];
   const before = new Map([...windowGapHost.children].map(control => [control.dataset.windowGap, control]));
   const controls = gaps.map(gap => {
     const key = `${gap.arrival ? 'new' : 'gap'}:${gap.before}:${gap.after}`;
@@ -1912,6 +1924,20 @@ function paintWindowGaps() {
     control.onclick = () => run(() => readWindowGap(gap.original ?? gap));
     return control;
   });
+  if (dossierPaging?.counts?.open) {
+    const count = before.get('dossier-count') ?? node('span', undefined, 'topic-dossier-count');
+    count.dataset.windowGap = 'dossier-count';
+    const total = dossierPaging.counts.open;
+    count.textContent = total + (total === 1 ? ' dossier' : ' dossiers');
+    controls.unshift(count);
+  }
+  if (dossierPaging?.cursor) {
+    const older = before.get('dossiers') ?? node('button', 'Show earlier dossiers');
+    older.type = 'button'; older.dataset.windowGap = 'dossiers';
+    older.disabled = Boolean(dossierPaging.flight);
+    older.onclick = event => run(() => loadEarlierDossiers(event.detail === 0));
+    controls.unshift(older);
+  }
   if (views.windowPressure) {
     const status = before.get('pressure') ?? node('span', 'More messages are waiting while this view is held.');
     status.dataset.windowGap = 'pressure'; status.setAttribute('role', 'status'); controls.push(status);
@@ -2059,7 +2085,13 @@ function feedOf() {
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
     newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
-    archiveTopic: topic?.id, landArchive: (id, loaded) => {
+    archiveTopic: topic?.id,
+    archiveCount: () => views?.dossierPaging?.counts?.archived,
+    earlierReplies: root => {
+      const cursor = views?.dossierPaging?.replies.get(root);
+      if (cursor) return () => run(() => loadDossierMembers(root, cursor));
+    },
+    landArchive: (id, loaded) => {
       panes.things?.leave();
       return run(() => landOnMessage(id, undefined, undefined, !loaded, true));
     },
@@ -3540,6 +3572,171 @@ function authorityReviewPending() {
     registry.runtime.current.authority_id !== bootstrap.authority.authority_id ||
     registry.runtime.current.authority_epoch !== bootstrap.authority.authority_epoch;
 }
+function validDossierCounts(answer, topicId) {
+  const counts = answer.counts;
+  if (answer.topic_id !== topicId || !Number.isSafeInteger(counts?.open) || counts.open < 0 ||
+      !Number.isSafeInteger(counts.archived) || counts.archived < 0) throw Error('The dossier counts could not be confirmed.');
+  return counts;
+}
+function paintDossierCounts(answer, paging) {
+  const counts = validDossierCounts(answer, paging.topicId);
+  if (answer.commit_seq < paging.countAt) return;
+  paging.countAt = answer.commit_seq;
+  paging.counts = counts;
+  stackFeed?.shelf?.setDossierCount(counts.archived);
+  paintWindowGaps();
+}
+function refreshDossierCounts() {
+  const paging = views?.dossierPaging;
+  if (!paging || !registry || registry.disposed || topicUnavailable || authorityReviewPending()) return;
+  paging.countDirty = true;
+  if (paging.countFlight) return;
+  const access = listAccessEpoch;
+  paging.countFlight = (async () => {
+    while (paging.countDirty && !retired && openDossierPage(paging, access)) {
+      paging.countDirty = false;
+      const answer = checkedView(await registry.cleanup.list(options =>
+        api.view('topic_dossier_counts', { topic_id: paging.topicId }, options)), bootstrap.instance_id);
+      if (openDossierPage(paging, access)) paintDossierCounts(answer, paging);
+    }
+  })().catch(() => {}).finally(() => { paging.countFlight = null; });
+}
+function openDossierPage(paging, access) {
+  return paging === views?.dossierPaging && access === listAccessEpoch && !retired && !topicUnavailable &&
+    !registry.disposed && !authorityReviewPending();
+}
+function admitDossierPage(page, paging, initial = false, windowReadStart = views.windowKnowledge) {
+  const { dossiers, next_cursor: cursor, newest_seq: newest } = page;
+  if (!Array.isArray(dossiers) || !Array.isArray(page.items) || !Number.isSafeInteger(newest) || newest < 0 ||
+      cursor !== null && (!Array.isArray(cursor) || cursor.length !== 3 || !cursor.every(Number.isFinite)))
+    throw Error('The dossier page could not be confirmed.');
+  const roots = new Map(dossiers.map(row => [row.root_id, row.message_cursor]));
+  if (roots.size !== dossiers.length || [...roots].some(([id, earlier]) =>
+        typeof id !== 'string' || !page.items.some(item => item.id === id && item.stack_position?.root_id === id) ||
+        earlier !== null && (!Number.isSafeInteger(earlier) || earlier < 1)) ||
+      page.items.some(item => !roots.has(item.stack_position?.root_id)))
+    throw Error('The dossier page does not match its roots.');
+  validDossierCounts(page, paging.topicId);
+  const applied = views.messagesPage({ ...page, next_cursor: null }, {
+    initial, anchored: !initial, cursor: Number.MAX_SAFE_INTEGER, sparse: true, draw: false, windowReadStart,
+  });
+  if (!applied) return false;
+  for (const [root, earlier] of roots) {
+    if (views.messages.has(root) && !paging.replies.has(root)) paging.replies.set(root, earlier);
+  }
+  if (initial) {
+    views.newest = paging.newest = newest;
+    paging.topicVersion = page.relevant_versions.topic;
+  }
+  paging.cursor = cursor;
+  paintDossierCounts(page, paging);
+  paintViews('messages');
+  return true;
+}
+function dossierSection(root) {
+  const section = stackState($('messages')).sections?.get(root);
+  return section?.getClientRects().length ? section : null;
+}
+async function loadEarlierDossiers(focus = false) {
+  const paging = views?.dossierPaging;
+  if (!paging?.cursor || paging.flight || !openDossierPage(paging, listAccessEpoch)) return;
+  const access = listAccessEpoch, windowReadStart = views.windowKnowledge, before = paging.cursor, y = window.scrollY;
+  const frontier = registry.cleanup.foreground();
+  const loaded = new Set(views.messages.keys());
+  paging.flight = frontier.read(options => api.view('topic_dossiers', { topic_id: paging.topicId, cursor: before }, options));
+  paintWindowGaps();
+  try {
+    const page = checkedView(await paging.flight, bootstrap.instance_id);
+    await pressHold.over();
+    if (!openDossierPage(paging, access) || !admitDossierPage(page, paging, false, windowReadStart)) return;
+    if (window.scrollY === y) {
+      const added = page.dossiers.find(row => !loaded.has(row.root_id) && dossierSection(row.root_id));
+      const section = dossierSection(added?.root_id);
+      section?.scrollIntoView({ block: 'start' });
+      if (focus) section?.querySelector('.stack-toggle, .message-card')?.focus({ preventScroll: true });
+    }
+  } finally {
+    paging.flight = null;
+    frontier.release();
+    if (openDossierPage(paging, access)) paintWindowGaps();
+  }
+}
+async function loadDossierMembers(root, cursor = null, wanted = null) {
+  const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
+  if (!paging || !openDossierPage(paging, access)) return false;
+  const frontier = registry.cleanup.foreground();
+  try {
+    const args = wanted ? { topic_id: paging.topicId, message_ids: [...new Set([root, wanted])] }
+      : { topic_id: paging.topicId, dossier_id: root, limit: 12, ...(cursor === null ? {} : { cursor }) };
+    const page = checkedView(await frontier.read(options => api.view('topic_messages', args, options)), bootstrap.instance_id);
+    await pressHold.over();
+    if (!openDossierPage(paging, access) || page.items.some(item => item.stack_position?.root_id !== root)) return false;
+    windowTargets.add(root);
+    if (wanted) windowTargets.add(wanted);
+    try {
+      const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
+        draw: false, windowReadStart });
+      if (applied) {
+        if (!wanted) paging.replies.set(root, page.next_cursor);
+        paintViews('messages');
+      }
+      return applied;
+    } finally {
+      windowTargets.delete(root);
+      if (wanted) windowTargets.delete(wanted);
+    }
+  } finally { frontier.release(); }
+}
+async function unreadDossier(wanted) {
+  const resident = views.messages.get(wanted.id);
+  if (resident) return resident.stack_position?.root_id ?? null;
+  const access = listAccessEpoch, paging = views.dossierPaging;
+  const source = checkedView(await registry.cleanup.list(options =>
+    api.view('source', { kind: 'message', id: wanted.id }, options)), bootstrap.instance_id);
+  if (!openDossierPage(paging, access) || source.topic_id !== topic.id) return null;
+  return source.dossier?.root_id ?? null;
+}
+async function landAtDossierHeader(root, offset = null, wanted = null) {
+  if (!root) return false;
+  if (!dossierSection(root) || wanted && !views.messages.has(wanted)) {
+    try {
+      if (!await loadDossierMembers(root)) return false;
+      if (wanted && !views.messages.has(wanted)) await loadDossierMembers(root, null, wanted);
+    } catch (error) {
+      if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ARGUMENT', 'SOURCE_UNAVAILABLE'].includes(error?.details?.error?.code)) return false;
+      throw error;
+    }
+  }
+  const section = dossierSection(root);
+  if (!section) return false;
+  const list = $('messages'), top = offset ?? 12;
+  if (roomy) { roomy(); roomy = null; }
+  window.scrollBy({ top: holdRoom(list, section, top, undefined, true), behavior: 'instant' });
+  rememberListAnchor(true);
+  return true;
+}
+function dossierPlace() {
+  const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
+  const navigation = performance.getEntriesByType('navigation')[0]?.type;
+  let saved = null;
+  if (navigation === 'reload' || navigation === 'back_forward') {
+    try { saved = JSON.parse(sessionStorage.getItem(key)); } catch { /* this window has no saved place */ }
+  }
+  history.scrollRestoration = 'manual';
+  const remember = () => {
+    if (retired || topicUnavailable || topic?.id !== topicId) return;
+    const section = [...$('messages').querySelectorAll(':scope > .reply-stack')].find(inView);
+    if (!section) return;
+    try { sessionStorage.setItem(key, JSON.stringify({ root: section.dataset.stack, offset: section.getBoundingClientRect().top })); }
+    catch { /* private storage can be unavailable */ }
+  };
+  window.addEventListener('scroll', remember, { passive: true });
+  window.addEventListener('pagehide', () => {
+    remember();
+    window.removeEventListener('scroll', remember);
+  }, { once: true });
+  return saved;
+}
 function listPage(kind, more = false) {
   if (authorityReviewPending()) {
     status('The runtime changed. Review your saved writing before reloading this page.');
@@ -3627,11 +3824,17 @@ async function landUnreadMessage(wanted) {
   // this one. Those transient positions are not a person's reading place.
   unreadLandingBusy = true;
   try {
-    const found = await loadUntil(() => wanted);
-    if (!current()) return;
-    if (!found) return;
-    const id = found.dataset.id, root = views.messages.get(id)?.stack_position?.root_id ?? null;
-    if (root) await loadUntil(() => ({ id: root }));
+    if (!wanted) return;
+    const id = wanted.id;
+    if (views.dossierPaging) {
+      const root = await unreadDossier(wanted);
+      if (!current() || !await landAtDossierHeader(root, null, id)) return;
+    } else {
+      const found = await loadUntil(() => wanted);
+      if (!current() || !found) return;
+      const root = views.messages.get(id)?.stack_position?.root_id ?? null;
+      if (root) await loadUntil(() => ({ id: root }));
+    }
     if (!current()) return;
     const entry = entries($('messages')).find(child => child.dataset.id === id);
     if (!entry) return;
@@ -4238,6 +4441,10 @@ async function initialize() {
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
+  const dossierPaging = views.dossierPaging = here.conversation ? null : { topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1 };
+  if (dossierPaging) {
+    views.messageTarget = result.summary.latest_message_id;
+  }
   paintHeader(topic);
   // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
   // One for the topic being read: a topic reached in place replaces the one before, so its chips never paint here.
@@ -4253,7 +4460,9 @@ async function initialize() {
   let messageAnswer, memoryAnswer, workspace;
   try {
     [messageAnswer, memoryAnswer, , journal, workspace, , outcomeMembers] = await Promise.all([
-      api.view('topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }).then(answer => checkedView(answer, bootstrap.instance_id)),
+      (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId }) :
+        api.view('topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
+        .then(answer => checkedView(answer, bootstrap.instance_id)),
       api.view('memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
       colorsRead,
       journalRead,
@@ -4714,14 +4923,18 @@ async function initialize() {
   });
   wakeOnPress($('messages'));
   olderFeed = new OlderFeed({ feed: $('messages'), ready: () => !retired && laidOut && !topicUnavailable && !registry.disposed &&
-    document.visibilityState === 'visible' && !authorityReviewPending() && views.olderCursor !== null && !listLoads.has('messages') &&
+    document.visibilityState === 'visible' && !authorityReviewPending() &&
+    (dossierPaging ? dossierPaging.cursor && !dossierPaging.flight : views.olderCursor !== null && !listLoads.has('messages')) &&
     !document.querySelector('dialog[open]:not(.notebook-docked)') && !document.querySelector('[role=menu]'),
-    load: loadOlderMessages, failed });
+    load: dossierPaging ? loadEarlierDossiers : loadOlderMessages, failed });
   window.addEventListener('beforeunload', () => marks.leave());
   shell.guard(() => registry.hasUnprotectedWriting);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
-  views.messagesPage(messageAnswer, { initial: true }); views.memoryPage(memoryAnswer, { initial: true });
+  const place = dossierPaging ? dossierPlace() : null;
+  if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
+  else views.messagesPage(messageAnswer, { initial: true });
+  views.memoryPage(memoryAnswer, { initial: true });
   // What is drawn above the messages after they paint, in their column: the
   // marks line ("1 marked unread · Read it") and, on a conversation page, its
   // Show row and header, which land with the conversation's first read. The
@@ -4729,7 +4942,14 @@ async function initialize() {
   // drawer behind "☰ Topics" (rail-drawer.mjs). Cards count as seen once each
   // has had its first answer, read or refused (noteRead), so neither moves a
   // card the page has already counted.
-  const firstReading = Promise.allSettled([run(loadMarks)]).then(() => { laidOut = true; noteRead(); });
+  const initialLanding = async () => {
+    if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || notebookReturning()) return;
+    if (typeof place?.root === 'string' && Number.isFinite(place.offset) &&
+        await landAtDossierHeader(place.root, place.offset)) return;
+    if (messageAnswer.oldest_unread)
+      await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id);
+  };
+  const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
   document.body.dataset.ready = 'true'; enableFreshness(checkpoint, actorCheckpoint);
   // The rails beside the page read through this run from now on (rails.mjs).
   readyRails(topic.workspace_id, { topic, topicRail, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,

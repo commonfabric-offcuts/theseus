@@ -181,8 +181,8 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
-    colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null, doc = document }) {
-    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
+    earlierReplies = null, archiveCount = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null, doc = document }) {
+    Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.archiveReads = new Map();
     this.thumbPending = thumbPending;
     this.readNamed = readNamed; this.archiveTopic = archiveTopic; this.landArchive = landArchive;
@@ -335,6 +335,7 @@ export class StackFeed {
       earlier: (stack, count) => this.say(`${count === 1 ? 'The earlier message is' : `${count} earlier messages are`} shown, for this visit`),
       arranged: () => this.arranged(), acted: id => this.acted(id), newest: (stack, mark) => this.newest(stack, mark),
       landReply: id => this.landReply(id),
+      earlierReplies: this.earlierReplies,
       ...(this.readNamed && { readEditEcho: async ref =>
         checkedView(await this.readNamed('source', { source_ref: ref }), this.instanceId) }),
       // Reply targets the newest loaded message; the menu remains the dossier's.
@@ -352,6 +353,7 @@ export class StackFeed {
         const above = new Set(this.state.stacks.filter(stack => !this.state.below.has(stack.id)).map(dossierOf));
         for (const { stack } of list) above.delete(dossierOf(stack));
         for (const root of this.state.trashedRoots) above.add(root);
+        if (this.archiveCount) shelf?.setDossierCount(this.archiveCount(), false);
         shelf?.paint(list, above);
         this.state.shelved = Boolean(shelf?.drawn);
         if (this.state.shelved === was) return;

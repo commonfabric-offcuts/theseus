@@ -190,6 +190,11 @@ export class ArchiveShelf {
       this.panelWatching.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-things-open'] });
     }
   }
+  setDossierCount(total, paint = true) {
+    if (total == null || this.dossierCount === total) return;
+    this.dossierCount = total;
+    if (paint) this.paint(this.given, this.suppress);
+  }
   // Archived here, now: first on the shelf. Brought back: it leaves the list.
   putAway(id) { this.here = [...this.here.filter(each => each !== id), id]; }
   broughtBack(id) { this.here = this.here.filter(each => each !== id); }
@@ -302,7 +307,8 @@ export class ArchiveShelf {
     }
     this.list = list; this.paintPaging(); this.update(notify);
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
-    const total = !this.read ? list.length : this.remaining === null ? null : [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining;
+    const total = this.dossierCount ?? (!this.read ? list.length : this.remaining === null ? null :
+      [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining);
     this.count.textContent = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
     this.showView();
     this.retarget();
