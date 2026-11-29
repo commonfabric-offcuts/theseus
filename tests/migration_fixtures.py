@@ -316,7 +316,7 @@ class HistoricalMigrationCase(fixtures.StoreCase):
         with self.assertRaises(store_module.StoreOpenError) as raised:
             Store(self.path, "test-instance", expected_binding=self.binding)
         self.assertEqual(raised.exception.code, "SCHEMA_MISMATCH")
-        for text in (f"version 99", "version " + SCHEMA_VERSION, "run code that reads version {newer}"):
+        for text in (f"version {newer}", f"version {SCHEMA_VERSION}", f"run code that reads version {newer}"):
             self.assertIn(text, str(raised.exception))
         self.assertNotIn("aim-next-admin migrate", str(raised.exception))
         out, err = io.StringIO(), io.StringIO()
