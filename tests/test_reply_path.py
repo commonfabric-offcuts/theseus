@@ -29,7 +29,7 @@ class ReplyPathCase(ReaderCase):
 
     def state_without_receipts(self):
         names = self.sql("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-        return {name: self.sql("SELECT * FROM " + name + " ORDER BY rowid")
+        return {name: sorted(self.sql("SELECT * FROM " + name), key=repr)
                 for (name,) in names if name not in ("metadata", "operations", "sqlite_sequence")}
 
     def refuse_unchanged(self, envelope):

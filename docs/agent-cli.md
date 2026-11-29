@@ -264,6 +264,24 @@ leave the edit: its delivery is not pending, so `inbox` leaves it out,
 `MESSAGE_HELD` (not recorded). When the edit ends it arrives again as a
 delivery, with its latest words.
 
+## Search
+
+`search QUERY [--everywhere | --outcome O | --topic T] [--kinds K,K] [--limit N] [--more CURSOR] [--json]`
+uses the same Core search as the server. The default scope is the hosted
+seat's outcome or the actor's single readable outcome. When scope is
+ambiguous, choose `--outcome` or `--topic`. Use `--everywhere` to search
+across everything the actor can read.
+Words are case-insensitive and all are required. Quoted phrases match whole
+words in order. If the query ends in an unquoted word, that word matches as a
+prefix.
+
+The default is ten results per group, with a limit of 30. Archived dossiers
+are included and marked. Select `item` or `trash` to search those groups.
+A complete group carries its visible total and a cursor for more. JSON
+reports `partial` when the query reaches its budget and returns the results
+it has, with totals and cursors unavailable for that pass. Excerpts are plain
+text of at most 160 characters, with offsets for the match.
+
 ## Asking and telling
 
 A message sent to someone by name says whether it asks them something or tells

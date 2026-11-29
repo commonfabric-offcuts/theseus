@@ -17,7 +17,8 @@ def snapshot(path):
         for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name<>'sqlite_sequence' ORDER BY name"):
             quoted = '"' + name.replace('"', '""') + '"'
             columns = tuple(row[1] for row in db.execute('PRAGMA table_info(' + quoted + ')'))
-            tables[name] = (columns, list(db.execute('SELECT * FROM ' + quoted + ' ORDER BY rowid')))
+            # An FTS5 shadow table can be WITHOUT ROWID.
+            tables[name] = (columns, sorted(db.execute('SELECT * FROM ' + quoted), key=repr))
         return {'schema': schema, 'tables': tables,
                 'sequences': dict(db.execute('SELECT name,seq FROM sqlite_sequence'))}
 

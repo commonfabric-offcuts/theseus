@@ -279,6 +279,15 @@ def _parser():
 
     for name in LEGACY_VERBS:
         verb(name).add_argument("request", nargs="?")
+    search = verb("search")
+    search.add_argument("query")
+    search_scope = search.add_mutually_exclusive_group()
+    search_scope.add_argument("--outcome", dest="workspace_id")
+    search_scope.add_argument("--topic", dest="topic_id")
+    search_scope.add_argument("--everywhere", action="store_const", const=True)
+    search.add_argument("--kinds")
+    search.add_argument("--limit", type=int)
+    search.add_argument("--more")
     listing = verb("outcomes").add_mutually_exclusive_group()
     listing.add_argument("--reached", action="store_true")
     listing.add_argument("--ended", action="store_true")
@@ -1208,6 +1217,29 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     def do_unarchive(self):
         self.out.plain("unarchived %s" % self.update_topic({"archived": False})["topic_id"])
+
+    def do_search(self):
+        options = self.options
+        args = {"query": options.query}
+        for key in ("workspace_id", "topic_id", "everywhere", "limit", "more"):
+            if getattr(options, key) is not None:
+                args[key] = getattr(options, key)
+        if options.kinds is not None:
+            args["kinds"] = [value.strip() for value in options.kinds.split(",")]
+        answer = self.view("search", args)
+        for group in answer["groups"]:
+            for item in group["results"]:
+                path = " › ".join(item["path"]) or item["title"]
+                start, end = item["match"]["start"], item["match"]["end"]
+                words = item["excerpt"]
+                excerpt = words[:start] + "[" + words[start:end] + "]" + words[end:]
+                self.out.plain('%s  %s  (%s)  "%s"  %s%s' % (
+                    group["kind"], path, item["match"]["count"], _one_line(excerpt, 170),
+                    item["id"], "  [Archived]" if item["archived"] else ""))
+            if group["more"]:
+                self.out.plain('more %s: --more %s' % (group["kind"], group["more"]))
+        if answer["partial"]:
+            self.out.plain("Partial results. Narrow the search or try again.")
 
     def do_read(self):
         options = self.options

@@ -20,7 +20,7 @@ class WithdrawalDecisionCase(WithdrawalCase):
 
     def database_records(self):
         names = self.sql("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
-        return {name: self.sql('SELECT * FROM "' + name + '" ORDER BY rowid') for (name,) in names}
+        return {name: sorted(self.sql('SELECT * FROM "' + name + '"'), key=repr) for (name,) in names}
 
     def test_withdrawn_go_ahead_decisions_record_nothing_and_words_reply_remains(self):
         ask = self.go_question()

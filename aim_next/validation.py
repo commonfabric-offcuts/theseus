@@ -168,6 +168,7 @@ REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 VIEWS = {
+    "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
     "release_card": {"message_id", "workspace_id", "release"},
     "current_rule": {"workspace_id", "history"},
