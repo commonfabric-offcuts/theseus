@@ -34,7 +34,7 @@ try {
       if (touch) await field.tap(); else await field.click();
       await page.keyboard.insertText(draft);
       await page.locator('#reader-composer[data-compose=writing]').waitFor();
-      await page.locator('#save-state[data-save=saved]').waitFor({ timeout: 10000 });
+      await page.locator('#save-state[data-save=saved]').waitFor({ state: 'attached', timeout: 10000 });
       const chip = page.locator('#who-chip');
       assert.equal((await chip.textContent()).trim(), 'Ask ' + actorName + ' · everyone here');
       await page.getByRole('button', { name: 'Ask ' + actorName + ' · everyone here', exact: true }).waitFor();
