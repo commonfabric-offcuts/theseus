@@ -464,7 +464,18 @@ export class StackFeed {
   // painted again (author: the card's author line).
   paintStar(author, item) {
     if (!author) return;
-    const tail = author.querySelector(':scope > .message-header-tail') ?? author;
+    let tail = author.querySelector(':scope > .message-header-tail');
+    if (!tail) {
+      const last = author.querySelector(':scope > .message-edited') ??
+        author.querySelector(':scope > .message-time') ?? author.querySelector(':scope > .card-carries');
+      if (last) {
+        tail = this.doc.createElement('span');
+        tail.className = 'message-header-tail';
+        author.insertBefore(tail, last);
+        tail.append(last);
+      }
+    }
+    tail ??= author;
     let star = tail.querySelector(':scope > .card-star');
     if (!star) {
       star = this.doc.createElement('span'); star.className = 'card-star'; star.setAttribute('role', 'button'); star.tabIndex = -1;

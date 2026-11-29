@@ -138,6 +138,7 @@ try {
           await starred(kind, true);
           kinds[kind] = { resting, lit };
           if (phone) {
+            await page.locator('#topic-title').tap();
             await page.evaluate(() => document.activeElement.blur());
             await card.scrollIntoViewIfNeeded();
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
