@@ -13,4 +13,12 @@
 }
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}
+
+  /* The full Notebook deck carries the rail footer. Let its switch groups
+     wrap within the page. */
+  #main:has(>#deck-page:not([hidden]))>.rail-foot{display:flex;flex-flow:row wrap}
+  #main:has(>#deck-page:not([hidden]))>.rail-foot>#instance-label{flex-basis:100%}
+  #main:has(>#deck-page:not([hidden]))>.rail-foot>.look-light-row{
+    flex:0 0 100%;flex-wrap:wrap;min-width:0;left:auto;transform:none
+  }
 }
