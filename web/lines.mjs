@@ -22,6 +22,8 @@ import { finishPageNotice } from './page-notices.mjs';
 const parts = what => [what].flat().filter(part => part !== '' && part !== null && part !== undefined);
 const failure = part => typeof part?.message === 'string';
 const words = part => typeof part === 'string' || failure(part);
+const scriptFault = part => part instanceof TypeError || part instanceof ReferenceError ||
+  part instanceof RangeError || part instanceof SyntaxError || part instanceof URIError || part instanceof EvalError;
 
 export const lineText = what => [...new Set(parts(what).filter(words).map(part => isBusy(part) && (!part.cause || part.message === part.cause.message) ? 'Try again in a moment.' : failure(part) ? part.message : part))].join(' ');
 
@@ -44,7 +46,17 @@ const settle = (element, { given, at }) => {
 heard(() => { for (const [element, line] of connection) settle(element, line); });
 
 export function showLine(element, what) {
-  const given = parts(what), failures = given.filter(failure);
+  let given = parts(what);
+  if (element.parentElement?.id === 'page-notices') {
+    const faults = given.filter(scriptFault);
+    if (faults.length) {
+      for (const fault of faults) console.error(fault);
+      // A background script fault should leave any current notice alone.
+      given = given.filter(part => !scriptFault(part));
+      if (!given.length) return;
+    }
+  }
+  const failures = given.filter(failure);
   if (failures.length && given.every(words) && failures.every(unreached)) {
     const line = { given, at: Math.max(...failures.map(part => attemptOf(part).at)) };
     connection.set(element, line);
