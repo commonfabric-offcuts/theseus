@@ -36,7 +36,7 @@ identity, scope, metadata and exact size. It also reads existing Blob rows.
 This avoids WebKit's Blob/File object-store failure without changing editor
 snapshots, image ownership, publication, destinations or recovery choices.
 
-Under warp8627's bounded correction, a native drag over source words selects
+A native drag over source words selects
 text and never opens Reader. Pointer movement owns this distinction before
 selection exists; checking only the selection at click time is insufficient.
 A stationary click and explicit Return retain their full Reader routes.
@@ -44,16 +44,6 @@ Source selection is scoped to the card's direct message preview, outside the
 embedded Reader. Explicit Return/passage quoting, Reader selection/Quote,
 copying and normal writing selection retain their existing owners.
 
-DEFAULT under Tony8468 / warp8469: retain the reused addressing row and its
+Retain the reused addressing row and its
 existing destination, recipient, Tell/Ask/Whisper and attachment ownership.
 Do not simplify it or duplicate any editor or send machinery.
-
-The first preview a7ae00d91343c58e23e0a73a7e0aa2d9b812384a was held.
-The original mockup gate under Tony7824 remains historical; warp8399 dropped
-that gate only. Tony8502 (m-c083ba0ec2cf4e95b9f4abce3b9b6d14) gave full
-approval of revised SAME-copy preview93825af00eee9bfb7dc1c67afb27c3e13e6cf787;
-warp8503 then authorized tests. Warp8627 authorizes this focused correction
-from tested37d1642d, whose web bytes equal approved938. The approved bytes and
-their failed evidence remain immutable controls; this correction adds no new
-surface or approval restart. Hosting and operational verification stay with
-the coordinator. No independent approval is inferred from implementation.

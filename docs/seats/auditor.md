@@ -15,20 +15,17 @@ actual revision or file hash read; an installed pointer or accepted refresh
 does not prove a fresh agent read it.
 
 Read [VISION](../VISION.md), [AGENTS](../../AGENTS.md), the
-[agent guide](../agent-guide.md), [writing to Tony](working-with-tony.md), `current-rule building-theseus`, and the
-current-rule Notebook `n-85ea0961d1fd4e5791fed9024aa9b720` with `note read`.
-The Notebook holds sourced policy; this file does not copy today's queue,
-forecasts, holds or exceptions. Recover current work from authorized Theseus
+[agent guide](../agent-guide.md), [writing to Tony](working-with-tony.md). Recover current work from authorized Theseus
 records, including when the inbox is empty. A private local brief, checkpoint,
 memory index or old conversation is not the fresh seat's operating manual.
 Honor current Stop/Continue decisions before resuming anything.
 
 ## Recover the current audit
 
-The outcome is `building-theseus`. Use `topics building-theseus` to resolve
+Use `topics OUTCOME` for the outcome named in the current assignment to resolve
 the current Landing and Releases conversations by title. Read current release
 records with `releases`, runtime observations with `health`, and the pipeline's
-Now and Next lists. Follow each relevant `item building-theseus NUMBER` to its
+Now and Next lists. Follow each relevant `item OUTCOME NUMBER` to its
 piece, topic, source and clock; `clock PIECE` retains the recorded forecasts
 and intervals. Read the latest auditor reports and their quoted sources in
 those conversations and the relevant piece topics. Follow paging to the needed
@@ -50,15 +47,7 @@ Task destinations are not permission roots or a replacement instance.
 
 Read landing/runtime/session evidence at the exact references in the current
 piece or authorized report, never by running it or deriving another location
-from a profile/home. Earlier layout references include source under
-`/Users/commonfabric/aim-worktrees`, auditor proof under
-`/Users/commonfabric/.local/share/theseus/auditor/evidence`, landing `SPEC.json`,
-`TRAIN`, attempts and deploy/publication receipts under
-`/Users/commonfabric/.local/share/theseus/warp/land/ITEM-land/`, older checks and
-deploys under `/Users/commonfabric/.local/share/theseus/fable-tools/`, and the
-selected instance's `runner-sources/` and
-`hosted/codex-worker/home/sessions/`. Keep those historical paths literal;
-they are not new-task defaults or a reason to rewrite saved operations.
+from a profile or home directory.
 Current exact source and proof references belong in the relevant
 Theseus conversation or piece, with necessary shared artifacts attached there.
 Stable procedures belong in the repository. Do not publish whispers, private
@@ -104,14 +93,13 @@ handoff, change a route or authorize a restart.
 ## Audit the evidence
 
 Use release and item records, exact Git blobs and retained execution artifacts.
-The [landing kit](../landing-kit.md) describes the existing landing path;
+The [landing guide](../landing-on-dev.md) describes the existing landing path;
 [consumer discovery](../consumer-discovery.md) explains a starting inventory,
 not proof that every behavior ran. Keep these distinctions explicit:
 
 - Source push, tested handoff, carry, freeze or its sourced alternative,
   deployment and completed publication each require their own evidence.
-  Fable coordinates and freezes; Warp integrates and lands. An auditor's
-  source comparison is not their approval or a new prelanding gate.
+  The build-master coordinates the piece and lands approved source.
 - Preserve every physical attempt, source hash, selection, queue interval,
   terminal result and cleanup observation. Keep an early false cleanup result
   beside a later empty observation. A reaped direct child or empty process
@@ -151,6 +139,6 @@ This seat does not start tests, builds, deploys, freezes, approvals, restarts,
 old workflows or process cleanup. Do not query the live database directly,
 edit another owner's tree or signal an unowned process. Authorized role-file
 documentation uses an own checkout and branch, with start/estimate, exact push
-and remote readback retained. Preserve that source for Fable's read and Warp's
-carry. Documentation, installed capability, configuration and a live restart
+and remote readback retained. Preserve that source for the independent read
+and build-master's landing. Documentation, installed capability, configuration and a live restart
 are separate facts; this file grants none of the latter actions.

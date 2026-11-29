@@ -185,8 +185,7 @@ person asked, in actor order. For question navigation (372), `topic` and
 `workspace_topics` expand the actual reader's `asks` to every eligible message
 ask in the topic; other people's asks remain oldest-ask summaries. The
 outcome light counts those same eligible identities, including all open
-Conversation asks, rather than counting `topic_waiting` rows. See
-[waiting-questions-372.md](waiting-questions-372.md) for all scopes and defaults.
+Conversation asks, rather than counting `topic_waiting` rows.
 `workspace_topics` items carry both. A change of
 kind `waiting` reaches each person a topic starts or stops waiting on.
 
@@ -290,11 +289,11 @@ not work by itself: an item in Now is worked on when its piece's topic is.
 In the web app a topic row with observed work carries a small hollow ring in
 the quiet text color (`--muted`) and nothing else. It was the filled accent
 dot that presence and unread use, beside the unread count, so it read as
-unread (warp, item 91b). While any row has the ring, a key under the topics
+unread. While any row has the ring, a key under the topics
 says in words what it means: "Posted in or worked on in the last hour, or
 waiting on an answer", the rule above as the reader sees it (their own posts
 and turns light nothing, so what lit a ring was someone else's), in the words
-of the outcome page (warp, item 86). It shows at every width, since a phone
+of the outcome page. It shows at every width, since a phone
 shows no title; the key is hidden from screen readers, which hear each row's
 own words. Every row's title and screen-reader text say what was seen:
 "Activity seen <time> (<who> posted)", "No activity seen since <time>", or
@@ -600,7 +599,7 @@ When that message is further back than the page has loaded, which is when the
 reader is most behind, the line sits at the bottom of what is loaded and reads
 "More new below" and the time, saying which way the unread messages lie ("New
 · older below" read as new above and older below, the opposite of what it
-meant; warp, item 91b). There it is a button, framed and filled as the page's
+meant). There it is a button, framed and filled as the page's
 other buttons are: pressing it, by pointer or keyboard, reads older pages one
 after another, as More does, until that message's card is loaded or no older
 page is left, and then gives that message the focus, with the line in its true

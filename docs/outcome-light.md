@@ -56,14 +56,14 @@ A state and a time, and one line naming the newest thing; nothing more.
 
       WHERE IT STANDS                                  ⓘ
       ◌ Quiet since 3:32 PM
-      Last: fable in “No header bar, and the side rail…”
+      Last: build-master in “No header bar, and the side rail…”
 
   The first line is the light and its name with the time ("Waiting on you · 1
   question", "Worked on at 3:32 PM", "Quiet since yesterday at 3:15 PM"). The
   second names who did the newest thing and where, the topic's title one line
-  long, cut with an ellipsis, and a link: "Last: fable in “…”" (the newest
+  long, cut with an ellipsis, and a link: "Last: build-master in “…”" (the newest
   `topic_work`, `last_activity`, `item_work` or `last_now_work` fact); with a
-  question waiting, the newest question's topic, "Asked: fable in “Speaker
+  question waiting, the newest question's topic, "Asked: build-master in “Speaker
   notes”"; with no topics, "Started by tony.". The small ⓘ button ("What this
   is made of") opens, in place, what the light is made of: the lead, the
   facts, the also-lines (with "It might be stuck…") and where it comes from.
@@ -75,7 +75,7 @@ A state and a time, and one line naming the newest thing; nothing more.
 - **The peek** on a laptop says what the card says: the name with its time and
   the Last line, in plain words.
 - **A topic row's** hover title and screen-reader words: a state and a time,
-  "fable · 3:32 PM" (who worked in it last, in the last hour), "Quiet since
+  "build-master · 3:32 PM" (who worked in it last, in the last hour), "Quiet since
   yesterday 11:00 PM", "Waiting on you · 6:20 AM", "Quiet" with no time.
 
 ## Reads
@@ -160,5 +160,4 @@ reader's questions, and both rails cycle them using the same oldest-first
 comparator and a shared `topic:ID` position. Other actors and work/attention
 summaries retain their compact oldest-ask form. A said wait without a message
 keeps its one topic-only target; alongside message asks it adds nothing.
-The defaults, scopes, visibility and integration limits are specified in
-[waiting-questions-372.md](waiting-questions-372.md).
+See [Attention](attention.md) for the question data and visibility rules.

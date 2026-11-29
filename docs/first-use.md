@@ -180,6 +180,5 @@ The initial handoff used the page's explicit **Refresh** button for new replies
 and Notebook changes. The [scoped-update guide](scoped-updates.md) describes the
 matching reader/server increment and its manual fallback. Its rollout retains
 the same instance, origin and data; it does not repeat setup or clear browser
-writing. The [accepted plan](scoped-updates-plan.md) retains the independent-review
-conditions. A local release receipt must identify the installed revision and
+writing. A local release receipt must identify the installed revision and
 actual runtime readback before automatic updates are reported as live.

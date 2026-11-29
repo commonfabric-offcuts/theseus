@@ -76,11 +76,7 @@ including in the right rail, the Reader, the composer's chosen images and
 row's words or choosing with the writing's arrows and Return still adds it.
 In a composer's strip, the existing press also opens the image's choices in
 place, so Remove, confirmation and retry remain available on return to the
-writing. Item 653's source-only preview adds thumbnail presentation to the
-remaining verified-image Open controls and makes large clickable Notebook
-pictures thumbnails; its inventory, exact sizes and boundaries are in
-[image-buttons-653.md](image-buttons-653.md). Its source inventory is not
-runtime coverage.
+writing. Verified-image Open controls and clickable Notebook pictures use thumbnails. See [Notebook Cards](decks.md) for expansion, link and focus behavior.
 
 `tests/thumbnail_open_native.mjs`, called by `tests/reader_compose_native.mjs`
 (`native-compose`, cases containing “item 651”), presses these surfaces in

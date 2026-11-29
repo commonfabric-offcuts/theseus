@@ -6,19 +6,18 @@ Tailscale HTTPS origin. It continues listening only on `127.0.0.1`.
 Start the same instance with its existing profile and stable port, adding:
 
 ```sh
-bin/aim-next-server --profile /absolute/tony-profile.json --port 5192 \
-  --tailnet-origin https://commons-macbook-pro-1.saga-castor.ts.net:5192
+bin/aim-next-server --profile "$INSTANCE_PROFILE" --port "$LOCAL_PORT" \
+  --tailnet-origin "$TAILNET_ORIGIN"
 ```
 
 Then add only the new forwarding port:
 
 ```sh
-tailscale serve --bg --https=5192 http://127.0.0.1:5192
+tailscale serve --bg --https="$HTTPS_PORT" "http://127.0.0.1:$LOCAL_PORT"
 tailscale serve status --json
 ```
 
-The retained first-use phone link is
-<https://commons-macbook-pro-1.saga-castor.ts.net:5192/?topic=first-use-topic>.
+Open the configured tailnet HTTPS URL on the phone.
 The phone must be connected to the tailnet. Existing AIM remains on its current
 HTTPS port443 route. Save and compare Serve configuration before and after;
 never reset the shared configuration. Funnel is not part of this setup.
@@ -53,7 +52,7 @@ the phone saw, and posts them to the topic.
 To remove this forwarding endpoint only:
 
 ```sh
-tailscale serve --https=5192 off
+tailscale serve --https="$HTTPS_PORT" off
 ```
 
 The local server can then be restarted without `--tailnet-origin`. This does

@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     assert sys.version_info[:2] == (3, 9)
     assert sys.pycache_prefix
-    out = ROOT / 'docs/evidence/onboarding-790-paste'
+    out = ROOT / 'work/evidence/onboarding-790-paste'
+    out.mkdir(parents=True, exist_ok=True)
     diagnostic = ROOT / 'tests/clipboard_790_diagnostics.mjs'
     expression = ROOT / 'tests/onboarding_790_expressions.mjs'
     mutants = [

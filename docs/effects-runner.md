@@ -91,8 +91,7 @@ metadata, transferring it to runner_fault.v1:prior on the next acquisition.
 The existing guard generation fences both records; the metadata keeps only its
 hash and the diagnostic. Health shows the safe cause beside the reason. A failed
 pause emits the original fault and pause_fault in pause_unsaved/fatal_unsaved;
-an unwritable database is never described as having kept that record. See
-[runner-faults-1038.md](runner-faults-1038.md) for the contract and limits.
+an unwritable database is never described as having kept that record.
 Startup failures before acquisition return a safe fault without a Core pause.
 A later close exception returns cleanup_fault, preserving the original fault
 and whether its pause actually committed; uncertain cleanup cannot promise a

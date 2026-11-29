@@ -42,9 +42,6 @@ HTTP/launcher checks. Apply and restore one Host-allowlist and one Origin-pair
 mutant, require actual changed bytes and intended assertion failure, use fresh
 Python caches. No browser or broad suite is needed for unchanged UI behavior.
 
-Independent Fable critique precedes implementation and final review precedes
-shipping. Core has returned its test lane; lead holds it for these bounded
-checks while UX prepares inline tests without running them.
 
 Publish only the reviewed tailnet commit to the existing Theseus branch, then
 gracefully restart only the owned server on the same loopback port/profile with

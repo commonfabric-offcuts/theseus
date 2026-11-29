@@ -90,8 +90,7 @@ this builder.
 
 ## Own-case verification after feel approval
 
-Tony approved the synthetic quotation and visible reason in 9210; warp 9212
-authorized the next checks. `tests/item_758_native.mjs`, through
+`tests/item_758_native.mjs`, through
 `tests/topic_reading_native.mjs` (`native-reading`, `native-webkit-reading`),
 names its cases `reading item 758 …`. They use the approved exact words at
 320, 375, 390 and laptop width in light and dark, checking the actual feed and

@@ -359,7 +359,7 @@ their acts.
   agent answers and reloads. Core records and notifies the human's fold with
   the reply, attributed to the real agent. Other readers, human replies,
   agent thumbs, Conversations and whispers keep their existing behavior.
-  There is no backfill. See [agent-answer-fold-955.md](agent-answer-fold-955.md).
+  There is no backfill.
 - **Earlier messages (item 476).** Open, a dossier of more than seven
   messages shows its newest seven as cards and one row at the top of the
   folder for the rest: "8 earlier messages", with how many of them are new
@@ -387,7 +387,7 @@ their acts.
   any card. A link, search or Starred
   that lands on an earlier reply opens the row and shows that message whole.
   A full landing on the first message instead shows it whole and keeps the
-  earlier row closed (875, [first-message-landing-875.md](first-message-landing-875.md)).
+  earlier row closed.
   The row then counts only hidden replies: fourteen messages give the first
   message, the newest seven and "6 earlier replies". A row already opened
   stays open; pressing a closed row keeps its existing behavior.
@@ -1138,14 +1138,13 @@ This presentation is not the reader's saved message fold or saved placement.
 
 Show agent coordination starts **Off** (item467). An explicit flip lasts for
 this reader's tab session across reloads and topic visits; a fresh tab/device
-starts Off, and a duplicated session retains its choice (Warp11470).
+starts Off, and a duplicated session retains its choice.
 It changes no unread or delivery records. A message link reveals
 only its target dossier for that visit without saving On. The pill shares
 the Archived row below the composer, on its right, whenever coordination
 exists. Left/right move between that row's controls; up/down leave the row.
 Arrivals update its count and news colour, never its choice. When On,
-coordination stays in its existing interleaved positions. The contract and
-storage boundaries are in [coordination-467.md](coordination-467.md).
+coordination stays in its existing interleaved positions.
 
 Classification uses addressing, not inferred intent: every message must be
 from a known agent and explicitly addressed only to known agents. Room posts,
@@ -1192,7 +1191,7 @@ page's separators; the page also calls it after a line-only `placeLine` refresh.
 Move remains immediate and personal. All join menu/shortcut paths first open
 a menu naming source and destination for everyone; Cancel starts focused. Only
 the explicit named Join choice sends the existing join command. Changed
-source/neighbor/visit/authority/revision refuses. See [the contract](deliberate-join-1269.md).
+source/neighbor/visit/authority/revision refuses.
 Historical native direct-join checks above need the extra deliberate step;
 this source change does not claim those native checks have executed.
 

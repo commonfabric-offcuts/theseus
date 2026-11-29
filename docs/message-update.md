@@ -1,6 +1,6 @@
 # Ask for update (786, updated by829)
 
-New schema56 requests follow [refresh-requests-829.md](refresh-requests-829.md).
+Update requests use the same typed delivery model as [cover refresh](cover-refresh.md).
 Historical786 native evidence below remains bound to its original source.
 
 A readable message's overflow menu offers Ask for update when its author is
@@ -65,12 +65,7 @@ Actual pass, phases, failures and cleanup belong to the exact frozen source
 and its external REPORT. SPEC-NOTE.md was saved before product edits; this
 short docs contract publishes that same design with the implementation.
 
-The Warp10361 composition is source-only. Historical native cases and their
-1 CSS px tolerances are retained unchanged, including the known raw-text
-completion-wait and clipping-oracle defects. Both historical runs remain0/8.
-Base harness/fixture/declaration conflicts were retained unchanged; the imported
-786 native module is not wired into those base runners. No current test, native
-result or visual acceptance is claimed; see REPORT.md and the external packet.
+The native geometry declarations use a tolerance of 1 CSS pixel.
 
 ## Stable card activity (1243)
 

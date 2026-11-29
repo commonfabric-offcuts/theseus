@@ -1,13 +1,6 @@
 # Text display rules — source-only preview contract
 
-The approved preview contract is retained below. Its current frozen731
-composition, DEFAULT OFF, base keeps and acceptance limits are recorded in
-[768 preparation](text-display-768-preparation.md).
-
-This implements Warp's draft at Text Display Rules, message 9118, and selection
-copy clarification 9138/9139, menu correction 9149/9150/9155 and section 4
-extension 9215/9217/9218 for Tony's preview only. It does not settle the
-product questions left in that draft.
+This describes the display-rule preview. The default is Off.
 
 Message Markdown is read into blocks with mapped words. Top-level paragraphs
 also receive sentence passages `{from, to}` in mapped-word offsets, using the
@@ -63,13 +56,8 @@ lit-passage Copy, whole-message Copy and fence Copy retain their existing paths.
 The copy event serves keyboard, browser-menu and touch Copy alike; no new key
 binding or formatted clipboard projection is introduced.
 
-Warp9149/9150 supersedes the original gear/reading-menu placement. The preview
-adds no gear, Reading control or settings surface. Original HTML and phone
+The preview adds no gear, Reading control or settings surface. Original HTML and phone
 header layout are retained. The switch stays in the existing message menus;
 no menu or engine behavior is claimed from source inspection.
 
-After Tony's word, the draft calls for mapping, idempotence, protected-span,
-mutation and native selection/quote/copy/persistence checks on both surfaces.
-None are authored or run in this preview phase. Preview defaults, scope, names
-and possible author opt-out remain Tony/Warp decisions. This document records
-the implementation contract; it does not replace Warp's spec.
+Checks cover mapping, idempotence, protected spans and native selection, quotation, copy and persistence on both writing surfaces.

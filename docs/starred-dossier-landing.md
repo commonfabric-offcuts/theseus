@@ -1,6 +1,5 @@
 # Item 780 — source correction contract
 
-Fresh builder at base 851471193d72f88312d428bb9e0383dae887a4e0 on fable/780-source9671. Core piece p-f127eea10078405db975be42, generation 22d43cd9b0867b5d. Tony 9669 and Warp 9671 authorize the default; no preview or chooser. Supplied AGENTS, VISION, experience guidelines, CURRENT-BRIEF-RULES, RULINGS.json, ARGS.json and 780-read9675.json read. No predecessor REPORT/SPEC is named in these inputs; no predecessor workflow or feature imported.
 
 ## Person's result
 
@@ -20,16 +19,10 @@ Before source changes: write focused contracts against actual outline painting, 
 
 Apply and assert source mutants for missing outline intent, lost serialization/guard intent, unconditional initial Reader opening, unloaded same-topic fallthrough, and removed stale-result protection. Each mutant must fail the relevant own contract. Restore exact bytes and SHA-256, then run a passing restored control. No Python runtime is needed; if Python is used it must be CPython 3.9 with a unique effective PYTHONPYCACHEPREFIX per mutant and restored control.
 
-## Native acceptance prepared for next stage — all UNRUN
-
-ZERO hosted, browser, native or whole-suite starts/allocations in this phase. Measured prior starts 0; source allocation 0; 18 remaining UNALLOCATED. No server, browser, pool dispatch, GitHub, push, PR, installation, deployment, live-store or board/stage/flight write. Independent review follows the source freeze; this builder cannot approve itself.
+## Native acceptance checks
 
 Own native case plan: at 1280 desktop and 320/390 phone widths, light/dark, test same-topic loaded, same-topic unloaded and cross-topic targets; each with ordinary, personally folded and below-More dossier states. Desktop pointer and keyboard-only Return (Tab/arrows to the row, no forced focus) and phone native touch tap must reach the same actual root. Observe precondition offscreen/hidden, native input, target identity, card selection (same DOM selected state as Arrow keys), final viewport geometry and Reader/New message sheet closed continuously (MutationObserver records any opening). Record source/topic/destination, DOM state, API traffic, screenshot before and after, raw failure and phase, cleanup through Browser.close. No product handler calls, synthetic click or forced focus is native proof.
 
 Geometry oracle: named VIEWPORT_TOLERANCE_PX=2 for target title/card top/bottom against the visible content bounds and HORIZONTAL_TOLERANCE_PX=2 for screen overflow. Require title visible and at least min(card height, 44px) in bounds, with target initially at least 80px outside viewport or hidden so a no-scroll mutant still fails. The case's applied no-scroll/no-reveal mutant must still fail with those tolerances; measured equality is forbidden. Selection oracle must fail an applied no-selection mutant, Reader oracle must fail unconditional-open mutant. Capture actual geometry before deciding acceptance; tolerances are proposed, unvalidated until next-stage engine evidence.
 
 Draft cases at each width/theme: unsaved inline and Reader reply writing on original topic; cross-topic guard refusing save keeps exact text/source/destination, retry after save preserves draft and lands without Reader; cancellation by a newer current-topic choice during delayed preservation produces no late move. Same-topic existing Reader qualification explicitly verifies exact source/text retained and no new presentation/open. Include folded/below-More visit behavior through reload to distinguish temporary reveal from durable move/fold writes. Ordinary same/cross-topic message link controls must still open original source in Reader. These are own acceptance cases, not old suite imports. Native harness/fixtures and actual captures remain next-stage work; no native result claimed here.
-
-## Freeze and handoff
-
-Commit only this slice's product/docs/contracts. Preserve all prior inputs and raw receipts. Freeze clean HEAD, tree, ordered parents, exact base, full binary diff, changed-source and complete tracked-source SHA-256 manifests, full SPEC/REPORT, test/mutation records and evidence SHA256SUMS. Evidence is outside the worktree; checksums exclude their own checksum file. Report exact unresolved boundaries, especially UNRUN native acceptance and absent screenshots. Stop for independent review without self-approval or publication.

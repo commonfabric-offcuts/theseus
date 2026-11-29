@@ -1,6 +1,6 @@
 # Consumer discovery
 
-Fast lane row 8 uses one read-only command:
+Run this read-only command to find consumers:
 
     /usr/bin/python3 -I tools/consumers.py --base BASE
 
@@ -24,9 +24,7 @@ proves that no consumer exists.
 The command never executes tests, decides readiness, grants permission, or
 changes the shipping path. It returns success for a readable analysis, including
 one with unresolved expressions. An unreadable Git revision or source is an
-error, not an empty selection. Lanes run selected files unfiltered under the
-current execution rule. Browser files in the output remain browser consumers,
-not an instruction to start a browser.
+error. The output identifies consumers, including browser files.
 
 The source-text regressions from 1169 (an evaluated author line), 1174 (the
 unread landing functions) and 784 (reading stack_native test source) have

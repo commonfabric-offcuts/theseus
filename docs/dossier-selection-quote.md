@@ -34,12 +34,9 @@ delivery, read-state, API or Core rule changes.
 Scope uses the existing coarse-pointer convention for phone controls, including
 landscape. There is no new destination default. Unresolved until Tony tries his
 actual phone: pill placement versus Safari's selection UI and handles, and
-whether the current quote destination/Reader opening is the intended feel.
-Source reasoning supplies no phone or native-selection proof. Warp9078 advances this exact preview to tests now, superseding the earlier
-wait. This is not evidence that Tony tried or approved it on a physical phone.
+whether the current quote destination and Reader opening are the intended feel.
 
-
-## Checks under warp9078
+## Checks
 
 `tests/dossier_selection_quote_native.mjs`, reached through the existing
 `native-reading` and `native-webkit-reading` steps with `item 674`, uses browser

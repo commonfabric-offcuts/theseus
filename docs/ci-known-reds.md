@@ -141,8 +141,6 @@ earlier admission is kept, unchanged, only where that run shows its case still
 failing on its target profile with exactly its fingerprint; every other is
 retired, and so is every transition, since each plan is checked against the one
 step list. A new or changed admission is still a separate reviewed baseline PR.
-Item 575's policy was made so at 932e5c3 (train 22, release/live73), from push
-run 43814035864, when train 21 added native-card-marks and native-webkit-invite.
 
 Two properties of the checkout keep any policy loadable and its inventory
 satisfiable, and `tests/test_tools_ci_known_reds.py` checks both: every file read
@@ -224,8 +222,7 @@ are a separate baseline PR, backed by release 72's three archived Mac runs and
 reviewed runner comparisons. The two PR1 WebKit keyboard-quote regressions are
 not admissions.
 
-The initial inventory's archival report digests are in
-`docs/ci-inventory-evidence.json`. The real first-run setup refusal fixture is
+The first-run setup refusal fixture is
 from [run 43560453742](https://github.com/tonyespinoza1/theseus/actions/runs/43560453742),
 artifact 14099924147 (`check-6`), zip SHA256
 `1dc1a49f883b13ae870b995f45ed2fc04ebeb4874015a07b1c028d36722ee22b`.
@@ -248,12 +245,7 @@ event, and only once the candidate's whole test source set is a plan the policy
 reviewed; at every commit since the policy's last reviewed plan (including the
 live release's own) no plan matches, so they admit nothing. The Checks run on a
 push reads no admissions at all: each shard's `release_check.py` exits 1 on any
-failed case, and the combine job exits 1 when any step failed. That is why the
-push run of train 20 (run 43782751036 at 7ef81586) went red although 19 of its
-27 failed cases had also failed in release 82's push run 43771952998. Its Verdict
-check, from the default branch's controller, compares a push with the base's
-last three push runs instead of this policy, and on that push refused before it
-compared anything ("python-units: duplicate executed identity").
+failed case, and the combine job exits 1 when any step fails. The Verdict check compares a push with the base's last three push runs instead of the admission policy.
 
 The quarantine is the release check's own list, `quarantine`, in this same
 policy file. An admission cannot carry it: an admission is keyed on the whole
@@ -304,19 +296,7 @@ each quarantined case's pass or failure (`steps[].quarantine.cases`), and
 `tools/quarantine.py passes SUMMARY…` counts them. `tools/quarantine.py count`
 prints the list's length, one plain number, for the board.
 
-The list is under `.github/`, the controller, so a change to it rides a
-judged-first train, as a change to the admissions does.
-
-The initial list holds the 18 cases among release 82's known reds that failed
-at one stage in all three live push runs of releases 80 (run 43756859856 at
-31cecd33), 81 (43762908423 at e73e6e1e) and 82 (43771952998 at 24a7d9da): two
-of native-colors, eight of native-compose (the phone and laptop-stacked line
-counts, light and dark, in both engines), one of native-conversation, six of
-native-inline and one of native-webkit-colors. The native-webkit-notebook case
-"a page opened from the right rail's whole outcome …" failed in 81 and 82 at
-two different stages and is not on it, nor are the 82-only reds. Read over
-train 20's push run, the list holds exactly those 18 failures and leaves its
-other 9 red.
+The controller and the deploy reader use the quarantine list under `.github/`.
 
 ## Scoped pull requests (item 664)
 
