@@ -289,7 +289,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     return sourceRead();
   } };
   const base = cardEnvironment(t, { views, registry, doc });
-  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null,
+  const env = { ...base.env, api, topic: { id: 'topic' }, freshness: null, openDossiers: null,
     Freshness: class extends Freshness { constructor(options) { super({ ...options, timers: clock, random: () => 0, yieldRead: async () => {} }); f = this; } },
     checkedView, bindingOf, readRemoval, updateStatus: state => states.push(state), live: null,
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },

@@ -1,5 +1,6 @@
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
-// Notebook, Pull requests and Files come first; Waiting for…, Previews and
+// Open dossiers comes above Notebook on ordinary topic pages. Pull requests, Files,
+// Waiting for…, Previews and
 // Skills and tools show when present; Pipeline is last. A topic always lists
 // its own pages and references. There is no scope switch, name row or Starred
 // section. The Conversation is a topic too; the app resolves its old address
@@ -51,6 +52,7 @@ export const SECTIONS = [
   ['notebook', 'Notebook'], ['prs', 'Pull requests'], ['images', 'Files'],
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
+const OPEN_DOSSIERS = ['dossiers', 'Open dossiers'];
 // How far back the rail looks for links in the current topic.
 export const MESSAGES = 50;
 // How many Notebook pages the section lists at first, and how many more each More pages brings.
@@ -209,7 +211,11 @@ export class ThingsRail {
     listen(doc, 'keydown', event => { if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && event.key === 'Escape' && this.isOpen()) { event.preventDefault(); this.close(true); } });
     listen(backdrop, 'click', () => this.close(true));
     this.wide = win.matchMedia?.('(min-width: 1181px)') ?? null;
-    if (this.wide) listen(this.wide, 'change', () => { if (this.wide.matches) this.close(false); if (this.stale && this.shows()) this.reload(); });
+    if (this.wide) listen(this.wide, 'change', () => {
+      if (this.wide.matches) this.close(false);
+      this.handles?.openDossiers?.shown();
+      if (this.stale && this.shows()) this.reload();
+    });
   }
   build() {
     const doc = this.doc;
@@ -219,7 +225,7 @@ export class ThingsRail {
     this.closer.onclick = () => this.close(true);
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
-    for (const [key, label] of SECTIONS) {
+    for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
       const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
@@ -244,7 +250,11 @@ export class ThingsRail {
       summary.onkeydown = event => { if (keyAction(event) === 'left') this.sectionKey(event, part); };
       paintDisclosure();
       // What the person folds or opens is kept; the rail sets a fold only as its section appears (paint).
-      details.addEventListener('toggle', () => { paintDisclosure(); if (this.folds) this.folds.set(key, details.open); });
+      details.addEventListener('toggle', () => {
+        paintDisclosure();
+        if (this.folds) this.folds.set(key, details.open);
+        if (key === 'dossiers') this.handles?.openDossiers?.shown();
+      });
       holder.append(details);
       this.sections.set(key, part);
     }
@@ -374,7 +384,8 @@ export class ThingsRail {
         if (Object.hasOwn(el.dataset, 'linkMenu')) continue;
         // Several images can share their message's link; the attachment
         // identity keeps each picture its own cursor place across refresh.
-        const identity = el.dataset.railImage ? 'image:' + el.dataset.railImage :
+        const identity = el.dataset.openDossier ? 'dossier:' + el.dataset.openDossier :
+          el.dataset.railImage ? 'image:' + el.dataset.railImage :
           el.dataset.railFile ? 'file:' + el.dataset.railFile : el.getAttribute('href') ?? el.textContent.trim();
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
       }
@@ -413,6 +424,7 @@ export class ThingsRail {
     this.cover(!this.wide?.matches);
     this.control()?.setAttribute('aria-expanded', 'true');
     this.closer.focus();
+    this.handles?.openDossiers?.shown();
     if (this.stale || !this.drawnOnce) this.reload();
   }
   close(focus) {
@@ -458,6 +470,9 @@ export class ThingsRail {
     this.handles = handles;
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
+    const dossiers = this.sections.get('dossiers');
+    if (dossiers) handles.openDossiers?.mountRail(dossiers, this.folds.isOpen('dossiers'),
+      () => this.shows() && dossiers.details.getClientRects().length > 0);
     this.unlisten = handles.live?.listen(event => { if (event.kind === 'commit' || event.state === 'live') this.changed(); }) ?? null;
     // A new Notebook page starts from the pencil beside this section's heading
     // (docs/notebook-pages.md): always this topic's. It goes as the next run begins.
@@ -477,6 +492,10 @@ export class ThingsRail {
     if (this.handles.readable?.() === false) {
       if (id) this.kept.delete(id); else this.kept.clear();
       this.serial += 1; this.clear();
+    } else if (this.handles.openDossiers && this.sections.get('dossiers').details.hidden) {
+      const dossiers = this.sections.get('dossiers');
+      this.handles.openDossiers.mountRail(dossiers, this.folds.isOpen('dossiers'),
+        () => this.shows() && dossiers.details.getClientRects().length > 0);
     }
     this.changed();
   }

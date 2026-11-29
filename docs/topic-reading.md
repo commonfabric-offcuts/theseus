@@ -504,6 +504,15 @@ metadata in the selected topic. Message previews and their acts are read only
 for the selected dossier page. A reader's private replies are visible only to
 the people in the whisper.
 
+`topic_open_dossiers {topic_id, cursor?, limit?}` pages the same open roots
+in the same order, up to 40 per read. It returns `items`, `next_cursor`,
+`counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
+title, reader's unread count, waits-on-you and star flags, and a cover
+kind and stage when present. Titles use the dossier's name or a bounded
+opening line. Replies, attachments and cover contents stay out of the list.
+Both lists and their count buttons use Core's open count. Opening a row
+outside the loaded feed uses the same named dossier read as a direct jump.
+
 A named `topic_messages {topic_id, dossier_id, cursor, limit?}` continuation
 reads members of that dossier older than the cursor. The first named read
 includes the root, and continuations return replies without repeating it.
