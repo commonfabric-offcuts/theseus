@@ -1711,6 +1711,6 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .topic-window-gaps:has(.topic-dossier-count){display:flex;justify-content:center;align-items:center;gap:.65rem;margin-block:.4rem .8rem}
 .topic-window-gaps[hidden]{display:none}
 :root .topic-window-gaps [data-window-gap="dossiers"]{background:transparent;color:var(--ink);border:1px solid transparent;border-radius:.35rem}
-@media(hover:hover){:root .topic-window-gaps [data-window-gap="dossiers"]:hover{border-color:var(--muted)}}
+@media(hover:hover){:root .topic-window-gaps [data-window-gap="dossiers"]:hover{background:var(--row-hover);border-color:var(--muted)}}
 :root .topic-window-gaps [data-window-gap="dossiers"]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .topic-dossier-count{color:var(--muted);font-size:.8rem}

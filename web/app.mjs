@@ -1928,7 +1928,11 @@ function paintWindowGaps() {
     const count = before.get('dossier-count') ?? node('span', undefined, 'topic-dossier-count');
     count.dataset.windowGap = 'dossier-count';
     const total = dossierPaging.counts.open;
-    count.textContent = total + (total === 1 ? ' dossier' : ' dossiers');
+    const state = stackState(feed);
+    const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) &&
+      (state.showCoordination || !state.coordination.has(stack.id) || state.sections.get(stack.id)?.dataset.coordinationRevealed === 'true'))
+      .map(stack => stack.dossier)).size;
+    count.textContent = `${shown} of ${total} shown`;
     controls.unshift(count);
   }
   if (dossierPaging?.cursor) {

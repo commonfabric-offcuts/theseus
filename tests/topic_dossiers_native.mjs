@@ -75,15 +75,23 @@ try {
       const earlier = page.getByRole('button', { name: 'Show earlier dossiers', exact: true });
       assert.equal(await earlier.count(), 1);
       // The topic fixture creates an opening dossier before the field notes.
-      assert.equal(await page.locator('.topic-dossier-count').textContent(), (subjects.length + 1) + ' dossiers');
+      const count = page.locator('.topic-dossier-count');
+      assert.equal(await count.textContent(), `8 of ${subjects.length + 1} shown`);
       assert.ok(await earlier.evaluate(button => Boolean(button.compareDocumentPosition(document.getElementById('messages')) & Node.DOCUMENT_POSITION_FOLLOWING)));
       if (width === 1280) await page.waitForFunction(() => document.querySelector('.archive-shelf-count')?.textContent.startsWith('10'));
       await page.screenshot({ path: join(out, name + '.png'), animations: 'disabled' });
       if (width === 390) await earlier.tap();
-      else if (theme === 'light') {
+      else {
+        await page.mouse.move(0, 0);
+        const normal = await earlier.evaluate(el => getComputedStyle(el).backgroundColor);
         await earlier.hover();
-        await page.mouse.wheel(0, -250);
-      } else await earlier.click();
+        const hovered = await earlier.evaluate(el => ({ background: getComputedStyle(el).backgroundColor,
+          border: getComputedStyle(el).borderTopColor }));
+        assert.notEqual(hovered.background, normal);
+        assert.notEqual(hovered.border, 'rgba(0, 0, 0, 0)');
+        if (theme === 'light') await page.mouse.wheel(0, -250);
+        else await earlier.click();
+      }
       await section(page, roots[11]).waitFor();
       await page.waitForFunction(root => {
         const box = document.querySelector('#messages .reply-stack[data-stack="' + root + '"]')?.getBoundingClientRect();
@@ -91,8 +99,12 @@ try {
       }, roots[11]);
       assert.ok(reads.some(query => Array.isArray(query.cursor)), 'earlier dossiers used the dossier cursor');
       assert.equal(await page.getByRole('button', { name: 'More messages', exact: true }).count(), 0);
+      assert.equal(await count.textContent(), `16 of ${subjects.length + 1} shown`);
+      const earlierBox = await section(page, roots[11]).boundingBox();
+      const newerBox = await section(page, roots[12]).boundingBox();
+      const earlierPosition = earlierBox.y < newerBox.y ? 'above' : 'below';
       assert.deepEqual(errors, []);
-      report.cases.push({ name, reads });
+      report.cases.push({ name, reads, earlierPosition });
     } catch (error) {
       await page.screenshot({ path: join(out, name + '-failure.png') }).catch(() => {});
       throw error;
