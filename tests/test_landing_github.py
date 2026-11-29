@@ -257,5 +257,43 @@ sys.exit(status)
         self.assertEqual(self.calls(), [['api', '-X']] * 2)
 
 
+class ReadMerge(unittest.TestCase):
+    def test_fetches_recorded_merge_into_both_real_git_checkouts(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            remote, carry, live = (Path(scratch) / name for name in ('remote', 'carry', 'live'))
+
+            def git(repo, *args):
+                return subprocess.check_output([
+                    'git', '-C', str(repo), '-c', 'user.name=Landing Fixture',
+                    '-c', 'user.email=landing@example.test', '-c', 'commit.gpgsign=false',
+                    '-c', 'core.hooksPath=/dev/null', *args,
+                ], text=True).strip()
+
+            for repo in (remote, carry, live):
+                repo.mkdir()
+                git(repo, 'init', '-q')
+
+            file = remote / 'record.txt'
+            file.write_text('before\n')
+            git(remote, 'add', file.name)
+            git(remote, 'commit', '-qm', 'live predecessor')
+            base = git(remote, 'rev-parse', 'HEAD')
+            for repo in (carry, live):
+                git(repo, 'fetch', '-q', str(remote), base)
+                git(repo, 'checkout', '-q', '--detach', base)
+
+            file.write_text('after\n')
+            git(remote, 'commit', '-qam', 'approved change')
+            head = git(remote, 'rev-parse', 'HEAD')
+            tree = git(remote, 'rev-parse', 'HEAD^{tree}')
+            merge = git(remote, 'commit-tree', tree, '-p', base, '-p', head, '-m', 'recorded merge')
+            git(remote, 'update-ref', 'refs/heads/release', merge)
+
+            self.assertEqual(github.read_merge(carry, live, str(remote), merge), ([base, head], tree))
+            for repo in (carry, live):
+                self.assertEqual(git(repo, 'rev-parse', merge + '^{tree}'), tree)
+                self.assertEqual(git(repo, 'rev-parse', 'HEAD'), base)
+
+
 if __name__ == '__main__':
     unittest.main()

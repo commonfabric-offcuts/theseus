@@ -51,6 +51,18 @@ def read_command(argv):
     return retry_read(lambda: run(argv), CommandFailed)
 
 
+def read_merge(worktree, live, remote, merge):
+    """Fetch the recorded merge into both checkouts and read its Git identity."""
+    carry_git = ['git', '-C', str(worktree)]
+    live_git = ['git', '-C', str(live)]
+    fetch = ['fetch', '--no-tags', remote, merge]
+    read_command(carry_git + ['-c', 'core.hooksPath=/dev/null'] + fetch)
+    read_command(live_git + ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] + fetch)
+    parents = run(carry_git + ['show', '-s', '--format=%P', merge]).split()
+    tree = run(carry_git + ['rev-parse', merge + '^{tree}']).strip()
+    return parents, tree
+
+
 class RetryingClient:
     """Preserve the deployed train guard's read-only GitHub client contract."""
     def __init__(self, client, failure):
