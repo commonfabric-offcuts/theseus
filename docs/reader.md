@@ -113,7 +113,7 @@ a phone's of one row, keep their room as before.
 The message's own acts in the Reader's ⋯ come from the feed's shared list
 (861), with the1091 palette: mark icons, ordinary rows, separate Topic and
 Dossier starts, the offered destructive action, and grouped actionable keys.
-Each keeps its existing eligibility. A starred message offers no Fold.
+The Fold choice on a starred message explains why it stays open and offers Unstar.
 Rename uses the dossier's pencil. Joined | Broken out lives at the rail foot
 and keeps the same device preference and Reader redraw; close a modal Reader
 to reach the rail, then reopen the source with its reply kept. The Reader
@@ -140,6 +140,14 @@ finger crosses 80 pixels with at most 40 pixels vertically; a trackpad uses
 the dossier's natural-scrolling direction and 80-pixel threshold, once per
 gesture. A gesture interrupted by another source opening acts on neither.
 The existing fold command owns optimistic display, refusal and recovery.
+For a starred message, phone and trackpad swipes resist by up to 24 px and
+spring back in .32 seconds. The existing star pulses to 1.35× and back in
+.42 seconds. A quiet line under the header says “★ Starred, so it stays open”
+with Unstar. Fold in ⋯ and the feed's x key show the same feedback. It
+dismisses after four seconds or on a press elsewhere. Unstar uses the
+usual personal star act, so the next swipe can fold. Reduced motion shows
+the line without the motion, and the announcement keeps the Fold refusal's
+full reason.
 
 ## Writing
 

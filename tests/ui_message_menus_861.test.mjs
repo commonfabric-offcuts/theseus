@@ -138,7 +138,9 @@ test('Reader star, fold and archive use the loaded message owners without moving
   }
   const f = fixture({ starred: true }); f.methods.openReaderMenu();
   const fold = f.menu().items.find(item => item.key === 'fold');
-  assert.equal(fold.disabled, true); assert.equal(fold.label, 'Fold — Starred messages stay in view; unstar it to fold.');
+  assert.equal(fold.disabled, false); assert.equal(fold.label, 'Fold — Starred messages stay in view; unstar it to fold.');
+  fold.act();
+  assert.deepEqual(f.calls, [['fold', 'm-first', true, false]]);
 });
 
 test('Reader Rename retains and closes the Reader before opening the existing dossier title field; a reply has no Rename', async () => {
