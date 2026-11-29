@@ -1057,8 +1057,10 @@ export class StackFeed {
     return target?.current() ? starredFoldDrag(target.surface, target.current) : null;
   }
   starredDragAt(target) {
-    const gesture = this.gestureTarget(target);
-    return gesture?.whole ? null : this.starredDrag(gesture?.item, null, target?.closest?.('.message-card'));
+    if (target?.closest?.('#reader')) return null;
+    const entry = entryOf(this.list, target);
+    if (!entry || entry.closest('.reply-stack') && target.closest?.('.stack-head,.stack-toggle')) return null;
+    return this.starredDrag(this.messages().get(entry.dataset.id), null, cardIn(entry));
   }
   refuseFold(reason, item, readerView) {
     const target = reason === STARRED_FOLD_REASON ? this.starredFoldSurface(item, readerView) : null;
