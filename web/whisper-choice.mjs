@@ -188,8 +188,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
   if (to) { const words = toWords(shownNames, place); if (to.textContent !== words) to.textContent = words; to.hidden = false; }
   if (chip) {
-    const label = chip.querySelector('.who-chip-label');
-    if (label) {
+    const label = chip.firstElementChild;
+    if (label?.classList.contains('who-chip-label')) {
       const parts = chipParts(state, shownNames, shownEveryone, { answeringWhisper, place });
       parts.forEach((part, index) => {
         const word = label.children[index];
