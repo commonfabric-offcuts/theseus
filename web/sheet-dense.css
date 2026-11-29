@@ -35,6 +35,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-search [role=group]+[role=group]{margin-top:.4rem;border-top:1px solid var(--sheet-hair)}
   .pencil-search [role=group]>h3{padding:.4rem .6rem .2rem;color:var(--sheet-quiet);font-size:.76rem;font-weight:650}
   .pencil-search [role=group]>h3>span{margin-left:.35rem;font-weight:450}
+  .pencil-search>[role=listbox]>[role=option]:not(:first-child){margin-top:.4rem;border-top:1px solid var(--sheet-hair)}
   .pencil-search .pencil-search-more>strong{color:var(--accent);font-weight:600}
   .pencil-search [role=option]{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;column-gap:.5rem;min-height:2.75rem;padding:.45rem .6rem;border-radius:.45rem;cursor:pointer}
   .pencil-search [role=option]:is([aria-selected=true],:hover){background:var(--soft)}

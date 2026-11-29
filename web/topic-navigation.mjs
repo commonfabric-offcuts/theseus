@@ -19,7 +19,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the oldest message still unread for the reader ('at':
 // 'unread', item 613, docs/attention.md); a topic or an outcome, a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person','findTeam']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
@@ -28,7 +28,7 @@ export function routeKey(route) {
   // Landing-only links name a message, and never imply opening its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
-  if (route.person && (route.page || route.act)) badRoute();
+  if (route.person && (route.page || route.act) || route.findTeam && (route.findTeam !== 'any' || !route.person)) badRoute();
   if (route.kind === 'cards' && route.write !== undefined && route.write !== 'new') badRoute();
   if (route.kind === 'cards' && route.view !== undefined && !['text','cards'].includes(route.view)) badRoute();
   if ('card' in route && (!validCardId(route.card) || route.write || route.view === 'text')) badRoute();
@@ -43,7 +43,7 @@ export function routeHref(route) {
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'image') return '?' + new URLSearchParams({ image: route.id, message: route.message });
   const params = route.kind === 'root' ? null : route.kind === 'health' ? {health:''} : route.kind === 'topic' ? {topic:route.id,...(route.message?{message:route.message}:{}),...(route.land?{land:route.land === true ? 'only' : route.land}:{}),...(route.at?{at:route.at}:{}),...page} : route.kind === 'conversation' ? {conversation:route.id} :
-    route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
+    route.kind === 'workspace' ? {workspace:route.id,...page,...(route.person?{person:route.person}:{}),...(route.findTeam?{find_team:route.findTeam}:{})} : route.kind === 'pipeline' ? {pipeline:route.id} : route.kind === 'measurements' ? {measurements:route.id} : route.kind === 'tool' ? {workspace:route.id,tool:route.tool} : route.kind === 'cards' ? {cards:route.id,...(route.write?{write:route.write}:{}),...(route.view?{view:route.view}:{}),...(route.card?{card:route.card}:{})} :
     route.kind === 'item' ? {pipeline:route.id,item:route.item} : route.kind === 'phone-check' ? {'phone-check':route.id} : route.kind === 'create' ? {new:'outcome',intent:route.intent} :
       {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
   return (params ? '?' + new URLSearchParams(params) : '/') + menuRouteHash(route);
@@ -73,7 +73,8 @@ export function parseRoute(url) {
     route={kind:p.has('topic')?'topic':'workspace',id:p.get('topic') ?? p.get('workspace'),page:p.get('page'),...(p.has('revision')?{revision:p.get('revision')}:{})};
   }
   else if (keys.length===1 && p.has('workspace')) route={kind:'workspace',id:p.get('workspace')};
-  else if (keys.length===2 && p.has('workspace') && p.has('person')) route={kind:'workspace',id:p.get('workspace'),person:p.get('person')};
+  else if ((keys.length===2 || keys.length===3 && p.has('find_team')) && p.has('workspace') && p.has('person'))
+    route={kind:'workspace',id:p.get('workspace'),person:p.get('person'),...(p.has('find_team')?{findTeam:p.get('find_team')}:{})};
   else if (keys.length===1 && p.has('conversation')) route={kind:'conversation',id:p.get('conversation')};
   // An outcome's pipeline, and one item's record in it (docs/pipeline.md).
   else if (keys.length===1 && p.has('pipeline')) route={kind:'pipeline',id:p.get('pipeline')};

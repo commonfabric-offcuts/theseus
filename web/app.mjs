@@ -4749,8 +4749,9 @@ async function initialize() {
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
     search: {
       scopeName: () => here.title,
-      read: async (query, kinds, limit, current, more) => {
-        const answer = checkedView(await api.view('search', { query, workspace_id: topic.workspace_id, kinds, limit, ...(more ? { more } : {}) },
+      read: async (query, kinds, limit, current, more, everywhere) => {
+        const scope = everywhere ? { everywhere: true } : { workspace_id: topic.workspace_id };
+        const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
           { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
         const dossiers = answer.groups.find(group => group.kind === 'dossier');
         if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
@@ -4758,23 +4759,20 @@ async function initialize() {
         if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);
         return answer;
       },
-      open: result => run(() => {
+      open: (result, { newTab, everywhere }) => run(() => {
         const opener = $('new-message');
-        if (result.kind === 'link') {
-          window.open(linkURL(result.match.address), '_blank', 'noopener,noreferrer');
-          return;
-        }
-        if (result.kind === 'person') {
-          return openDestination({ kind: 'workspace', id: topic.workspace_id, person: result.match.actor_id }, result.title, opener);
-        }
-        const target = parseRoute(new URL(result.url, location.href));
-        if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
-        if (target.page) return openNotebook(target.page, { opener });
-        if (target.kind !== 'topic') return;
-        if (target.message) {
+        const blank = href => window.open(href, '_blank', 'noopener,noreferrer');
+        if (result.kind === 'link') return blank(linkURL(result.match.address));
+        const target = result.kind === 'person' ? { kind: 'workspace', id: topic.workspace_id, person: result.match.actor_id,
+          ...(everywhere ? { findTeam: 'any' } : {}) }
+          : parseRoute(new URL(result.url, location.href));
+        if (target.kind === 'topic' && target.message) {
           if (result.kind === 'file' || result.match.field === 'message') target.land = true;
           else { target.message = result.match.dossier_id; target.land = 'dossier'; }
         }
+        if (newTab) return blank(routeHref(target));
+        if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
+        if (target.page) return openNotebook(target.page, { opener });
         return openDestination(target, result.title, opener);
       }),
     },
@@ -5829,7 +5827,15 @@ async function initializeOutcomePage(route) {
     } });
     await reload();
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
-      status('This person is no longer on the team.');
+      if (!route.findTeam) status('This person is no longer on the team.');
+      else run(async () => {
+        const current = () => !retired && !shell.moving && shell.route()?.id === route.id && shell.route()?.person === route.person;
+        status('Finding their Team…');
+        const found = await findPersonTeam(route.person, route.id, current);
+        if (!current()) return;
+        if (found) return openDestination({ kind: 'workspace', id: found.id, person: route.person }, found.title);
+        status('No Team entry is available for this person.');
+      });
     }
     if (route.act === 'onboarding' && consumeMenuRoute(route)) {
       if (permitted && onboarding.workspace?.owner_id === bootstrap.actor) onboarding.open();
@@ -6142,6 +6148,30 @@ function outcomePages(workspace,recorded) {
     message:$('outcome-references-status'),menuHandles:()=>!retired ? shell.handles : null,pageMax:pageMax(),viewPreference:notebookViewsOf(),denied:error=>readFailure(error).kind==='forbidden',painted:shown=>outcomePageLayout?.notes(shown),
     read:args=>pipelineView('memory_items',{owner_scope:{kind:'workspace',id:workspace},...args}),open:(ref,row)=>run(()=>openNotebook(ref.id,{opener:row}))});
 }
+// A person found everywhere may belong to a Team in another outcome. Only
+// activation looks for that Team, using the reader's existing outcome lists.
+async function findPersonTeam(person, skip, current) {
+  for (const filter of [{}, { reached: true }, { ended: true }]) {
+    let cursor = null;
+    do {
+      if (!current()) return null;
+      const page = checkedView(await api.view('workspaces', { ...filter, limit: pageMax(), ...(cursor === null ? {} : { cursor }) },
+        { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+      for (const outcome of page.items) {
+        if (!current()) return null;
+        if (outcome.id === skip) continue;
+        let members;
+        try { members = await readMembers(api, bootstrap.instance_id, outcome.id); }
+        catch (error) { if (readFailure(error).kind === 'forbidden') continue; throw error; }
+        if (members.some(member => member.actor_id === person)) return outcome;
+      }
+      if (page.next_cursor === cursor) break;
+      cursor = page.next_cursor;
+    } while (cursor !== null);
+  }
+  return null;
+}
+
 // An outcome's team, which its owner and its coordinator may change. The owner
 // cannot be removed, so the owner's chip is fixed.
 let teamPanel=null,purposeLine=null,teamInvite=null,headlessSeats=null,headlessGuardPage=null,coordinatorChoice=null,teamReadSerial=0;

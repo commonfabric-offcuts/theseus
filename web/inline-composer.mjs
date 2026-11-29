@@ -46,13 +46,15 @@ export class InlineComposer {
         panel: this.$('search-panel'), input: this.$('search-query'), list: this.$('search-results'), status: this.$('search-status'),
         tab: this.$('kind-search'), read: callbacks.search.read, scopeName: callbacks.search.scopeName,
         current: () => this.mode === 'search' && !this.root.hidden && this.root.isConnected && this.admits(),
-        open: row => {
-          this.mode = this.kind;
-          // The destination owns focus after activation.
-          this.popped = false;
-          this.sheet?.close();
-          this.paintKind();
-          return callbacks.search.open(row);
+        open: (row, options) => {
+          if (!options.newTab) {
+            this.mode = this.kind;
+            // An in-place destination owns focus after activation.
+            this.popped = false;
+            this.sheet?.close();
+            this.paintKind();
+          }
+          return callbacks.search.open(row, options);
         },
       });
       this.searchInput = new PencilInput(this, { field: this.search.input });

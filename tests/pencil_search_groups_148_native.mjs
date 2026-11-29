@@ -54,6 +54,8 @@ async function verify(page, origin, run) {
   assert.equal(await options.count(), 6);
   await capture('Counts and Show all');
   await query.press('ArrowUp');
+  assert.equal(await query.getAttribute('aria-activedescendant'), await page.getByRole('option', { name: 'Search everywhere', exact: true }).getAttribute('id'));
+  await query.press('ArrowUp');
   assert.equal(await query.getAttribute('aria-activedescendant'), await showAll.getAttribute('id'));
   await query.press('Enter');
   const showMore = group.getByRole('option', { name: 'Show more', exact: true });
@@ -119,6 +121,7 @@ async function verify(page, origin, run) {
     hold = new Promise(resolve => { release = resolve; });
     await query.fill('ridge');
     await showAll.waitFor();
+    await query.press('ArrowUp');
     await query.press('ArrowUp');
     const selectionPage = page.waitForRequest(request => Boolean(searchRequest(request)?.more));
     await query.press('Enter');
