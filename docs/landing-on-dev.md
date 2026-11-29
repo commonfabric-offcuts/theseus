@@ -33,6 +33,12 @@ described in [the deploy reference](tools.md#deploy-toolsdeploypy).
 
 ## When the machine stops
 
+The machine retries GitHub reads that hit HTTP 502, HTTP 504, or a connection
+reset after delays of 5, 15, and 30 seconds. After a merge error it reads the
+pull request again. A recorded merge continues to deployment once its parents
+and tree match the landing. A transient error allows one more merge attempt
+when the request is still open at the approved head and expected base.
+
 A missing or changed input, wrong binding, stale review, disallowed path
 or inconsistent live base stops the run. The whole Node comparison stops for
 a new failure, a changed failure cause or a formerly passing case that ceased

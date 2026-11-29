@@ -23,9 +23,11 @@ if s['approved_head'] != sys.argv[2] or s['review_head'] != sys.argv[2]:
              % (sys.argv[2][:8], s['approved_head'][:8], s['review_head'][:8]))
 PY
 W=$(spec "$F" wt)
-cd "$CLONE" && git fetch -q "$REMOTE" "$RB" "$HEAD" 2>/dev/null
-[ "$(git rev-parse FETCH_HEAD 2>/dev/null)" = "$HEAD" ] || git fetch -q "$REMOTE" "$HEAD"
-git fetch -q "$REMOTE" "$RB"; [ "$(git rev-parse FETCH_HEAD)" = "$LIVE" ] || { echo "STOP: $RB is $(git rev-parse FETCH_HEAD | cut -c1-8), not $LIVE"; exit 2; }
+github_fetch() { /usr/bin/python3 -I "$K/github_commands.py" git fetch -q "$REMOTE" "$@"; }
+cd "$CLONE" || exit 2
+github_fetch "$HEAD" || { echo "STOP: cannot fetch approved head $HEAD"; exit 2; }
+github_fetch "$RB" || { echo "STOP: cannot fetch release branch $RB"; exit 2; }
+[ "$(git rev-parse FETCH_HEAD)" = "$LIVE" ] || { echo "STOP: $RB is $(git rev-parse FETCH_HEAD | cut -c1-8), not $LIVE"; exit 2; }
 [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
 cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
 git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?

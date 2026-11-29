@@ -7,7 +7,8 @@ from pathlib import Path
 # MERGE-BODY.txt), with this seat's settings from config.py. --preflight stops before any effect.
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
-import config, decisions, execution_compare, runner_visible  # noqa: E402
+import config, decisions, execution_compare, github_commands, runner_visible  # noqa: E402
+from github_commands import run  # noqa: E402
 OUT = Path(sys.argv[1]).resolve()
 SETTINGS = config.load()
 CO = Path(SETTINGS['coordinator']); SHIP = Path(SETTINGS['ship']); LIVE = Path(SETTINGS['live']); LANDDIR = Path(SETTINGS['work'])
@@ -21,11 +22,22 @@ PREFLIGHT = '--preflight' in sys.argv
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
-def run(argv):
-    r = subprocess.run(argv, capture_output=True, text=True)
-    if r.returncode: raise RuntimeError(str((argv, r.returncode, r.stdout[-2000:], r.stderr[-2000:])))
-    return r.stdout
 def git(*args): return run(['git', '-C', str(WT), *args]).strip()
+def github_git(repo, *args):
+    return github_commands.read_command(['git', '-C', str(repo), *args]).strip()
+
+def read_pr():
+    return json.loads(github_commands.read_command([
+        'gh', 'pr', 'view', str(PR), '--repo', REPO, '--json',
+        'number,state,headRefOid,baseRefName,baseRefOid,mergeable,mergeCommit',
+    ]))
+
+def read_merge(merge):
+    github_git(WT, '-c', 'core.hooksPath=/dev/null', 'fetch', '--no-tags', REMOTE, merge)
+    github_git(LIVE, '-c', 'core.hooksPath=/dev/null', 'core.fsmonitor=false',
+               'fetch', '--no-tags', REMOTE, merge)
+    return git('show', '-s', '--format=%P', merge).split(), git('rev-parse', merge+'^{tree}')
+
 def item(name):
     raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
     return json.JSONDecoder().raw_decode(raw)[0]['item']
@@ -72,10 +84,10 @@ try:
     assert _mb==BASE or git('rev-parse',_mb+'^{tree}')==git('rev-parse',BASE+'^{tree}'), ('live moved with a different tree; carry first', _mb)
     assert run(['git','-C',str(LIVE),'rev-parse','HEAD']).strip() == BASE, 'live is not at BASE'
     assert not run(['git','-C',str(LIVE),'status','--porcelain','--untracked-files=no']).strip()
-    assert git('ls-remote',REMOTE,'refs/heads/'+BRANCH).split()[0] == BASE
+    assert github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0] == BASE
     latest = json.loads(run(CLI+['releases','--limit','1']))['items'][0]
     assert latest['release']==RELEASE-1 and latest['commit']==BASE, latest
-    pr=json.loads(run(['gh','pr','view',str(PR),'--repo',REPO,'--json','number,state,headRefOid,baseRefName,mergeable']))
+    pr=read_pr()
     save('PR-BEFORE.json',pr)
     assert pr['state']=='OPEN' and pr['headRefOid']==SOURCE and pr['baseRefName']==BRANCH, pr
     guard=json.loads((CO/SPEC['guard']).read_text())
@@ -212,15 +224,13 @@ try:
         _stage=item('ITEM-STAGE-PREMERGE.json')['stage']['stage_id']
         assert _stage in (('combine','checks') if REUSE_COMBINE else ('wait',)), ('the piece left Wait before the merge; nothing was merged', _stage)
     phase='merge'
-    print(run(['gh','pr','merge',str(PR),'--repo',REPO,'--merge','--match-head-commit',SOURCE,
-               '--subject',TITLE,'--body-file',str(OUT/'MERGE-BODY.txt')]),flush=True)
-    pr=json.loads(run(['gh','pr','view',str(PR),'--repo',REPO,'--json','number,state,headRefOid,baseRefName,mergeCommit']))
-    save('MERGED.json',pr);assert pr['state']=='MERGED' and pr['headRefOid']==SOURCE
-    # Every push and release keeps its producer; it reports independently of admission.
-    merge=pr['mergeCommit']['oid'];git('-c','core.hooksPath=/dev/null','fetch','--no-tags',REMOTE,merge)
-    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',REMOTE,merge])
-    assert git('show','-s','--format=%P',merge).split()==[BASE,SOURCE]
-    assert git('rev-parse',merge+'^{tree}')==TREE
+    pr=github_commands.merge_pull(
+        ['gh', 'pr', 'merge', str(PR), '--repo', REPO, '--merge', '--match-head-commit', SOURCE,
+         '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
+        read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
+    )
+    save('MERGED.json',pr)
+    merge=pr['mergeCommit']['oid']
     items,commits=releases.shipped(run(releases.log_argv(WT,BASE,merge)));assert items==ITEMS,items
     save('TRAIN.json',{'pr':PR,'merge_commit':merge,'merged_tree':TREE,'kind':KIND,
          'items':[{'item':n,'approved_head':SOURCE,'review':REVIEW} for n in ITEMS],'hosted_run':None,'judgment':JUDGMENT})
@@ -248,7 +258,8 @@ try:
         if host_policy['kind']=='restart': wait_boundary(ship)
         phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
-        deployment.deploy(config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=train.GhCli())
+        github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
+        deployment.deploy(config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
 except BaseException as error:
     if not (PREFLIGHT and isinstance(error, SystemExit)):
