@@ -108,7 +108,7 @@ class TemplateCatalogue(unittest.TestCase):
                      {'workspace_id': 'w1'}, {'workspace_revision': self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]})
         kept = self.sql('SELECT agent_id,role,template_id FROM hosted_seats')
         self.assertEqual(migrate(self.path, 'test-instance', self.binding, target=before)['schema_version'], before)
-        self.assertEqual(migrate(self.path, 'test-instance', self.binding)['schema_version'], after)
+        self.assertEqual(migrate(self.path, 'test-instance', self.binding, target=after)['schema_version'], after)
         self.assertEqual(self.sql('SELECT agent_id,role,template_id FROM hosted_seats'), kept)
         self.assertEqual(self.sql('SELECT model,reasoning_effort FROM hosted_seats'), [(None, None)])
         self.sql("UPDATE hosted_seats SET model='gpt-6.1-terra',reasoning_effort='high'")
