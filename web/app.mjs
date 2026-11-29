@@ -4690,6 +4690,19 @@ async function initialize() {
     instanceId: bootstrap.instance_id,
     notebook: { api, bootstrap, mayWrite: memoryAnswer.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
+    search: {
+      read: async (query, kinds, limit, current) => checkedView(await api.view('search',
+        { query, workspace_id: topic.workspace_id, kinds, limit }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id),
+      open: result => run(() => {
+        const target = parseRoute(new URL(result.url, location.href));
+        if (target.kind !== 'topic') return;
+        if (target.message) {
+          if (result.match.field === 'message') target.land = true;
+          else { target.message = result.match.dossier_id; target.land = 'dossier'; }
+        }
+        return openDestination(target, result.title, $('new-message'));
+      }),
+    },
     images: topicImages, imageBytes,
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),

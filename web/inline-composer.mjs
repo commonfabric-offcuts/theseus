@@ -14,7 +14,8 @@ import { composerWidth } from './composer-width.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
-import { pencilKey, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
+import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
+import { PencilSearch } from './pencil-search.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
@@ -39,7 +40,25 @@ export class InlineComposer {
       this.noteTarget = value; this.paintStatus();
     });
     this.kinds = ['message', 'note-card'];
-    for (const [index, kind] of this.kinds.entries()) {
+    if (!cardReply && callbacks.search) {
+      this.kinds.push('search');
+      this.search = new PencilSearch({
+        panel: this.$('search-panel'), input: this.$('search-query'), list: this.$('search-results'), status: this.$('search-status'),
+        tab: this.$('kind-search'), read: callbacks.search.read,
+        current: () => this.mode === 'search' && !this.root.hidden && this.root.isConnected && this.admits(),
+        open: row => {
+          this.mode = this.kind;
+          // The destination owns focus after activation.
+          this.popped = false;
+          this.sheet?.close();
+          this.paintKind();
+          return callbacks.search.open(row);
+        },
+      });
+      this.searchInput = new PencilInput(this, { field: this.search.input });
+      this.search.input.addEventListener('keydown', event => pencilModeTab(event, this));
+    }
+    for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
       button?.addEventListener('click', () => this.chooseKind(kind));
       button?.addEventListener('keydown', event => {
@@ -50,14 +69,16 @@ export class InlineComposer {
           return;
         }
         if (event.key === 'Escape' && !this.sheet?.open) {
-          event.preventDefault(); event.stopPropagation(); this.field.focus(); return;
+          event.preventDefault(); event.stopPropagation(); this.mainField().focus(); return;
         }
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? this.kinds.length - 1
-          : event.key === 'ArrowRight' ? Math.min(index + 1, this.kinds.length - 1)
+        const kinds = this.kinds.filter(kind => !this.$('kind-' + kind).disabled);
+        const index = kinds.indexOf(kind);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
+          : event.key === 'ArrowRight' ? Math.min(index + 1, kinds.length - 1)
           : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : null;
         if (next === null) return;
         event.preventDefault(); event.stopPropagation();
-        if (!event.repeat && next !== index && this.chooseKind(this.kinds[next])) this.$('kind-' + this.kinds[next]).focus();
+        if (!event.repeat && next !== index && this.chooseKind(kinds[next], { fromStrip: true })) this.$('kind-' + kinds[next]).focus();
       });
     }
     // The Reader's composer, with no message above it (docs/reader.md).
@@ -90,7 +111,7 @@ export class InlineComposer {
       if (this.sheet.open) return; // A newer opening owns a delayed close event.
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
-      const popped = this.popped; this.popped = false; this.opening = Symbol(); this.kind = this.defaultKind(); this.noteTarget = '';
+      const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
@@ -178,7 +199,7 @@ export class InlineComposer {
   dispose() {
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
-    this.pencilInput?.dispose();
+    this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
   }
   admits(p = this.presentation, editor = this.editor) { return Boolean(!this.disposed && editor && this.callbacks.admits(p, editor)); }
@@ -195,11 +216,18 @@ export class InlineComposer {
   }
   // Every opening starts on Dossier; a Note takes a press (item 925).
   defaultKind() { return 'message'; }
-  chooseKind(kind) {
-    if (!this.callbacks.notebook || (kind !== 'message' && this.callbacks.notebook.mayWrite !== true) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind)) return false;
-    this.kind = kind; this.bar.close(); this.images?.close(); this.input?.mentions?.close();
+  mainField() { return this.mode === 'search' ? this.search.input : this.field; }
+  chooseKind(kind, { fromStrip = false } = {}) {
+    if ((!this.callbacks.notebook && !this.search) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
+        kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
+    const switchedField = (this.mode === 'search') !== (kind === 'search');
+    this.mode = kind;
+    if (kind !== 'search') this.kind = kind;
+    this.bar.close(); this.images?.close(); this.input?.mentions?.close();
     if (kind === 'note-card') this.loadNotePages();
-    this.paintStatus(); return true;
+    this.paintStatus();
+    if (switchedField && !fromStrip) this.mainField().focus({ preventScroll: true });
+    return true;
   }
   async loadNotePages() {
     if (!this.callbacks.notebook?.pages) return;
@@ -216,22 +244,30 @@ export class InlineComposer {
   }
   paintKind() {
     const note = this.kind !== 'message';
-    // A Note is written on the Notebook's paper (prototype, paper-flight.css).
-    document.getElementById('inline-composer')?.setAttribute('data-kind', this.kind);
-    const canChoose = this.callbacks.notebook?.mayWrite === true;
+    const canNote = this.callbacks.notebook?.mayWrite === true;
+    const canChoose = canNote || Boolean(this.search);
+    const mode = this.mode ?? this.kind;
+    const searching = mode === 'search';
+    // A Note is written on the Notebook's paper (paper-flight.css).
+    document.getElementById('inline-composer')?.setAttribute('data-kind', mode);
+    if (this.search) {
+      this.root.toggleAttribute('data-searching', searching);
+      this.search.setActive(searching);
+    }
     this.$('kind').hidden = !canChoose;
     for (const kind of this.kinds) {
       const button = this.$('kind-' + kind);
-      button.setAttribute('aria-selected', String(kind === this.kind)); button.tabIndex = kind === this.kind ? 0 : -1;
-      button.disabled = this.pageBusy() || (kind !== 'message' && !canChoose);
+      button.setAttribute('aria-selected', String(kind === mode)); button.tabIndex = kind === mode ? 0 : -1;
+      button.hidden = kind === 'note-card' && !canNote;
+      button.disabled = this.pageBusy() || button.hidden;
     }
     if (!this.cardReply) {
       const panel = this.$('mode-panel'), status = this.$('mode-status');
       status.hidden = !canChoose;
       if (canChoose) {
-        const tab = this.$('kind-' + this.kind);
+        const tab = this.$('kind-' + mode);
         panel.setAttribute('role', 'tabpanel');
-        panel.setAttribute('aria-labelledby', tab.id);
+        panel.setAttribute('aria-labelledby', this.$('kind-' + this.kind).id);
         const words = tab.textContent + ' mode';
         if (status.textContent !== words) status.textContent = words;
       } else {
@@ -244,7 +280,7 @@ export class InlineComposer {
     if (note) for (const name of ['who-panel', 'writing-to']) this.$(name).hidden = true;
     const select = this.$('note-page');
     if (select) {
-      select.hidden = !note || this.callbacks.notebook?.mayWrite !== true; select.disabled = this.pageBusy();
+      select.hidden = searching || !note || !canNote; select.disabled = this.pageBusy();
       const pages = [{ id: '', name: 'New page' }, ...this.notePages];
       // A removed choice remains named until the person changes it: pressing
       // Add card must refuse, never silently create a different page.
@@ -252,7 +288,7 @@ export class InlineComposer {
       select.replaceChildren(...pages.map(page => { const option = document.createElement('option'); option.value = page.id; option.textContent = page.name; return option; }));
       select.value = this.noteTarget;
     }
-    this.$('writing-title').textContent = this.cardReply ? 'Reply' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message';
+    this.$('writing-title').textContent = this.cardReply ? 'Reply' : searching ? 'Search this outcome' : note ? this.noteTarget ? 'Add a Notebook card' : 'New Notebook page' : 'New message';
     this.field.setAttribute('aria-label', this.cardReply ? 'Reply' : note ? 'Note' : 'New message');
     if (note) this.$('send').querySelector('.send-word').textContent = this.noteTarget ? 'Add card' : 'Start page';
   }
@@ -389,7 +425,7 @@ export class InlineComposer {
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
   show(p) {
-    if (this.presentation !== p) { this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = []; }
+    if (this.presentation !== p) { this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = []; }
     if (this.sheet?.open && this.presentation !== p) this.sheet.close();
     this.presentation = p; this.root.hidden = false;
     this.useLayout(p.editors.reply.context.instanceId);
@@ -589,7 +625,7 @@ export class InlineComposer {
   }
   async send() {
     const p = this.presentation, editor = this.editor, opening = this.opening;
-    if (!this.admits(p, editor) || this.state().sendDisabled) return;
+    if (this.mode === 'search' || !this.admits(p, editor) || this.state().sendDisabled) return;
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
