@@ -107,8 +107,8 @@ try {
     await section(page, oldest).waitFor();
     const selector = '#messages .reply-stack[data-stack="' + oldest + '"]';
     await page.waitForFunction(sel => {
-      const stack = document.querySelector(sel), y = stack?.getBoundingClientRect().top;
-      return Number.isFinite(y) && y >= -2 && y < innerHeight / 2;
+      const title = document.querySelector(sel + ' .stack-name'), y = title?.getBoundingClientRect().top;
+      return Number.isFinite(y) && y >= 0 && y < innerHeight / 2;
     }, selector);
     await section(page, oldest).locator('[data-id="' + unread + '"], [data-id="' + unreadAgain + '"]').first().waitFor({ state: 'attached' });
     await page.screenshot({ path: join(out, 'older-unread-dossier.png'), animations: 'disabled' });

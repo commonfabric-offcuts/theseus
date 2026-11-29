@@ -757,7 +757,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, preview = null }) {
+function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, preview = null, moreReplies = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -805,7 +805,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   });
   const meta = piece('meta', () => element(doc, 'span', 'stack-meta'));
   const count = piece('count', () => element(doc, 'span', 'stack-count'));
-  detailText(count, `${head.count} ${replies(head.count)}`);
+  detailText(count, `${head.count} ${replies(head.count)}${moreReplies ? ' shown' : ''}`);
   const repliers = head.repliers.length ? piece('repliers', () => element(doc, 'span', 'stack-repliers')) : null;
   if (repliers) detailText(repliers, ` · ${head.repliers.map(nameOf).join(', ')}`);
   const checking = state.checking.get(stack.id);
@@ -1097,8 +1097,9 @@ function paintStack(section, stack, byId, context) {
     p.preview = coverPreview(doc, cover, coverContext);
     p.previewKey = key;
   }
+  const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
-    discloseNew: level === 'folded' && !state.only, preview: coverClosed ? p.preview : null });
+    discloseNew: level === 'folded' && !state.only, preview: coverClosed ? p.preview : null, moreReplies: Boolean(loadEarlier) });
   section.dataset.coverClosed = String(coverClosed);
   p.toggle.dataset.state = level;
   Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(!separate && !whole && coordination && level === 'head' && state.renaming !== stack.id && !stack.replies.some(item => item.yours?.note === true || state.writing.has(item.id))) });
@@ -1135,7 +1136,6 @@ function paintStack(section, stack, byId, context) {
     }
   }
   const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen });
-  const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
   if (loadEarlier && (drawnOpen || single)) {
     const button = line(section, 'earlier-replies', () => {
       const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');

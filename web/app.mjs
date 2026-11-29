@@ -3709,9 +3709,10 @@ async function landAtDossierHeader(root, offset = null, wanted = null) {
   }
   const section = dossierSection(root);
   if (!section) return false;
-  const list = $('messages'), top = offset ?? 12;
+  const list = $('messages'), top = offset ?? 16;
+  const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
-  window.scrollBy({ top: holdRoom(list, section, top, undefined, true), behavior: 'instant' });
+  window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   rememberListAnchor(true);
   return true;
 }
