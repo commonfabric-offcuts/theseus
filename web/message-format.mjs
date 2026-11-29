@@ -1071,8 +1071,8 @@ export function composeFormattedWords(host, text, revision, parts) {
 // one passage, shown as a block. A passage never cuts a link, code or a
 // mark: the sentences one spans join, as the line's own reading says. images, for a Notebook page: images.of(line)
 // names the image a line puts there, and that line is a passage of its own holding images.node(image, doc).
-export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false } = {}) {
-  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply }))) return;
+export function drawPassages(host, body, doc = globalThis.document, { meter, copyFences = false, images = null, struck = null, showChanges = true, displayRules = [], notebook = false, replyBasis, agentReply = false, afterDraw } = {}) {
+  if (deferFencePaint(host, () => drawPassages(host, body, doc, { meter, copyFences, images, struck, showChanges, displayRules, notebook, replyBasis, agentReply, afterDraw }))) return;
   body = String(body ?? '');
   host.replaceChildren();
   const basis = notebook ? null : replyBasisPresentation(body, { replyBasis, agentReply });
@@ -1129,6 +1129,7 @@ export function drawPassages(host, body, doc = globalThis.document, { meter, cop
   if (showChanges) { strike(host, struck); mark(host, struck?.added); }
   DRAWN.set(host, body);
   DISPLAY_RULES.set(host, displayRules);
+  afterDraw?.();
 }
 
 // Words a person had read that its agent author's edit took away (item 614,
