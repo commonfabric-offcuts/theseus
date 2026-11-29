@@ -46,7 +46,10 @@ its name and a tooltip, 44px to touch on a phone, beside Check confirmation.
   as every read of someone else's reply is. A reply whose send is recorded
   committed went, so it is refused `ALREADY_SENT`, either way. A send under
   way on this page is the page's to wait for: it offers no Set aside then.
-- A reply set aside whose send later shows committed is simply sent.
+- While a reply is set aside, Core refuses its `message.send` with
+  `REPLY_SET_ASIDE` before publishing. The refusal leaves the original send
+  identity available. Undo lets the person send the same prepared reply.
+  A reply with an already committed send still appears as sent.
 
 ### How it is recorded, with no schema step
 
