@@ -6833,18 +6833,28 @@ test('925 two choices use one writing field, keep caret and default to Message o
   assert.equal((html.match(/id="inline-kind-[^"]+"[^>]*role="tab"/g) ?? []).length, 2);
 });
 
-test('894 radio arrows and Home/End select, focus and wrap with one tab stop', () => {
+test('894 pencil arrows and Home/End select tabs and stop at the ends', () => {
   const f = pencil894();
   const press = (from, key, to) => {
     let stopped = false;
-    assert.equal(typeof f.get('inline-kind-' + from).handlers.keydown, 'function', 'radio keys are wired');
-    f.get('inline-kind-' + from).handlers.keydown({ key, preventDefault() { stopped = true; }, stopPropagation() {} });
-    assert.ok(stopped); assert.equal(f.document.activeElement, f.get('inline-kind-' + to));
-    assert.equal(f.get('inline-kind-' + to).tabIndex, 0);
-    for (const kind of ['message', 'note-card'].filter(k => k !== to)) assert.equal(f.get('inline-kind-' + kind).tabIndex, -1);
+    const startingTab = f.get('inline-kind-' + from);
+    startingTab.focus();
+    startingTab.handlers.keydown({ key, preventDefault() { stopped = true; }, stopPropagation() {} });
+    assert.equal(stopped, true);
+    const selectedTab = f.get('inline-kind-' + to);
+    assert.equal(f.document.activeElement, selectedTab);
+    assert.equal(selectedTab.getAttribute('aria-selected'), 'true');
+    assert.equal(selectedTab.tabIndex, 0);
+    const otherTab = f.get('inline-kind-' + (to === 'message' ? 'note-card' : 'message'));
+    assert.equal(otherTab.getAttribute('aria-selected'), 'false');
+    assert.equal(otherTab.tabIndex, -1);
   };
-  press('message', 'ArrowLeft', 'note-card'); press('note-card', 'ArrowRight', 'message');
-  press('message', 'ArrowDown', 'note-card'); press('message', 'End', 'note-card'); press('note-card', 'Home', 'message');
+  press('message', 'ArrowLeft', 'message');
+  press('message', 'ArrowRight', 'note-card');
+  press('note-card', 'ArrowRight', 'note-card');
+  press('note-card', 'ArrowLeft', 'message');
+  press('message', 'End', 'note-card');
+  press('note-card', 'Home', 'message');
 });
 
 for (const kind of ['note-card']) test(`894 ${kind} sends only memory.create and opens the intended view after confirmed save`, async () => {
