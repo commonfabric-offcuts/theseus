@@ -8,9 +8,11 @@ import sys
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
-from aim_next.migrations import migrate
+from aim_next.migrations import STEPS, migrate
 from aim_next.profile import write_profile
+from aim_next.search_index import SEARCH_UP
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
 
@@ -67,11 +69,12 @@ class SearchCase(ReaderCase):
                                     target={'message_id': root}, expected={'message_revision': 1}))
         messages = self.sql('SELECT * FROM messages ORDER BY seq')
         revisions = self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision')
-        self.assertTrue(migrate(self.path, 'test-instance', self.binding, '73')['migrated'])
+        previous, current = next((before, after) for before, after, up, _, _ in STEPS if up is SEARCH_UP)
+        self.assertTrue(migrate(self.path, 'test-instance', self.binding, previous)['migrated'])
         self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name GLOB 'search_*'"), [])
         self.assertEqual(self.sql('SELECT * FROM messages ORDER BY seq'), messages)
         self.assertEqual(self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision'), revisions)
-        self.assertTrue(migrate(self.path, 'test-instance', self.binding, '74')['migrated'])
+        self.assertTrue(migrate(self.path, 'test-instance', self.binding, current)['migrated'])
         self.assertEqual(self.group('oldwisteria')['total'], 0)
         self.assertEqual([hit['id'] for hit in self.group('newwisteria')['results']], [root])
 
@@ -96,6 +99,27 @@ class SearchCase(ReaderCase):
         self.committed(self.memory(actor='owner', title='Orchid', body='Pergolasecond', revision=1, draft=False))
         self.assertEqual(self.group('pergolafirst', kind='page')['total'], 0)
         self.assertEqual(self.group('pergolasecond', actor='agent-a', kind='page')['total'], 1)
+
+    def test_notebook_card_body_search_opens_the_current_saved_card(self):
+        card_id = 'c-' + 'f' * 32
+        fenced_id = 'c-' + 'd' * 32
+        marker = lambda value: '<!-- theseus-card: ' + json.dumps({
+            'id': value, 'aliases': [], 'color': None,
+        }) + ' -->'
+        body = ('## Opening card\n\nHoneysuckle.\n\n## Second card\n\n'
+                'A café with a box of rare moss.\n\n'
+                '```text\n## Fake heading\n' + marker(fenced_id) + '\n```\n\n' + marker(card_id))
+        self.committed(self.memory(actor='owner', title='Plants', body=body))
+        hit = self.group('"rare moss"', actor='agent-a', kind='page')['results'][0]
+        self.assertEqual((hit['match']['card_id'], hit['match']['revision']), (card_id, 1))
+        self.assertEqual(parse_qs(urlparse(hit['url']).query), {
+            'cards': ['memory-one'], 'view': ['cards'], 'card': [card_id],
+        })
+        self.committed(self.memory(actor='owner', title='Plants', body='## Unsaved link\n\nRare moss.',
+                                   revision=1))
+        replacement = self.group('"rare moss"', actor='agent-a', kind='page')['results'][0]
+        self.assertNotIn('card_id', replacement['match'])
+        self.assertEqual(replacement['match']['revision'], 2)
 
     def test_archive_and_trash_have_personal_search_visibility(self):
         root = self.post('Magnoliagrove')

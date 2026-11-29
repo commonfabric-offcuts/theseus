@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 from .contract import LIMITS, READABLE, Refusal, _json
 from .message_edit import mark, plain, withheld
+from .notebook_cards import matching_card
 from .search_query import marked_excerpt, match_expression
 from .stacks import StackRoots, current_acts
 from .whispers import VISIBLE
@@ -28,6 +29,8 @@ SELECT d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,
        m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms,
        CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,
        coalesce(edited.revision,1) AS revision,
+       CASE WHEN d.source='page' AND d.field='page'
+            THEN instr(highlight(search_fts,0,:open,:close),:open)-1 END AS hit_offset,
        snippet(search_fts,0,:open,:close,'…',24) AS marked
 FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
@@ -144,7 +147,7 @@ class SearchResults:
         identity = row['source_id']
         if identity not in self.pages:
             self.pages[identity] = self.db.execute(
-                'SELECT r.title,r.author_id,r.revision,r.deleted FROM memory_items p JOIN memory_revisions r '
+                'SELECT r.title,r.author_id,r.revision,r.deleted,r.body FROM memory_items p JOIN memory_revisions r '
                 'ON r.item_id=p.id AND r.revision=p.current_revision WHERE p.id=?', (identity,)).fetchone()
         page = self.pages[identity]
         if page is None or page['deleted']:
@@ -158,6 +161,11 @@ class SearchResults:
                 return None
             match['media_id'] = row['ref']
             return 'file', row['ref'], found['name'], page['author_id'], None, False, match, location
+        if row['hit_offset'] is not None:
+            card = matching_card(page['body'], row['hit_offset'] - len(page['title']) - 1)
+            if card:
+                match.update(field='card', card_id=card)
+                location = {'cards': identity, 'view': 'cards', 'card': card}
         return 'page', identity, page['title'], page['author_id'], None, False, match, location
 
     def read(self, row):
