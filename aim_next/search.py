@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import secrets
+import sqlite3
+import time
+from urllib.parse import urlencode
+
+from .contract import LIMITS, READABLE, Refusal, _json
+from .message_edit import mark, plain, withheld
+from .search_query import marked_excerpt, match_expression
+from .stacks import StackRoots, current_acts
+from .whispers import VISIBLE
+
+
+KINDS = ('dossier', 'page', 'file', 'link', 'topic', 'outcome', 'person', 'release', 'item', 'trash')
+DEFAULT_KINDS = KINDS[:-2]
+MAX_RESULTS = 30
+MAX_MATCH_ROWS = 1536
+BUDGET_SECONDS = .075
+# A message's source remains fenced by the same topic and whisper rules as a
+# normal read. Counts, grouping and cursors are built from the projected rows.
+MATCH = f"""
+SELECT d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,
+       t.title AS topic_title,t.archived,w.id AS workspace_id,w.title AS workspace_title,
+       m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms,
+       CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,
+       coalesce(edited.revision,1) AS revision,
+       snippet(search_fts,0,:open,:close,'…',24) AS marked
+FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
+LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
+LEFT JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN d.scope_id END
+LEFT JOIN messages m ON d.source IN ('message','cover','release') AND m.id=d.source_id AND m.topic_id=t.id
+LEFT JOIN message_revisions edited ON edited.message_id=m.id AND edited.revision=(
+    SELECT r.revision FROM message_revisions r WHERE r.message_id=m.id ORDER BY r.revision DESC LIMIT 1)
+WHERE search_fts MATCH :expression
+  AND (d.source NOT IN ('message','cover','release') OR (m.id IS NOT NULL AND {VISIBLE}))
+  AND (d.scope_kind='instance' OR (d.scope_kind='topic' AND t.id IS NOT NULL AND {READABLE})
+       OR (d.scope_kind='workspace' AND w.id IS NOT NULL AND (w.owner_id=:actor OR EXISTS (
+           SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))))
+  AND (:topic IS NULL OR t.id=:topic OR (d.source='person' AND (
+       EXISTS (SELECT 1 FROM topic_participants p WHERE p.topic_id=:topic AND p.actor_id=d.source_id AND p.active=1)
+       OR EXISTS (SELECT 1 FROM topics x JOIN workspaces y ON y.id=x.workspace_id
+          WHERE x.id=:topic AND (d.source_id IN (x.creator_id,y.owner_id) OR EXISTS (
+              SELECT 1 FROM workspace_members b WHERE b.workspace_id=y.id AND b.actor_id=d.source_id))))))
+  AND (:workspace IS NULL OR w.id=:workspace OR (d.source='person' AND (
+       EXISTS (SELECT 1 FROM workspace_members p WHERE p.workspace_id=:workspace AND p.actor_id=d.source_id)
+       OR EXISTS (SELECT 1 FROM workspaces x WHERE x.id=:workspace AND x.owner_id=d.source_id))))
+  AND NOT (:agent AND (d.source='page' AND EXISTS (
+       SELECT 1 FROM memory_items p JOIN memory_revisions r ON r.item_id=p.id AND r.revision=p.current_revision
+       WHERE p.id=d.source_id AND r.draft=1)))
+"""
+
+
+def _page_token(fingerprint, kind, ordinal, identity):
+    raw = _json([fingerprint, kind, ordinal, identity]).encode('utf-8')
+    return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+
+
+def _read_token(value, fingerprint, kinds):
+    try:
+        if not isinstance(value, str) or not value.isascii() or not 1 <= len(value) <= 2048:
+            raise ValueError()
+        payload = base64.b64decode(value + '=' * (-len(value) % 4), altchars=b'-_', validate=True)
+        key, kind, ordinal, identity = json.loads(payload)
+        if (key != fingerprint or kind not in kinds or type(ordinal) is not int or not 1 <= ordinal < 2**63
+                or not isinstance(identity, str) or not 1 <= len(identity) <= 450):
+            raise ValueError()
+        if _page_token(key, kind, ordinal, identity) != value:
+            raise ValueError()
+        return kind, (-ordinal, identity)
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise Refusal('INVALID_ARGUMENT', 'Use a cursor from this search and scope') from None
+
+
+def _snippet(raw, opening, closing):
+    before, found, after = raw.partition(opening)
+    match, ended, rest = after.partition(closing)
+    if not found or not ended or not match:
+        return None
+    tail = rest.replace(opening, '').replace(closing, '')
+    return marked_excerpt(before + match + tail, len(before), len(before) + len(match))
+
+
+def _label(text):
+    return ' '.join((text or '').split())[:160]
+
+
+class SearchResults:
+    def __init__(self, db, actor):
+        self.db, self.actor = db, actor
+        self.roots = StackRoots(db, actor)
+        self.acts = {}
+        self.pages = {}
+
+    def _acts(self, identity):
+        if identity not in self.acts:
+            self.acts[identity] = current_acts(self.db, self.actor, [identity], source_items=False).get(identity, {})
+        return self.acts[identity]
+
+    def _message(self, row):
+        mid, topic = row['source_id'], row['scope_id']
+        if withheld(mid):
+            return None
+        root = self.roots.root(mid)
+        acts = self._acts(root)
+        if row['source'] == 'cover' and row['field'] != 'name':
+            cover = self._acts(mid).get('cover') or {}
+            field = row['field']
+            if field == 'done':
+                shown = (cover.get('payload') or {}).get('done')
+            elif field == 'waiting':
+                waits = plain(cover.get('waiting') or [])
+                shown = waits and row['waiting_words'] == ' '.join(w['text'] + ' ' + w['default'] for w in waits)
+            else:
+                shown = cover.get(field)
+            if not shown:
+                return None
+        archived = bool(row['archived'] or acts.get('aside') is not None)
+        trashed = bool(acts.get('trashed'))
+        title = (acts.get('name') or {}).get('text') or row['topic_title']
+        group = 'trash' if trashed else row['kind']
+        identity = root if group in ('dossier', 'trash') else (row['ref'] or mid)
+        match = {'field': row['field'], 'message_id': mid, 'dossier_id': root}
+        if row['kind'] == 'release':
+            from .release_cards import card_value
+            card = card_value(self.db, mid)
+            title = (card or {}).get('payload', {}).get('title') or title
+        if row['kind'] == 'file' and not trashed:
+            media = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
+            title = media['name'] if media else title
+            match['media_id'] = row['ref']
+        return group, identity, title, row['author_id'], row['sent_ms'], archived, match, {
+            'topic': topic, 'message': mid,
+        }
+
+    def _page(self, row):
+        identity = row['source_id']
+        if identity not in self.pages:
+            self.pages[identity] = self.db.execute(
+                'SELECT r.title,r.author_id,r.revision,r.deleted FROM memory_items p JOIN memory_revisions r '
+                'ON r.item_id=p.id AND r.revision=p.current_revision WHERE p.id=?', (identity,)).fetchone()
+        page = self.pages[identity]
+        if page is None or page['deleted']:
+            return None
+        location = {row['scope_kind']: row['scope_id'], 'page': identity}
+        match = {'field': row['field'], 'page_id': identity, 'revision': page['revision']}
+        if row['kind'] == 'file':
+            found = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
+            if found is None:
+                return None
+            match['media_id'] = row['ref']
+            return 'file', row['ref'], found['name'], page['author_id'], None, False, match, location
+        return 'page', identity, page['title'], page['author_id'], None, False, match, location
+
+    def read(self, row):
+        source, key, scope = (row[name] for name in ('source', 'source_id', 'scope_id'))
+        if source in ('message', 'cover', 'release'):
+            return self._message(row)
+        if source == 'page':
+            return self._page(row)
+        match = {'field': row['field']}
+        author, updated, archived = None, None, False
+        if source == 'topic':
+            title, location = row['topic_title'], {'topic': key}
+            archived = bool(row['archived'])
+        elif source == 'outcome':
+            title, location = row['workspace_title'], {'workspace': key}
+        elif source == 'person':
+            person = self.db.execute('SELECT name,kind FROM actors WHERE id=? AND enabled=1', (key,)).fetchone()
+            if person is None:
+                return None
+            title, location = person['name'], {}
+            match.update(actor_id=key, actor_kind=person['kind'])
+        elif source == 'link':
+            link = self.db.execute('SELECT title,url,by_actor,ms FROM workspace_links WHERE seq=? AND removed=0',
+                                   (int(key),)).fetchone()
+            if link is None:
+                return None
+            title, location = link['title'] or link['url'], {'workspace': scope}
+            author, updated = link['by_actor'], link['ms']
+            match['address'] = link['url']
+        else:
+            item = self.db.execute('SELECT title,raised_by FROM pipeline_items WHERE workspace_id=? AND number=?',
+                                   (scope, int(key))).fetchone()
+            if item is None:
+                return None
+            title, location = item['title'], {'pipeline': scope, 'item': key}
+            author = item['raised_by']
+            key = scope + ':' + key
+        return row['kind'], key, title, author, updated, archived, match, location
+
+
+class Search:
+    def _search_scope(self, db, actor, args):
+        if len({'topic_id', 'workspace_id', 'everywhere'} & args.keys()) > 1:
+            raise Refusal('INVALID_ARGUMENT', 'Choose one search scope')
+        if 'topic_id' in args:
+            topic = self._topic(db, actor, args['topic_id'])
+            return {'topic': topic['id']}
+        if 'workspace_id' in args:
+            workspace = self._workspace(db, actor, args['workspace_id'])
+            return {'outcome': workspace['id']}
+        if 'everywhere' in args:
+            if args['everywhere'] is not True:
+                raise Refusal('INVALID_ARGUMENT', 'Choose everywhere explicitly')
+            return {'everywhere': True}
+        hosted = db.execute(
+            "SELECT s.workspace_id FROM hosted_seats s JOIN workspaces w ON w.id=s.workspace_id "
+            "WHERE s.agent_id=? AND s.state='ready' AND s.end_state IS NULL AND (w.owner_id=? OR EXISTS ("
+            "SELECT 1 FROM workspace_members m WHERE m.workspace_id=s.workspace_id AND m.actor_id=?))",
+            (actor, actor, actor)).fetchone()
+        if hosted:
+            return {'outcome': hosted['workspace_id']}
+        workspaces = db.execute(
+            'SELECT id FROM workspaces WHERE owner_id=? UNION SELECT workspace_id FROM workspace_members WHERE actor_id=? LIMIT 2',
+            (actor, actor)).fetchall()
+        if len(workspaces) != 1:
+            raise Refusal('INVALID_ARGUMENT', 'Choose --outcome, --topic, or --everywhere when there is no single outcome')
+        return {'outcome': workspaces[0][0]}
+
+    def _view_search(self, db, actor, args):
+        query = args.get('query')
+        expression = match_expression(query)
+        scope = self._search_scope(db, actor, args)
+        requested = args.get('kinds', list(DEFAULT_KINDS))
+        limit = args.get('limit', 10)
+        if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
+            raise Refusal('INVALID_ARGUMENT', f'Search limit must be between 1 and {MAX_RESULTS}')
+        if (not isinstance(requested, list) or not requested or len(requested) > len(KINDS) + 1
+                or any(not isinstance(kind, str) or kind not in (*KINDS, 'archived') for kind in requested)):
+            raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
+        archived_only = 'archived' in requested and 'dossier' not in requested
+        kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
+        fingerprint = hashlib.sha256(_json([self.instance_id, actor, expression, scope, kinds, archived_only]).encode()).hexdigest()
+        cursor = _read_token(args['more'], fingerprint, kinds) if 'more' in args else None
+        groups = {kind: {} for kind in ((cursor[0],) if cursor else kinds)}
+        sources = set(groups)
+        if 'trash' in sources:
+            sources.update(('dossier', 'file', 'release'))
+        opening = '‹' + secrets.token_hex(8) + '‹'
+        closing = '›' + opening[1:-1] + '›'
+        actor_kind = self._actor(db, actor)['kind']
+        params = {'expression': expression, 'actor': actor, 'agent': actor_kind == 'agent',
+                  'open': opening, 'close': closing, 'topic': scope.get('topic'), 'workspace': scope.get('outcome')}
+        for index, kind in enumerate(sorted(sources)):
+            params[f'k{index}'] = kind
+        placeholders = ','.join(f':k{index}' for index in range(len(sources)))
+        budget_finished = False
+        deadline = time.monotonic() + BUDGET_SECONDS
+
+        def expire():
+            nonlocal budget_finished
+            budget_finished |= time.monotonic() >= deadline
+            return int(budget_finished)
+
+        projector = SearchResults(db, actor)
+        db.set_progress_handler(expire, 250)
+        try:
+            statement = MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC LIMIT {MAX_MATCH_ROWS + 1}'
+            for ordinal, row in enumerate(db.execute(statement, params)):
+                if ordinal == MAX_MATCH_ROWS or expire():
+                    budget_finished = True
+                    break
+                result = projector.read(row)
+                if result is None:
+                    continue
+                group, identity, title, author, updated, archived, match, location = result
+                if group not in groups or group == 'dossier' and archived_only and not archived:
+                    continue
+                excerpt = _snippet(row['marked'], opening, closing)
+                if excerpt is None:
+                    continue
+                old = groups[group].get(identity)
+                if old:
+                    old['match']['count'] += 1
+                    continue
+                match.update(count=1, start=excerpt['start'], end=excerpt['end'])
+                words = excerpt['text']
+                if row['source'] == 'message' and row['field'] == 'message':
+                    words = mark(row['source_id'], row['revision'], words)
+                groups[group][identity] = {
+                    'id': identity, 'title': _label(title), '_ordinal': row['id'],
+                    'path': [_label(row[key]) for key in ('workspace_title', 'topic_title') if row[key]],
+                    'excerpt': words, 'match': match, 'archived': archived, 'updated_at': updated,
+                    'author': author, 'url': '?' + urlencode(location) if location else None,
+                }
+        except sqlite3.OperationalError as error:
+            if not budget_finished or str(error) != 'interrupted':
+                raise
+        finally:
+            db.set_progress_handler(None, 0)
+
+        output = []
+        group_budget = (LIMITS['summary_utf8_bytes'] - 2048) // len(groups)
+        for kind, records in groups.items():
+            rows = sorted(records.values(), key=lambda row: (-row['_ordinal'], row['id']))
+            remaining = rows if not cursor else [row for row in rows if (-row['_ordinal'], row['id']) > cursor[1]]
+            page, page_bytes = [], 0
+            for row in remaining[:limit]:
+                item_bytes = len(_json(plain(row)).encode('utf-8')) + 1
+                if page_bytes + item_bytes > group_budget:
+                    break
+                page.append(row)
+                page_bytes += item_bytes
+            more = (None if budget_finished or not page or len(remaining) <= len(page) else
+                    _page_token(fingerprint, kind, page[-1]['_ordinal'], page[-1]['id']))
+            output.append({'kind': kind, 'total': None if budget_finished else len(rows), 'more': more,
+                           'results': [{key: value for key, value in row.items() if key != '_ordinal'} for row in page]})
+        return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
+                'partial': budget_finished, 'groups': output}

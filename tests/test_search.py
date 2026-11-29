@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+import http.client
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+from aim_next.profile import write_profile
+from aim_next.server import create_server
+from reader_fixture import ReaderCase
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SearchCase(ReaderCase):
+    def post(self, body, operation=None, **args):
+        return self.committed(self.command('message.post', {'body': body, **args},
+                                           target={'topic_id': 't1'}, op=operation))['message_id']
+
+    def query(self, words, actor='owner', kinds=('dossier',), **options):
+        result = self.store.view(actor, 'search', {'query': words, 'kinds': list(kinds), **options})
+        self.assertNotIn('error', result, result)
+        return result
+
+    def group(self, words, actor='owner', kind='dossier', **options):
+        return self.query(words, actor, (kind,), **options)['groups'][0]
+
+    def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
+        a = self.post('Garden violet')
+        b = self.post('Garden violet', reply_to=a)
+        c = self.post('Garden violet')
+        group = self.group('garden viol', limit=1)
+        self.assertEqual(group['total'], 2)
+        self.assertEqual([hit['id'] for hit in group['results']], [c])
+        cursor = group['more']
+        next_page = self.group('garden viol', limit=1, more=cursor)
+        self.assertEqual(next_page['total'], 2)
+        self.assertEqual([hit['id'] for hit in next_page['results']], [a])
+        hit = next_page['results'][0]
+        self.assertEqual(hit['match']['count'], 2)
+        self.assertEqual(hit['match']['message_id'], b)
+        self.assertEqual(hit['excerpt'][hit['match']['start']:hit['match']['end']], 'Garden')
+        self.assertEqual(self.store.view('agent-a', 'search', {
+            'query': 'garden viol', 'kinds': ['dossier'], 'more': cursor,
+        })['error']['code'], 'INVALID_ARGUMENT')
+
+    def test_message_create_edit_and_retract_update_one_indexed_source(self):
+        root = self.post('Oldtopiary')
+        one = self.group('oldtop')
+        self.assertEqual([hint['id'] for hint in one['results']], [root])
+        self.committed(self.command('message.edit', {'body': 'Newtopiary'},
+                                    target={'message_id': root}, expected={'message_revision': 1}))
+        self.assertEqual(self.group('oldtop')['total'], 0)
+        self.assertEqual(self.group('newtop', actor='agent-a')['total'], 1)
+        self.committed(self.command('message.retract', target={'message_id': root}))
+        self.assertEqual(self.group('newtop')['total'], 0)
+
+    def test_private_whispers_and_edit_holds_do_not_affect_hidden_results_or_totals(self):
+        whisper = self.post('Asterprivate', whisper=True, addressees=['agent-a'])
+        public = self.post('Asterheld')
+        self.assertEqual(self.group('asterprivate', actor='agent-a')['results'][0]['id'], whisper)
+        self.assertEqual(self.group('asterprivate', actor='agent-b')['total'], 0)
+        self.assertEqual(self.group('asterprivate', actor='outsider', everywhere=True)['total'], 0)
+        self.committed(self.command('message.edit_open', {'holder': 'laptop'},
+                                    target={'message_id': public}))
+        self.assertEqual(self.group('asterheld', actor='agent-a')['total'], 0)
+        self.assertEqual(self.group('asterheld')['total'], 1)
+
+    def test_pages_follow_current_revisions_and_hide_drafts_from_agents(self):
+        self.committed(self.memory(actor='owner', title='Orchid', body='Pergolafirst', draft=True))
+        self.assertEqual(self.group('pergolafirst', kind='page')['total'], 1)
+        self.assertEqual(self.group('pergolafirst', actor='agent-a', kind='page')['total'], 0)
+        self.committed(self.memory(actor='owner', title='Orchid', body='Pergolasecond', revision=1, draft=False))
+        self.assertEqual(self.group('pergolafirst', kind='page')['total'], 0)
+        self.assertEqual(self.group('pergolasecond', actor='agent-a', kind='page')['total'], 1)
+
+    def test_archive_and_trash_have_personal_search_visibility(self):
+        root = self.post('Magnoliagrove')
+        through = self.sql('SELECT seq FROM messages WHERE id=?', (root,))[0][0]
+        self.committed(self.command('stack.aside', {'through': through}, target={'message_id': root},
+                                    expected={'aside_revision': 0}))
+        archived = self.group('magnoliagrove', kind='archived')
+        self.assertTrue(archived['results'][0]['archived'])
+        self.committed(self.command('stack.trash', {'trashed': True}, target={'message_id': root},
+                                    expected={'trash_revision': 0}))
+        self.assertEqual(self.group('magnoliagrove')['total'], 0)
+        self.assertEqual(self.group('magnoliagrove', kind='trash')['total'], 1)
+        self.assertEqual(self.group('magnoliagrove', actor='agent-a')['total'], 1)
+
+    def test_cutoff_reports_partial_without_claiming_an_exact_total(self):
+        self.post('Asterbudget')
+        with patch('aim_next.search.BUDGET_SECONDS', 0):
+            answer = self.query('asterbudget')
+        self.assertTrue(answer['partial'])
+        self.assertIsNone(answer['groups'][0]['total'])
+        self.assertIsNone(answer['groups'][0]['more'])
+        self.assertEqual(self.group('asterbudget')['total'], 1)
+
+    def test_cover_link_and_release_notes_resolve_to_their_current_records(self):
+        root = self.post('Clematis')
+        self.committed(self.command('stack.cover', {'stands': 'Climbingroses'},
+                                    target={'message_id': root}, expected={'cover_revision': 0}))
+        cover = self.group('climbingros')['results'][0]
+        self.assertEqual((cover['id'], cover['match']['field']), (root, 'stands'))
+
+        destination = 'https://example.test/rosedirectory'
+        args = {'url': destination, 'title': 'Rose reference', 'removed': False}
+        self.committed(self.command('workspace.link_set', args, {'workspace_id': 'w1'}, {'link_revision': 0}))
+        link = self.group('rosedirectory', kind='link')['results'][0]
+        self.assertEqual(link['match']['address'], destination)
+        self.committed(self.command('workspace.link_set', dict(args, removed=True),
+                                    {'workspace_id': 'w1'}, {'link_revision': 1}))
+        self.assertEqual(self.group('rosedirectory', kind='link')['total'], 0)
+
+        release_number = 9
+        self.store.record_release({'release': release_number, 'commit': 'a' * 40, 'items': [125],
+                                   'deployed_at': '2026-11-29T07:54:00-08:00', 'source': 'deploy'})
+        release = self.post('Release 9 includes Orchardbridge', operation='owner-dossier-9-125')
+        self.assertEqual(self.group('orchardbridge', kind='release')['results'][0]['id'], release)
+
+    def test_new_scope_or_different_query_cannot_use_an_old_cursor(self):
+        self.post('Lilycursor')
+        self.post('Lilycursor')
+        cursor = self.group('lilycursor', limit=1)['more']
+        for overrides in ({'query': 'different'}, {'topic_id': 't1'}):
+            args = {'query': 'lilycursor', 'kinds': ['dossier'], 'more': cursor, **overrides}
+            self.assertEqual(self.store.view('owner', 'search', args)['error']['code'], 'INVALID_ARGUMENT')
+
+    def test_cli_and_http_read_the_same_scope_and_results(self):
+        self.post('Lavendertransports')
+        profile = self.path.parent / 'search.profile.json'
+        write_profile(profile, str(self.path), 'test-instance', 'owner', binding=self.binding)
+        process = subprocess.run([
+            sys.executable, '-I', str(ROOT / 'bin' / 'aim-next'), '--profile', str(profile),
+            'search', 'lavendertran', '--topic', 't1', '--kinds', 'dossier', '--json',
+        ], check=True, capture_output=True, text=True)
+        cli = json.loads(process.stdout)
+        server = create_server(lambda: self.store, 'test-instance', 'owner', ROOT / 'web',
+                               token='fixture-search-session')
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection(*server.server_address, timeout=3)
+            try:
+                connection.request('POST', '/api/view', json.dumps({
+                    'name': 'search', 'args': {'query': 'lavendertran', 'topic_id': 't1', 'kinds': ['dossier']},
+                }), {'Authorization': 'Bearer fixture-search-session', 'Origin': server.origin,
+                     'Content-Type': 'application/json', 'X-AIM-Read-Class': 'background'})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                answer = json.loads(response.read())
+            finally:
+                connection.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.assertEqual(cli, answer)
+        self.assertEqual(cli['groups'][0]['total'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

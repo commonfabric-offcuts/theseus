@@ -888,6 +888,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # Every view, and how a whisper is kept from anyone outside it (spec §6). A new
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
+    "search": "FTS matches are admitted through topic reach and VISIBLE before snippets, grouping and totals; active Edit words are withheld from agents",
     "release_card": "current metadata index; _source/_message_access checks message visibility before any typed words, with shared exposure and removal boundary",
     "current_rule": "outcome membership before current or exact-operation policy history; stored public source references contain no whisper words",
     "work_context": "readable outcome/piece/topic scope before bounded rule, stage, check and source metadata; no message words are selected",
@@ -952,6 +953,8 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/search.py": ("indexed search candidates are scoped by READABLE and VISIBLE before projection", 1),
+    "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),
     "aim_next/current_rule.py": ("source metadata after _message_access, selecting private_to and outcome only to refuse private or cross-outcome policy sources; current public words are read through the existing source guard afterward", 1),
     "aim_next/cover_refresh.py": ("first-cover recipient lookup follows _acted_message and current-root admission, then walks only requester-visible MEMBERS and reads the last agent reply's author; candidate enabled/access/root checks remain; the existing completion lookup follows the guarded changed-write path and reads only immutable message metadata", 2),
