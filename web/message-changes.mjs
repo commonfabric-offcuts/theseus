@@ -26,10 +26,10 @@ export class MessageChanges {
 
 // Span button because a feed card is itself a button. Reader uses the same
 // control. Stop the event before card/dossier activation or Return-to-quote.
-export function editChangeMark(doc, edited, changes = null) {
+export function editChangeMark(doc, edited, changes = null, prefix = '') {
   if (!edited) return null;
   const mark = doc.createElement('span');
-  mark.className = 'message-edited'; mark.append('Edited');
+  mark.className = 'message-edited'; mark.append(prefix + 'Edited');
   if (!changes?.struck) return mark;
   const toggle = doc.createElement('span');
   toggle.className = 'message-changes-toggle';

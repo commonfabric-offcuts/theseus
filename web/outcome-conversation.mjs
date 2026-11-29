@@ -2,6 +2,7 @@
 // ordinary topic page (835); Core still owns its coordinator and routing rules.
 import { WRITING_FIELDS, noWriting } from './editor.mjs';
 import { terminalQuestion } from './question-state.mjs';
+import { authorTimeAnchor } from './card-detail-dom.mjs';
 
 const element = (doc, tag, props = {}, ...children) => {
   const node = doc.createElement(tag);
@@ -60,7 +61,7 @@ export function paintAsksYou(author, message, waits, reader, doc = document) {
       !(waits ?? []).some(wait => wait.on === reader && wait.ask_message_id === message?.id)) { previous?.remove(); return; }
   if (previous) return;
   const label = element(doc, 'span', { className: 'topic-state mine asks-you', textContent: 'Asks you' });
-  author.insertBefore(label, author.querySelector(':scope > .message-time'));
+  author.insertBefore(label, authorTimeAnchor(author));
 }
 
 // The words for where a reply goes when it is sent from a topic to its

@@ -1,6 +1,6 @@
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
-import { detailText } from './card-detail-dom.mjs';
+import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they
@@ -234,7 +234,7 @@ export function paintWhisperAuthor(author, item, viewer, doc = document) {
   const words = whisperWords(item, viewer);
   if (!label) { label = doc.createElement('span'); label.className = 'whisper-label'; }
   detailText(label, ` · ${words}`);
-  if (label.parentElement !== author) author.insertBefore(label, author.querySelector('.message-time'));
+  if (label.parentElement !== author) author.insertBefore(label, authorTimeAnchor(author));
   if (item.no_answer) {
     if (!wait) { wait = doc.createElement('span'); wait.className = 'whisper-wait'; wait.textContent = ' · no answer yet'; author.append(wait); }
   } else wait?.remove();
