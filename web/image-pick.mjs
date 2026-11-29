@@ -80,6 +80,14 @@ export function openThumbnail(image, event) {
   return true;
 }
 
+export function setInlineImageRatio(image) {
+  const setRatio = () => {
+    if (image.naturalHeight) image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
+  };
+  if (image.naturalHeight) setRatio();
+  else image.addEventListener('load', setRatio, { once: true });
+}
+
 function inlineCardImage(row, image, name) {
   const doc = row.ownerDocument;
   const actions = node(doc, 'span', undefined, 'card-image-actions');
@@ -93,11 +101,7 @@ function inlineCardImage(row, image, name) {
   image.dataset.cardImageControl = fold.dataset.cardImageControl = open.dataset.cardImageControl = '';
   actions.append(fold, open);
   image.after(actions);
-  const intrinsicSize = () => {
-    if (image.naturalHeight) image.style.setProperty('--inline-image-ratio', image.naturalWidth / image.naturalHeight);
-  };
-  if (image.complete) intrinsicSize();
-  else image.addEventListener('load', intrinsicSize, { once: true });
+  setInlineImageRatio(image);
   let expanded = false;
   const showSize = large => {
     expanded = large;

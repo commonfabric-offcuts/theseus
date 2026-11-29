@@ -123,7 +123,7 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
-import { openThumbnail, paintThumb } from './image-pick.mjs';
+import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -1037,6 +1037,8 @@ function attachmentControl(attachment, sourceRef, current, notice, keepURL = url
   }
   return host;
 }
+// One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
+async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
 // Reader pictures share the thumbnail reader's verified bytes and lifecycle,
 // and scroll below the message's words at the width of its reading pane.
 function readerPicture(attachment, sourceRef, current, notice) {
@@ -1053,7 +1055,10 @@ function readerPicture(attachment, sourceRef, current, notice) {
       notice('');
       return media.blob;
     } catch (error) { if (available()) notice(error); return null; }
-  }, undefined, { alt: name });
+  }, image => {
+    host.prepend(image);
+    setInlineImageRatio(image);
+  }, { alt: name });
   const retry = button(`Retry ${name}`, paint);
   retry.classList.add('reader-picture-retry');
   const open = node('button', 'Open in new tab', 'reader-picture-open');
@@ -1065,8 +1070,6 @@ function readerPicture(attachment, sourceRef, current, notice) {
   paint();
   return host;
 }
-// One of a Notebook page's images, read through the page at ref (page-image.mjs): the Reader's and a page in place.
-async function pageImage(attachment, ref) { return (await api.media(bootstrap.instance_id, attachment, ref)).blob; }
 function sourceAttachments(presentation) {
   const { source_ref: ref, attachments = [] } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);

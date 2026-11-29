@@ -1415,10 +1415,12 @@ dialog.notebook-sheet-dialog:not([open]){display:none}
 .attachment-control>img.image-thumb[hidden]{display:block!important}
 .reader-pictures{display:grid;gap:.9rem;margin-top:.75rem;user-select:none}
 .reader-picture{display:grid;gap:.35rem;min-width:0}
-.reader-picture>img.image-thumb{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:.45rem}
+.reader-picture>img.image-thumb{display:block;justify-self:center;width:100%;height:auto;max-width:min(100%,calc((80vh - 2px) * var(--inline-image-ratio,1000) + 2px));max-height:80vh;object-fit:contain;border:1px solid var(--line);border-radius:.45rem}
+.reader-picture>img.image-thumb:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .reader-picture>img[hidden],.reader-picture:not(:has(>img:not([hidden])))>.reader-picture-open,.reader-picture:has(>img)>.reader-picture-retry{display:none}
 .reader-picture>button{justify-self:end;max-width:100%;min-height:2rem;padding:.2rem .45rem;border:0;border-radius:.4rem;background:none;color:var(--muted);font-size:.82rem;white-space:normal;overflow-wrap:anywhere}
 .reader-picture>button:hover{background:var(--soft);color:var(--ink)}
+.reader-picture>button.reader-picture-open:hover{background:var(--row-hover);box-shadow:0 0 0 1px var(--muted)}
 @media(pointer:coarse),(max-width:760px){.reader-picture>button{min-width:44px;min-height:44px}}
 /* Override the Review list's larger passive-image result, only for thumbnails. */
 #review-content .pending-card .attachment-control>img.image-thumb{width:3rem;height:3rem;object-fit:contain;margin:0}
