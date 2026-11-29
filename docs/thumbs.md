@@ -7,6 +7,15 @@ something, or asks permission, marks its Ask as asking for a go-ahead; the
 people it asks then answer with one tap, ✅ (go ahead) or 🚫 (don't). Core
 keeps both on the message (`aim_next/reactions.py`).
 
+## The chip on a message card
+
+Press the thumbs-up count to give or take back your thumbs-up. On a touch
+screen, hold the count to read the names. The tooltip and accessible label
+also name the people who thumbed it. When a card with no thumbs is lit,
+hovered or focused, a dotted chip offers the first thumbs-up. Your own
+messages show the count as text. The chip, message bar and Reader use the
+same state and report when a change is saving.
+
 ## Writing
 
 | Command | Target | Expected | Args |

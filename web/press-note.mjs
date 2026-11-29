@@ -22,13 +22,14 @@ export function clearNote(doc) {
 // note in an open dialog (the Reader) is the dialog's, so it shows over it;
 // otherwise it is the page's and scrolls with what it is said beside. False,
 // and nothing shown, when no part of anchor is in the window.
-export function noteAt(anchor, words, doc = anchor?.ownerDocument) {
+export function noteAt(anchor, words, doc = anchor?.ownerDocument, className = '') {
   if (!doc) return false;
   clearNote(doc);
   const view = doc.defaultView, at = anchor?.isConnected && anchor.getClientRects().length ? anchor.getBoundingClientRect() : null;
   if (!at || at.bottom <= 0 || at.top >= view.innerHeight) return false;
   const note = doc.createElement('p');
-  note.className = 'press-note'; note.setAttribute('role', 'status'); note.textContent = words;
+  note.className = className ? `press-note ${className}` : 'press-note';
+  note.setAttribute('role', 'status'); note.textContent = words;
   (anchor.closest('dialog[open]') ?? doc.body).append(note);
   // Where its box's origin lands, wherever its containing block is, so it is placed in the window's terms.
   note.style.left = '0px'; note.style.top = '0px';

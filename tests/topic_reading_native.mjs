@@ -861,7 +861,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         ['next', { sender: 'aim-core', addressees: [facts.actor], body: 'Another message, newer.' }]]);
       const p = await open('reading-thumb-' + device, device, topic, ids.plain);
       const line = card(ids.plain) + ' > .message-reactions';
-      const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(line)})?.querySelector('.reaction-count');return c?{text:c.textContent,mine:c.classList.contains('mine'),who:getComputedStyle(c.querySelector('.reaction-who')).display!=='none'}:null})()`);
+      const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(line)})?.querySelector('.reaction-count');return c?{text:c.textContent,mine:c.classList.contains('mine'),label:c.getAttribute('aria-label'),tag:c.tagName}:null})()`);
       await light(p, device, ids.plain);
       assert.deepEqual(await bar(p), { thumb: 'false', reply: null, fold: null, more: null }, device + ': 👍, Reply, Fold and ⋯; no ✅ 🚫 on a message that asks nothing, and no Show full message on one shown whole');
       assert.equal(await count(), null, device + ': no count before anyone thumbs it');
@@ -873,13 +873,10 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       };
       const viaBar = () => press(p, device, `${BAR} [data-act=thumb]`);
       await thumb(true, viaBar);
-      // A thumbs-up folds the message for the person (docs/reply-stacks.md, item 377); a press on its row shows it whole again.
-      await until(() => foldedRow(p, ids.plain), device + ': the thumbs-up folds the message to its row');
-      await unfoldRow(p, device, ids.plain);
-      if (device === 'phone' && !(await lit(p)).includes(ids.plain)) await light(p, device, ids.plain);
+      assert.equal(await foldedRow(p, ids.plain), false, device + ': the thumbs-up keeps the fold choice');
       assert.match((await count()).text, /^👍 1/, device + ': the card counts one');
-      // Where a pointer hovers, the count says how many and its title names who; on a phone the lit card's count names who.
-      assert.equal((await count()).who, device === 'phone', device + ': names shown on the count only where nothing hovers');
+      assert.equal((await count()).tag, 'BUTTON');
+      assert.match((await count()).label, /you\. Press to take yours off/);
       await shot(p, 'reading-thumb-' + device);
       await thumb(false, viaBar);
       await thumb(true, viaBar);
@@ -888,24 +885,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         const sizes = await p.evaluate(`[...document.querySelectorAll('${BAR} button')].filter(b=>!b.hidden).map(b=>{const r=b.getBoundingClientRect();return [b.dataset.act,Math.round(r.width),Math.round(r.height)]})`);
         // 👍, Reply, Fold (item 473) and ⋯.
         assert.ok(sizes.length === 4 && sizes.every(([, width, height]) => width >= 44 && height >= 44), `phone: the bar's buttons are 44px or more (${JSON.stringify(sizes)})`);
-        // On a phone a tap on the count names who, as hover does; it does not take the thumbs-up back.
-        await until(() => foldedRow(p, ids.plain), 'phone: given again, the thumbs-up folds the message again');
-        await unfoldRow(p, device, ids.plain);
-        const [taps, sent] = await p.evaluate('[window.taps, window.sent.length]');
-        await tap(p, line + ' > .reaction-count');
-        await until(() => p.evaluate(`window.taps === ${taps + 1}`), 'phone: the tap on the count is heard');
-        assert.deepEqual(await p.evaluate(`window.sent.slice(${sent})`), [], 'phone: a tap on the count sends nothing');
-        await until(async () => (await count())?.who === true && (await lit(p)).includes(ids.plain), 'phone: the lit card\'s count names who');
-        assert.equal(await thumbsBy(ids.plain, facts.actor), 1, 'phone: a tap on the count leaves the thumbs-up on');
-        assert.equal(await readerOn(p), null, 'phone: and opens nothing');
-        await thumb(false, viaBar);
-      } else {
-        // A click on the card's own count takes it back, and the Reader stays shut.
-        await until(() => foldedRow(p, ids.plain), 'laptop: given again, the thumbs-up folds the message again');
-        await unfoldRow(p, device, ids.plain);
-        await thumb(false, () => p.point(line + ' > .reaction-count'));
-        assert.equal(await readerOn(p), null, 'laptop: the count acts, and opens nothing');
       }
+      await thumb(false, () => press(p, device, line + ' > .reaction-count'));
+      assert.equal(await readerOn(p), null, device + ': the count acts without opening the Reader');
       assert.deepEqual(p.errors, []);
       await p.close();
     }

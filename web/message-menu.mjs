@@ -16,8 +16,9 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // quotes it in the Reader's reply, and ⌘C copies it; with none lit, Return
 // replies with nothing quoted, as Reply does. ↑ and ↓ move the light;
 // Tab onto a card lights it too, and Tab again goes through its bar (tab). A click on a lit card opens it in the Reader.
-// On a phone, a tap lights a card and shows its bar (its 👍 count then names
-// who, which a pointer reads on hover); a second tap opens it, and a tap
+// On a phone, a tap lights a card and shows its bar. A press held on its 👍
+// chip names who, which a pointer reads on hover. A tap on the card's body
+// opens it, and a tap
 // anywhere else lets the light go. A cut-off card reads on in
 // place once lit (CardScroll), under the wheel or a finger.
 //
@@ -121,14 +122,12 @@ export class MessageMenu {
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
     }, true);
-    // A press on a word of the card's own reaction line acts, and opens nothing,
-    // but for a tap on the 👍 count: on a phone that lights the card, which
-    // names who (the bar's 👍 thumbs it).
+    // A press on the card's reaction line acts without opening the card.
     // A phone tap on the message body goes straight to its reply (907).
     // Ask choices, like body links, act on their first tap.
     // Other non-control parts of a card still light it before opening it.
     host.addEventListener('click', event => {
-      if (event.target.closest?.('#reader')) return;
+      if (event.defaultPrevented || event.target.closest?.('#reader')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
       if (event.target.closest?.('.message-changes-toggle')) return;
@@ -139,7 +138,7 @@ export class MessageMenu {
       if (react && cardIn(entry).contains(react)) {
         event.preventDefault(); event.stopPropagation();
         this.light(entry);
-        if (!(this.touch && react.dataset.react === 'thumb' && react.classList.contains('reaction-count'))) this.act(react.dataset.react);
+        if (react.getAttribute('aria-disabled') !== 'true') this.act(react.dataset.react);
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card

@@ -48,19 +48,28 @@ test('a card\'s line counts its thumbs-up, names who, and offers the reader\'s o
   paintReactions(c, item, 'tony', 'human', doc);
   assert.deepEqual(parts(c), [['reaction-count mine', '👍 2dan, you', 'thumb']]);
   assert.equal(line(c).children[0].title, '👍 dan, you: read and understood');
+  assert.equal(line(c).children[0].tagName, 'BUTTON');
+  assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(line(c).children[0].getAttribute('aria-label'), 'Thumbs-up: dan, you. Press to take yours off.');
   // Read by someone who has not thumbed it: not theirs.
   const { doc: d2, card: other } = card();
   paintReactions(other, item, 'eve', 'human', d2);
   assert.deepEqual(parts(other), [['reaction-count', '👍 2dan, tony', 'thumb']]);
+  assert.equal(line(other).children[0].getAttribute('aria-pressed'), 'false');
   // The author's own message: the count reads, but is no press.
   const { doc: d3, card: own } = card();
   paintReactions(own, item, 'aim-core', 'agent', d3);
   assert.deepEqual(parts(own), [['reaction-count', '👍 2dan, tony', null]]);
+  assert.equal(line(own).children[0].tagName, 'SPAN');
 });
 
 test('a go-ahead ask offers the person it asks ✅ and 🚫, marks their answer, and says what others answered', () => {
   const ask = more => ({ id: 'a', author_id: 'aim-core', go_ahead: true, addressees: ['tony', 'dan'], reactions: reactions(more) });
-  const paint = (item, viewer, kind = 'human') => { const { doc, card: c } = card(); paintReactions(c, item, viewer, kind, doc); return parts(c); };
+  const paint = (item, viewer, kind = 'human') => {
+    const { doc, card: c } = card();
+    paintReactions(c, item, viewer, kind, doc);
+    return parts(c).filter(([name]) => name.startsWith('reaction-choice') || name === 'reaction-said');
+  };
   assert.deepEqual(paint(ask(), 'tony'), [['reaction-choice', '✅ Go ahead', 'yes'], ['reaction-choice', "🚫 Don't", 'no']]);
   assert.deepEqual(paint(ask({ answers: [{ actor_id: 'tony', answer: 'no' }] }), 'tony'),
     [['reaction-choice', '✅ Go ahead', 'yes'], ['reaction-choice mine', "🚫 Don't", 'no']], 'their own answer marked, not listed');
@@ -84,9 +93,10 @@ test('a card with nothing to say carries no line, and a line already showing wha
   assert.notEqual(line(c).children[0], count, 'a new version paints again');
   assert.equal(line(c).children[0].text, '👍 2dan, eve');
   paintReactions(c, { ...item, reactions: reactions({ version: 5 }) }, 'tony', 'human', doc);
-  assert.equal(line(c), null, 'the last thumbs-up taken back takes the line away');
-  paintReactions(c, { id: 'm', author_id: 'aim-core' }, 'tony', 'human', doc);
-  assert.equal(c.children.length, 0, 'none to begin with');
+  assert.deepEqual(parts(c), [['reaction-first', '👍', 'thumb']]);
+  assert.equal(line(c).children[0].getAttribute('aria-pressed'), 'false');
+  paintReactions(c, { id: 'm', author_id: 'tony' }, 'tony', 'human', doc);
+  assert.equal(c.children.length, 0, 'an own message with no thumbs carries no offer or line');
 });
 
 test('an edit splits the thumbs using loaded timestamps and marks the reader’s earlier chip unpressed', () => {

@@ -192,11 +192,10 @@ selects1. The rail menu uses the same choice writer.
   back. It marks that message read at once, even one marked unread, and only
   that one: its card, the counts and the New line follow, here and on every
   page and device the person has open, and taking it back leaves it read
-  (docs/thumbs.md). ✅ and 🚫 read their message the same way. The count on a
-  message names who: on hover, or where nothing hovers (a
-  phone), on the lit message, whose count then reads the names. A press on the
-  count thumbs up; a tap on it on a phone lights the message and names who, and
-  the bar's 👍 thumbs up. In the Reader 👍 sits on the quiet line and beside Send;
+  (docs/thumbs.md). ✅ and 🚫 read their message the same way. Press the count
+  on a message to give or take back your thumbs-up. Its tooltip and accessible
+  label name who thumbed it. On touch screens a long press shows the names.
+  In the Reader 👍 sits on the quiet line and beside Send;
   it shows only your own pressed state, with no aggregate count or other
   readers' names. Those remain on the message: on its card, and in the
   Reader on a quiet line under its words ("👍 2 you, aim-ux"), whether or not
