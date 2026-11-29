@@ -1,15 +1,14 @@
 // Actual HTTP/Core app and native keys. No product body or handler substitution.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, writeFile, rm, access } from 'node:fs/promises';
 import net from 'node:net';
 import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_ENGINE ?? 'chromium';
 const evidence = process.argv[2], baseline = process.argv.includes('--baseline');
 await mkdir(evidence, { recursive: true });
-const hashes = {};
-for (const file of ['inline-composer.mjs', 'pane-keys.mjs', 'interaction-guide.mjs', ...(!baseline ? ['pencil-keys.mjs'] : [])]) hashes[file] = createHash('sha256').update(await readFile('web/' + file)).digest('hex');
+const build = pencilBuild(['inline-composer.mjs', 'pane-keys.mjs', 'interaction-guide.mjs', ...(!baseline ? ['pencil-keys.mjs'] : [])]);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit, errors } = fixtureControl(fixture);
 const ps = () => execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n').flatMap(line => {
@@ -53,13 +52,7 @@ try {
       try {
         await page.goto(origin + '/?topic=t1'); await page.locator('body[data-ready=true]').waitFor();
         if (name === 'option-n-opens-note-from-page') {
-          result.served = {};
-          for (const [file, expected] of Object.entries(hashes)) {
-            const url = await page.evaluate(file => performance.getEntriesByType('resource').find(e => new URL(e.name).pathname.endsWith('/' + file))?.name, file);
-            assert.ok(url, 'actual module loaded: ' + file);
-            const bytes = await (await page.request.get(url)).body();
-            result.served[file] = createHash('sha256').update(bytes).digest('hex'); assert.equal(result.served[file], expected);
-          }
+          result.served = await verifyPencilBuild(page, build);
         }
         const field = page.locator('#inline-writing-body'); await field.fill('1018 kept words');
         await field.press('Home'); await field.press('ArrowRight'); await field.press('ArrowRight');
@@ -91,7 +84,9 @@ try {
       else { assert.equal(source.title, body.split('\n')[0]); assert.ok(source.body.includes('Second line')); }
     };
     await check('option-n-opens-note-from-page', async ({ result }) => {
-      await page.locator('#topic-title').click(); const before = await snapshot(page);
+      await page.locator('#people-heading').click();
+      assert.equal(await page.locator(':focus:is(input, textarea, select, [contenteditable])').count(), 0);
+      const before = await snapshot(page);
       await page.keyboard.press('Alt+KeyN'); await selected('note-card', before);
       assert.equal((await snapshot(page)).sheet, true); result.nativeKeys = (await snapshot(page)).keys;
     });
@@ -102,6 +97,11 @@ try {
     await check('option-m-switches-modal-mid-typing', async ({ field, note }) => {
       await page.locator('#new-message').click(); await note.click(); await field.click();
       const before = await snapshot(page); await field.press('Alt+KeyM'); await selected('message', before);
+      assert.equal((await snapshot(page)).sheet, true);
+    });
+    await check('option-d-switches-modal-mid-typing', async ({ field, note }) => {
+      await page.locator('#new-message').click(); await note.click(); await field.click();
+      const before = await snapshot(page); await field.press('Alt+KeyD'); await selected('message', before);
       assert.equal((await snapshot(page)).sheet, true);
     });
     await check('return-after-note-inline', async ({ field, note, result }) => {
@@ -144,7 +144,7 @@ try {
       });
       await check('guide-and-legend-name-defaults', async () => {
         const words = await page.evaluate(async () => {
-          const src = performance.getEntriesByType('resource').find(e => e.name.includes('/pane-keys.mjs')).name;
+          const src = new URL('pane-keys.mjs', document.querySelector('script[type=module]').src).href;
           const { KEY_WORDS } = await import(src); const guide = await import(src.replace('pane-keys.mjs', 'interaction-guide.mjs'));
           return { keys: KEY_WORDS.flat().join(' '), guide: guide.RULES.flat().join(' ') };
         });
@@ -167,7 +167,7 @@ finally {
     const url = new URL(origin), socket = net.createConnection({ host: url.hostname, port: +url.port });
     socket.once('connect', () => { socket.destroy(); resolve(false); }); socket.once('error', () => resolve(true));
   });
-  await writeFile(evidence + '/results.json', JSON.stringify({ engine, baseline, hashes, results, cleanup, failure: failure?.stack ?? null }, null, 2));
+  await writeFile(evidence + '/results.json', JSON.stringify({ engine, baseline, build, results, cleanup, failure: failure?.stack ?? null }, null, 2));
 }
 assert.equal(cleanup.fixtureExit.code, 0); assert.equal(cleanup.fixtureAbsent, true); assert.equal(cleanup.portClosed, true);
 assert.equal(cleanup.browserClosed, true); assert.deepEqual(cleanup.remainingOwned, []); assert.deepEqual(cleanup.profileProcesses, []); assert.equal(cleanup.profileRemoved, true);

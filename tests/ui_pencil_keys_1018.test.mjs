@@ -18,7 +18,7 @@ function fixture({ modal = false, text = false } = {}) {
   };
   return { composer, calls, field, doc, outside, press };
 }
-for (const [key, code, kind] of [['Dead', 'KeyN', 'note-card'], ['µ', 'KeyM', 'message']]) test(`1018 physical ${code} handles the Mac ${key} spelling while typing`, () => {
+for (const [key, code, kind] of [['Dead', 'KeyN', 'note-card'], ['µ', 'KeyM', 'message'], ['∂', 'KeyD', 'message']]) test(`1018 physical ${code} handles the Mac ${key} spelling while typing`, () => {
   const f = fixture({ text: true }); const result = f.press({ key, code, altKey: true });
   assert.equal(result.used, true); assert.equal(result.event.defaultPrevented, true); assert.equal(f.composer.kind, kind);
   assert.deepEqual([f.field.selectionStart, f.field.selectionEnd, f.field.selectionDirection], [2, 6, 'forward']);

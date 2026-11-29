@@ -1,15 +1,14 @@
 // Actual HTTP/Core app and native keys. No product body or handler substitution.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile, readFile, rm, access } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, writeFile, rm, access } from 'node:fs/promises';
 import net from 'node:net';
 import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE), engine = process.env.AIM_ENGINE ?? 'chromium';
 const evidence = process.argv[2], baseline = process.argv.includes('--red');
 await mkdir(evidence, { recursive: true });
-const hashes = {};
-for (const file of ['inline-composer.mjs', 'pane-keys.mjs', 'interaction-guide.mjs', 'pencil-keys.mjs']) hashes[file] = createHash('sha256').update(await readFile('web/' + file)).digest('hex');
+const build = pencilBuild(['inline-composer.mjs', 'pane-keys.mjs', 'interaction-guide.mjs', 'pencil-keys.mjs']);
 const load=Number(execFileSync('/usr/bin/uptime',{encoding:'utf8'}).match(/load averages?:\s*([0-9.]+)/)?.[1]);assert.ok(load<12,'load below12/18: '+load);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -56,13 +55,7 @@ try {
         await page.goto(origin + '/?topic=t1'); await page.locator('body[data-ready=true]').waitFor();
         result.responses = {};
         {
-          result.served = {};
-          for (const [file, expected] of Object.entries(hashes)) {
-            const url = await page.evaluate(file => performance.getEntriesByType('resource').find(e => new URL(e.name).pathname.endsWith('/' + file))?.name, file);
-            assert.ok(url, 'actual module loaded: ' + file);
-            const bytes = await (await page.request.get(url)).body();
-            result.served[file] = createHash('sha256').update(bytes).digest('hex'); assert.equal(result.served[file], expected);
-          }
+          result.served = await verifyPencilBuild(page, build);
         }
         const field = page.locator('#inline-writing-body'); await field.fill('1023 kept words');
         await field.press('Home'); await field.press('ArrowRight'); await field.press('ArrowRight');
@@ -97,15 +90,24 @@ try {
       assert.equal(result.envelopes.filter(e => e.kind === kind).length, 1, 'one actual publication envelope');
     };
     await check('option-m-opens-message-from-page', async ({ result }) => {
-      await page.locator('#topic-title').click(); const before = await snapshot(page);
+      await page.locator('#people-heading').click();
+      assert.equal(await page.locator(':focus:is(input, textarea, select, [contenteditable])').count(), 0);
+      const before = await snapshot(page);
       await page.keyboard.press('Alt+KeyM'); await selected('message', before);
       assert.equal((await snapshot(page)).sheet, true); result.nativeKeys = (await snapshot(page)).keys;
     });
-    for (const [code, kind] of [['KeyN', 'note-card'], ['KeyM', 'message']]) await check(`typing-${code}-opens-and-preserves-writing`, async ({ field }) => {
+    await check('option-d-opens-dossier-from-page', async ({ result }) => {
+      await page.locator('#people-heading').click();
+      assert.equal(await page.locator(':focus:is(input, textarea, select, [contenteditable])').count(), 0);
+      const before = await snapshot(page);
+      await page.keyboard.press('Alt+KeyD'); await selected('message', before);
+      assert.equal((await snapshot(page)).sheet, true); result.nativeKeys = (await snapshot(page)).keys;
+    });
+    for (const [code, kind] of [['KeyN', 'note-card'], ['KeyM', 'message'], ['KeyD', 'message']]) await check(`typing-${code}-opens-and-preserves-writing`, async ({ field }) => {
       const before = await snapshot(page); await field.press('Alt+' + code); await selected(kind, before);
       assert.equal((await snapshot(page)).sheet, true); assert.equal((await snapshot(page)).active, 'inline-writing-body');
     });
-    for (const code of ['KeyN','KeyM']) await check(`owned-naming-dialog-consumes-${code}`, async ({ result }) => {
+    for (const code of ['KeyN','KeyM','KeyD']) await check(`owned-naming-dialog-consumes-${code}`, async ({ result }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator('#new-message').click(); await page.locator('#inline-who-chip').click();
       await page.locator('#inline-recipient-open').click();
@@ -144,12 +146,12 @@ try {
     });
     if (!baseline) await check('guide-and-legend-name-opening-and-pill-defaults', async () => {
       const words = await page.evaluate(async () => {
-        const url = performance.getEntriesByType('resource').find(e => e.name.includes('/pane-keys.mjs')).name;
+        const url = new URL('pane-keys.mjs', document.querySelector('script[type=module]').src).href;
         const keys = await import(url), guide = await import(url.replace('pane-keys.mjs', 'interaction-guide.mjs'));
         return { keys: keys.KEY_WORDS.flat().join(' '), guide: guide.RULES.flat().join(' ') };
       });
-      assert.match(words.keys, /Message mode with Option-M/);
-      assert.match(words.guide, /Option-M opens it in Message mode/);
+      assert.match(words.keys, /Option-D or Option-M opens Dossier/);
+      assert.match(words.guide, /Option-D \(or Option-M\) opens Dossier/);
       for (const text of Object.values(words)) {
         assert.match(text, /After clicking Note or Message, Return (?:or|and) ⌘Return/);
         assert.match(text, /Return (?:still )?makes a new line/);
@@ -171,7 +173,7 @@ finally {
     const url = new URL(origin), socket = net.createConnection({ host: url.hostname, port: +url.port });
     socket.once('connect', () => { socket.destroy(); resolve(false); }); socket.once('error', () => resolve(true));
   });
-  await writeFile(evidence + '/results.json', JSON.stringify({ engine, browserVersion, baseline, hashes, results, cleanup, failure: failure?.stack ?? null }, null, 2));
+  await writeFile(evidence + '/results.json', JSON.stringify({ engine, browserVersion, baseline, build, results, cleanup, failure: failure?.stack ?? null }, null, 2));
 }
 assert.equal(cleanup.fixtureExit.code, 0); assert.equal(cleanup.fixtureAbsent, true); assert.equal(cleanup.portClosed, true);
 assert.equal(cleanup.browserClosed, true); assert.deepEqual(cleanup.remainingOwned, []); assert.deepEqual(cleanup.profileProcesses, []); assert.equal(cleanup.profileRemoved, true);
