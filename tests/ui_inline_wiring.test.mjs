@@ -2805,13 +2805,15 @@ test('a card in the topic log says when its message was sent, and a message from
   const author = id => entryIn(f, id).children.find(node => node.className === 'message-author');
   const text = node => typeof node === 'string' ? node : node.textContent || node.children.map(text).join('');
   // The star in the header (item 376) comes after who and when, and is no part of the time.
-  const parts = id => author(id).children.filter(node => node.className !== 'card-star').map(text);
+  const times = id => author(id).querySelector(':scope > .message-header-tail > .message-time');
+  const parts = id => [text(author(id).children[0]), ...(times(id) ? [text(times(id))] : [])];
   assert.deepEqual(parts('m1'), ['tony', ' · 5:44 AM'], 'sent today: the time alone');
-  assert.deepEqual(author('m1').children.map(node => node.className).slice(-1), ['card-star'], 'the star follows who and when');
+  assert.deepEqual(times('m1').parentElement.children.map(node => node.className), ['message-time', 'card-star'],
+    'the star shares a wrapping group with the time');
   assert.deepEqual(parts('m2'), ['fable']);
   assert.deepEqual(parts('m3'), ['fable', ' · Yesterday 9:12 PM']);
   assert.deepEqual(parts('m4'), ['fable', ' · 7:41 AM Tue Nov 3'], 'earlier: dated as before');
-  assert.equal(author('m1').children[1].children[1].title, '5:44 AM Thu Nov 5', 'a time\'s title keeps its date');
+  assert.equal(times('m1').children[1].title, '5:44 AM Thu Nov 5', 'a time\'s title keeps its date');
 });
 
 test('the page watches the viewer\'s day once, and at a new day repaints every shown time with the list held in place', async () => {
@@ -2824,7 +2826,7 @@ test('the page watches the viewer\'s day once, and at a new day repaints every s
   await f.initialize();
   f.views.messages.set('m1', { id: 'm1', seq: 1, author_id: 'tony', body: 'Timed', topic_id: 't1', sent_ms: new Date(2026, 10, 5, 5, 44).getTime() });
   f.paintViews('messages');
-  const time = entryIn(f, 'm1').children.find(node => node.className === 'message-author').children[1].children[1];
+  const time = entryIn(f, 'm1').querySelector(':scope > .message-author > .message-header-tail > .message-time > time');
   assert.equal(time.textContent, '5:44 AM');
   const query = f.document.querySelectorAll;
   f.document.querySelectorAll = selector => selector === 'time[data-ms]' ? [time] : query(selector);

@@ -464,13 +464,14 @@ export class StackFeed {
   // painted again (author: the card's author line).
   paintStar(author, item) {
     if (!author) return;
-    let star = author.querySelector(':scope > .card-star');
+    const tail = author.querySelector(':scope > .message-header-tail') ?? author;
+    let star = tail.querySelector(':scope > .card-star');
     if (!star) {
       star = this.doc.createElement('span'); star.className = 'card-star'; star.setAttribute('role', 'button'); star.tabIndex = -1;
       const press = () => { const shown = this.cardItem(star); if (shown) this.star(shown); };
       star.onclick = event => { event.stopPropagation(); press(); };
       star.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); press(); } };
-      author.insertBefore(star, author.querySelector(':scope > .replied-mark'));
+      tail.insertBefore(star, tail.querySelector(':scope > .replied-mark'));
     }
     const starred = Boolean(this.actsOf(item.id, item).starred), words = starred ? 'Unstar' : 'Star for me';
     if (star.textContent !== (starred ? '★' : '☆')) star.textContent = starred ? '★' : '☆';

@@ -596,7 +596,8 @@ export class MessageMenu {
   tab(event) {
     if (!this.lit?.isConnected) return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
-    const star = card.querySelector(':scope > .message-author > .card-star'), folded = card.querySelector(':scope > .message-folded > .folded-thumb');
+    const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
+    const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
     const order = [folded, star, ...(this.bar.hidden ? [] : Object.values(this.buttons))].filter(each => each && !each.hidden && each.getClientRects().length);
     if (!order.length) return;
     const inline = inlineStops(card);

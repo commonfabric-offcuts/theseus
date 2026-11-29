@@ -844,7 +844,9 @@ the semantic colour tokens of `web/aim.css` and only the names that
     a join line does. These attributes carry no saved fold or order state.
   - `.stack-placed-line`, with `.stack-placed-words` and `.stack-unplace`.
 - `[data-starred=true]` on any card the reader starred, and `.card-star`,
-  the header's star, outlined or filled.
+  the header's star, outlined or filled. The card's final time, Edited or
+  Changes label stays with the star in `.message-header-tail` when the
+  author name wraps. The star reserves its own slot even when hidden.
 - `[data-folded=true]` on any card the reader folded, a dossier's first
   message included (its row follows the head row), holding its one row,
   `.message-folded` (`.folded-author`, `.folded-words`, `.folded-thumb`,

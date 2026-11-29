@@ -410,13 +410,19 @@
    is lit or has the focus, filled on a message the reader starred, always, including the first card.
    Its place is kept while it is hidden, so lighting a message moves nothing in its line: a tap that lights the
    card lands on what was under the finger (the reply arrow beside it), never on a star that came in under it. */
-.card-star{display:inline-block;position:relative;visibility:hidden;margin-left:.3rem;padding:0 .2rem;border-radius:.3rem;line-height:1;color:var(--stack-meta-ink);font-weight:400;cursor:pointer}
+.message-header-tail{display:inline-block;white-space:nowrap}
+.card-star{display:inline-block;position:relative;visibility:hidden;box-sizing:border-box;width:1em;margin-inline-start:.3em;text-align:center;border-radius:.3rem;line-height:1;color:var(--stack-meta-ink);font-weight:400;cursor:pointer}
+.message-header-tail:has(.message-changes-toggle)>.card-star{display:inline-grid;place-items:center;width:24px;height:24px;vertical-align:middle}
 .message-card:is(.lit,:focus-visible,:focus-within) .card-star,[data-starred=true] .card-star{visibility:visible}
 [data-starred=true] .card-star{color:var(--stack-star)}
 .card-star:hover{background:var(--stack-folder-deep)}
 .card-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 /* Under a finger it answers 44px each way around its glyph, which takes no more room in the line. */
 @media(pointer:coarse){.card-star::after{content:'';position:absolute;left:50%;top:50%;width:2.75rem;height:2.75rem;transform:translate(-50%,-50%)}}
+@media(max-width:760px),(pointer:coarse){
+  .message-header-tail:has(.message-changes-toggle)>.card-star{width:44px;height:44px}
+  .message-header-tail:has(.message-changes-toggle)>.card-star::after{content:none}
+}
 
 /* A message the reader folded, wherever it shows: one quiet row, who wrote it, its first words and "Folded". A press
    on it, or a swipe to the left, unfolds it. The rest of the card waits, hidden, until then, on every screen: no rule

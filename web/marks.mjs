@@ -1,4 +1,4 @@
-import { detailChildren } from './card-detail-dom.mjs';
+import { authorTimeAnchor, detailChildren } from './card-detail-dom.mjs';
 import { editChangeMark } from './message-changes.mjs';
 // The person's marks on messages, as this page knows them. A mark's revision
 // is its whole state (odd marked, even not, 0 never marked) and only grows, so
@@ -248,19 +248,29 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   }
   // The marks are joined to the time, so a line that wraps keeps them beside it.
   const held = carriesNode(document, carries, marks);
-  if (sent !== null) {
-    const at = document.createElement('span'), time = timeNode(sent, document);
-    at.className = 'message-time';
-    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
-    else at.append(' · ', time);
-    content.append(at);
+  const timestamp = sent === null ? null : document.createElement('span');
+  if (timestamp) {
+    const time = timeNode(sent, document);
+    timestamp.className = 'message-time';
+    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); timestamp.append(' · ', together); }
+    else timestamp.append(' · ', time);
+    content.append(timestamp);
   } else if (held) content.append(held);
   const edit = editChangeMark(document, edited, changes);
   if (edit) {
     content.children[content.children.length - 1].append('\u00a0·');
     content.append(edit);
   }
-  const core = [...content.children], at = core.findIndex(child => child.classList.contains('message-time'));
+  // The card star joins the last piece of metadata, leaving the name free to wrap.
+  const lastDetail = edit ?? timestamp ?? held;
+  if (lastDetail) {
+    const tail = document.createElement('span');
+    tail.className = 'message-header-tail';
+    content.insertBefore(tail, lastDetail);
+    tail.append(lastDetail);
+  }
+  const core = [...content.children];
+  const at = core.indexOf(authorTimeAnchor(content));
   const kept = names => names.flatMap(name => details.has(name) ? [details.get(name)] : []);
   const desired = at < 0 ? [...core, ...kept(['message-retracted', 'whisper-label', 'whisper-wait', 'asks-you'])]
     : [...core.slice(0, at), ...kept(['whisper-label', 'asks-you']), ...core.slice(at), ...kept(['message-retracted', 'whisper-wait'])];
