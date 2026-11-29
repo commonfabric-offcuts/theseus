@@ -1811,14 +1811,17 @@ class Schema23Case(MigrationCase):
 
 
 def everything(path):
-    """Every pre-48 retained record, excluding derived placement and the additive writer table.
+    """Every pre-48 retained record, excluding later derived projections and the additive writer table.
 
-    Item 738 checks writer reconstruction/history separately in test_cover_refresh.py."""
+    Writer history has its own check in test_cover_refresh.py and search
+    reconstruction in test_search.py."""
+    derived = {"topic_position_clock", "cover_writers", "dossier_order", "search_documents",
+               "search_fts", "search_fts_config", "search_fts_data", "search_fts_docsize", "search_fts_idx"}
     with sqlite3.connect(str(path)) as db:
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
         rows = {}
         for table in tables:
-            if table in ("metadata", "topic_position_clock", "cover_writers", "dossier_order"):
+            if table == "metadata" or table in derived:
                 continue
             columns = [row[1] for row in db.execute("PRAGMA table_info(" + table + ")") if row[1] != "list_position"]
             rows[table] = sorted(db.execute("SELECT " + ",".join(columns) + " FROM " + table).fetchall(), key=repr)

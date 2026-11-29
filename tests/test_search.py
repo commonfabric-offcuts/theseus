@@ -9,6 +9,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from aim_next.migrations import migrate
 from aim_next.profile import write_profile
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
@@ -59,6 +60,20 @@ class SearchCase(ReaderCase):
         self.assertEqual(self.group('newtop', actor='agent-a')['total'], 1)
         self.committed(self.command('message.retract', target={'message_id': root}))
         self.assertEqual(self.group('newtop')['total'], 0)
+
+    def test_migration_rebuilds_search_from_retained_current_records(self):
+        root = self.post('Oldwisteria')
+        self.committed(self.command('message.edit', {'body': 'Newwisteria'},
+                                    target={'message_id': root}, expected={'message_revision': 1}))
+        messages = self.sql('SELECT * FROM messages ORDER BY seq')
+        revisions = self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision')
+        self.assertTrue(migrate(self.path, 'test-instance', self.binding, '73')['migrated'])
+        self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name GLOB 'search_*'"), [])
+        self.assertEqual(self.sql('SELECT * FROM messages ORDER BY seq'), messages)
+        self.assertEqual(self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision'), revisions)
+        self.assertTrue(migrate(self.path, 'test-instance', self.binding, '74')['migrated'])
+        self.assertEqual(self.group('oldwisteria')['total'], 0)
+        self.assertEqual([hit['id'] for hit in self.group('newwisteria')['results']], [root])
 
     def test_private_whispers_and_edit_holds_do_not_affect_hidden_results_or_totals(self):
         whisper = self.post('Asterprivate', whisper=True, addressees=['agent-a'])
