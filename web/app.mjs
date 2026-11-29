@@ -4782,7 +4782,7 @@ async function initialize() {
         return openDestination(target, result.title, opener);
       }),
     },
-    conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topicId, title: () => here.title },
+    conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title },
     images: topicImages, imageBytes,
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),
