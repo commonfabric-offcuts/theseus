@@ -118,7 +118,7 @@ import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
-import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed, THUMB_CHIP } from './reactions.mjs';
+import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
@@ -3207,7 +3207,7 @@ function openDossierMenuRoute(id, route) {
 function messageContextMenu(event) {
   if (retired || event.defaultPrevented) return;
   if (event.target.closest('#reader')) return;
-  if ((event.pointerType === 'touch' || menu?.touch) && event.target.closest(THUMB_CHIP)) {
+  if ((event.pointerType === 'touch' || menu?.touch) && event.target.closest('[data-thumb-chip]')) {
     event.preventDefault();
     return;
   }
@@ -4917,21 +4917,10 @@ async function initialize() {
       !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   // The hold consumes its touch click before MessageMenu handles a tap.
-  const cancelDossierHold = menuDoor($('messages'), target => {
-    const chip = target.closest(THUMB_CHIP);
-    if (chip) return chip;
-    if (target.closest('a, input, textarea, select, [contenteditable]')) return null;
-    const section = target.closest('.reply-stack');
-    if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
-    return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
-  }, (target, at) => {
-    if (target.matches(THUMB_CHIP)) {
-      if (target.dataset.thumbNames) noteAt(target, 'Thumbs-up: ' + target.dataset.thumbNames, document, 'reaction-names-popover');
-      return;
-    }
-    messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} });
+  const cancelThumbHold = menuDoor($('messages'), target => target.closest('[data-thumb-chip]'), chip => {
+    if (chip.dataset.thumbNames) noteAt(chip, 'Thumbs-up: ' + chip.dataset.thumbNames, document, 'reaction-names-popover');
   }, { context: false });
-  window.addEventListener('pagehide', cancelDossierHold);
+  window.addEventListener('pagehide', cancelThumbHold);
   menu = new MessageMenu({ host: $('messages'), acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
     editChoice: (item, card) => messageMenuItems(item, null, card).find(choice => choice.label === 'Edit'),
@@ -5004,7 +4993,14 @@ async function initialize() {
   });
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
+  const cancelDossierHold = menuDoor($('messages'), target => {
+    if (target.closest('[data-thumb-chip], a, input, textarea, select, [contenteditable]')) return null;
+    const section = target.closest('.reply-stack');
+    if (section?.parentElement === $('messages') && (target === section || target.closest('.stack-head, .stack-frame-head, .stack-toggle'))) return section;
+    return target.closest('.dossier-cover') ?? entryOf($('messages'), target);
+  }, (target, at) => messageContextMenu({ target, clientX: at?.x ?? 0, clientY: at?.y ?? 0, preventDefault() {} }), { context: false });
   $('messages').addEventListener('contextmenu', messageContextMenu);
+  window.addEventListener('pagehide', cancelDossierHold);
   $('start-from-message').setAttribute('aria-expanded', 'false');
   $('start-from-message').onclick = () => openStartLine();
   $('read-mark').onclick = () => run(() => {

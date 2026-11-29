@@ -17,7 +17,6 @@ const node = (doc, tag, text, className) => {
   if (className) element.className = className; return element;
 };
 export const ANSWER_WORDS = { yes: '✅ Go ahead', no: "🚫 Don't" };
-export const THUMB_CHIP = 'button[data-react="thumb"], [data-thumb-names]';
 
 // What a message's reactions say for one reader, from its item or source.
 export function reactionsOf(item) {
@@ -83,6 +82,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   if (current.length || first) {
     const names = thumbNames(current, viewer).join(', '), mine = thumbed(item, viewer);
     count = node(doc, allowed ? 'button' : 'span', current.length ? '👍 ' : '👍', current.length ? 'reaction-count' : 'reaction-first');
+    count.dataset.thumbChip = '';
     if (current.length) {
       count.append(node(doc, 'span', String(current.length), 'reaction-number'), node(doc, 'span', names, 'reaction-who'));
       count.dataset.thumbNames = names;

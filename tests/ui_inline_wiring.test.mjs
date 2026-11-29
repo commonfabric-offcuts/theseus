@@ -2853,8 +2853,9 @@ test('a reply card says quietly which message it answers, and a message answerin
   assert.deepEqual(lines('m2'), ['Replying to fable: Ship the table']);
   assert.deepEqual(lines('m1'), []);
   // The ⋯ is on the one bar over a lit card (message-menu.mjs), not on the card; the words are formatted (message-format.mjs).
-  // A card in a dossier stack has a folding header and its drawn chevron last (reply-stacks.mjs paintFoldHeader).
-  assert.deepEqual(card('m2').children.map(node => node.className), ['message-author message-fold-header', 'message-reply-to', 'message-preview formatted', 'message-header-chevron'], 'the line sits between the author and the words, and the card carries no ⋯ of its own');
+  // The first-thumb offer follows the folding header, reply context and words.
+  assert.deepEqual(card('m2').children.map(node => node.className), ['message-author message-fold-header', 'message-reply-to', 'message-preview formatted', 'message-header-chevron', 'message-reactions'], 'the line sits between the author and the words, and the card carries no ⋯ of its own');
+  assert.ok(card('m2').querySelector('.reaction-first'));
 });
 
 test('a reply to someone else\'s message in this topic is offered to its author, once; one to anything else is not', () => {
