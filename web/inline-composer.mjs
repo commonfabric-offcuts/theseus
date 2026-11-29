@@ -234,7 +234,9 @@ export class InlineComposer {
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
     if (conversing) {
       const { destination, loading, pending, result } = this.conversation;
-      state.sendDisabled ||= Boolean(loading || result || !destination && !pending || this.editor.draft.whisper);
+      if (pending) state.sendDisabled = Boolean(!this.admits() || state.readOnly || loading || result ||
+        this.editor.authorityRecovery || this.editor.unavailable);
+      else state.sendDisabled ||= Boolean(loading || result || !destination || this.editor.draft.whisper);
     }
     return state;
   }
@@ -707,9 +709,14 @@ export class InlineComposer {
     } catch (error) { this.notice(error, p, editor); }
   }
   async sendToConversation(p, editor) {
-    const version = editor.localVersion, cycle = editor.clientCycleId;
+    const cycle = editor.clientCycleId;
+    const uploadVersion = editor.uploadState?.revision ?? 0;
     const readyImages = currentImages(editor).map(image => image.selection_id);
-    const unchanged = () => this.admits(p, editor) && editor.localVersion === version && editor.clientCycleId === cycle;
+    const { ownsDraft, keepDraft } = this.callbacks.conversation;
+    const owns = () => ownsDraft(p, editor) && !editor.unavailable && !editor.authorityRecovery && !editor.conflict;
+    const unchanged = () => owns() && editor.clientCycleId === cycle &&
+      (editor.uploadState?.revision ?? 0) === uploadVersion && !imageBarrier(editor) &&
+      this.conversation.holdsDraft(editor.draft);
     const clear = () => editor.edit({
       body: '', attachments: [], quotes: [], addressees: [], intent: null, whisper: null,
       caret: { start: 0, end: 0, direction: 'none' },
@@ -720,10 +727,10 @@ export class InlineComposer {
         if (readyImages.length) {
           if (!await this.callbacks.uploads(editor).consume(readyImages, unchanged, clear)) return;
         } else clear();
-        await this.callbacks.edit(editor, p);
         if (this.admits(p, editor)) this.drawEditor();
       }
-      this.conversation.remember(null);
+      const reconciled = () => owns() && !this.conversation.holdsDraft(editor.draft);
+      if (reconciled() && await keepDraft(p, editor) && reconciled()) this.conversation.remember(null);
       if (this.admits(p, editor) && this.mode === 'conversation' && this.sheet?.open) {
         this.$('conversation-open').focus({ preventScroll: true });
       }

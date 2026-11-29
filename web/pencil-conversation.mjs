@@ -3,6 +3,8 @@ import { sent } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
 const AGAIN = ' Choose Send to try the same post again.';
+const sourceWriting = ({ body, attachments, quotes, addressees, intent, whisper }) =>
+  ({ body, attachments, quotes, addressees, intent: intent ?? null, whisper: whisper ?? null });
 
 export class PencilConversation {
   constructor({ api, bootstrap, workspaceId, sourceTopicId, changed }) {
@@ -13,11 +15,16 @@ export class PencilConversation {
     this.words = '';
     this.loading = this.sending = false;
     try {
-      this.pending = JSON.parse(sessionStorage.getItem(this.key));
+      this.pending = this.savedPost();
     } catch {
       this.pending = null;
     }
-    this.recovered = this.pending?.args ?? null;
+    this.recovered = this.pending?.writing ?? this.pending?.request.args ?? null;
+  }
+
+  savedPost() {
+    const saved = JSON.parse(sessionStorage.getItem(this.key));
+    return saved?.request ? saved : saved ? { request: saved, writing: null } : null;
   }
 
   recoverWriting() {
@@ -26,12 +33,28 @@ export class PencilConversation {
     return writing;
   }
 
-  remember(request) {
-    this.pending = request;
+  remember(pending) {
     try {
-      if (request) sessionStorage.setItem(this.key, JSON.stringify(request));
-      else sessionStorage.removeItem(this.key);
-    } catch { /* The open sheet still retains the exact operation. */ }
+      if (pending) sessionStorage.setItem(this.key, JSON.stringify(pending));
+      else {
+        const saved = this.savedPost();
+        if (saved && saved.request.operation_id !== this.pending?.request.operation_id) return;
+        sessionStorage.removeItem(this.key);
+      }
+    } catch (error) {
+      const words = pending ? 'The post could not be saved for retry. Your draft is kept.'
+        : 'The saved post could not be cleared. Retrying will check the same post.';
+      throw Error(words, { cause: error });
+    }
+    this.pending = pending;
+  }
+
+  holdsDraft(draft) {
+    const pending = this.pending;
+    if (!pending) return false;
+    const writing = sourceWriting(draft);
+    return pending.writing ? JSON.stringify(writing) === JSON.stringify(pending.writing)
+      : JSON.stringify({ body: writing.body, attachments: writing.attachments, quotes: writing.quotes }) === JSON.stringify(pending.request.args);
   }
 
   async load() {
@@ -55,16 +78,22 @@ export class PencilConversation {
 
   async send(draft) {
     if (this.sending || this.loading || this.result || (!this.destination && !this.pending)) return null;
-    const args = { body: draft.body, attachments: structuredClone(draft.attachments), quotes: structuredClone(draft.quotes) };
-    if (this.pending && JSON.stringify(args) !== JSON.stringify(this.pending.args)) {
-      throw Error('Restore the earlier writing to confirm its post. Your new writing is kept.');
+    if (!this.pending) {
+      try { this.pending = this.savedPost(); }
+      catch (error) { throw Error('The saved post could not be read. Your draft is kept.', { cause: error }); }
     }
-    const { authority_id, authority_epoch } = this.bootstrap.authority;
-    const request = this.pending ?? {
-      v: 1, instance_id: this.bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'message.post',
-      target: { topic_id: this.destination }, expected: { authority: { authority_id, authority_epoch } }, args,
-    };
-    this.remember(request);
+    if (!this.pending) {
+      const writing = structuredClone(sourceWriting(draft));
+      const { body, attachments, quotes } = writing;
+      const { authority_id, authority_epoch } = this.bootstrap.authority;
+      const request = {
+        v: 1, instance_id: this.bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'message.post',
+        target: { topic_id: this.destination }, expected: { authority: { authority_id, authority_epoch } },
+        args: { body, attachments, quotes },
+      };
+      this.remember({ request, writing });
+    }
+    const { request } = this.pending;
     this.sending = true;
     this.words = 'Sending…';
     this.changed();

@@ -185,10 +185,10 @@ try {
         const keys = await import(url), guide = await import(url.replace('pane-keys.mjs', 'interaction-guide.mjs'));
         return { keys: keys.KEY_WORDS.flat().join(' '), guide: guide.RULES.flat().join(' ') };
       });
-      assert.match(words.keys, /Option-D · Option-N · Option-S · Option-M opens Dossier with Option-D\. Option-N opens Note\. Option-S opens Search\. Option-M also opens Dossier\./);
-      assert.match(words.guide, /Option-D opens Dossier in the pencil sheet\. Option-N opens Note\. Option-S opens Search\. Option-M also opens Dossier\./);
+      assert.match(words.keys, /Option-D · Option-N · Option-S · Option-C · Option-M opens Dossier with Option-D\. Option-N opens Note\. Option-S opens Search\. Option-C opens Conversation\. Option-M also opens Dossier\./);
+      assert.match(words.guide, /Option-D opens Dossier in the pencil sheet\. Option-N opens Note\. Option-S opens Search\. Option-C opens Conversation\. Option-M also opens Dossier\./);
       for (const text of Object.values(words)) {
-        assert.match(text, /After clicking Dossier or Note, Return (?:or|and) ⌘Return/);
+        assert.match(text, /After clicking Dossier, Note or Conversation, Return (?:or|and) ⌘Return/);
         assert.match(text, /Return (?:still )?makes a new line/);
       }
     });

@@ -52,6 +52,13 @@ async function verify(context, facts, run) {
     assert.equal(original.status, 'committed');
     await route.abort();
   });
+  if (run.width === 1280 && run.theme === 'light') await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (window.failPencilStorage && key.startsWith('["pencil-conversation",')) throw new DOMException('Storage is full', 'QuotaExceededError');
+      return write.call(this, key, value);
+    };
+  });
   await page.goto(facts.origin + '/?topic=t1');
   await page.locator('body[data-ready=true]').waitFor();
   run.served = await verifyPencilBuild(page, build);
@@ -89,6 +96,14 @@ async function verify(context, facts, run) {
   await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
   await field.evaluate(node => node.setSelectionRange(node.value.length, node.value.length));
   await capture('Writing to Conversation');
+  if (run.width === 1280 && run.theme === 'light') {
+    await page.evaluate(() => { window.failPencilStorage = true; });
+    await field.press('Meta+Enter');
+    await sheet.getByText('The post could not be saved for retry. Your draft is kept.', { exact: false }).waitFor();
+    assert.equal(attempts.length, 0, 'storage must accept the operation before it is sent');
+    assert.equal(await field.inputValue(), writing);
+    await page.evaluate(() => { window.failPencilStorage = false; });
+  }
   await field.press('Meta+Enter');
   await sheet.getByRole('button', { name: 'Retry send', exact: true }).waitFor();
   assert.equal(await field.inputValue(), writing, 'an uncertain post keeps the draft');
@@ -102,6 +117,8 @@ async function verify(context, facts, run) {
     await sheet.getByRole('button', { name: 'Retry send', exact: true }).waitFor();
     assert.equal(await field.inputValue(), writing);
   }
+  const newer = run.width === 390 && run.theme === 'dark' ? 'A newer pencil draft, still to send.' : '';
+  if (newer) await field.fill(newer);
   await sheet.getByRole('button', { name: 'Retry send', exact: true }).click();
   const open = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
   await open.waitFor();
@@ -123,7 +140,7 @@ async function verify(context, facts, run) {
     await sheet.getByRole('button', { name: 'New question' }).focus();
     await page.keyboard.press('Enter');
     await field.waitFor();
-    assert.equal(await field.inputValue(), '');
+    assert.equal(await field.inputValue(), newer, 'the retry consumes only the original draft');
   }
   if (run.width === 390 && run.theme === 'light') {
     let conversation = null;
@@ -150,6 +167,59 @@ async function verify(context, facts, run) {
   run.operation = original.operation_id;
 }
 
+async function readerDuringConfirmation(facts) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    const posts = [];
+    let release, posted;
+    const waiting = new Promise(resolve => { posted = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/command', async route => {
+      const envelope = route.request().postDataJSON();
+      if (envelope?.kind !== 'message.post') return route.continue();
+      posts.push(envelope);
+      const response = await route.fetch();
+      posted(await response.json());
+      await gate;
+      await route.fulfill({ response });
+    });
+    await page.goto(facts.origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const sheet = page.locator('#new-message-sheet'), field = sheet.locator('#inline-writing-body');
+    await page.locator('#new-message').click();
+    const original = 'A draft whose confirmation arrives while Reader is open.';
+    await field.fill(original);
+    await page.waitForFunction(() => document.getElementById('inline-save-state').dataset.save === 'saved');
+    await field.press('Alt+c');
+    await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
+    await field.press('Meta+Enter');
+    const receipt = await waiting;
+    assert.equal(receipt.status, 'committed');
+    await page.keyboard.press('Escape');
+    await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+    await page.locator('.message-card .message-preview .md-p:visible').first().hover({ position: { x: 20, y: 10 } });
+    await page.keyboard.press('Enter');
+    await page.locator('#reader[open]').waitFor();
+    const kept = page.waitForResponse(response => {
+      const data = response.request().postDataJSON();
+      return data?.kind === 'draft.save' && data.args.body === '';
+    });
+    release();
+    assert.equal((await (await kept).json()).status, 'committed');
+    assert.equal(await page.locator('#reader[open]').isVisible(), true);
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.locator('#new-message').click();
+    assert.equal(await field.inputValue(), '');
+    await field.press('Alt+c');
+    await sheet.getByText('To Isolated wiring · Conversation', { exact: true }).waitFor();
+    assert.equal(await sheet.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
+    assert.equal(posts.length, 1);
+  } finally { await context.close(); }
+}
+
 try {
   const facts = await seed();
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
@@ -161,6 +231,8 @@ try {
     try { await verify(context, facts, run); run.passed = true; }
     finally { await context.close(); }
   }
+  await readerDuringConfirmation(facts);
+  runs.push({ name: 'Reader open during confirmation and reload', passed: true });
 } finally {
   try { if (browser) await browser.close(); }
   finally {
