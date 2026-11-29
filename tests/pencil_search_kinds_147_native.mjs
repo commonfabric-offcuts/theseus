@@ -39,6 +39,13 @@ async function seed() {
       '## First samples', '', 'An earlier pass.', '', `<!-- theseus-card: ${JSON.stringify(earlier)} -->`, '',
       '## **Collected specimens**', '', 'The outside set includes **cobaltfern**.', '', `<!-- theseus-card: ${JSON.stringify(card)} -->`,
     ].join('\n') });
+  const release = await control({ method: 'agent_message', sender: 'person', whole_topic: true,
+    operation_id: 'search-147-protocol-dossier', body: 'Release checks for today.' });
+  await control({ method: 'agent_message', sender: 'person', reply_to: release.result.message_id,
+    operation_id: 'search-147-protocol-reply', reply_without_quote: 'This fixture adds a link to check.',
+    body: 'Read the [release protocol](https://example.com/docs) first.' });
+  await control({ method: 'outcome_reference', operation_id: 'search-147-capacity', item_id: 'n-147-capacity',
+    title: 'Allocation settings', body: 'Run `MAX__CAPACITY` before the next batch.' });
   const file = await control({ method: 'agent_message', sender: 'person', source: 'topic',
     operation_id: 'search-147-file', body: 'A sheet from the expedition.',
     attachments: [{ name: 'outside-checklist.png', png: [32, 24] }] });
@@ -112,6 +119,16 @@ async function verify(context, facts, run) {
   assert.equal(await linked.evaluate(() => window.opener === null), true);
   await linked.close();
   assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
+
+  await searchFor('protocol');
+  const linkedWords = options.filter({ hasText: 'Release checks for today.' });
+  await linkedWords.waitFor();
+  const linkMarks = await linkedWords.locator('mark').allTextContents();
+  await searchFor('capacity');
+  const codeWords = options.filter({ hasText: 'Allocation settings' });
+  await codeWords.waitFor();
+  assert.deepEqual([linkMarks, await codeWords.locator('span').textContent(), await codeWords.locator('mark').allTextContents()],
+    [['protocol'], 'Run MAX__CAPACITY before the next batch.', ['CAPACITY']]);
 
   await searchFor('fixture-outside');
   assert.equal(await page.locator('#participants').getByText('fixture-outside-agent', { exact: true }).count(), 0);

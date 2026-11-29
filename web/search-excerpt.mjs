@@ -2,29 +2,35 @@ import { formatNodes, rangeOf } from './message-format.mjs';
 
 // Core marks code points in its bounded excerpt. Use the existing Markdown
 // rendering's source ranges to find those words after removing its syntax.
-export function searchExcerpt(doc, { excerpt, kind, match: { start, end } }) {
+export function searchExcerpt(doc, { excerpt, kind, title, match: { start, end, field } }) {
   if (!excerpt) return ['', '', ''];
   const text = [...excerpt];
   if (kind !== 'dossier' && kind !== 'page') {
     return [text.slice(0, start).join(''), text.slice(start, end).join(''), text.slice(end).join('')];
   }
-  // An excerpt can begin or end between paired Markdown delimiters.
-  const plain = words => words.replace(/\*{2,3}|_{2,3}|~~|`+/g, '');
   const host = doc.createElement('div');
-  const clippedHeading = excerpt.replace(/^…#{1,6}(?=\s)/, marker => ' '.repeat(marker.length));
-  for (const block of formatNodes(clippedHeading, { doc, partial: true })) {
+  let visible = excerpt.replace(/^…#{1,6}(?=\s)/, marker => ' '.repeat(marker.length));
+  if (field === 'card') {
+    // The left edge may capture just the end of the known card heading
+    // and its closing marks. Keep offsets and the rest of the literal text.
+    const edge = /^…([^*_~\x60\r\n]+)(\*{1,3}|_{1,3}|~~|\x60+)(?=\s)/.exec(visible);
+    if (edge && edge[1].length >= 6 && title.toLowerCase().endsWith(edge[1].toLowerCase())) {
+      visible = '…' + edge[1] + ' '.repeat(edge[2].length) + visible.slice(edge[0].length);
+    }
+  }
+  for (const block of formatNodes(visible, { doc, partial: true, linkLabelRanges: true })) {
     if (host.childNodes.length) host.append(' ');
     host.append(block);
   }
   const marked = rangeOf(host, text.slice(0, start).join('').length, text.slice(0, end).join('').length, { includeDelimiters: false });
-  if (!marked) return [plain(host.textContent), '', ''];
+  if (!marked) return [host.textContent, '', ''];
 
   const before = doc.createRange(), after = doc.createRange();
   before.selectNodeContents(host);
   after.selectNodeContents(host);
   before.setEnd(marked.startContainer, marked.startOffset);
   after.setStart(marked.endContainer, marked.endOffset);
-  return [before, marked, after].map(range => plain(range.toString()));
+  return [before, marked, after].map(range => range.toString());
 }
 
 export function omitTitle(parts, title, clippedCard = false) {

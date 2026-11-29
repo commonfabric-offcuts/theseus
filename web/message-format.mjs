@@ -638,7 +638,7 @@ function readInlineSpans(m, { partial = false, meter } = {}) {
   return spans;
 }
 
-function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null } = {}) {
+function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false } = {}) {
   const text = m.text, n = text.length;
   spans ??= readInlineSpans(m, { partial, meter });
   const element = (tag, className, start, end) => { const node = doc.createElement(tag); if (className) node.className = className; return placed(node, { start: m.at(start), end: m.at(end) }); };
@@ -682,7 +682,7 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     // whole (atomic), and what is drawn inside it maps to it.
     const a = linkNode(doc, text.slice(...inner), link, node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true }));
     a.textContent = '';
-    for (const child of words(inner)) a.append(unplaced(child));
+    for (const child of words(inner)) a.append(linkLabelRanges ? child : unplaced(child));
     return a;
   }
   return { items: held(0, n), draw };
@@ -786,8 +786,8 @@ function sentencePart(node, block) {
 // One block as nodes. Inside a card (a button), every block is a span shown
 // as a block, but for a table, which needs its own elements. cut: the block
 // ends an excerpt, so its last words may be cut.
-function blockNode(block, doc, cut, meter, copyFences = false, html = false) {
-  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter });
+function blockNode(block, doc, cut, meter, copyFences = false, html = false, linkLabelRanges = false) {
+  const inline = (words, last = cut) => inlineNodes(words, { doc, partial: last, meter, linkLabelRanges });
   const span = { start: block.start, end: block.end };
   if (block.kind === 'heading') return el(doc, 'span', `md-block md-heading md-h${Math.min(block.level, 4)}`, inline(block.words), span);
   if (block.kind === 'rule') return el(doc, 'span', 'md-block md-rule', [], span);
@@ -816,7 +816,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false) {
     return wrap;
   }
   if (block.kind === 'quote') {
-    const inner = block.blocks ? block.blocks.map((b, k) => blockNode(b, doc, cut && k === block.blocks.length - 1, meter, copyFences, html)) : inline(block.words);
+    const inner = block.blocks ? block.blocks.map((b, k) => blockNode(b, doc, cut && k === block.blocks.length - 1, meter, copyFences, html, linkLabelRanges)) : inline(block.words);
     return el(doc, 'span', 'md-block md-quote', inner, span);
   }
   if (block.kind === 'list') {
@@ -835,7 +835,7 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false) {
       return row;
     }), span);
   }
-  if (block.kind === 'table') return tableNode(block, doc, meter);
+  if (block.kind === 'table') return tableNode(block, doc, meter, true, linkLabelRanges);
   return sentencePart(el(doc, 'span', 'md-block md-p', inline(block.words), span), block);
 }
 
@@ -845,13 +845,13 @@ export function tableSourceSpan(node) { return SOURCE.get(node); }
 // A row draws the cells it was written with, and a row with fewer than the
 // widest one cell more, empty, across the rest: what a table draws grows with
 // what was written, never with its rows times its columns.
-function tableNode(block, doc, meter, scrolling = true) {
+function tableNode(block, doc, meter, scrolling = true, linkLabelRanges = false) {
   const width = block.rows.reduce((most, row) => Math.max(most, row.cells.length), block.head.cells.length);
   const cell = (tag, line, n) => {
     const words = line.cells[n];
     // Each cell's words keep their width up to a measure, so a wide table scrolls rather than crushing to a word a line.
     const cellSpan = words ? { start: words.left, end: words.end() } : { start: line.end, end: line.end };
-    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter }) : [], cellSpan)], cellSpan);
+    const node = el(doc, tag, '', [el(doc, 'span', 'md-cell', words ? inlineNodes(words, { doc, meter, linkLabelRanges }) : [], cellSpan)], cellSpan);
     if (block.aligns[n]) node.style.textAlign = block.aligns[n];
     return node;
   };
@@ -927,12 +927,12 @@ function basisMark(presentation, doc) {
   decorate(mark); return mark;
 }
 
-export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false } = {}) {
+export function formatNodes(text, { doc = globalThis.document, partial = false, meter, copyFences = false, displayRules = [], interactiveHTML: html = false, replyBasis, agentReply = false, linkLabelRanges = false } = {}) {
   const basis = replyBasisPresentation(text, { replyBasis, agentReply });
   const parsed = basis?.headingEnd ? blocksOf(Mapped.of(String(text)).slice(basis.headingEnd), partial, 0, meter) : parseBlocks(text, { partial, meter });
   const blocks = displayBlocks(parsed, displayRules, { partial, meter });
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
-  const nodes = blocks.map((block, n) => blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false));
+  const nodes = blocks.map((block, n) => blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges));
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 
