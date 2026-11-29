@@ -1,5 +1,7 @@
 // The topic's pencil owns these keys, including before a mode button's native
 // Return activation. Sending still goes through InlineComposer's normal guards.
+import { reach } from './arrow-reach.mjs';
+
 const textField = node => Boolean(node?.closest?.('input, textarea, select, [contenteditable]'));
 
 // Only the main pencil field owns this short-lived input-method tail.
@@ -61,6 +63,36 @@ export class PencilInput {
   }
 }
 
+// Called on the main writing field, after its mention and image pickers.
+export function pencilWritingKey(event, composer) {
+  const { field, kinds, kind, root } = composer;
+  const tab = event.key === 'Tab';
+  const up = event.key === 'ArrowUp', down = event.key === 'ArrowDown';
+  if (!(tab || up || down) || event.target !== field || event.defaultPrevented ||
+      event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey ||
+      event.altKey || field.readOnly || !composer.admits()) return false;
+
+  if (tab) {
+    if (composer.$('kind').hidden || kinds.length < 2) return false;
+    const step = event.shiftKey ? -1 : 1;
+    const next = kinds[(kinds.indexOf(kind) + step + kinds.length) % kinds.length];
+    if (!event.repeat && !composer.chooseKind(next)) return false;
+  } else {
+    const caret = field.selectionStart;
+    if (event.shiftKey || caret !== field.selectionEnd) return false;
+    if (up && caret === 0) {
+      const selected = composer.$('kind-' + kind);
+      if (composer.$('kind').hidden || selected.disabled) return false;
+      selected.focus();
+    } else if (!down || caret !== field.value.length || !reach(field, 'down', { within: root })) {
+      return false;
+    }
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  return true;
+}
+
 export function pencilKey(event, composer) {
   const { root, sheet, field } = composer, doc = root.ownerDocument;
   const kind = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey
@@ -102,7 +134,8 @@ export function pencilKey(event, composer) {
   const modePill = node => Boolean(node) && ['message', 'note-card'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||
       event.metaKey && !modePill(doc.activeElement) && !modePill(event.target) ||
-      !(sheet?.open || root.contains(doc.activeElement)) || textField(doc.activeElement) || textField(event.target)) return false;
+      !root.contains(doc.activeElement) || !root.contains(event.target) ||
+      textField(doc.activeElement) || textField(event.target)) return false;
   consume();
   if (!event.repeat) composer.send();
   return true;

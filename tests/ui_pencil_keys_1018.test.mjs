@@ -44,7 +44,11 @@ for (const modal of [false, true]) test(`1018 text Return stays a newline, Comma
 });
 test('1018 Return outside the inline composer does not send its retained writing', () => {
   const f = fixture(); f.doc.activeElement = f.outside; assert.equal(f.press({}).used, false); assert.deepEqual(f.calls, []);
-  f.composer.sheet.open = true; assert.equal(f.press({}).used, true); assert.deepEqual(f.calls, ['send']);
+  f.composer.sheet.open = true;
+  const { used, event } = f.press({});
+  assert.equal(used, false);
+  assert.equal(event.defaultPrevented, undefined);
+  assert.deepEqual(f.calls, []);
 });
 for (const [name, change] of Object.entries({
   detached: f => { f.composer.root.isConnected = false; }, hidden: f => { f.composer.root.hidden = true; },

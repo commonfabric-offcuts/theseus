@@ -14,7 +14,7 @@ import { composerWidth } from './composer-width.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
-import { pencilKey, PencilInput } from './pencil-keys.mjs';
+import { pencilKey, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
@@ -114,7 +114,8 @@ export class InlineComposer {
     this.windowFocus = () => { if (!this.root.hidden && this.root.isConnected) this.checkClipboard(); };
     window.addEventListener('focus', this.windowFocus);
     this.field.addEventListener('keydown', event => {
-      if(this.images.key(event)||this.input.writingKey(event))return;
+      if (this.images.key(event) || this.input.writingKey(event) ||
+          (!this.cardReply && pencilWritingKey(event, this))) return;
       if (event.key === 'Enter' && event.metaKey && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault(); if (!event.repeat) this.send();
       }
