@@ -255,6 +255,43 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .rail-hotkey-guide{font-size:.75rem;line-height:1.5}
 @media(pointer:coarse){.message-menu-list .rail-hotkey-chips>button{min-height:44px}}
 
+.open-dossiers-count{display:inline-flex;align-items:center;vertical-align:baseline;margin-inline-start:.3rem;
+  min-height:0;padding:.08rem .3rem;border:1px solid transparent;border-radius:.35rem;background:transparent;color:var(--muted);
+  font-size:.82rem;font-weight:550;line-height:1.3}
+.open-dossiers-count:hover{background:var(--row-hover);border-color:var(--muted)}
+.open-dossiers-count[aria-expanded=true],.open-dossiers-count:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.open-dossiers-popup{position:fixed;margin:0;right:auto;bottom:auto;box-sizing:border-box;width:min(21rem,calc(100vw - 16px));
+  height:fit-content;max-height:calc(100dvh - 16px);padding:.65rem;border:1px solid var(--line);border-radius:.65rem;background:var(--panel);color:var(--ink);
+  box-shadow:0 .35rem 1rem color-mix(in srgb,var(--ink) 16%,transparent);z-index:19}
+.open-dossiers-popup h2{margin:.1rem .45rem .45rem;font-size:.86rem;font-weight:650}
+.open-dossiers-popup h2:focus{outline:none}
+.open-dossiers-popup::backdrop{background:color-mix(in srgb,var(--ink) 32%,transparent)}
+.open-dossiers-list{max-height:min(40rem,62dvh);overflow:auto;overscroll-behavior:contain;padding:.16rem}
+.open-dossiers-rows{list-style:none;margin:0;padding:0;display:grid;gap:.12rem}
+.open-dossiers-rows>li{min-width:0}
+.open-dossier-row{width:100%;min-height:2rem;display:grid;grid-template-columns:.8rem minmax(0,1fr) auto;gap:.45rem;align-items:center;
+  padding:.26rem .4rem;border:1px solid transparent;border-radius:.35rem;background:transparent;text-align:left;color:var(--ink);font-size:.82rem;line-height:1.24;
+  -webkit-touch-callout:none;user-select:none}
+.open-dossier-row:hover{background:var(--row-hover)}
+.open-dossier-row[aria-current=true]{background:var(--row-current)}
+.open-dossier-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-dossier-detail{color:var(--muted);font-size:.72rem;margin-top:.1rem}
+.open-dossier-mark{justify-self:center}
+.open-dossier-mark[data-state=waiting]{margin:0}
+.open-dossier-mark[data-state=new]{width:.4rem;height:.4rem;border-radius:50%;background:var(--stack-new,var(--alert))}
+.open-dossier-mark[data-state=starred]{color:var(--stack-star,var(--warn))}
+.open-dossier-unread{color:var(--stack-new,var(--alert));font-size:.72rem;font-weight:650}
+.open-dossiers-status,.open-dossiers-more{margin:.25rem .35rem;color:var(--muted);font-size:.78rem}
+.open-dossiers-more{min-height:2rem}
+@media(max-width:760px){
+  .open-dossiers-popup{inset:auto 0 0;width:100%;max-width:100%;border-radius:.9rem .9rem 0 0;padding:.8rem .9rem max(.8rem,env(safe-area-inset-bottom))}
+}
+@media(max-width:760px),(pointer:coarse){
+  .open-dossiers-count,.open-dossier-row,.open-dossiers-more{min-height:44px}
+  .open-dossiers-count{min-width:44px;justify-content:center}
+}
+
 /* ---- The things rail, in the outcome page's grammar (designer, Redesign right siderail) ----
    Every section heading the same small caps as the outcome page's TOPICS, AGENTS and NOTEBOOK; the Notebook's pages as
    small text pages with their first words; images three to a row. Every screen, the phone's sheet from the bottom too. */

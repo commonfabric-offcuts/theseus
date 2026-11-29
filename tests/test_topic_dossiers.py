@@ -92,3 +92,41 @@ class TopicDossiersCase(StackCase):
         counts = self.store.view("owner", "topic_dossier_counts", args)
         self.assertEqual(counts["counts"], {"open": 6, "archived": 1})
         self.assertEqual([(row["after"], row["count"]) for row in counts["gaps"]], [(roots[4], 1), (roots[2], 2)])
+
+    def test_open_list_pages_canonical_metadata_beyond_the_feed(self):
+        older = self.post("# Older trail\n\nBody stays in the feed", addressees=["owner"], intent="ask")
+        starred = self.post("Recent crossing")
+        reply = self.post("Reply has its own words", reply_to=starred)
+        self.committed(self.star(reply))
+        self.committed(self.name(starred, "Creek crossing"))
+        archived = self.post("Archived trail")
+        self.archive(archived)
+        trashed = self.post("Trashed trail")
+        self.committed(self.command("stack.trash", {"trashed": True}, target={"message_id": trashed},
+                                    expected={"trash_revision": 0}, actor="owner"))
+        view = lambda **args: self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1", **args})
+        page = view(limit=1)
+        self.assertEqual(page["counts"], self.counts())
+        self.assertEqual(page["items"][0]["root_id"], starred)
+        self.assertEqual(page["items"][0]["title"], "Creek crossing")
+        self.assertTrue(page["items"][0]["starred"])
+        older_row = view(limit=1, cursor=page["next_cursor"])["items"][0]
+        self.assertEqual(older_row["root_id"], older)
+        self.assertEqual(older_row["title"], "Older trail")
+        self.assertTrue(older_row["waits"])
+        self.assertGreater(older_row["unread"], 0)
+        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage"})
+        self.post("Another reader brings it back", reply_to=archived)
+        self.assertIn(archived, [row["root_id"] for row in view()["items"]])
+        self.assertIn("error", view(cursor=[True, 1, 2]))
+        self.assertIn("error", self.store.view("outsider", "topic_open_dossiers", {"topic_id": "t1"}))
+
+    def test_open_list_does_not_expose_another_readers_whisper(self):
+        self.participation("agent-b", True)
+        args = {"topic_id": "t1"}
+        hidden = self.post("A private title", actor="owner", addressees=["agent-a"], whisper=True)
+        denied = self.store.view("agent-b", "topic_open_dossiers", args)
+        self.assertNotIn(hidden, [row["root_id"] for row in denied["items"]])
+        self.assertEqual(denied["counts"], self.store.view("agent-b", "topic_dossier_counts", args)["counts"])
+        visible = self.store.view("agent-a", "topic_open_dossiers", args)
+        self.assertIn(hidden, [row["root_id"] for row in visible["items"]])

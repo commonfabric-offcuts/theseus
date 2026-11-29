@@ -6,6 +6,7 @@ import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { OlderFeed } from './older-feed.mjs';
+import { OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, Resolutions } from './question-state.mjs';
 import { reviewDifferences } from './review-differences.mjs';
@@ -147,8 +148,8 @@ import { showLine, lineText } from './lines.mjs';
 // way lands there and never on the page that followed it.
 let retired = null, notebookSheet = null, outcomeColorPicker = null, mentionNotices = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
-let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); paragraphSwitch?.dispose(); },
+let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -907,6 +908,14 @@ function stacksRedrawn() {
   if ($('reader').open && presentation?.core && registry.isSourceCurrent(presentation)) takeNeighbors(presentation, presentation.core);
   if (views) placeLine();
   if (views?.windowOptions) paintWindowGaps();
+  if (openDossiers) {
+    const feed = $('messages'), state = stackState(feed), sections = new Map();
+    for (const stack of state.stacks) {
+      const section = state.sections.get(stack.id);
+      if (section?.parentElement === feed && !state.below.has(stack.id)) sections.set(section, stack.dossier);
+    }
+    openDossiers.observeSections(sections);
+  }
 }
 // A Notebook page shown in the Reader is read once the person can see it, as
 // a message is (noteRead): in a visible, focused page. One shown in the
@@ -2112,14 +2121,15 @@ function feedOf() {
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
     // A title bar's ⋯ opens the menu a right-click on its first message opens (item 473).
     // On a phone its menu offers the title bar's Reply and Archive first, as the glyphs fold into it (first).
-    menu: (item, anchor, first = []) => {
-      const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
-      const copy = menu?.copyChoice?.(item, { say: anchor, cover });
-      openMessageMenu({ anchor, items: messageMenuItems(item, null, anchor, copy ? [...first, copy] : first), label: 'This message', sheet: true });
-    },
+    menu: openFeedDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
     colorOf: item => (item.author_kind === 'agent' && item.author_id !== bootstrap.actor ? agentShown(item.author_id) : null) });
   return stackFeed;
+}
+function openFeedDossierMenu(item, anchor, first = [], at = null) {
+  const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
+  const copy = menu?.copyChoice?.(item, { say: anchor, cover });
+  return openMessageMenu({ anchor, at, items: messageMenuItems(item, null, anchor, copy ? [...first, copy] : first), label: 'This message', sheet: true });
 }
 // The topic's feed and its Team, drawn or not, with any other
 // parts of the page named. The New message sheet rests in the feed, just above
@@ -3594,6 +3604,7 @@ function paintDossierCounts(answer, paging) {
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
+  openDossiers?.setCount(counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
 }
@@ -3713,7 +3724,8 @@ function admitDossierPage(page, paging, initial = false, windowReadStart = views
   return true;
 }
 function dossierSection(root) {
-  const section = stackState($('messages')).sections?.get(root);
+  const state = stackState($('messages'));
+  const section = state.sections.get(root) ?? state.sections.get(state.stacks.find(stack => stack.dossier === root)?.id);
   return section?.getClientRects().length ? section : null;
 }
 async function loadEarlierDossiers(focus = false, gap = null) {
@@ -3740,7 +3752,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
     if (openDossierPage(paging, access)) { paintWindowGaps(); paintDossierGaps(); }
   }
 }
-async function loadDossierMembers(root, cursor = null, wanted = null) {
+async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const frontier = registry.cleanup.foreground();
@@ -3749,7 +3761,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null) {
       : { topic_id: paging.topicId, dossier_id: root, limit: 12, ...(cursor === null ? {} : { cursor }) };
     const page = checkedView(await frontier.read(options => api.view('topic_messages', args, options)), bootstrap.instance_id);
     await pressHold.over();
-    if (!openDossierPage(paging, access) || page.items.some(item => item.stack_position?.root_id !== root)) return false;
+    if (!current() || !openDossierPage(paging, access) || page.items.some(item => item.stack_position?.root_id !== root)) return false;
     windowTargets.add(root);
     if (wanted) windowTargets.add(wanted);
     try {
@@ -3775,17 +3787,19 @@ async function unreadDossier(wanted) {
   if (!openDossierPage(paging, access) || source.topic_id !== topic.id) return null;
   return source.dossier?.root_id ?? null;
 }
-async function landAtDossierHeader(root, offset = null, wanted = null) {
+async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal = false } = {}) {
   if (!root) return false;
-  if (!dossierSection(root) || wanted && !views.messages.has(wanted)) {
+  if (!(dossierSection(root) || reveal && views.messages.has(root)) || wanted && !views.messages.has(wanted)) {
     try {
-      if (!await loadDossierMembers(root)) return false;
-      if (wanted && !views.messages.has(wanted)) await loadDossierMembers(root, null, wanted);
+      if (!await loadDossierMembers(root, null, null, current)) return false;
+      if (wanted && !views.messages.has(wanted)) await loadDossierMembers(root, null, wanted, current);
     } catch (error) {
       if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ARGUMENT', 'SOURCE_UNAVAILABLE'].includes(error?.details?.error?.code)) return false;
       throw error;
     }
   }
+  if (!current()) return false;
+  if (reveal && !dossierSection(root) && !views.messages.get(root)?.stack_position?.below) stackFeed?.land(root);
   const section = dossierSection(root);
   if (!section) return false;
   const list = $('messages'), top = offset ?? 16;
@@ -3794,6 +3808,48 @@ async function landAtDossierHeader(root, offset = null, wanted = null) {
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
   rememberListAnchor(true);
   return true;
+}
+async function jumpOpenDossier(root) {
+  const serial = ++landingSerial;
+  const current = () => canReadOpenDossiers() && landingSerial === serial;
+  panes.things?.leave();
+  releaseTopArrivals();
+  if (!await landAtDossierHeader(root, null, null, { current, reveal: true })) {
+    if (current()) status('This dossier is no longer available in the feed.');
+    return;
+  }
+  const section = dossierSection(root);
+  const header = section.querySelector('.stack-head') ?? section;
+  if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
+  header.focus({ preventScroll: true });
+  openDossiers?.setCurrent(root);
+}
+
+function canReadOpenDossiers() {
+  return !retired && !topicUnavailable && !authorityReviewPending() && !registry?.disposed;
+}
+
+async function readOpenDossiers(args, current) {
+  const topicId = topic.id;
+  const answer = checkedView(await registry.cleanup.list(options =>
+    api.view('topic_open_dossiers', { topic_id: topicId, ...args }, options)), bootstrap.instance_id);
+  if (!current()) return answer;
+  validDossierCounts(answer, topicId);
+  if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
+      !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
+      answer.next_cursor !== null && !answer.items.length ||
+      answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
+        !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
+        !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
+      new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
+    throw Error('The open dossier list could not be confirmed.');
+  return answer;
+}
+
+async function menuOpenDossier(root, row, at, current) {
+  if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
+  const item = current() && views.messages.get(root);
+  if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, [], at);
 }
 function dossierPlace() {
   const topicId = topic.id, key = JSON.stringify(['theseus.topicPlace', bootstrap.instance_id, bootstrap.actor, topicId]);
@@ -3939,7 +3995,10 @@ function loadUnread() {
   if (authorityReviewPending()) return Promise.resolve(false);
   const accessEpoch = listAccessEpoch;
   return views.readUnread(async (name, args) => checkedView(await registry.cleanup.list(options => api.view(name, args, options)), bootstrap.instance_id),
-    () => accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending()).catch(() => false);
+    () => accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending()).then(done => {
+    if (done) openDossiers?.invalidate();
+    return done;
+  }).catch(() => false);
 }
 function retainRevisionTargets(presentation = registry?.current) {
   const source = presentation?.source;
@@ -3958,7 +4017,7 @@ function revisionOffer(presentation) {
   } };
 }
 function updateStatus(state) {
-  if (state.kind === 'authority') { ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); }
+  if (state.kind === 'authority') { ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear(); }
   updateState = state;
   const quiet = state.kind === 'current' || state.kind === 'defer' || state.kind === 'retry' && state.message === '';
   $('updates-status').hidden = quiet;
@@ -3980,6 +4039,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   if (topicDenied) {
     topicUnavailable = true; ++listAccessEpoch;
     dossierHeads?.invalidate();
+    openDossiers?.clear();
     drawFeed(false);
     // Nor the pictures of its messages (card-images.mjs).
     clearPendingSends($('messages')); dropCardDocuments(); dropCardImages($('messages'));
@@ -4168,6 +4228,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
     authorityLost: (binding, failure) => registry.parkAuthority(binding, failure.code), denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of views.refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
+      if (['topic', 'acts', 'dossier_move'].includes(key) || /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
       if (key === 'acts' || key === 'topic') views.resetStars();
@@ -4526,6 +4587,8 @@ async function initialize() {
   } : null;
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
+    openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
+      jump: jumpOpenDossier, menu: menuOpenDossier, failed });
   }
   paintHeader(topic);
   // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
@@ -5036,7 +5099,7 @@ async function initialize() {
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
   document.body.dataset.ready = 'true'; enableFreshness(checkpoint, actorCheckpoint);
   // The rails beside the page read through this run from now on (rails.mjs).
-  readyRails(topic.workspace_id, { topic, topicRail, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
+  readyRails(topic.workspace_id, { topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
       !registry.inline.editors.reply.unavailable,
     readingNavigation: () => releaseTopArrivals(),

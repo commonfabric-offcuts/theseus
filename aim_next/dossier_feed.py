@@ -1,14 +1,19 @@
 from __future__ import annotations
 
-"""Read the reader's dossier order and counts, without reading message bodies."""
+"""Read the reader's dossier order, counts and bounded list metadata."""
+
+import json
 
 from .contract import Refusal, _identifier
-from .stacks import MEMBERS, StackRoots, _dossier_totals
+from .message_edit import mark, revision, withheld, words
+from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, starred_in, starred_unread
+from .topic_preview import opening
 from .whispers import VISIBLE
 
 
 PAGE_SIZE = 8
 REPLIES = 2
+OPEN_LIST_SIZE = 40
 
 
 def cursor_key(value):
@@ -119,3 +124,51 @@ def recent_members(db, actor, topic_id, roots):
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
     return replies
+
+
+def open_list_items(db, actor, topic_id, rows, waiting_asks):
+    ids = [row["id"] for row in rows]
+    if not ids:
+        return []
+    ancestry = StackRoots(db, actor)
+    unread = starred_unread(db, actor, topic_id, ancestry, set(ids))
+    stars = starred_in(db, actor, topic_id, ancestry)
+    asks = {ancestry.root(ask["id"]) for ask in waiting_asks if not withheld(ask["id"])}
+    acts = current_acts(db, actor, ids, source_items=False)
+    first = {row["id"]: row for row in db.execute(
+        "SELECT m.id," + revision("m") + " AS revision,"
+        " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS first_line"
+        " FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id"
+        " WHERE m.id IN (SELECT value FROM json_each(:ids)) AND " + VISIBLE,
+        {"ids": json.dumps(ids), "actor": actor})}
+    items = []
+    for root in ids:
+        current = acts.get(root, {})
+        source = first[root]
+        cover = current.get("cover")
+        hidden = withheld(root)
+        title = (current.get("name") or {}).get("text") if not hidden else None
+        if not title and not hidden:
+            line = next((text for part in source["first_line"].splitlines() if (text := opening(part)[0])), "")
+            title = mark(root, source["revision"], line)
+        waits = root in asks
+        kind = stage = None
+        if cover and not hidden:
+            waiting = cover.get("waiting", [])
+            on_you = any((wait.get("actor_id") or cover.get("owner")) == actor for wait in waiting)
+            waits = waits or on_you
+            kind = (cover.get("birth") or {}).get("nature", "").strip()[:180] or "Other"
+            if kind.lower() in ("question", "decision", "research", "feature", "tracking", "other"):
+                kind = kind.capitalize()
+            payload = cover.get("payload")
+            if waits:
+                stage = "Waiting on you"
+            elif waiting:
+                stage = "Waiting"
+            elif payload:
+                stage = "Accepted" if payload.get("done") else "Delivered"
+            else:
+                stage = "Working" if cover.get("sections") else "Open"
+        items.append({"root_id": root, "title": title or "Untitled dossier", "unread": unread[root]["unread"],
+                      "waits": waits, "starred": root in stars, "kind": kind, "stage": stage})
+    return items

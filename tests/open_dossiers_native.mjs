@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, ...options] = process.argv.slice(2);
+assert.ok(out);
+await mkdir(out, { recursive: true });
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { cases: [] };
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const topic = 'open-field-dossiers';
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
+  let sequence = 0;
+  const commit = async request => {
+    const answer = await control({ ...request, operation_id: 'open-dossiers-' + ++sequence });
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    return answer.result;
+  };
+  const post = async (body, extra = {}) => (await commit({ method: 'agent_message', topic_id: topic, sender: agent,
+    source: 'topic', body, read: true, divergence_reason: 'A distinct field record.', ...extra })).message_id;
+  const titles = Array.from({ length: 47 }, (_, n) => [
+    'Trail survey', 'Water gauge', 'Bridge inspection', 'Survey route', 'Field equipment',
+  ][n % 5] + ' ' + String(n + 1).padStart(2, '0'));
+  const roots = [];
+  for (const [n, title] of titles.entries()) roots.push(await post(title + '\n\nKeep this field detail in the feed.', { join: n === 0 }));
+  const starred = await post('Creek crossing');
+  const decision = await post('Weekend trail map', { sender: 'person' });
+  const checked = await post('Route markers');
+  const delivered = await post('The rail signs are ready.', { reply_to: decision, reply_without_quote: 'An update on the trail map.' });
+  const pending = await post('Footbridge access');
+  const star = (message_id, starred) => commit({ method: 'stack_act', sender: actor, message_id, kind: 'message.star', args: { starred } });
+  await star(starred, true);
+  await commit({ method: 'stack_act', sender: agent, message_id: decision, kind: 'stack.birth',
+    args: { reply_id: delivered, nature: 'feature', stands: 'Check the trail map before the next visit.', done_when: 'The map is ready to hand out.' } });
+  await commit({ method: 'stack_act', sender: agent, message_id: decision, kind: 'stack.cover',
+    args: { payload: { kind: 'preview', message_id: delivered, text: 'Trail map' } } });
+  await commit({ method: 'stack_act', sender: actor, message_id: pending, kind: 'stack.cover',
+    args: { waiting: [{ text: 'Pick a route across the creek', default: 'Take the upper trail' }] } });
+  const fresh = await post('Rain gauge readings', { addressees: [actor], read: false });
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args: { topic_id: topic, ...args } });
+  const total = (await view('topic_open_dossiers')).counts.open;
+  assert.equal(total, 53);
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  report.browser = browser.version();
+  const cells = options.includes('--quick') ? [[1280, 'light', 'bookends'], [390, 'light', 'bookends']] :
+    [1280, 390].flatMap(width => ['light', 'dark'].flatMap(scheme => ['bookends', 'paper'].map(look => [width, scheme, look])));
+  for (const [width, colorScheme, look] of cells) {
+    const phone = width === 390, key = [width, colorScheme, look].join('-'), requests = [], pageErrors = [];
+    const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, colorScheme,
+      isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
+    await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view') requests.push(request.postDataJSON());
+    });
+    let releaseMore;
+    const holdMore = new Promise(resolve => { releaseMore = resolve; });
+    const name = 'topic_open_dossiers';
+    await page.route('**/api/view', async route => {
+      const query = route.request().postDataJSON();
+      if (query.name === name && query.args.cursor) await holdMore;
+      await route.continue();
+    });
+    const box = page.locator('#open-dossiers-popup');
+    const title = page.locator('#open-dossiers-count');
+    const rail = page.locator('#things .things-sec[data-key=dossiers]');
+    const row = (from, id) => from.locator(`button[data-open-dossier="${id}"]`);
+    const section = id => page.locator(`#messages .reply-stack[data-stack="${id}"]`);
+    const snap = suffix => page.screenshot({ path: join(out, key + '-' + suffix + '.png'), animations: 'disabled' });
+    const press = locator => phone ? locator.tap() : locator.click();
+    const readState = async (id, expected) => {
+      await page.waitForFunction(({ id, expected }) => document.querySelector(`#things button[data-open-dossier="${id}"] .open-dossier-mark`)?.dataset.state === expected, { id, expected });
+    };
+    try {
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      await title.waitFor();
+      assert.equal(await title.textContent(), `(${total})`);
+      assert.equal(await section(roots[5]).count(), 0);
+      const partial = await page.locator('.topic-dossier-count').textContent();
+      assert.match(partial, new RegExp(`^\\d+ of ${total} shown$`));
+      assert.ok(Number.parseInt(partial) < total);
+      await press(title);
+      await box.waitFor();
+      await row(box, starred).waitFor();
+      assert.equal(await box.locator('button[data-open-dossier]').count(), 40);
+      assert.equal(await box.getAttribute('open'), '');
+      assert.equal(await title.getAttribute('aria-expanded'), 'true');
+      assert.equal(await box.evaluate(el => el.matches(':modal')), phone);
+      assert.equal(await row(box, starred).locator('.open-dossier-mark').getAttribute('data-state'), 'starred');
+      assert.equal(await row(box, pending).locator('.open-dossier-mark').getAttribute('data-state'), 'waiting');
+      if (!phone) assert.ok((await title.boundingBox()).y < (await box.boundingBox()).y);
+      await snap('title-list');
+      if (!phone && colorScheme === 'light' && look === 'bookends') {
+        const more = box.getByRole('button', { name: `Show ${total - 40} more` });
+        await more.click();
+        await box.getByText(`Loading ${total - 40} more…`).waitFor();
+        await box.locator('.open-dossiers-list').evaluate(list => { list.scrollTop = list.scrollHeight; });
+        await snap('loading-more');
+        releaseMore();
+        await row(box, roots[0]).waitFor();
+        assert.equal(await box.locator('button[data-open-dossier]').count(), total);
+      }
+      await page.keyboard.press('Escape');
+      await box.waitFor({ state: 'hidden' });
+      assert.equal(await title.evaluate(button => button === document.activeElement), true);
+      if (phone) await page.locator('#things-open').tap();
+      await rail.waitFor();
+      await row(rail, starred).waitFor();
+      assert.equal(await rail.locator('summary .sum').textContent(), String(total));
+      assert.equal(await rail.evaluate(part => part.parentElement.firstElementChild === part), true);
+      await readState(starred, 'starred');
+      await readState(pending, 'waiting');
+      await snap('rail');
+      assert.equal(await section(roots[22]).count(), 0);
+      const before = requests.length;
+      await press(row(rail, roots[22]));
+      await section(roots[22]).waitFor();
+      await page.waitForFunction(id => document.activeElement.closest('#messages .reply-stack')?.dataset.stack === id, roots[22]);
+      assert.ok(requests.slice(before).some(request => request.name === 'topic_messages' && request.args.dossier_id === roots[22]));
+      assert.equal(requests.slice(before).some(request => request.name === 'topic_dossiers' && request.args.cursor), false);
+      const jumpTop = (await section(roots[22]).locator('.stack-head').boundingBox()).y;
+      assert.ok(jumpTop > -5 && jumpTop < 65, `header is at the top (${jumpTop})`);
+      await page.waitForFunction(id => document.querySelector(`#things button[data-open-dossier="${id}"]`)?.getAttribute('aria-current') === 'true', roots[22]);
+      if (phone) await page.locator('#things-open').tap();
+      if (colorScheme === 'light' && look === 'bookends') {
+        const archiveRoot = phone ? decision : checked;
+        if (phone) {
+          releaseMore();
+          const more = rail.locator('.open-dossiers-more').filter({ hasText: `Show ${total - 40} more` });
+          await more.tap();
+          await row(rail, roots[0]).waitFor();
+        }
+        const target = row(rail, archiveRoot);
+        await target.scrollIntoViewIfNeeded();
+        if (phone) {
+          const cdp = await context.newCDPSession(page);
+          const { x, y, width, height } = await target.boundingBox();
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+          await page.getByRole('menu', { name: 'This message' }).waitFor();
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else await target.click({ button: 'right' });
+        const menu = page.getByRole('menu', { name: 'This message' });
+        await menu.waitFor();
+        const archive = menu.locator('[data-menu-key="aside"]');
+        assert.equal(await archive.count(), 1, 'the shared Archive action is present');
+        assert.equal(await menu.locator('[data-menu-key="star"]').count(), 1);
+        for (const label of ['Copy link', 'Move to trash'])
+          assert.equal(await menu.getByRole('menuitem', { name: label, exact: true }).count(), 1, label);
+        await snap('dossier-menu');
+        await archive.click();
+        await row(rail, archiveRoot).waitFor({ state: 'detached' });
+        await page.waitForFunction(count => document.querySelector('#open-dossiers-count').textContent === `(${count})`, total - 1);
+        await snap('archived');
+        await post('The work was finished this morning.', { reply_to: archiveRoot, reply_without_quote: 'Field work update.' });
+        await row(rail, archiveRoot).waitFor();
+        await page.waitForFunction(count => document.querySelector('#open-dossiers-count').textContent === `(${count})`, total);
+        await snap('returned');
+      }
+      assert.deepEqual(pageErrors, []);
+      report.cases.push({ width, colorScheme, look, total, partial, jumpTop, fresh,
+        rosterReads: requests.filter(request => request.name === name).map(request => request.args) });
+    } catch (error) {
+      await snap('failure').catch(() => {});
+      report.failure = { key, error: error.stack, pageErrors, requests: requests.slice(-24) };
+      throw error;
+    } finally {
+      releaseMore();
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.cleanup = { browserClosed: browser ? !browser.isConnected() : null, fixture: await exit, errors: errors() };
+  await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+}
