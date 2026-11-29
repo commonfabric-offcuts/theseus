@@ -21,6 +21,7 @@ export class OpenDossiers {
     this.countAt = -1;
     this.cursor = null;
     this.extent = 0;
+    this.moreRequest = null;
     this.epoch = 0;
     this.dirty = true;
     this.media = win.matchMedia('(max-width: 760px)');
@@ -69,7 +70,11 @@ export class OpenDossiers {
     const more = element(this.doc, 'button', 'open-dossiers-more quiet');
     more.type = 'button';
     more.hidden = true;
-    more.onclick = () => this.load(this.error ? this.retryMore : !this.dirty);
+    more.onclick = () => {
+      if (!this.error) this.moreRequest = { offset: this.items.size, focus: null };
+      if (this.moreRequest) this.moreRequest.focus = this.doc.activeElement === more ? { list, more } : null;
+      this.load();
+    };
     box.append(list, note, more);
     const cancelMenu = menuDoor(box, target => target.closest?.('button[data-open-dossier]'),
       (row, at) => this.openMenu(row, at));
@@ -142,17 +147,17 @@ export class OpenDossiers {
     });
   }
 
-  async load(more = false) {
+  async load() {
     if (this.busy || !this.seen()) return;
     const epoch = this.epoch;
     const current = () => epoch === this.epoch && this.readCurrent();
-    const items = new Map(more ? this.items : []);
-    const want = more ? items.size + PAGE : Math.max(this.extent, PAGE);
-    const moreView = more && [this.popList, this.rail?.list].find(view => view?.more === this.doc.activeElement);
-    const firstNew = moreView && items.size;
-    let cursor = more ? this.cursor : null;
+    // A live change replaces the cursor, but the reader still asked for another page.
+    const request = this.moreRequest;
+    const append = request && !this.dirty && this.cursor !== null;
+    const items = new Map(append ? this.items : []);
+    const want = request ? request.offset + PAGE : Math.max(this.extent, PAGE);
+    let cursor = append ? this.cursor : null;
     this.error = null;
-    this.retryMore = more;
     this.dirty = false;
     this.busy = true;
     this.paint();
@@ -170,12 +175,14 @@ export class OpenDossiers {
         this.items = items;
         this.cursor = cursor;
         this.setCount(answer.counts.open, answer.commit_seq);
-      } while (!more && cursor !== null && items.size < want && this.seen());
-      if (!more && cursor !== null && items.size < want) this.dirty = true;
+      } while (cursor !== null && items.size < want && this.seen());
+      if (cursor !== null && items.size < want) this.dirty = true;
       if (!this.dirty) {
         this.extent = items.size;
-        if (moreView && (this.doc.activeElement === moreView.more || this.doc.activeElement === this.doc.body))
-          moreView.list.children[firstNew]?.firstElementChild?.focus();
+        this.moreRequest = null;
+        const focus = request?.focus;
+        if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
+          focus.list.children[request.offset]?.firstElementChild?.focus();
       }
     } catch (error) {
       if (current()) this.error = error;
@@ -239,11 +246,11 @@ export class OpenDossiers {
       rows.delete(id);
     }
     const remaining = Math.max(0, (this.count ?? 0) - this.items.size);
-    const loading = !this.items.size && this.count === undefined || this.busy && !remaining;
-    const words = this.error ? 'Could not load open dossiers.' : this.busy || loading ?
+    const loading = this.busy || Boolean(this.moreRequest) && !this.error;
+    const words = this.error ? 'Could not load open dossiers.' : loading || !this.items.size && this.count === undefined ?
       remaining && this.items.size ? `Loading ${remaining} more…` : 'Loading open dossiers…' : this.count === 0 ? 'No open dossiers.' : '';
     if (view.words !== words) { view.words = words; showLine(note, words); }
-    more.hidden = Boolean(this.busy || !this.error && this.cursor === null);
+    more.hidden = loading || !this.error && this.cursor === null;
     if (!more.hidden) more.textContent = this.error ? 'Try again' : `Show ${remaining} more`;
   }
 
@@ -331,6 +338,7 @@ export class OpenDossiers {
     this.items.clear();
     this.cursor = null;
     this.extent = 0;
+    this.moreRequest = null;
     this.count = undefined;
     this.countAt = -1;
     this.busy = false;

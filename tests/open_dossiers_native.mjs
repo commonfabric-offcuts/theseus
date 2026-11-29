@@ -102,14 +102,32 @@ try {
       await snap('title-list');
       if (!phone && colorScheme === 'light' && look === 'bookends') {
         const more = box.getByRole('button', { name: `Show ${total - 40} more` });
-        await more.click();
+        const beforeMore = requests.length;
+        await Promise.all([
+          page.waitForRequest(request => new URL(request.url()).pathname === '/api/view' &&
+            request.postDataJSON().name === name && Boolean(request.postDataJSON().args.cursor)),
+          more.click(),
+        ]);
         await box.getByText(`Loading ${total - 40} more…`).waitFor();
         await box.locator('.open-dossiers-list').evaluate(list => { list.scrollTop = list.scrollHeight; });
         await snap('loading-more');
+        const update = await post('The gauge matches this morning’s reading.', {
+          reply_to: fresh, reply_without_quote: 'A new observation for the existing dossier.',
+        });
+        await section(fresh).locator(`[data-id="${update}"]`).first().waitFor({ state: 'attached' });
         releaseMore();
         await row(box, roots[0]).waitFor();
-        assert.equal(await box.locator('button[data-open-dossier]').count(), total);
+        const pages = requests.slice(beforeMore).filter(request => request.name === name);
+        const refreshed = pages.findIndex(request => !request.args.cursor);
+        assert.ok(refreshed > 0 && pages.slice(refreshed + 1).some(request => request.args.cursor),
+          'a single press continues from the refreshed head page');
+        const firstPage = await view(name, { limit: 40 });
+        const nextPage = await view(name, { limit: 40, cursor: firstPage.next_cursor });
+        const ids = await box.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(row => row.dataset.openDossier));
+        assert.equal(ids.length, total);
+        assert.deepEqual(ids, [...firstPage.items, ...nextPage.items].map(row => row.root_id));
         assert.equal(await row(box, decision).locator('.open-dossier-detail').textContent(), 'Feature · Delivered');
+        report.paginationRefresh = { count: ids.length, pages: pages.map(request => request.args) };
       }
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
