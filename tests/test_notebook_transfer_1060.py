@@ -337,7 +337,15 @@ class TransferCase(ReaderCase):
         for _ in range(2):
             # Model the same retained later layout that the existing seat
             # migration fixtures leave beside their lower schema marker.
+            # Only the transfer step's layout is retained: any later, unoccupied
+            # step (1384's 69->70 seat settings) is first moved down by its own
+            # reviewed down statements, so the reinstall replays exactly the
+            # transfer step and then the later steps from their own base.
             with sqlite3.connect(str(self.path)) as db:
+                for step in reversed([s for s in STEPS if int(s[0]) >= int(TRANSFER_STEP[1])]):
+                    self.assertEqual(db.execute(step[4]).fetchone()[0], 0)
+                    for statement in step[3]:
+                        db.execute(statement)
                 db.execute("UPDATE metadata SET value=? WHERE key='schema_version'", (TRANSFER_STEP[0],))
             migrate(self.path, "test-instance", self.binding, STEPS[-1][1])
             self.assertEqual(self.effects(), before)

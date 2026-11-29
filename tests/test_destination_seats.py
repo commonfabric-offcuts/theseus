@@ -143,6 +143,32 @@ class SeatCase(unittest.TestCase):
         EVIDENCE['prohibited_outputs'].append({'test':self.id(),'result':result,'output_exists':out.exists(),'documents':docs,'manifest':manifest,'referenced_configs':actual,'projections':configs})
         self.fail('prohibited projection actually staged: '+result['status'])
 
+    def recorded_settings(self,**values):
+        # 1384: write recorded seat settings on the published destination row, then re-snapshot it as a real request would.
+        request=copy.deepcopy(self.request);entry=request['seats'][0]
+        with sqlite3.connect(str(self.store.path)) as db:
+            db.execute('UPDATE hosted_seats SET '+','.join(k+'=?' for k in values)+' WHERE id=?',(*values.values(),entry['seat_id']))
+            db.row_factory=sqlite3.Row;current=dict(db.execute('SELECT * FROM hosted_seats WHERE id=?',(entry['seat_id'],)).fetchone());current.pop('plan')
+        entry.update(seat_snapshot=current,seat_digest=io.digest_record(current),expected_version=current['version'])
+        return request
+
+    def test_recorded_seat_settings_equal_to_the_plan_stage_and_are_projected(self):
+        plan=json.loads(self.request['seats'][0]['plan_bytes'])
+        request=self.recorded_settings(model=plan['model'],reasoning_effort=plan['reasoning_effort'])
+        result=self.call(request);sid=request['seats'][0]['seat_id']
+        manifest=json.loads((self.output(request)/'manifest.json').read_text())
+        row=manifest['observations'][sid]['row'];self.assertEqual((row['model'],row['reasoning_effort']),(plan['model'],plan['reasoning_effort']))
+        self.assertTrue(result['durability_confirmed'] and result['requires_adoption'])
+
+    def test_recorded_seat_settings_that_differ_from_the_plan_are_refused(self):
+        plan=json.loads(self.request['seats'][0]['plan_bytes'])
+        self.rejected(self.recorded_settings(model='gpt-6.1-terra' if plan['model']!='gpt-6.1-terra' else 'gpt-6.2-sol'),'SEATS_PROVENANCE_CONFLICT')
+        self.assertFalse(self.output().exists())
+
+    def test_recorded_seat_settings_outside_their_bounds_are_refused(self):
+        self.rejected(self.recorded_settings(reasoning_effort='extreme'),'SEATS_INVALID_REQUEST')
+        self.rejected(self.recorded_settings(reasoning_effort=None,model='bad model\u0007'),'SEATS_INVALID_REQUEST')
+
     def test_real_ready_projection_preserves_all_bytes_and_exact_references(self):
         before=self.preserved();request=copy.deepcopy(self.request);result=self.call();entry=self.request['seats'][0];sid=entry['seat_id']
         value=json.loads((self.output()/'seats'/sid/'request.json').read_text());old=json.loads(entry['plan_bytes']);cfg=json.loads((Path(self.request['hosted_request']['output_dir'])/'managed-a.hosted.json').read_text())

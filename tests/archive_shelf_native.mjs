@@ -67,7 +67,7 @@ try {
     try {
       await page.goto(`${facts.origin}/?topic=${here}`); await page.locator('body[data-ready=true]').waitFor();
       let d = await becomes(d => d.feed.includes(ids.one) && d.feed.includes(ids.three), 'the feed draws its dossiers');
-      assert.equal(d.shelfShown, false, 'nothing archived: no shelf'); seen.push('no shelf before archiving');
+      assert.equal(d.shelfShown, false, 'Archive and Trash are empty'); seen.push('no shelf before archiving');
       const one = (await nameOf(ids.one)).trim(), three = (await nameOf(ids.three)).trim();
       await archive(ids.one);
       d = await becomes(d => d.replicas.length === 1 && !d.feed.includes(ids.one) && d.ghosts === 0, 'the dossier lands on the shelf');
@@ -113,7 +113,7 @@ try {
       const firstCards = await page.evaluate(() => window.firstCards);
       assert.ok(firstCards.length >= 2 && firstCards.every(card => card && card !== 'rgba(0, 0, 0, 0)'), 'on the first drawing each replica takes its card\'s colour: ' + JSON.stringify(firstCards)); seen.push('replica colours on first drawing');
       await page.locator(`.shelf-dossier[data-id="${ids.one}"]`).click({ button: 'right' });
-      assert.deepEqual(await page.locator('.message-menu-list [role^=menuitem]').allTextContents(), ['Bring back'], 'the right-click menu: Bring back alone');
+      assert.deepEqual(await page.locator('.message-menu-list [role^=menuitem]').allTextContents(), ['Bring back', 'Move to trash'], 'the Archived context menu offers both actions');
       await page.keyboard.press('Escape');
       d = await drawn(page); assert.equal(d.replicas.length, 2, 'opening the menu brings nothing back');
       // The menu goes away with any other action (1027): a wheel or trackpad swipe over the feed, the window losing focus.
@@ -229,7 +229,8 @@ try {
       await page.locator('#messages .stack-more').click(); await becomes(d => d.feed.includes(ids.three), 'Archived (N) opened');
       await page.locator(`${section(ids.three)} [aria-label="Bring back"]`).first().click();
       await becomes(d => d.feed.includes(ids.three) && !d.more, 'the last brought back in the feed');
-      await page.setViewportSize({ width: 1280, height: 900 }); await becomes(d => !d.shelfShown, 'widened, nothing archived');
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await becomes(d => !d.shelfShown, 'widened, Archive and Trash are empty');
       const both = await page.evaluate(async id => {
         document.querySelector(`#messages .reply-stack[data-stack="${id}"] [aria-label="Archive"]`).click();
         // Looked at before Core's answer can arrive (its arrange would hide the dossier anyway): only the page's own work.
