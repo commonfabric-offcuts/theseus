@@ -62,8 +62,10 @@ try {
       assert.equal(page.url(), url);
       await page.mouse.move(point.x, point.y);
       await page.mouse.down();
-      assert.equal(await area.getAttribute('data-topic-revealed'), '', 'plain primary press still opens immediately');
+      assert.equal(await topicAtPoint(), id, 'the projected link stays under the primary press');
       await page.mouse.up();
+      assert.equal(await area.getAttribute('data-topic-revealed'), '', 'the primary click opens the list');
+      assert.deepEqual(await page.evaluate(() => window.projectedClicks.at(-1)), { trusted: true, topic: id });
     } catch (error) {
       failures.push({ kind, error: error.message });
     } finally {

@@ -92,6 +92,8 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .ol-own[data-topic-fold]>.ol-topic-foot{overflow:clip;max-height:0;transition:max-height .22s ease .35s}
 .ol-own[data-topic-fold]:is([data-topic-keys],[data-topic-revealed])>.ol-topic-list{max-height:var(--topic-fold-full);mask-image:none;transition-delay:0s}
 .ol-own[data-topic-fold]:is([data-topic-keys],[data-topic-revealed])>.ol-topic-foot{max-height:var(--topic-fold-foot);transition-delay:0s}
+/* Reveal the new row and its full focus ring before measuring its position. */
+.ol-own[data-topic-fold][data-topic-keys]>:is(.ol-topic-list,.ol-topic-foot){overflow:visible;transition:none}
 .ol-own{position:relative}
 .ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed])>.ol-topic-list>[data-rail-fold=peek]{opacity:0;pointer-events:none}
 #outline .ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed]) a[data-topic-id][aria-current=page]{position:absolute;inset:var(--topic-fold-current-top) 0 auto;margin:0;z-index:1}
