@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-"""Verified scale seeds and one declared warm page-view stratum."""
+"""Verified scale seeds, warm page views and search under writes."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import json
+import math
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
 import threading
 import time
+from urllib.request import Request, urlopen
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
@@ -20,6 +24,9 @@ from aim_next.server import create_server
 
 ARGS = {"topic_id": "target", "direction": "before", "limit": 30}
 VIEW_ARGS = {"topic_messages": ARGS, "topic_unread": {"topic_id": "target"}}
+SEARCH_COUNT = 6235
+SEARCH_SAMPLES = 60
+SEARCH_QUERIES = {"selective": '"Visible release 29"', "broad": "release"}
 
 
 def diagnostic(root, view="topic_messages"):
@@ -82,14 +89,132 @@ def run(root, node, view="topic_messages"):
     return result.returncode
 
 
+def request_json(server, endpoint, value, started=None):
+    request = Request(
+        server["origin"] + endpoint,
+        data=json.dumps(value).encode(),
+        headers={"Authorization": "Bearer " + server["token"],
+                 "Origin": server["origin"], "Content-Type": "application/json"},
+    )
+    begin = time.perf_counter_ns()
+    if started is not None:
+        started.set()
+    with urlopen(request, timeout=10) as response:
+        answer = json.load(response)
+    end = time.perf_counter_ns()
+    if answer.get("instance_id") != server["instance_id"] or "error" in answer:
+        raise ValueError(f"{endpoint} returned a different instance or an error: {answer}")
+    return answer, begin, end
+
+
+def search_sample(server, kind, newest, started=None):
+    query = SEARCH_QUERIES[kind]
+    args = {"query": query, "topic_id": "target", "kinds": ["dossier"], "limit": 5}
+    answer, begin, end = request_json(server, "/api/view", {"name": "search", "args": args}, started)
+    groups = answer["groups"]
+    if (answer["query"] != query or answer["scope"] != {"topic": "target"}
+            or type(answer["partial"]) is not bool or len(groups) != 1
+            or groups[0]["kind"] != "dossier" or len(groups[0]["results"]) > args["limit"]):
+        raise ValueError(f"Unexpected search result: {answer}")
+    group = groups[0]
+    if answer["partial"] and (group["total"] is not None or group["more"] is not None):
+        raise ValueError("A partial search returned a complete count or cursor")
+    if kind == "selective" and not answer["partial"]:
+        matches = [row["match"].get("message_id") for row in group["results"]]
+        if group["total"] != 1 or matches != [newest]:
+            raise ValueError(f"Selective search missed the known fixture reply: {group}")
+    return {"ms": (end - begin) / 1_000_000, "partial": answer["partial"],
+            "rows": len(group["results"])}, begin, end
+
+
+def measured_post(server, ledger, number, condition):
+    authority = {key: ledger["binding"][key] for key in ("authority_id", "authority_epoch")}
+    body = "The field team recorded the latest instrument readings and left a note for the next shift."
+    envelope = {"v": 1, "instance_id": server["instance_id"], "operation_id": f"scale-search-{number}-{condition}",
+                "kind": "message.post", "target": {"topic_id": "target"}, "expected": {"authority": authority},
+                "args": {"body": body, "reply_to": ledger["first"]}}
+    receipt, begin, end = request_json(server, "/api/command", envelope)
+    if receipt.get("status") != "committed" or not receipt["result"].get("message_id"):
+        raise ValueError(f"Fixture post did not commit: {receipt}")
+    return {"ms": (end - begin) / 1_000_000, "message_id": receipt["result"]["message_id"]}, begin, end
+
+
+def timings(rows):
+    values = sorted(row["ms"] for row in rows)
+    return {"samples": len(values), "median_ms": median(values),
+            "p95_ms": values[math.ceil(.95 * len(values)) - 1]}
+
+
+def run_search(root):
+    root = Path(root).resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    seed = Seed(root / "search", SEARCH_COUNT)
+    proof = verify(seed.root)
+    _, ledger = open_seed(seed.root)
+    newest = proof["frontier"][-1]
+    queries = {kind: {"query": query, "records": []} for kind, query in SEARCH_QUERIES.items()}
+    post_pairs = []
+    with served(seed.root) as server, ThreadPoolExecutor(max_workers=1) as worker:
+        for kind in queries:
+            for _ in range(2):
+                search_sample(server, kind, newest)
+        for number in range(SEARCH_SAMPLES):
+            order = tuple(queries) if number % 2 == 0 else tuple(reversed(queries))
+            for kind in order:
+                sample, _, _ = search_sample(server, kind, newest)
+                queries[kind]["records"].append(sample)
+        measured_post(server, ledger, -1, "warmup")
+        for number in range(SEARCH_SAMPLES):
+            order = ("idle", "concurrent") if number % 2 == 0 else ("concurrent", "idle")
+            pair = {"number": number, "order": order}
+            for condition in order:
+                if condition == "idle":
+                    pair[condition], _, _ = measured_post(server, ledger, number, condition)
+                    continue
+                started = threading.Event()
+                read = worker.submit(search_sample, server, "broad", newest, started)
+                if not started.wait(timeout=10):
+                    raise TimeoutError("Concurrent search did not start")
+                # Give the search a short lead before sending the write.
+                time.sleep(.005)
+                pair[condition], post_begin, post_end = measured_post(server, ledger, number, condition)
+                pair["search"], search_begin, search_end = read.result()
+                overlap = max(0, min(search_end, post_end) - max(search_begin, post_begin))
+                pair["overlap_ms"] = overlap / 1_000_000
+            post_pairs.append(pair)
+    ids = {pair[condition]["message_id"] for pair in post_pairs for condition in ("idle", "concurrent")}
+    if len(ids) != 2 * SEARCH_SAMPLES:
+        raise ValueError("Duplicate fixture post receipts")
+
+    for query in queries.values():
+        rows = query["records"]
+        partial = sum(row["partial"] for row in rows)
+        query.update(timings(rows), partial_count=partial, partial_rate=partial / len(rows))
+    overlaps = [pair for pair in post_pairs if pair["overlap_ms"] > 0]
+    posts = {"attempted_pairs": len(post_pairs), "overlapping_pairs": len(overlaps), "records": post_pairs}
+    if overlaps:
+        idle = timings([pair["idle"] for pair in overlaps])
+        concurrent = timings([pair["concurrent"] for pair in overlaps])
+        posts.update(idle=idle, concurrent=concurrent,
+                     median_delta_ms=concurrent["median_ms"] - idle["median_ms"],
+                     p95_delta_ms=concurrent["p95_ms"] - idle["p95_ms"])
+    report = {"stratum": "warm", "seed": proof, "queries": queries, "posts": posts,
+              "scope": "Local fixture HTTP latency through JSON parsing. Overlap is timed at the client."}
+    (root / "search.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"Search timing report: {root / 'search.json'} ({len(overlaps)}/{len(post_pairs)} post pairs overlapped)")
+    return 0 if overlaps else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["seed", "verify", "diagnose", "run"])
+    parser.add_argument("mode", choices=["seed", "verify", "diagnose", "run", "search"])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--count", type=int, default=30000)
     parser.add_argument("--node", default="/opt/homebrew/bin/node")
     parser.add_argument("--view", choices=sorted(VIEW_ARGS), default="topic_messages")
     args = parser.parse_args()
+    if args.mode == "search":
+        return run_search(args.out)
     if args.mode == "run":
         return run(args.out, args.node, view=args.view)
     if args.mode == "seed":
