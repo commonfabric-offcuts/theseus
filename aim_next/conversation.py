@@ -196,6 +196,9 @@ class Conversation:
         if set(args) != {"submission_id"}:
             raise Refusal("INVALID_ARGUMENT", "A send accepts only its frozen submission identity")
         submission, snapshot = self._submission(db, actor, args.get("submission_id"), unconfirmed=True)
+        if not opening and self._aside(db, actor, submission["id"])[0]:
+            # Undo can release the reserved send, so this refusal stays unrecorded.
+            raise Refusal("REPLY_SET_ASIDE", "This reply is set aside. Put it back before sending.", recorded=False)
         topic_id = snapshot["topic_id"]
         if opening:
             existing = db.execute("SELECT version FROM topics WHERE id=?", (topic_id,)).fetchone()

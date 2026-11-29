@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
+from aim_next import Store
 from reader_fixture import ReaderCase
 
 TOPIC = {"kind": "topic", "id": "t1"}
@@ -95,11 +96,21 @@ class SetAside(ReaderCase):
         other = self.store.view("other-reader", "submissions", {"source_ref": TOPIC, "topic_id": "t1", "limit": 20, "unsent": True})
         self.assertEqual(other.get("aside", []), [], "another reader is listed none of them")
 
-    def test_a_reply_set_aside_that_then_went_is_not_listed(self):
+    def test_a_second_client_cannot_publish_a_reply_set_aside(self):
         first = self.reply(0)
-        self.committed(self.aside(first))
-        self.committed(self.command("message.send", {"submission_id": first}, target={"topic_id": "t1"}, op="send-00"))
-        self.assertEqual(self.kept(), [])
+        self.committed(self.aside(first, restored=True))
+        public = self.public_state()
+        other_client = Store(self.path, "test-instance", expected_binding=self.binding)
+
+        receipt = other_client.command("owner", self.envelope(
+            "message.send", {"topic_id": "t1"}, {"submission_id": first}, op="send-00"))
+
+        self.rejected(receipt, "REPLY_SET_ASIDE")
+        self.assertEqual(receipt["error"]["message"], "This reply is set aside. Put it back before sending.")
+        self.assertFalse(receipt["recorded"])
+        self.assertEqual(self.public_state(), public)
+        self.assertEqual(self.kept(), [(first, "Message 0", True)])
+        self.assertIsNone(self.store.view("owner", "submission", {"submission_id": first})["send_receipt"])
 
     def test_only_a_reply_set_aside_has_its_words_back_in_the_writing(self):
         first = self.reply(0)
@@ -120,13 +131,20 @@ class SetAside(ReaderCase):
         self.rejected(self.aside(sent, aside=False), "ALREADY_SENT")
         self.assertEqual(self.unsent(), [unsent])
 
-    def test_a_reply_set_aside_whose_send_then_lands_is_simply_sent(self):
+    def test_undo_set_aside_allows_the_reserved_send(self):
         first = self.reply(0)
+        envelope = self.envelope("message.send", {"topic_id": "t1"}, {"submission_id": first}, op="send-00")
         self.committed(self.aside(first))
-        self.committed(self.command("message.send", {"submission_id": first}, target={"topic_id": "t1"}, op="send-00"))
+        self.rejected(self.store.command("owner", envelope), "REPLY_SET_ASIDE")
+        self.committed(self.aside(first, aside=False))
+
+        receipt = self.store.command("owner", envelope)
+        self.committed(receipt)
+        self.assertEqual(self.store.command("owner", envelope), receipt)
+        self.assertEqual(self.sql("SELECT body FROM messages WHERE operation_id='send-00'"), [("Message 0",)])
+        self.assertEqual(self.kept(), [])
         self.assertEqual(self.unsent(), [])
         self.rejected(self.aside(first, aside=False), "ALREADY_SENT")
-        self.assertEqual(self.unsent(), [], "Undo cannot bring a sent reply back into doubt")
 
     def test_the_operation_names_the_reply_and_the_arguments_are_exact(self):
         first = self.reply(0)
