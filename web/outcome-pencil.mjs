@@ -13,8 +13,6 @@ export class OutcomePencil {
     Object.assign(this, { api, bootstrap, workspace, search, button, sheet });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
-    button.setAttribute('aria-label', 'Open pencil');
-    button.title = 'Open pencil';
     sheet.setAttribute('data-outcome-pencil', '');
     this.click = () => this.open('conversation');
     this.key = event => {

@@ -55,7 +55,9 @@ async function verify(context, facts, run) {
     await page.screenshot({ path, animations: 'disabled' });
     captures.push({ label, path, width: run.width, theme: run.theme });
   };
-  await page.getByRole('button', { name: 'Open pencil', exact: true }).waitFor();
+  const pencil = page.getByRole('button', { name: 'New message', exact: true });
+  await pencil.waitFor();
+  assert.equal(await pencil.getAttribute('title'), 'New message');
   await page.keyboard.press('Alt+s');
   await query.waitFor();
   await page.keyboard.insertText('ß');
@@ -123,7 +125,7 @@ async function missingConversation(facts) {
     });
     await page.goto(facts.origin + '/?workspace=w1');
     await page.locator('body[data-ready=true]').waitFor();
-    await page.getByRole('button', { name: 'Open pencil', exact: true }).click();
+    await page.getByRole('button', { name: 'New message', exact: true }).click();
     const sheet = page.locator('#new-message-sheet');
     await sheet.getByText('This outcome has no Conversation.', { exact: true }).waitFor();
     assert.equal(await sheet.getByRole('button', { name: 'Send', exact: true }).isDisabled(), true);
