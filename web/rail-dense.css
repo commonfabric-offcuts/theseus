@@ -3,6 +3,7 @@
    (data-rail-roomy on <html>, rail-density.mjs). A phone and a touch screen keep today's targets. */
 /* A released list loses its ids; keep the adopted list's legend hidden. */
 .ol-adopted>.topics-key{display:none!important}
+.workspace-layout:not(:has(>.rail:not([hidden])))>main{margin-inline:auto}
 @media (pointer:fine) and (min-width:761px){
 :root:not([data-rail-roomy]){
   --rail-ink-2:color-mix(in srgb,var(--ink) 78%,var(--paper));

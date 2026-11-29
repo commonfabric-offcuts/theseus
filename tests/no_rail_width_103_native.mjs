@@ -106,7 +106,13 @@ try {
           assert.equal(layout.dragged, topic.dragged);
           near(layout.rail.width, 0, surface + ' hidden rail');
           near(layout.handle.width, 0, surface + ' hidden rail resize handle');
-          near(layout.main.x, layout.layout.x, surface + ' starts at layout edge');
+          const left = layout.main.x - layout.layout.x;
+          if (baseline) near(left, 0, surface + ' reproduces the left-aligned main');
+          else {
+            const right = layout.layout.width - left - layout.main.width;
+            near(left, 120, surface + ' left margin');
+            near(right, 120, surface + ' right margin');
+          }
           if (!baseline || mode === 'roomy') {
             assert.equal(layout.columns.length, 1, JSON.stringify({ surface, mode, layout }));
             near(layout.columns[0], layout.layout.width, surface + ' uses the full grid column');
