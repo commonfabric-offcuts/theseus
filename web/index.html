@@ -160,6 +160,11 @@
             <a id="inline-conversation-open" hidden>Open in Conversation</a>
             <button id="inline-conversation-new" type="button" hidden>New question</button>
           </div>
+          <section id="inline-sheet-dossier" class="sheet-dossier" aria-label="Posted dossier" hidden>
+            <div data-dossier-scroll tabindex="0" role="region" aria-label="Dossier messages"><div data-dossier-cards></div></div>
+            <p role="status"></p>
+            <button type="button" hidden>Earlier replies</button>
+          </section>
           <label class="sr-only" for="inline-writing-body">New message</label>
           <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
           <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>

@@ -3,14 +3,15 @@ import { Editor } from './editor.mjs';
 import { checkedView } from './freshness.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { openJournal } from './journal.mjs';
+import { conversationReadThrough } from './sheet-dossier.mjs';
 import { pencilShortcut } from './pencil-keys.mjs';
 
 const EMPTY_UPLOADS = { current: () => [] };
 const TEXT = 'input, textarea, select, [contenteditable]';
 
 export class OutcomePencil {
-  constructor({ api, bootstrap, workspace, search, button, sheet, recovery }) {
-    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery });
+  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
     sheet.setAttribute('data-outcome-pencil', '');
@@ -59,11 +60,13 @@ export class OutcomePencil {
     const empty = new Editor({ instanceId, actor: bootstrap.actor, sourceRef: { kind: 'workspace', id: workspace.id } });
     const fallback = { topic: { id: workspace.id, title: workspace.title }, editors: { reply: empty } };
     const registry = editor => editor === empty ? null : this.registry;
+    const readThrough = conversationReadThrough(api, bootstrap);
     const composer = new InlineComposer({
       instanceId,
       search: this.search,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
         title: () => this.workspace()?.title ?? workspace.title,
+        seen: (id, seq) => readThrough.seen(id, seq, seq), actorName: this.actorName, displayRules: this.displayRules,
         ownsDraft: (p, editor) => matches() && registry(editor)?.ownsInlineDraft(p, editor),
         keepDraft: (p, editor) => matches() && registry(editor)?.keepInlineDraft(p, editor) },
       admits: (p, editor) => matches() && (p === fallback || this.registry?.isCurrent(p, editor)),

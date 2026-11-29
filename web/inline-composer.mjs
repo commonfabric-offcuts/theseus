@@ -17,6 +17,7 @@ import { departing, landingIn, land, rowAppears, settle } from './paper-flight.m
 import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './pencil-keys.mjs';
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
+import { SheetDossier } from './sheet-dossier.mjs';
 import { holdsWriting } from './editor.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
@@ -220,6 +221,7 @@ export class InlineComposer {
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
+    this.dossier?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
   }
   admits(p = this.presentation, editor = this.editor) { return Boolean(!this.disposed && editor && this.callbacks.admits(p, editor)); }
@@ -347,9 +349,16 @@ export class InlineComposer {
     if (status.textContent !== line) status.textContent = line;
     const open = this.$('conversation-open');
     open.hidden = !published;
-    if (published) open.href = result;
+    if (published) open.href = result.href;
     else open.removeAttribute('href');
     this.$('conversation-new').hidden = !published;
+    if (published && this.sheet.open && !this.dossier) {
+      const { api, bootstrap, seen, actorName, displayRules } = this.callbacks.conversation;
+      this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules,
+        current: () => this.sheet.open && this.mode === 'conversation' && this.root.isConnected && !this.root.hidden && this.admits() &&
+          !this.presentation.sourceUnavailable && !this.presentation.availabilityUnconfirmed && !this.editor.authorityRecovery });
+    }
+    this.dossier?.show(result, published && this.sheet.open);
     if (active) this.$('send').querySelector('.send-word').textContent =
       this.conversation.pending && !this.conversation.sending && !published ? 'Retry send' : 'Send';
   }
@@ -482,7 +491,9 @@ export class InlineComposer {
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
-    (kind === 'search' ? this.search.input : this.field).focus();
+    const field = this.mode === 'conversation' && this.conversation.result ? this.$('conversation-open')
+      : kind === 'search' ? this.search.input : this.field;
+    field.focus();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
   show(p, { keepOpen = false } = {}) {

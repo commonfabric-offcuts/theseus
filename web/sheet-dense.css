@@ -52,6 +52,15 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-conversation-feedback>p:first-child{flex-basis:100%}
   .pencil-conversation-feedback>a{color:var(--accent)}
   .pencil-conversation-feedback>button{padding:.15rem .45rem;border-radius:.4rem}
+  .sheet-dossier{margin:.4rem 0 0;border-top:1px solid var(--sheet-hair);min-width:0}
+  .sheet-dossier>[data-dossier-scroll]{max-height:min(38dvh,19rem);overflow:auto;overscroll-behavior:contain}
+  .sheet-dossier article{padding:.45rem .2rem;overflow-wrap:anywhere}
+  .sheet-dossier article+article{border-top:1px solid var(--sheet-hair)}
+  .sheet-dossier article :is(.message-preview, .message-preview-cue){display:block}
+  .sheet-dossier-author{margin:0 0 .25rem;color:var(--sheet-quiet);font-size:.78rem;font-weight:650}
+  .sheet-dossier>p{margin:.35rem 0;color:var(--sheet-quiet);font-size:.78rem}
+  .sheet-dossier>p:empty{display:none}
+  .sheet-dossier>button{min-height:2.75rem}
   #inline-composer[data-conversation-sent] :is(#inline-writing-body,#inline-taller-field,#inline-plus-button,#inline-attachments,#inline-send){display:none}
   #inline-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--sheet-hair))!important}
 
