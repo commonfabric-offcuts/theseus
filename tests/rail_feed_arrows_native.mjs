@@ -57,12 +57,14 @@ try {
         const at = document.activeElement;
         const rect = at.getBoundingClientRect();
         const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        const list = at.closest('.ol-topic-list');
         return { topic: at.closest('#outline a[data-topic-id]')?.dataset.topicId,
           message: at.closest('#messages [data-id]')?.dataset.id,
           focused: at.className, ring: at.matches(':focus-visible'), tabIndex: at.tabIndex,
           lit: [...document.querySelectorAll('#messages [data-id].lit')].map(el => el.dataset.id),
           current: document.querySelector('#outline a[data-topic-id][aria-current=page]')?.dataset.topicId,
           visible: Boolean(hit && at.contains(hit)),
+          overflow: list && getComputedStyle(list).overflow,
           clip: Boolean(at.closest('[data-topic-fold]:not([data-topic-keys],[data-topic-revealed])')) };
       });
       trace.push({ action, ...state });
@@ -106,7 +108,9 @@ try {
         assert.equal(state.topic, expected, `${key} reaches the next topic in list order`);
         assert.equal(state.ring, true);
         assert.equal(state.clip, false);
+        assert.equal(state.overflow, 'visible', 'the focused topic’s outline is clear of the clip');
       }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await snap('rail-focus');
       if (phone) {
         assert.ok(await page.locator('#rail.open').count(), 'the arrow keys stay within the open drawer');
