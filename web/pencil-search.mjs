@@ -180,7 +180,7 @@ export class PencilSearch {
 
     const title = doc.createElement('strong');
     if (row.more || row.scope) {
-      option.className = 'pencil-search-more';
+      option.className = row.scope ? 'pencil-search-scope' : 'pencil-search-more';
       title.textContent = row.title;
       option.append(title);
       return option;
