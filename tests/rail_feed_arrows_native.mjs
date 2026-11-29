@@ -91,6 +91,9 @@ try {
       } else await topicRow(target.id).click();
       await page.waitForURL(url => url.searchParams.get('topic') === target.id);
       await page.waitForFunction(title => document.querySelector('#topic-title')?.textContent.trim() === title, target.title);
+      await page.waitForFunction(({ id, message }) =>
+        document.querySelector(`#outline a[data-topic-id="${id}"][aria-current="page"]`) &&
+        document.querySelector(`#messages [data-id="${message}"]`), { id: target.id, message: roots.at(-1) });
       await page.waitForFunction(id => document.activeElement?.dataset.topicId === id, target.id);
       const ids = await list.locator(':scope > a[data-topic-id]').evaluateAll(rows => rows.map(row => row.dataset.topicId));
       const index = ids.indexOf(target.id);
