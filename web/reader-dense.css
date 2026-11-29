@@ -139,5 +139,6 @@ dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer te
   #reader-composer > .compose-head:has(> .who-chip:not([hidden])) > .to-note { display: none; }
   #reader-composer .who-chip-label { display: flex; min-width: 0; }
   #reader-composer :is(.who-chip-action, .who-chip-audience) { flex: none; white-space: pre; }
+  #reader-composer .who-chip-audience:not(:empty) { margin-inline-start: .3em; }
   #reader-composer .who-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }

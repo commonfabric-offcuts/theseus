@@ -110,7 +110,9 @@ function chipParts(state, names, everyone, options) {
   const short = who.startsWith('Only you and ') ? 'only you two' : who === 'Everyone in this topic' ? 'everyone here' : `in ${elsewhere}`;
   if (!names.length) return [who === 'Everyone in this topic' ? 'Everyone here' : who, '', ''];
   const verb = state.choice === 'whisper' ? 'Whisper to' : state.choice === 'ask' ? 'Ask' : 'Tell';
-  return [`${verb} `, list(names), ` · ${short}`];
+  // Keep the spoken and plain-text separator with the name. Flex drops its
+  // trailing whitespace on phones, where the audience owns the visible gap.
+  return [`${verb} `, `${list(names)} `, `· ${short}`];
 }
 
 export function chipWords(state, names, everyone = [], options = {}) {
