@@ -405,7 +405,10 @@ a whisper; it only answers one.
 Anything that needs Tony goes to him by Signal first, then onto the board.
 
 - Send a one-line question only he can answer, a decision holding work, a quiet seat or service, or a release he asked for slipping by more than a few minutes. Keep play-by-play off Signal.
-- The command in Tony's account is `~/.local/bin/signal-fyi.sh "one line"`. Keep it under about 600 characters. The receipt is `sent: … applied`. With no receipt, say on the board that the Signal message was not delivered.
+- In Tony's account, run `~/.local/bin/signal-fyi.sh "one line"`. It sends from
+  the board's Signal number and prints `sent: … applied`. Keep the message
+  under about 600 characters and tell him where to read more. With no receipt,
+  record on the board that Signal did not deliver it.
 
 ## Saying what landed
 
