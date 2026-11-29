@@ -254,18 +254,22 @@ export class InlineComposer {
     this.bar.close(); this.images?.close(); this.input?.mentions?.close();
     if (kind === 'note-card') this.loadNotePages();
     if (kind === 'conversation') {
-      const earlier = this.conversation.recoverWriting();
-      const editor = this.editor, p = this.presentation;
-      if (earlier && !holdsWriting(editor.draft) && !this.state().readOnly) {
-        editor.edit(earlier);
-        this.drawEditor();
-        Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
-      }
+      this.recoverConversationWriting();
       this.conversation.load();
+      this.callbacks.openConversation?.();
     }
     this.paintStatus();
     if (switchedField && !fromStrip) this.mainField().focus({ preventScroll: true });
     return true;
+  }
+  recoverConversationWriting() {
+    if (this.state().readOnly) return;
+    const earlier = this.conversation.recoverWriting();
+    const editor = this.editor, p = this.presentation;
+    if (!earlier || holdsWriting(editor.draft)) return;
+    editor.edit(earlier);
+    this.drawEditor();
+    Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
   }
   async loadNotePages() {
     if (!this.callbacks.notebook?.pages) return;
@@ -481,15 +485,18 @@ export class InlineComposer {
     this.mainField().focus();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
-  show(p) {
-    if (this.presentation !== p) { this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = []; }
-    if (this.sheet?.open && this.presentation !== p) this.sheet.close();
+  show(p, { keepOpen = false } = {}) {
+    if (this.presentation !== p && !keepOpen) {
+      this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = [];
+      if (this.sheet?.open) this.sheet.close();
+    }
     this.presentation = p; this.root.hidden = false;
     this.useLayout(p.editors.reply.context.instanceId);
     // A name typed in To stays with the new message of the topic it was typed in.
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
     this.field.disabled = false; showLine(this.$('notice'), '');
     this.$('destination').textContent = `To ${p.topic.title}`;
+    if (keepOpen && this.mode === 'conversation') this.recoverConversationWriting();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
     this.offerPages();
   }

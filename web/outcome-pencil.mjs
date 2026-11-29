@@ -1,0 +1,112 @@
+import { EditorRegistry } from './app-session.mjs';
+import { Editor } from './editor.mjs';
+import { checkedView } from './freshness.mjs';
+import { InlineComposer } from './inline-composer.mjs';
+import { openJournal } from './journal.mjs';
+import { pencilShortcut } from './pencil-keys.mjs';
+
+const EMPTY_UPLOADS = { current: () => [] };
+const TEXT = 'input, textarea, select, [contenteditable]';
+
+export class OutcomePencil {
+  constructor({ api, bootstrap, workspace, search, button, sheet }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet });
+    this.document = button.ownerDocument;
+    button.setAttribute('data-outcome-pencil', '');
+    button.setAttribute('aria-label', 'Open pencil');
+    button.title = 'Open pencil';
+    sheet.setAttribute('data-outcome-pencil', '');
+    this.click = () => this.open('conversation');
+    this.key = event => {
+      if (this.composer || event.defaultPrevented || !this.workspace() ||
+          event.target?.closest?.(TEXT) || this.document.activeElement?.closest?.(TEXT) ||
+          this.document.querySelector('dialog[open]')) return;
+      const mode = pencilShortcut(event, 'conversation');
+      if (mode !== 'search' && mode !== 'conversation') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) this.open(mode);
+    };
+    button.addEventListener('click', this.click);
+    this.document.addEventListener('keydown', this.key, true);
+  }
+
+  available() {
+    const available = Boolean(this.workspace());
+    this.button.hidden = !available;
+    if (!available && this.sheet.open) this.sheet.close();
+  }
+
+  open(mode) {
+    const workspace = this.workspace();
+    if (this.disposed || !workspace) return;
+    this.composer ??= this.mount(workspace);
+    this.composer.pop(mode);
+  }
+
+  mount(workspace) {
+    const { api, bootstrap } = this, instanceId = bootstrap.instance_id;
+    const matches = () => !this.disposed && this.workspace()?.id === workspace.id;
+    const topicId = workspace.conversation_id;
+    const empty = new Editor({ instanceId, actor: bootstrap.actor, sourceRef: { kind: 'workspace', id: workspace.id } });
+    const fallback = { topic: { id: workspace.id, title: workspace.title }, editors: { reply: empty } };
+    const registry = editor => editor === empty ? null : this.registry;
+    const composer = new InlineComposer({
+      instanceId,
+      search: this.search,
+      conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
+        title: () => this.workspace()?.title ?? workspace.title,
+        ownsDraft: (p, editor) => matches() && registry(editor)?.ownsInlineDraft(p, editor),
+        keepDraft: (p, editor) => matches() && registry(editor)?.keepInlineDraft(p, editor) },
+      admits: (p, editor) => matches() && (p === fallback || this.registry?.isCurrent(p, editor)),
+      writable: editor => Boolean(registry(editor) && !editor.unavailable),
+      uploads: editor => registry(editor)?.sessionFor(editor).uploads ?? EMPTY_UPLOADS,
+      edit: (editor, p) => registry(editor)?.isCurrent(p, editor) ? registry(editor).edited(editor) : null,
+      status: editor => registry(editor)?.status(editor) ?? '',
+      sign: editor => registry(editor)?.saveSign(editor).state,
+      savedAt: editor => registry(editor)?.savedTime(editor),
+      needsReview: () => false,
+      renderPending: () => {},
+      retry: () => this.loadWriting(workspace, composer, matches),
+      openConversation: () => this.loadWriting(workspace, composer, matches),
+      images: topicId ? () => api.view('topic_images', { topic_id: topicId }).then(answer => checkedView(answer, instanceId)) : null,
+      imageBytes: async item => (await api.media(instanceId, item.attachment, item.source_ref)).blob,
+    }, { outcome: true });
+    composer.show(fallback);
+    return composer;
+  }
+
+  async loadWriting(workspace, composer, matches) {
+    const topicId = workspace.conversation_id;
+    if (!topicId || this.loading || this.registry || !matches()) return;
+    this.loading = true;
+    const { api, bootstrap } = this, instanceId = bootstrap.instance_id;
+    try {
+      const room = checkedView(await api.view('topic', { topic_id: topicId }), instanceId).topic;
+      if (room?.id !== topicId || room.workspace_id !== workspace.id) throw Error('The Conversation identity could not be confirmed.');
+      if (!matches()) return;
+      const journal = await openJournal({ instanceId, actor: bootstrap.actor });
+      if (!matches()) { journal.close(); return; }
+      this.journal = journal;
+      this.registry = new EditorRegistry({ api, bootstrap, journal, present: p => { if (matches()) composer.show(p, { keepOpen: true }); },
+        changed: () => { if (matches()) composer.paintStatus(); }, activity: () => { if (matches()) composer.paintStatus(); } });
+      await this.registry.initializeInline(room);
+    } catch (error) {
+      this.registry?.dispose(); this.registry = null;
+      this.journal?.close(); this.journal = null;
+      if (matches()) composer.notice(['Conversation writing could not be read.', error]);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.button.removeEventListener('click', this.click);
+    this.document.removeEventListener('keydown', this.key, true);
+    this.composer?.dispose();
+    this.registry?.dispose();
+    this.journal?.close();
+  }
+}

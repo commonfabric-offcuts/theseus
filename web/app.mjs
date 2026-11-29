@@ -35,6 +35,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
@@ -153,7 +154,7 @@ import { showLine, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, mentionNotices = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -177,6 +178,7 @@ let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
 let topicUnavailable = false, listAccessEpoch = 0;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
+let outcomePencil = null;
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
 let pipelineRow = null, pipelineAddFor = null;
 // An outcome page's Notebook page shown in place (page-here.mjs), and that outcome.
@@ -2836,6 +2838,42 @@ async function searchCardTitles(rows, current) {
   return titled;
 }
 
+async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere) {
+  const scope = everywhere ? { everywhere: true } : { workspace_id: workspaceId };
+  const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
+    { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+  const dossiers = answer.groups.find(group => group.kind === 'dossier');
+  if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
+  const pages = answer.groups.find(group => group.kind === 'page');
+  if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);
+  const people = answer.groups.find(group => group.kind === 'person');
+  if (everywhere && people?.results.length) {
+    // People are indexed in the directory. The current Team already
+    // has a verified identity, so its names can carry that outcome.
+    const local = new Set(outcomeMembers?.map(member => member.actor_id));
+    people.results = people.results.map(row => local.has(row.match.actor_id) ? { ...row, teamTitle: here.title } : row);
+  }
+  return answer;
+}
+
+function openPencilResult(workspaceId, result, { newTab }) {
+  return run(() => {
+    const opener = $('new-message');
+    const blank = href => window.open(href, '_blank', 'noopener,noreferrer');
+    if (result.kind === 'link') return blank(linkURL(result.match.address));
+    const target = result.kind === 'person' ? { kind: 'workspace', id: workspaceId, person: result.match.actor_id }
+      : parseRoute(new URL(result.url, location.href));
+    if (target.kind === 'topic' && target.message) {
+      if (result.kind === 'file' || result.match.field === 'message') target.land = true;
+      else { target.message = result.match.dossier_id; target.land = 'dossier'; }
+    }
+    if (newTab) return blank(routeHref(target));
+    if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
+    if (target.page) return openNotebook(target.page, { opener });
+    return openDestination(target, result.title, opener);
+  });
+}
+
 // The cover of that dossier (item 624), on the same terms: the Reader shows it as one line above the message.
 function readerDossierCover(source) {
   const ref = source?.source_ref;
@@ -4749,38 +4787,8 @@ async function initialize() {
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
     search: {
       scopeName: () => here.title,
-      read: async (query, kinds, limit, current, more, everywhere) => {
-        const scope = everywhere ? { everywhere: true } : { workspace_id: topic.workspace_id };
-        const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
-          { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-        const dossiers = answer.groups.find(group => group.kind === 'dossier');
-        if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
-        const pages = answer.groups.find(group => group.kind === 'page');
-        if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);
-        const people = answer.groups.find(group => group.kind === 'person');
-        if (everywhere && people?.results.length) {
-          // People are indexed in the directory. The current Team already
-          // has a verified identity, so its names can carry that outcome.
-          const local = new Set(outcomeMembers?.map(member => member.actor_id));
-          people.results = people.results.map(row => local.has(row.match.actor_id) ? { ...row, teamTitle: here.title } : row);
-        }
-        return answer;
-      },
-      open: (result, { newTab }) => run(() => {
-        const opener = $('new-message');
-        const blank = href => window.open(href, '_blank', 'noopener,noreferrer');
-        if (result.kind === 'link') return blank(linkURL(result.match.address));
-        const target = result.kind === 'person' ? { kind: 'workspace', id: topic.workspace_id, person: result.match.actor_id }
-          : parseRoute(new URL(result.url, location.href));
-        if (target.kind === 'topic' && target.message) {
-          if (result.kind === 'file' || result.match.field === 'message') target.land = true;
-          else { target.message = result.match.dossier_id; target.land = 'dossier'; }
-        }
-        if (newTab) return blank(routeHref(target));
-        if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
-        if (target.page) return openNotebook(target.page, { opener });
-        return openDestination(target, result.title, opener);
-      }),
+      read: (...args) => readPencilSearch(topic.workspace_id, ...args),
+      open: (...args) => openPencilResult(topic.workspace_id, ...args),
     },
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
@@ -5772,6 +5780,13 @@ async function initializeOutcomePage(route) {
     };
     // permitted: the latest read of the outcome let the reader see it.
     let refreshSerial=0,permitted=false;
+    outcomePencil = new OutcomePencil({ api, bootstrap, workspace: () => permitted && !retired ? onboarding.workspace : null,
+      button: $('new-message'), sheet: $('new-message-sheet'), search: {
+        scopeName: () => here.title,
+        read: (...args) => readPencilSearch(route.id, ...args),
+        open: (...args) => openPencilResult(route.id, ...args),
+      } });
+    outcomePencil.available();
     const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun });
     const before = changes.baseline().catch(() => false);
     const refresh=async(dirty=null)=>{
@@ -5788,6 +5803,7 @@ async function initializeOutcomePage(route) {
         if(serial!==refreshSerial||retired)return;
         if(readFailure(error).kind==='forbidden') {
           onboarding.paint(null);outcomeColorPicker.paint(null);permitted=false;$('topic-title').textContent='Outcome unavailable';$('topic-description').textContent='';$('outcome-team').hidden=true;
+          outcomePencil.available();
           $('topic-navigation').hidden=true;$('new-topic').disabled=true;
           // Its Notebook pages, and any open in place, go with it; a recovered read lists them again.
           $('outcome-references').hidden=true;$('page-here').hidden=true;$('outcome-standing').hidden=true;$('also-waiting').hidden=true;$('outcome-tools').hidden=true;
@@ -5808,6 +5824,7 @@ async function initializeOutcomePage(route) {
         purposeLine.paint(workspace,organises(workspace,bootstrap.actor));
         outcomePageLayout.setPurpose(purposeLine);
         onboarding.paint(workspace);
+        outcomePencil.available();
         $('workspace-name').hidden=true;enableNewTopic(workspace.id);here.title=workspace.title;
         shell.topicChanged();
       }
@@ -6295,7 +6312,7 @@ window.addEventListener('pageshow', event => { if (event.persisted) shell.leave(
 const stopDays = watchDays({ doc: document, win: window, repaint: () => registry ? keepListAnchor(() => repaintTimes(document)) : repaintTimes(document) });
 // A run ends as a page unloads, or as a move in place ends it: its live feed,
 // its watchers and its timers stop with it.
-window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); stopReadTracking(); unheard(); stackFeed?.dispose(); stopDays(); });
+window.addEventListener('pagehide', () => { anchorWatch?.stop(); live?.stop(); stopReadTracking(); unheard(); stackFeed?.dispose(); outcomePencil?.dispose(); stopDays(); });
 // A start that fails says why, with a way to start again from nothing: the
 // reload runs start afresh. Settles true when the page started.
 // ? opens the short guide to the pointer and keys, on every page (interaction-guide.mjs).

@@ -349,6 +349,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   composer, including while typing. Option-D opens Dossier. Option-N opens
   Note. Option-S opens Search within the outcome. Option-C addresses the outcome’s
   Conversation. Option-M also opens Dossier.
+  An outcome’s home pencil has Search and Conversation. On that page,
+  Option-C, Option-D and Option-M all open Conversation.
   The writing tabs share a field and keep its selection and Notebook destination.
   Search keeps its own query. Up and Down select a result and Return opens it.
   Pages and cards open in the Notebook sheet, files go to their source, people
