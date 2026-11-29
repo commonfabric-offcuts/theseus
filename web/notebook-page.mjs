@@ -542,7 +542,13 @@ export class NotebookPage extends DeckPage {
     this.paintedDraft=on;
   }
   bubbles(index, stacks) {
-    const controls=super.bubbles(index,stacks), ref=this.cardRef(index);
+    return this.cardActions(super.bubbles(index, stacks), index);
+  }
+  editingControls(index) {
+    return this.cardActions(super.editingControls(index), index);
+  }
+  cardActions(controls, index) {
+    const ref = this.cardRef(index);
     if(this.mode==='text'||!ref)return controls;
     controls.classList.add('notebook-card-actions');
     const button=(className,label)=>{
@@ -581,9 +587,17 @@ export class NotebookPage extends DeckPage {
   }
   addChildCard(ref) {
     if(this.mode==='text'||!this.cardWritable()||this.asking||refuseUnavailableWriting(this))return false;
-    if(this.editing)this.finish();
+    let at = this.cardAt(ref);
+    if (this.editing) {
+      if (this.isEditingCard(at)) {
+        at = this.finish({ target: this.deck.cards[at] });
+      } else {
+        this.finish();
+        at = this.cardAt(ref);
+      }
+    }
     if(this.editing||!this.cardWritable())return false;
-    const at=this.cardAt(ref), card=this.deck.cards[at];
+    const card=this.deck.cards[at];
     if(!card||card.depth>=DEEPEST)return false;
     const last=groupEnd(this.deck.cards,at)-1;
     if(this.folded.delete(card.title))this.keepFolds();
