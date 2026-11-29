@@ -111,8 +111,12 @@ def restore_frozen_layout(path, version, *, connect=sqlite3.connect):
             for name, (kind, table, sql) in current.items():
                 if kind != 'table' and (wanted.get(name) != (kind, sql) or table in rebuild | removed):
                     db.execute('DROP ' + kind.upper() + ' ' + _quoted(name))
-            _historical_rows(db, version)
+            # SQLite drops the shadow tables with their virtual table.
             for name in removed:
+                if current[name][2].upper().startswith('CREATE VIRTUAL TABLE '):
+                    db.execute('DROP TABLE ' + _quoted(name))
+            _historical_rows(db, version)
+            for name in removed.intersection(_objects(db)):
                 db.execute('DROP TABLE ' + _quoted(name))
             for name, (kind, sql) in wanted.items():
                 if kind != 'table' or name == 'sqlite_sequence':
