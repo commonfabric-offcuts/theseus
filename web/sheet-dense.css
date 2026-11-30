@@ -69,6 +69,8 @@ dialog.composer-home[open]:not(.notebook-mode){
   #inline-composer .sheet-dossier-reply>textarea{width:100%;box-sizing:border-box;resize:vertical;padding:.45rem .6rem;border:1px solid var(--sheet-hair);border-radius:.45rem}
   #inline-composer .sheet-dossier-reply>textarea:focus-visible{border-color:var(--accent)}
   .sheet-dossier-reply>button{grid-column:2;grid-row:4;min-height:2.75rem}
+  .sheet-dossier-reply>button>span{margin-inline-start:.2rem;font-size:.8em;opacity:.75}
+  @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>button>span{display:none}}
   .sheet-dossier-reply>a{grid-column:1;grid-row:4;color:var(--accent);font-size:.78rem}
   .sheet-dossier :is(.dossier-cover,.sheet-dossier-ask){margin-top:.45rem}
   .sheet-dossier .answer-in-conversation{display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}

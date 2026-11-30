@@ -86,6 +86,11 @@ async function verify(context, facts, run) {
   const reply = dossier.getByRole('textbox', { name: 'Reply', exact: true });
   const status = dossier.locator('#inline-dossier-reply-state');
   const target = dossier.locator('#inline-dossier-reply-target');
+  const send = dossier.getByRole('button', { name: 'Send reply', exact: true });
+  const shortcut = send.locator('span[aria-hidden=true]');
+  assert.equal(await shortcut.textContent(), '⌘↵');
+  assert.equal(await shortcut.isVisible(), run.width === 1280);
+  if (run.width === 390) assert.ok((await send.boundingBox()).height >= 44);
   await page.waitForFunction(() => {
     const field = document.querySelector('.sheet-dossier-reply textarea');
     return field && !field.readOnly;
