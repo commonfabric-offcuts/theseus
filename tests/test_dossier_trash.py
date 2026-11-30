@@ -5,8 +5,8 @@ from tests.historical_fixture import post_fields
 
 
 class TrashCase(ReaderCase):
-    def trash(self, message, trashed, revision, *, actor="owner", op=None):
-        return self.command("stack.trash", {"trashed": trashed}, target={"message_id": message},
+    def trash(self, message, trashed, revision, *, actor="owner", op=None, **options):
+        return self.command("stack.trash", {"trashed": trashed, **options}, target={"message_id": message},
                             expected={"trash_revision": revision}, actor=actor, op=op)
 
     def post(self, body, **args):
@@ -22,6 +22,41 @@ class TrashCase(ReaderCase):
         result = self.store.view(actor, "stack_positions", {"topic_id": "t1", "message_ids": [message]})
         self.assertNotIn("error", result, result)
         return result["items"][0]["stack_position"]
+
+    def test_trash_reads_the_observed_dossier_and_shows_newer_replies_as_new(self):
+        root = self.post("Unread dossier")
+        child = self.post("Unread reply", reply_to=root)
+        other = self.post("Unread dossier outside Trash")
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (child,))[0][0]
+        pending_reply = self.post("Reply just beyond the observed boundary", reply_to=root)
+        added_later = "Reply while this is in Trash"
+        self.committed(self.command("message.mark", {"marked": True}, target={"message_id": child},
+                                    expected={"mark_revision": 0}))
+
+        def counts():
+            topic = self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"][0]
+            workspace = self.store.view("owner", "workspaces", {})["items"][0]
+            attention = self.store.view("owner", "attention", {})
+            return topic["unread"], workspace["unread"], attention["unread"]
+
+        self.assertEqual(counts(), (4, 4, 4))
+        self.rejected(self.trash(root, True, 0, through=through + 100), "INVALID_ARGUMENT")
+        self.rejected(self.trash(root, True, 1, through=through), "REVISION_CONFLICT")
+        self.assertEqual(counts(), (4, 4, 4))
+        result = self.committed(self.trash(root, True, 0, through=through))
+        self.assertEqual(result["cleared_new"], {"through": through, "deliveries": 2, "marks": 1})
+        self.assertEqual(counts(), (2, 2, 2))
+        oldest = self.store.view("owner", "topic_unread", {"topic_id": "t1"})["oldest_unread"]
+        self.assertEqual(oldest["id"], other)
+        self.assertEqual(self.page()["items"][0]["unread"], 1)
+
+        newer = self.post(added_later, reply_to=root)
+        self.assertTrue(self.position(pending_reply)["trashed"])
+        self.assertTrue(self.position(newer)["trashed"])
+        self.assertEqual(self.page()["items"][0]["unread"], 2)
+        self.rejected(self.trash(root, False, 1, through=through), "INVALID_ARGUMENT")
+        self.committed(self.trash(root, False, 1))
+        self.assertEqual(counts(), (3, 3, 3))
 
     def test_trash_keeps_retracted_words_and_omits_unsent_roots(self):
         def trashed(body):

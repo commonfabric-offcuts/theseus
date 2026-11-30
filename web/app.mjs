@@ -1675,7 +1675,10 @@ function paintViews(kind, reactionId = null) {
     refreshDossierCounts();
   }
   if (kind === 'messages' && stackFeed && stackFeed.archiveNewest !== views.newest) {
-    if (stackFeed.archiveNewest !== undefined) stackFeed.shelf?.refresh();
+    if (stackFeed.archiveNewest !== undefined) {
+      stackFeed.shelf?.refresh();
+      stackFeed.shelf?.trash?.reload();
+    }
     stackFeed.archiveNewest = views.newest;
   }
   if (kind === 'starred') { keepListAnchor(paintStarredStatus); return; }

@@ -143,14 +143,17 @@ export class ArchiveTrash {
         const words = element(this.doc, 'span', 'archive-trash-title', title);
         words.dataset.sourceExcerpt = String(!name && Boolean(excerpt));
         const icon = glyph('trash', this.doc, 13);
+        const fresh = item.unread ? `${item.unread} new` : '';
+        const content = [icon, words];
+        if (fresh) content.push(element(this.doc, 'span', 'shelf-new', fresh));
         if (this.act) {
           const action = element(this.doc, 'button', 'archive-trash-action');
           action.type = 'button';
           action.setAttribute('aria-haspopup', 'menu');
-          action.setAttribute('aria-label', 'Actions for ' + title);
+          action.setAttribute('aria-label', 'Actions for ' + title + (fresh ? `, ${fresh}` : ''));
           const more = element(this.doc, 'span', 'archive-trash-more-symbol');
           more.setAttribute('aria-hidden', 'true');
-          action.append(icon, words, more);
+          action.append(...content, more);
           row.append(action); row.dataset.id = item.message_id;
           this.records.set(item.message_id, item);
           action.onclick = () => this.menu(action, item);
@@ -162,7 +165,7 @@ export class ArchiveTrash {
             if (!(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') || event.ctrlKey || event.altKey || event.metaKey) return;
             event.preventDefault(); this.menu(action, item);
           };
-        } else row.append(icon, words);
+        } else row.append(...content);
         this.paintTerminal(row, removal);
         this.rows.set(item.message_id, row);
         this.list.append(row);

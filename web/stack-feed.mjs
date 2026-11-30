@@ -660,7 +660,8 @@ export class StackFeed {
     // reverses. An intervening remote change must reach Core as a conflict.
     const envelope = made ?? stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind,
       item: kind === 'stack.trash' ? item : current, args });
-    const clearing = kind === 'stack.aside' && envelope.args.clear_new === true;
+    const clearing = (kind === 'stack.aside' && envelope.args.clear_new === true) ||
+      (kind === 'stack.trash' && envelope.args.through !== undefined);
     let finishArchive = null;
     if (clearing) {
       this.archiveReads ??= new Map();
@@ -1291,15 +1292,15 @@ export class StackFeed {
         if (page.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
             item.stack_position?.root_id !== id) throw Error('The dossier changed. Open its menu again.');
       }
-      this.setTrash(item, true);
+      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages) });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true } = {}) {
+  setTrash(item, trashed, { undoable = true, through } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
-    this.act('stack.trash', item, { trashed }, [], { quiet: true, committed: result => {
+    this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], { quiet: true, committed: result => {
       if (this.gone) return;
       if (undoable && result.changed) {
         const saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
@@ -1352,7 +1353,8 @@ export class StackFeed {
             page.items.some(item => !item || typeof item.message_id !== 'string' || !item.message_id ||
               typeof item.name !== 'string' || typeof item.excerpt !== 'string' || typeof item.withheld !== 'boolean' ||
               !Number.isSafeInteger(item.trash_revision) || item.trash_revision < 1 ||
-              !Number.isSafeInteger(item.star_revision) || item.star_revision < 0 || typeof item.starred !== 'boolean') ||
+              !Number.isSafeInteger(item.star_revision) || item.star_revision < 0 || typeof item.starred !== 'boolean' ||
+              item.unread !== undefined && (!Number.isSafeInteger(item.unread) || item.unread < 0)) ||
             next !== null && (!Number.isSafeInteger(next) || next < 1 || cursor !== null && next >= cursor))
           throw Error('Could not confirm the trashed dossiers.');
         return page;
@@ -1392,13 +1394,16 @@ export class StackFeed {
     this.shelf.setAvailable(this.archiveAvailable !== false);
     return this.shelf;
   }
+  observedThrough(root, boundary) {
+    return [...this.messages().values()]
+      .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
+  }
   setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
     // Below More through the newest message of the dossier the page has seen.
-    const through = restoreThrough !== undefined ? restoreThrough : below ? [...this.messages().values()]
-      .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), position.at.messages) : null;
+    const through = restoreThrough !== undefined ? restoreThrough : below ? this.observedThrough(root, position.at.messages) : null;
     // The person's own move here ends what a link drew where it sits at once,
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
