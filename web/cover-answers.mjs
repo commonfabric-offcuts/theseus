@@ -1,17 +1,28 @@
 // A linked wait uses the message's existing answer command and observed fence.
 import { ANSWER_WORDS } from './reactions.mjs';
+import { routeHref } from './topic-navigation.mjs';
 let runtime = null;
 export const configureCoverAnswers = provider => { runtime = provider; };
 
+export function answerInConversation(doc, topicId, messageId) {
+  const link = doc.createElement('a');
+  link.className = 'answer-in-conversation';
+  link.textContent = 'Answer in Conversation';
+  link.href = routeHref({ kind: 'topic', id: topicId, message: messageId, land: 'waiting' });
+  return link;
+}
+
 export function coverAnswers(doc, wait, context) {
-  if (!runtime || wait.actor_id !== context.viewer || wait.go_ahead !== true || !Number.isSafeInteger(wait.answer_revision)) return null;
+  if ((!runtime && !context.readOnly) || wait.actor_id !== context.viewer || wait.go_ahead !== true || !Number.isSafeInteger(wait.answer_revision)) return null;
   const host = doc.createElement('span'); host.className = 'cover-answers';
   host.setAttribute('role', 'group'); host.setAttribute('aria-label', wait.text);
   const status = doc.createElement('span'); status.className = 'cover-answer-status'; status.setAttribute('role', 'status');
   const buttons = [];
   for (const answer of ['yes', 'no']) {
-    const button = doc.createElement('button'); button.type = 'button'; button.className = 'cover-answer';
+    const button = doc.createElement(context.readOnly ? 'span' : 'button'); button.className = 'cover-answer';
     button.textContent = ANSWER_WORDS[answer]; button.title = `${ANSWER_WORDS[answer]}: ${wait.text}`;
+    if (context.readOnly) { host.append(button); continue; }
+    button.type = 'button';
     button.onclick = async event => {
       event.stopPropagation();
       const current = runtime(); if (!current.reactions) return;
@@ -28,5 +39,6 @@ export function coverAnswers(doc, wait, context) {
     button.onkeydown = event => event.stopPropagation();
     buttons.push(button); host.append(button);
   }
-  host.append(status); return host;
+  if (!context.readOnly) host.append(status);
+  return host;
 }

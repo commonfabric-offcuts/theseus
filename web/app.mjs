@@ -4815,7 +4815,7 @@ async function initialize() {
     people: whisperPeople,
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
-  questionStates = new QuestionStates(); configureQuestionStates(questionStates);
+  questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
     images: topicImages, imageBytes, pageImage, displayRules,
     messageChanges: () => messageChanges, toggleMessageChanges,
