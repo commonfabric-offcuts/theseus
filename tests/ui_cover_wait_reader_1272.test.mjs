@@ -90,17 +90,30 @@ test('1272 answer button click and keyboard isolation keep current identity/revi
   const sent = [], doc = miniDocument();
   configureCoverAnswers(() => ({ reactions: { answer: async (message, answer) => sent.push({ message, answer }) }, changed() {} }));
   t.after(() => configureCoverAnswers(null));
-  const value = cover([{ ...wait, go_ahead: true, answer_revision: 7 }]);
+  const value = cover([{ ...wait, revision: 1, go_ahead: true, answer_revision: 7 }]);
   const sheet = coverSheet(doc, value, context('owner')), button = sheet.querySelector('.cover-answer');
   let stopped = 0; button.onkeydown({ stopPropagation() { stopped++; } }); assert.equal(stopped, 1);
   await button.onclick({ stopPropagation() { stopped++; } });
-  assert.equal(sent[0].message.id, 'ask'); assert.equal(sent[0].message.reactions.answer_revision, 7); assert.equal(sent[0].answer, 'yes');
+  assert.equal(sent[0].message.id, 'ask'); assert.equal(sent[0].message.revision, 1);
+  assert.equal(sent[0].message.reactions.answer_revision, 7); assert.equal(sent[0].answer, 'yes');
   const updated = { ...value, waiting: [{ ...value.waiting[0], answer_revision: 8 }] };
   const next = coverSheet(doc, updated, context('owner'), sheet);
   assert.notEqual(next.querySelector('.cover-answer'), button);
   await next.querySelectorAll('.cover-answer')[1].onclick({ stopPropagation() {} });
   assert.equal(sent[1].message.reactions.answer_revision, 8); assert.equal(sent[1].answer, 'no');
   assert.equal(coverSheet(doc, updated, context('other')).querySelectorAll('.cover-answer').length, 0);
+});
+
+test('an edited go-ahead wait links to the current Ask instead of answering from its earlier summary', () => {
+  const value = cover([{ ...wait, revision: 2, go_ahead: true, go_ahead_changed: true }]);
+  for (const readOnly of [false, true]) {
+    const sheet = coverSheet(miniDocument(), value, { ...context('owner'), readOnly });
+    assert.equal(sheet.querySelectorAll('.cover-answer').length, 0);
+    const [review, ...others] = sheet.querySelectorAll('.answer-in-conversation');
+    assert.equal(review.text, 'Review edited Ask');
+    assert.match(review.href, /message=ask/);
+    assert.deepEqual(others, []);
+  }
 });
 
 test('1272 actual Reader cover paint follows reader changes and keeps its opened dossier', t => {

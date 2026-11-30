@@ -354,10 +354,11 @@ class Reactions:
         return found
 
     def _command_message_answer(self, db, actor, envelope):
-        target, args = envelope["target"], envelope["args"]
+        target, args, expected = envelope["target"], envelope["args"], envelope["expected"]
         if set(args) != {"answer"} or args["answer"] not in ANSWERS:
             raise Refusal("INVALID_ARGUMENT", "Name one message and answer yes (go ahead) or no (don't)")
-        message = self._reacted_message(db, actor, target)
+        fenced = "message_revision" in expected
+        message = self._reacted_message(db, actor, target, with_revision=fenced)
         if not message["go_ahead"]:
             raise Refusal("NOT_A_GO_AHEAD", "This message does not ask for a go-ahead; reply to it instead")
         if actor not in json.loads(message["addressees"]) or self._actor(db, actor)["kind"] != "human":
@@ -366,9 +367,12 @@ class Reactions:
             raise Refusal("QUESTION_WITHDRAWN", "This question was withdrawn; reply in words instead", recorded=False)
         if self._question_closed(db, message["id"]) is not None:
             raise Refusal("QUESTION_CLOSED", "This question is closed; reply in words instead", recorded=False)
+        if fenced and expected["message_revision"] != message["message_revision"]:
+            raise Refusal("QUESTION_CHANGED", "The question changed. Review it before answering again.",
+                          {"message_revision": message["message_revision"]}, recorded=False)
         row = self._reaction_row(db, actor, message["id"], "answer")
         current = row["revision"] if row else 0
-        if envelope["expected"]["answer_revision"] != current:
+        if expected["answer_revision"] != current:
             raise Refusal("REVISION_CONFLICT", "This answer changed since it was read; nothing was changed", {"answer_revision": current})
         answer = args["answer"]
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"], "answer": answer}

@@ -4,10 +4,10 @@ import { routeHref } from './topic-navigation.mjs';
 let runtime = null;
 export const configureCoverAnswers = provider => { runtime = provider; };
 
-export function answerInConversation(doc, topicId, messageId) {
+export function answerInConversation(doc, topicId, messageId, label = 'Answer in Conversation') {
   const link = doc.createElement('a');
   link.className = 'answer-in-conversation';
-  link.textContent = 'Answer in Conversation';
+  link.textContent = label;
   link.href = routeHref({ kind: 'topic', id: topicId, message: messageId, land: 'waiting' });
   return link;
 }
@@ -21,6 +21,8 @@ export function paintCoverAnswerState(host, state) {
 
 export function coverAnswers(doc, wait, context) {
   const { answerWait } = context;
+  if (wait.ask_id && wait.actor_id === context.viewer && wait.go_ahead_changed)
+    return answerInConversation(doc, context.topicId, wait.ask_id, 'Review edited Ask');
   if ((!runtime && !answerWait && !context.readOnly) || wait.actor_id !== context.viewer || wait.go_ahead !== true ||
       !Number.isSafeInteger(wait.answer_revision)) return null;
   const host = doc.createElement('span'); host.className = 'cover-answers';
@@ -43,7 +45,10 @@ export function coverAnswers(doc, wait, context) {
       for (const choice of buttons) choice.disabled = true;
       status.textContent = '';
       try {
-        const receipt = await current.reactions.answer({ id: wait.ask_id, reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision } }, answer);
+        const receipt = await current.reactions.answer({
+          id: wait.ask_id, revision: wait.revision,
+          reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision }
+        }, answer);
         await recorded?.(receipt);
       } catch (error) { status.textContent = error.message; }
       finally { for (const choice of buttons) choice.disabled = false; current?.changed(); }

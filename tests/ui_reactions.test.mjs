@@ -163,6 +163,35 @@ test('a card whose new words are held cannot renew a thumb for the unseen revisi
   assert.deepEqual(renewed, [[3, true]]);
 });
 
+test('both card decisions send the revision painted on the card while a newer edit is cached', async () => {
+  const { doc, card: c } = card(), calls = [];
+  const preview = doc.createElement('span');
+  preview.className = 'message-preview';
+  c.append(preview);
+  const item = { id: 'm', revision: 2, go_ahead: true, addressees: ['tony'] };
+  const acts = new Reactions({
+    instanceId: 'i', viewer: 'tony', authority: () => ({ authority_id: 'a', authority_epoch: 1 }),
+    api: {
+      command: async request => {
+        calls.push(request);
+        return { status: 'committed', result: { message_id: 'm' } };
+      },
+      view: async () => ({ instance_id: 'i', message_id: 'm', reactions: reactions() })
+    }
+  });
+  const menu = { lit: c, viewer: 'tony', kind: 'human', item: () => item, acted() {},
+    answer: (message, answer) => acts.answer(message, answer) };
+  await MessageMenu.prototype.act.call(menu, 'yes');
+  assert.equal(calls.length, 0, 'a card without painted words sends no decision');
+  adoptWordsRevision(preview, 1);
+  await MessageMenu.prototype.act.call(menu, 'yes');
+  await MessageMenu.prototype.act.call(menu, 'no');
+  adoptWordsRevision(preview, 2);
+  await MessageMenu.prototype.act.call(menu, 'yes');
+  assert.deepEqual(calls.map(({ args, expected }) => [args.answer, expected.message_revision]),
+    [['yes', 1], ['no', 1], ['yes', 2]]);
+});
+
 test('giving a thumb to the current words uses the existing reaction read and fences the message revision', async () => {
   const calls = [], item = { id: 'm', revision: 2, edited_ms: 200,
     reactions: reactions({ thumbs: [{ actor_id: 'tony', at_ms: 100 }] }) };

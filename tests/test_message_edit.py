@@ -401,6 +401,34 @@ class RefusalCase(EditCase):
         reply = self.sql("SELECT id FROM messages WHERE reply_to=? AND author_id='owner'", (ask,))[0][0]
         self.assertEqual(self.committed(self.edit(reply, "✅ Go ahead, after the review"))["revision"], 2)
 
+    def test_go_ahead_answer_can_require_the_ask_revision_seen(self):
+        question = "May I send the draft?"
+        ask = self.post(question, actor="agent-a", addressees=["owner"], intent="ask", go_ahead=True,
+                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                            {"actor_id": "owner", "text": question, "options": [], "default": None,
+                             "reason": "Sending the draft needs permission."}]})
+        target = {"message_id": ask}
+        waiting = self.store.view("owner", "dossier_cover", target)["cover"]["waiting"][0]
+        self.assertEqual((waiting["revision"], waiting["answer_revision"]), (1, 0))
+        self.committed(self.edit(ask, "May I send the final report?", actor="agent-a"))
+        waiting = self.store.view("owner", "dossier_cover", target)["cover"]["waiting"][0]
+        self.assertEqual(waiting["text"], question)
+        self.assertTrue(waiting["go_ahead_changed"])
+        self.assertNotIn("answer_revision", waiting)
+        stale = self.command("message.answer", {"answer": "yes"}, target=target,
+                             expected={"answer_revision": 0, "message_revision": 1})
+        self.assertEqual(stale["error"]["code"], "QUESTION_CHANGED")
+        self.assertEqual(stale["error"]["message"], "The question changed. Review it before answering again.")
+        self.assertFalse(stale["recorded"])
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=?", (ask,)), [])
+        self.assertEqual(self.sql("SELECT value FROM message_reactions WHERE message_id=?", (ask,)), [])
+        fresh = self.committed(self.command("message.answer", {"answer": "yes"}, target=target,
+                                            expected={"answer_revision": 0, "message_revision": 2}))
+        self.assertEqual((fresh["answer"], fresh["answer_revision"]), ("yes", 1))
+        legacy = self.committed(self.command("message.answer", {"answer": "no"}, target=target,
+                                             expected={"answer_revision": 1}))
+        self.assertEqual((legacy["answer"], legacy["answer_revision"]), ("no", 2))
+
 
 class QuoteCase(EditCase):
     """Acceptance 8: a quote names the revision it quoted, and is checked against it."""

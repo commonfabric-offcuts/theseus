@@ -531,7 +531,7 @@ export class SheetDossier {
     this.observeGoAhead(item);
     const attempt = this.goAheadAttempts.get(item.id);
     if (this.goAheadAvailable(item)) paintReaderReactions(controls, item, actor, actor_kind, {
-      answersOnly: true, busy: Boolean(attempt?.busy), answer: (id, answer) => this.answerGoAhead(id, answer),
+      answersOnly: true, busy: Boolean(attempt?.busy), answer: (id, answer) => this.answerGoAhead(id, answer, { item }),
     });
     else controls.replaceChildren(...answerParts(this.document, item, actor, actor_kind));
     const words = attempt?.words ?? '';
@@ -557,11 +557,14 @@ export class SheetDossier {
     }
   }
 
-  async answerGoAhead(id, answer, cover = null) {
-    const entry = this.entries.get(id), posted = this.posted;
+  async answerGoAhead(id, answer, { item, row, current: coverCurrent }) {
+    const posted = this.posted;
     if (!posted || !this.reactions.current() || this.goAheadAttempts.get(id)?.busy) return;
-    const eligible = cover ? cover.current() : entry?.item.topic_id === posted.topicId && this.goAheadAvailable(entry.item);
+    const eligible = row ? coverCurrent() : item.topic_id === posted.topicId && this.goAheadAvailable(item);
     if (!eligible) return;
+    // Capture the question and answer revisions before checking the destination.
+    const revision = row ? row.revision : item.revision;
+    const answerRevision = row ? row.answer_revision : (item.reactions?.answer_revision ?? 0);
     const attempt = { busy: true, words: '' };
     const paint = () => {
       const current = this.entries.get(id);
@@ -575,13 +578,10 @@ export class SheetDossier {
       const { topic } = checkedView(await this.api.view('reply_destination', { topic_id: posted.topicId }), this.bootstrap.instance_id);
       if (this.posted !== posted || !this.reactions.current()) return;
       if (topic?.id !== posted.topicId || topic.archived !== false) throw Error('This Conversation is unavailable for answering.');
-      const current = cover ? await this.readAsk(id, posted) : this.entries.get(id)?.item;
+      const current = row ? await this.readAsk(id, posted) : this.entries.get(id)?.item;
       if (this.posted !== posted || !this.reactions.current()) return;
-      if (!current || !this.goAheadAvailable(current) || cover && !cover.current())
+      if (!current || !this.goAheadAvailable(current) || row && !coverCurrent())
         throw Error('This Ask is unavailable for answering.');
-      // A press belongs to the question and answer revisions shown at the press.
-      const revision = cover ? cover.row.revision : entry.item.revision;
-      const answerRevision = cover ? cover.row.answer_revision : (entry.item.reactions?.answer_revision ?? 0);
       if (current.revision !== revision || (current.reactions?.answer_revision ?? 0) !== answerRevision)
         throw Error('The question changed. Review it before answering again.');
       attempt.answer = answer;
