@@ -94,15 +94,17 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
   }
   observePointerLight(doc, clear);
   function point(event, pressing = false) {
-    const target = element(event.target), words = target?.closest(FIELD + ',' + PEEK);
-    if (!words || !host.contains(words)) { clear(); return; }
-    if (event.pointerType === 'touch' || (!pressing && event.buttons) || !pointerLight(doc) ||
+    const target = element(event.target), cover = target?.closest('.dossier-cover');
+    if (!cover || !host.contains(cover) || event.pointerType === 'touch' || (!pressing && event.buttons) || !pointerLight(doc) ||
         !highlights || typeof win.Highlight !== 'function' || !uncovered() ||
         doc.getSelection()?.isCollapsed === false) { clear(); return; }
-    const cover = words.closest('.dossier-cover'), source = coverQuoteSource(words);
+    if (lit && lit.cover !== cover) clear();
+    const words = target.closest(FIELD + ',' + PEEK);
+    if (!words) return;
+    const source = coverQuoteSource(words);
     if (!source || !available(source)) { clear(); return; }
     const hit = pointed(words, target, doc, event.clientX, event.clientY);
-    if (!hit) { clear(); return; }
+    if (!hit) return;
     const row = hit.span.row;
     const anchor = event.shiftKey && row && lit?.words === words &&
       lit.anchor.row?.closest('.md-table') === row.closest('.md-table') ? lit.anchor : hit.span;
@@ -120,13 +122,14 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
       range.setStartBefore(first);
       range.setEndAfter(last);
     }
-    clear();
-    lit = { words, anchor, range, excerpt: { start, end: start + text.length, text,
+    if (!lit) {
+      changes.observe(cover, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-cover-quote-revision'] });
+      changes.observe(cover.parentElement, { childList: true, attributes: true, attributeFilter: ['data-cover-closed', 'hidden', 'inert'] });
+    }
+    lit = { cover, words, anchor, range, excerpt: { start, end: start + text.length, text,
       revision: source.revision, section: selectionSection(words, range) } };
     tableLight.paint(words, lit.excerpt);
     highlights.set(LIGHT, new win.Highlight(range));
-    changes.observe(cover, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-cover-quote-revision'] });
-    changes.observe(cover.parentElement, { childList: true, attributes: true, attributeFilter: ['data-cover-closed', 'hidden', 'inert'] });
     return Boolean(row);
   }
   doc.addEventListener('pointermove', event => point(event), { passive: true });
@@ -159,7 +162,7 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     const source = lit && coverQuoteSource(lit.words);
     const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
       available(source) && host.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
-    if (!field && !hover) return;
+    if (!picked && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (picked) choose(words, picked);
     else if (hover && returning) { clear(); choose(hover.words, hover.excerpt); }
