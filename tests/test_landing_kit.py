@@ -65,6 +65,13 @@ class Seat(unittest.TestCase):
         self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
         return Path(self.settings['work']) / (item + '-land')
 
+    def wait_for_landing_file(self, path):
+        deadline = time.monotonic() + 12
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(path.exists(), [log.read_text() for log in path.parent.glob('landing-*.log')])
+        return path.read_text()
+
 
 class Config(Seat):
     def test_every_key_reads_from_the_file_the_environment_names(self):
@@ -241,12 +248,18 @@ class Landing(Seat):
         cli = live / 'bin' / 'aim-next'
         cli.write_text(
             "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "combined = Path(os.environ['FIXTURE_FOLDER']) / 'fixture-combined'\n"
             "if 'releases' in sys.argv:\n"
             "    print(json.dumps({'items': [{'release': 1, 'commit': os.environ['FIXTURE_BASE']}]}))\n"
-            "else:\n"
-            "    assert 'item' in sys.argv\n"
+            "elif 'item' in sys.argv:\n"
+            "    stage = 'checks' if combined.exists() else 'wait'\n"
             "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
-            "'stage': {'stage_id': 'wait'}}}))\n"
+            "'stage': {'stage_id': stage}}}))\n"
+            "elif 'combine' in sys.argv:\n"
+            "    combined.touch()\n"
+            "else:\n"
+            "    assert 'stage-note' in sys.argv\n"
         )
         git(live, 'add', '.')
         git(live, 'commit', '-qm', 'Base')
@@ -262,7 +275,7 @@ class Landing(Seat):
         git(live, 'push', '-q', str(remote), 'b')
         self.settings['remote'] = str(remote)
         ship = self.root / 'ship.py'
-        ship.write_text("def open_turns(): return 0, 'fixture'\n")
+        ship.write_text("STOPS = ()\ndef open_turns(): return 0, 'fixture'\n")
         self.settings['ship'] = str(ship)
         self.write_config()
 
@@ -281,16 +294,41 @@ class Landing(Seat):
         (modules / '__init__.py').touch()
         deploy = modules / 'deploy.py'
         deploy.write_text(
-            "import os\n"
+            "import json, os, sys\n"
             "from collections import namedtuple\n"
+            "from pathlib import Path\n"
             "def load_config(path): return namedtuple('Config', 'path')(path)\n"
             "def runner_policy(config, source):\n"
-            "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'compatible'), 'reason': 'fixture'}\n"
+            "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'keep'), 'reason': 'fixture'}\n"
             "def admit(config, source, judgment=None): assert judgment is not None\n"
+            "def supervisor_argv(config): return ['python', 'fixture-supervisor']\n"
+            "def processes(): return [(4242, 1, 'python fixture-supervisor --resume-version 7')]\n"
+            "def find(rows, argv): return [pid for pid, _, cmd in rows if cmd.endswith(' '.join(argv))]\n"
+            "def simulated_term(pid, sig):\n"
+            "    assert (pid, sig) == (4242, 15)\n"
+            "    (Path(os.environ['FIXTURE_FOLDER']) / 'fixture-term').touch()\n"
+            "    raise RuntimeError('the normalizer would stop the resumed supervisor here')\n"
+            "if sys.argv[0].endswith('normalize_runner.py'): os.kill = simulated_term\n"
+            "def deploy(config, source, evidence, *args, **kwargs):\n"
+            "    from land_detached import require_detached\n"
+            "    folder = evidence.parent\n"
+            "    previous = json.loads((folder / 'RUNNER-POLICY-PREDEPLOY.json').read_text())\n"
+            "    assert previous['kind'] == 'keep'\n"
+            "    os.environ['FIXTURE_RUNNER_POLICY'] = 'restart'\n"
+            "    actual = runner_policy(config, source)\n"
+            "    assert actual['kind'] == 'restart'\n"
+            "    require_detached(folder)\n"
+            "    (folder / 'fixture-deploy.json').write_text(json.dumps(actual))\n"
         )
-        (modules / 'releases.py').write_text('def trailer_items(line): return [int(line)]\n')
+        (modules / 'releases.py').write_text(
+            'def trailer_items(line): return [int(line)]\n'
+            'def log_argv(*args): return ["/usr/bin/printf", "fixture"]\n'
+            'def shipped(log): return [1300], []\n'
+        )
         (modules / 'train.py').write_text(
             "def guarded(paths): return []\n"
+            "class GhCli: pass\n"
+            "class Unreadable(Exception): pass\n"
             "class deterministic_admission:\n"
             "    @staticmethod\n"
             "    def shape(judgment): pass\n"
@@ -301,6 +339,7 @@ class Landing(Seat):
             'verified_file_sha256': {}, 'head': base,
         }))
         folder = self.folder()
+        self.env['FIXTURE_FOLDER'] = str(folder)
         cohort = folder / 'cohort.json'
         cohort.write_text('{"pieces": []}\n')
         (folder / 'SPEC.json').write_text(json.dumps({
@@ -332,25 +371,45 @@ class Landing(Seat):
             "Path(output).mkdir(parents=True)\n"
             "(Path(output)/'RESULT.json').write_text(json.dumps({'fixture': fixture}))\n"
         )
-        (self.kit / 'runner_visible.py').write_text("def ensure(path): raise RuntimeError('fixture stops before merge')\n")
-
-        self.env['FIXTURE_RUNNER_POLICY'] = 'restart'
-        for flags in ((), ('--preflight', '--check-detachment')):
-            blocked = self.run_kit('land.py', folder, *flags)
-            self.assertNotEqual(blocked.returncode, 0)
-            self.assertIn('STOP preflight Restart landings require a detached worker.', blocked.stdout)
-            self.assertFalse((folder / 'PRE-MERGE.json').exists())
-        preview = self.run_kit('land.py', folder, '--preflight')
-        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
-        self.assertIn('RUNNER POLICY restart', preview.stdout)
-        del self.env['FIXTURE_RUNNER_POLICY']
-
-        out = self.run_kit('land.py', folder)
-        self.assertIn('fixture stops before merge', out.stdout + out.stderr)
+        resumed = self.run_kit('normalize_runner.py', '--check')
+        self.assertEqual(resumed.returncode, 3, resumed.stdout + resumed.stderr)
+        self.assertEqual(json.loads(resumed.stdout)['state'], 'RESUMED')
+        for policy in ('keep', 'restart'):
+            with self.subTest(policy=policy):
+                self.env['FIXTURE_RUNNER_POLICY'] = policy
+                for flags in ((), ('--preflight', '--check-detachment')):
+                    blocked = self.run_kit('land.py', folder, *flags)
+                    self.assertNotEqual(blocked.returncode, 0)
+                    self.assertIn('STOP preflight Landings require a detached worker.', blocked.stdout)
+                    self.assertFalse((folder / 'PRE-MERGE.json').exists())
+                    self.assertFalse((folder / 'fixture-term').exists())
+                preview = self.run_kit('land.py', folder, '--preflight')
+                self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+                self.assertIn(f'RUNNER POLICY {policy}', preview.stdout)
+                (folder / 'PRE-MERGE.json').unlink()
+        self.env['FIXTURE_RUNNER_POLICY'] = 'keep'
+        (self.kit / 'runner_visible.py').write_text(
+            'from contextlib import nullcontext\n'
+            'def ensure(path): return "fixture visible"\n'
+            'hold = nullcontext\n'
+        )
+        with (self.kit / 'github_commands.py').open('a') as module:
+            module.write(
+                '\nimport json, os\nfrom pathlib import Path\n'
+                'def merge_pull(*args, **kwargs):\n'
+                '    pre = Path(os.environ["FIXTURE_FOLDER"]) / "PRE-MERGE.json"\n'
+                '    return {"mergeCommit": {"oid": json.loads(pre.read_text())["candidate"]}}\n'
+            )
+        launch = self.run_kit('land_detached.py', folder)
+        self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
+        log, = folder.glob('landing-*.log')
+        self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
+        policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
+        self.assertEqual(policy_at_deploy['kind'], 'restart')
         receipt = json.loads((folder / 'SCALE-REHEARSAL.json').read_text())
         self.assertEqual(receipt['exit'], 0)
         self.assertEqual(json.loads(Path(receipt['result']).read_text())['fixture'], str(fixture))
-        self.assertFalse((folder / 'MERGED.json').exists())
+        self.assertEqual(json.loads((folder / 'DEPLOY-END.json').read_text())['exit'], 0)
 
 
 def git(cwd, *args):
@@ -872,16 +931,16 @@ class RunnerVisible(unittest.TestCase):
             self.assertTrue((Path(d) / '.runner-hold').exists())
 
 
-class RestartLanding(Seat):
+class DetachedLanding(Seat):
     def test_an_attached_process_gets_the_detached_launch_command(self):
         folder = self.folder()
-        code = ('import sys; sys.path.insert(0, sys.argv[1]); import restart_landing; '
-                'restart_landing.require_detached(sys.argv[2])')
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import land_detached; '
+                'land_detached.require_detached(sys.argv[2])')
         result = subprocess.run([sys.executable, '-I', '-c', code, str(self.kit), str(folder)],
                                 start_new_session=True, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Restart landings require a detached worker.', result.stderr)
-        self.assertIn(shlex.join(['/usr/bin/python3', '-I', str(self.kit / 'restart_landing.py'), str(folder)]),
+        self.assertIn('Landings require a detached worker.', result.stderr)
+        self.assertIn(shlex.join(['/usr/bin/python3', '-I', str(self.kit / 'land_detached.py'), str(folder)]),
                       result.stderr)
 
     def test_detached_landing_finishes_after_stopping_the_runner_group(self):
@@ -894,7 +953,7 @@ class RestartLanding(Seat):
         mock_deploy.write_text(
             'import json, os, sys, time\nfrom pathlib import Path\n'
             'folder = Path(sys.argv[1])\nsys.path.insert(0, sys.argv[2])\n'
-            'from restart_landing import require_detached\nrequire_detached(folder)\n'
+            'from land_detached import require_detached\nrequire_detached(folder)\n'
             'assert "LANDING_LOCK_HELD" not in os.environ\n'
             'started = folder / "started.tmp"\n'
             'started.write_text(json.dumps({"group": os.getpgrp(), "session": os.getsid(0)}))\n'
@@ -910,27 +969,19 @@ class RestartLanding(Seat):
         runner_code = ('import subprocess, sys, time; subprocess.run(sys.argv[1:], check=True); time.sleep(30)')
         runner = subprocess.Popen(
             [sys.executable, '-I', '-c', runner_code, sys.executable, '-I',
-             str(self.kit / 'restart_landing.py'), str(folder)],
+             str(self.kit / 'land_detached.py'), str(folder)],
             start_new_session=True, env=dict(self.env, LANDING_LOCK_HELD='1'),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-        def wait_for(path):
-            deadline = time.monotonic() + 8
-            while not path.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            logs = [p.read_text() for p in folder.glob('restart-*.log')]
-            self.assertTrue(path.exists(), logs)
-            return path.read_text()
-
         try:
-            started = json.loads(wait_for(folder / 'started.json'))
+            started = json.loads(self.wait_for_landing_file(folder / 'started.json'))
             self.assertEqual(started['group'], started['session'])
             self.assertNotEqual(started['group'], runner.pid)
             os.killpg(runner.pid, signal.SIGTERM)
             self.assertEqual(runner.wait(timeout=5), -signal.SIGTERM)
             (folder / 'runner-stopped').touch()
-            log, = folder.glob('restart-*.log')
-            self.assertEqual(wait_for(log.with_suffix('.exit')).strip(), '0')
+            log, = folder.glob('landing-*.log')
+            self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0')
             self.assertIn('simulation reached the end of deployment', log.read_text())
         finally:
             if runner.poll() is None:

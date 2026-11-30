@@ -1,4 +1,4 @@
-"""Launch a landing in a session that can survive stopping the hosted runner."""
+"""Launch a landing in a detached session that survives any runner stop."""
 import argparse
 import json
 import os
@@ -27,7 +27,7 @@ def require_detached(folder):
         except (OSError, subprocess.SubprocessError):
             pass
     command = shlex.join(['/usr/bin/python3', '-I', str(SCRIPT), str(folder)])
-    raise RuntimeError('Restart landings require a detached worker. Launch it with ' + command)
+    raise RuntimeError('Landings require a detached worker. Launch it with ' + command)
 
 
 def worker(folder, log):
@@ -72,13 +72,13 @@ def main():
         parser.error('The folder must contain SPEC.json')
     environment = dict(os.environ)
     environment.pop('LANDING_LOCK_HELD', None)
-    with tempfile.NamedTemporaryFile(prefix='restart-', suffix='.log', dir=folder, delete=False) as log:
+    with tempfile.NamedTemporaryFile(prefix='landing-', suffix='.log', dir=folder, delete=False) as log:
         child = subprocess.Popen(
             [sys.executable, '-I', str(SCRIPT), '--worker', str(folder), log.name],
             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
             env=environment)
     log_path = Path(log.name)
-    print(f'Restart landing worker {child.pid}. Output goes to {log_path}. Exit receipt goes to {log_path.with_suffix(".exit")}.')
+    print(f'Landing worker {child.pid}. Output goes to {log_path}. Exit receipt goes to {log_path.with_suffix(".exit")}.')
     return 0
 
 

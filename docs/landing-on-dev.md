@@ -13,8 +13,9 @@
    release dossier and card before landing. Use `carry_ordinary.sh ITEM` for the
    landing checkout. Verify its source and tree against the approved head and
    the actual live predecessor.
-3. Run `tools/landing/land_ordinary.sh ITEM CARRY_WORKTREE`. The machine acquires
-   the landing lock and waits for existing test runs to end. It checks the
+3. Start the detached landing below. The worker runs
+   `tools/landing/land_ordinary.sh ITEM CARRY_WORKTREE`. The machine acquires the
+   landing lock and waits for existing test runs to end. It checks the
    inputs, compares the whole Node suite against live, and checks the inputs
    again before merge and deploy. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
@@ -34,25 +35,27 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
-## Landings that restart the runner
+## Start a detached landing
 
-Preflight reports the runner policy. For a restart, use the detached launcher
-from the seat's checkout and keep the same Dev configuration.
+Use the launcher from the seat's checkout with the same Dev configuration.
 
 ```sh
-/usr/bin/python3 -I tools/landing/restart_landing.py /absolute/path/to/ITEM-land
+/usr/bin/python3 -I tools/landing/land_detached.py /absolute/path/to/ITEM-land
 ```
 
 The launcher prints the worker PID and the paths to its log and exit receipt.
-The worker starts in a separate session and waits for PID 1 to adopt it
-before running the landing. The landing checks that process before merge and
-again before stopping the runner. An ordinary landing still takes the landing
-lock and publishes through the usual steps. For a judged landing, the worker
-runs the existing direct landing under the lock.
+The worker starts in a separate session and waits for PID 1 to adopt it.
+Every landing checks for that worker before merge and again before the
+pre-deploy visibility check. A preflight can report `keep` even when the
+visibility check needs to restart a resumed supervisor, and the deploy can
+choose `restart` when it reads the policy again. Read-only preflight can
+report the policy from an attached process. Both ordinary and judged
+landings take the landing lock.
 
-Keep other Build work paused while the restart landing is running. Continue
-the queue after the exit receipt, the live release record and runner health
-agree. A successful launch confirms only that the worker started.
+Keep other Build work paused while the landing worker runs. Continue the
+queue after the exit receipt, the live release record and runner health
+agree. On a redone turn, find the worker's `landing-*.log` and `.exit`
+receipt in the landing folder before starting another attempt.
 
 ## Schema changes
 

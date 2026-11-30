@@ -7,7 +7,7 @@ from pathlib import Path
 # MERGE-BODY.txt), with this seat's settings from config.py. --preflight stops before any effect.
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
-import config, decisions, execution_compare, github_commands, restart_landing, runner_visible  # noqa: E402
+import config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
 from github_commands import run  # noqa: E402
 OUT = Path(sys.argv[1]).resolve()
 SETTINGS = config.load()
@@ -180,13 +180,15 @@ try:
         assert sorted(int(i) for i in (release_piece_record.get('items') or []))==sorted(ITEMS), ('release piece items', release_piece_record.get('items'), ITEMS)
         # A release piece already moved to Checks by a deploy that did not land is reused there, not entered again.
         assert current['stage']['stage_id'] in ('combine','checks'), ('release piece stage', current['stage']['stage_id'])
+    # Even a keep preflight can lead to a runner stop. Visibility may normalize a resumed
+    # supervisor, and the installed deploy tool can choose restart on a fresh policy read.
+    if not PREFLIGHT or '--check-detachment' in sys.argv:
+        land_detached.require_detached(OUT)
     # Export and verify source before the outer wait; legacy/runtime/schema changes still wait.
     deploy_config=deployment.load_config(str(CO/'deploy-trains.json'))
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
-    if host_policy['kind'] == 'restart' and (not PREFLIGHT or '--check-detachment' in sys.argv):
-        restart_landing.require_detached(OUT)
     print('PREFLIGHT OK: stage', current['stage'] and current['stage']['stage_id'], 'changed', len(changed), 'guard', guard['head'][:8], flush=True)
     # 987: the admission read before any boundary, merge or allocation; refuses a judged candidate while an ordinary approved head is unshipped.
     # The pre-merge admission reads the candidate's own commits for their Pipeline trailers; the carry's commits carry
@@ -278,12 +280,11 @@ try:
     # The keepalive is held from this check until the deploy ends, so no runner it resumes can appear in between; a
     # runner the deploy cannot see stops the landing here, with the server still up (377's first deploy).
     with runner_visible.hold(LANDDIR):
+        land_detached.require_detached(OUT)
         print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
-        if host_policy['kind']=='restart':
-            restart_landing.require_detached(OUT)
-            wait_boundary(ship)
+        if host_policy['kind']=='restart': wait_boundary(ship)
         phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
