@@ -191,6 +191,6 @@ def health(db):
             "retrying": outstanding.get("retry", 0), "unconfirmed": outstanding.get("unknown", 0)}
 
 
-def has_failure(db):
+def has_retry(db):
     return bool(db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? "
-                           "AND json_extract(value,'$.state') IN ('retry','unknown') LIMIT 1", _range(ACTIVE)).fetchone())
+                           "AND json_extract(value,'$.state')='retry' LIMIT 1", _range(ACTIVE)).fetchone())

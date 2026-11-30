@@ -36,9 +36,12 @@ export async function healthChecks({ check, page, until, control, view, facts, s
             const reading = await readPage(p);
             return line(reading, 'owner-signal') ? reading : null;
           }, 'Signal delivery appears in Health');
-          assert.match(shown.top.join(' '), /Signal to Tony.*1 awaiting retry.*1 with delivery unconfirmed/);
-          assert.match(line(shown, 'owner-signal').summary, /1 awaiting retry.*1 delivery unconfirmed/);
+          assert.ok(shown.top.includes('Signal to Tony: 1 message will try again, and 1 may not have arrived.'));
+          assert.match(line(shown, 'owner-signal').summary, /1 will try again · 1 may not have arrived/);
           assert.equal((await readLink(p)).red, true);
+          await p.evaluate(`document.querySelector('details[data-key="owner-signal"]').open = true`);
+          const opened = line(await readPage(p), 'owner-signal');
+          assert.match(opened.details.join(' '), /up to an hour.*everything it said is on the board/);
           assert.equal(await p.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true);
           await shot(p, name);
         }

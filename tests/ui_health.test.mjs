@@ -14,11 +14,21 @@ const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * M
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
 test('Signal retries and unconfirmed receipts are visible in Health', () => {
-  const value = answer({ red: ['owner_signal'], owner_signal: { queued: 2, sending: 0, retrying: 1, unconfirmed: 1 } });
-  assert.match(healthProblems(value, { now: NOW })[0], /Signal to Tony.*1 awaiting retry.*1 with delivery unconfirmed/);
+  const value = answer({ red: ['owner_signal'], owner_signal: { queued: 1, sending: 1, retrying: 1, unconfirmed: 1 } });
+  assert.deepEqual(healthProblems(value, { now: NOW }), ['Signal to Tony: 1 message will try again, and 1 may not have arrived.']);
   const line = healthLines(value, { now: NOW }).find(item => item.key === 'owner-signal');
   assert.equal(line.bad, true);
-  assert.match(line.summary, /2 queued/);
+  assert.equal(line.summary, '1 waiting to send · 1 sending · 1 will try again · 1 may not have arrived');
+  assert.match(line.details[0], /up to an hour/);
+  assert.match(line.details[1], /everything it said is on the board/);
+  const retries = answer({ red: ['owner_signal'], owner_signal: { retrying: 2 } });
+  assert.deepEqual(healthProblems(retries, { now: NOW }), ['Signal to Tony: 2 messages will try again.']);
+  const quiet = answer({ owner_signal: { unconfirmed: 1 } });
+  assert.deepEqual(healthProblems(quiet, { now: NOW }), []);
+  const quietLine = healthLines(quiet, { now: NOW }).find(item => item.key === 'owner-signal');
+  assert.equal(quietLine.bad, false);
+  assert.equal(quietLine.summary, '1 may not have arrived');
+  assert.deepEqual(quietLine.details, [line.details[1]]);
 });
 
 test('the runner is a problem when Core says it is red, not by its state alone', () => {

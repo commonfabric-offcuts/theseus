@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import Store
+from aim_next.health import report_lines
 from aim_next.owner_signal import SIGNAL_LIMIT, format_batch
 from aim_next.owner_signal_transport import SignalTransport, deliver
 from reader_fixture import ReaderCase
@@ -93,13 +94,27 @@ class OwnerSignalCase(ReaderCase):
                 health = self.store.view("tony", "health", {})
                 self.assertIn("owner_signal", health["red"])
                 self.assertEqual(health["owner_signal"]["retrying"], 1)
+                self.assertIn("  - Signal to Tony: 1 message will try again.", report_lines(health, str))
                 self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
                 clock.return_value = 130_000
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
                 retry = self.store.claim_owner_signal(guard, token, origin)["batch"]
                 self.assertEqual((retry["id"], retry["attempt"], retry["body"]), (batch["id"], 2, batch["body"]))
                 self.assertEqual(finish(1, "sent"), "stale")
                 self.assertEqual(finish(2, "sent"), "recorded")
                 self.assertNotIn("owner_signal", self.store.view("tony", "health", {})["red"])
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+
+                self.send("Another decision", addressees=["tony"], intent="ask")
+                clock.return_value = 190_000
+                batch = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertEqual(finish(1, "unknown"), "recorded")
+                health = self.store.view("tony", "health", {})
+                self.assertEqual(health["owner_signal"]["unconfirmed"], 1)
+                self.assertNotIn("owner_signal", health["red"])
+                lines = report_lines(health, str)
+                self.assertIn("Signal to Tony: 1 may not have arrived", lines)
+                self.assertFalse(any(line.startswith("  - Signal to Tony") for line in lines))
                 self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
 
 

@@ -15,6 +15,8 @@ const faultWords = fault => fault ? ` (${fault.exception_class}: ${fault.message
 const WRITE_CATEGORY = Object.freeze({ command: 'Core command', read_exposure: 'Read exposure', runner: 'Runner state update' });
 const lockDuration = value => value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${value} ms`;
 const readsTurnedAway = n => plural(n, 'read turned away', 'reads turned away');
+const SIGNAL_RETRY = 'Signal refused it. It tries again by itself, waiting longer each time, up to an hour.';
+const SIGNAL_UNCONFIRMED = "Signal didn't say whether it arrived, so it isn't sent again, in case you'd get it twice. If it's not on your phone, everything it said is on the board.";
 // Agents whose failures began this close together began failing for one reason.
 const TOGETHER_MS = 2 * 60 * 1000;
 
@@ -76,8 +78,12 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
   }
   if (red.has('owner_signal')) {
-    const signal = answer.owner_signal ?? {};
-    problems.push(`Signal to Tony has ${signal.retrying ?? 0} awaiting retry and ${signal.unconfirmed ?? 0} with delivery unconfirmed.`);
+    const { retrying, unconfirmed } = answer.owner_signal ?? {};
+    if (retrying) {
+      const retry = `${plural(retrying, 'message')} will try again`;
+      const uncertain = unconfirmed ? `, and ${count(unconfirmed)} may not have arrived` : '';
+      problems.push(`Signal to Tony: ${retry}${uncertain}.`);
+    }
   }
   // Agents that cannot be woken, grouped by when their failures began and why.
   const failing = agents.filter(agent => agent.failing).sort((a, b) => (a.failing.since_ms ?? 0) - (b.failing.since_ms ?? 0));
@@ -173,11 +179,11 @@ export function healthLines(answer, { now, feed } = {}) {
   lines.push({ group: 'Theseus', key: 'runner', label: 'Agent runner', summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
   const signal = answer.owner_signal;
   if (signal && (signal.queued || signal.sending || signal.retrying || signal.unconfirmed)) {
-    const summary = [[signal.queued, 'queued'], [signal.sending, 'sending'], [signal.retrying, 'awaiting retry'],
-      [signal.unconfirmed, 'delivery unconfirmed']].filter(([n]) => n).map(([n, words]) => `${count(n)} ${words}`).join(' · ');
+    const summary = [[signal.queued, 'waiting to send'], [signal.sending, 'sending'], [signal.retrying, 'will try again'],
+      [signal.unconfirmed, 'may not have arrived']].filter(([n]) => n).map(([n, words]) => `${count(n)} ${words}`).join(' · ');
     const details = [];
-    if (signal.retrying) details.push('A rejected send will retry automatically.');
-    if (signal.unconfirmed) details.push('An unconfirmed receipt needs review.');
+    if (signal.retrying) details.push(SIGNAL_RETRY);
+    if (signal.unconfirmed) details.push(SIGNAL_UNCONFIRMED);
     lines.push({ group: 'Theseus', key: 'owner-signal', label: 'Signal to Tony',
       summary, details, bad: (answer.red ?? []).includes('owner_signal') });
   }
