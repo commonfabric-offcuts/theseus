@@ -128,15 +128,20 @@ export class PencilSearch {
 
   tagPresentation(answer) {
     if (typeof answer.tag !== 'string') return null;
-    const place = this.everywhere ? '' : this.scopeName();
-    const scope = place ? `In ${place}` : 'Everywhere';
-    const where = place ? ` in ${place}` : '';
+    const outcome = this.everywhere ? '' : this.scopeName();
+    const scope = outcome ? `In ${outcome}` : 'Everywhere';
+    const where = outcome ? ` in ${outcome}` : '';
     const tag = `“${answer.tag}”`;
     const words = answer.tag_words && `“${answer.tag_words}”`;
-    if (answer.tag_place) return {
-      scopeLine: `${scope} · ${answer.tag_place}` + (words ? ` · matching ${words}` : ''),
-      empty: words ? `No dossiers in ${answer.tag_place}${where} match ${words}.` : `No dossiers in ${answer.tag_place}${where}.`,
-    };
+    if (answer.tag_place) {
+      const state = answer.tag_place.toLowerCase();
+      let empty = words ? `Nothing ${state}${where} matches ${words}.` : `Nothing${where} is ${state}.`;
+      if (state === 'trash') {
+        const trash = outcome ? `${outcome}'s Trash` : 'your Trash';
+        empty = words ? `Nothing in ${trash} matches ${words}.` : outcome ? `${trash} is empty.` : 'Your Trash is empty.';
+      }
+      return { scopeLine: `${scope} · ${answer.tag_place}` + (words ? ` · matching ${words}` : ''), empty };
+    }
     return {
       scopeLine: `${scope} · tagged ${tag}` + (words ? ` · matching ${words}` : ''),
       empty: words ? `Nothing tagged ${tag}${where} matches ${words}.` : `Nothing${where} is tagged ${tag}.`,
@@ -147,12 +152,10 @@ export class PencilSearch {
     this.groups = groups;
     this.rows = []; this.options = []; this.index = -1;
     const nodes = groups.map(group => this.group(group, partial));
-    for (const [title, items] of [
-      ['Tags', suggestions.filter(suggestion => !suggestion.place)],
-      ['Places', suggestions.filter(suggestion => suggestion.place)],
-    ]) {
-      if (items.length) nodes.push(this.suggestions(title, items));
-    }
+    const tags = suggestions.filter(suggestion => !suggestion.place);
+    const places = suggestions.filter(suggestion => suggestion.place);
+    if (tags.length) nodes.push(this.suggestions('tags', `Your tags in ${this.scopeName()}`, tags));
+    if (places.length) nodes.push(this.suggestions('places', 'Places', places));
     if (offerScope) {
       const row = { scope: true, title: this.everywhere ? 'Search this outcome' : 'Search everywhere' };
       const option = this.option(row, this.rows.length);
@@ -205,10 +208,10 @@ export class PencilSearch {
     return section;
   }
 
-  suggestions(title, items) {
+  suggestions(kind, title, items) {
     const doc = this.list.ownerDocument;
     const section = doc.createElement('div'), heading = doc.createElement('h3');
-    heading.id = `${this.list.id}-${title.toLowerCase()}-heading`;
+    heading.id = `${this.list.id}-${kind}-heading`;
     heading.textContent = title;
     section.setAttribute('role', 'group');
     section.setAttribute('aria-labelledby', heading.id);

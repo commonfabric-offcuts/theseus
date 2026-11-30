@@ -68,9 +68,14 @@ try {
       await activate(sheet.getByRole('tab', { name: 'Search' }));
       const input = sheet.locator('#inline-search-query');
       const scope = sheet.locator('#inline-search-scope');
-      const tags = sheet.getByRole('group', { name: 'Tags', exact: true });
+      const status = sheet.locator('#inline-search-status');
+      const tags = sheet.getByRole('group', { name: 'Your tags in Isolated wiring', exact: true });
       const places = sheet.getByRole('group', { name: 'Places', exact: true });
       const choice = text => sheet.getByRole('option', { name: text, exact: true });
+      const expectStatus = async message => {
+        await status.filter({ hasText: message }).waitFor();
+        assert.equal(await status.textContent(), message);
+      };
 
       await input.fill('tag:');
       const suggested = tags.getByRole('option');
@@ -90,6 +95,18 @@ try {
       await input.fill('tag:trash greenhouse');
       const trash = sheet.getByRole('group', { name: /^Trash/ });
       await trash.getByRole('option').filter({ hasText: 'Old greenhouse plans' }).waitFor();
+
+      for (const [query, message] of [
+        ['tag:archived', 'Nothing in Isolated wiring is archived.'],
+        ['tag:archived fern', 'Nothing archived in Isolated wiring matches “fern”.'],
+        ['tag:starred fern', 'Nothing starred in Isolated wiring matches “fern”.'],
+        ['tag:trash fern', "Nothing in Isolated wiring's Trash matches “fern”."],
+      ]) {
+        await input.fill(query);
+        await expectStatus(message);
+      }
+      await activate(choice('Search everywhere'));
+      await expectStatus('Nothing in your Trash matches “fern”.');
 
       await input.fill('tag:');
       await suggested.waitFor();
