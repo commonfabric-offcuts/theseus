@@ -16,7 +16,8 @@ class ChartBoard(Seed):
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
-        self.command('stack.cover', {'stands': update_stands('Dev delivery across the last 40 releases.', DATA)},
+        intro = '' if DATA['version'] == 3 else 'Dev delivery across the last 40 releases.'
+        self.command('stack.cover', {'stands': update_stands(intro, DATA)},
                      {'message_id': self.first}, {'cover_revision': 0})
         self.topic('surrounding')
         for index in range(self.dossiers):
@@ -45,10 +46,31 @@ for release in range(116, 156):
                                         'first_build_ms': live - 144 * 60_000 if release != 117 else None},
                                        {'number': release + 400, 'title': archive_title, 'first_build_ms': None}]})
 
-output, scale = sys.argv[1:]
+output, scale, *chart_modes = sys.argv[1:]
+mode = chart_modes[0] if chart_modes else 'legacy'
+forecast = mode.startswith('forecast')
+if mode in ('audit', 'audit-partial') or forecast:
+    DATA['version'] = 2
+    first_pass = set(range(116, 124)) | {146, 148, 150, 151, 153, 155}
+    for row in DATA['releases']:
+        release = row['release']
+        row['items'][0]['review_rounds'] = 1
+        row['items'][1]['review_rounds'] = 1 if release in first_pass else 2 + release % 3
+        if mode == 'audit-partial':
+            row['items'][1]['review_rounds'] = {152: 4, 155: 1}.get(release)
+if forecast:
+    forecast_count = 1 if mode.endswith('-short') else 10
+    DATA.update(version=3, projected_at_ms=live + 35 * 60_000,
+                projected=[{'gap_minutes': 12 + index, 'items': [
+                    {'number': 192 + index, 'title': 'Review the field notes', 'size': 'medium'}]}
+                    for index in range(forecast_count)])
+    DATA['projected'][0]['items'].append({'number': 203, 'title': 'File the summary', 'size': None})
+if mode in ('forecast-sparse', 'forecast-sparse-short'):
+    DATA['releases'] = DATA['releases'][-1:]
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:
     print(json.dumps({'origin': facts['origin'], 'root': fixture.first,
-                      'unrelated_dossiers': count, 'unrelated_pages': count}), flush=True)
+                      'unrelated_dossiers': count, 'unrelated_pages': count,
+                      'release_count': len(DATA['releases'])}), flush=True)
     sys.stdin.read()

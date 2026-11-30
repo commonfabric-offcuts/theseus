@@ -844,8 +844,8 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 .health-line p{margin:0 0 .35rem 1.1rem;overflow-wrap:anywhere}
 /* The phone check (docs/device-evidence.md): one step at a time, each as wide as a phone, touch-sized controls. */.phone-check{max-width:40rem;margin:0 auto;padding:1.2rem 1rem 3rem;display:flex;flex-direction:column;gap:1rem}.phone-check>#check-start{align-self:flex-start}.phone-check-step{display:flex;flex-direction:column;align-items:flex-start;gap:.6rem;padding-top:1rem;border-top:1px solid var(--line)}.phone-check-step .message-card{margin:0}.phone-check-passage{padding:.4rem 0;width:100%}.phone-check-passage article{font-size:1.1rem;padding:.4rem 0}.phone-check-writing{width:100%;display:flex;flex-direction:column;gap:.5rem}.phone-check-writing textarea{font-size:16px}.phone-check-done{color:var(--accent);overflow-wrap:anywhere}.phone-check-question{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}#check-summary{margin:0;padding-left:1.1rem;overflow-wrap:anywhere}
 /* An outcome's target, its checks, the improvement loop and Measurements (items 14, 12, 104; docs/targets.md). */
-:root{--chart-1:#2f6db0;--chart-2:#c75a24;--chart-grid:#e6eaea;--chart-ink:#4d5960}
-@media(prefers-color-scheme:dark){:root{--chart-1:#6ea8e6;--chart-2:#ef9363;--chart-grid:#2c3936;--chart-ink:#b3c2bf}}
+:root{--chart-1:#2f6db0;--chart-2:#c75a24;--chart-grid:#e6eaea;--chart-ink:#4d5960;--chart-forecast:#7a5a00}
+@media(prefers-color-scheme:dark){:root{--chart-1:#6ea8e6;--chart-2:#ef9363;--chart-grid:#2c3936;--chart-ink:#b3c2bf;--chart-forecast:#e8c67f}}
 .target-panel,.loop-panel,.problems-panel{margin:0 0 1.5rem}.tg-card{padding:1rem 1.15rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}
 .tg-head{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .6rem;margin-bottom:.5rem}.tg-eyebrow,.tg-section{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:650;margin:0}
 .loop-panel>.tg-section{margin:1.4rem 0 .3rem}.tg-chip{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:1rem;padding:.08rem .55rem;font-size:.78rem;font-weight:600;background:var(--panel);color:var(--ink);white-space:nowrap}
@@ -867,17 +867,40 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 .chart-legend{display:flex;flex-wrap:wrap;gap:.2rem .9rem;font-size:.8rem;color:var(--muted)}.chart-key::before{content:"";display:inline-block;width:.7rem;height:.7rem;margin-right:.3rem;vertical-align:-.05rem;border-radius:2px;border:1.5px solid var(--chart-1);background:var(--chart-1)}.chart-key.s2::before{border-color:var(--chart-2);background:var(--chart-2)}.chart-key.hollow::before{background:transparent;border-color:var(--chart-ink)}
 .chart-numbers summary{font-size:.82rem;color:var(--muted);cursor:pointer}
 .chart-readout{margin:0;min-height:1.3em;font-size:.82rem;color:var(--ink)}
-.dev-release-charts{display:grid;gap:.75rem;min-width:0;margin:.5rem 0;white-space:normal}
+.dev-release-charts{--chart-held-fill:color-mix(in srgb,var(--chart-2) 22%,var(--panel));display:grid;gap:.75rem;min-width:0;margin:.5rem 0;white-space:normal}
 .dev-release-charts .chart-card{min-width:0;grid-template-columns:minmax(0,1fr)}
 .dev-release-charts figcaption{font-size:.9rem;font-weight:650}
+.release-chart-frame{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
+.release-chart-scale{display:block}
 .release-chart-scroll{overflow-x:auto;min-width:0;direction:rtl}
-.release-chart-scroll>.chart{display:block;width:auto;max-width:none;direction:ltr}
+.release-chart-track{display:flex;width:max-content;align-items:start;direction:ltr}
+.release-chart-track>.chart{display:block;flex:none;width:auto;max-width:none}
 .release-chart-stop{cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}
 .release-chart-hit{fill:transparent;stroke:none}
 .release-chart-stop:focus .release-chart-hit{stroke:var(--focus);stroke-width:2;clip-path:inset(0)}
 .release-chart-median{stroke:var(--chart-ink);stroke-width:1.5;stroke-dasharray:4 2;fill:none;pointer-events:none}
 .release-chart-key{display:flex;align-items:center;gap:.35rem;color:var(--muted);font-size:.8rem}
 .release-chart-key::before{content:'';width:1rem;border-top:2px dashed var(--chart-ink)}
+.release-chart-audit-caption{color:var(--muted);font-size:.82rem;font-weight:400}
+.release-chart-audit-caption strong{color:var(--ink);font-weight:650}
+.chart-mark.s2.release-chart-held{fill:var(--chart-held-fill)}
+.chart-mark.release-chart-unknown{stroke:var(--chart-ink)}
+.release-chart-hatching,.release-chart-round-ring,.release-chart-round-count{pointer-events:none}
+.release-chart-stripe{fill:none;stroke:var(--chart-2);stroke-width:1.5}
+.release-chart-round-ring{fill:var(--panel);stroke:var(--chart-ink);stroke-width:1.2}
+.release-chart-round-count{fill:var(--ink);font-size:9px;font-weight:700}
+.release-chart-audit-legend .held::before{background:repeating-linear-gradient(45deg,var(--chart-2) 0 1px,var(--chart-held-fill) 1px 4px)}
+.release-chart-forecast-wash{fill:var(--chart-forecast);opacity:.06;pointer-events:none}
+.release-chart-forecast-boundary{stroke:var(--chart-forecast);stroke-width:1.5;stroke-dasharray:2 3;pointer-events:none}
+.release-chart-forecast-label,.release-chart-forecast-stamp{fill:var(--chart-forecast);font-size:9px}
+.release-chart-forecast-stamp,.release-chart-forecast-prefix{font-weight:700}
+.release-chart-forecast-stamp{pointer-events:none}
+.release-chart-forecast-prefix{color:var(--chart-forecast)}
+.release-chart-forecast-mark{fill:none;stroke:var(--chart-1);stroke-width:1.5;stroke-dasharray:3 2}
+.release-chart-forecast-median{stroke:var(--chart-forecast);stroke-width:1.5;stroke-dasharray:4 2;pointer-events:none}
+.release-chart-projected-key::before,.release-chart-boundary-key::before{content:'';display:inline-block;margin-right:.35rem;vertical-align:middle}
+.release-chart-projected-key::before{width:.7rem;height:.7rem;border:1.5px dashed var(--chart-1)}
+.release-chart-boundary-key::before{width:1rem;border-top:1.5px dotted var(--chart-forecast)}
 .release-chart-readout,.release-chart-label-space{display:grid;min-width:0;overflow-wrap:anywhere;font-size:.82rem}
 .release-chart-readout>*,.release-chart-label-space>span{grid-area:1/1;min-width:0}
 .release-chart-label-space{visibility:hidden;user-select:none;pointer-events:none}

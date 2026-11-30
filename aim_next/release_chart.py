@@ -40,6 +40,11 @@ def _first_build(item):
     return min(builds, default=None)
 
 
+def _review_rounds(item):
+    return max((entry['round'] for piece in item['pieces'] if piece['kind'] == 'piece'
+                for entry in piece['stages_so_far'] if entry['stage_id'] == 'review'), default=None)
+
+
 def snapshot(view, workspace):
     records = _recent_releases(view)
     if not records:
@@ -55,9 +60,10 @@ def snapshot(view, workspace):
         for number in record['items']:
             if number not in items:
                 item = view('pipeline_item', {'workspace_id': workspace, 'number': number})['item']
-                items[number] = item['title'], _first_build(item)
-            title, build = items[number]
+                items[number] = item['title'], _first_build(item), _review_rounds(item)
+            title, build, rounds = items[number]
             shipped.append({'number': number, 'title': title,
+                            'review_rounds': rounds,
                             'first_build_ms': build if build is not None and build <= deployed else None})
         known_leads = [(deployed - item['first_build_ms']) / MINUTE_MS for item in shipped
                        if item['first_build_ms'] is not None]
@@ -65,7 +71,7 @@ def snapshot(view, workspace):
         releases.append({'release': record['release'], 'deployed_ms': deployed, 'gap_minutes': gaps[index],
                          'median_10_minutes': median(recent_gaps) if recent_gaps else None,
                          'lead_minutes': max(known_leads, default=None), 'items': shipped})
-    return {'version': 1, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
+    return {'version': 2, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases}
 
 

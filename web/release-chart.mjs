@@ -1,9 +1,12 @@
 const NS = 'http://www.w3.org/2000/svg';
 const MAX_RELEASES = 40;
+const MAX_PROJECTED = 10;
 const MAX_SOURCE = 32000;
-const HEIGHT = 166, TOP = 18, BOTTOM = 130, LEFT = 36, SLOT = 44;
+const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
+let hatchNumber = 0;
 const minutes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const approximateTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const liveTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const objectWith = (value, keys) => value !== null && typeof value === 'object' &&
@@ -12,27 +15,53 @@ const id = value => Number.isSafeInteger(value) && value >= 1;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
 const duration = value => value === null || Number.isFinite(value) && value >= 0;
 const positive = value => Number.isFinite(value) && value > 0;
+const minuteY = (value, cap) => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TOP);
+const minuteTicks = cap => [0, cap / 2, cap];
+const titleText = value => typeof value === 'string' && value.trim() && [...value].length <= 500;
+const itemSize = value => value === null || ['small', 'medium', 'large'].includes(value);
+
+function projectTimes(rows, lastTime, snapshotTime) {
+  let time = lastTime;
+  return rows.map((row, index) => {
+    time += Math.round(row.gap_minutes * 60000);
+    if (index === 0) time = Math.max(time, snapshotTime);
+    return time;
+  });
+}
 
 export function parseReleaseChart(source) {
   if (source.length > MAX_SOURCE) return null;
   let data;
   try { data = JSON.parse(source); } catch { return null; }
-  if (!objectWith(data, ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases']) ||
-      data.version !== 1 || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
+  const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
+  if (data?.version === 3) fields.push('projected_at_ms', 'projected');
+  if (!objectWith(data, fields) ||
+      ![1, 2, 3].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
       !positive(data.lead_cap_minutes) || !Array.isArray(data.releases) ||
       !data.releases.length || data.releases.length > MAX_RELEASES) return null;
   const releases = new Set();
+  const itemFields = ['number', 'title', 'first_build_ms'];
+  if (data.version >= 2) itemFields.push('review_rounds');
   let lastTime = 0;
   for (const row of data.releases) {
     if (!objectWith(row, ['release', 'deployed_ms', 'gap_minutes', 'median_10_minutes', 'lead_minutes', 'items']) ||
         !id(row.release) || releases.has(row.release) || !timestamp(row.deployed_ms) || row.deployed_ms < lastTime ||
         !duration(row.gap_minutes) || !duration(row.median_10_minutes) || !duration(row.lead_minutes) ||
         !Array.isArray(row.items) || !row.items.every(item =>
-          objectWith(item, ['number', 'title', 'first_build_ms']) && id(item.number) &&
-          typeof item.title === 'string' && item.title.trim() && [...item.title].length <= 500 &&
-          (item.first_build_ms === null || timestamp(item.first_build_ms) && item.first_build_ms <= row.deployed_ms))) return null;
+          objectWith(item, itemFields) && id(item.number) &&
+          titleText(item.title) &&
+          (item.first_build_ms === null || timestamp(item.first_build_ms) && item.first_build_ms <= row.deployed_ms) &&
+          (data.version === 1 || item.review_rounds === null || id(item.review_rounds)))) return null;
     releases.add(row.release);
     lastTime = row.deployed_ms;
+  }
+  if (data.version === 3) {
+    if (!timestamp(data.projected_at_ms) || !Array.isArray(data.projected) || data.projected.length > MAX_PROJECTED ||
+        !data.projected.every(row => objectWith(row, ['items', 'gap_minutes']) &&
+          Number.isFinite(row.gap_minutes) && row.gap_minutes >= 0 && Array.isArray(row.items) && row.items.length &&
+          row.items.every(item => objectWith(item, ['number', 'title', 'size']) && id(item.number) &&
+            titleText(item.title) && itemSize(item.size)))) return null;
+    if (!projectTimes(data.projected, lastTime, data.projected_at_ms).every(timestamp)) return null;
   }
   return data;
 }
@@ -45,15 +74,55 @@ function svg(doc, name, attrs, text) {
 }
 
 const inMinutes = value => value === null ? 'unavailable' : `${minutes.format(value)} min`;
-function releaseLabel(row) {
-  const items = row.items.map(item => `#${item.number} ${item.title}`).join(' · ');
-  return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)} · ${items || 'No pipeline items'}`;
+function releaseRounds(row) {
+  if (!row.items.length || row.items.some(item => item.review_rounds == null)) return null;
+  return Math.max(...row.items.map(item => item.review_rounds));
 }
 
-function trackMark(chart, readout) {
-  const mark = node => node?.closest?.('[data-release]');
+function releaseLabel(row, rounds) {
+  const items = row.items.map(item => `#${item.number} ${item.title}`).join(' · ');
+  let audit = '';
+  if (rounds === null) audit = ' · Audit: history unavailable';
+  else if (rounds === 1) audit = ' · Audit: passed first time';
+  else if (rounds !== undefined) audit = ` · Audit: ${rounds} rounds`;
+  return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}`;
+}
+
+function projectedLabel(row, time) {
+  const items = row.items.map(item => `#${item.number} ${item.title} · ${item.size ?? 'unsized'}`).join(' · ');
+  return `Projected · ${items} · about ${approximateTime.format(time)} · projected gap ${inMinutes(row.gap_minutes)}`;
+}
+
+function holdPattern(doc, chart) {
+  const name = `release-chart-hatch-${++hatchNumber}`;
+  const defs = svg(doc, 'defs', {});
+  const pattern = svg(doc, 'pattern', { id: name, patternUnits: 'userSpaceOnUse', width: 4, height: 4,
+    patternTransform: 'rotate(45)' });
+  pattern.append(svg(doc, 'path', { class: 'release-chart-stripe', d: 'M0 2H4' }));
+  defs.append(pattern);
+  chart.append(defs);
+  return `url(#${name})`;
+}
+
+function paintLabel(doc, line, label, projected) {
+  if (!projected) {
+    line.textContent = label;
+    return;
+  }
+  const prefix = doc.createElement('strong');
+  prefix.className = 'release-chart-forecast-prefix';
+  prefix.textContent = 'Projected';
+  line.replaceChildren(prefix, label.slice(prefix.textContent.length));
+}
+
+function trackMark(doc, chart, readout) {
+  const mark = node => node?.closest?.('[data-release], [data-projected]');
   let hovered = null, focused = null, chosen = null;
-  const show = () => { readout.textContent = (hovered ?? focused ?? chosen)?.getAttribute('aria-label') ?? ''; };
+  const show = () => {
+    const active = hovered ?? focused ?? chosen;
+    const label = active?.getAttribute('aria-label') ?? '';
+    paintLabel(doc, readout, label, active && active.getAttribute('data-projected') !== null);
+  };
   chart.addEventListener('pointerover', event => { hovered = mark(event.target); show(); });
   chart.addEventListener('pointerleave', () => { hovered = null; show(); });
   chart.addEventListener('focusin', event => { hovered = null; focused = mark(event.target); show(); });
@@ -76,36 +145,72 @@ function trackMark(chart, readout) {
   });
 }
 
-function plot(doc, rows, labels, title, field, cap, rolling) {
-  const right = LEFT + rows.length * SLOT;
-  const width = right + LEFT;
-  const y = value => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TOP);
-  const chart = svg(doc, 'svg', { class: 'chart', width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`,
+function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, forecast) {
+  const boundary = rows.length * SLOT;
+  const right = boundary + (forecast?.rows.length ?? 0) * SLOT;
+  const height = auditRounds ? HEIGHT + 12 : HEIGHT;
+  const y = value => minuteY(value, cap);
+  const chart = svg(doc, 'svg', { class: 'chart', width: right, height, viewBox: `0 0 ${right} ${height}`,
     role: 'group', 'aria-label': title });
-  for (const tick of [0, cap / 2, cap]) {
-    const level = y(tick), label = minutes.format(tick);
-    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: LEFT, x2: right, y1: level, y2: level }),
-      svg(doc, 'text', { class: 'chart-tick', x: LEFT - 4, y: level + 3, 'text-anchor': 'end' }, label),
-      svg(doc, 'text', { class: 'chart-tick', x: right + 4, y: level + 3, 'text-anchor': 'start', 'aria-hidden': 'true' }, label));
+  const hatch = auditRounds?.some(rounds => rounds > 1) ? holdPattern(doc, chart) : null;
+  if (forecast) chart.append(svg(doc, 'rect', { class: 'release-chart-forecast-wash', x: boundary, y: 0,
+    width: right - boundary, height, 'aria-hidden': 'true' }));
+  for (const tick of minuteTicks(cap)) {
+    const level = y(tick);
+    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: 0, x2: right, y1: level, y2: level }));
   }
-  const cx = index => LEFT + (index + 0.5) * SLOT;
+  const cx = index => (index + 0.5) * SLOT;
   rows.forEach((row, index) => {
     const x = cx(index), value = row[field];
+    const rounds = auditRounds?.[index], held = rounds > 1;
     const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-release': row.release,
       role: 'button', tabindex: 0, 'aria-label': labels[index] });
-    point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: HEIGHT - TOP }));
+    point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: height - TOP }));
     if (value === null) {
       point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM - 5, 'text-anchor': 'middle' }, '—'));
     } else {
-      point.append(svg(doc, 'rect', { class: `chart-mark ${rolling ? 's1' : 's2'}`, x: x - 11,
-        y: Math.min(BOTTOM - 1, y(value)), width: 22, height: Math.max(1, BOTTOM - y(value)), 'data-value': value }));
+      const bar = { x: x - 11, y: Math.min(BOTTOM - 1, y(value)), width: 22, height: Math.max(1, BOTTOM - y(value)) };
+      const style = rolling ? 's1' : rounds === null ? 'hollow release-chart-unknown' : 's2';
+      point.append(svg(doc, 'rect', { ...bar, class: `chart-mark ${style}${held ? ' release-chart-held' : ''}`,
+        'data-value': value }));
+      if (held) point.append(svg(doc, 'rect', { ...bar, class: 'release-chart-hatching', fill: hatch, 'aria-hidden': 'true' }));
       if (value > cap) point.append(svg(doc, 'text', { class: 'chart-value', x, y: TOP - 5, 'text-anchor': 'middle' },
         minutes.format(value)));
     }
     point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' }, String(row.release)),
       svg(doc, 'text', { class: 'chart-label muted', x, y: BOTTOM + 26, 'text-anchor': 'middle' }, clock.format(row.deployed_ms)));
+    if (held) {
+      const center = BOTTOM + 38;
+      point.append(svg(doc, 'circle', { class: 'release-chart-round-ring', cx: x, cy: center, r: 7, 'aria-hidden': 'true' }),
+        svg(doc, 'text', { class: 'release-chart-round-count', x, y: center + 3, 'text-anchor': 'middle', 'aria-hidden': 'true' }, String(rounds)));
+    }
     chart.append(point);
   });
+  if (forecast) {
+    forecast.rows.forEach((row, index) => {
+      const x = cx(rows.length + index);
+      const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-projected': index,
+        role: 'button', tabindex: 0, 'aria-label': forecast.labels[index] });
+      point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: height - TOP }));
+      if (rolling) {
+        const level = Math.min(BOTTOM - 1, y(row.gap_minutes));
+        point.append(svg(doc, 'rect', { class: 'release-chart-forecast-mark', x: x - 10, y: level,
+          width: 20, height: BOTTOM - level, 'data-value': row.gap_minutes }));
+        if (row.gap_minutes > cap) point.append(svg(doc, 'text', {
+          class: 'release-chart-forecast-label', x, y: TOP - 5, 'text-anchor': 'middle'
+        }, minutes.format(row.gap_minutes)));
+      }
+      point.append(svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' },
+        `#${row.items[0].number}`),
+      svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 26, 'text-anchor': 'middle' },
+        `~${clock.format(forecast.times[index])}`));
+      chart.append(point);
+    });
+    chart.append(svg(doc, 'line', { class: 'release-chart-forecast-boundary', x1: boundary, x2: boundary, y1: 0, y2: height,
+      'aria-hidden': 'true' }),
+    svg(doc, 'text', { class: 'release-chart-forecast-stamp', x: boundary + 3, y: 10 },
+      `Projected at ${clock.format(forecast.snapshotTime)}`));
+  }
   if (rolling) {
     let path = '', drawing = false;
     rows.forEach(({ median_10_minutes: value }, index) => {
@@ -114,8 +219,114 @@ function plot(doc, rows, labels, title, field, cap, rolling) {
       drawing = true;
     });
     chart.append(svg(doc, 'path', { class: 'release-chart-median', d: path, 'aria-hidden': 'true' }));
+    if (forecast) {
+      const last = rows.findLastIndex(row => row.median_10_minutes !== null);
+      if (last >= 0) {
+        const level = y(rows[last].median_10_minutes);
+        chart.append(svg(doc, 'line', { class: 'release-chart-forecast-median', x1: cx(last),
+          x2: cx(rows.length + forecast.rows.length - 1), y1: level, y2: level, 'aria-hidden': 'true' }));
+      }
+    }
   }
   return chart;
+}
+
+function minuteScale(doc, cap, height, right) {
+  const ticks = minuteTicks(cap), labels = ticks.map(tick => minutes.format(tick));
+  const name = right ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': `Minute scale, ${labels.join(', ')}` };
+  const axis = svg(doc, 'svg', { class: 'release-chart-scale', width: SCALE_WIDTH, height,
+    viewBox: `0 0 ${SCALE_WIDTH} ${height}`, ...name });
+  for (const [index, tick] of ticks.entries()) {
+    axis.append(svg(doc, 'text', { class: 'chart-tick', x: right ? 4 : SCALE_WIDTH - 4, y: minuteY(tick, cap) + 3,
+      'text-anchor': right ? 'start' : 'end', 'aria-hidden': 'true' }, labels[index]));
+  }
+  return axis;
+}
+
+function plotFrame(doc, chart, cap) {
+  const frame = doc.createElement('div');
+  frame.className = 'release-chart-frame';
+  const scroller = doc.createElement('div');
+  scroller.className = 'release-chart-scroll';
+  const track = doc.createElement('div');
+  track.className = 'release-chart-track';
+  track.append(chart);
+  scroller.append(track);
+  const height = chart.getAttribute('height');
+  frame.append(minuteScale(doc, cap, height, false), scroller, minuteScale(doc, cap, height, true));
+  return { frame, scroller, track };
+}
+
+function openAtForecast(doc, frames, historyWidth, forecastWidth) {
+  const Resize = doc.defaultView?.ResizeObserver;
+  if (!Resize) return;
+  const [gap, lead] = frames;
+  const observer = new Resize(() => {
+    const width = gap.scroller.clientWidth;
+    if (!width) return;
+    const position = Math.max(0, (width + 2 * SCALE_WIDTH) / 3 - SCALE_WIDTH);
+    // The track must reach both viewport edges with the boundary at the target.
+    const before = Math.max(0, Math.ceil(position - historyWidth));
+    const after = Math.max(0, Math.ceil(width - position - forecastWidth));
+    for (const { track } of frames) {
+      track.style.paddingLeft = `${before}px`;
+      track.style.paddingRight = `${after}px`;
+    }
+    const travel = gap.scroller.scrollWidth - width;
+    gap.scroller.scrollLeft = before + historyWidth - position - travel;
+    lead.scroller.scrollLeft = gap.scroller.scrollLeft;
+    observer.disconnect();
+  });
+  observer.observe(gap.scroller);
+}
+
+function auditCaption(doc, rounds) {
+  const caption = doc.createElement('span');
+  caption.className = 'release-chart-audit-caption';
+  const known = rounds.filter(round => round !== null);
+  const sample = rounds.slice(-10).filter(round => round !== null);
+  const firstPass = values => values.filter(round => round === 1).length;
+  const recent = doc.createElement('strong');
+  const sampleLabel = sample.length === 10 ? 'the last 10 releases' :
+    `${sample.length} recent ${sample.length === 1 ? 'release' : 'releases'}`;
+  recent.textContent = `First pass: ${firstPass(sample)} of ${sampleLabel}`;
+  caption.append(recent, ` · ${firstPass(known)} of ${known.length} shown`);
+  return caption;
+}
+
+function auditLegend(doc, hasUnknownBars) {
+  const legend = doc.createElement('div');
+  legend.className = 'chart-legend release-chart-audit-legend';
+  const keys = [['s2 held', 'Held at audit; the ring counts its rounds'], ['s2', 'Solid: passed first time']];
+  if (hasUnknownBars) keys.push(['hollow', 'Outline: audit history unavailable']);
+  for (const [kind, words] of keys) {
+    const key = doc.createElement('span');
+    key.className = `chart-key ${kind}`;
+    key.textContent = words;
+    legend.append(key);
+  }
+  return legend;
+}
+
+function gapLegend(doc, forecast) {
+  const legend = doc.createElement(forecast ? 'div' : 'span');
+  if (!forecast) {
+    legend.className = 'release-chart-key';
+    legend.textContent = 'Rolling median, 10 releases';
+  } else {
+    legend.className = 'chart-legend release-chart-forecast-legend';
+    for (const [style, words] of [
+      ['release-chart-key', 'Rolling median, 10 releases'],
+      ['release-chart-projected-key', 'Projected, from the Next order'],
+      ['release-chart-boundary-key', 'Where the record ends'],
+    ]) {
+      const key = doc.createElement('span');
+      key.className = style;
+      key.textContent = words;
+      legend.append(key);
+    }
+  }
+  return legend;
 }
 
 export function releaseChart(source, doc) {
@@ -128,8 +339,21 @@ export function releaseChart(source, doc) {
     wrapper.textContent = 'This Dev release chart has invalid data.';
     return wrapper;
   }
-  const labels = data.releases.map(releaseLabel);
-  const scrollers = [];
+  const rounds = data.version >= 2 ? data.releases.map(releaseRounds) : null;
+  const labels = data.releases.map((row, index) => releaseLabel(row, rounds?.[index]));
+  let forecast = null;
+  if (data.projected?.length) {
+    const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms);
+    forecast = { rows: data.projected, times, snapshotTime: data.projected_at_ms,
+      labels: data.projected.map((row, index) => projectedLabel(row, times[index])) };
+    const summary = doc.createElement('span');
+    summary.className = 'release-chart-projection-summary';
+    const history = data.releases.length === 1 ? 'the last release' : `the last ${data.releases.length} releases`;
+    const projection = times.length === 1 ? 'the next one projected' : `the next ${times.length} projected`;
+    summary.textContent = `Dev delivery across ${history}, and ${projection}.`;
+    wrapper.append(summary);
+  }
+  const frames = [];
   for (const [title, field, cap, rolling] of [
     ['Minutes between releases', 'gap_minutes', data.gap_cap_minutes, true],
     ['Lead time per release (minutes)', 'lead_minutes', data.lead_cap_minutes, false],
@@ -138,40 +362,37 @@ export function releaseChart(source, doc) {
     card.className = 'chart-card';
     const heading = doc.createElement('figcaption');
     heading.textContent = title;
-    const scroller = doc.createElement('div');
-    scroller.className = 'release-chart-scroll';
-    scrollers.push(scroller);
-    const chart = plot(doc, data.releases, labels, title, field, cap, rolling);
-    scroller.append(chart);
+    const audit = rolling ? null : rounds;
+    if (audit) heading.append(auditCaption(doc, audit));
+    const chart = plot(doc, data.releases, labels, title, field, cap, rolling, audit, forecast);
+    const plotBox = plotFrame(doc, chart, cap);
+    frames.push(plotBox);
     const readoutArea = doc.createElement('div');
     readoutArea.className = 'release-chart-readout';
     readoutArea.setAttribute('aria-hidden', 'true');
     const labelSpace = doc.createElement('div');
     labelSpace.className = 'release-chart-label-space';
-    for (const label of labels) {
+    for (const [index, label] of [...labels, ...(forecast?.labels ?? [])].entries()) {
       const line = doc.createElement('span');
-      line.textContent = label;
+      paintLabel(doc, line, label, index >= labels.length);
       labelSpace.append(line);
     }
     const readout = doc.createElement('p');
     readout.className = 'chart-readout';
     readoutArea.append(labelSpace, readout);
-    trackMark(chart, readout);
-    card.append(heading, scroller);
-    if (rolling) {
-      const legend = doc.createElement('span');
-      legend.className = 'release-chart-key';
-      legend.textContent = 'Rolling median, 10 releases';
-      card.append(legend);
-    }
+    trackMark(doc, chart, readout);
+    card.append(heading, plotBox.frame);
+    if (rolling) card.append(gapLegend(doc, forecast));
+    if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));
     card.append(readoutArea);
     wrapper.append(card);
   }
-  const [gap, lead] = scrollers;
+  const [gap, lead] = frames.map(({ scroller }) => scroller);
   for (const [source, destination] of [[gap, lead], [lead, gap]]) {
     source.addEventListener('scroll', () => {
       if (destination.scrollLeft !== source.scrollLeft) destination.scrollLeft = source.scrollLeft;
     });
   }
+  if (forecast) openAtForecast(doc, frames, data.releases.length * SLOT, forecast.rows.length * SLOT);
   return wrapper;
 }

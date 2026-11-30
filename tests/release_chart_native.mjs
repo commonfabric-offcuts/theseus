@@ -5,16 +5,17 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 
-const [output, engine = 'chromium', scale = 'small'] = process.argv.slice(2);
-assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale));
+const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
+assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
+  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale]);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
 const exit = once(fixture, 'exit');
 const lines = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
 let errors = '';
 fixture.stderr.on('data', chunk => { errors += chunk; });
-const report = { engine, scale, cases: [] };
+const report = { engine, scale, chartMode, cases: [] };
 let browser;
 try {
   const line = await lines.next();
@@ -38,16 +39,16 @@ try {
         if (path === '/api/view') requests.push(request.postDataJSON().name);
         if (path === '/interactive-html') requests.push(path);
       });
-      await page.addInitScript(root => {
+      await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
           const plotted = document.querySelectorAll('#messages .dev-release-charts [data-release]').length;
-          if (!card?.getClientRects().length || plotted !== 80) return;
+          if (!card?.getClientRects().length || plotted !== 2 * releaseCount) return;
           observer.disconnect();
           requestAnimationFrame(() => requestAnimationFrame(() => { window.firstChartCard = performance.now(); }));
         });
         observer.observe(document, { childList: true, subtree: true, attributes: true });
-      }, facts.root);
+      }, { root: facts.root, releaseCount: facts.release_count });
       await page.goto(facts.origin + '/?topic=target');
       const cover = page.locator('#messages .dev-release-charts');
       await cover.waitFor();
@@ -56,7 +57,103 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
-      for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), 40);
+      const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
+      for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), releaseCount);
+      const scales = () => cover.locator('.release-chart-frame').evaluateAll(frames => frames.map(frame => {
+        const boxes = [...frame.querySelectorAll('.release-chart-scale')];
+        const scroll = frame.querySelector('.release-chart-scroll').getBoundingClientRect();
+        return {
+          labels: boxes.map(box => [...box.querySelectorAll('text')].map(text => text.textContent)),
+          accessible: boxes.filter(box => box.getAttribute('aria-hidden') !== 'true').map(box => box.getAttribute('aria-label')),
+          positions: boxes.map(box => box.getBoundingClientRect().left),
+          outside: boxes[0].getBoundingClientRect().right <= scroll.left && boxes[1].getBoundingClientRect().left >= scroll.right,
+          innerTicks: frame.querySelectorAll('.release-chart-scroll .chart-tick').length,
+        };
+      }));
+      const initialScales = await scales();
+      for (const [index, scale] of initialScales.entries()) {
+        const labels = index === 0 ? ['0', '30', '60'] : ['0', '60', '120'];
+        assert.deepEqual(scale.labels, [labels, labels]);
+        assert.deepEqual(scale.accessible, ['Minute scale, ' + labels.join(', ')]);
+        assert.equal(await cards.nth(index).getByRole('img', { name: scale.accessible[0], exact: true }).count(), 1);
+        assert.equal(scale.outside, true);
+        assert.equal(scale.innerTicks, 0);
+      }
+      const scrollsSynced = () => page.waitForFunction(() => {
+        const scrolls = [...document.querySelectorAll('#messages .release-chart-scroll')];
+        return scrolls.length === 2 && scrolls.every(scroll => scroll.scrollLeft === scrolls[0].scrollLeft);
+      });
+      if (chartMode.startsWith('forecast')) {
+        const count = chartMode.endsWith('-short') ? 1 : 10;
+        const historySummary = releaseCount === 1 ? 'the last release' : 'the last 40 releases';
+        const forecastSummary = count === 1 ? 'the next one projected' : 'the next 10 projected';
+        assert.equal(await cover.locator('.release-chart-projection-summary').textContent(),
+          `Dev delivery across ${historySummary}, and ${forecastSummary}.`);
+        for (const card of [gap, lead]) assert.equal(await card.locator('[data-projected]').count(), count);
+        assert.equal(await gap.locator('.release-chart-forecast-mark').count(), count);
+        assert.equal(await lead.locator('.release-chart-forecast-mark').count(), 0);
+        assert.equal(await lead.locator('[data-projected] .release-chart-round-count').count(), 0);
+        assert.equal(await gap.locator('.release-chart-forecast-median').count(), 1);
+        assert.equal(await lead.locator('.release-chart-forecast-median').count(), 0);
+        const stamp = (await gap.locator('.release-chart-forecast-stamp').textContent()).slice('Projected at '.length);
+        const first = gap.locator('[data-projected="0"]');
+        assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp]);
+        assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
+        const boundaries = await cover.locator('.release-chart-scroll').evaluateAll(scrolls =>
+          scrolls.map(scroll => {
+            const bounds = scroll.parentElement.getBoundingClientRect();
+            const boundary = scroll.querySelector('.release-chart-forecast-boundary').getBoundingClientRect();
+            return { offset: boundary.left - bounds.left, width: bounds.width };
+          }));
+        assert.deepEqual(boundaries[0], boundaries[1]);
+        for (const { offset, width } of boundaries) {
+          assert.ok(Math.abs(offset - width / 3) <= 2, `Forecast line at ${offset}px in a ${width}px chart frame`);
+        }
+        if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
+        const forecastScroll = gap.locator('.release-chart-scroll');
+        const initialOffset = await forecastScroll.evaluate(scroll => scroll.scrollLeft);
+        await forecastScroll.evaluate(scroll => { scroll.scrollLeft -= 44; });
+        await scrollsSynced();
+        assert.deepEqual(await scales(), initialScales);
+        await forecastScroll.evaluate((scroll, position) => { scroll.scrollLeft = position; }, initialOffset);
+        await scrollsSynced();
+        const gapReadout = gap.locator('.chart-readout');
+        const initialHeight = await gapReadout.evaluate(node => node.getBoundingClientRect().height);
+        if (phone) await first.tap();
+        else await first.hover();
+        assert.equal(await gapReadout.locator('strong').textContent(), 'Projected');
+        assert.match(await gapReadout.textContent(), /#203 File the summary/);
+        assert.ok(await gapReadout.evaluate(node => node.getBoundingClientRect().height) === initialHeight);
+        const leadFirst = lead.locator('[data-projected="0"]');
+        await leadFirst.focus();
+        await lead.locator('.chart-readout').filter({ hasText: 'Projected' }).waitFor();
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, requests, stamp, boundaries, initialOffset, fixedScales: initialScales });
+        continue;
+      }
+      if (chartMode === 'audit') {
+        const held = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
+        assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
+          'First pass: 6 of the last 10 releases · 14 of 40 shown');
+        assert.equal(await held.locator('.release-chart-round-count').textContent(), '3');
+        assert.equal(await held.locator('.release-chart-hatching').count(), 1);
+        assert.equal(await first.locator('.release-chart-round-count').count(), 0);
+        assert.equal(await first.locator('.release-chart-hatching').count(), 0);
+        assert.equal(await gap.locator('.release-chart-round-count').count(), 0);
+        assert.match(await held.getAttribute('aria-label'), /Audit: 3 rounds · #454/);
+        assert.match(await first.getAttribute('aria-label'), /Audit: passed first time · #455/);
+      } else if (chartMode === 'audit-partial') {
+        const unknown = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
+        assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
+          'First pass: 1 of 2 recent releases · 1 of 2 shown');
+        assert.equal(await lead.locator('[data-release="152"] .release-chart-round-count').textContent(), '4');
+        assert.equal(await unknown.locator('.chart-mark.hollow').count(), 1);
+        assert.equal(await unknown.locator('.release-chart-round-count').count(), 0);
+        assert.equal(await first.locator('.chart-mark.hollow').count(), 0);
+        assert.match(await unknown.getAttribute('aria-label'), /Audit: history unavailable · #454/);
+        assert.match(await lead.locator('.release-chart-audit-legend').textContent(), /Outline: audit history unavailable/);
+      }
       assert.equal(await gap.locator('[data-release="116"] .chart-value').textContent(), '88');
       assert.equal(await lead.locator('[data-release="116"] .chart-value').textContent(), '144');
       assert.equal(await lead.locator('[data-release="117"] .chart-mark').count(), 0);
@@ -82,20 +179,9 @@ try {
       for (const { oldest, newest, width } of initialColumns) {
         assert.ok(oldest + 44 < 0 && newest >= 0 && newest + 44 <= width);
       }
-      const visibleTicks = (card, anchor) => card.locator('.release-chart-scroll').evaluate((scroll, edge) => {
-        const bounds = scroll.getBoundingClientRect();
-        return Array.from(scroll.querySelectorAll(`.chart-tick[text-anchor="${edge}"]`), text => {
-          const rect = text.getBoundingClientRect();
-          return rect.left >= bounds.left && rect.right <= bounds.right ? text.textContent : null;
-        });
-      }, anchor);
-      assert.deepEqual(await visibleTicks(gap, 'start'), ['0', '30', '60']);
-      assert.deepEqual(await visibleTicks(lead, 'start'), ['0', '60', '120']);
+      if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
       await scrollTogether(gap, -160);
-      for (const [card, labels] of [[gap, ['0', '30', '60']], [lead, ['0', '60', '120']]]) {
-        await card.locator('.chart-tick[text-anchor="end"]').first().scrollIntoViewIfNeeded();
-        assert.deepEqual(await visibleTicks(card, 'end'), labels);
-      }
+      assert.deepEqual(await scales(), initialScales);
       await scrollTogether(lead, 0);
       const blankLayout = await layout();
       const readout = gap.locator('.chart-readout');
@@ -145,10 +231,17 @@ try {
       await scrollTogether(lead, 0);
       if (phone) await newest.tap();
       else await newest.hover();
+      if (chartMode !== 'legacy') {
+        const reviewed = lead.locator('[data-release="154"]');
+        if (phone) await reviewed.tap();
+        else await reviewed.hover();
+        const audit = chartMode === 'audit' ? 'Audit: 3 rounds' : 'Audit: history unavailable';
+        await lead.locator('.chart-readout').filter({ hasText: audit }).waitFor();
+        assert.deepEqual(await layout(), blankLayout);
+      }
       assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
       assert.deepEqual(pageErrors, []);
-      if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
-      report.cases.push({ width, colorScheme, firstCardMs, requests, label, initialColumns, blankLayout });
+      report.cases.push({ width, colorScheme, firstCardMs, requests, label, initialColumns, blankLayout, fixedScales: initialScales });
     } finally {
       await context.close();
     }

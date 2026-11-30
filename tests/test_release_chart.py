@@ -24,14 +24,16 @@ class ReleaseChartTest(unittest.TestCase):
                             'items': [1, 2, 3] if release == 56 else []})
         latest = records[-1]['deployed_ms']
 
-        def build(at, *entries):
+        def build(at, *entries, reviews=()):
             return {'kind': 'piece', 'started': {'ms': latest - at * MINUTE_MS},
                     'stages_so_far': [{'stage_id': 'build', 'entered_ms': latest - entered * MINUTE_MS}
-                                      for entered in entries]}
+                                      for entered in entries] +
+                                     [{'stage_id': 'review', 'round': round_number} for round_number in reviews]}
 
         items = {
-            1: {'title': 'First item', 'pieces': [build(200, 200), build(35, 35, 8), {'kind': 'release'}]},
-            2: {'title': 'Slowest item', 'pieces': [build(120, 120, 20)]},
+            1: {'title': 'First item', 'pieces': [build(200, 200, reviews=(1, 2)), build(35, 35, 8, reviews=(1,)),
+                                                 {'kind': 'release', 'stages_so_far': [{'stage_id': 'review', 'round': 9}]}]},
+            2: {'title': 'Slowest item', 'pieces': [build(120, 120, 20, reviews=(1, 2, 2))]},
             3: {'title': 'No Build', 'pieces': []},
         }
 
@@ -46,14 +48,15 @@ class ReleaseChartTest(unittest.TestCase):
             return {'items': page, 'next_cursor': page[-1]['release'] if len(page) < len(available) else None}
 
         chart = snapshot(view, 'w1')
+        self.assertEqual(chart['version'], 2)
         shown = chart['releases']
         self.assertEqual([row['release'] for row in shown], list(range(17, 57)))
         self.assertEqual((shown[0]['gap_minutes'], shown[0]['median_10_minutes']), (17, 12.5))
         self.assertEqual((shown[-2]['lead_minutes'], shown[-1]['lead_minutes']), (None, 120))
         self.assertEqual(shown[-1]['items'], [
-            {'number': 1, 'title': 'First item', 'first_build_ms': latest - 35 * MINUTE_MS},
-            {'number': 2, 'title': 'Slowest item', 'first_build_ms': latest - 120 * MINUTE_MS},
-            {'number': 3, 'title': 'No Build', 'first_build_ms': None},
+            {'number': 1, 'title': 'First item', 'first_build_ms': latest - 35 * MINUTE_MS, 'review_rounds': 2},
+            {'number': 2, 'title': 'Slowest item', 'first_build_ms': latest - 120 * MINUTE_MS, 'review_rounds': 2},
+            {'number': 3, 'title': 'No Build', 'first_build_ms': None, 'review_rounds': None},
         ])
         self.assertEqual(item_reads, [1, 2, 3])
 
