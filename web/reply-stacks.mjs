@@ -32,7 +32,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverPreview, coverSheet, paintCoverPills, structuredCover } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { showGlyph } from './glyphs.mjs';
+import { glyph, showGlyph } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 
@@ -864,12 +864,26 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const tags = original ? stack.head.acts?.tags : null;
   const tagLine = tags?.length ? piece('tags', () => element(doc, 'span', 'stack-tags')) : null;
   if (tagLine) {
-    const labels = tags.slice(0, 2).map(({ name }, index) => {
+    const mark = piece('tag-mark', () => {
+      const icon = glyph('tag', doc, 13);
+      icon.removeAttribute('aria-hidden');
+      icon.setAttribute('role', 'img');
+      icon.setAttribute('aria-label', 'Tags');
+      icon.classList.add('stack-tag-mark');
+      return icon;
+    });
+    const labels = [mark];
+    for (const [index, { name }] of tags.slice(0, 2).entries()) {
+      if (index > 0) {
+        const comma = piece('tag-comma', () => element(doc, 'span', 'stack-tag-comma'));
+        detailText(comma, ', ');
+        labels.push(comma);
+      }
       const label = piece('tag-' + index, () => element(doc, 'span', 'stack-tag'));
       detailText(label, name);
       label.title = name;
-      return label;
-    });
+      labels.push(label);
+    }
     if (tags.length > 2) {
       const hidden = tags.length - 2;
       const more = piece('tags-more', () => element(doc, 'span', 'stack-tags-more'));

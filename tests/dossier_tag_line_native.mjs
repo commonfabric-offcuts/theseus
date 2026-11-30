@@ -53,10 +53,15 @@ try {
       await picker.waitFor({ state: 'hidden' });
       const line = dossier.locator('.stack-head .stack-tags');
       await line.waitFor();
+      const mark = line.getByRole('img', { name: 'Tags', exact: true });
+      assert.equal(await mark.getAttribute('width'), '13');
+      assert.equal(await mark.locator('path').getAttribute('fill'), 'currentColor');
       assert.deepEqual(await line.locator('.stack-tag').allTextContents(), ['Favorites', 'Ideas']);
+      assert.equal(await line.locator('.stack-tag-comma').textContent(), ', ');
       assert.equal(await line.locator('.stack-tags-more').textContent(), '+1');
       assert.equal(await line.locator('.stack-tags-more').getAttribute('aria-label'), '1 more tag');
-      await activate(page.locator('#topic-title'));
+      await activate(page.locator('#people-heading'));
+      await page.locator('#topic-title-edit').waitFor({ state: 'hidden' });
       assert.ok(await line.evaluate(tags => {
         const last = tags.lastElementChild.getBoundingClientRect(), clip = tags.getBoundingClientRect();
         return last.width > 0 && last.right <= clip.right + 1;

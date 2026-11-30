@@ -313,8 +313,9 @@
   display:inline-flex;align-items:baseline;gap:.35rem;flex:1 1 0;min-width:0;max-width:max-content;
   color:var(--stack-meta-ink);overflow:hidden;
 }
-.stack-tags::before{content:'·';flex:none}
+.stack-tag-mark{align-self:center;flex:none}
 .stack-tag{max-width:22ch;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.stack-tag-comma{flex:none;margin-inline-start:-.35rem}
 .stack-tags-more{flex:none}
 /* The explicit New act keeps its words reachable as the names give way. */
 .stack-head .stack-new-action{cursor:pointer;white-space:nowrap;flex:none!important}
