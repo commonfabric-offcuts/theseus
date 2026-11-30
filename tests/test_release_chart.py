@@ -7,10 +7,11 @@ import json
 from pathlib import Path
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.profile import write_profile
-from aim_next.release_chart import MINUTE_MS, snapshot, update_stands
+from aim_next.release_chart import MINUTE_MS, PROJECTED_CHARS, snapshot, update_stands
 from aim_next.releases import write_release
 from reader_fixture import ReaderCase
 
@@ -38,6 +39,8 @@ class ReleaseChartTest(unittest.TestCase):
         }
 
         def view(name, args):
+            if name == 'pipeline':
+                return {'pipeline': None, 'items': []}
             if name == 'pipeline_item':
                 self.assertEqual(args['workspace_id'], 'w1')
                 item_reads.append(args['number'])
@@ -48,7 +51,8 @@ class ReleaseChartTest(unittest.TestCase):
             return {'items': page, 'next_cursor': page[-1]['release'] if len(page) < len(available) else None}
 
         chart = snapshot(view, 'w1')
-        self.assertEqual(chart['version'], 2)
+        self.assertEqual(chart['version'], 3)
+        self.assertEqual(chart['projected'], [])
         shown = chart['releases']
         self.assertEqual([row['release'] for row in shown], list(range(17, 57)))
         self.assertEqual((shown[0]['gap_minutes'], shown[0]['median_10_minutes']), (17, 12.5))
@@ -59,6 +63,93 @@ class ReleaseChartTest(unittest.TestCase):
             {'number': 3, 'title': 'No Build', 'first_build_ms': None, 'review_rounds': None},
         ])
         self.assertEqual(item_reads, [1, 2, 3])
+
+    def test_forecast_follows_pipeline_order_and_estimates_from_the_visible_history(self):
+        records = []
+        at = 1_800_000_000_000
+        gaps_and_items = ([(9, [2])] * 10 + [(gap, [1]) for gap in (13, 15, 17, 19, 21)] +
+                          [(gap, [1, 2]) for gap in (40, 50, 60, 70)] + [(50, [3])] * 21 + [(30, [3])] * 10)
+        for number, (gap, items) in enumerate(gaps_and_items, 1):
+            at += gap * MINUTE_MS
+            records.append({'release': number, 'deployed_ms': at, 'items': items})
+
+        def item(number, size):
+            return {'number': number, 'title': f'Work {number}', 'size': size}
+
+        now = [item(101, 'medium'), item(102, None), item(103, 'medium'), item(104, None),
+               item(105, 'large'), item(106, 'small'), item(107, 'small')]
+        upcoming = [item(number, 'small') for number in range(201, 211)]
+        next_reads = []
+
+        def view(name, args):
+            if name == 'releases':
+                return {'items': list(reversed(records))}
+            if name == 'pipeline_item':
+                number = args['number']
+                return {'item': dict(item(number, {1: 'small', 2: 'medium', 3: 'large'}[number]), pieces=[])}
+            cursor = args.get('cursor', 0)
+            if args['section'] == 'now':
+                return {'pipeline': {'enabled': True}, 'items': now[cursor:cursor + 3],
+                        'next_cursor': cursor + 3 if cursor + 3 < len(now) else None,
+                        'release_piece': {'items': [106, 103]}, 'pieces': [{'items': [107, 104]}, {'items': [105]}]}
+            self.assertEqual(args['section'], 'next')
+            next_reads.append((args['limit'], cursor))
+            return {'items': upcoming[cursor:cursor + 2], 'next_cursor': cursor + 2}
+
+        predicted_at = at + 45 * MINUTE_MS
+        with patch('aim_next.release_chart._now_ms', return_value=predicted_at):
+            chart = snapshot(view, 'w1')
+        self.assertEqual(chart['projected_at_ms'], predicted_at)
+        self.assertEqual([row['items'] for row in chart['projected']],
+                         [[now[5], now[2]], [now[6], now[3]], [now[4]], [now[0]], [now[1]],
+                          *[[entry] for entry in upcoming[:5]]])
+        self.assertEqual([row['gap_minutes'] for row in chart['projected']], [30, 17, 30, 30, 30, 17, 17, 17, 17, 17])
+        self.assertEqual(next_reads, [(5, 0), (5, 2), (5, 4)])
+
+        records[19]['items'] = [1, 2]
+        chart = snapshot(view, 'w1')
+        self.assertEqual([row['gap_minutes'] for row in chart['projected'][:5]], [50, 17, 30, 50, 30])
+
+    def test_long_projected_titles_fit_the_forecast_without_losing_rows_or_item_numbers(self):
+        def view(name, args):
+            if name == 'releases':
+                return {'items': [{'release': 1, 'deployed_ms': 1, 'items': []}]}
+            items = [] if args['section'] == 'now' else [
+                {'number': number, 'title': '🌱' * 500, 'size': None} for number in range(1, 11)]
+            return {'pipeline': {'enabled': True}, 'items': items}
+
+        words = update_stands('', snapshot(view, 'w1'))
+        raw = words.splitlines()[1]
+        rows = json.loads(raw)['projected']
+        self.assertLessEqual(len(raw.split('"projected":', 1)[1][:-1]), PROJECTED_CHARS)
+        self.assertEqual([row['items'][0]['number'] for row in rows], list(range(1, 11)))
+        self.assertTrue(all(row['items'][0]['title'].endswith('…') for row in rows))
+
+    def test_an_oversized_release_group_refreshes_as_one_forecast_row(self):
+        numbers = [*range(1001, 1065), *range(2001, 2065), *range(1201, 1265)]
+        items = [{'number': number, 'title': f'Write field note {number}', 'size': 'small'} for number in numbers]
+        upcoming = {'number': 3001, 'title': 'File the summary', 'size': 'medium'}
+
+        def view(name, args):
+            if name == 'releases':
+                return {'items': [{'release': 1, 'deployed_ms': 1, 'items': []}]}
+            if args['section'] == 'now':
+                offset = args.get('cursor', 0)
+                return {'pipeline': {'enabled': True}, 'release_piece': {'items': numbers},
+                        'items': items[offset:offset + 32], 'next_cursor': offset + 32 if offset + 32 < len(items) else None}
+            return {'items': [upcoming]}
+
+        before = 'Keep the cover prose.\n\n```theseus-chart\n{}\n```'
+        after = update_stands(before, snapshot(view, 'w1'))
+        self.assertTrue(after.startswith('Keep the cover prose.\n\n'))
+        raw = after.splitlines()[3]
+        forecast = json.loads(raw)['projected']
+        self.assertEqual(len(forecast), 2)
+        recovered = [number for span in forecast[0]['item_numbers'] for number in (
+            range(span[0], span[1] + 1) if isinstance(span, list) else [span])]
+        self.assertEqual(recovered, numbers)
+        self.assertEqual(forecast[1]['items'], [upcoming])
+        self.assertLessEqual(len(raw.split('"projected":', 1)[1][:-1]), PROJECTED_CHARS)
 
     def test_replaces_only_the_chart_and_trims_whole_oldest_rows_to_fit(self):
         data = {'version': 1, 'kind': 'dev_releases', 'gap_cap_minutes': 60, 'lead_cap_minutes': 120,
@@ -82,6 +173,15 @@ class ReleaseChartTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Keep one'):
             update_stands(updated + '\n\n```theseus-chart\n{}\n```', data)
 
+    def test_a_timestamp_only_refresh_preserves_a_trimmed_forecast_and_its_prose(self):
+        releases = [{'release': number, 'title': 'From the field'} for number in range(1, 4)]
+        chart = {'version': 3, 'releases': releases, 'projected_at_ms': 100,
+                 'projected': [{'items': [{'number': 4, 'title': 'Next stop', 'size': None}], 'gap_minutes': 21}]}
+        shorter = update_stands('Keep this.', dict(chart, releases=releases[-2:]))
+        self.assertEqual(update_stands(shorter, dict(chart, projected_at_ms=200), limit=len(shorter)), shorter)
+        self.assertNotEqual(update_stands(shorter, dict(chart, projected_at_ms=200)), shorter)
+        self.assertEqual(json.loads(shorter.splitlines()[3])['projected'], chart['projected'])
+
 
 class ReleaseChartCLITest(ReaderCase):
     def test_selects_deployments_before_trimming_the_window(self):
@@ -95,7 +195,9 @@ class ReleaseChartCLITest(ReaderCase):
                                    'source': 'backfill' if release == 10 else 'deploy'}, 100)
 
         def view(name, args):
-            page = self.store.view('owner', name, dict(args, limit=min(2, args['limit'])))
+            if name == 'releases':
+                args = dict(args, limit=min(2, args['limit']))
+            page = self.store.view('owner', name, args)
             self.assertNotIn('error', page, page)
             return page
 
@@ -113,6 +215,10 @@ class ReleaseChartCLITest(ReaderCase):
         title = 'Restore  field notes'
         item = self.committed(self.command('pipeline.item_add', {'title': title, 'sources': [{'note': 'fixture'}]},
                                           {'workspace_id': 'w1'}))['number']
+        later = self.committed(self.command('pipeline.item_add', {'title': 'File the photos', 'section': 'later',
+                                                                 'sources': [{'note': 'fixture'}]}, {'workspace_id': 'w1'}))['number']
+        upcoming = self.committed(self.command('pipeline.item_add', {'title': 'Write  the follow-up', 'section': 'next',
+                                                                    'sources': [{'note': 'fixture'}]}, {'workspace_id': 'w1'}))['number']
         with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
             write_release(db, {'release': 1, 'commit': 'a' * 40, 'previous': None,
@@ -121,22 +227,30 @@ class ReleaseChartCLITest(ReaderCase):
         profile = Path(self.temp.name) / 'chart-profile.json'
         write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
 
-        def call(revision):
+        def call(revision, now):
             out, err = io.StringIO(), io.StringIO()
-            code = cli.main(['--profile', str(profile), 'cover', root, '--expected', str(revision),
-                             '--release-chart', 'w1'], stdout=out, stderr=err)
+            with patch('aim_next.release_chart._now_ms', return_value=now):
+                code = cli.main(['--profile', str(profile), 'cover', root, '--expected', str(revision),
+                                 '--release-chart', 'w1'], stdout=out, stderr=err)
             return code, out.getvalue() + err.getvalue()
 
-        code, output = call(1)
+        first_snapshot = 1_800_000_000_000
+        next_snapshot = first_snapshot + MINUTE_MS
+        code, output = call(1, first_snapshot)
         self.assertEqual(code, 0, output)
         found = self.store.view('owner', 'dossier_cover', {'message_id': root})
         self.assertEqual(found['cover_revision'], 2)
         stands = found['cover']['stands']
         self.assertTrue(stands.startswith('Original words.\n\n```theseus-chart\n'))
-        stored_title = json.loads(stands.splitlines()[3])['releases'][0]['items'][0]['title']
+        stored = json.loads(stands.splitlines()[3])
+        self.assertEqual(stored['version'], 3)
+        self.assertEqual(stored['projected_at_ms'], first_snapshot)
+        self.assertEqual(stored['projected'], [{'items': [{'number': upcoming, 'title': 'Write  the follow-up', 'size': None}],
+                                               'gap_minutes': 0}])
+        stored_title = stored['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
         operations = self.sql('SELECT count(*) FROM operations')
-        code, output = call(2)
+        code, output = call(2, next_snapshot)
         self.assertEqual(code, 0, output)
         self.assertIn('no change', output)
         with self.subTest('title round trip'):
@@ -144,7 +258,14 @@ class ReleaseChartCLITest(ReaderCase):
         with self.subTest('no new operation'):
             self.assertEqual(self.sql('SELECT count(*) FROM operations'), operations)
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='commit_seq'"), seq)
-        code, output = call(1)
+        code, output = call(1, next_snapshot)
         self.assertEqual(code, 2, output)
         self.assertIn('REVISION_CONFLICT', output)
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='commit_seq'"), seq)
+        self.committed(self.command('pipeline.item_move', {'section': 'next'}, {'workspace_id': 'w1', 'number': later}))
+        code, output = call(2, next_snapshot)
+        self.assertEqual(code, 0, output)
+        refreshed = self.store.view('owner', 'dossier_cover', {'message_id': root})['cover']
+        stored = json.loads(refreshed['stands'].splitlines()[3])
+        self.assertEqual(stored['projected_at_ms'], next_snapshot)
+        self.assertEqual([row['items'][0]['number'] for row in stored['projected']], [upcoming, later])
