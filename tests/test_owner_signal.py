@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
+import unittest
 
 from aim_next import Store
+from aim_next.owner_signal import SIGNAL_LIMIT, format_batch
 from reader_fixture import ReaderCase
 
 
@@ -55,3 +57,29 @@ class OwnerSignalCase(ReaderCase):
         state("The same decision is still needed")
         self.assertEqual(len(self.notices()), 1)
         self.assertEqual(self.notices()[0][2:], ("owner", "A decision is needed"))
+
+
+class SignalMessageTest(unittest.TestCase):
+    def test_batched_aside_preserves_exact_reply_links(self):
+        origin = "https://example.ts.net:5193"
+        first = {"id": "first", "topic_id": "t-1", "message_id": "m-1", "author_id": "design",
+                 "author_name": "Designer", "body": "> Older words\n\nPlease choose the preview.\nDetails below."}
+        second = {"id": "second", "topic_id": "t-2", "message_id": "m-2", "author_id": "architect",
+                  "note": "Approve the next slice"}
+        ids, body = format_batch([first, second], origin)
+        self.assertEqual(ids, ["first", "second"])
+        self.assertEqual(body, "Designer needs you: Please choose the preview. "
+                         f"{origin}/?topic=t-1&message=m-1 | architect needs you: Approve the next slice "
+                         f"{origin}/?topic=t-2&message=m-2")
+
+    def test_no_batch_truncates_a_reply_link_to_fit_the_transport(self):
+        origin = "https://example.ts.net:5193"
+        notices = [{"id": str(i), "topic_id": "t-" + "a" * 32, "author_id": "build-master",
+                    "message_id": f"m-{i:032x}", "body": "Request " + "word " * 400}
+                   for i in range(10)]
+        ids, body = format_batch(notices, origin)
+        self.assertGreater(len(ids), 1)
+        self.assertLess(len(ids), len(notices))
+        self.assertLessEqual(len(body), SIGNAL_LIMIT)
+        for line, notice in zip(body.split(" | "), notices):
+            self.assertTrue(line.endswith(f"{origin}/?topic={notice['topic_id']}&message={notice['message_id']}"))
