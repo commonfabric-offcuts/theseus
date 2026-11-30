@@ -86,11 +86,12 @@ export const panes = {
   feed(doc, options, navigate = () => {}) {
     const center = this.center?.();
     if (center && shown(center.host) && !center.host.closest('[inert]') && center.focus(options, navigate)) return true;
-    const stop = feedStop(doc, options) ?? doc.getElementById('main');
+    const stop = feedStop(doc, options);
     if (!stop || stop.closest('[inert]')) return false;
     stop.focus({ preventScroll: true });
-    if (doc.activeElement === stop) navigate();
-    if (stop !== doc.getElementById('main')) revealSelection(shownSelected(stop.matches('.stack-toggle') ? stop : stop.closest('[data-id]')));
+    if (doc.activeElement !== stop) return false;
+    navigate();
+    revealSelection(shownSelected(stop.matches('.stack-toggle') ? stop : stop.closest('[data-id]')));
     return true;
   },
   // From the pane named, one step: 'left' or 'right'. Answers whether the keys moved.
@@ -98,18 +99,26 @@ export const panes = {
     // The docked Notebook occupies the right rail's column. Its page owns
     // the retained card/editor, just as each rail owns its retained row.
     const order = ['outline', 'feed', this.notebook?.active() ? 'notebook' : 'things'];
-    const at = order.indexOf(from) + (way === 'right' ? 1 : -1);
+    const direction = way === 'right' ? 1 : -1;
+    const at = order.indexOf(from) + direction;
     const to = order[at];
     if (!to) return false;
     this[from]?.leave?.();
-    if (to === 'feed') return onScreen(doc.getElementById('main')) && this.feed(doc, undefined, navigate);
-    const rail = this[to];
-    // Back from the messages, the outline takes the keys to the place being read.
-    const moved = Boolean(rail && onScreen(rail.host) && rail.focus({ reading: from === 'feed' }));
-    // The rail owns its row choice and can refuse focus even with its host shown.
-    // Its own reveal has run; only an actual landing authorizes materialization.
-    if (moved && rail.host.contains(doc.activeElement)) navigate();
-    return moved;
+    const crossesFeed = to === 'feed';
+    const feedOnScreen = crossesFeed && onScreen(doc.getElementById('main'));
+    if (feedOnScreen && this.feed(doc, undefined, navigate)) return true;
+    const rail = this[crossesFeed ? order[at + direction] : to];
+    // Across an empty middle pane, the visible opposite rail keeps the keys.
+    // The outline chooses the place being read, as it does from the messages.
+    if (rail && onScreen(rail.host) && rail.focus({ reading: from === 'feed' || crossesFeed }) &&
+        rail.host.contains(doc.activeElement)) {
+      navigate();
+      return true;
+    }
+    if (!feedOnScreen) return false;
+    // With only one rail visible, leave its drawer closed and focus a header control.
+    const control = headerRows(doc).flatMap(row => row.buttons).find(button => !button.matches('.topic-title-pencil'));
+    return Boolean(control && reach(control, navigate));
   },
 };
 
