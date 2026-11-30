@@ -14,7 +14,7 @@ from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
 from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
-from .search_tags import place_candidates, suggestions, tagged_candidates
+from .search_tags import place_candidates, suggestions, tagged_candidates, word_suggestion
 from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
 
@@ -24,6 +24,7 @@ DEFAULT_KINDS = KINDS[:-2]
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
 BUDGET_SECONDS = .075
+TAG_SUGGESTION_SECONDS = .005
 # A message's source remains fenced by the same topic and whisper rules as a
 # normal read. Counts, grouping and cursors are built from the projected rows.
 RESULT_COLUMNS = """
@@ -362,6 +363,19 @@ class Search:
             nonlocal budget_finished
             budget_finished |= time.monotonic() >= deadline
             return int(budget_finished)
+
+        if tag is None and cursor is None and actor_kind == 'human':
+            suggestion_deadline = min(deadline, time.monotonic() + TAG_SUGGESTION_SECONDS)
+            db.set_progress_handler(lambda: int(time.monotonic() >= suggestion_deadline), 250)
+            try:
+                suggestion = word_suggestion(db, actor, scope, query)
+                if suggestion is not None:
+                    answer['tag_suggestion'] = suggestion
+            except sqlite3.OperationalError as error:
+                if str(error) != 'interrupted':
+                    raise
+            finally:
+                db.set_progress_handler(None, 0)
 
         projector = SearchResults(db, actor)
         notebook = NotebookMatches(expire)

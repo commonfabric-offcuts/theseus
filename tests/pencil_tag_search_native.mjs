@@ -10,7 +10,7 @@ const [out, engine = 'chromium'] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 await mkdir(out, { recursive: true });
 const types = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['pencil-search.mjs']);
+const build = pencilBuild(['pencil-search.mjs', 'sheet-dense.css']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness']);
 const { control, exit } = fixtureControl(fixture);
 const report = { engine, cases: [] };
@@ -31,6 +31,7 @@ try {
   const tagged = await post('177-tagged', 'Spring greenhouse orders');
   const taggedToo = await post('177-tagged-too', 'Sow sweet peas');
   await post('177-untagged', 'Autumn greenhouse orders');
+  await post('192-word-match', 'Seed orders arrived');
   for (const [index, id] of [tagged, taggedToo].entries()) {
     const receipt = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '177-tag-' + index,
       kind: 'stack.tag', target: { message_id: id }, args: { name: 'Seed orders', applied: true },
@@ -87,7 +88,42 @@ try {
         ['tag:"Seed orders" greenhouse', 'w1'],
       ]);
       await page.screenshot({ path: join(out, label + '-result.png'), animations: 'disabled' });
-      await input.fill('tag:"Seed orders"');
+      await input.fill('seed or');
+      const suggestion = sheet.getByRole('option', { name: 'tag: Seed orders · 2', exact: true });
+      const wordMatch = options.filter({ hasText: 'Seed orders arrived' });
+      await suggestion.waitFor();
+      await wordMatch.waitFor();
+      assert.equal(await options.count(), 1);
+      assert.equal(await suggestion.getAttribute('data-index'), '0');
+      assert.equal(await input.getAttribute('aria-activedescendant'), await wordMatch.getAttribute('id'));
+      assert.equal(await suggestion.locator('[data-glyph="tag"][aria-hidden="true"]').count(), 1);
+      assert.equal(await suggestion.locator('span').textContent(), 'tag: Seed orders');
+      assert.equal((await suggestion.locator('small').textContent()).trim(), '· 2');
+      const chip = await suggestion.evaluate(node => {
+        const { width, height } = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        return { width, height, rem, listWidth: node.parentElement.clientWidth,
+          border: style.borderTopWidth, radius: parseFloat(style.borderTopLeftRadius),
+          inset: parseFloat(style.paddingTop), inlineInset: parseFloat(style.paddingLeft),
+          muted: getComputedStyle(node.querySelector('small')).color !== getComputedStyle(node.querySelector('span')).color };
+      });
+      assert.equal(chip.border, '1px');
+      assert.equal(chip.radius, chip.rem * 0.5);
+      assert.equal(chip.inset, chip.rem * 0.25);
+      assert.ok(Math.abs(chip.inlineInset - chip.rem * 0.65) < 0.02);
+      assert.ok(chip.muted && chip.width < chip.listWidth);
+      if (phone) assert.ok(chip.height >= 44);
+      await page.screenshot({ path: join(out, label + '-word-suggestion.png'), animations: 'disabled' });
+      if (phone) await suggestion.tap();
+      else {
+        await input.press('Tab');
+        assert.equal(await suggestion.evaluate(node => node === document.activeElement), true);
+        assert.equal(await suggestion.getAttribute('aria-selected'), 'true');
+        assert.equal(await suggestion.evaluate(node => getComputedStyle(node).outlineWidth), '2px');
+        await page.keyboard.press('Enter');
+      }
+      assert.equal(await input.inputValue(), 'tag:"Seed orders"');
       const peas = options.filter({ hasText: 'Sow sweet peas' });
       await peas.waitFor();
       await result.waitFor();
@@ -100,7 +136,7 @@ try {
       await input.press('Enter');
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, tagged);
       assert.deepEqual(errors, []);
-      report.cases.push({ label, served, searches: calls.length });
+      report.cases.push({ label, served, searches: calls.length, chip });
       console.log('PASS', label);
     } finally {
       await context.close();

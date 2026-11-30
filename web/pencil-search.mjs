@@ -91,7 +91,7 @@ export class PencilSearch {
       const tag = this.tagPresentation(answer);
       const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
       this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty,
-        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true });
+        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion });
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
@@ -118,7 +118,7 @@ export class PencilSearch {
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
       this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected,
-        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true });
+        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true, wordTag: this.wordTag });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
@@ -149,10 +149,19 @@ export class PencilSearch {
     };
   }
 
-  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null, offerScope = false, scopeLine = '', suggestions = [] } = {}) {
+  paint(groups, { words = '', partial = false, selectedIndex, selected = null, offerScope = false, scopeLine = '', suggestions = [], wordTag = null } = {}) {
     this.groups = groups;
+    this.wordTag = wordTag;
     this.rows = []; this.options = []; this.index = -1;
-    const nodes = groups.map(group => this.group(group, partial));
+    const nodes = [];
+    if (wordTag) {
+      const row = { suggestion: wordTag, wordTag: true, title: `tag: ${wordTag.name}` };
+      const option = this.option(row, 0);
+      this.rows.push(row);
+      this.options.push(option);
+      nodes.push(option);
+    }
+    nodes.push(...groups.map(group => this.group(group, partial)));
     const tags = suggestions.filter(suggestion => !suggestion.place);
     const places = suggestions.filter(suggestion => suggestion.place);
     if (tags.length) nodes.push(this.suggestions('tags', `Your tags in ${this.scopeName()}`, tags));
@@ -177,7 +186,8 @@ export class PencilSearch {
         if (selected.more) return row.more?.kind === selected.more.kind;
         return row.kind === selected.kind && row.id === selected.id;
       }) : -1;
-      const index = retained >= 0 ? retained : Math.min(selectedIndex, this.rows.length - 1);
+      const first = wordTag && this.rows.length > 1 ? 1 : 0;
+      const index = retained >= 0 ? retained : Math.min(selectedIndex ?? first, this.rows.length - 1);
       this.select(index, index > 0);
     }
   }
@@ -234,6 +244,23 @@ export class PencilSearch {
     option.dataset.index = index;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
+
+    if (row.wordTag) {
+      option.className = 'pencil-search-word-tag';
+      const label = doc.createElement('span'), count = doc.createElement('small');
+      label.textContent = row.title;
+      count.textContent = ` · ${row.suggestion.count}`;
+      option.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), label, count);
+      option.tabIndex = 0;
+      option.addEventListener('focus', () => this.select(index));
+      option.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) this.choose(index);
+      });
+      return option;
+    }
 
     const title = doc.createElement('strong');
     if (row.suggestion) {
@@ -321,7 +348,9 @@ export class PencilSearch {
   key(event) {
     if (!this.active || this.composing || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
         event.altKey || event.ctrlKey || event.shiftKey || event.metaKey && event.key !== 'Enter') return;
-    if (event.key === 'ArrowUp' && !this.rows.length) {
+    if (event.key === 'Tab' && this.rows[0]?.wordTag && this.current()) {
+      this.options[0].focus();
+    } else if (event.key === 'ArrowUp' && !this.rows.length) {
       this.tab.focus();
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!this.rows.length) return;
