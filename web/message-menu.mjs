@@ -26,7 +26,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // the cards themselves (buttons, folded into quiet lines between others) keep
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
-import { pageItself, writing, readingMovement, plainReturn, returnIntent } from './pane-keys.mjs';
+import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
@@ -266,6 +266,26 @@ export class MessageMenu {
   // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
   // the entry is lit; else none.
   moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden ? this.buttons.more : null; }
+  tagTarget(event) {
+    if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+        event.defaultPrevented || event.isComposing || event.repeat || open) return null;
+    const at = this.doc.activeElement;
+    if (writing(at) || writing(event.target) || at?.isContentEditable ||
+        this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]')) return null;
+    if (!pageItself(at, this.doc) && !this.host.contains(at) && !this.ownsControls(at)) return null;
+    const selected = visibleFeedSelection(this.doc, this.host, shownSelected);
+    if (!selected) return null;
+    const { entry } = selected;
+    const foldLine = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : null;
+    const trigger = this.moreFor(entry);
+    const card = cardIn(entry);
+    const head = entry.closest('.reply-stack')?.querySelector('.stack-head');
+    const anchor = trigger ?? [foldLine, head, card.querySelector(':scope > .message-author')]
+      .find(candidate => candidate?.getClientRects().length);
+    if (!anchor?.isConnected || !anchor.getClientRects().length) return null;
+    const focusTarget = pageItself(at, this.doc) ? trigger ?? (anchor === foldLine ? foldLine : card) : at;
+    return { id: entry.dataset.id, anchor, trigger, focusTarget };
+  }
   // Moves the keyboard's place, coarsely, to what a click or tap fell in: the
   // dossier's chevron, or the message (a head's row is its head, which stands
   // for the dossier once it shows as one row), focused as the keys focus it
@@ -628,6 +648,20 @@ let open = null;
 
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
+// Place a surface at the message's menu anchor or point. Use the bottom sheet
+// on a narrow window when the caller offers one.
+export function placeMessageOverlay(root, box, { at = null, sheet = false, win = globalThis } = {}) {
+  if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
+    root.classList.add('menu-sheet');
+    return;
+  }
+  const width = root.offsetWidth || 0, height = root.offsetHeight || 0;
+  const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
+  const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
+  const top = below + height + 8 <= H || above < 8 ? below : above;
+  Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
+}
+
 // anchor: a ⋯ button, or the card a right-click landed on; at: where the
 // pointer was for a right-click, else the menu sits under the anchor. items:
 // [{ label, glyph, act, keys }] in order; glyph, the name of the glyph shown
@@ -760,15 +794,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();
-  if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
-    root.classList.add('menu-sheet');
-  } else {
-    const width = root.offsetWidth || 0, height = root.offsetHeight || 0;
-    const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
-    const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
-    const top = below + height + 8 <= H || above < 8 ? below : above;
-    Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
-  }
+  placeMessageOverlay(root, box, { at, sheet, win });
   first?.focus({ preventScroll: true });
   return menu;
 }
