@@ -35,7 +35,7 @@ def validate(store, db, actor, snapshot):
         raise Refusal("REPLY_PASSAGE_REQUIRED", "Name reply_passage with its source revision, start and end, or reply_without_quote with the reason")
     if len(choices) != 1:
         raise Refusal("INVALID_REPLY_PASSAGE", "Choose a passage or a reason for omitting it, not both")
-    source = store._source(db, actor, {"kind": "message", "id": parent_id})
+    source = store._source(db, actor, {"kind": "message", "id": parent_id}, for_quote=True)
     return select(source, snapshot)
 
 

@@ -1,10 +1,60 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
+
+from aim_next import store as core
+from fixtures.scale_1250 import construction_batch
 from test_store import StoreCase
 
 
 class ReplyPassageCase(StoreCase):
+    def test_quoted_post_work_is_bounded_as_unrelated_deliveries_grow(self):
+        self.create_topic()
+        body = "Which measurements were included?"
+        parent = self.committed(self.command("message.post", {"body": body, "intent": "ask",
+                                "addressees": ["agent-a"]}, {"topic_id": "t1"}))["message_id"]
+        self.committed(self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w1"},
+                                    {"pipeline_revision": 0}))
+        self.committed(self.command("pipeline.item_add", {"title": "Confirm measurements",
+                                    "sources": [{"message_id": parent}]}, {"workspace_id": "w1"}))
+        args = {"body": "The evening measurements.", "reply_to": parent,
+                "quotes": [{"source": {"kind": "message", "id": parent, "revision": 1}, "excerpt": body}]}
+        self.committed(self.command("message.post", args, {"topic_id": "t1"}))
+
+        original = core._connect
+
+        def sqlite_steps():
+            steps = [0]
+
+            def connect(*positional, **named):
+                db, runtime = original(*positional, **named)
+                db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 100) or 0, 100)
+                return db, runtime
+
+            with patch.object(core, "_connect", connect):
+                result = self.committed(self.command("message.post", args, {"topic_id": "t1"}))
+            return steps[0], result["message_id"]
+
+        before, _ = sqlite_steps()
+        source = {"kind": "new_topic", "id": "unrelated-opening", "workspace_id": "w1"}
+        self.committed(self.save_draft("unrelated-draft", source, "unrelated", "An unrelated topic",
+                        opening={"workspace_id": "w1", "title": "Unrelated", "participants": ["agent-b"]}))
+        self.committed(self.prepare("unrelated-draft", "unrelated", submission="unrelated-open",
+                                    send_op="open-unrelated"))
+        self.committed(self.command("topic.create_and_send", {"submission_id": "unrelated-open"},
+                                    {"topic_id": "unrelated"}, op="open-unrelated"))
+        with construction_batch(self.path):
+            for _ in range(400):
+                self.committed(self.command("message.post", {"body": "A historical delivery.",
+                                            "intent": "tell", "addressees": ["agent-b"]},
+                                            {"topic_id": "unrelated"}))
+
+        after, reply = sqlite_steps()
+        self.assertLessEqual(after, before + 1000, (before, after))
+        sent = self.store.view("owner", "source", {"kind": "message", "id": reply})
+        self.assertEqual((sent["reply_to"], sent["quotes"][0]["excerpt"]), (parent, body))
+
     def test_internal_health_root_notice_keeps_existing_publication_path(self):
         import sqlite3
         from aim_next.contract import Refusal

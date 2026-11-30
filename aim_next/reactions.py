@@ -148,8 +148,11 @@ class Reactions:
                           "UNION SELECT creator_id FROM topics WHERE id=?1 "
                           "UNION SELECT m.actor_id FROM topics t JOIN workspace_members m ON m.workspace_id=t.workspace_id WHERE t.id=?1 "
                           "UNION SELECT actor_id FROM topic_participants WHERE topic_id=?1 AND active=1 "
-                          "UNION SELECT d.recipient_id FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id "
-                          "WHERE d.message_id=?2 AND r.reason='addressed'", (message["topic_id"], message["id"])).fetchall()
+                          # Answer notices have reason 'answer' and confer no addressed reach.
+                          "UNION SELECT d.recipient_id FROM deliveries d INDEXED BY ordinary_message_delivery "
+                          "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id "
+                          "WHERE d.message_id=?2 AND d.answer_id IS NULL AND r.reason='addressed'",
+                          (message["topic_id"], message["id"])).fetchall()
         return list(dict.fromkeys([row[0] for row in rows] + [actor]))
 
     def _command_message_thumb(self, db, actor, envelope):
