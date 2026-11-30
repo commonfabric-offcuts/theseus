@@ -82,6 +82,22 @@ def check_tags(root):
     assert all(item["dossier_count"] == 2 for item in prefix["items"])
     report = {"history_messages": ledger["count"], "tagged_dossiers": len(roots), "tag_rows": 1200,
               "names_in_use": 1000, "feed_dossiers": 30, "prefix_names": len(prefix["items"])}
+    search_cases = (("tagged", 'tag:"Tag 0000" surrounding'), ("untagged", "surrounding"))
+    report["search"] = {}
+    for label, query in search_cases:
+        samples = []
+        for _ in range(20):
+            started = time.perf_counter_ns()
+            answer = tagged.view("reader", "search", {"workspace_id": "w", "query": query, "kinds": ["dossier"]})
+            elapsed = (time.perf_counter_ns() - started) / 1_000_000
+            assert "error" not in answer, answer
+            group = answer["groups"][0]
+            if label == "tagged":
+                assert not answer["partial"] and group["total"] == 2, answer
+                assert {row["id"] for row in group["results"]} == {
+                    identity for identity, names in expected.items() if "Tag 0000" in names}
+            samples.append({"ms": elapsed, "partial": answer["partial"]})
+        report["search"][label] = timings(samples)
     for name, path in (("control", control.root), ("tagged", tagged_root)):
         case = diagnostic(path, args=args)
         tag_query = [statement for statement in case["statements"] if "SELECT g.target_id,g.name_key" in statement["sql"]]

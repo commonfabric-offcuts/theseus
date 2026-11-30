@@ -80,12 +80,14 @@ export class PencilSearch {
         return group?.results.length ? [{ ...group, results: group.results.slice(0, LIMIT) }] : [];
       });
       const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
-      const empty = `Nothing${scope} matches "${query}".`;
-      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty, offerScope: true });
+      const tagged = typeof answer.tag === 'string';
+      const empty = tagged ? `No matching dossiers tagged “${answer.tag}”${scope}.` : `Nothing${scope} matches "${query}".`;
+      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty, offerScope: !tagged });
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
-      this.paint([], { words: words === 'Close the quoted search phrase' ? 'Keep typing to close the quote.' : words });
+      this.paint([], { words: words === 'Close the quoted search phrase' ? 'Keep typing to close the quote.' : words,
+        offerScope: this.everywhere && words === 'Choose an outcome or topic to search your tags' });
     } finally {
       this.flight = false;
       if (this.ready) this.run(this.input.value.trim());
@@ -107,7 +109,8 @@ export class PencilSearch {
       const results = [...group.results, ...next.results.slice(0, MORE_LIMIT).filter(row => !existing.has(row.id))];
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
-      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected, offerScope: true });
+      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected,
+        offerScope: typeof answer.tag !== 'string' });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
