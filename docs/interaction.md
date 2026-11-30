@@ -212,6 +212,15 @@ selects1. The rail menu uses the same choice writer.
   An empty note and another reader's note show no corner. (item 649,
   docs/topic-reading.md; the `reading item 649` native cases in both engines.)
 
+- **Tags…** in a dossier's ⋯ opens your private tags. The picker sits under
+  the ⋯, above it when space is short, or in a bottom sheet on a phone. Type
+  to find tags. Down from the field enters the chips at the first match, and
+  the arrows then follow the chips on screen. Space or Return toggles a chip,
+  Return adds a new name, and Command-Z reverses the last tag change. Applied
+  chips have a check mark. Tab and Shift-Tab cycle through the field, chips,
+  Add when shown, and Done. Done, Command-Return, or Escape closes the picker
+  and focuses ⋯. Chips stay in order while the picker is open.
+
 ## Writing
 
 - **Composer width.** Drag the left or right outer edge of the Reader or New

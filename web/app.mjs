@@ -114,6 +114,7 @@ import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
 import { MessageMenu, openMessageMenu, sayOn, copyText, COPY_REFUSED } from './message-menu.mjs';
+import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
@@ -151,10 +152,10 @@ import { showLine, lineText } from './lines.mjs';
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
 // move in place has ended finds its own elements still, so work it had under
 // way lands there and never on the page that followed it.
-let retired = null, notebookSheet = null, outcomeColorPicker = null, mentionNotices = null;
+let retired = null, notebookSheet = null, outcomeColorPicker = null, mentionNotices = null, dossierTags = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -3140,6 +3141,11 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const move = item.stack_position?.can_move || item.dossier?.can_move
     ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
   const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
+  if (!remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&
+      item.topic_id === topic?.id && (item.stack_position?.root_id ?? item.dossier?.root_id) === item.id &&
+      !item.acts?.trashed && !item.removal && !item.withheld) {
+    items.push({ label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, anchor) });
+  }
   if (!inReader && !remote) {
     const card = cardIn(messageEntries.get(item.id));
     if (cardScroll?.clipped(card, item)) items.push({ label: 'Show full message', glyph: 'full', act: () => run(() => cardScroll.showFull(card, item)) });
@@ -3171,6 +3177,29 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
+}
+function tagDossierFrom(item, anchor) {
+  const openedTopic = topic, feed = stackFeed, page = shell.page;
+  const current = () => !retired && !topicUnavailable && !outcomeReached && !authorityReviewPending() &&
+    openedTopic === topic && feed === stackFeed && page === shell.page;
+  const read = async (name, args) => checkedView(await api.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id);
+  dossierTags?.close();
+  dossierTags = openDossierTagPicker({
+    anchor, isCurrent: current, outcomeName: here?.title || 'this outcome',
+    dossierName: feed.dossierName(item.id) || messagePreview(item) || 'Dossier',
+    async loadTags() {
+      const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
+      const chosen = answer.items?.[0];
+      if (chosen?.id !== item.id || chosen.topic_id !== item.topic_id || chosen.stack_position?.root_id !== item.id ||
+          chosen.withheld || chosen.removal || chosen.acts?.trashed) {
+        throw Error('This dossier is unavailable or has moved.');
+      }
+      return { tags: chosen.acts?.tags ?? [],
+        name: chosen.stack_position.name?.text || messagePreview(chosen) || 'Dossier' };
+    },
+    readNames: prefix => read('dossier_tag_names', { workspace_id: openedTopic.workspace_id, message_id: item.id, prefix }),
+    writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
+  });
 }
 function messageCopyChoice(item, { say, presentation, cover, selected, notice = status } = {}) {
   const entry = messageEntries.get(item.id);
