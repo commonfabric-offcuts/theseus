@@ -6,9 +6,9 @@ const row = { ask_id: 'ask', actor_id: 'reader', revision: 4, can_choose: true, 
 const receipt = request => ({ instance_id: 'fixture', operation_id: request.operation_id, kind: request.kind, status: 'committed', recorded: true, result: {
   message_id: row.ask_id, choice: { ordinal: request.args.ordinal, option: row.options[request.args.ordinal], reply_id: 'answer' }
 } });
-function setup(command) {
+function setup(command, view, authority = () => ({ authority_id: 'fixture-authority', authority_epoch: 2 })) {
   return new AskChoices({
-    instanceId: 'fixture', api: { command }, authority: () => ({ authority_id: 'fixture-authority', authority_epoch: 2 })
+    instanceId: 'fixture', api: { command, view }, authority
   });
 }
 
@@ -74,6 +74,55 @@ test('a busy retry preserves the operation whose earlier answer was lost', async
   await choices.choose(row, 1, change);
   assert.equal(calls.length, 3);
   for (const attempt of calls) assert.deepEqual(attempt, calls[0]);
+});
+
+const editedAsk = { ...row, can_choose: false, can_reply_after_edit: true };
+const unknown = request => ({ instance_id: request.instance_id, operation_id: request.operation_id,
+  status: 'unknown', recorded: false });
+
+for (const [outcome, result, reply] of [
+  ['absent', unknown, undefined],
+  ['rejected', request => ({ ...receipt(request), status: 'rejected', result: null,
+    error: { code: 'REVISION_CONFLICT' } }), undefined],
+  ['saved', receipt, 'answer'],
+]) test('checking an edited Ask reads the exact ' + outcome + ' choice without resending', async () => {
+  const writes = [], reads = [];
+  const choices = setup(async request => { writes.push(request); throw Error('Connection lost'); },
+    async (...args) => { reads.push(args); return result(writes[0]); });
+  const change = () => {};
+  await choices.choose(row, 1, change);
+  await choices.checkEditedChoice(row, change);
+  assert.equal(reads.length, 0);
+  await choices.checkEditedChoice(editedAsk, change);
+  assert.deepEqual(reads, [['operation', { operation_id: writes[0].operation_id }, { readClass: 'foreground' }]]);
+  assert.equal(writes.length, 1);
+  assert.equal(choices.state(row)?.request, undefined);
+  assert.equal(choices.state(row)?.reply, reply);
+});
+
+test('an edited Ask keeps the exact choice blocked if confirmation fails or the runtime changes', async () => {
+  let epoch = 2, request;
+  const results = [
+    () => { throw Error('Connection lost'); },
+    () => ({ ...unknown(request), operation_id: 'another-operation' }),
+    () => ({ ...receipt(request), result: null }),
+    () => { epoch = 3; return unknown(request); },
+    () => unknown(request),
+  ];
+  const choices = setup(async command => { request = command; throw Error('Connection lost'); },
+    async () => results.shift()(), () => ({ authority_id: 'fixture-authority', authority_epoch: epoch }));
+  const change = () => {};
+  await choices.choose(row, 1, change);
+  for (let index = 0; index < 4; index++) {
+    await choices.checkEditedChoice(editedAsk, change);
+    assert.equal(choices.state(row).request, request);
+    assert.equal(choices.state(row).checkFailed, true);
+  }
+  await choices.checkEditedChoice(editedAsk, change);
+  assert.equal(results.length, 1);
+  epoch = 2;
+  await choices.checkEditedChoice(editedAsk, change);
+  assert.equal(choices.state(row), undefined);
 });
 
 for (const order of ['before', 'after']) test('an unsend observed ' + order + ' the receipt releases the same Ask revision', async () => {
