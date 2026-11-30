@@ -15,6 +15,7 @@ const question = 'Could you check the weather station notes?';
 const passage = 'weather station notes';
 const paragraphs = ['The north station reported clear skies.', 'The afternoon summary is ready.'];
 const long = Array.from({ length: 22 }, (_, i) => 'Station reading number ' + (i + 1) + ' was recorded.');
+const regression = process.env.AIM_PENCIL_DOSSIER_REGRESSION;
 
 function geometry(node) {
   const card = node.closest('article').getBoundingClientRect();
@@ -23,7 +24,7 @@ function geometry(node) {
     viewport: scroll.height };
 }
 
-async function verify(page, facts, key) {
+async function verify(page, facts, key, scenario) {
   page.setDefaultTimeout(10000);
   await page.goto(facts.origin + '/?workspace=w1');
   await page.locator('body[data-ready=true]').waitFor();
@@ -57,6 +58,76 @@ async function verify(page, facts, key) {
           start: question.indexOf(passage), end: question.indexOf(passage) + passage.length } } });
     assert.equal(result.status, 'committed', JSON.stringify(result));
     return result.result.message_id;
+  }
+
+  async function separate(name, body) {
+    const result = await control({ method: 'agent_message', operation_id: key + '-' + name, topic_id: facts.topic,
+      sender: 'person', whole_topic: true, body, post_args: {} });
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    return result.result.message_id;
+  }
+
+  if (scenario === 'retry') {
+    let failures = 0;
+    await page.route('**/api/view', route => {
+      const request = route.request().postDataJSON();
+      if (request.name !== 'reply_destination' || request.args.topic_id !== facts.topic || failures)
+        return route.continue();
+      failures++;
+      return route.fulfill({ json: { instance_id: facts.instance_id,
+        error: { code: 'TEMPORARY_READ', message: 'The fixture refused this destination read once.' } } });
+    });
+    const newest = 'This reply will be available on the next read.';
+    const failure = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+      response.request().postDataJSON()?.name === 'reply_destination');
+    await reply('newest', newest);
+    await (await failure).finished();
+    assert.equal(failures, 1);
+    await separate('commit', 'An unrelated Conversation update triggers the next dossier read.');
+    await target.filter({ hasText: newest }).waitFor();
+    assert.equal(await replyField.inputValue(), '');
+    return;
+  }
+
+  if (scenario === 'split') {
+    await reply('older', 'An older reply stays in the original dossier.');
+    const words = 'This older branch will be split away.';
+    const branch = await separate('branch', [words, ...long].join('\n\n'));
+    const place = async (suffix, into) => {
+      const result = await control({ method: 'stack_act', kind: 'stack.join', sender: facts.actor,
+        operation_id: key + '-' + suffix, message_id: branch, args: { into } });
+      assert.equal(result.status, 'committed', JSON.stringify(result));
+    };
+    await place('join', root);
+    for (let n = 1; n <= 12; n++) await reply('fill-' + n, 'Before the split ' + n);
+    await scroll.getByText('Before the split 12', { exact: true }).waitFor();
+    const branchWords = scroll.getByText(words, { exact: true });
+    if (!await branchWords.count()) await composer.getByRole('button', { name: 'Earlier replies', exact: true }).click();
+    await branchWords.waitFor();
+    await branchWords.evaluate(node => {
+      const scroll = node.closest('[data-dossier-scroll]');
+      scroll.scrollTop += node.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    });
+    const batch = Promise.withResolvers();
+    const hold = async route => {
+      const request = route.request().postDataJSON();
+      if (request.name === 'topic_messages' && request.args.dossier_id === root) await batch.promise;
+      return route.continue();
+    };
+    await page.route('**/api/view', hold);
+    const arrival = 'A new reply in the original dossier.';
+    try {
+      await place('split', null);
+      await reply('split-arrival', arrival);
+    } finally {
+      batch.resolve();
+      await page.unroute('**/api/view', hold);
+    }
+    await scroll.getByText(arrival, { exact: true }).waitFor();
+    await branchWords.waitFor({ state: 'detached' });
+    const { items } = await facts.api.view('stack_positions', { topic_id: facts.topic, message_ids: [branch] });
+    assert.equal(items[0].stack_position.root_id, branch);
+    return;
   }
 
   const cue = sheet.getByRole('button', { name: 'New below', exact: true });
@@ -177,11 +248,14 @@ try {
     try {
       for (const width of [390, 1280]) {
         const theme = (name === 'webkit') === (width === 390) ? 'light' : 'dark';
-        const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width === 390,
-          colorScheme: theme, reducedMotion: 'reduce' });
-        try { await verify(await context.newPage(), facts, name + '-' + width + '-' + theme); }
-        finally { await context.close(); }
-        console.log(name + ' ' + width + ' dossier arrivals and reply images passed');
+        for (const scenario of regression ? [regression] : ['normal', 'retry', 'split']) {
+          const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width === 390,
+            colorScheme: theme, reducedMotion: 'reduce' });
+          const key = name + '-' + width + '-' + theme + (scenario === 'normal' ? '' : '-' + scenario);
+          try { await verify(await context.newPage(), facts, key, scenario); }
+          finally { await context.close(); }
+          console.log(name + ' ' + width + ' ' + scenario + ' passed');
+        }
       }
     } finally { await browser.close(); }
   }

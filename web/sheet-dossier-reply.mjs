@@ -116,6 +116,13 @@ export class SheetDossierReply {
     if (choice?.editor && !entries.has(choice.item.id)) choice.sourceState = 'checking';
   }
 
+  latestPageRead(entries) {
+    // A failed follow must not retry on every repaint. A successful dossier
+    // read is a new chance to follow the same parent.
+    this.followFailure = null;
+    this.paint(entries);
+  }
+
   // A page can omit the pinned parent because newer replies filled it.
   // Refresh that one source while open so a retraction can stop the editor
   // without moving the draft to whichever message came next.
@@ -179,7 +186,7 @@ export class SheetDossierReply {
     this.link.hidden = !related || !(this.followFailure && !choice || available && (error || pending || blocked));
     if (related) this.link.href = routeHref({ kind: 'topic', id: this.posted.topicId, message: related.id });
     const revision = shown ? shown.revision : choice?.sourceRevision;
-    const excerpt = available && revision === presentation?.source.revision ? choice?.excerpt : '';
+    const excerpt = available && revision === choice?.excerptRevision ? choice?.excerpt : '';
     const recipients = editor?.draft.addressees.map(id => this.name?.(id) ?? id).join(', ');
     const label = related ? [this.label(related), excerpt && '“' + excerpt + '”', recipients && 'To ' + recipients]
       .filter(Boolean).join(' · ') : '';
@@ -278,7 +285,13 @@ export class SheetDossierReply {
     const ref = { kind: 'message', id: item.id };
     const presentation = await registry.initializeCard(ref, topic);
     if (!current()) return null;
-    const editor = presentation?.editors.reply, source = presentation?.source;
+    const editor = presentation?.editors.reply;
+    // Other uses the current Ask. The registry can keep a presentation
+    // opened before an edit, and that presentation still owns its draft.
+    const source = explicit
+      ? checkedView(await this.api.view('source', ref), this.bootstrap.instance_id)
+      : presentation?.source;
+    if (!current()) return null;
     if (!sourceMatches(source, ref, posted, this.bootstrap.instance_id) || editor?.context.topicId !== topicId ||
         editor.sourceRef.kind !== ref.kind || editor.sourceRef.id !== ref.id || presentation.destinationAvailable !== true)
       throw Error('The reply’s source could not be confirmed.');
@@ -287,7 +300,7 @@ export class SheetDossierReply {
     const { excerpt } = replyTarget({ source: { ...source, body } }, { sourceRef: ref, topicId }, topic);
     presentation.hidden = false;
     return { item, registry, presentation, editor, explicit, sourceState: 'available', sourceRevision: source.revision,
-      attempt: pendingReply(editor), excerpt };
+      attempt: pendingReply(editor), excerpt, excerptRevision: source.revision };
   }
 
   async checkClipboard() {

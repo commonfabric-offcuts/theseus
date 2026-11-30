@@ -155,6 +155,15 @@ async function verify(context, facts, run) {
   }
   if (run.mode === 'other') {
     let newest;
+    const target = view.locator('#inline-dossier-reply-target');
+    await target.filter({ hasText: questionText }).waitFor();
+    const revised = 'Which trail should we walk together?';
+    const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',
+      message_id: askId, body: '> This follows up on the whole dossier.\n\n' + revised });
+    assert.equal(edit.status, 'committed', JSON.stringify(edit));
+    const edited = await facts.api.view('source', { source_ref: { kind: 'message', id: askId } });
+    assert.equal(edited.revision, 2);
+    assert.ok(edited.body.includes(revised));
     // Make all twelve arrive in one read so the linked Ask is beyond the
     // newest page even when the reader's current page is retained.
     holdDossier = true;
@@ -175,7 +184,6 @@ async function verify(context, facts, run) {
     assert.equal(await panel.count(), 0, 'the linked Ask is beyond the recent page');
     const reply = view.getByRole('textbox', { name: 'Reply', exact: true });
     const status = view.locator('#inline-dossier-reply-state');
-    const target = view.locator('#inline-dossier-reply-target');
     const writable = () => page.waitForFunction(() => document.querySelector('.sheet-dossier-reply textarea')?.readOnly === false);
     const reference = id => ({ kind: 'message', id });
     const editor = id => facts.api.view('editor_state', { source_ref: reference(id), topic_id: facts.topic });
@@ -184,11 +192,16 @@ async function verify(context, facts, run) {
     await reply.fill('Keep this separate draft.');
     await status.getByText('Saved to Theseus', { exact: true }).waitFor();
     const url = page.url();
-    await cover.getByRole('button', { name: 'Other…', exact: true }).press('Enter');
-    await target.filter({ hasText: /Which route should we check first/ }).waitFor();
+    assert.equal(await cover.getByRole('button', { name: options[0], exact: true }).count(), 0);
+    const otherReply = cover.getByRole('button', { name: 'Other…', exact: true });
+    await otherReply.scrollIntoViewIfNeeded();
+    const capture = out + '/edited-ask-' + run.width + '-' + run.theme + '.png';
+    await page.screenshot({ path: capture, animations: 'disabled' });
+    captures.push(capture);
+    await otherReply.press('Enter');
+    await target.filter({ hasText: revised }).waitFor();
     await writable();
     assert.equal(page.url(), url);
-    assert.match(await target.innerText(), /Which route should we check first/);
     assert.equal(await reply.inputValue(), '');
     assert.equal((await editor(newest)).draft?.body, 'Keep this separate draft.');
     const words = 'Let’s compare both routes tomorrow.';
@@ -288,6 +301,7 @@ try {
   const variants = [390, 1280].flatMap(width => ['light', 'dark'].flatMap(theme =>
     ['topic=t1', 'workspace=w1'].map((route, index) => ({ width, theme, route, goAhead: (theme === 'dark') === Boolean(index) }))));
   const extra = ['ineligible', 'stale', 'other'].map(mode => ({ width: 1280, theme: 'light', route: 'topic=t1', mode }));
+  extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'other' });
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });
