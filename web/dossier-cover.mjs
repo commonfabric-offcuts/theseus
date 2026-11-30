@@ -18,6 +18,7 @@ import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
 import { composeFormattedWords, formatNodes, inlineNodes, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
+import { releaseChart } from './release-chart.mjs';
 import { coverSectionNodes, coverDisclosure } from './cover-sections.mjs';
 
 const element = (doc, tag, className, text) => {
@@ -427,10 +428,10 @@ export function coverSheet(doc, cover, context, previous = null) {
   }
   if (cover.stands) {
     const words = element(doc, 'span', 'cover-words cover-stands');
-    const nodes = literalHTMLNodes(cover.stands, doc);
-    // Complete HTML covers retain their existing isolated fence contract.
-    // Plain paragraphs retain their literal node and pixels, including LF.
-    if (!nodes.some(node => node.className === 'html-block' || node.className === 'html-source')) {
+    const nodes = literalHTMLNodes(cover.stands, doc, releaseChart);
+    // Cover fences retain their literal surrounding text, including LF.
+    // Without a rendered fence, ordinary cover prose uses the existing formatting.
+    if (!nodes.some(node => ['html-block', 'html-source', 'dev-release-charts'].some(name => node.classList?.contains(name)))) {
       const inline = inlineNodes(cover.stands, { doc });
       const plain = inline.every(node => node.nodeType === 3) &&
         inline.map(node => node.textContent).join('') === cover.stands &&
