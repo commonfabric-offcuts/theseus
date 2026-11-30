@@ -58,19 +58,28 @@ try {
       await activate(sheet.getByRole('tab', { name: 'Search' }));
       const input = sheet.locator('#inline-search-query');
       const status = sheet.locator('#inline-search-status');
+      const scopeLine = sheet.locator('#inline-search-scope');
       const options = sheet.getByRole('option');
+      await input.fill('tag:fern');
+      await status.filter({ hasText: 'Nothing in Isolated wiring is tagged “fern”.' }).waitFor();
+      assert.equal(await options.count(), 0);
+      await page.screenshot({ path: join(out, label + '-unused.png'), animations: 'disabled' });
+
       await input.fill('tag:"Seed orders" fern');
-      await status.filter({ hasText: 'No matching dossiers tagged “Seed orders” in Isolated wiring.' }).waitFor();
+      await status.filter({ hasText: 'Nothing tagged “Seed orders” in Isolated wiring matches “fern”.' }).waitFor();
       assert.equal(await options.count(), 0);
       await page.screenshot({ path: join(out, label + '-empty.png'), animations: 'disabled' });
 
       await input.fill('tag:"Seed orders" greenhouse');
       const result = options.filter({ hasText: 'Spring greenhouse orders' });
       await result.waitFor();
+      assert.equal(await scopeLine.textContent(), 'In Isolated wiring · tagged “Seed orders” · matching “greenhouse”');
+      assert.equal(await scopeLine.isVisible(), true);
       assert.equal(await options.count(), 1);
       assert.equal(await options.filter({ hasText: 'Autumn greenhouse orders' }).count(), 0);
       assert.equal(await result.locator('mark', { hasText: 'greenhouse' }).count(), 1);
       assert.deepEqual(calls.map(call => [call.query, call.workspace_id]), [
+        ['tag:fern', 'w1'],
         ['tag:"Seed orders" fern', 'w1'],
         ['tag:"Seed orders" greenhouse', 'w1'],
       ]);

@@ -75,7 +75,7 @@ def tag_filter(query):
             if bare == '' and query[end] == '"':
                 raise Refusal('INVALID_ARGUMENT', 'Close the quoted search phrase')
             raise Refusal('INVALID_ARGUMENT', 'Put a space after the tag name')
-        words = (query[:part.start()] + ' ' + query[end:]).strip()
+        words = ' '.join(piece for piece in (query[:part.start()].rstrip(), query[end:].lstrip()) if piece)
         if any(other.lastindex is not None for other in TAG_PARTS.finditer(words)):
             raise Refusal('INVALID_ARGUMENT', 'Search for one tag at a time')
         return (phrase if phrase is not None else bare), words

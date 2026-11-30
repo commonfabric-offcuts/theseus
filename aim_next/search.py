@@ -331,7 +331,7 @@ class Search:
         groups = {kind: {} for kind in ((cursor[0],) if cursor else kinds)}
         answer = {'instance_id': self.instance_id, 'query': query, 'scope': scope, 'partial': False, 'groups': []}
         if tag is not None:
-            answer['tag'] = tag
+            answer.update(tag=tag, tag_words=words)
         if not groups:
             return answer
         sources = set(groups)

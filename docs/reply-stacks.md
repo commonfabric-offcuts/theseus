@@ -1223,6 +1223,7 @@ tags are absent. Only a person can use the tag filter.
 
 Core seeks the reader’s tag index with a 1,536-dossier cap. It then reads
 search documents for those dossiers’ visible members under the existing
-search time and result limits. The sheet marks a partial answer and offers
-the outcome’s name in the empty state. The existing search request carries
-the whole query.
+search time and result limits. The sheet marks a partial answer and names
+the outcome, tag and any search words above the results. The empty state
+also names the words when the search included them. The existing search
+request carries the whole query.
