@@ -17,6 +17,7 @@ from .effects_watch import NativeWatch
 from .profile import ProfileError, load_profile
 from .seat_host import SeatHost
 from .runner_faults import describe as safe_fault
+from .owner_signal_transport import SignalTransport
 
 
 _UNCONFIRMED_WATCHES = []
@@ -68,7 +69,7 @@ class EffectsLoop:
     """
     def __init__(self, profile, store, guard, watch, routes, *, selected_executable,
                  resume_version=None, resume_reason=None, clock=None, emit=None, hosted=frozenset(), host_log=None,
-                 seat_directory=None, operator_routes=None, seat_template=None):
+                 seat_directory=None, operator_routes=None, seat_template=None, owner_signal=None):
         self.profile, self.store, self.guard, self.watch = profile, store, guard, watch
         self.routes = dict(routes)
         # Only these actors are ever claimed; people and unrouted agents stay pending.
@@ -88,8 +89,11 @@ class EffectsLoop:
         self.read_floor = 0.0
         self.dirty_at = None
         self.last_hint_read = -float('inf')
-        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule')}
+        self.gates = {key:0.0 for key in ('acquire','renew','claim','schedule','signal')}
         self.busy_counts = {key:0 for key in self.gates}
+        self.owner_signal = owner_signal
+        self.signal_due = self.signal_batch = self.signal_outcome = None
+        self.signal_poll_at = 0.0
         self.force_renew = False
         self.short_seen = False
         self.short_at = 0.0
@@ -194,7 +198,7 @@ class EffectsLoop:
         except Exception as error:
             # A hosted claim stays outstanding while its RPC runs; renewals and
             # schedule reads go on beside it with the same pacing.
-            if ((self.outstanding is None or action in ('renew','schedule')) and getattr(error,'code',None)=='DATABASE_BUSY'
+            if ((self.outstanding is None or action in ('renew','schedule','signal')) and getattr(error,'code',None)=='DATABASE_BUSY'
                     and getattr(error,'retryable',False) is True and self._cleanup_known(error)):
                 count = self.busy_counts[action]
                 self.gates[action] = self.clock.monotonic()+min(2**min(count,6),60)
@@ -270,6 +274,7 @@ class EffectsLoop:
             raise LoopFault()
         # A diagnostic read never supplies or changes the held token/lease.
         self.due = value['next_due_ms']
+        self.signal_due = value.get('owner_signal_due_ms')
         if self.host is not None: self.host.apply_controls(value.get('hosted_controls', {}))
         self.read_needed = False
         self.reconcile_at = self.clock.monotonic()+60
@@ -548,6 +553,54 @@ class EffectsLoop:
                      0 if self.read_needed else float('inf'))
         return max(wanted,self.gates['schedule'],self.read_floor)
 
+    def _signal_at(self, now, wall):
+        if self.owner_signal is None or self.token is None or self.watch.stopped:
+            return float('inf')
+        if self.signal_batch is not None:
+            return max(self.signal_poll_at, self.gates['signal'])
+        if self.signal_due is None:
+            return float('inf')
+        return max(now + (self.signal_due - wall) / 1000, self.gates['signal'])
+
+    def _signal_tick(self, now, wall):
+        if self.signal_batch is None:
+            result = self._preclaim('signal', lambda: self.store.claim_owner_signal(
+                self.guard, self.token, self.owner_signal.origin))
+            if result is None:
+                return None
+            stopped = self._paused_or_lost(result)
+            if stopped:
+                return stopped
+            if result.get('status') not in ('claimed', 'idle'):
+                raise LoopFault()
+            self.signal_due = None
+            self.signal_batch = result['batch']
+            self.signal_outcome = None
+            self.signal_poll_at = now
+            return None
+
+        batch = self.signal_batch
+        if self.signal_outcome is None:
+            try:
+                self.signal_outcome = self.owner_signal.advance(batch, wall)
+            except (OSError, ValueError, UnicodeError):
+                self.signal_outcome = 'unknown'
+            if self.signal_outcome is None:
+                self.signal_poll_at = now + 1
+                return None
+        result = self._preclaim('signal', lambda: self.store.finish_owner_signal(
+            self.guard, self.token, batch['id'], batch['attempt'], self.signal_outcome))
+        if result is None:
+            return None
+        stopped = self._paused_or_lost(result)
+        if stopped:
+            return stopped
+        if result.get('status') not in ('recorded', 'stale'):
+            raise LoopFault()
+        self.signal_batch = self.signal_outcome = self.signal_due = None
+        self.read_needed = True
+        return None
+
     def _renew_needed(self, now, wall):
         due = self.due is not None and self.due <= wall
         return now >= self.renew_at or (due and self.lease-wall<21000) or self.force_renew
@@ -613,13 +666,17 @@ class EffectsLoop:
                 if now >= self._read_at():
                     self._read(self.dirty_at is not None and now >= self.dirty_at)
                     continue
+                if now >= self._signal_at(now, wall):
+                    result = self._signal_tick(now, wall)
+                    if result: return result
+                    continue
                 if (self.token is not None and not renew and self.due is not None and self.due <= wall
                         and self.outstanding is None and not self.watch.stopped
                         and now >= max(self.gates['claim'],self.short_at)):
                     result = self._claim()
                     if result: return result
                     continue
-                deadlines = [self._read_at()]
+                deadlines = [self._read_at(), self._signal_at(now, wall)]
                 if self.seats is not None and self.seats.deadline is not None:
                     deadlines.append(self.seats.deadline)
                 if self.seats is not None and self.seats.next_deadline() is not None:
@@ -709,10 +766,15 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         watch = NativeWatch(profile.db_path)
         guard = store.runner_guard(runner_id)
         guard.__enter__()
+        try:
+            signal = SignalTransport.configured(profile)
+        except (OSError, TypeError, ValueError):
+            emit({'event': 'owner_signal_configuration_invalid'})
+            signal = None
         loop = EffectsLoop(profile,store,guard,watch,routes,
             selected_executable=executable,resume_version=resume_version,resume_reason=resume_reason,emit=emit,
             hosted=hosted,host_log=host_log,operator_routes=routes_path,seat_template=seat_template,
-            seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'))
+            seat_directory=host_dir or str(profile.db_path.parent / 'hosted-runner'), owner_signal=signal)
         result = loop.run()
     except (Exception,KeyboardInterrupt) as error:
         # Startup messages are fixed and contain no route/profile or exception

@@ -189,6 +189,27 @@ class EffectsRunnerCase(unittest.TestCase):
         self.assertEqual(self.sql('SELECT state,reason_code FROM runner_state'),[('paused',reason)])
         self.assertEqual(self.sql('SELECT count(*) FROM wake_results'),[(settled,)])
 
+    def test_a_committed_signal_batch_waits_a_minute_and_settles_in_the_runner(self):
+        self.create_topic()
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony')")
+            db.execute("INSERT INTO workspace_members VALUES ('w1','tony')")
+        created_at = self.clock.wall_ms()
+        topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
+        with mock.patch("aim_next.topic_state._now_ms", return_value=created_at):
+            result = self.command("topic.update", {"state": "waiting", "note": "Please decide", "waiting_on": ["tony"]},
+                                  target={"topic_id": "t1"}, expected={"topic_revision": topic["version"]})
+        self.assertEqual(result["status"], "committed", result)
+        self.wait.stop_at = 65
+        sender = SimpleNamespace(origin="https://example.ts.net", advance=mock.Mock(side_effect=[None, "sent"]))
+        self.assertEqual(self.loop(owner_signal=sender)["status"], "stopped")
+        self.assertEqual(sender.advance.call_count, 2)
+        first = sender.advance.call_args_list[0].args
+        self.assertGreaterEqual(first[1] - created_at, 60_000)
+        self.assertIn("Please decide https://example.ts.net/?topic=t1&message=", first[0]["body"])
+        self.assertEqual(self.sql("SELECT json_extract(value,'$.state'),json_extract(value,'$.attempt') "
+                                  "FROM metadata WHERE key GLOB 'owner_signal.sent.*'"), [("sent", 1)])
+
     def assert_busy_attempts(self, times, initial):
         # The actual lock releases halfway through the third backoff. The
         # injected clock makes the four attempts and their times deterministic.

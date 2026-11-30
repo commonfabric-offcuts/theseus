@@ -1191,6 +1191,19 @@ def main():
                         command("workspace.create", "hosted-controls-workspace", {"id":"hosted-workspace", "title":"Hosted controls", "team":["fixture-outside-agent"]})
                         command("opening.save", "hosted-controls-save", {"workspace_id":"hosted-workspace", "topic_id":"hosted-topic", "title":"Queued work", "participants":["fixture-outside-agent"], "body":"Keep this job until it is handled.", "attachments":[]}, {"opening_id":"hosted-opening"}, {"opening_revision":0})
                         command("opening.publish", "hosted-controls-publish", {}, {"opening_id":"hosted-opening"}, {"opening_revision":1})
+                    elif freshness and request["method"] == "owner_signal_preview":
+                        from aim_next import owner_signal
+                        current = store()
+                        with current.runner_guard("fixture-owner-signal") as guard:
+                            def preview(db, now):
+                                for state in ("retry", "unknown"):
+                                    key = owner_signal.ACTIVE + "fixture-" + state
+                                    if request["enabled"]:
+                                        owner_signal._write(db, key, {"state": state, "due_ms": now})
+                                    else:
+                                        db.execute("DELETE FROM metadata WHERE key=?", (key,))
+                                return {"ready": True}, True
+                            answer = current._effect(guard, preview)
                     elif freshness and request["method"] == "health":
                         # The fixture agent's wakes through Core's own runner acts, for
                         # the Health page (docs/health.md). "start" gives it a queue

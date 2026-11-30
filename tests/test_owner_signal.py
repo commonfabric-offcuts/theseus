@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+from pathlib import Path
+import shlex
 import sqlite3
+import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.owner_signal import SIGNAL_LIMIT, format_batch
+from aim_next.owner_signal_transport import SignalTransport, deliver
 from reader_fixture import ReaderCase
 
 
@@ -16,7 +22,9 @@ class OwnerSignalCase(ReaderCase):
             db.execute("INSERT INTO workspace_members VALUES ('w1','tony')")
 
     def notices(self):
-        return self.sql("SELECT topic_id,message_id,author_id,note FROM owner_signal_notices ORDER BY rowid")
+        return self.sql("SELECT json_extract(value,'$.topic_id'),json_extract(value,'$.message_id'),"
+                        "json_extract(value,'$.author_id'),json_extract(value,'$.note') FROM metadata "
+                        "WHERE key GLOB 'owner_signal.notice.*' ORDER BY rowid")
 
     def test_only_committed_asks_addressed_to_tony_create_notices(self):
         target = {"topic_id": "t1"}
@@ -58,6 +66,42 @@ class OwnerSignalCase(ReaderCase):
         self.assertEqual(len(self.notices()), 1)
         self.assertEqual(self.notices()[0][2:], ("owner", "A decision is needed"))
 
+    def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):
+        target = {"topic_id": "t1"}
+        origin = "https://example.ts.net:5193"
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
+            first = self.send("First decision", addressees=["tony"], intent="ask")["id"]
+            clock.return_value = 12_000
+            second = self.send("Second decision", addressees=["tony"], intent="ask")["id"]
+            with self.store.runner_guard("signal-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertEqual(self.store.runner_schedule([])["owner_signal_due_ms"], 70_000)
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+
+                clock.return_value = 70_000
+                batch = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertIn(f"message={first}", batch["body"])
+                self.assertTrue(batch["body"].endswith(f"message={second}"))
+                self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["batch"], batch)
+
+                def finish(attempt, outcome):
+                    return self.store.finish_owner_signal(guard, token, batch["id"], attempt, outcome)["status"]
+
+                self.assertEqual(finish(1, "not_sent"), "recorded")
+                health = self.store.view("tony", "health", {})
+                self.assertIn("owner_signal", health["red"])
+                self.assertEqual(health["owner_signal"]["retrying"], 1)
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+                clock.return_value = 130_000
+                retry = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertEqual((retry["id"], retry["attempt"], retry["body"]), (batch["id"], 2, batch["body"]))
+                self.assertEqual(finish(1, "sent"), "stale")
+                self.assertEqual(finish(2, "sent"), "recorded")
+                self.assertNotIn("owner_signal", self.store.view("tony", "health", {})["red"])
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+
 
 class SignalMessageTest(unittest.TestCase):
     def test_batched_aside_preserves_exact_reply_links(self):
@@ -83,3 +127,25 @@ class SignalMessageTest(unittest.TestCase):
         self.assertLessEqual(len(body), SIGNAL_LIMIT)
         for line, notice in zip(body.split(" | "), notices):
             self.assertTrue(line.endswith(f"{origin}/?topic={notice['topic_id']}&message={notice['message_id']}"))
+
+
+class SignalTransportTest(unittest.TestCase):
+    def test_a_new_runner_recovers_the_receipt_without_sending_twice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = root / "sender"
+            log = root / "deliveries"
+            script.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> " + shlex.quote(str(log))
+                              + "\nprintf 'sent: fixture applied\\n'\n")
+            script.chmod(0o700)
+            spool = root / "outbox"
+            job = spool / "abc-1"
+            job.mkdir(parents=True)
+            body = "Designer needs you: Please choose https://example.ts.net/?topic=t&message=m"
+            (job / "request").write_text(body)
+            deliver(job, script)
+            deliver(job, script)
+            new_runner = SignalTransport("https://example.ts.net", script, spool)
+            outcome = new_runner.advance({"id": "abc", "attempt": 1, "body": body}, int(time.time() * 1000))
+            self.assertEqual(outcome, "sent")
+            self.assertEqual(log.read_text().splitlines(), [body])

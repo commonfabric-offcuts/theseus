@@ -9,8 +9,9 @@ neither, so the Signal rule is stated here.
 
 Use [the supplied runtime and task paths](../runtime-roots.md) for the selected Theseus invocation and current task destinations.
 
-- Use Signal first when only Tony can answer, work waits on his word, a seat
-  or service goes quiet, or a time he holds slips. In Tony's account, run
+- The configured board sends Signal for Asks and work that starts waiting on
+  Tony. Use Signal yourself while board delivery is disabled, when a seat
+  or service goes quiet, or when a time he holds slips. In Tony's account, run
   `~/.local/bin/signal-fyi.sh "one line"`. It sends from the board's Signal
   number and prints `sent: … applied`. Keep the line under about 600
   characters and say where to read more. Put the detail on the board, and

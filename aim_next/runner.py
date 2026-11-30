@@ -5,7 +5,7 @@ import os
 import sqlite3
 import uuid
 
-from . import delivery
+from . import delivery, owner_signal
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold
@@ -842,6 +842,9 @@ class Runner:
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    due = owner_signal.next_due(db, delivery._now_ms())
+                    if due is not None:
+                        result["owner_signal_due_ms"] = due
                     return result
                 finally:
                     try:
@@ -854,6 +857,24 @@ class Runner:
             if runner_faults.busy(error):
                 raise RunnerError("DATABASE_BUSY", "Runner schedule is busy; retry the read", retryable=True) from error
             raise RunnerError("RUNNER_STORAGE_ERROR", "Runner schedule could not be confirmed") from error
+
+    def claim_owner_signal(self, guard, runner_token, origin):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            batch, changed = owner_signal.claim(db, now, origin)
+            return {"status": "claimed" if batch else "idle", "batch": batch}, changed
+        return self._effect(guard, action)
+
+    def finish_owner_signal(self, guard, runner_token, batch_id, attempt, outcome):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed = owner_signal.finish(db, now, batch_id, attempt, outcome)
+            return {"status": "recorded" if changed else "stale"}, changed
+        return self._effect(guard, action)
 
     def runner_status(self):
         from .store import _connect

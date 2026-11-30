@@ -22,6 +22,32 @@ export async function healthChecks({ check, page, until, control, view, facts, s
   const line = (shown, key) => shown.lines.find(item => item.key === key);
   const failingWhy = "the helper that puts a wake in the Codex app's queue failed (it exited with an error)";
 
+  await check('health Signal receipts and retries fit on phone and laptop in both themes', async () => {
+    await control({ method: 'owner_signal_preview', enabled: true });
+    try {
+      for (const width of [390, 1280]) {
+        for (const theme of ['light', 'dark']) {
+          const name = `owner-signal-${width}-${theme}`;
+          const p = await healthPage(name, { beforeNavigate: async q => {
+            await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+            await q.send('Emulation.setDeviceMetricsOverride', { width, height: 880, deviceScaleFactor: 1, mobile: width === 390 });
+          } });
+          const shown = await until(async () => {
+            const reading = await readPage(p);
+            return line(reading, 'owner-signal') ? reading : null;
+          }, 'Signal delivery appears in Health');
+          assert.match(shown.top.join(' '), /Signal to Tony.*1 awaiting retry.*1 with delivery unconfirmed/);
+          assert.match(line(shown, 'owner-signal').summary, /1 awaiting retry.*1 delivery unconfirmed/);
+          assert.equal((await readLink(p)).red, true);
+          assert.equal(await p.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true);
+          await shot(p, name);
+        }
+      }
+    } finally {
+      await control({ method: 'owner_signal_preview', enabled: false });
+    }
+  });
+
   await check('health hosted Stop and Continue preserve pending work across reloads', async () => {
     await control({method:'hosted_setup'});
     try {

@@ -13,6 +13,14 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Signal retries and unconfirmed receipts are visible in Health', () => {
+  const value = answer({ red: ['owner_signal'], owner_signal: { queued: 2, sending: 0, retrying: 1, unconfirmed: 1 } });
+  assert.match(healthProblems(value, { now: NOW })[0], /Signal to Tony.*1 awaiting retry.*1 with delivery unconfirmed/);
+  const line = healthLines(value, { now: NOW }).find(item => item.key === 'owner-signal');
+  assert.equal(line.bad, true);
+  assert.match(line.summary, /2 queued/);
+});
+
 test('the runner is a problem when Core says it is red, not by its state alone', () => {
   const stopped = answer({ runner: runner('stopped') });
   assert.deepEqual(healthProblems(stopped, { now: NOW }), [], 'a stopped runner Core does not call red is said on its line only');

@@ -75,6 +75,10 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     const waiting = routedWaiting.length ? ` ${plural(routedWaiting.length, 'agent has', 'agents have')} work waiting.` : '';
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
   }
+  if (red.has('owner_signal')) {
+    const signal = answer.owner_signal ?? {};
+    problems.push(`Signal to Tony has ${signal.retrying ?? 0} awaiting retry and ${signal.unconfirmed ?? 0} with delivery unconfirmed.`);
+  }
   // Agents that cannot be woken, grouped by when their failures began and why.
   const failing = agents.filter(agent => agent.failing).sort((a, b) => (a.failing.since_ms ?? 0) - (b.failing.since_ms ?? 0));
   const groups = [];
@@ -167,6 +171,16 @@ export function healthLines(answer, { now, feed } = {}) {
   if (runner.live && !runner.prior) runnerDetails.push('Core has no record of how its previous run ended.');
   if (!runner.live) runnerDetails.push('Wakes go out again once a runner takes the role; the supervisor brings it back on its own only after a crash it recorded.');
   lines.push({ group: 'Theseus', key: 'runner', label: 'Agent runner', summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
+  const signal = answer.owner_signal;
+  if (signal && (signal.queued || signal.sending || signal.retrying || signal.unconfirmed)) {
+    const summary = [[signal.queued, 'queued'], [signal.sending, 'sending'], [signal.retrying, 'awaiting retry'],
+      [signal.unconfirmed, 'delivery unconfirmed']].filter(([n]) => n).map(([n, words]) => `${count(n)} ${words}`).join(' · ');
+    const details = [];
+    if (signal.retrying) details.push('A rejected send will retry automatically.');
+    if (signal.unconfirmed) details.push('An unconfirmed receipt needs review.');
+    lines.push({ group: 'Theseus', key: 'owner-signal', label: 'Signal to Tony',
+      summary, details, bad: (answer.red ?? []).includes('owner_signal') });
+  }
   const server = answer.server;
   if (server) {
     const live = feedLost(feed) ? 'live updates lost' : server.live_feed ? 'live updates on' : 'no live updates';
