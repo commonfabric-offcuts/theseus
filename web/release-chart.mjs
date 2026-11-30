@@ -2,7 +2,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const MAX_RELEASES = 40;
 const MAX_PROJECTED = 10;
 const MAX_SOURCE = 32000;
-const HEIGHT = 166, TOP = 18, BOTTOM = 130, LEFT = 36, SLOT = 44;
+const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
 let hatchNumber = 0;
 const minutes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -15,6 +15,8 @@ const id = value => Number.isSafeInteger(value) && value >= 1;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
 const duration = value => value === null || Number.isFinite(value) && value >= 0;
 const positive = value => Number.isFinite(value) && value > 0;
+const minuteY = (value, cap) => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TOP);
+const minuteTicks = cap => [0, cap / 2, cap];
 const titleText = value => typeof value === 'string' && value.trim() && [...value].length <= 500;
 const itemSize = value => value === null || ['small', 'medium', 'large'].includes(value);
 
@@ -144,23 +146,20 @@ function trackMark(doc, chart, readout) {
 }
 
 function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, forecast) {
-  const boundary = LEFT + rows.length * SLOT;
+  const boundary = rows.length * SLOT;
   const right = boundary + (forecast?.rows.length ?? 0) * SLOT;
-  const width = right + LEFT;
   const height = auditRounds ? HEIGHT + 12 : HEIGHT;
-  const y = value => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TOP);
-  const chart = svg(doc, 'svg', { class: 'chart', width, height, viewBox: `0 0 ${width} ${height}`,
+  const y = value => minuteY(value, cap);
+  const chart = svg(doc, 'svg', { class: 'chart', width: right, height, viewBox: `0 0 ${right} ${height}`,
     role: 'group', 'aria-label': title });
   const hatch = auditRounds?.some(rounds => rounds > 1) ? holdPattern(doc, chart) : null;
   if (forecast) chart.append(svg(doc, 'rect', { class: 'release-chart-forecast-wash', x: boundary, y: 0,
     width: right - boundary, height, 'aria-hidden': 'true' }));
-  for (const tick of [0, cap / 2, cap]) {
-    const level = y(tick), label = minutes.format(tick);
-    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: LEFT, x2: right, y1: level, y2: level }),
-      svg(doc, 'text', { class: 'chart-tick', x: LEFT - 4, y: level + 3, 'text-anchor': 'end' }, label),
-      svg(doc, 'text', { class: 'chart-tick', x: right + 4, y: level + 3, 'text-anchor': 'start', 'aria-hidden': 'true' }, label));
+  for (const tick of minuteTicks(cap)) {
+    const level = y(tick);
+    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: 0, x2: right, y1: level, y2: level }));
   }
-  const cx = index => LEFT + (index + 0.5) * SLOT;
+  const cx = index => (index + 0.5) * SLOT;
   rows.forEach((row, index) => {
     const x = cx(index), value = row[field];
     const rounds = auditRounds?.[index], held = rounds > 1;
@@ -230,6 +229,58 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
     }
   }
   return chart;
+}
+
+function minuteScale(doc, cap, height, right) {
+  const ticks = minuteTicks(cap), labels = ticks.map(tick => minutes.format(tick));
+  const name = right ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': `Minute scale, ${labels.join(', ')}` };
+  const axis = svg(doc, 'svg', { class: 'release-chart-scale', width: SCALE_WIDTH, height,
+    viewBox: `0 0 ${SCALE_WIDTH} ${height}`, ...name });
+  for (const [index, tick] of ticks.entries()) {
+    axis.append(svg(doc, 'text', { class: 'chart-tick', x: right ? 4 : SCALE_WIDTH - 4, y: minuteY(tick, cap) + 3,
+      'text-anchor': right ? 'start' : 'end', 'aria-hidden': 'true' }, labels[index]));
+  }
+  return axis;
+}
+
+function plotFrame(doc, chart, cap, forecast) {
+  const frame = doc.createElement('div');
+  frame.className = 'release-chart-frame';
+  const scroller = doc.createElement('div');
+  scroller.className = 'release-chart-scroll';
+  const track = doc.createElement('div');
+  track.className = 'release-chart-track';
+  track.append(chart);
+  let tail = null;
+  if (forecast) {
+    tail = doc.createElement('span');
+    tail.className = 'release-chart-tail';
+    tail.setAttribute('aria-hidden', 'true');
+    track.append(tail);
+  }
+  scroller.append(track);
+  const height = chart.getAttribute('height');
+  frame.append(minuteScale(doc, cap, height, false), scroller, minuteScale(doc, cap, height, true));
+  return { frame, scroller, tail };
+}
+
+function openAtForecast(doc, frames, historyWidth, forecastWidth) {
+  const Resize = doc.defaultView?.ResizeObserver;
+  if (!Resize) return;
+  const [gap, lead] = frames;
+  const observer = new Resize(() => {
+    const width = gap.scroller.clientWidth;
+    if (!width) return;
+    const position = Math.max(0, (width + 2 * SCALE_WIDTH) / 3 - SCALE_WIDTH);
+    // Leave room to align even a short forecast at one third of the viewport.
+    const padding = Math.max(0, Math.ceil(width - position - forecastWidth));
+    for (const { tail } of frames) tail.style.width = `${padding}px`;
+    const travel = gap.scroller.scrollWidth - width;
+    gap.scroller.scrollLeft = historyWidth - position - travel;
+    lead.scroller.scrollLeft = gap.scroller.scrollLeft;
+    observer.disconnect();
+  });
+  observer.observe(gap.scroller);
 }
 
 function auditCaption(doc, rounds) {
@@ -303,7 +354,7 @@ export function releaseChart(source, doc) {
     summary.textContent = `Dev delivery across the last ${data.releases.length} releases, and the next ${times.length} projected.`;
     wrapper.append(summary);
   }
-  const scrollers = [];
+  const frames = [];
   for (const [title, field, cap, rolling] of [
     ['Minutes between releases', 'gap_minutes', data.gap_cap_minutes, true],
     ['Lead time per release (minutes)', 'lead_minutes', data.lead_cap_minutes, false],
@@ -314,11 +365,9 @@ export function releaseChart(source, doc) {
     heading.textContent = title;
     const audit = rolling ? null : rounds;
     if (audit) heading.append(auditCaption(doc, audit));
-    const scroller = doc.createElement('div');
-    scroller.className = 'release-chart-scroll';
-    scrollers.push(scroller);
     const chart = plot(doc, data.releases, labels, title, field, cap, rolling, audit, forecast);
-    scroller.append(chart);
+    const { frame, scroller, tail } = plotFrame(doc, chart, cap, forecast);
+    frames.push({ scroller, tail });
     const readoutArea = doc.createElement('div');
     readoutArea.className = 'release-chart-readout';
     readoutArea.setAttribute('aria-hidden', 'true');
@@ -333,17 +382,18 @@ export function releaseChart(source, doc) {
     readout.className = 'chart-readout';
     readoutArea.append(labelSpace, readout);
     trackMark(doc, chart, readout);
-    card.append(heading, scroller);
+    card.append(heading, frame);
     if (rolling) card.append(gapLegend(doc, forecast));
     if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));
     card.append(readoutArea);
     wrapper.append(card);
   }
-  const [gap, lead] = scrollers;
+  const [gap, lead] = frames.map(({ scroller }) => scroller);
   for (const [source, destination] of [[gap, lead], [lead, gap]]) {
     source.addEventListener('scroll', () => {
       if (destination.scrollLeft !== source.scrollLeft) destination.scrollLeft = source.scrollLeft;
     });
   }
+  if (forecast) openAtForecast(doc, frames, data.releases.length * SLOT, forecast.rows.length * SLOT);
   return wrapper;
 }

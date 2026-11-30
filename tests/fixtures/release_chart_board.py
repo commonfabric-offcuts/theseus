@@ -47,7 +47,7 @@ for release in range(116, 156):
                                        {'number': release + 400, 'title': archive_title, 'first_build_ms': None}]})
 
 output, scale, *chart_modes = sys.argv[1:]
-if chart_modes in (['audit'], ['audit-partial'], ['forecast']):
+if chart_modes in (['audit'], ['audit-partial'], ['forecast'], ['forecast-short']):
     DATA['version'] = 2
     first_pass = set(range(116, 124)) | {146, 148, 150, 151, 153, 155}
     for row in DATA['releases']:
@@ -56,11 +56,12 @@ if chart_modes in (['audit'], ['audit-partial'], ['forecast']):
         row['items'][1]['review_rounds'] = 1 if release in first_pass else 2 + release % 3
         if chart_modes == ['audit-partial']:
             row['items'][1]['review_rounds'] = {152: 4, 155: 1}.get(release)
-if chart_modes == ['forecast']:
+if chart_modes in (['forecast'], ['forecast-short']):
+    forecast_count = 1 if chart_modes == ['forecast-short'] else 10
     DATA.update(version=3, projected_at_ms=live + 35 * 60_000,
                 projected=[{'gap_minutes': 12 + index, 'items': [
                     {'number': 192 + index, 'title': 'Review the field notes', 'size': 'medium'}]}
-                    for index in range(10)])
+                    for index in range(forecast_count)])
     DATA['projected'][0]['items'].append({'number': 203, 'title': 'File the summary', 'size': None})
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)

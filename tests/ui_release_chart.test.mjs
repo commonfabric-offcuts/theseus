@@ -11,6 +11,7 @@ const snapshot = (rows = [row(1)]) => ({
   version: 1, kind: 'dev_releases', gap_cap_minutes: 60, lead_cap_minutes: 120, releases: rows,
 });
 const fence = data => '```theseus-chart\n' + JSON.stringify(data) + '\n```';
+const plots = cover => cover.querySelectorAll('svg').filter(node => node.getAttribute('class') === 'chart');
 
 test('release chart validation bounds the schema and rejects hostile or invalid values', () => {
   assert.deepEqual(parseReleaseChart(JSON.stringify(snapshot())), snapshot());
@@ -36,16 +37,20 @@ test('a cover draws capped values and a median from one inert release snapshot',
     { number: 3, title: 'Another item', first_build_ms: null },
   ] }), row(8)]);
   const cover = coverSheet(doc, { stands: `Before\n\n${fence(data)}\n\nAfter`, waiting: [] }, { nameOf: x => x });
-  const charts = cover.querySelectorAll('svg');
+  const charts = plots(cover);
   assert.equal(charts.length, 2);
-  for (const [chart, labels] of [[charts[0], ['0', '30', '60']], [charts[1], ['0', '60', '120']]]) {
-    const ticks = chart.querySelectorAll('text').filter(text => text.getAttribute('class') === 'chart-tick');
-    const left = ticks.filter(text => text.getAttribute('text-anchor') === 'end');
-    const right = ticks.filter(text => text.getAttribute('text-anchor') === 'start');
+  const frames = cover.querySelectorAll('.release-chart-frame');
+  for (const [frame, labels] of [[frames[0], ['0', '30', '60']], [frames[1], ['0', '60', '120']]]) {
+    const [leftScale, plot, rightScale] = frame.querySelectorAll('svg');
+    const left = leftScale.querySelectorAll('text'), right = rightScale.querySelectorAll('text');
+    assert.equal(leftScale.getAttribute('aria-label'), 'Minute scale, ' + labels.join(', '));
+    assert.equal(rightScale.getAttribute('aria-hidden'), 'true');
+    assert.equal(rightScale.getAttribute('aria-label'), null);
     assert.deepEqual(left.map(text => text.textContent), labels);
     assert.deepEqual(right.map(text => text.textContent), labels);
     assert.deepEqual(right.map(text => text.getAttribute('y')), left.map(text => text.getAttribute('y')));
-    assert.ok(right.every(text => text.getAttribute('aria-hidden') === 'true'));
+    assert.ok([...left, ...right].every(text => text.getAttribute('aria-hidden') === 'true'));
+    assert.ok(plot.querySelectorAll('text').every(text => text.getAttribute('class') !== 'chart-tick'));
   }
   const bar = node => node.querySelectorAll('rect').find(rect => rect.getAttribute('data-value') !== null);
   const stop = (chart, release) => chart.querySelectorAll('g').find(mark => mark.getAttribute('data-release') === release);
@@ -158,7 +163,7 @@ test('projected columns share the release axis and use the clamped forecast time
     projected(70, forecastItem(194, 'Compare the results', 'large')),
   ]);
   const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: x => x });
-  const [gap, lead] = cover.querySelectorAll('svg');
+  const [gap, lead] = plots(cover);
   const forecasts = chart => chart.querySelectorAll('g').filter(node => node.getAttribute('data-projected') !== null);
   const svgPart = (group, tag, style) => group.querySelectorAll(tag).find(node => node.getAttribute('class') === style);
   const labelTime = time => new Intl.DateTimeFormat(undefined, {
@@ -175,15 +180,15 @@ test('projected columns share the release axis and use the clamped forecast time
     assert.match(first.getAttribute('aria-label'), /Projected · #192 Check the records · medium · #193 File the summary · unsized · about .* · projected gap 10 min/);
     assert.equal(svgPart(chart, 'text', 'release-chart-forecast-stamp').textContent,
       'Projected at ' + labelTime(forecastAt));
-    assert.equal(svgPart(chart, 'line', 'release-chart-forecast-boundary').getAttribute('x1'), '124');
+    assert.equal(svgPart(chart, 'line', 'release-chart-forecast-boundary').getAttribute('x1'), '88');
   }
   const mark = stop => svgPart(stop, 'rect', 'release-chart-forecast-mark');
   assert.equal(mark(forecasts(gap)[0]).getAttribute('width'), '20');
   assert.equal(mark(forecasts(gap)[1]).getAttribute('height'), '112');
   assert.ok(forecasts(lead).every(stop => !mark(stop) && !svgPart(stop, 'circle', 'release-chart-round-ring')));
   const median = svgPart(gap, 'line', 'release-chart-forecast-median');
-  assert.equal(median.getAttribute('x1'), '102');
-  assert.equal(median.getAttribute('x2'), '190');
+  assert.equal(median.getAttribute('x1'), '66');
+  assert.equal(median.getAttribute('x2'), '154');
   assert.equal(median.getAttribute('y1'), median.getAttribute('y2'));
   assert.equal(svgPart(lead, 'line', 'release-chart-forecast-median'), undefined);
   assert.match(cover.querySelector('.release-chart-forecast-legend').text, /Projected, from the Next orderWhere the record ends/);
