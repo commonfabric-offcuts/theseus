@@ -51,7 +51,7 @@ try {
   const dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
   const words = dossier.locator('.cover-stands');
   const composer = page.locator(`#reply-${root}-composer`);
-  const field = composer.locator('textarea').first();
+  const field = composer.locator(`#reply-${root}-writing-body`);
   await page.locator('body[data-ready=true]').waitFor();
   assert.equal(await page.locator('html').getAttribute('data-look'), look === 'paper' ? 'paper' : null);
   assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
@@ -104,8 +104,8 @@ try {
   assert.equal(await field.inputValue(), opening);
   const label = composer.locator('.cover-quote-attribution');
   assert.equal(await label.textContent(), attribution);
-  assert.equal(await label.evaluate(node => node.nextElementSibling === node.parentElement.querySelector('textarea') &&
-    !node.isContentEditable), true);
+  assert.equal(await label.evaluate((node, fieldId) => node.nextElementSibling?.id === fieldId &&
+    !node.isContentEditable, `reply-${root}-writing-body`), true);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await field.evaluate(node => node.scrollTop), 0, 'the composer opens with the attribution visible');
   await page.screenshot({ path: artifact + '/inline-cover-quote.png' });
