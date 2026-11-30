@@ -1,6 +1,7 @@
 import { glyph } from './glyphs.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { readFailure } from './freshness.mjs';
+import { reloader } from './live.mjs';
 import { paintRemoval } from './message-removal.mjs';
 
 const element = (doc, tag, className, text) => {
@@ -18,6 +19,7 @@ export class ArchiveTrash {
     this.rows = new Map();
     this.records = new Map();
     this.removals = new Map();
+    this.refreshUnread = reloader(() => this.readUnread());
     this.epoch = 0;
     this.confirmedEmpty = false;
     this.root = element(doc, 'details', 'archive-trash');
@@ -64,6 +66,29 @@ export class ArchiveTrash {
     return this.load();
   }
 
+  async readUnread() {
+    const cursors = this.loadedCursors;
+    const current = () => this.visible && this.root.open && this.loadedCursors === cursors;
+    if (!current()) return;
+    await this.attempt?.done;
+    if (!current() || !this.rows.size) return;
+
+    // Read only the pages the open fold has loaded. Updating the badges in
+    // place keeps the cursor, open menu and keyboard focus where they are.
+    const items = [];
+    for (const cursor of cursors) {
+      const page = await this.read(cursor);
+      if (!current()) return;
+      items.push(...page.items);
+    }
+    await this.afterRead();
+    if (!current()) return;
+    for (const item of items) {
+      const row = this.rows.get(item.message_id);
+      if (row && !item.withheld) this.paintUnread(row, item.unread);
+    }
+  }
+
   learnStar({ message_id, starred, star_revision }) {
     const record = this.records.get(message_id);
     if (!record || record.star_revision > star_revision) return;
@@ -91,6 +116,7 @@ export class ArchiveTrash {
     this.menuOwner?.close(false); this.menuOwner = null;
     this.attempt = null;
     this.cursor = null;
+    this.loadedCursors = [];
     this.loaded = false;
     this.loadedAt = null;
     this.failed = false;
@@ -118,9 +144,28 @@ export class ArchiveTrash {
     paintRemoval(row, { removal }, this.doc);
   }
 
+  paintUnread(row, count) {
+    const action = row.querySelector('.archive-trash-action');
+    const host = action ?? row;
+    let badge = host.querySelector('.shelf-new');
+    const fresh = count ? `${count} new` : '';
+    if (!fresh) badge?.remove();
+    else {
+      if (!badge) {
+        badge = element(this.doc, 'span', 'shelf-new');
+        host.insertBefore(badge, host.querySelector('.archive-trash-more-symbol'));
+      }
+      badge.textContent = fresh;
+    }
+    action?.setAttribute('aria-label', 'Actions for ' + row.title + (fresh ? `, ${fresh}` : ''));
+  }
+
   async load() {
     if (!this.visible || !this.root.open || this.attempt || this.loaded && this.cursor === null) return;
     const attempt = {}, focused = this.doc.activeElement === this.more;
+    let finish;
+    attempt.done = new Promise(resolve => { finish = resolve; });
+    const cursor = this.cursor;
     if (!this.loaded) {
       this.loadedAt = this.epoch;
       this.confirmedEmpty = false;
@@ -130,7 +175,7 @@ export class ArchiveTrash {
     this.paint();
     const current = () => this.visible && this.root.open && this.attempt === attempt;
     try {
-      const page = await this.read(this.cursor);
+      const page = await this.read(cursor);
       await this.afterRead();
       if (!current()) return;
       for (const item of page.items) {
@@ -143,17 +188,13 @@ export class ArchiveTrash {
         const words = element(this.doc, 'span', 'archive-trash-title', title);
         words.dataset.sourceExcerpt = String(!name && Boolean(excerpt));
         const icon = glyph('trash', this.doc, 13);
-        const fresh = item.unread ? `${item.unread} new` : '';
-        const content = [icon, words];
-        if (fresh) content.push(element(this.doc, 'span', 'shelf-new', fresh));
         if (this.act) {
           const action = element(this.doc, 'button', 'archive-trash-action');
           action.type = 'button';
           action.setAttribute('aria-haspopup', 'menu');
-          action.setAttribute('aria-label', 'Actions for ' + title + (fresh ? `, ${fresh}` : ''));
           const more = element(this.doc, 'span', 'archive-trash-more-symbol');
           more.setAttribute('aria-hidden', 'true');
-          action.append(...content, more);
+          action.append(icon, words, more);
           row.append(action); row.dataset.id = item.message_id;
           this.records.set(item.message_id, item);
           action.onclick = () => this.menu(action, item);
@@ -165,11 +206,13 @@ export class ArchiveTrash {
             if (!(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') || event.ctrlKey || event.altKey || event.metaKey) return;
             event.preventDefault(); this.menu(action, item);
           };
-        } else row.append(...content);
+        } else row.append(icon, words);
+        this.paintUnread(row, item.unread);
         this.paintTerminal(row, removal);
         this.rows.set(item.message_id, row);
         this.list.append(row);
       }
+      this.loadedCursors.push(cursor);
       this.cursor = page.next_cursor;
       this.loaded = true;
     } catch (error) {
@@ -181,9 +224,11 @@ export class ArchiveTrash {
         this.list.replaceChildren();
         this.loaded = false;
         this.cursor = null;
+        this.loadedCursors = [];
       }
       this.failed = true;
     } finally {
+      finish();
       if (current()) {
         this.attempt = null;
         this.paint();
