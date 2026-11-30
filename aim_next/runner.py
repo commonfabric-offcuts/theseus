@@ -842,9 +842,10 @@ class Runner:
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
-                    due = owner_signal.next_due(db, delivery._now_ms())
-                    if due is not None:
-                        result["owner_signal_due_ms"] = due
+                    if owner_signal.activation_ms(self.path, self.instance_id) is not None:
+                        due = owner_signal.next_due(db, delivery._now_ms())
+                        if due is not None:
+                            result["owner_signal_due_ms"] = due
                     return result
                 finally:
                     try:
@@ -867,9 +868,14 @@ class Runner:
             ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
             if ownership != "running":
                 return {"status": ownership}, False
+            activation = owner_signal.activation_ms(self.path, self.instance_id)
+            if activation is None:
+                return {"status": "idle", "batch": None}, False
+
             def actionable(topic, message):
                 return self._owner_signal_actionable(db, topic, message)
-            batch, changed = owner_signal.claim(db, now, origin, actionable)
+            cutoff = max(activation, now - owner_signal.MAX_NOTICE_AGE_MS)
+            batch, changed = owner_signal.claim(db, now, origin, actionable, cutoff)
             return {"status": "claimed" if batch else "idle", "batch": batch}, changed
         return self._effect(guard, action)
 
@@ -885,10 +891,15 @@ class Runner:
                 authority.verify()
                 self._check_instance(db)
 
+                activation = owner_signal.activation_ms(self.path, self.instance_id)
+                if activation is None:
+                    return take_fence(), None
+
                 def actionable(topic, message):
                     return self._owner_signal_actionable(db, topic, message)
 
-                body = owner_signal.startable_body(db, batch_id, attempt, origin, actionable)
+                cutoff = max(activation, delivery._now_ms() - owner_signal.MAX_NOTICE_AGE_MS)
+                body = owner_signal.startable_body(db, batch_id, attempt, origin, actionable, cutoff)
                 return take_fence(), body
             finally:
                 db.close()

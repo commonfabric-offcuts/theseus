@@ -1098,7 +1098,8 @@ class Pipeline(PieceFreezes):
         if ask is not None:
             source = db.execute("SELECT m.topic_id,w.owner_id FROM messages m JOIN topics t ON t.id=m.topic_id "
                                 "JOIN workspaces w ON w.id=t.workspace_id WHERE m.id=?", (ask,)).fetchone()
-            owner_signal.record_ask(db, source["topic_id"], ask, actor, (source["owner_id"],), ms)
+            owner_signal.record_ask(db, source["topic_id"], ask, actor, (source["owner_id"],), ms,
+                                    db_path=self.path, instance_id=self.instance_id)
 
     def _leave(self, db, actor, entry, outcome, ms, note=""):
         """Closes an open entry, saying who left it and how."""

@@ -320,7 +320,12 @@ at startup. The operator-owned JSON has the instance's `instance_id`, the
 board's HTTPS `origin`, and the absolute `script` path to the board account's
 `signal-fyi.sh`. Disposable instances can use a fixture sender.
 
-Core records committed Asks to Tony and new explicit waits. The runner groups
+Core records committed Asks to Tony and new explicit waits when the instance
+has valid sender settings. This keeps instances without a sender from
+accumulating notices they cannot deliver. Health omits Signal on those
+instances. After enabling or replacing the sender settings, queued notices
+from before the settings were written or installed are retired. The runner
+also retires notices older than 24 hours before sending. The runner groups
 notices from the first minute into as few Signals as fit the sender's character
 limit. Each notice keeps its reply link. Core records a send after the worker
 saves the script's receipt. Confirmed failures retry with backoff. Health shows

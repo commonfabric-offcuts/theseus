@@ -645,7 +645,7 @@ class Health:
         from .wake_health import PARKED_AFTER
         routes = self._health_routes(db) if routes is None else routes
         reds = {}
-        if owner_signal.has_retry(db):
+        if owner_signal.activation_ms(self.path, self.instance_id) is not None and owner_signal.has_retry(db):
             reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
         light = dict(self._runner_light(db, now))
         if not light["live"]:
@@ -933,10 +933,13 @@ class Health:
                        "check": _release_check(measured), "train": _release_train(measured, attached),
                        "scoped": _release_scoped(measured, attached)}
         schema = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
-        return {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
+        answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "machine": (self._machine or machine_load)(), "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now),
-                "longest_database_write": longest_write(self.path), "owner_signal": owner_signal.health(db)}
+                "longest_database_write": longest_write(self.path)}
+        if owner_signal.activation_ms(self.path, self.instance_id) is not None:
+            answer["owner_signal"] = owner_signal.health(db)
+        return answer
 
 
 def report_lines(answer, at):

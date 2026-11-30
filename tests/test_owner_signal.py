@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shlex
 import subprocess
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.health import report_lines
-from aim_next.owner_signal import SIGNAL_LIMIT, format_batch
+from aim_next.owner_signal import MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, activation_ms, format_batch
 from aim_next.owner_signal_transport import SignalTransport, deliver
 from reader_fixture import ReaderCase
 
@@ -23,6 +24,22 @@ class OwnerSignalCase(ReaderCase):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony')")
             db.execute("INSERT INTO workspace_members VALUES ('w1','tony')")
+        self.sender_config = self.path.parent / "owner-signal.json"
+        self.configure_sender()
+        activation = patch("aim_next.owner_signal.activation_ms", side_effect=self.fixture_activation)
+        activation.start()
+        self.addCleanup(activation.stop)
+
+    def fixture_activation(self, db_path, instance_id):
+        # Most cases use a clock close to zero and test the queue's transitions.
+        return 0 if activation_ms(db_path, instance_id) is not None else None
+
+    def configure_sender(self):
+        script = self.path.parent / "signal-fixture.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o700)
+        self.sender_config.write_text(json.dumps({"instance_id": "test-instance",
+                                                  "origin": "https://example.ts.net", "script": str(script)}))
 
     def notices(self):
         return self.sql("SELECT json_extract(value,'$.topic_id'),json_extract(value,'$.message_id'),"
@@ -68,6 +85,66 @@ class OwnerSignalCase(ReaderCase):
         revision = self.store.view(actor, "topic", target)["topic"]["version"]
         return self.committed(self.command("topic.update", args, target=target,
                                            expected={"topic_revision": revision}, actor=actor))
+
+    def test_no_sender_preserves_asks_and_waits_without_queuing_or_showing_signal(self):
+        self.sender_config.unlink()
+        waiting = self.set_state({"state": "waiting", "note": "May we ship?", "waiting_on": ["tony"]})
+        ask = self.ask("A separate decision")
+        for message in (waiting["wait_message_id"], ask):
+            source = self.source({"kind": "message", "id": message}, actor="tony")
+            self.assertEqual(source["question"]["waiting_on"], ["tony"])
+        self.assertEqual(self.notices(), [])
+        self.sender_config.write_text("{invalid settings")
+        self.ask("A decision with invalid sender settings")
+        self.assertEqual(self.notices(), [])
+        health = self.store.view("tony", "health", {})
+        self.assertNotIn("owner_signal", health)
+        self.assertNotIn("owner_signal", health["red"])
+        self.assertFalse(any("Signal to Tony" in line for line in report_lines(health, str)))
+        self.assertNotIn("owner_signal_due_ms", self.store.runner_schedule([]))
+
+    def test_enabling_sender_retires_legacy_pending_and_only_claims_new_notices(self):
+        origin = "https://example.ts.net"
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                patch("aim_next.owner_signal.activation_ms", wraps=activation_ms):
+            legacy = self.ask("A queued notice predating sender activation")
+            self.sender_config.unlink()
+            self.ask("A decision while the sender is absent")
+            self.assertNotIn("owner_signal", self.store.view("tony", "health", {}))
+            self.assertEqual(self.notices(), [("t1", legacy, "owner")])
+
+            self.configure_sender()
+            activated = activation_ms(self.path, "test-instance")
+            clock.return_value = activated + 1
+            current = self.ask("A fresh decision with a sender")
+            with self.store.runner_guard("signal-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+                archived = self.sql("SELECT json_extract(value,'$.retired') FROM metadata WHERE key=?",
+                                    ("owner_signal.notice.ask:" + legacy,))
+                self.assertEqual(archived, [(1,)])
+                clock.return_value += 60_000
+                batch = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertEqual(batch["notice_ids"], ["ask:" + current])
+                self.assertNotIn(legacy, batch["body"])
+
+    def test_configured_sender_retires_expired_notices_before_batching_fresh_ones(self):
+        origin = "https://example.ts.net"
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
+            old = self.ask("An old pending question")
+            clock.return_value += MAX_NOTICE_AGE_MS + 1
+            new = self.ask("A current pending question")
+            with self.store.runner_guard("signal-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+                self.assertEqual(len(self.notices()), 2)
+                clock.return_value += 60_000
+                batch = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertEqual(batch["notice_ids"], ["ask:" + new])
+                self.assertNotIn(old, batch["body"])
 
     def test_a_said_wait_creates_one_exact_reply_target_and_a_reply_closes_it(self):
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='agent-a'"), [(0,)])
@@ -233,12 +310,13 @@ class OwnerSignalCase(ReaderCase):
             ran = subprocess.run(argv, capture_output=True, text=True, timeout=10)
             self.assertEqual(ran.returncode, 0, ran.stderr)
 
-        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+        start = int(time.time() * 1000) + 10_000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
                 patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
             self.ask("Eligible question")
             with self.store.runner_guard("signal-worker-fixture") as guard:
                 token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
-                clock.return_value = 70_000
+                clock.return_value = start + 60_000
                 valid = self.store.claim_owner_signal(guard, token, origin)["batch"]
                 run_worker(prepare_worker(valid, clock.return_value))
                 self.assertEqual(transport.advance(valid, clock.return_value), "sent")
@@ -246,12 +324,12 @@ class OwnerSignalCase(ReaderCase):
                 self.store.finish_owner_signal(guard, token, valid["id"], 1, "sent")
 
                 ask = self.ask("These words must stay on the board")
-                clock.return_value = 129_999
+                clock.return_value = start + 119_999
                 self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
-                clock.return_value = 130_000
+                clock.return_value = start + 120_000
                 first = self.store.claim_owner_signal(guard, token, origin)["batch"]
                 self.store.finish_owner_signal(guard, token, first["id"], 1, "not_sent")
-                clock.return_value = 190_000
+                clock.return_value = start + 180_000
                 retry = self.store.claim_owner_signal(guard, token, origin)["batch"]
                 argv = prepare_worker(retry, clock.return_value)
 

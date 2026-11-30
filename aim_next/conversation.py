@@ -521,7 +521,8 @@ class Conversation:
                 waited += self._ask(db, topic, actor, message_id, sent_ms, snapshot["addressees"])
         if not record_only:
             if intent == "ask":
-                owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms)
+                owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,
+                                        db_path=self.path, instance_id=self.instance_id)
             self._sync_linked_attention(db, topic, actor)
         version = self._touch_topic(db, topic)
         for question in superseded:
