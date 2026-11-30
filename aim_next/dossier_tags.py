@@ -4,6 +4,7 @@ import unicodedata
 
 from .contract import READABLE, Refusal, _json, _revision
 from .delivery import _now_ms
+from .message_edit import words
 
 
 TAG_SCHEMA = [
@@ -64,6 +65,9 @@ TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM target_tags) OR EXISTS (SELECT 1 FR
 MAX_TAGS = 20
 MAX_NAMES = 1000
 NAME_LENGTH = 40
+TAG_FOLD_HEADS = 6
+TAG_FOLD_PAGE = 24
+TAG_FOLD_COUNT = 100
 PLACE_NAMES = frozenset({"starred", "star", "archived", "archive", "trash"})
 DOSSIER_LIMIT_WORDS = "A dossier holds up to 20 tags. Remove one to add another."
 OUTCOME_LIMIT_WORDS = "{title} has 1,000 tags in use, the most it holds. Use one of them, or take one you no longer use off its dossiers."
@@ -91,6 +95,16 @@ def _prefix_end(prefix):
         if point < 0x10FFFF:
             return prefix[:index] + chr(0xE000 if point == 0xD7FF else point + 1)
     return None
+
+
+def _fold_cursor(value):
+    if value is None:
+        return None, ""
+    if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int
+            or not 0 <= value[0] < 2**63 or not isinstance(value[1], str)
+            or not 1 <= len(value[1]) <= 3 * NAME_LENGTH):
+        raise Refusal("INVALID_ARGUMENT", "Invalid tag fold cursor")
+    return value
 
 
 def _act_version(db):
@@ -138,6 +152,66 @@ class DossierTags:
     def _tag_reader(self, db, actor):
         if self._actor_kind(db, actor) != "human":
             raise Refusal("FORBIDDEN", "Dossier tags belong to their reader")
+
+    def _topic_tag_folds(self, db, actor, topic, cursor=None, limit=TAG_FOLD_HEADS):
+        last_used, last_key = _fold_cursor(cursor)
+        params = {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"],
+                  "last": last_used, "key": last_key, "limit": limit + 1}
+        # At most one ordered seek per name in use, irrespective of how many
+        # assignments remain on the topic. Limit the count separately.
+        rows = db.execute(
+            "WITH used AS MATERIALIZED ("
+            " SELECT n.name_key AS key,n.name,(SELECT g.changed_ms"
+            " FROM target_tags g INDEXED BY target_tags_scope"
+            " WHERE g.actor_id=n.actor_id AND g.workspace_id=n.workspace_id AND g.topic_id=:topic"
+            " AND g.target_kind='dossier' AND g.state!='cleared' AND g.state='applied' AND g.name_key=n.name_key"
+            " ORDER BY g.changed_ms DESC LIMIT 1) AS last_used"
+            " FROM tag_names n INDEXED BY tag_names_prefix"
+            " WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.dossier_count>0)"
+            " SELECT * FROM used WHERE last_used IS NOT NULL AND"
+            " (:last IS NULL OR last_used<:last OR (last_used=:last AND key>:key))"
+            " ORDER BY last_used DESC,key LIMIT :limit", params).fetchall()
+        items = []
+        for row in rows[:limit]:
+            count = db.execute(
+                "SELECT count(*) FROM (SELECT 1 FROM target_tags INDEXED BY target_tags_applied"
+                " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
+                " AND target_kind='dossier' AND name_key=:key AND state='applied' LIMIT :sample)",
+                dict(params, key=row["key"], sample=TAG_FOLD_COUNT + 1)).fetchone()[0]
+            items.append(dict(row, count=min(count, TAG_FOLD_COUNT), count_more=count > TAG_FOLD_COUNT))
+        next_cursor = [items[-1]["last_used"], items[-1]["key"]] if len(rows) > limit else None
+        return {"items": items, "next_cursor": next_cursor}
+
+    def _view_dossier_topic_tags(self, db, actor, args):
+        self._tag_reader(db, actor)
+        topic = self._topic(db, actor, args.get("topic_id"))
+        return dict(self._topic_tag_folds(db, actor, topic, args.get("cursor"), TAG_FOLD_PAGE),
+                    instance_id=self.instance_id, topic_id=topic["id"])
+
+    def _view_dossier_tagged(self, db, actor, args):
+        self._tag_reader(db, actor)
+        topic = self._topic(db, actor, args.get("topic_id"))
+        _, key = _tag_name(args.get("name"))
+        cursor = args.get("cursor", 2**63 - 1)
+        if type(cursor) is not int or not 0 < cursor < 2**63:
+            raise Refusal("INVALID_ARGUMENT", "Invalid tagged dossier cursor")
+        rows = db.execute(
+            "WITH tagged AS MATERIALIZED (SELECT target_id,target_seq"
+            " FROM target_tags INDEXED BY target_tags_applied"
+            " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
+            " AND target_kind='dossier' AND name_key=:key AND state='applied' AND target_seq<:cursor"
+            " ORDER BY target_seq DESC,target_id LIMIT :limit)"
+            " SELECT t.target_id AS message_id,t.target_seq AS seq,m.author_id,a.kind AS author_kind,"
+            + words("m", chars=160) + " AS excerpt,"
+            " coalesce((SELECT json_extract(n.value,'$.name') FROM message_acts n"
+            " WHERE n.message_id=m.id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1),'') AS name"
+            " FROM tagged t CROSS JOIN messages m ON m.id=t.target_id AND m.topic_id=:topic"
+            " JOIN actors a ON a.id=m.author_id ORDER BY t.target_seq DESC,t.target_id",
+            {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"], "key": key,
+             "cursor": cursor, "limit": TAG_FOLD_PAGE + 1}).fetchall()
+        items = [dict(row) for row in rows[:TAG_FOLD_PAGE]]
+        return {"instance_id": self.instance_id, "topic_id": topic["id"], "key": key, "items": items,
+                "next_cursor": items[-1]["seq"] if len(rows) > TAG_FOLD_PAGE else None}
 
     def _tag_root(self, db, actor, message_id):
         from .stacks import StackRoots
