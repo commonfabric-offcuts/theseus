@@ -10,7 +10,8 @@ const out = process.argv[2];
 await mkdir(out, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
-const build = pencilBuild(['app.mjs', 'sheet-dossier.mjs', 'ask-choice-controls.mjs', 'dossier-cover.mjs', 'cover-answers.mjs', 'sheet-dossier-reply.mjs', 'sheet-dense.css']);
+const build = pencilBuild(['app.mjs', 'sheet-dossier.mjs', 'ask-choice-controls.mjs', 'dossier-cover.mjs',
+  'cover-answers.mjs', 'sheet-dossier-reply.mjs', 'sheet-dense.css', 'write-black.css']);
 const runs = [], captures = [];
 let browser;
 
@@ -136,6 +137,17 @@ async function verify(context, facts, run) {
   await messageChoice.waitFor();
   assert.equal(await cover.getByRole('link', { name: 'Answer in Conversation' }).count(), 0);
   if (run.width === 390) assert.ok((await coverChoice.boundingBox()).height >= 44);
+  if (run.width === 1280 && !run.goAhead && !run.mode) {
+    const otherButton = region => region.getByRole('button', { name: 'Other…', exact: true });
+    run.hover = [];
+    for (const chip of [coverChoice, otherButton(cover), messageChoice, otherButton(panel)]) {
+      await chip.hover();
+      const background = await chip.evaluate(node => getComputedStyle(node).backgroundColor);
+      run.hover.push(background);
+      assert.equal(background, 'rgb(37, 46, 48)');
+    }
+    await page.mouse.move(0, 0);
+  }
   if (run.mode === 'other') {
     let newest;
     for (let index = 1; index <= 12; index++) {
@@ -253,7 +265,8 @@ try {
   const extra = ['ineligible', 'stale', 'other'].map(mode => ({ width: 1280, theme: 'light', route: 'topic=t1', mode }));
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
-  const cases = process.env.AIM_COVER_CASE === 'choice' ? variants.slice(0, 1) :
+  const cases = process.env.AIM_COVER_CASE === 'hover' ? variants.filter(run => run.width === 1280 && !run.goAhead) :
+    process.env.AIM_COVER_CASE === 'choice' ? variants.filter(run => !run.goAhead).slice(0, 1) :
     process.env.AIM_COVER_CASE ? extra.filter(run => run.mode === process.env.AIM_COVER_CASE) : [...variants, ...extra];
   assert.ok(cases.length);
   for (const variant of cases) {
