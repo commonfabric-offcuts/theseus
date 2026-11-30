@@ -184,6 +184,35 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertNotEqual(update_stands(shorter, dict(chart, projected_at_ms=200)), shorter)
         self.assertEqual(json.loads(shorter.splitlines()[3])['projected'], chart['projected'])
 
+    def test_sparse_forecast_keeps_every_first_prediction_within_the_cover_limit(self):
+        deployed = 1_800_000_000_000
+        numbers = list(range(10_000, 10_000 + (500 + 9 * 64) * 2, 2))
+        groups = [numbers[:500], *(numbers[start:start + 64] for start in range(500, len(numbers), 64))]
+        now = [{'number': number, 'title': f'Prepare field notes {number}', 'size': 'small'} for number in numbers]
+
+        def view(name, args):
+            if name == 'releases':
+                return {'items': [{'release': 1, 'deployed_ms': deployed, 'items': []}]}
+            self.assertEqual((name, args['section']), ('pipeline', 'now'))
+            return {'pipeline': {'enabled': True}, 'items': now, 'release_piece': {'items': groups[0]},
+                    'pieces': [{'items': group} for group in groups[1:]]}
+
+        first = deployed + MINUTE_MS
+        with patch('aim_next.release_chart._now_ms', return_value=first):
+            forecast = snapshot(view, 'w1')
+        words = update_stands('', forecast)
+        self.assertLessEqual(len(words), 32000)
+        stored = json.loads(words.splitlines()[1])
+        self.assertEqual([row['item_numbers'] for row in stored['projected']], groups)
+        self.assertEqual(stored['first_predictions'], [[first, numbers]])
+
+        # Regroup the rows at a later time. Every sparse item keeps the time from the old fence.
+        reordered = dict(forecast, projected_at_ms=first + MINUTE_MS,
+                         projected=list(reversed(forecast['projected'])))
+        refreshed = json.loads(update_stands(words, reordered).splitlines()[1])
+        self.assertEqual(refreshed['first_predictions'], [[first, numbers]])
+        self.assertEqual([row['item_numbers'] for row in refreshed['projected']], list(reversed(groups)))
+
     def test_first_predictions_survive_regrouping_partial_ship_and_trimmed_history(self):
         def release(number, minute, *items):
             return {'release': number, 'deployed_ms': minute * MINUTE_MS,
@@ -200,17 +229,17 @@ class ReleaseChartTest(unittest.TestCase):
         baseline = release(1, 10, 1)
         old, _ = update('', dict(chart([baseline], 22, ([[2, 4]], 5), ([7], 4)), version=3))
         first, data = update(old, chart([baseline], 23, ([[2, 4]], 5), ([7], 4)))
-        self.assertEqual(data['first_predictions'], [[2, 4, 23 * MINUTE_MS], [7, 7, 27 * MINUTE_MS]])
+        self.assertEqual(data['first_predictions'], [[23 * MINUTE_MS, [[2, 4]]], [27 * MINUTE_MS, [7]]])
         self.assertEqual(data['release_predictions'], {})
         same, _ = update(first, chart([baseline], 24, ([[2, 4]], 5), ([7], 4)))
         self.assertEqual(same, first)
         second, data = update(first, chart([baseline], 25, ([3, 8], 1)))
-        self.assertEqual(data['first_predictions'], [[2, 4, 23 * MINUTE_MS], [7, 7, 27 * MINUTE_MS],
-                                                    [8, 8, 25 * MINUTE_MS]])
+        self.assertEqual(data['first_predictions'], [[23 * MINUTE_MS, [[2, 4]]], [25 * MINUTE_MS, [8]],
+                                                    [27 * MINUTE_MS, [7]]])
         partial = release(2, 26, 3)
         third, data = update(second, chart([baseline, partial], 26, ([2, 4, 7, 8], 1)))
-        self.assertEqual(data['first_predictions'], [[2, 2, 23 * MINUTE_MS], [4, 4, 23 * MINUTE_MS],
-                                                    [7, 7, 27 * MINUTE_MS], [8, 8, 25 * MINUTE_MS]])
+        self.assertEqual(data['first_predictions'], [[23 * MINUTE_MS, [2, 4]], [25 * MINUTE_MS, [8]],
+                                                    [27 * MINUTE_MS, [7]]])
         self.assertEqual(data['release_predictions'], {'2': 23 * MINUTE_MS})
         grouped = release(3, 28, 2, 4, 7, 8, 99)
         final = chart([baseline, partial, grouped], 30)
@@ -287,7 +316,7 @@ class ReleaseChartCLITest(ReaderCase):
         stored = json.loads(stands.splitlines()[3])
         self.assertEqual(stored['version'], 4)
         self.assertEqual(stored['projected_at_ms'], first_snapshot)
-        self.assertEqual(stored['first_predictions'], [[upcoming, upcoming, first_snapshot]])
+        self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]]])
         self.assertEqual(stored['projected'], [{'items': [{'number': upcoming, 'title': 'Write  the follow-up', 'size': None}],
                                                'gap_minutes': 0}])
         stored_title = stored['releases'][0]['items'][0]['title']
@@ -312,4 +341,4 @@ class ReleaseChartCLITest(ReaderCase):
         stored = json.loads(refreshed['stands'].splitlines()[3])
         self.assertEqual(stored['projected_at_ms'], next_snapshot)
         self.assertEqual([row['items'][0]['number'] for row in stored['projected']], [upcoming, later])
-        self.assertEqual(stored['first_predictions'], [[later, later, next_snapshot], [upcoming, upcoming, first_snapshot]])
+        self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]], [next_snapshot, [later]]])

@@ -374,8 +374,8 @@ recovery. This correction adds no deployment/recovery bypass or new CLI verb.
 
 The `cover --release-chart` command writes version 4 of the
 `theseus-chart` fence. It carries forward the first projected live time
-for each item using the previous fence. Pending predictions are stored as
-sorted inclusive item ranges with a shared timestamp. Once a release ships,
+for each item using the previous fence. Each pending prediction timestamp
+lists its item numbers and inclusive ranges. Once a release ships,
 its history row uses the latest of its members’ first predictions, when
 available. Refreshes that only advance the forecast timestamp skip the write.
 Charts still display fences in versions 1 to 3.

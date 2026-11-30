@@ -45,13 +45,18 @@ function projectTimes(rows, lastTime, snapshotTime) {
 function validPredictions(data) {
   if (!Array.isArray(data.first_predictions) || !data.release_predictions ||
       Array.isArray(data.release_predictions) || typeof data.release_predictions !== 'object') return false;
-  let last = 0;
-  for (const span of data.first_predictions) {
-    if (!Array.isArray(span) || span.length !== 3) return false;
-    const [start, end, time] = span;
-    if (!id(start) || !id(end) || start <= last || end < start || !timestamp(time)) return false;
-    last = end;
+  const spans = [];
+  let lastTime = -1;
+  for (const group of data.first_predictions) {
+    if (!Array.isArray(group) || group.length !== 2) return false;
+    const [time, numbers] = group;
+    if (!timestamp(time) || time <= lastTime || !Array.isArray(numbers) ||
+        !numbers.length || !numbers.every(numberOrRun)) return false;
+    lastTime = time;
+    for (const number of numbers) spans.push(Array.isArray(number) ? number : [number, number]);
   }
+  spans.sort((a, b) => a[0] - b[0]);
+  if (!spans.every(([start], index) => index === 0 || spans[index - 1][1] < start)) return false;
   const releases = Object.entries(data.release_predictions);
   return releases.length <= MAX_RELEASES && releases.every(([number, time]) =>
     id(Number(number)) && String(Number(number)) === number && timestamp(time));

@@ -137,12 +137,13 @@ const forecastFence = forecast => ({
 });
 
 test('the first prediction adds a hollow tick and reports early or late on a shipped release', () => {
-  const data = { ...forecastFence([]), version: 4, first_predictions: [[5, 8, forecastAt]],
+  const data = { ...forecastFence([]), version: 4, first_predictions: [[forecastAt, [[5, 8], 10]]],
     release_predictions: { 2: row(2).deployed_ms - 15 * 60000 } };
   assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
   for (const invalid of [
-    { ...data, first_predictions: [[5, 8, forecastAt], [8, 8, forecastAt]] },
-    { ...data, first_predictions: [[5, 8, -1]] },
+    { ...data, first_predictions: [[forecastAt, [[5, 8]]], [forecastAt + 1, [8]]] },
+    { ...data, first_predictions: [[forecastAt, [5]], [forecastAt, [8]]] },
+    { ...data, first_predictions: [[-1, [5, 8]]] },
     { ...data, release_predictions: { '02': forecastAt } },
     { ...data, release_predictions: { 2: 9e15 } },
   ]) assert.equal(parseReleaseChart(JSON.stringify(invalid)), null);

@@ -237,18 +237,36 @@ def _timestamp(value):
     return type(value) is int and 0 <= value <= MAX_DATE_MS
 
 
+def _item_number(value):
+    return type(value) is int and 1 <= value <= MAX_SAFE_ID
+
+
 def _pending_predictions(previous):
-    spans = previous.get('first_predictions', [])
-    if not isinstance(spans, list):
+    groups = previous.get('first_predictions', [])
+    if not isinstance(groups, list):
         raise ValueError('The previous chart has invalid first predictions.')
-    last = 0
-    for span in spans:
-        if (not isinstance(span, list) or len(span) != 3
-                or any(type(number) is not int for number in span[:2])
-                or not last < span[0] <= span[1] <= MAX_SAFE_ID or not _timestamp(span[2])):
+    spans, last_time = [], -1
+    for group in groups:
+        if (not isinstance(group, list) or len(group) != 2 or not _timestamp(group[0])
+                or group[0] <= last_time or not isinstance(group[1], list) or not group[1]):
             raise ValueError('The previous chart has invalid first predictions.')
-        last = span[1]
-    return [tuple(span) for span in spans]
+        stamp, numbers = group
+        last_time = stamp
+        for number in numbers:
+            if _item_number(number):
+                spans.append((number, number, stamp))
+            elif (isinstance(number, list) and len(number) == 2
+                  and all(map(_item_number, number)) and number[0] < number[1]):
+                spans.append((number[0], number[1], stamp))
+            else:
+                raise ValueError('The previous chart has invalid first predictions.')
+    spans.sort()
+    last = 0
+    for start, end, _ in spans:
+        if start <= last:
+            raise ValueError('The previous chart has invalid first predictions.')
+        last = end
+    return spans
 
 
 def _without_shipped(spans, shipped):
@@ -312,7 +330,10 @@ def _keep_predictions(chart, previous):
             merged[-1][1] = end
         else:
             merged.append([start, end, stamp])
-    return dict(chart, first_predictions=merged, release_predictions=released)
+    by_time = {}
+    for start, end, stamp in merged:
+        by_time.setdefault(stamp, []).append(start if start == end else [start, end])
+    return dict(chart, first_predictions=sorted(by_time.items()), release_predictions=released)
 
 
 def update_stands(stands, chart, limit=STANDS_CHARS):
