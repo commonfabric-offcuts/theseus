@@ -35,6 +35,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
@@ -153,7 +154,7 @@ import { showLine, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, mentionNotices = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -177,6 +178,7 @@ let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
 let topicUnavailable = false, listAccessEpoch = 0;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
+let outcomePencil = null;
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
 let pipelineRow = null, pipelineAddFor = null;
 // An outcome page's Notebook page shown in place (page-here.mjs), and that outcome.
@@ -269,14 +271,16 @@ function invalidateComparison(editor) {
     $('review-save').disabled = true;
     reviewStatus('The writing or saved version changed. Review again before choosing.');
     $('review-retry').hidden = false;
-    $('review-retry').onclick = () => run(() => showVersions(editor, reviewOpener, comparison.presentation));
+    $('review-retry').onclick = () => run(comparison.retry);
   }
 }
-async function showVersions(editor, opener = $('review-versions'), presentation = presentationFor(editor)) {
-  if (!registry.isCurrent(presentation, editor)) throw Error('Open this writing before reviewing its versions.');
-  const serial = beginReview(differences(editor).length ? 'Review versions' : 'Saved writing and recovery', opener), session = registry.sessionFor(editor);
-  const current = () => serial === reviewSerial && review.open && registry.isCurrent(presentation);
-  const action = run => () => { if (current() && registry.isCurrent(presentation, editor)) return run(); };
+async function showVersions(editor, opener = $('review-versions'), presentation = presentationFor(editor), owner = null) {
+  const writing = owner?.registry ?? registry, storage = owner?.journal ?? journal, redraw = owner?.changed ?? changed;
+  const retry = () => showVersions(editor, opener, presentation, owner);
+  if (!writing.isCurrent(presentation, editor)) throw Error('Open this writing before reviewing its versions.');
+  const serial = beginReview(differences(editor).length ? 'Review versions' : 'Saved writing and recovery', opener), session = writing.sessionFor(editor);
+  const current = () => serial === reviewSerial && review.open && writing.isCurrent(presentation);
+  const action = run => () => { if (current() && writing.isCurrent(presentation, editor)) return run(); };
   const make = (label, run) => button(label, action(run));
   const localVersion = editor.localVersion, recovery = structuredClone(editor.authorityRecovery);
   const destination = editor.context.kind === 'note' ? 'Private note · only you' : `Reply to ${editor.context.topicId}`;
@@ -288,10 +292,10 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     conflict.remote = undefined;
     try {
       const state = validate(await api.view('editor_state', { source_ref: editor.sourceRef, topic_id: editor.context.topicId }));
-      registry.validateState(state, editor.sourceRef, editor.context.topicId);
+      writing.validateState(state, editor.sourceRef, editor.context.topicId);
       if (!current() || editor.conflict !== conflict) return;
       remote = editor.context.kind === 'note' ? state.note : state.draft;
-      conflict.remote = remote; changed(editor);
+      conflict.remote = remote; redraw(editor);
     } catch (error) { if (current()) reviewStatus(error.message); }
   }
   if (!current()) return;
@@ -302,17 +306,17 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   if (editor.context.kind === 'reply') {
     $('review-content').append(node('p', imageSummary(editor), 'muted'));
     const uploads = session.uploads;
-    if (editor.imageStorageError) $('review-content').append(make('Retry saving image change', async () => { await uploads.transition(() => {}); if (current()) await showVersions(editor, opener, presentation); }));
+    if (editor.imageStorageError) $('review-content').append(make('Retry saving image change', async () => { await uploads.transition(() => {}); if (current()) await retry(); }));
     const retained = editor.uploadState?.entries.filter(e => !e.selected || e.owner.kind === 'submission') ?? [];
     if (retained.length) $('review-content').append(node('h3', 'Removed images and earlier replies'));
     for (const entry of retained) {
       const section = node('section');
       section.append(node('p', `${entry.file?.name ?? entry.ready_descriptor?.name ?? 'Attachment'} · ${uploads.status(entry.selection_id)}`));
       if (entry.owner.kind === 'submission') section.append(node('p', 'Included in the earlier reply. Discarding the local file does not remove it from that reply.', 'muted'));
-      if (entry.attempts.length) section.append(make('Check confirmation', async () => { await uploads.check(entry.selection_id); if (current()) await showVersions(editor, opener, presentation); }));
+      if (entry.attempts.length) section.append(make('Check confirmation', async () => { await uploads.check(entry.selection_id); if (current()) await retry(); }));
       if (entry.bytes_ref && !uploads.running.has(entry.selection_id)) {
         section.append(node('p', 'An upload may still finish. Discard only the retained file on this device; its upload history and earlier reply stay.', 'muted'));
-        section.append(make('Discard retained file', async () => { await uploads.discard(entry.selection_id); if (current()) await showVersions(editor, opener, presentation); }));
+        section.append(make('Discard retained file', async () => { await uploads.discard(entry.selection_id); if (current()) await retry(); }));
       }
       $('review-content').append(section);
     }
@@ -325,7 +329,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   if (recovery) {
     reviewStatus(recovery.message);
     $('review-retry').hidden = false;
-    $('review-retry').onclick = () => run(action(async () => { await session.retryAuthority(); if (current()) await showVersions(editor, opener, presentation); }));
+    $('review-retry').onclick = () => run(action(async () => { await session.retryAuthority(); if (current()) await retry(); }));
     $('review-save').hidden = false;
     $('review-save').disabled = recovery.phase !== 'ready' || localVersion !== editor.localVersion;
     $('review-save').onclick = () => run(action(async () => {
@@ -336,14 +340,14 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
       } catch (error) { if (current()) { reviewStatus(error.message); $('review-retry').hidden = false; } }
     }));
   } else if (editor.conflict) reviewStatus(remote === undefined ? 'The saved version could not be read. Retry; sending remains blocked and your writing is kept.' : 'Both versions are kept. Copy what you need; this comparison does not overwrite either version.');
-  comparison = { editor, presentation, localVersion, authority: JSON.stringify(editor.authorityRecovery) };
+  comparison = { editor, presentation, localVersion, retry, authority: JSON.stringify(editor.authorityRecovery) };
   const list = node('div'); $('review-content').append(list);
   // A page the registry applied is drawn even when settling its image copies
   // then fails; the failure is reported after it, and `more` (the button that
   // asked for it) is spent once the page is applied.
   const appendCandidates = async (cursor, more) => {
     let page = null, failure = null;
-    try { await registry.recoveryCandidates(editor, { cursor, limit: 10 }, (shown, continued) => { page = shown; if (current()) listCandidates(editor, shown, continued); }); }
+    try { await writing.recoveryCandidates(editor, { cursor, limit: 10 }, (shown, continued) => { page = shown; if (current()) listCandidates(editor, shown, continued, redraw); }); }
     catch (error) { if (!page) throw error; failure = error; }
     if (!current()) return;
     more?.remove();
@@ -355,7 +359,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
         if (candidate.snapshot.format === 2) section.append(node('p', 'This version includes saved image selections. Recover it to check or remove them before sending.', 'muted'));
         const adopt = make('Recover this version', async () => {
           adopt.disabled = true;
-          try { await registry.adoptCandidate(editor, candidate, presentation); if (current()) { closeReview(); writingSurface(presentation).field.focus({ preventScroll: true }); } }
+          try { await writing.adoptCandidate(editor, candidate, presentation); if (current()) { closeReview(); (owner?.surface ?? writingSurface(presentation)).field.focus({ preventScroll: true }); } }
           catch (error) { if (current()) reviewStatus(error.message); }
           finally { if (adopt.isConnected) adopt.disabled = false; }
         });
@@ -366,14 +370,14 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
             section.append(node('p', 'Earlier reply was not prepared. Keeping current writing leaves this earlier reply saved here.', 'muted'), node('pre', item.snapshot.body));
           }
           section.append(make('Keep current writing', async () => {
-            const kept = await registry.keepCurrentWriting(editor, candidate);
+            const kept = await writing.keepCurrentWriting(editor, candidate);
             const known = candidates.get(editor.key);
             if (known) known.items = known.items.map(row => row.id === kept.id ? kept : row);
-            if (current()) { reviewStatus('Current writing kept. The earlier reply remains saved and will not be sent.'); changed(editor); }
+            if (current()) { reviewStatus('Current writing kept. The earlier reply remains saved and will not be sent.'); redraw(editor); }
           }));
         }
         if (candidate.snapshot.format === 2 && candidate.snapshot.uploadState.entries.some(e => e.selected && e.owner.kind === 'cycle')) {
-          section.append(make('Remove saved image selections', async () => { await registry.changeCandidateImages(editor, candidate, { kind: 'remove' }); if (current()) await showVersions(editor, opener, presentation); }));
+          section.append(make('Remove saved image selections', async () => { await writing.changeCandidateImages(editor, candidate, { kind: 'remove' }); if (current()) await retry(); }));
         }
         for (const e of candidate.snapshot.uploadState?.entries ?? []) if (!e.selected || e.owner.kind === 'submission') {
           const label = node('p', e.file?.name ?? e.ready_descriptor?.name ?? 'Earlier image'); section.append(label);
@@ -385,13 +389,13 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
             if (current()) label.textContent = `${e.file?.name ?? 'Earlier image'} · ${r.recorded === true ? r.status : 'Confirmation unknown'}`;
           }));
           if (e.bytes_ref) section.append(make('Discard retained file', async () => {
-            await registry.changeCandidateImages(editor, candidate, { kind: 'discard', selectionId: e.selection_id });
-            if (current()) await showVersions(editor, opener, presentation);
+            await writing.changeCandidateImages(editor, candidate, { kind: 'discard', selectionId: e.selection_id });
+            if (current()) await retry();
           }));
         }
       } else if (candidate.availability !== 'open-in-another-tab') {
         section.append(node('p', 'This saved copy cannot be interpreted. It will remain on this device.', 'muted'));
-        section.append(make('Continue without this copy', async () => { await registry.waiveUnreadable(editor, candidate); reviewStatus('This copy is kept. The choice applies only to this writing cycle and this exact saved version.'); }));
+        section.append(make('Continue without this copy', async () => { await writing.waiveUnreadable(editor, candidate); reviewStatus('This copy is kept. The choice applies only to this writing cycle and this exact saved version.'); }));
       }
       list.append(section);
     }
@@ -409,11 +413,11 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   try { await appendCandidates(null); } catch (error) { if (current()) reviewStatus(error.message); }
   if (!current()) return;
   if (!recovery) {
-    $('review-retry').hidden = false; $('review-retry').onclick = () => run(() => showVersions(editor, opener, presentation));
+    $('review-retry').hidden = false; $('review-retry').onclick = () => run(retry);
   }
   const history = make('Earlier recovery history', async () => {
     const append = async cursor => {
-      const page = await journal.history(editor.key, { limit: 10, cursor });
+      const page = await storage.history(editor.key, { limit: 10, cursor });
       if (!current()) return;
       for (const row of page.items) list.append(version('Earlier version · already recovered', row.snapshot.draft.body, `Writer ${row.writerId}`));
       if (page.nextCursor) list.append(make('More history', () => append(page.nextCursor)));
@@ -962,10 +966,10 @@ function offerAuthor(presentation) {
 }
 // A checked page of saved copies: the first page replaces what was listed,
 // and a page that continues it is added, as the editor's image copies are.
-function listCandidates(editor, page, continued) {
+function listCandidates(editor, page, continued, redraw = changed) {
   const known = continued ? candidates.get(editor.key) : null;
   candidates.set(editor.key, known ? { items: [...known.items, ...page.items], nextCursor: page.nextCursor } : page);
-  changed(editor);
+  redraw(editor);
 }
 async function discover(presentation, editor) {
   const discovery = editor.versionDiscovery = (editor.versionDiscovery ?? 0) + 1;
@@ -2834,6 +2838,42 @@ async function searchCardTitles(rows, current) {
     titled.push(row.match.field === 'card' ? { ...row, pageTitle: row.title, title: cardTitle || 'Notebook card' } : row);
   }
   return titled;
+}
+
+async function readPencilSearch(workspaceId, query, kinds, limit, current, more, everywhere) {
+  const scope = everywhere ? { everywhere: true } : { workspace_id: workspaceId };
+  const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
+    { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+  const dossiers = answer.groups.find(group => group.kind === 'dossier');
+  if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
+  const pages = answer.groups.find(group => group.kind === 'page');
+  if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);
+  const people = answer.groups.find(group => group.kind === 'person');
+  if (everywhere && people?.results.length) {
+    // People are indexed in the directory. The current Team already
+    // has a verified identity, so its names can carry that outcome.
+    const local = new Set(outcomeMembers?.map(member => member.actor_id));
+    people.results = people.results.map(row => local.has(row.match.actor_id) ? { ...row, teamTitle: here.title } : row);
+  }
+  return answer;
+}
+
+function openPencilResult(workspaceId, result, { newTab }) {
+  return run(() => {
+    const opener = $('new-message');
+    const blank = href => window.open(href, '_blank', 'noopener,noreferrer');
+    if (result.kind === 'link') return blank(linkURL(result.match.address));
+    const target = result.kind === 'person' ? { kind: 'workspace', id: workspaceId, person: result.match.actor_id }
+      : parseRoute(new URL(result.url, location.href));
+    if (target.kind === 'topic' && target.message) {
+      if (result.kind === 'file' || result.match.field === 'message') target.land = true;
+      else { target.message = result.match.dossier_id; target.land = 'dossier'; }
+    }
+    if (newTab) return blank(routeHref(target));
+    if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
+    if (target.page) return openNotebook(target.page, { opener });
+    return openDestination(target, result.title, opener);
+  });
 }
 
 // The cover of that dossier (item 624), on the same terms: the Reader shows it as one line above the message.
@@ -4749,38 +4789,8 @@ async function initialize() {
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
     search: {
       scopeName: () => here.title,
-      read: async (query, kinds, limit, current, more, everywhere) => {
-        const scope = everywhere ? { everywhere: true } : { workspace_id: topic.workspace_id };
-        const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
-          { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-        const dossiers = answer.groups.find(group => group.kind === 'dossier');
-        if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
-        const pages = answer.groups.find(group => group.kind === 'page');
-        if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);
-        const people = answer.groups.find(group => group.kind === 'person');
-        if (everywhere && people?.results.length) {
-          // People are indexed in the directory. The current Team already
-          // has a verified identity, so its names can carry that outcome.
-          const local = new Set(outcomeMembers?.map(member => member.actor_id));
-          people.results = people.results.map(row => local.has(row.match.actor_id) ? { ...row, teamTitle: here.title } : row);
-        }
-        return answer;
-      },
-      open: (result, { newTab }) => run(() => {
-        const opener = $('new-message');
-        const blank = href => window.open(href, '_blank', 'noopener,noreferrer');
-        if (result.kind === 'link') return blank(linkURL(result.match.address));
-        const target = result.kind === 'person' ? { kind: 'workspace', id: topic.workspace_id, person: result.match.actor_id }
-          : parseRoute(new URL(result.url, location.href));
-        if (target.kind === 'topic' && target.message) {
-          if (result.kind === 'file' || result.match.field === 'message') target.land = true;
-          else { target.message = result.match.dossier_id; target.land = 'dossier'; }
-        }
-        if (newTab) return blank(routeHref(target));
-        if (target.kind === 'cards') return openNotebook(target.id, { opener, mode: 'cards', card: target.card });
-        if (target.page) return openNotebook(target.page, { opener });
-        return openDestination(target, result.title, opener);
-      }),
+      read: (...args) => readPencilSearch(topic.workspace_id, ...args),
+      open: (...args) => openPencilResult(topic.workspace_id, ...args),
     },
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
@@ -5688,7 +5698,8 @@ async function initializeOutcomePage(route) {
   status('');
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
-  topicNavigation=new TopicNavigation({current:route,navigateTarget:(target,still)=>{if(!shell.go(target,still))shell.leave(routeHref(target));}});
+  topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
+    navigateTarget:(target,still)=>{if(!shell.go(target,still))shell.leave(routeHref(target));}});
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
     // an outcome's own page says its questions once, in "Where it stands".
@@ -5772,6 +5783,16 @@ async function initializeOutcomePage(route) {
     };
     // permitted: the latest read of the outcome let the reader see it.
     let refreshSerial=0,permitted=false;
+    outcomePencil = new OutcomePencil({ api, bootstrap, workspace: () => permitted && !retired ? onboarding.workspace : null,
+      button: $('new-message'), sheet: $('new-message-sheet'),
+      recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
+      search: {
+        scopeName: () => here.title,
+        read: (...args) => readPencilSearch(route.id, ...args),
+        open: (...args) => openPencilResult(route.id, ...args),
+      } });
+    outcomePencil.available();
+    shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
     const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun });
     const before = changes.baseline().catch(() => false);
     const refresh=async(dirty=null)=>{
@@ -5788,6 +5809,7 @@ async function initializeOutcomePage(route) {
         if(serial!==refreshSerial||retired)return;
         if(readFailure(error).kind==='forbidden') {
           onboarding.paint(null);outcomeColorPicker.paint(null);permitted=false;$('topic-title').textContent='Outcome unavailable';$('topic-description').textContent='';$('outcome-team').hidden=true;
+          outcomePencil.available();
           $('topic-navigation').hidden=true;$('new-topic').disabled=true;
           // Its Notebook pages, and any open in place, go with it; a recovered read lists them again.
           $('outcome-references').hidden=true;$('page-here').hidden=true;$('outcome-standing').hidden=true;$('also-waiting').hidden=true;$('outcome-tools').hidden=true;
@@ -5808,6 +5830,7 @@ async function initializeOutcomePage(route) {
         purposeLine.paint(workspace,organises(workspace,bootstrap.actor));
         outcomePageLayout.setPurpose(purposeLine);
         onboarding.paint(workspace);
+        outcomePencil.available();
         $('workspace-name').hidden=true;enableNewTopic(workspace.id);here.title=workspace.title;
         shell.topicChanged();
       }

@@ -1102,7 +1102,8 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 /* The topic's new message: a quiet mark beside the title opens the composer on its own; at rest, in the feed just above More, it is the same composer, one line until written in. */
 .new-message{flex:0 0 auto;display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;color:var(--muted);border-color:transparent;background:transparent}
 .new-message:hover{color:var(--ink);background:var(--soft)}
-main:has(#inline-composer[hidden]) #new-message{display:none}
+main:has(#inline-composer[hidden]) #new-message:not([data-outcome-pencil]){display:none}
+#new-message-sheet[data-outcome-pencil]:not([open]){display:none}
 /* What keeps the sheet's place among the dossiers while it is up (sheet-holder.mjs): drawn only while the sheet just after it is open, so the place comes back the moment it closes. This rule alone decides it: no script takes the holder away. */
 .sheet-holder{display:none}.sheet-holder:has(+dialog[open]){display:block}
 dialog.composer-home:not([open]){display:block;position:static;width:auto;height:auto;max-height:none;margin:2rem 0 0;padding:var(--hold-room,0px) 0 0;border:0;border-radius:0;background:none;box-shadow:none;overflow:visible;animation:none}

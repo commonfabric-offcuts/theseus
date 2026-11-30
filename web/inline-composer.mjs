@@ -25,8 +25,8 @@ const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
 // The inline DOM adapter shares the existing registry/session/upload owners.
 // It has no source body, note editor, storage or retry scheduler of its own.
 export class InlineComposer {
-  constructor(callbacks, { root = document.querySelector('#inline-composer'), prefix = 'inline-', cardReply = false } = {}) {
-    this.callbacks = callbacks; this.root = root; this.prefix = prefix; this.cardReply = cardReply;
+  constructor(callbacks, { root = document.querySelector('#inline-composer'), prefix = 'inline-', cardReply = false, outcome = false } = {}) {
+    this.callbacks = callbacks; this.root = root; this.prefix = prefix; this.cardReply = cardReply; this.outcome = outcome;
     this.field = this.$('writing-body');
     if (cardReply) {
       this.coverQuoteLabel = root.ownerDocument.createElement('div');
@@ -41,7 +41,8 @@ export class InlineComposer {
       if (!this.admits() || this.pageBusy() || value && !this.notePages.some(page => page.id === value)) return;
       this.noteTarget = value; this.paintStatus();
     });
-    this.kinds = ['message', 'note-card'];
+    this.kinds = outcome ? [] : ['message', 'note-card'];
+    if (outcome) for (const kind of ['message', 'note-card']) this.$('kind-' + kind).hidden = true;
     if (!cardReply && callbacks.search) {
       this.kinds.push('search');
       this.search = new PencilSearch({
@@ -115,7 +116,7 @@ export class InlineComposer {
     this.sheet = cardReply ? null : document.querySelector('#new-message-sheet');
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
-    if (!cardReply) document.querySelector('#new-message')?.addEventListener('click', () => this.pop());
+    if (!cardReply && !outcome) document.querySelector('#new-message')?.addEventListener('click', () => this.pop());
     // Put back by the person (✕, Escape, a press outside), the composer folds to its line while still up, so it
     // comes back into its place at the height its holder kept there, and no card behind it moves (item 589).
     const putBack = () => { if (this.sheet?.classList.contains('notebook-mode')) return; this.bar.fold(); this.sheet?.close(); };
@@ -226,8 +227,9 @@ export class InlineComposer {
   pageBusy() { return this.pageJobs().some(job => job.busy); }
   state() {
     const conversing = this.mode === 'conversation';
-    const note = this.kind !== 'message' && !conversing, busy = this.pageBusy() || conversing && this.conversation.sending;
-    const state = writingState(this.editor, { active: this.admits(), note, status: this.callbacks.status, sign: this.callbacks.sign });
+    const note = this.kind === 'note-card' && !conversing, busy = this.pageBusy() || conversing && this.conversation.sending;
+    const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
+    const state = writingState(this.editor, { active, writable, note, status: this.callbacks.status, sign: this.callbacks.sign });
     const barrier = note && imageBarrier(this.editor);
     if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
     state.sendDisabled ||= Boolean(busy || (note && (this.callbacks.notebook?.mayWrite !== true || state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
@@ -241,7 +243,7 @@ export class InlineComposer {
     return state;
   }
   // Every opening starts on Dossier; a Note takes a press (item 925).
-  defaultKind() { return 'message'; }
+  defaultKind() { return this.outcome ? 'conversation' : 'message'; }
   mainField() { return this.mode === 'search' ? this.search.input : this.field; }
   chooseKind(kind, { fromStrip = false } = {}) {
     if ((!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
@@ -252,18 +254,22 @@ export class InlineComposer {
     this.bar.close(); this.images?.close(); this.input?.mentions?.close();
     if (kind === 'note-card') this.loadNotePages();
     if (kind === 'conversation') {
-      const earlier = this.conversation.recoverWriting();
-      const editor = this.editor, p = this.presentation;
-      if (earlier && !holdsWriting(editor.draft) && !this.state().readOnly) {
-        editor.edit(earlier);
-        this.drawEditor();
-        Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
-      }
+      this.recoverConversationWriting();
       this.conversation.load();
+      this.callbacks.openConversation?.();
     }
     this.paintStatus();
     if (switchedField && !fromStrip) this.mainField().focus({ preventScroll: true });
     return true;
+  }
+  recoverConversationWriting() {
+    if (this.state().readOnly) return;
+    const earlier = this.conversation.recoverWriting();
+    const editor = this.editor, p = this.presentation;
+    if (!earlier || holdsWriting(editor.draft)) return;
+    editor.edit(earlier);
+    this.drawEditor();
+    Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
   }
   async loadNotePages() {
     if (!this.callbacks.notebook?.pages) return;
@@ -282,7 +288,7 @@ export class InlineComposer {
     const mode = this.mode ?? this.kind;
     const searching = mode === 'search';
     const conversing = mode === 'conversation';
-    const note = this.kind !== 'message' && !conversing;
+    const note = this.kind === 'note-card' && !conversing;
     const canNote = this.callbacks.notebook?.mayWrite === true;
     const canChoose = canNote || Boolean(this.search || this.conversation);
     // A Note is written on the Notebook's paper (paper-flight.css).
@@ -465,29 +471,32 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
-  pop() {
+  pop(kind) {
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     this.noteTarget = '';
-    this.chooseKind?.(this.defaultKind());
+    this.chooseKind?.(kind ?? this.defaultKind());
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
-    this.field.focus();
+    (kind === 'search' ? this.search.input : this.field).focus();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
-  show(p) {
-    if (this.presentation !== p) { this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = []; }
-    if (this.sheet?.open && this.presentation !== p) this.sheet.close();
+  show(p, { keepOpen = false } = {}) {
+    if (this.presentation !== p && !keepOpen) {
+      this.mode = this.kind = this.defaultKind(); this.opening = Symbol(); this.noteTarget = ''; this.notePages = [];
+      if (this.sheet?.open) this.sheet.close();
+    }
     this.presentation = p; this.root.hidden = false;
     this.useLayout(p.editors.reply.context.instanceId);
     // A name typed in To stays with the new message of the topic it was typed in.
     this.bar.writes(this.cardReply ? this.editor.key : p.topic.id);
     this.field.disabled = false; showLine(this.$('notice'), '');
     this.$('destination').textContent = `To ${p.topic.title}`;
+    if (keepOpen && this.mode === 'conversation') this.recoverConversationWriting();
     this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice();
     this.offerPages();
   }
