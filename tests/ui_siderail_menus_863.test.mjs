@@ -398,6 +398,33 @@ test('863 keyboard and phone hold doors preserve taps, scrolling, selection and 
   assert.notEqual(press('click').prevented, true, 'retiring the menu cancels its old synthetic-click suppression');
 });
 
+test('168 a rail menu clears a selection made by the secondary click and preserves an existing selection', () => {
+  const { list, row, doc } = railFixture();
+  const opened = [];
+  const selection = { isCollapsed: true, removeAllRanges() { this.isCollapsed = true; } };
+  doc.getSelection = () => selection;
+  menuDoor(list, target => target === row ? row : null, (target, at) => opened.push([target, at]),
+    { clearSecondarySelection: true });
+  const press = (name, details = {}) => {
+    const event = { target: row, clientX: 9, clientY: 13, preventDefault() { this.prevented = true; },
+      stopPropagation() {}, ...details };
+    list.listeners[name](event);
+    return event;
+  };
+  for (const gesture of [{ button: 2 }, { button: 0, ctrlKey: true }]) {
+    press('pointerdown', { pointerType: 'mouse', ...gesture });
+    selection.isCollapsed = false;
+    assert.equal(press('contextmenu').prevented, true);
+    assert.equal(selection.isCollapsed, true);
+  }
+  assert.equal(opened.length, 2);
+  selection.isCollapsed = false;
+  press('pointerdown', { pointerType: 'mouse', button: 2 });
+  assert.equal(press('contextmenu').prevented, undefined);
+  assert.equal(selection.isCollapsed, false);
+  assert.equal(opened.length, 2);
+});
+
 test('a retained topic opens ordered actions immediately and confirms the same menu', async () => {
   const { doc, handles, outline, menus, events } = railFixture();
   const target = doc.createElement('a');
