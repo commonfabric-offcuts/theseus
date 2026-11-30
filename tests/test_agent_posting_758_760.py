@@ -4,9 +4,11 @@ import io
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from aim_next import cli, hosted_notice
 from aim_next.profile import write_profile
+from aim_next.store import Store
 from reader_fixture import ReaderCase
 
 
@@ -29,48 +31,26 @@ class AgentPostingCarryCase(ReaderCase):
             "actor_id": "owner", "text": "Proceed with this separate investigation?",
             "options": ["Proceed", "Hold"], "default": "Hold", "reason": None}]}
 
-    def run_cli(self, *args, actor="agent-a"):
+    def run_cli(self, *args, actor="agent-a", transcript=None):
         profile = Path(self.temp.name).resolve() / (actor + ".decision.json")
         if not profile.exists():
             write_profile(profile, self.path.resolve(), "test-instance", actor, binding=self.binding)
         stdout, stderr = io.StringIO(), io.StringIO()
+        if transcript is not None:
+            stdout = stderr = transcript
         code = cli.main(["--profile", str(profile), *args], stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
         return code, stdout.getvalue(), stderr.getvalue()
 
-    def test_only_a_final_authored_alternative_question_gets_the_advisory(self):
+    def test_an_ask_without_choices_tells_the_agent_before_posting(self):
         options = ("post", "t1", "--asks", "owner", "--no-go-ahead",
                    "--divergence-reason", "Separate fixture question")
-        cases = [
-            ("Should we ship OR wait?", True),
-            ("Report.\nDo we ship now or\nwait for review?", True),
-            ("> Quoted text?\n\n**Ship or wait?**", True),
-            ("> Ship or wait?", False),
-            ("~~~markdown\nShip or wait?\n~~~", False),
-            ("~~~sample~~~\n\nShip or wait?", True),
-            ("\x60\x60\x60sample\x60\x60\x60\n\nShip or wait?", True),
-            ("Ship now or after 5 p.m. tomorrow?", True),
-            ("Ship now or at 5 p.m. UTC?", True),
-            ("Ship now or at 5 p.m. Pacific time?", True),
-            ("Ship now or at 5 a.m. PDT?", True),
-            ("Ship now or at 5 p.m. Monday?", True),
-            ("Ship now or at 5 p.m. April 1?", True),
-            ("I can ship or wait until 5 p.m. Any preference?", False),
-            ("I can ship or wait until 5 p.m. Could you confirm?", False),
-            ("I can ship or wait until 5 p.m. What time?", False),
-            ("I can ship or wait until 5 a.m. When do we start?", False),
-            ("Ship or wait?\nI will check tomorrow.", False),
-            ("I can ship or wait. What time?", False),
-            ("What is the order?", False),
-            ('They asked "Should we ship or wait?"', False),
-            ("@or, What time?", False),
-        ]
-        for body, advised in cases:
+        for body in ("Should we ship or wait?", "> Quoted text?\n\nWhat time?", "Please provide the order."):
             with self.subTest(body=body):
-                code, stdout, stderr = self.run_cli(*options, body)
-                self.assertEqual(code, 0, stderr)
-                self.assertEqual("--ask-wait with options and a default" in stderr, advised)
-                self.assertNotIn("--ask-wait", stdout)
-                message = stdout.split()[1]
+                code, output, _ = self.run_cli(*options, body, transcript=io.StringIO())
+                self.assertEqual(code, 0, output)
+                self.assertLess(output.index("This Ask has no buttons."), output.index("posted "))
+                self.assertIn("--option TEXT and --default TEXT", output)
+                message = next(line.split()[1] for line in output.splitlines() if line.startswith("posted "))
                 self.assertEqual(self.source({"kind": "message", "id": message})["body"], body)
 
     def test_choice_advice_is_plain_only_and_preserves_explicit_wait(self):
@@ -78,11 +58,11 @@ class AgentPostingCarryCase(ReaderCase):
         command = ("reply", self.root(), "--asks", "owner", "--no-go-ahead", "--quote", "Opening")
         code, stdout, stderr = self.run_cli(*command, "--operation", "choice-hint", body)
         self.assertEqual(code, 0, stderr)
-        self.assertIn("--ask-wait with options and a default", stderr)
+        self.assertIn("This Ask has no buttons.", stderr)
         message = stdout.split()[1]
         code, stdout, stderr = self.run_cli("--json", *command, "--operation", "choice-hint", body)
         self.assertEqual((code, stderr), (0, ""))
-        self.assertNotIn("--ask-wait with options and a default", stdout)
+        self.assertNotIn("This Ask has no buttons.", stdout)
         receipt = next(record for record in map(json.loads, stdout.splitlines()) if record.get("status") == "committed")
         self.assertEqual(receipt["result"]["message_id"], message)
         cover = self.store.view("owner", "dossier_cover", {"message_id": self.root()})
@@ -90,7 +70,7 @@ class AgentPostingCarryCase(ReaderCase):
         wait["cover_revision"] = cover["cover_revision"]
         code, stdout, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
         self.assertEqual(code, 0, stderr)
-        self.assertNotIn("--ask-wait with options and a default", stderr)
+        self.assertNotIn("This Ask has no buttons.", stderr)
         stored = self.store.view("owner", "dossier_cover", {"message_id": self.root()})["cover"]["waiting"][-1]
         self.assertEqual((stored["options"], stored["default"]), (["Proceed", "Hold"], "Hold"))
 
@@ -99,7 +79,7 @@ class AgentPostingCarryCase(ReaderCase):
         wait["questions"][0].update(options=[], default=None, reason="Free response.")
         code, _, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
         self.assertEqual(code, 0, stderr)
-        self.assertIn("--ask-wait with options and a default", stderr)
+        self.assertIn("This Ask has no buttons.", stderr)
         stored = self.store.view("owner", "dossier_cover", {"message_id": self.root()})["cover"]["waiting"][-1]
         self.assertEqual((stored["options"], stored["default"], stored["reason"]), ([], None, "Free response."))
 
@@ -107,7 +87,86 @@ class AgentPostingCarryCase(ReaderCase):
         code, _, stderr = self.run_cli(*command, "--ask-wait", json.dumps(wait), body)
         self.assertEqual(code, 2)
         self.assertIn("REVISION_CONFLICT", stderr)
-        self.assertNotIn("--ask-wait with options and a default", stderr)
+        self.assertIn("This Ask has no buttons.", stderr)
+
+    def test_option_flags_publish_root_and_reply_with_the_current_cover(self):
+        options = ("--asks", "owner", "--option", "Ship this build", "--option", "Wait 🪴", "--default", "Wait 🪴")
+        command = ("post", "t1", "--divergence-reason", "A separate decision", *options)
+        code, stdout, stderr = self.run_cli(*command, "Which build?")
+        self.assertEqual(code, 0, stderr)
+        root = stdout.split()[1]
+        first = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertGreater(first["cover_revision"], 0)
+        command = ("reply", root, "--quote", "Which build?", *options, "--operation", "choice-flags")
+        code, stdout, stderr = self.run_cli(*command, "Which build now?")
+        self.assertEqual(code, 0, stderr)
+        ask = stdout.split()[1]
+        second = self.store.view("owner", "dossier_cover", {"message_id": root})
+        for cover, message in [(first, root), (second, ask)]:
+            row = next(row for row in cover["cover"]["waiting"] if row["ask_id"] == message)
+            self.assertEqual((row["options"], row["default"]), (["Ship this build", "Wait 🪴"], "Wait 🪴"))
+        before_retry = self.public()
+        self.assertEqual(self.run_cli(*command, "Which build now?")[1].split()[1], ask)
+        changed = list(command)
+        changed[changed.index("--default") + 1] = "Ship this build"
+        code, _, stderr = self.run_cli(*changed, "Which build now?")
+        self.assertEqual(code, 2)
+        self.assertIn("OPERATION_PAYLOAD_MISMATCH", stderr)
+        self.assertEqual(self.public(), before_retry)
+
+    def test_option_flags_refuse_inapplicable_and_invalid_options(self):
+        before = self.public()
+        for flags in [
+            ("--tells", "owner", "--option", "A"),
+            ("--asks", "agent-b", "--option", "A"),
+            ("--asks", "owner", "--go-ahead", "--option", "A"),
+            ("--asks", "owner", "--ask-wait", "{}", "--option", "A"),
+            ("--asks", "owner", "--option", "  "),
+            ("--asks", "owner", *("--option", "A") * 5),
+        ]:
+            with self.subTest(flags=flags):
+                code, _, stderr = self.run_cli("post", "t1", *flags, "Which build?")
+                self.assertEqual(code, 2)
+                self.assertIn("INVALID_ARGUMENT", stderr)
+        self.assertEqual(self.public(), before)
+
+    def test_fresh_asks_read_the_cover_after_attachment_upload(self):
+        root = self.root()
+        attachment = Path(self.temp.name) / "review.txt"
+        attachment.write_text("A review to share.")
+        publish = Store.publish_media
+        for flags, options, default in [
+            (("--no-go-ahead",), [], None),
+            (("--option", "Ship", "--option", "Wait", "--default", "Wait"), ["Ship", "Wait"], "Wait"),
+        ]:
+            with self.subTest(options=options):
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})
+                updated = []
+                stands = "Changed during upload for a button Ask." if options else "Changed during upload for a free-text Ask."
+
+                def publish_after_cover_edit(store, actor, envelope, stream):
+                    updated.append(self.committed(self.command("stack.cover", {"stands": stands},
+                        target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]})))
+                    return publish(store, actor, envelope, stream)
+
+                with mock.patch.object(Store, "publish_media", publish_after_cover_edit):
+                    code, output, _ = self.run_cli("reply", root, "--quote", "Opening", "--asks", "owner",
+                        "--attach", str(attachment), *flags, "When should we ship?", transcript=io.StringIO())
+                self.assertEqual(len(updated), 1)
+                self.assertGreater(updated[0]["cover_revision"], cover["cover_revision"])
+                self.assertEqual(code, 0, output)
+                if options:
+                    self.assertNotIn("This Ask has no buttons.", output)
+                else:
+                    self.assertLess(output.index("attached "), output.index("This Ask has no buttons."))
+                    self.assertLess(output.index("This Ask has no buttons."), output.index("posted "))
+                message = next(line.split()[1] for line in output.splitlines() if line.startswith("posted "))
+                source = self.source({"kind": "message", "id": message})
+                self.assertEqual(source["attachments"][0]["name"], attachment.name)
+                current = self.store.view("owner", "dossier_cover", {"message_id": root})
+                self.assertEqual(current["cover"]["stands"], stands)
+                question = next(row for row in current["cover"]["waiting"] if row["ask_id"] == message)
+                self.assertEqual((question["options"], question["default"]), (options, default))
 
     def test_no_advisory_for_tells_human_asks_or_agent_only_asks(self):
         for actor, flag, receiver in [("agent-a", "--tells", "owner"),
@@ -117,7 +176,7 @@ class AgentPostingCarryCase(ReaderCase):
                 code, stdout, stderr = self.run_cli("post", "t1", flag, receiver, *decision,
                     "--divergence-reason", "Separate fixture question", "Ship or wait?", actor=actor)
                 self.assertEqual(code, 0, stderr)
-                self.assertNotIn("--ask-wait with options and a default", stdout + stderr)
+                self.assertNotIn("This Ask has no buttons.", stdout + stderr)
 
     def test_target_ask_in_advises_only_plain_qualifying_published_asks(self):
         code, _, stderr = self.run_cli("target", "w1", "Initial target.")

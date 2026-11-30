@@ -19,6 +19,9 @@ Use [the supplied runtime and task paths](../runtime-roots.md) for the selected 
   play-by-play off Signal.
 - Reply under his message, quoting the passage you answer, in plain words. Start
   with `@tony` when the message is for him.
+- When build-master, Auditor, Designer, Architect, or tony-hands needs Tony's
+  answer, use an Ask with `--option` for each choice and `--default` for the
+  action you can take by default. For permission to act, use `--go-ahead`.
 - Take every time from the clock (`date`, a record's own timestamp), in Pacific
   time. Never type a minute from memory.
 - Put a 👍 (`thumb MESSAGE`) on his message first. When a simple ask is done, the

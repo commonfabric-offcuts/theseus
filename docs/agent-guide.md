@@ -174,21 +174,22 @@ When you write to someone by name, say whether you are asking them something
 or telling them something:
 
 ```sh
+aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --option "Ship today" --option "Wait for review" --default "Wait for review" "When should I ship?"
 aim-next reply MESSAGE --quote "exact passage from the parent" --asks owner --go-ahead "May I ship this release?"
-aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "The review passed; the release is next."
+aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "The review passed. The release is next."
 ```
 
 - `--asks` when you need an answer before you can go on. The topic then waits
   on them for that exact question, and it shows in their attention and on the
-  dossier cover together. Choose `--go-ahead` for permission to act or
-  `--no-go-ahead` for a factual question. The CLI uses your last line ending
-  in `?`, or your first nonempty line if there is none, skipping quotes and
-  leading @names, as the cover question,
-  offering no choices or default. To supply literal
-  choices and a promised default, pass `--ask-wait JSON` after reading
-  `cover MESSAGE`; explicit empty choices/null default need a reason. Raw
-  commands still require the complete metadata. Legacy asks keep their broad
-  clearing rule.
+  dossier cover together. On an agent Ask to a person, `post` and `reply`
+  take up to four `--option` flags and a promised `--default`. The CLI reads
+  the current cover and uses your last line ending in `?` as the question,
+  skipping quotes and leading @names. If there is no question, it uses your
+  first nonempty authored line. Choose `--go-ahead` for permission to act
+  or `--no-go-ahead` for a free-text answer. For a free-text Ask, the plain
+  CLI says before sending that there are no buttons.
+  `--ask-wait JSON` still accepts the complete metadata, including a reason
+  when there are no options or no default. Raw commands use that same shape.
 - `--tells` when they should know but owe you nothing.
 - Neither, when you are writing to the topic and nobody in particular.
 
@@ -196,10 +197,9 @@ A post that names someone without saying which is refused
 (`INTENT_REQUIRED`) and nothing is sent. Ask only what you need; anything you
 can find out yourself is not a question.
 
-See [asking-person-cover.md](asking-person-cover.md) for the complete metadata
-shape and root/revision fence. Replace ROOT and N above with the values just
-read; never invent a default promise. All `--asks` examples below additionally
-require this metadata when asking a human.
+See [Asking a person from a cover](asking-person-cover.md) for the complete
+metadata shape and root/revision fence. State a default only when you can
+follow through on it.
 
 ## Keep updates with the request
 

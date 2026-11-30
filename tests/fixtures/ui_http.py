@@ -1091,6 +1091,22 @@ def main():
                         answer = tools_seed(request)
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
+                    elif freshness and request["method"] == "agent_ask_options":
+                        from aim_next import cli
+                        from aim_next.profile import write_profile
+                        profile = root / "ask-options-agent.profile.json"
+                        if not profile.exists():
+                            write_profile(profile, path, instance, "fixture-notebook-agent", binding=binding)
+                        stdout, stderr = io.StringIO(), io.StringIO()
+                        flags = [word for option in request["options"] for word in ("--option", option)]
+                        code = cli.main(["--profile", str(profile), "--json", "reply", request["reply_to"],
+                                         "--without-quote", "This follows up on the whole dossier.",
+                                         "--asks", actor, "--operation", request["operation_id"],
+                                         *flags, "--default", request["default"], request["body"]],
+                                        stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+                        assert code == 0, (stdout.getvalue(), stderr.getvalue())
+                        answer = next(row for row in map(json.loads, stdout.getvalue().splitlines())
+                                      if row.get("status") == "committed")
                     elif freshness and request["method"] == "agent_edit":
                         # An agent's new words for a message it wrote, as its CLI's `edit` saves them (item 614),
                         # fenced on the revision it read (1 unless given); Core may refuse it.

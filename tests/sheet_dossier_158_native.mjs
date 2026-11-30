@@ -42,11 +42,16 @@ async function seed() {
   return { ...facts, api, command, topic: workspace.conversation_id };
 }
 
-async function ask(facts, key, root, goAhead, recipient) {
+async function ask(facts, key, root, goAhead, recipient, cliOptions) {
   const cover = await facts.command('stack.cover', key + '-cover', { message_id: root },
     { stands: 'The route review is ready.', waiting: [] }, { cover_revision: 0 });
   assert.equal(cover.status, 'committed');
   const words = goAhead ? goAheadText : questionText;
+  if (cliOptions) {
+    const result = await control({ method: 'agent_ask_options', operation_id: key + '-ask',
+      reply_to: root, body: words, options, default: options[1] });
+    return result.result.message_id;
+  }
   const result = await control({ method: 'agent_message', operation_id: key + '-ask', topic_id: facts.topic, whole_topic: true,
     body: words, post_args: { reply_to: root, reply_without_quote: 'This follows up on the whole dossier.',
       addressees: [recipient], intent: 'ask', go_ahead: goAhead,
@@ -122,7 +127,7 @@ async function verify(context, facts, run) {
   const post = await (await posted).json();
   assert.equal(post.status, 'committed');
   const root = post.result.message_id;
-  askId = await ask(facts, key, root, run.goAhead, run.mode === 'ineligible' ? other : facts.actor);
+  askId = await ask(facts, key, root, run.goAhead, run.mode === 'ineligible' ? other : facts.actor, run.mode === 'cli-options');
   const panel = view.getByRole('region', { name: 'Ask', exact: true });
   const cover = view.getByRole('note', { name: 'Dossier cover' });
   const first = run.goAhead ? '✅ Go ahead' : options[0];
@@ -142,6 +147,11 @@ async function verify(context, facts, run) {
 
   await coverChoice.waitFor();
   await messageChoice.waitFor();
+  if (run.mode === 'cli-options') {
+    const promised = new RegExp(options[1] + '.*default');
+    await cover.getByRole('button', { name: promised }).waitFor();
+    await panel.getByRole('button', { name: promised }).waitFor();
+  }
   assert.equal(await cover.getByRole('link', { name: 'Answer in Conversation' }).count(), 0);
   if (run.width === 390) assert.ok((await coverChoice.boundingBox()).height >= 44);
   if (run.width === 1280 && !run.goAhead && !run.mode) {
@@ -334,6 +344,7 @@ try {
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });
+  extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'cli-options' });
   const cases = process.env.AIM_COVER_CASE === 'hover' ? variants.filter(run => run.width === 1280 && !run.goAhead) :
     process.env.AIM_COVER_CASE === 'choice' ? variants.filter(run => !run.goAhead).slice(0, 1) :
     process.env.AIM_COVER_CASE ? extra.filter(run => run.mode === process.env.AIM_COVER_CASE) : [...variants, ...extra];

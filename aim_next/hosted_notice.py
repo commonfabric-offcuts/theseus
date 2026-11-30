@@ -50,6 +50,7 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "For completion: reply MESSAGE --tells PERSON \"Built and verified; here is the result.\"",
         "Addressing someone chooses the recipient, not the stack. Existing post --reply-to remains supported.",
         "Decisions: ask with options and a default; FYIs are tells.",
+        "For an Ask to a person, give buttons with --option TEXT (up to four) and --default TEXT on post or reply.",
         "Use a message id from read (m-...), never a delivery id (d-...) with its prefix changed.",
         "    a message to someone says whether it asks or tells them; an ask makes the topic",
         "    wait on them until they write in it, or, in a conversation, until they reply to that ask,",
