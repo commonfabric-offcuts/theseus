@@ -32,7 +32,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverPreview, coverSheet, paintCoverPills, structuredCover } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { showGlyph } from './glyphs.mjs';
+import { showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 
@@ -864,20 +864,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const tags = original ? stack.head.acts?.tags : null;
   const tagLine = tags?.length ? piece('tags', () => element(doc, 'span', 'stack-tags')) : null;
   if (tagLine) {
-    const mark = piece('tag-mark', () => {
-      const svg = 'http://www.w3.org/2000/svg';
-      const icon = doc.createElementNS(svg, 'svg');
-      for (const [key, value] of Object.entries({
-        viewBox: '0 0 24 24', width: '13', height: '13', class: 'stack-tag-mark',
-        role: 'img', 'aria-label': 'Tags', focusable: 'false',
-      })) icon.setAttribute(key, value);
-      const outline = doc.createElementNS(svg, 'path');
-      outline.setAttribute('d', 'M3 12V4h8l10 10-7 7z M7.5 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z');
-      outline.setAttribute('fill', 'currentColor');
-      outline.setAttribute('fill-rule', 'evenodd');
-      icon.append(outline);
-      return icon;
-    });
+    const mark = piece('tag-mark', () => tagMark(doc, { class: 'stack-tag-mark', role: 'img', 'aria-label': 'Tags' }));
     const labels = [mark];
     for (const [index, { name }] of tags.slice(0, 2).entries()) {
       if (index > 0) {

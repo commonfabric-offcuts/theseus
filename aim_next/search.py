@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlencode
 
 from .contract import LIMITS, READABLE, Refusal, _json
-from .dossier_tags import PLACE_NAMES, _normalize, _tag_name
+from .dossier_tags import PLACE_NAMES, _normalize, _tag_name, shown_tags
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
@@ -432,8 +432,14 @@ class Search:
         for kind, records in groups.items():
             rows = sorted(records.values(), key=lambda row: (-row['_ordinal'], row['id']))
             remaining = rows if not cursor else [row for row in rows if (-row['_ordinal'], row['id']) > cursor[1]]
+            candidates = remaining[:limit]
+            tags = (shown_tags(db, actor, [row['id'] for row in candidates])
+                    if kind == 'dossier' and actor_kind == 'human' and candidates else {})
             page, page_bytes = [], 0
-            for row in remaining[:limit]:
+            for row in candidates:
+                names = tags.get(row['id'])
+                if names:
+                    row.update(tags=[tag['name'] for tag in names[:2]], more_tags=max(0, len(names) - 2))
                 item_bytes = len(_json(plain(row)).encode('utf-8')) + 1
                 if page_bytes + item_bytes > group_budget:
                     break

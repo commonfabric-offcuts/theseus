@@ -125,6 +125,20 @@ export function glyph(name, doc = globalThis.document, size = 18) {
   return node;
 }
 
+export function tagMark(doc, attributes) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const icon = doc.createElementNS(ns, 'svg');
+  for (const [key, value] of Object.entries({
+    viewBox: '0 0 24 24', width: '13', height: '13', focusable: 'false', ...attributes,
+  })) icon.setAttribute(key, value);
+  const outline = doc.createElementNS(ns, 'path');
+  outline.setAttribute('d', 'M3 12V4h8l10 10-7 7z M7.5 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z');
+  outline.setAttribute('fill', 'currentColor');
+  outline.setAttribute('fill-rule', 'evenodd');
+  icon.append(outline);
+  return icon;
+}
+
 // Puts glyph name in button, unless it already shows it (the bars, item 473).
 export function showGlyph(button, name, doc = button.ownerDocument) {
   if (button.firstElementChild?.dataset?.glyph === name && button.childNodes.length === 1) return;

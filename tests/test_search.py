@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
+from aim_next.dossier_tags import shown_tags
 from aim_next.migrations import STEPS, migrate
 from aim_next.profile import write_profile
 from aim_next.search_index import SEARCH_UP
@@ -55,6 +56,34 @@ class SearchCase(ReaderCase):
         self.assertEqual(self.group('tag:"seed orders" greenhouse', 'other-reader', topic_id='t1')['total'], 0)
         refused = self.store.view('agent-a', 'search', {'query': 'tag:"Seed orders"', 'topic_id': 't1'})
         self.assertEqual(refused['error']['code'], 'FORBIDDEN')
+
+    def test_dossier_results_project_only_the_readers_tags_on_each_page(self):
+        tagged = self.post('Greenhouse inspection')
+        matched_reply = self.post('Greenhouse invoice', reply_to=tagged)
+        untagged = self.post('Greenhouse schedule')
+        self.participation('other-reader', True)
+        for name in ('Summer', 'Glass panes', 'Inspection'):
+            self.tag(tagged, name)
+        self.tag(tagged, 'Private roster', 'other-reader')
+
+        with patch('aim_next.search.shown_tags', wraps=shown_tags) as project:
+            first = self.group('greenhouse', topic_id='t1', limit=1)
+            project.assert_called_once()
+            self.assertEqual(project.call_args.args[1:], ('owner', [untagged]))
+        self.assertEqual(first['total'], 2)
+        self.assertNotIn('tags', first['results'][0])
+        second = self.group('greenhouse', topic_id='t1', limit=1, more=first['more'])
+        row = second['results'][0]
+        self.assertEqual((row['id'], row['match']['message_id']), (tagged, matched_reply))
+        self.assertEqual((row['tags'], row['more_tags']), (['Glass panes', 'Inspection'], 1))
+        self.assertIsNone(second['more'])
+
+        other = self.group('greenhouse', 'other-reader', topic_id='t1')['results'][1]
+        self.assertEqual((other['tags'], other['more_tags']), (['Private roster'], 0))
+        agent = self.group('greenhouse', 'agent-a', topic_id='t1')['results'][1]
+        self.assertNotIn('tags', agent)
+        self.assertEqual(self.group('inspection', 'other-reader', topic_id='t1')['total'], 1)
+        self.assertEqual(self.group('summer', topic_id='t1')['total'], 0)
 
     def test_tag_search_excludes_trash_and_signals_a_bounded_candidate_set(self):
         tagged = [self.post('Perennial violet') for _ in range(4)]
