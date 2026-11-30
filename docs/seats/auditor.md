@@ -32,6 +32,12 @@ Review that commit and nothing else.
   scenario: inputs or state, what happens, where in the code (file:line), and
   the smallest fix direction. A risk without a concrete scenario is a note
   that comes with a ship, not a hold.
+- For a scale-dependent hold, cite the largest real case recorded on this board
+  in the relevant dimension, such as items per release or messages in a topic.
+  The scenario is within reach at up to 10 times that case. If a scale-only
+  failure occurs beyond that threshold, ship with a note marked “beyond reach”
+  so tony-hands can file a follow-up. Correctness defects, security issues,
+  data loss and failures at today’s scale still call for a hold.
 - One review per change. On a repaired candidate, review only what changed and
   whether the named defect is fixed. Never re-certify unchanged source, and
   never add new requirements that weren't defects in the earlier round.
