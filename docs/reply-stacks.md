@@ -125,6 +125,30 @@ Reads:
   `root_id`, `name`, `name_revision` (the fence a mint is sent on), `namer`
   (an actor or null) and `why` (below).
 
+## Personal tag folds
+
+The first `dossier_archive` page includes `tag_folds` for its human reader.
+It holds the six tags most recently applied in the topic and a `next_cursor`
+when more are available. Each tag has its name, key, latest use in the topic,
+and a count capped at 100. `count_more` means more than 100 dossiers use
+that tag here. The same field is omitted on later Archived pages and on an
+agent's read.
+
+`dossier_topic_tags` takes a topic and the two-part tag cursor, then
+returns up to 24 more names in the same order. `dossier_tagged` takes a
+topic, tag name and optional message sequence cursor. It returns up to 24
+dossiers newest first. The heads and both page views report `next_count`,
+the number of rows available on the next page, capped at 24. The lookahead
+uses the same ordered indexes and only the current page projects excerpts.
+Both views are personal. A trashed or joined dossier
+leaves its fold and count while its assignment is resting. Archived
+dossiers keep their tags.
+
+The right rail shows the tag folds between Archived and Trash, including
+in Pipeline & pages on phones. Opening a fold reads its first page. The
+rail's arrows move between rows and open or close folds. Selecting a tagged
+dossier shows it in the feed.
+
 ## Minted names (479)
 
 When the first reply on the record lands in a dossier nobody has named, its

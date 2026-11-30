@@ -74,8 +74,27 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 /*1053: the feed’s New/count mark, quiet on the replica in either view. */
 .shelf-new{flex:none;color:var(--accent);font-size:.7rem;font-weight:700;white-space:nowrap}
 
+.tag-folds:not(:empty){margin:.55rem 0 0;--tag-child-inset:calc(27px + 1.1rem)}
+.archive-shelf-head[hidden]~.tag-folds{margin-top:0}
+.tag-fold-summary,.tag-dossier{display:flex;align-items:center;gap:.35rem;min-height:1.75rem;
+  padding:.25rem .35rem;border-radius:.35rem;font-size:.8rem;color:var(--rail-ink-2,var(--ink));-webkit-tap-highlight-color:transparent}
+.tag-fold-summary{list-style:none;cursor:pointer;font-weight:600}
+.tag-fold-summary::-webkit-details-marker{display:none}
+.tag-fold-summary>.glyph{flex:none;color:var(--muted)}
+.tag-fold[open]>.tag-fold-summary>[data-glyph=chevron]{transform:rotate(90deg)}
+.tag-fold-title,.tag-dossier{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tag-fold-title{flex:1}
+.tag-fold-count{flex:none;color:var(--muted);font-size:.72rem;font-weight:400;font-variant-numeric:tabular-nums}
+.tag-fold-rows{padding-inline-start:var(--tag-child-inset)}
+.tag-dossier{display:block;text-decoration:none}
+.tag-fold-summary:hover,.tag-dossier:hover{background:var(--row-current);color:var(--ink)}
+.tag-fold-summary:focus-visible,.tag-dossier:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.tag-fold>:is(.archive-shelf-notice,.tag-fold-more){margin-inline-start:var(--tag-child-inset)}
+@media (pointer:coarse),(max-width:760px){.tag-fold-summary,.tag-dossier{min-height:44px}}
+
 .archive-trash{margin:.55rem 0 0;border-top:1px solid var(--line)}
 .archive-shelf-head[hidden]~.archive-trash{margin-top:0;border-top:0}
+.tag-folds:not(:empty)+.archive-trash{margin-top:.55rem;border-top:1px solid var(--line)}
 .archive-trash>summary{display:flex;align-items:center;gap:.32rem;min-height:2rem;padding:0 .2rem;color:var(--muted);
   list-style:none;font-size:.8rem;font-weight:600;cursor:pointer;border-radius:.35rem;-webkit-tap-highlight-color:transparent}
 .archive-trash>summary::-webkit-details-marker{display:none}

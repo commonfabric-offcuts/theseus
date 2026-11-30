@@ -227,6 +227,8 @@ VIEWS = {
     "dossier_trash": {"topic_id", "cursor", "limit"},
     "dossier_archive": {"topic_id", "cursor", "limit"},
     "dossier_tag_names": {"workspace_id", "message_id", "prefix", "limit"},
+    "dossier_topic_tags": {"topic_id", "cursor"},
+    "dossier_tagged": {"topic_id", "name", "cursor"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 
@@ -334,6 +336,9 @@ def _view_arguments(name, args):
         elif name == "dossier_archive":
             from .archive_projection import _cursor
             _cursor(args)
+        elif name == "dossier_topic_tags":
+            from .dossier_tags import _fold_cursor
+            _fold_cursor(cursor)
         elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats"):
             if cursor != "":
                 _identifier(cursor, "cursor")
