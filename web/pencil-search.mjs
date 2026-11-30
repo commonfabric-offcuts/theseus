@@ -155,7 +155,7 @@ export class PencilSearch {
     this.rows = []; this.options = []; this.index = -1;
     const nodes = [];
     if (wordTag) {
-      const row = { suggestion: wordTag, wordTag: true, title: `tag: ${wordTag.name} · ${wordTag.count}` };
+      const row = { suggestion: wordTag, wordTag: true, title: `tag: ${wordTag.name}` };
       const option = this.option(row, 0);
       this.rows.push(row);
       this.options.push(option);
@@ -245,20 +245,28 @@ export class PencilSearch {
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
 
+    if (row.wordTag) {
+      option.className = 'pencil-search-word-tag';
+      const label = doc.createElement('span'), count = doc.createElement('small');
+      label.textContent = row.title;
+      count.textContent = ` · ${row.suggestion.count}`;
+      option.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), label, count);
+      option.tabIndex = 0;
+      option.addEventListener('focus', () => this.select(index));
+      option.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) this.choose(index);
+      });
+      return option;
+    }
+
     const title = doc.createElement('strong');
     if (row.suggestion) {
       title.textContent = row.title;
       option.append(title);
-      if (row.wordTag) {
-        option.tabIndex = 0;
-        option.addEventListener('focus', () => this.select(index));
-        option.addEventListener('keydown', event => {
-          if (event.key !== 'Enter' || event.isComposing) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) this.choose(index);
-        });
-      } else if (Number.isSafeInteger(row.suggestion.count)) {
+      if (Number.isSafeInteger(row.suggestion.count)) {
         const count = doc.createElement('small');
         count.textContent = String(row.suggestion.count);
         option.append(count);
