@@ -189,7 +189,10 @@ export class OpenDossiers {
           focus.list.children[request.offset]?.firstElementChild?.focus();
       }
     } catch (error) {
-      if (current()) this.error = error;
+      if (current()) {
+        this.error = error;
+        if (!append) this.dirty = true;
+      }
     } finally {
       if (epoch === this.epoch) {
         this.busy = false;
