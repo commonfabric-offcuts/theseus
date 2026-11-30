@@ -153,7 +153,8 @@ export function pencilKey(event, composer) {
     return true;
   }
   if (composer.mode === 'search' || event.target === composer.$?.('kind-search')) return false;
-  if (composer.$?.('conversation-feedback')?.contains?.(event.target)) return false;
+  if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
+      composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
   const modePill = node => Boolean(node) && ['message', 'note-card', 'conversation'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||
       event.metaKey && !modePill(doc.activeElement) && !modePill(event.target) ||
