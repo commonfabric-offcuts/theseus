@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
-from aim_next.migrations import MigrationError, migrate
+from aim_next.dossier_tags import TAG_SCHEMA
+from aim_next.migrations import STEPS, MigrationError, migrate
 from aim_next.store import Store
 from reader_fixture import ReaderCase
 
@@ -117,13 +118,14 @@ class DossierTagsTest(ReaderCase):
             return self.sql("SELECT name FROM sqlite_schema WHERE type='table' "
                             "AND name IN ('tag_names','target_tags') ORDER BY name")
 
-        migrate(self.path, "test-instance", self.binding, "74")
+        previous, current, *_ = next(step for step in STEPS if step[2] is TAG_SCHEMA)
+        migrate(self.path, "test-instance", self.binding, previous)
         self.assertEqual(schema(), [])
-        migrate(self.path, "test-instance", self.binding, "75")
+        migrate(self.path, "test-instance", self.binding, current)
         self.assertEqual(schema(), [("tag_names",), ("target_tags",)])
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         self.committed(self.tag(self.opening["id"], "Retain this tag"))
         with self.assertRaises(MigrationError) as failure:
-            migrate(self.path, "test-instance", self.binding, "74")
+            migrate(self.path, "test-instance", self.binding, previous)
         self.assertEqual(failure.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.tags()["items"][0]["name"], "Retain this tag")
