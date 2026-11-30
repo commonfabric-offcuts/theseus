@@ -400,6 +400,18 @@ export class ThingsRail {
       if (archiveMore) rows.push({ el: archiveMore, level: 1, set: shelf, key: 'archive:more', parent: null });
       const tags = shelf.querySelector('.tag-folds');
       if (tags) tagFoldRows(tags, rows);
+      const trash = shelf.querySelector(':scope > .archive-trash');
+      if (trash) {
+        const summary = trash.querySelector(':scope > summary');
+        rows.push({ el: summary, level: 1, set: shelf, key: 'trash', parent: null, expanded: trash.open });
+        if (trash.open) {
+          for (const el of trash.querySelectorAll('.archive-trash-action:not(:disabled)')) {
+            rows.push({ el, level: 2, set: trash, key: 'trash:' + el.parentElement.dataset.id, parent: summary });
+          }
+          const more = trash.querySelector(':scope > .archive-shelf-more:not([hidden], :disabled)');
+          if (more) rows.push({ el: more, level: 2, set: trash, key: 'trash:more', parent: summary });
+        }
+      }
     }
     return rows;
   }
