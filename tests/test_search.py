@@ -97,8 +97,68 @@ class SearchCase(ReaderCase):
         self.assertEqual([(row['id'], row['match']['message_id'], row['archived'])
                           for row in archived['results']], [(root, joined, True)])
         self.assertEqual(self.query('tag:Garden', kinds=('page',), workspace_id='w1')['groups'], [])
-        refused = self.store.view('owner', 'search', {'query': 'tag:Garden', 'everywhere': True})
-        self.assertEqual(refused['error']['code'], 'INVALID_ARGUMENT')
+        across = self.group('tag:Garden', everywhere=True)
+        self.assertEqual([row['id'] for row in across['results']], [root])
+
+    def test_tag_suggestions_are_bounded_counted_and_reader_owned(self):
+        root = self.post('Spring orders')
+        for i in range(10):
+            self.tag(root, f'Garden {i}')
+        reply = self.query('tag:', workspace_id='w1')
+        suggestions = reply['tag_suggestions']
+        self.assertEqual(len(suggestions), 11)
+        self.assertEqual([(r['name'], r['place']) for r in suggestions[8:]],
+                         [('Starred', True), ('Archived', True), ('Trash', True)])
+        self.assertTrue(all(r['name'].startswith('Garden ') and r['count'] == 1
+                            for r in suggestions[:8]))
+        self.participation('other-reader', True)
+        reply = self.query('tag:', 'other-reader', topic_id='t1')
+        self.assertEqual(reply['tag_suggestions'], suggestions[8:])
+        refused = self.store.view('agent-a', 'search', {'query': 'tag:', 'topic_id': 't1'})
+        self.assertEqual(refused['error']['code'], 'FORBIDDEN')
+
+    def test_place_filters_keep_current_private_stars_archived_and_trash_separate(self):
+        archived = self.post('Archive greenhouse')
+        trash = self.post('Trash greenhouse')
+        star = self.post('Star greenhouse')
+        reply = self.post('Seed plan', reply_to=star)
+        self.post('Another greenhouse')
+        seq = self.sql('SELECT seq FROM messages WHERE id=?', (archived,))[0][0]
+        self.committed(self.command('stack.aside', {'through': seq}, target={'message_id': archived},
+                                    expected={'aside_revision': 0}))
+        self.committed(self.command('stack.trash', {'trashed': True}, target={'message_id': trash},
+                                    expected={'trash_revision': 0}))
+        self.committed(self.command('message.star', {'starred': True}, target={'message_id': reply},
+                                    expected={'star_revision': 0}))
+        for query, identity in (
+                ('tag:archive', archived), ('tag:archived greenhouse', archived),
+                ('tag:trash', trash), ('tag:trash greenhouse', trash),
+                ('tag:starred', star), ('tag:star greenhouse', star)):
+            with self.subTest(query=query):
+                answer = self.query(query, workspace_id='w1')
+                self.assertEqual([row['id'] for g in answer['groups'] for row in g['results']], [identity])
+        self.participation('other-reader', True)
+        self.assertEqual(self.group('tag:starred', 'other-reader', topic_id='t1')['total'], 0)
+        self.committed(self.command('message.star', {'starred': False}, target={'message_id': reply},
+                                    expected={'star_revision': 1}))
+        self.assertEqual(self.group('tag:starred', workspace_id='w1')['total'], 0)
+
+    def test_search_everywhere_looks_up_the_same_quoted_name_in_each_outcome(self):
+        first = self.post('First lantern')
+        self.tag(first, 'Garden "west"')
+        self.committed(self.command('workspace.create', {'id': 'w2', 'title': 'Other garden', 'team': []}))
+        source = {'kind': 'new_topic', 'id': 'second-garden', 'workspace_id': 'w2'}
+        draft, submission = 'other-garden-draft', 'other-garden-send'
+        self.committed(self.save_draft(draft, source, 't2', 'Second lantern',
+                       opening={'workspace_id': 'w2', 'title': 'Other topic', 'participants': []}))
+        self.committed(self.prepare(draft, 't2', submission=submission, send_op=submission))
+        second = self.committed(self.command('topic.create_and_send', {'submission_id': submission},
+                                target={'topic_id': 't2'}, op=submission))['message_id']
+        self.tag(second, 'Garden "west"')
+        query = r'tag:"Garden \"west\"" lantern'
+        self.assertEqual([r['id'] for r in self.group(query, workspace_id='w1')['results']], [first])
+        all_outcomes = self.group(query, everywhere=True)
+        self.assertEqual({r['id'] for r in all_outcomes['results']}, {first, second})
 
     def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
         a = self.post('Garden violet')

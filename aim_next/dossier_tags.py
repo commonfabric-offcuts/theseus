@@ -64,7 +64,8 @@ TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM target_tags) OR EXISTS (SELECT 1 FR
 MAX_TAGS = 20
 MAX_NAMES = 1000
 NAME_LENGTH = 40
-PLACE_NAMES = frozenset({"starred", "star", "archived", "archive", "trash"})
+PLACE_NAMES = {"star": "Starred", "starred": "Starred", "archive": "Archived",
+               "archived": "Archived", "trash": "Trash"}
 DOSSIER_LIMIT_WORDS = "A dossier holds up to 20 tags. Remove one to add another."
 OUTCOME_LIMIT_WORDS = "{title} has 1,000 tags in use, the most it holds. Use one of them, or take one you no longer use off its dossiers."
 

@@ -5,7 +5,7 @@ import { formatNodes, rangeOf } from './message-format.mjs';
 export function searchExcerpt(doc, { excerpt, kind, title, match: { start, end, field } }) {
   if (!excerpt) return ['', '', ''];
   const text = [...excerpt];
-  if (kind !== 'dossier' && kind !== 'page') {
+  if (kind !== 'dossier' && kind !== 'trash' && kind !== 'page') {
     return [text.slice(0, start).join(''), text.slice(start, end).join(''), text.slice(end).join('')];
   }
   const host = doc.createElement('div');

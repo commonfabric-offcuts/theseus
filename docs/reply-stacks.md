@@ -1215,7 +1215,7 @@ readable original and focuses the dossier when Unsend removed the original.
 
 ## Search by personal dossier tag
 
-In a topic or outcome, Search accepts `tag:name` and `tag:"two words"`.
+Search accepts `tag:name` and `tag:"two words"`.
 The optional search words match current text and covers inside those dossiers.
 The tag name is exact, with the same case and spacing rules as the tag picker.
 Archived dossiers can match. Trash, inaccessible dossiers, and other readers’
@@ -1227,3 +1227,10 @@ search time and result limits. The sheet marks a partial answer and names
 the outcome, tag and any search words above the results. The empty state
 also names the words when the search included them. The existing search
 request carries the whole query.
+
+Entering `tag:` lists up to eight recent personal tag names and their
+counts in this outcome, together with Starred, Archived and Trash.
+Choosing an option fills the filter; the search field stays ready for
+matching words. These places use the reader’s existing acts and search
+visibility. Search everywhere seeks the same named tag in each readable
+outcome and keeps the same candidate and time limits.

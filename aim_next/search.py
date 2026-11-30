@@ -9,11 +9,12 @@ import time
 from urllib.parse import urlencode
 
 from .contract import LIMITS, READABLE, Refusal, _json
-from .dossier_tags import _tag_name
+from .dossier_tags import PLACE_NAMES, _normalize, _tag_name
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
 from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
+from .search_tags import place_candidates, suggestions, tagged_candidates
 from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
 
@@ -70,16 +71,6 @@ WHERE search_fts MATCH :expression
        END)
 """
 
-# Seek the applied-tag index before reading a word or expanding a dossier.
-TAGGED_CANDIDATES = f"""
-SELECT g.target_id
-FROM target_tags g INDEXED BY target_tags_applied
-CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=g.workspace_id
-JOIN workspaces w ON w.id=t.workspace_id
-JOIN messages m ON m.id=g.target_id AND m.topic_id=t.id
-WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.target_kind='dossier'
-  AND g.name_key=:tag_key AND g.state='applied' AND {VISIBLE} AND {READABLE}
-"""
 TAG_MATCH = dossier_members("SELECT value FROM json_each(:tagged)") + SEARCH_COLUMNS + f"""
 FROM members p CROSS JOIN messages m ON m.id=p.id
 CROSS JOIN search_documents d INDEXED BY search_document_source
@@ -309,10 +300,14 @@ class Search:
     def _view_search(self, db, actor, args):
         query = args.get('query')
         tag, words = tag_filter(query)
+        bare_tag = query.strip().casefold() == 'tag:'
+        place = None
         tag_key = None
         if tag is not None:
             self._tag_reader(db, actor)
-            tag, tag_key = _tag_name(tag)
+            if not bare_tag:
+                place = PLACE_NAMES.get(_normalize(tag).casefold())
+                tag, tag_key = (place, place.casefold()) if place else _tag_name(tag)
         expression = match_expression(words) if tag is None or words else None
         scope = self._search_scope(db, actor, args)
         requested = args.get('kinds', list(DEFAULT_KINDS))
@@ -322,13 +317,21 @@ class Search:
         if (not isinstance(requested, list) or not requested or len(requested) > len(KINDS) + 1
                 or any(not isinstance(kind, str) or kind not in (*KINDS, 'archived') for kind in requested)):
             raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
-        archived_only = 'archived' in requested and 'dossier' not in requested
+        if bare_tag:
+            if scope.get('everywhere') or 'more' in args:
+                raise Refusal('INVALID_ARGUMENT', 'Choose an outcome to list its tags')
+            workspace = scope.get('outcome') or db.execute(
+                'SELECT workspace_id FROM topics WHERE id=?', (scope['topic'],)).fetchone()[0]
+            return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
+                    'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace)}
+        archived_only = place == 'Archived' or 'archived' in requested and 'dossier' not in requested
         kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
+        if place == 'Trash':
+            kinds = ('trash',) if set(kinds) & {'dossier', 'trash'} else ()
+        elif tag is not None:
+            kinds = ('dossier',) if 'dossier' in kinds else ()
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
-        if tag is not None:
-            if scope.get('everywhere'):
-                raise Refusal('INVALID_ARGUMENT', 'Choose an outcome or topic to search your tags')
-            kinds = tuple(kind for kind in kinds if kind == 'dossier')
+        if tag_key is not None:
             statement_key.append(tag_key)
         fingerprint = hashlib.sha256(_json(statement_key).encode()).hexdigest()
         cursor = _read_token(args['more'], fingerprint, kinds) if 'more' in args else None
@@ -336,6 +339,8 @@ class Search:
         answer = {'instance_id': self.instance_id, 'query': query, 'scope': scope, 'partial': False, 'groups': []}
         if tag is not None:
             answer.update(tag=tag, tag_words=words)
+            if place:
+                answer['tag_place'] = place
         if not groups:
             return answer
         sources = set(groups)
@@ -362,18 +367,19 @@ class Search:
         notebook = NotebookMatches(expire)
         db.set_progress_handler(expire, 250)
         try:
-            if tag is None:
+            if tag is None or (place in ('Archived', 'Trash') and expression):
                 statement = MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC'
             else:
                 params['tag_key'] = tag_key
-                candidates = TAGGED_CANDIDATES
                 if params['topic'] is not None:
                     params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=?',
                                                      (params['topic'],)).fetchone()[0]
-                    candidates += ' AND g.topic_id=:topic'
-                roots = [row[0] for row in db.execute(candidates + f' LIMIT {MAX_MATCH_ROWS + 1}', params)]
-                too_many_tags = len(roots) > MAX_MATCH_ROWS
-                params['tagged'] = _json(roots[:MAX_MATCH_ROWS])
+                if place:
+                    roots, too_many_tags = place_candidates(db, actor, params['topic'], params['workspace'],
+                                                           place, MAX_MATCH_ROWS, projector.roots)
+                else:
+                    roots, too_many_tags = tagged_candidates(db, params, MAX_MATCH_ROWS)
+                params['tagged'] = _json(roots)
                 statement = TAG_MATCH if expression else TAG_ONLY
             statement += f' LIMIT {MAX_MATCH_ROWS + 1}'
             for ordinal, row in enumerate(db.execute(statement, params)):

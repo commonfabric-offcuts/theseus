@@ -2847,7 +2847,7 @@ async function readPencilSearch(workspaceId, query, kinds, limit, current, more,
   const scope = everywhere ? { everywhere: true } : { workspace_id: workspaceId };
   const answer = checkedView(await api.view('search', { query, ...scope, kinds, limit, ...(more ? { more } : {}) },
     { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-  const dossiers = answer.groups.find(group => group.kind === 'dossier');
+  const dossiers = answer.groups.find(group => group.kind === 'dossier' || group.kind === 'trash');
   if (dossiers && current()) dossiers.results = await searchDossierTitles(dossiers.results.slice(0, limit), current);
   const pages = answer.groups.find(group => group.kind === 'page');
   if (pages && current()) pages.results = await searchCardTitles(pages.results.slice(0, limit), current);

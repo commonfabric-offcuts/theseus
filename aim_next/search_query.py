@@ -11,7 +11,7 @@ MAX_QUERY_CHARACTERS = 256
 MAX_QUERY_WORDS = 24
 MAX_EXCERPT_CHARACTERS = 160
 QUERY_PARTS = re.compile(r'"([^"]*)"|([^\s"]+)|(")')
-TAG_PARTS = re.compile(r'"[^"]*"|(?<!\S)(?i:tag:)(?:"([^"]*)"|([^\s"]*))|[^\s"]+|"')
+TAG_PARTS = re.compile(r'"[^"]*"|(?<!\S)(?i:tag:)(?:"((?:\\.|[^"\\])*)"|([^\s"]*))|[^\s"]+|"')
 
 
 def _words(text):
@@ -78,7 +78,8 @@ def tag_filter(query):
         words = ' '.join(piece for piece in (query[:part.start()].rstrip(), query[end:].lstrip()) if piece)
         if any(other.lastindex is not None for other in TAG_PARTS.finditer(words)):
             raise Refusal('INVALID_ARGUMENT', 'Search for one tag at a time')
-        return (phrase if phrase is not None else bare), words
+        name = re.sub(r'\\(["\\])', r'\1', phrase) if phrase is not None else bare
+        return name, words
     return None, query
 
 

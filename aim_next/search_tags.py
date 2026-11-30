@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+from .contract import READABLE
+from .whispers import VISIBLE
+
+
+PLACE_ACTS = {
+    'Starred': ('star', "json_extract(a.value,'$.starred')=1"),
+    'Archived': ('aside', "json_extract(a.value,'$.through') IS NOT NULL"),
+    'Trash': ('trash', "json_extract(a.value,'$.trashed')=1"),
+}
+
+# Skip between the workspace keys of this reader's tags. Each step uses the
+# tag-name primary key, so more tags or history in one workspace adds no work.
+# The dossier lookup below checks read access for every candidate.
+TAG_WORKSPACES = """
+    WITH RECURSIVE scopes(id) AS (
+      SELECT (SELECT workspace_id FROM tag_names WHERE actor_id=:actor ORDER BY workspace_id LIMIT 1)
+      UNION ALL
+      SELECT (SELECT workspace_id FROM tag_names WHERE actor_id=:actor AND workspace_id>scopes.id
+              ORDER BY workspace_id LIMIT 1)
+      FROM scopes WHERE id IS NOT NULL
+    )
+    SELECT id FROM scopes WHERE id IS NOT NULL
+"""
+
+TAGGED_CANDIDATES = f"""
+    SELECT g.target_id
+    {{source}}
+    CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=g.workspace_id
+    JOIN workspaces w ON w.id=t.workspace_id
+    JOIN messages m ON m.id=g.target_id AND m.topic_id=t.id
+    WHERE g.actor_id=:actor AND g.workspace_id={{workspace}} AND g.target_kind='dossier'
+      AND g.name_key=:tag_key AND g.state='applied' AND {VISIBLE} AND {READABLE}
+"""
+
+
+def suggestions(db, actor, workspace):
+    tags = db.execute(
+        "SELECT name,dossier_count AS count FROM tag_names INDEXED BY tag_names_recent "
+        "WHERE actor_id=? AND workspace_id=? AND dossier_count>0 ORDER BY used_ms DESC,name_key LIMIT 8",
+        (actor, workspace))
+    return [dict(row, place=False) for row in tags] + [
+        {'name': name, 'place': True} for name in PLACE_ACTS]
+
+
+def tagged_candidates(db, params, limit):
+    if params['workspace'] is None:
+        source = (f"FROM ({TAG_WORKSPACES}) s CROSS JOIN target_tags g "
+                  "INDEXED BY target_tags_applied")
+        workspace = 's.id'
+    else:
+        source = 'FROM target_tags g INDEXED BY target_tags_applied'
+        workspace = ':workspace'
+    query = TAGGED_CANDIDATES.format(source=source, workspace=workspace)
+    if params['topic'] is not None:
+        query += ' AND g.topic_id=:topic'
+    rows = db.execute(query + ' LIMIT :tag_limit', dict(params, tag_limit=limit + 1)).fetchall()
+    return [row[0] for row in rows[:limit]], len(rows) > limit
+
+
+def place_candidates(db, actor, topic, workspace, place, limit, roots):
+    """Bound the reader's act history before resolving current state or ancestry."""
+    kind, applied = PLACE_ACTS[place]
+    source = f"""
+        SELECT a.message_id,a.revision,a.value
+        FROM message_acts a INDEXED BY reader_stars
+        JOIN topics t ON t.id=a.topic_id JOIN workspaces w ON w.id=t.workspace_id
+        WHERE a.owner=:actor AND a.kind=:kind AND {READABLE}
+          AND (:topic IS NULL OR a.topic_id=:topic)
+          AND (:workspace IS NULL OR t.workspace_id=:workspace)
+        ORDER BY a.id DESC LIMIT :limit
+    """
+    params = {'actor': actor, 'topic': topic, 'workspace': workspace, 'kind': kind, 'limit': limit + 1}
+    acts = db.execute(f"""
+        WITH candidates AS MATERIALIZED ({source})
+        SELECT a.message_id,(({applied}) AND {VISIBLE} AND a.revision=(
+          SELECT max(b.revision) FROM message_acts b
+          WHERE b.message_id=a.message_id AND b.kind=:kind AND b.owner=:actor)) AS eligible
+        FROM candidates a JOIN messages m ON m.id=a.message_id
+    """, params).fetchall()
+    partial = len(acts) > limit
+    found = {}
+    for row in acts[:limit]:
+        if row['eligible']:
+            identity = row['message_id']
+            root = roots.root(identity)
+            if place == 'Starred' or root == identity:
+                found[root] = None
+    if place == 'Archived' and not partial:
+        # A readable archived topic also gives its dossiers the existing
+        # Archived search kind. Read its messages through the topic index.
+        rows = db.execute(f"""
+            SELECT m.id FROM topics t JOIN workspaces w ON w.id=t.workspace_id
+            CROSS JOIN messages m INDEXED BY topic_messages ON m.topic_id=t.id
+            WHERE t.archived AND {READABLE} AND {VISIBLE}
+              AND (:topic IS NULL OR t.id=:topic)
+              AND (:workspace IS NULL OR t.workspace_id=:workspace)
+            LIMIT :limit
+        """, dict(params, limit=limit + 1 - len(acts))).fetchall()
+        partial = len(acts) + len(rows) > limit
+        for row in rows[:limit - len(acts)]:
+            found[roots.root(row[0])] = None
+    return list(found), partial
