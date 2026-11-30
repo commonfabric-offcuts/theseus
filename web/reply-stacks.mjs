@@ -861,11 +861,29 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   star.setAttribute('aria-label', starWords); star.title = starWords;
   star.setAttribute('aria-pressed', String(firstStarred));
   const newHead = checking?.kind === 'head' || (!checking && head.headNew) ? newMark('stack-new', checking ? '✓' : 'New') : null;
+  const tags = original ? stack.head.acts?.tags : null;
+  const tagLine = tags?.length ? piece('tags', () => element(doc, 'span', 'stack-tags')) : null;
+  if (tagLine) {
+    const labels = tags.slice(0, 2).map(({ name }, index) => {
+      const label = piece('tag-' + index, () => element(doc, 'span', 'stack-tag'));
+      detailText(label, name);
+      label.title = name;
+      return label;
+    });
+    if (tags.length > 2) {
+      const hidden = tags.length - 2;
+      const more = piece('tags-more', () => element(doc, 'span', 'stack-tags-more'));
+      detailText(more, `+${hidden}`);
+      more.setAttribute('aria-label', `${hidden} more ${hidden === 1 ? 'tag' : 'tags'}`);
+      labels.push(more);
+    }
+    detailChildren(tagLine, labels);
+  }
   const hide = open ? piece('hide', () => act('hide', 'stack-hide', 'Show latest and unread replies')) : null;
   paintRemoval(row, original ? stack.head : null, doc);
   const removal = row.querySelector('.message-retracted');
   detailChildren(row, [...(replyStar ? [replyStar] : []), name, pen, ...(preview ? [preview] : []), who, ...(carried ? [carried] : []), ...(minted ? [minted] : []),
-    ...(newHead ? [newHead] : []), star, meta, ...(hide ? [hide] : []), ...(removal ? [removal] : [])]);
+    ...(newHead ? [newHead] : []), star, meta, ...(tagLine ? [tagLine] : []), ...(hide ? [hide] : []), ...(removal ? [removal] : [])]);
   row.dataset.renaming = String(state.renaming === stack.id);
   return head;
 }

@@ -26,7 +26,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // the cards themselves (buttons, folded into quiet lines between others) keep
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
-import { pageItself, writing, readingMovement, plainReturn, returnIntent } from './pane-keys.mjs';
+import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
@@ -266,6 +266,20 @@ export class MessageMenu {
   // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
   // the entry is lit; else none.
   moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden ? this.buttons.more : null; }
+  tagTarget(event) {
+    if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+        event.defaultPrevented || event.isComposing || event.repeat || open) return null;
+    const at = this.doc.activeElement;
+    if (writing(at) || writing(event.target) || at?.isContentEditable ||
+        this.doc.querySelector('dialog[open]:not([data-card-reply])') || this.host.closest('[inert]')) return null;
+    if (!pageItself(at, this.doc) && !this.host.contains(at) && !this.ownsControls(at)) return null;
+    const selected = visibleFeedSelection(this.doc, this.host, shownSelected);
+    if (!selected) return null;
+    const { entry, dossier } = selected;
+    const card = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : cardIn(entry);
+    const anchor = this.moreFor(entry) ?? dossier?.querySelector(':scope > .stack-toggle') ?? card;
+    return anchor?.isConnected ? { id: entry.dataset.id, anchor } : null;
+  }
   // Moves the keyboard's place, coarsely, to what a click or tap fell in: the
   // dossier's chevron, or the message (a head's row is its head, which stands
   // for the dossier once it shows as one row), focused as the keys focus it

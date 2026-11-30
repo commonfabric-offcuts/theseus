@@ -219,7 +219,9 @@ selects1. The rail menu uses the same choice writer.
   Return adds a new name, and Command-Z reverses the last tag change. Applied
   chips have a check mark. Tab and Shift-Tab cycle through the field, chips,
   Add when shown, and Done. Done, Command-Return, or Escape closes the picker
-  and focuses ⋯. Chips stay in order while the picker is open.
+  and focuses its opener. Chips stay in order while the picker is open.
+  Option-T opens it for the selected dossier. The dossier line shows up to
+  two tag names and how many more it has.
 
 ## Writing
 
