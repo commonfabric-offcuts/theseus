@@ -309,6 +309,14 @@
 .reply-stack:not([data-compact=true]) .stack-head>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
 .reply-stack:not([data-compact=true]) .stack-head>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
 .stack-fresh{color:var(--stack-new);font-weight:700}
+.stack-tags{
+  display:inline-flex;align-items:baseline;gap:.35rem;flex:1 1 0;min-width:0;max-width:max-content;
+  color:var(--stack-meta-ink);overflow:hidden;
+}
+.stack-tag-mark{align-self:center;flex:none}
+.stack-tag{max-width:22ch;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.stack-tag-comma{flex:none;margin-inline-start:-.35rem}
+.stack-tags-more{flex:none}
 /* The explicit New act keeps its words reachable as the names give way. */
 .stack-head .stack-new-action{cursor:pointer;white-space:nowrap;flex:none!important}
 .stack-new-action:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:.2rem}
@@ -508,7 +516,7 @@
 .reply-stack[data-compact=true]:not(.only-new *){margin:.65rem 0;padding:0;border-radius:.55rem;box-shadow:none;min-height:2.75rem;background:transparent}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{position:relative;top:0;width:100%;max-width:100%;height:2.75rem;flex-wrap:nowrap;align-items:center;padding-block:.25rem;border-radius:.55rem;background:transparent}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card{height:2.75rem;scroll-margin-top:4px}
-.reply-stack[data-compact=true]:not(.only-new *) .stack-head>:not(.stack-name,.stack-meta,.stack-star,.archive-title-star,.dossier-reply-star,.stack-cover-preview){display:none}
+.reply-stack[data-compact=true]:not(.only-new *) .stack-head>:not(.stack-name,.stack-meta,.stack-tags,.stack-star,.archive-title-star,.dossier-reply-star,.stack-cover-preview){display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head::after,
 .reply-stack[data-compact=true]:not(.only-new *) .stack-name::before,
 .reply-stack[data-compact=true]:not(.only-new *) .stack-name::after{display:none}
