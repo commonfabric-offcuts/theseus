@@ -33,6 +33,7 @@ import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
 import { foldInMotion, closeUp } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
+import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-folds.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
@@ -1344,7 +1345,7 @@ export class StackFeed {
       } : null,
       openTagged: id => this.landArchive(id, false),
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
-        const topicId = this.archiveTopic, limit = 24;
+        const topicId = this.archiveTopic, limit = TRASH_PAGE_SIZE;
         const page = checkedView(await this.readNamed('dossier_trash', {
           topic_id: topicId, limit, ...(cursor === null ? {} : { cursor }),
         }), this.instanceId);
@@ -1358,6 +1359,15 @@ export class StackFeed {
             next !== null && (!Number.isSafeInteger(next) || next < 1 || cursor !== null && next >= cursor))
           throw Error('Could not confirm the trashed dossiers.');
         return page;
+      } : null,
+      readTrashCounts: this.archiveTopic && this.readNamed ? async ids => {
+        const topicId = this.archiveTopic, requested = new Set(ids);
+        const answer = checkedView(await this.readNamed('dossier_trash', { topic_id: topicId, message_ids: ids }), this.instanceId);
+        if (answer.topic_id !== topicId || !Array.isArray(answer.items) ||
+            answer.items.some(item => !item || !requested.delete(item.message_id) ||
+              !Number.isSafeInteger(item.unread) || item.unread < 0))
+          throw Error('Could not confirm unread counts for the trashed dossiers.');
+        return answer.items;
       } : null,
       read: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic;

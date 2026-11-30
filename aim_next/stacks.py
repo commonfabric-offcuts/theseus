@@ -1093,6 +1093,8 @@ class Stacks:
         from .removal import value as removal_value
 
         topic = self._topic(db, actor, args.get("topic_id"))
+        if "message_ids" in args:
+            return self._trash_unread(db, actor, topic["id"], args)
         limit = _page_size(args)
         cursor = args.get("cursor", 9223372036854775807)
         if type(cursor) is not int or not 0 < cursor <= 9223372036854775807:
@@ -1128,6 +1130,27 @@ class Stacks:
         if page["next_cursor"] is None and len(candidates) > budget:
             page["next_cursor"] = candidates[budget - 1]["trash_id"]
         return page
+
+    def _trash_unread(self, db, actor, topic, args):
+        from .archive_projection import dossier_unread
+
+        ids = args["message_ids"]
+        if "cursor" in args or "limit" in args or not isinstance(ids, list) or not 1 <= len(ids) <= 24:
+            raise Refusal("INVALID_ARGUMENT", "Name up to 24 trashed dossiers without a cursor or limit")
+        ids = list(dict.fromkeys(_identifier(mid, "message id") for mid in ids))
+        # Seek the reader's current act for each displayed root. The fold's
+        # previous page boundaries may have shifted since those rows loaded.
+        candidates = db.execute(
+            "SELECT m.id FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+            "JOIN message_acts a ON a.id=(SELECT id FROM message_acts "
+            "WHERE message_id=m.id AND owner=:actor AND kind='trash' ORDER BY revision DESC LIMIT 1) "
+            "WHERE m.topic_id=:topic AND a.topic_id=:topic AND json_extract(a.value,'$.trashed')=1 AND " + VISIBLE,
+            {"ids": json.dumps(ids), "actor": actor, "topic": topic}).fetchall()
+        roots = StackRoots(db, actor)
+        groups = json.dumps(unread_groups(db, actor, topic))
+        items = [{"message_id": mid, "unread": dossier_unread(db, actor, mid, groups)}
+                 for (mid,) in candidates if not withheld(mid) and roots.root(mid) == mid]
+        return {"instance_id": self.instance_id, "topic_id": topic, "items": items}
 
     def _view_stars(self, db, actor, args):
         """The reader's starred messages, wherever they can still read them, the newest star first, paged by star."""

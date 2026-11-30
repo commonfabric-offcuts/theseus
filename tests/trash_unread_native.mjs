@@ -39,6 +39,12 @@ try {
       expected: { authority: { authority_id, authority_epoch }, mark_revision: revision } });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
   };
+  const trash = async (operation_id, message_id) => {
+    const receipt = await api.command({ v: 1, instance_id: facts.instance_id, operation_id,
+      kind: 'stack.trash', target: { message_id }, args: { trashed: true },
+      expected: { authority: { authority_id, authority_epoch }, trash_revision: 0 } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  };
   const counts = async topic => {
     const [topics, outcomes, attention] = await Promise.all([
       view('workspace_topics', { workspace_id: 'w1' }), view('workspaces', {}), view('attention', {}),
@@ -50,6 +56,17 @@ try {
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const { width, colorScheme, label } of cases) {
     const phone = width === 390, topic = 'trash-new-' + label;
+    const fullPage = label === '1280-light';
+    const fillers = [];
+    let older, concurrent;
+    if (fullPage) {
+      older = await post(label + '-older', topic, 'Already on the second page');
+      await trash(label + '-trash-older', older);
+      for (let index = 0; index < 23; index++) {
+        fillers.push(await post(`${label}-filler-${index}`, topic, `Trash filler ${index}`));
+      }
+      concurrent = await post(label + '-concurrent', topic, 'Concurrent Trash move');
+    }
     const root = await post(label + '-root', topic, 'Dossier going to Trash');
     await post(label + '-child', topic, 'A reply already read', root);
     const other = await post(label + '-other', topic, 'Dossier that stays visible');
@@ -87,6 +104,7 @@ try {
       assert.equal((await view('topic_unread', { topic_id: topic })).oldest_unread.id, other);
       await card.waitFor({ state: 'hidden' });
       await otherCard.waitFor();
+      for (const [index, id] of fillers.entries()) await trash(`${label}-trash-filler-${index}`, id);
       if (phone) await page.locator('#rail-open').tap();
       const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
       if (await disclosure.getAttribute('aria-expanded') === 'false') {
@@ -104,36 +122,49 @@ try {
         if (phone) await summary.tap(); else await summary.click();
       }
       const row = page.locator('#things .archive-trash li[data-id="' + root + '"]');
+      const trashCount = async () => (await view('dossier_trash', { topic_id: topic, limit: 26 })).items
+        .find(item => item.message_id === root).unread;
       await row.waitFor();
       assert.equal(await row.locator('.shelf-new').count(), 0);
       const later = await post(label + '-later', topic, 'Reply received while in Trash', root, false);
       await row.getByText('1 new', { exact: true }).waitFor();
-      assert.equal((await view('dossier_trash', { topic_id: topic })).items[0].unread, 1);
+      assert.equal(await trashCount(), 1);
       await page.screenshot({ path: join(out, label + '.png'), animations: 'disabled' });
 
       const action = row.getByRole('button');
       const originalRow = await row.elementHandle();
       await action.focus();
+      if (fullPage) {
+        assert.equal(await row.evaluate(element => element === element.parentElement.lastElementChild), true);
+        await trash(label + '-shift-page', concurrent);
+        const shifted = await view('dossier_trash', { topic_id: topic, limit: 24 });
+        assert.equal(shifted.items.some(item => item.message_id === root), false);
+      }
       const { seq } = await view('source', { source_ref: { kind: 'message', id: later } });
       const read = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: label + '-read-later',
         kind: 'topic.read_through', target: { topic_id: topic }, args: { from_seq: seq, seq },
         expected: { authority: { authority_id, authority_epoch } } });
       assert.equal(read.status, 'committed', JSON.stringify(read));
-      assert.equal((await view('dossier_trash', { topic_id: topic })).items[0].unread, 0);
+      assert.equal(await trashCount(), 0);
       await row.locator('.shelf-new').waitFor({ state: 'hidden' });
       assert.equal(await action.getAttribute('aria-label'), 'Actions for Dossier going to Trash');
 
       await mark(label + '-mark-later', later);
-      assert.equal((await view('dossier_trash', { topic_id: topic })).items[0].unread, 1);
+      assert.equal(await trashCount(), 1);
       await row.getByText('1 new', { exact: true }).waitFor();
       await mark(label + '-clear-later', later, false, 1);
       await row.locator('.shelf-new').waitFor({ state: 'hidden' });
       assert.equal(await row.evaluate((element, original) => element === original, originalRow), true);
       assert.equal(await action.evaluate(element => element === element.ownerDocument.activeElement), true);
       assert.equal(await summary.evaluate(element => element.parentElement.open), true);
+      if (fullPage) {
+        await page.locator('#things .archive-trash').getByRole('button', { name: 'Show more trashed dossiers' }).click();
+        await page.locator('#things .archive-trash li[data-id="' + older + '"]').waitFor();
+        assert.equal(await row.locator('.shelf-new').count(), 0);
+      }
 
       assert.deepEqual(errors, []);
-      report.cases.push({ label, served });
+      report.cases.push({ label, served, fullPage });
       console.log('PASS', label);
     } finally {
       await context.close();

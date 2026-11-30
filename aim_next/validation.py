@@ -224,7 +224,7 @@ VIEWS = {
     "stack_positions": {"topic_id", "message_ids", "position_format"}, "stack_namer": {"message_id"}, "dossier_cover": {"message_id"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
     "open_ask_replies": {"topic_id"},
-    "dossier_trash": {"topic_id", "cursor", "limit"},
+    "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
     "dossier_archive": {"topic_id", "cursor", "limit"},
     "dossier_tag_names": {"workspace_id", "message_id", "prefix", "limit"},
     "dossier_topic_tags": {"topic_id", "cursor"},

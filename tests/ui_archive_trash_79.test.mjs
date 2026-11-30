@@ -6,15 +6,36 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 const entry = (id, name = '') => ({ message_id: id, name, excerpt: `Note ${id}\nMore words` });
 const page = (items = [], next_cursor = null) => ({ items, next_cursor });
 
-function fold(read) {
+function fold(read, readCounts) {
   const doc = miniDocument();
   doc.body = doc.createElement('body');
   const calls = [], trash = new ArchiveTrash({ doc, read: cursor => { calls.push(cursor); return read(cursor); },
-    afterRead: async () => {} });
+    readCounts, afterRead: async () => {} });
   doc.body.append(trash.root);
   const toggle = open => { trash.root.open = open; return trash.root.ontoggle(); };
   return { trash, doc, calls, toggle, titles: () => trash.list.children.map(row => row.querySelector('.archive-trash-title').textContent) };
 }
+
+test('refresh reads the displayed row that a concurrent Trash move shifts between pages', async () => {
+  const ids = Array.from({ length: 25 }, (_, index) => 25 - index);
+  let unread = 1;
+  const rows = () => ids.map(id => ({ ...entry(String(id)), unread: id === 2 ? unread : 0 }));
+  const f = fold(async cursor => {
+    const available = rows().filter(row => cursor === null || Number(row.message_id) < cursor);
+    return page(available.slice(0, 24), available.length > 24 ? Number(available[23].message_id) : null);
+  }, async shown => rows().filter(row => shown.includes(row.message_id)));
+  f.trash.show(true);
+  await f.toggle(true);
+  const last = f.trash.rows.get('2');
+  assert.equal(last.querySelector('.shelf-new').textContent, '1 new');
+  ids.unshift(26);
+  unread = 0;
+  await f.trash.refreshUnread();
+  await f.trash.load();
+  assert.equal(f.trash.rows.get('2'), last);
+  assert.equal(last.querySelector('.shelf-new')?.textContent, undefined);
+  assert.deepEqual(f.calls, [null, 2]);
+});
 
 test('79 opens one page, continues an empty page, and retries the same cursor', async () => {
   let fail = true;

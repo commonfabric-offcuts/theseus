@@ -71,6 +71,27 @@ class TrashCase(ReaderCase):
         row, = self.page()["items"]
         self.assertEqual((row["message_id"], row["excerpt"], row["removal"]), (retracted, "Keep the retracted title.", act))
 
+    def test_counts_by_root_survive_a_shifted_page_and_keep_the_readers_scope(self):
+        boundary = self.post("Last visible dossier")
+        reply = self.post("A reply in Trash", reply_to=boundary)
+        newer = self.post("Newly trashed dossier")
+        self.committed(self.trash(boundary, True, 0))
+        self.assertEqual(self.page(limit=1)["items"][0]["message_id"], boundary)
+        self.committed(self.trash(newer, True, 0))
+        self.assertEqual(self.page(limit=1)["items"][0]["message_id"], newer)
+
+        self.assertEqual(self.page(message_ids=[boundary])["items"], [{"message_id": boundary, "unread": 2}])
+        self.participation("other-reader", True)
+        self.assertEqual(self.page("other-reader", message_ids=[boundary, newer])["items"], [])
+        self.committed(self.command("delivery.ack", target={"delivery_id": self.sql(
+            "SELECT id FROM deliveries WHERE message_id=? AND recipient_id='owner' AND state='pending'", (reply,))[0][0]}))
+        self.assertEqual(self.page(message_ids=[boundary])["items"], [{"message_id": boundary, "unread": 1}])
+        self.committed(self.trash(boundary, False, 1))
+        self.assertEqual(self.page(message_ids=[boundary, reply])["items"], [])
+        for args in ({"message_ids": []}, {"message_ids": [boundary] * 25}, {"message_ids": [boundary], "cursor": 1}):
+            result = self.store.view("owner", "dossier_trash", {"topic_id": "t1", **args})
+            self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+
     def test_trash_is_personal_revision_fenced_and_does_not_change_archive_or_stars(self):
         root = self.opening["id"]
         child = self.post("Part of the dossier", reply_to=root)

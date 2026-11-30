@@ -4,6 +4,8 @@ import { readFailure } from './freshness.mjs';
 import { reloader } from './live.mjs';
 import { paintRemoval } from './message-removal.mjs';
 
+export const TRASH_PAGE_SIZE = 24;
+
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -14,9 +16,8 @@ const element = (doc, tag, className, text) => {
 // Trash has its own lifetime and cursor. A response is only for the open
 // fold that asked for it, even if that fold closes and reopens meanwhile.
 export class ArchiveTrash {
-  constructor({ doc, read, afterRead, act = null, folded = () => {} }) {
-    Object.assign(this, { doc, read, afterRead, act, folded });
-    this.rows = new Map();
+  constructor({ doc, read, readCounts = null, afterRead, act = null, folded = () => {} }) {
+    Object.assign(this, { doc, read, readCounts, afterRead, act, folded });
     this.records = new Map();
     this.removals = new Map();
     this.refreshUnread = reloader(() => this.readUnread());
@@ -67,25 +68,25 @@ export class ArchiveTrash {
   }
 
   async readUnread() {
-    const cursors = this.loadedCursors;
-    const current = () => this.visible && this.root.open && this.loadedCursors === cursors;
-    if (!current()) return;
+    const rows = this.rows;
+    const current = () => this.visible && this.root.open && this.rows === rows;
+    if (!this.readCounts || !current()) return;
     await this.attempt?.done;
-    if (!current() || !this.rows.size) return;
+    if (!current() || !rows.size) return;
 
-    // Read only the pages the open fold has loaded. Updating the badges in
-    // place keeps the cursor, open menu and keyboard focus where they are.
-    const items = [];
-    for (const cursor of cursors) {
-      const page = await this.read(cursor);
+    // Refresh the rows by identity, even when a move changes the page a
+    // row belongs to. Leave the fold's cursor and its controls in place.
+    const ids = [...rows.keys()], counts = new Map();
+    for (let start = 0; start < ids.length; start += TRASH_PAGE_SIZE) {
+      const items = await this.readCounts(ids.slice(start, start + TRASH_PAGE_SIZE));
       if (!current()) return;
-      items.push(...page.items);
+      for (const item of items) counts.set(item.message_id, item.unread);
     }
     await this.afterRead();
     if (!current()) return;
-    for (const item of items) {
-      const row = this.rows.get(item.message_id);
-      if (row && !item.withheld) this.paintUnread(row, item.unread);
+    for (const id of ids) {
+      const row = rows.get(id);
+      if (row) this.paintUnread(row, counts.get(id) ?? 0);
     }
   }
 
@@ -116,11 +117,10 @@ export class ArchiveTrash {
     this.menuOwner?.close(false); this.menuOwner = null;
     this.attempt = null;
     this.cursor = null;
-    this.loadedCursors = [];
     this.loaded = false;
     this.loadedAt = null;
     this.failed = false;
-    this.rows.clear(); this.records.clear();
+    this.rows = new Map(); this.records.clear();
     this.removals.clear();
     this.list.replaceChildren();
     this.paint();
@@ -212,7 +212,6 @@ export class ArchiveTrash {
         this.rows.set(item.message_id, row);
         this.list.append(row);
       }
-      this.loadedCursors.push(cursor);
       this.cursor = page.next_cursor;
       this.loaded = true;
     } catch (error) {
@@ -220,11 +219,10 @@ export class ArchiveTrash {
       if (!current()) return;
       if (['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) {
         this.menuOwner?.close(false); this.menuOwner = null;
-        this.rows.clear(); this.records.clear();
+        this.rows = new Map(); this.records.clear();
         this.list.replaceChildren();
         this.loaded = false;
         this.cursor = null;
-        this.loadedCursors = [];
       }
       this.failed = true;
     } finally {
