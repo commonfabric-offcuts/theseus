@@ -878,6 +878,14 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 .release-chart-median{stroke:var(--chart-ink);stroke-width:1.5;stroke-dasharray:4 2;fill:none;pointer-events:none}
 .release-chart-key{display:flex;align-items:center;gap:.35rem;color:var(--muted);font-size:.8rem}
 .release-chart-key::before{content:'';width:1rem;border-top:2px dashed var(--chart-ink)}
+.release-chart-audit-caption{color:var(--muted);font-size:.82rem;font-weight:400}
+.release-chart-audit-caption strong{color:var(--ink);font-weight:650}
+.chart-mark.s2.release-chart-held{fill:color-mix(in srgb,var(--chart-2) 22%,var(--panel))}
+.release-chart-hatching,.release-chart-round-ring,.release-chart-round-count{pointer-events:none}
+.release-chart-stripe{fill:none;stroke:var(--chart-2);stroke-width:1.5}
+.release-chart-round-ring{fill:var(--panel);stroke:var(--chart-ink);stroke-width:1.2}
+.release-chart-round-count{fill:var(--ink);font-size:9px;font-weight:700}
+.release-chart-audit-legend .held::before{background:repeating-linear-gradient(45deg,var(--chart-2) 0 1px,color-mix(in srgb,var(--chart-2) 22%,var(--panel)) 1px 4px)}
 .release-chart-readout,.release-chart-label-space{display:grid;min-width:0;overflow-wrap:anywhere;font-size:.82rem}
 .release-chart-readout>*,.release-chart-label-space>span{grid-area:1/1;min-width:0}
 .release-chart-label-space{visibility:hidden;user-select:none;pointer-events:none}

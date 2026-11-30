@@ -5,16 +5,17 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 
-const [output, engine = 'chromium', scale = 'small'] = process.argv.slice(2);
-assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale));
+const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
+assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
+  ['legacy', 'audit'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale]);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
 const exit = once(fixture, 'exit');
 const lines = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
 let errors = '';
 fixture.stderr.on('data', chunk => { errors += chunk; });
-const report = { engine, scale, cases: [] };
+const report = { engine, scale, chartMode, cases: [] };
 let browser;
 try {
   const line = await lines.next();
@@ -57,6 +58,18 @@ try {
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
       for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), 40);
+      if (chartMode === 'audit') {
+        const held = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
+        assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
+          'First pass: 6 of the last 10 releases · 14 of 40 shown');
+        assert.equal(await held.locator('.release-chart-round-count').textContent(), '3');
+        assert.equal(await held.locator('.release-chart-hatching').count(), 1);
+        assert.equal(await first.locator('.release-chart-round-count').count(), 0);
+        assert.equal(await first.locator('.release-chart-hatching').count(), 0);
+        assert.equal(await gap.locator('.release-chart-round-count').count(), 0);
+        assert.match(await held.getAttribute('aria-label'), /Audit: 3 rounds · #454/);
+        assert.match(await first.getAttribute('aria-label'), /Audit: passed first time · #455/);
+      }
       assert.equal(await gap.locator('[data-release="116"] .chart-value').textContent(), '88');
       assert.equal(await lead.locator('[data-release="116"] .chart-value').textContent(), '144');
       assert.equal(await lead.locator('[data-release="117"] .chart-mark').count(), 0);
@@ -145,6 +158,13 @@ try {
       await scrollTogether(lead, 0);
       if (phone) await newest.tap();
       else await newest.hover();
+      if (chartMode === 'audit') {
+        const held = lead.locator('[data-release="154"]');
+        if (phone) await held.tap();
+        else await held.hover();
+        await lead.locator('.chart-readout').filter({ hasText: 'Audit: 3 rounds' }).waitFor();
+        assert.deepEqual(await layout(), blankLayout);
+      }
       assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
       assert.deepEqual(pageErrors, []);
       if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });

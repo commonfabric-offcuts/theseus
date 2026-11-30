@@ -16,7 +16,7 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
   assert.deepEqual(parseReleaseChart(JSON.stringify(snapshot())), snapshot());
   const rows = [snapshot().releases[0], row(2)];
   for (const value of [
-    { ...snapshot(), version: 2 },
+    { ...snapshot(), version: 3 },
     { ...snapshot(), gap_cap_minutes: 0 },
     { ...snapshot(), url: 'https://example.test' },
     snapshot([]),
@@ -60,7 +60,45 @@ test('a cover draws capped values and a median from one inert release snapshot',
   assert.equal(cover.querySelectorAll('b').length, 0);
   assert.match(cover.text, /Before/);
   assert.match(cover.text, /After/);
-  const invalid = coverSheet(doc, { stands: fence({ ...data, version: 2 }), waiting: [] }, { nameOf: x => x });
+  assert.doesNotMatch(cover.text, /First pass:|Held at audit/);
+  assert.doesNotMatch(label, /Audit:/);
+  const invalid = coverSheet(doc, { stands: fence({ ...data, version: 3 }), waiting: [] }, { nameOf: x => x });
   assert.match(invalid.text, /invalid data/);
   assert.equal(invalid.querySelectorAll('svg').length, 0);
+});
+
+test('the lead chart shows the highest audit round and excludes unknown releases from yield', () => {
+  const doc = miniDocument();
+  const item = (number, review_rounds) => ({ number, title: 'Review the field notes', first_build_ms: deployed, review_rounds });
+  const past = (release, ...items) => row(release, { lead_minutes: 15, items });
+  const data = { ...snapshot([
+    ...Array.from({ length: 9 }, (_, n) => past(n + 1, item(n + 1, 1))),
+    past(10, item(11, 2), item(12, 4)),
+    past(11, item(13, 1)),
+    past(12, item(14, 3), item(15, null)),
+    past(13),
+  ]), version: 2 };
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  for (const invalid of [0, -1, 1.5, '2', undefined]) {
+    const items = [item(1, invalid)];
+    assert.equal(parseReleaseChart(JSON.stringify({ ...data, releases: [past(1, ...items)] })), null);
+  }
+  const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: x => x });
+  const [gap, lead] = cover.querySelectorAll('figure');
+  const stop = (chart, release) => chart.querySelectorAll('g').find(mark => mark.getAttribute('data-release') === release);
+  const svgPart = (group, tag, style) => group.querySelectorAll(tag).find(node => node.getAttribute('class') === style);
+  assert.equal(lead.querySelector('.release-chart-audit-caption').text,
+    'First pass: 9 of the last 10 releases · 10 of 11 shown');
+  assert.equal(gap.querySelector('.release-chart-audit-caption'), null);
+  assert.equal(lead.querySelector('.release-chart-audit-legend').text,
+    'Held at audit; the ring counts its roundsSolid: passed first time');
+  assert.equal(svgPart(stop(lead, '10'), 'text', 'release-chart-round-count').textContent, '4');
+  assert.equal(svgPart(stop(lead, '10'), 'circle', 'release-chart-round-ring').getAttribute('r'), '7');
+  assert.match(svgPart(stop(lead, '10'), 'rect', 'release-chart-hatching').getAttribute('fill'), /^url\(#release-chart-hatch-\d+\)$/);
+  assert.match(stop(lead, '10').getAttribute('aria-label'), /Audit: 4 rounds · #11/);
+  assert.match(stop(gap, '11').getAttribute('aria-label'), /Audit: passed first time · #13/);
+  assert.equal(svgPart(stop(lead, '11'), 'circle', 'release-chart-round-ring'), undefined);
+  assert.equal(svgPart(gap, 'rect', 'release-chart-hatching'), undefined);
+  assert.equal(svgPart(stop(lead, '12'), 'circle', 'release-chart-round-ring'), undefined);
+  assert.doesNotMatch(stop(lead, '12').getAttribute('aria-label'), /Audit:/);
 });
