@@ -36,9 +36,20 @@
 
 ## Schema changes
 
-Use the judged path. Supply the actual proposed merge, complete required
-judgment and authenticated evidence before deploying. Auditor checks the
-exact source and evidence. `tools/deploy.py admit SHA --config CONFIG`
+Use the judged path. Rehearse the migration up and back down on a disposable
+copy of the verified backup. In addition to the auditor's judged review,
+proceed only when the rehearsal confirms all three checks.
+
+- After rollback, every table's row count matches its count in the backup.
+- Measured stop-to-ready downtime is under one minute.
+- The migration deletes or rewrites nothing in existing tables.
+
+Report the row counts and downtime in the release post. If any check fails,
+stop the change and report the failure so tony-hands can reach Tony.
+
+Supply the actual proposed merge, complete required judgment and
+authenticated evidence before deploying. The auditor checks the exact
+source and evidence. `tools/deploy.py admit SHA --config CONFIG`
 reads current admission. The deploy's `--train` and judgment fields are
 described in [the deploy reference](tools.md#deploy-toolsdeploypy).
 

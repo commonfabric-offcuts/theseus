@@ -30,14 +30,21 @@ only that page is.
 - Freeze the exact candidate and ask the auditor once. Fix what a hold names;
   ask again with only the delta.
 - Land through the landing machine and report Live in the item's topic.
-  Database changes take the judged path described in Landing on Dev.
+  A database change takes the judged path described in Landing on Dev.
+  Rehearse the migration up and back down on a disposable copy of the verified
+  backup. Proceed when rollback restores every table's row count, the measured
+  stop-to-ready downtime is under one minute, and the migration deletes or
+  rewrites nothing in existing tables. Report the row counts and downtime in
+  the release post. If any check fails, stop the change and report the failure
+  so tony-hands can reach Tony.
 - When a change edits an existing test's expectation, name it in the landing's
   execution changes.
 - After each done note, start the next item in the same turn, post "starting",
   and keep building it in that turn. A turn ends with an item in Build only
-  while it waits on the auditor, Designer, or Tony. Stop only for a decision
-  that is Tony's, a database change whose plan needs his go, or a rule on his
-  page that says to stop.
+  while it waits on the auditor, Designer, or Tony. Stop an item for a decision
+  that is Tony's or a rule on his page that says to stop.
+- Never leave the pipeline idle. If an item waits on Tony, Designer or anything
+  outside the pipeline, take the next item that doesn't.
 
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
