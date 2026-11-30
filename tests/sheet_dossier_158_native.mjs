@@ -155,6 +155,13 @@ async function verify(context, facts, run) {
   }
   if (run.mode === 'other') {
     let newest;
+    const target = view.locator('#inline-dossier-reply-target');
+    await target.filter({ hasText: questionText }).waitFor();
+    const revised = 'Which trail should we walk together?';
+    const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',
+      message_id: askId, body: '> This follows up on the whole dossier.\n\n' + revised });
+    assert.equal(edit.status, 'committed', JSON.stringify(edit));
+    await view.getByRole('article').filter({ hasText: revised }).waitFor();
     // Make all twelve arrive in one read so the linked Ask is beyond the
     // newest page even when the reader's current page is retained.
     holdDossier = true;
@@ -175,7 +182,6 @@ async function verify(context, facts, run) {
     assert.equal(await panel.count(), 0, 'the linked Ask is beyond the recent page');
     const reply = view.getByRole('textbox', { name: 'Reply', exact: true });
     const status = view.locator('#inline-dossier-reply-state');
-    const target = view.locator('#inline-dossier-reply-target');
     const writable = () => page.waitForFunction(() => document.querySelector('.sheet-dossier-reply textarea')?.readOnly === false);
     const reference = id => ({ kind: 'message', id });
     const editor = id => facts.api.view('editor_state', { source_ref: reference(id), topic_id: facts.topic });
@@ -185,10 +191,9 @@ async function verify(context, facts, run) {
     await status.getByText('Saved to Theseus', { exact: true }).waitFor();
     const url = page.url();
     await cover.getByRole('button', { name: 'Other…', exact: true }).press('Enter');
-    await target.filter({ hasText: /Which route should we check first/ }).waitFor();
+    await target.filter({ hasText: revised }).waitFor();
     await writable();
     assert.equal(page.url(), url);
-    assert.match(await target.innerText(), /Which route should we check first/);
     assert.equal(await reply.inputValue(), '');
     assert.equal((await editor(newest)).draft?.body, 'Keep this separate draft.');
     const words = 'Let’s compare both routes tomorrow.';

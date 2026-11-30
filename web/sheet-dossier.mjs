@@ -199,7 +199,8 @@ export class SheetDossier {
         this.more.textContent = 'Earlier replies';
         this.status.textContent = '';
       }
-      this.paintReply();
+      if (cursor === null) this.reply.latestPageRead(this.entries);
+      else this.paintReply();
       // An interrupted read still owes its pinned-source check on reopen.
       if (cursor === null) this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       this.noteRead();
@@ -249,9 +250,10 @@ export class SheetDossier {
         (versionChanged && page.relevant_versions?.topic - this.latestVersion !== arrivals) ||
         this.latestMembership !== page.membership_revision ||
         !page.items.some(item => item.id !== this.posted.rootId && this.latestIds.has(item.id))) return false;
-    const older = new Set();
+    const retained = [], older = new Set();
     for (const [id, { item }] of this.entries) {
       if (ids.has(id)) continue;
+      retained.push(id);
       older.add(id);
       if (item.reply_to) older.add(item.reply_to);
     }
@@ -262,7 +264,30 @@ export class SheetDossier {
       older.has(id) &&
       ['edit', 'edit_session', 'removal', 'withdrawal', 'question', 'reaction'].includes(kind));
     if (changed) return false;
+    // A join or split can change canonical roots without moving a message
+    // between topics or advancing the topic version.
+    if (changes.items.some(change => change.resource_kind === 'acts' && change.resource_id === this.posted.topicId) &&
+        !await this.retainedMembers(retained, flight)) return false;
     this.earlierCheckpoint = changes.checkpoint;
+    return true;
+  }
+
+  async retainedMembers(ids, flight) {
+    const { topicId, rootId } = this.posted;
+    const size = 24;
+    try {
+      for (let start = 0; start < ids.length; start += size) {
+        const messageIds = ids.slice(start, start + size);
+        const answer = checkedView(await this.api.view('stack_positions', { topic_id: topicId, message_ids: messageIds },
+          { signal: flight.signal, readClass: 'background' }), this.bootstrap.instance_id);
+        if (this.flight !== flight || !this.current() || answer.topic_id !== topicId || !Array.isArray(answer.items)) return false;
+        const missing = new Set(messageIds);
+        for (const item of answer.items) {
+          if (item.stack_position?.root_id !== rootId || !missing.delete(item.message_id)) return false;
+        }
+        if (missing.size) return false;
+      }
+    } catch { return false; }
     return true;
   }
 
