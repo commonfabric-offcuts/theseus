@@ -7,7 +7,7 @@ import { coverSheet } from './dossier-cover.mjs';
 import { answerInConversation } from './cover-answers.mjs';
 import { AskChoices, paintChoiceRows } from './ask-choice-controls.mjs';
 import { questionOf } from './question-state.mjs';
-import { answerParts, mayAnswer, paintReaderReactions, Reactions } from './reactions.mjs';
+import { answerOf, answerParts, mayAnswer, paintReaderReactions, Reactions } from './reactions.mjs';
 import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 
@@ -40,7 +40,7 @@ export class SheetDossier {
       removed: id => Boolean(this.entries.get(id)?.item.removal),
       other: row => this.entries.get(row.ask_id)?.card.querySelector('.sheet-dossier-ask .answer-in-conversation')?.click() });
     this.reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority,
-      current: answerable, learned: refresh, recorded: refresh });
+      current: answerable, learned: item => { this.observeGoAhead(item); refresh(); }, recorded: refresh });
     this.goAheadAttempts = new Map();
     this.observe = () => this.noteRead();
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
@@ -370,6 +370,7 @@ export class SheetDossier {
 
   paintGoAhead(row, item) {
     const { actor, actor_kind } = this.bootstrap, controls = row.firstElementChild;
+    this.observeGoAhead(item);
     const attempt = this.goAheadAttempts.get(item.id);
     if (this.goAheadAvailable(item)) paintReaderReactions(controls, item, actor, actor_kind, {
       answersOnly: true, busy: Boolean(attempt?.busy), answer: (id, answer) => this.answerGoAhead(id, answer),
@@ -377,6 +378,15 @@ export class SheetDossier {
     else controls.replaceChildren(...answerParts(this.document, item, actor, actor_kind));
     const words = attempt?.words ?? '';
     if (row.lastElementChild.textContent !== words) row.lastElementChild.textContent = words;
+  }
+
+  observeGoAhead(item) {
+    const id = item.message_id ?? item.id;
+    const attempt = this.goAheadAttempts.get(id);
+    if (attempt?.answer == null || (item.reactions?.answer_revision ?? 0) < attempt.answerRevision ||
+        answerOf(item, this.bootstrap.actor) !== attempt.answer) return;
+    attempt.recorded = true;
+    if (attempt.connectionLost && !attempt.busy) this.goAheadAttempts.delete(id);
   }
 
   async answerGoAhead(id, answer) {
@@ -403,8 +413,14 @@ export class SheetDossier {
         attempt.words = 'The question changed. Review it before answering again.';
         return;
       }
+      attempt.answer = answer;
+      attempt.answerRevision = current.reactions?.answer_revision ?? 0;
       await this.reactions.answer(current, answer);
-    } catch (error) { attempt.words = error.message; }
+    } catch (error) {
+      // An authoritative read can settle a lost receipt. Keep explicit Core refusals visible.
+      attempt.connectionLost = Boolean(error.cause);
+      if (!attempt.connectionLost || !attempt.recorded) attempt.words = error.message;
+    }
     finally {
       if (this.goAheadAttempts.get(id) === attempt) {
         attempt.busy = false;

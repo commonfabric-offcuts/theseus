@@ -63,10 +63,16 @@ async function verify(context, facts, run) {
   const label = run.route === 'workspace=w1' ? 'Outcome' : run.route === 'topic=archived-157' ? 'Archived source' : 'Topic';
   const key = ['157', label, run.width, run.theme, run.mode ?? 'active'].join('-');
   const commands = [];
-  let askId = null, change = null;
+  let askId = null, change = null, lostReceipt = null;
   await page.route('**/api/command', async route => {
     const command = route.request().postDataJSON();
     commands.push(command);
+    if (run.mode === 'lost-go-ahead' && command.kind === 'message.answer' && !lostReceipt) {
+      const response = await route.fetch();
+      lostReceipt = await response.json();
+      assert.equal(lostReceipt.status, 'committed');
+      return route.abort('connectionreset');
+    }
     if (run.mode === 'stale' && command.kind === 'message.choose' && !change) {
       change = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-edit', message_id: askId,
         body: '> This follows up on the whole dossier.\n\nWhich route should we walk together?' });
@@ -122,6 +128,20 @@ async function verify(context, facts, run) {
     await button.scrollIntoViewIfNeeded();
     await page.screenshot({ path: capture, animations: 'disabled' });
     captures.push(capture);
+  }
+
+  if (run.mode === 'lost-go-ahead') {
+    await button.press('Enter');
+    await panel.getByRole('button', { name: choice, exact: true, pressed: true }).waitFor();
+    await panel.getByText('Waiting on you', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(lostReceipt?.result?.message_id, askId);
+    assert.equal(commands.filter(command => command.kind === 'message.answer').length, 1);
+    assert.equal(await panel.locator('.sheet-go-ahead [role=status]').textContent(), '');
+    const reply = await facts.api.view('source', { kind: 'message', id: lostReceipt.result.reply_id });
+    assert.equal(reply.reply_to, askId);
+    assert.equal(reply.topic_id, facts.topic);
+    assert.deepEqual(run.errors, []);
+    return;
   }
 
   const kind = run.goAhead ? 'message.answer' : 'message.choose';
@@ -182,8 +202,11 @@ try {
     { width: 1280, theme: 'light', route: 'workspace=w1', goAhead: true, mode: 'ineligible' },
     { width: 1280, theme: 'light', route: 'topic=t1', goAhead: false, mode: 'stale' },
     { width: 1280, theme: 'dark', route: 'workspace=w1', goAhead: false, mode: 'other' },
+    { width: 1280, theme: 'light', route: 'topic=t1', goAhead: true, mode: 'lost-go-ahead' },
   ];
-  for (const variant of process.env.AIM_ONE_ASK_CASE ? variants.slice(0, 2) : [...variants, ...extras]) {
+  const cases = process.env.AIM_LOST_GO_AHEAD_ONLY ? extras.filter(test => test.mode === 'lost-go-ahead')
+    : process.env.AIM_ONE_ASK_CASE ? variants.slice(0, 2) : [...variants, ...extras];
+  for (const variant of cases) {
     const context = await browser.newContext({ viewport: { width: variant.width, height: variant.width === 390 ? 844 : 900 },
       colorScheme: variant.theme, hasTouch: variant.width === 390, reducedMotion: 'reduce' });
     const run = { ...variant, errors: [] };
