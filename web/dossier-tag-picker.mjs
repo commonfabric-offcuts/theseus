@@ -187,7 +187,12 @@ export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTag
         const row = learn(result);
         row.button.hidden = false;
         if (!initial.includes(result.key)) initial.push(result.key);
-        if (result.changed) undo = restoring ? null : { key: result.key, applied: !on };
+        if (restoring) undo = null;
+        else if (result.changed) {
+          // Undo is an inverse of this receipt. Later reads may update the
+          // chip, but they cannot authorize reversing a different write.
+          undo = { tag: { name: result.name, tag_revision: result.tag_revision }, applied: !result.applied };
+        }
         if (typed === tag) {
           field.value = '';
           ++reading;
@@ -200,6 +205,7 @@ export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTag
         if (!settle()) return;
         const problem = error.receipt?.error ?? error.details?.error ?? error;
         if (problem.code === 'REVISION_CONFLICT') {
+          if (restoring) undo = null;
           // A new read is needed before retrying a fenced choice.
           if (field.value) change(0);
           else initialRead();
@@ -233,7 +239,7 @@ export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTag
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
       if (!undo || event.target === field && field.value) return;
       event.preventDefault();
-      save(rows.get(undo.key)?.tag, undo.applied, true);
+      save(undo.tag, undo.applied, true);
       return;
     }
     if (event.target === field) {

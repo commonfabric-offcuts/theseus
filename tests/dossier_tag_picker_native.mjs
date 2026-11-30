@@ -152,6 +152,51 @@ try {
       assert.ok((await stored(id)).includes('Weekend work'));
       assert.equal(await desk.getByRole('status').textContent(), 'Tagged “Weekend work”.');
       await page.screenshot({ path: join(output, key + '-tagged.png'), animations: 'disabled' });
+      if (key === '1280-light') {
+        // Tab A still holds the receipt for adding Weekend work at revision 1.
+        // Tab B clears and reapplies it before a prefix read refreshes A.
+        const other = await context.newPage();
+        try {
+          await other.goto(origin + '/?topic=' + topic);
+          await other.locator('body[data-ready=true]').waitFor();
+          const sameDossier = other.locator(`#messages .reply-stack[data-stack="${id}"]`);
+          await sameDossier.locator('.stack-head').hover();
+          await sameDossier.locator('[data-tool=menu]').click();
+          await other.getByRole('menuitem', { name: 'Tags…', exact: true }).click();
+          const otherChip = pressed => other.getByRole('button', { name: 'Weekend work', exact: true, pressed });
+          await otherChip(true).click();
+          await otherChip(false).click();
+          await otherChip(true).waitFor();
+        } finally {
+          await other.close();
+        }
+        const prefix = page.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
+          response.request().postDataJSON()?.name === 'dossier_tag_names' &&
+          response.request().postDataJSON()?.args.prefix === 'Weekend work');
+        await field.fill('Weekend work');
+        assert.equal((await (await prefix).json()).exact.tag_revision, 3);
+        const tagWrite = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'stack.tag';
+        const restored = page.waitForResponse(response => tagWrite(response.request()));
+        const selected = tag('Weekend work');
+        await selected.focus();
+        await page.keyboard.press('Meta+z');
+        const response = await restored;
+        const result = await response.json();
+        assert.equal(response.request().postDataJSON().expected.tag_revision, 1, 'Undo keeps the original receipt revision');
+        assert.equal(result.error?.code, 'REVISION_CONFLICT');
+        assert.ok((await stored(id)).includes('Weekend work'));
+        await selected.focus();
+        const attempts = [];
+        page.on('request', request => { if (tagWrite(request)) attempts.push(request.postDataJSON()); });
+        await page.keyboard.press('Meta+z');
+        const confirmed = await control({ method: 'agent_view', actor, name: 'dossier_tag_names',
+          args: { workspace_id: 'garden-' + key, message_id: id, prefix: 'Weekend work' } });
+        assert.deepEqual(attempts, []);
+        assert.equal(confirmed.exact.tag_revision, 3);
+        assert.equal(confirmed.exact.applied, true);
+        report.twoTabUndo = { originalRevision: 1, interveningRevision: 3, refusal: result.error.code,
+          finalRevision: confirmed.exact.tag_revision, finalApplied: confirmed.exact.applied };
+      }
       await page.keyboard.press('Escape');
       assert.equal(await opener.getAttribute('aria-expanded'), 'false');
       assert.equal(await opener.evaluate(button => button === document.activeElement), true);
