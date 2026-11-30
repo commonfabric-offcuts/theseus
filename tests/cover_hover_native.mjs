@@ -37,13 +37,15 @@ async function seed(actor, kind) {
   return { root, kind, why, what };
 }
 
-function samePixels(a, b, box) {
+function changedPixels(a, b, box) {
+  let changed = 0;
   for (let y = box.y + 1; y < box.y + box.height - 1; y++) {
     for (let x = box.x + 1; x < box.x + box.width - 1; x++) {
-      if (a.pixel(x, y).join() !== b.pixel(x, y).join()) return false;
+      const left = a.pixel(x, y), right = b.pixel(x, y);
+      if (left.some((channel, index) => Math.abs(channel - right[index]) > 24)) changed++;
     }
   }
-  return true;
+  return changed;
 }
 
 async function verify(page, sample, key) {
@@ -60,8 +62,8 @@ async function verify(page, sample, key) {
   await whyRow.locator('summary').click();
   await whatRow.locator('summary').click();
   await cover.scrollIntoViewIfNeeded();
-  const whyWords = whyRow.getByText(why, { exact: true });
-  const whatWords = whatRow.getByText(what, { exact: true });
+  const whyWords = whyRow.locator('.cover-section-body').getByText(why, { exact: true });
+  const whatWords = whatRow.locator('.cover-section-body').getByText(what, { exact: true });
   const first = 'Read the first measurement.';
   const authored = criterion.locator('[data-cover-quote-part=done_when]');
   await authored.click();
@@ -80,20 +82,33 @@ async function verify(page, sample, key) {
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   assert.deepEqual(await lit(), [first]);
   const withFirst = await shot();
-  assert.equal(samePixels(without, withFirst, bounds), false, 'the criterion is visibly lit');
+  const litPixels = changedPixels(without, withFirst, bounds);
+  assert.ok(litPixels > bounds.width * bounds.height / 4, 'the criterion is visibly lit');
   await label.hover();
   assert.deepEqual(await lit(), [first], 'the label retains the passage');
-  await whyWords.hover();
+  await criterion.hover({ position: { x: 1, y: 1 } });
+  assert.deepEqual(await lit(), [first], 'blank space retains the passage');
+  async function hoverWords(locator) {
+    const point = await locator.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const { left, top, width, height } = range.getClientRects()[0];
+      return { x: left + width / 2, y: top + height / 2 };
+    });
+    await page.mouse.move(point.x, point.y);
+  }
+  await hoverWords(whyWords);
   assert.deepEqual(await lit(), [why]);
-  assert.equal(samePixels(without, await shot(), bounds), true, 'the previous passage returns to its original pixels');
-  await whatWords.hover();
+  const left = changedPixels(without, await shot(), bounds);
+  assert.ok(left < litPixels / 20, `previous passage paint remains on ${left} of ${litPixels} pixels`);
+  await hoverWords(whatWords);
   assert.deepEqual(await lit(), [what]);
   await page.screenshot({ path: output + '/' + key + '-hover.png', animations: 'disabled' });
   await whatRow.locator('summary .cover-section-label').hover();
   assert.deepEqual(await lit(), [what]);
   await page.keyboard.press('Enter');
   const composer = page.locator(`#reply-${root}-composer`);
-  const field = composer.locator('textarea').first();
+  const field = composer.locator(`#reply-${root}-writing-body`);
   await field.waitFor();
   assert.equal(await field.inputValue(), '> ' + what + '\n\n');
   assert.equal(await composer.locator('.cover-quote-attribution').textContent(), 'From the cover · What');

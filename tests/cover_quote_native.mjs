@@ -51,7 +51,7 @@ try {
   const dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
   const words = dossier.locator('.cover-stands');
   const composer = page.locator(`#reply-${root}-composer`);
-  const field = composer.locator('textarea').first();
+  const field = composer.locator(`#reply-${root}-writing-body`);
   await page.locator('body[data-ready=true]').waitFor();
   assert.equal(await page.locator('html').getAttribute('data-look'), look === 'paper' ? 'paper' : null);
   assert.equal(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), scheme === 'dark');
