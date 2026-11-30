@@ -1,6 +1,8 @@
 import { detailChildren, detailText } from './card-detail-dom.mjs';
 import { readFailure } from './freshness.mjs';
 import { glyph, tagMark } from './glyphs.mjs';
+import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
+import { menuDoor } from './menu-door.mjs';
 
 const element = (doc, tag, className) => Object.assign(doc.createElement(tag), { className });
 const text = value => typeof value === 'string';
@@ -8,8 +10,10 @@ const tagCursor = value => Array.isArray(value) && value.length === 2 && Number.
   value[0] >= 0 && text(value[1]) && Boolean(value[1]);
 const tagRow = row => row && text(row.key) && row.key && text(row.name) && row.name &&
   Number.isSafeInteger(row.count) && row.count >= 1 && row.count <= 100 && typeof row.count_more === 'boolean';
-const dossierRow = row => row && text(row.message_id) && row.message_id && text(row.name) && text(row.excerpt) &&
-  Number.isSafeInteger(row.seq) && row.seq > 0;
+const dossierRow = row => row && text(row.message_id) && row.message_id && row.root_id === row.message_id &&
+  text(row.title) && (row.kind === null || text(row.kind)) && (row.stage === null || text(row.stage)) &&
+  Number.isSafeInteger(row.unread) && row.unread >= 0 && typeof row.archived === 'boolean' &&
+  typeof row.waits === 'boolean' && typeof row.starred === 'boolean' && Number.isSafeInteger(row.seq) && row.seq > 0;
 
 export function confirmTagPage(page, { limit = 24, dossier = false, previous = null } = {}) {
   const next = page?.next_cursor, count = page?.next_count;
@@ -40,8 +44,8 @@ function reconcileRows(host, desired, fallback = null) {
 }
 
 class TagFold {
-  constructor(doc, key, read, draw, afterRead) {
-    Object.assign(this, { doc, read, draw, afterRead });
+  constructor(doc, key, read, draw, afterRead, forget = () => {}) {
+    Object.assign(this, { doc, read, draw, afterRead, forget });
     this.root = element(doc, 'details', 'tag-fold');
     this.root.dataset.tagFold = key;
     this.summary = element(doc, 'summary', 'tag-fold-summary');
@@ -66,6 +70,8 @@ class TagFold {
   reset() {
     if (this.rows.contains(this.doc.activeElement) || this.more === this.doc.activeElement)
       this.summary.focus({ preventScroll: true });
+    this.stopWatching();
+    for (const item of this.items?.values() ?? []) this.forget(item);
     Object.assign(this, { cursor: null, countNext: 0, depth: 0, failed: null, attempt: null });
     this.items = new Map();
     this.rows.replaceChildren();
@@ -74,6 +80,36 @@ class TagFold {
 
   shown() {
     return this.root.isConnected && this.root.open && !this.root.closest('[hidden], details:not([open])');
+  }
+
+  stopWatching() {
+    this.watcher?.disconnect();
+    this.watcher = null;
+  }
+
+  onScreen() {
+    const view = this.doc.defaultView;
+    const rail = this.doc.getElementById('things')?.getBoundingClientRect();
+    const box = this.root.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 &&
+      box.bottom > Math.max(0, rail?.top ?? 0) && box.top < Math.min(view.innerHeight, rail?.bottom ?? view.innerHeight) &&
+      box.right > Math.max(0, rail?.left ?? 0) && box.left < Math.min(view.innerWidth, rail?.right ?? view.innerWidth);
+  }
+
+  refresh() {
+    if (!this.shown()) return;
+    if (!this.onScreen()) {
+      const Observer = this.doc.defaultView.IntersectionObserver;
+      if (!this.watcher && Observer) {
+        this.watcher = new Observer(entries => {
+          if (entries.some(entry => entry.isIntersecting) && this.onScreen()) this.refresh();
+        });
+        this.watcher.observe(this.root);
+      }
+      return;
+    }
+    this.stopWatching();
+    this.load(true);
   }
 
   async load(refresh = false) {
@@ -95,6 +131,7 @@ class TagFold {
       const limit = refresh ? Math.max(1, this.depth) : 1;
       let cursor = refresh ? null : this.cursor;
       do {
+        if (refresh && !this.onScreen()) { this.refresh(); return; }
         const page = await this.read(cursor);
         if (!current()) return;
         pages.push(page);
@@ -110,6 +147,7 @@ class TagFold {
         items.set(key, row);
         first ??= rowControl(row);
       }
+      if (refresh) for (const [key, row] of this.items) if (!items.has(key)) this.forget(row);
       this.items = items;
       this.cursor = cursor;
       this.countNext = pages.at(-1).next_count;
@@ -134,7 +172,7 @@ class TagFold {
         } else if (hadMore && this.more.hidden) {
           (rowControl(this.rows.lastElementChild) ?? this.summary).focus({ preventScroll: true });
         }
-        if (attempt.again) this.load(true);
+        if (attempt.again) this.refresh();
         if (attempt.more) this.load(this.failed === 'reread');
       }
     }
@@ -150,11 +188,14 @@ class TagFold {
 }
 
 export class DossierTagFolds {
-  constructor({ doc, read, open, afterRead }) {
-    Object.assign(this, { doc, read, open, afterRead });
+  constructor({ doc, read, open, menu, failed, afterRead }) {
+    Object.assign(this, { doc, read, open, menu, failed, afterRead });
     this.root = element(doc, 'div', 'tag-folds');
     this.folds = new Map();
     this.foldNodes = new WeakMap();
+    this.controls = new WeakMap();
+    this.cancelMenu = menuDoor(this.root, target => target.closest?.('a.tag-dossier'),
+      (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
   }
 
   get hasRows() { return this.folds.size > 0 || Boolean(this.more); }
@@ -162,9 +203,14 @@ export class DossierTagFolds {
   show(visible) {
     if (visible === this.visible) return;
     this.visible = visible;
-    if (!visible) for (const fold of [...this.folds.values(), this.more].filter(Boolean)) {
-      fold.root.open = false;
-      fold.reset();
+    if (!visible) {
+      this.cancelMenu();
+      this.menuRequest = null;
+      this.activeMenu?.close(false);
+      for (const fold of [...this.folds.values(), this.more].filter(Boolean)) {
+        fold.root.open = false;
+        fold.reset();
+      }
     }
   }
 
@@ -176,15 +222,19 @@ export class DossierTagFolds {
       this.label(fold);
       return [tag.key, fold];
     }));
+    for (const [key, fold] of previous) if (!this.folds.has(key)) fold.reset();
     if (heads?.next_cursor) {
       this.more ??= new TagFold(this.doc, 'more', cursor => this.read(null, cursor ?? this.moreCursor),
-        (tag, _page, row) => this.foldFor(tag, row).root, this.afterRead);
+        (tag, _page, row) => this.foldFor(tag, row).root, this.afterRead, row => this.foldNodes.get(row)?.reset());
       this.more.title.textContent = 'More tags';
       this.moreCursor = heads.next_cursor;
-    } else this.more = null;
+    } else {
+      this.more?.reset();
+      this.more = null;
+    }
     const live = [...this.folds.values(), this.more].filter(Boolean);
     reconcileRows(this.root, live.map(fold => fold.root));
-    for (const fold of live) if (fold.root.open) fold.load(true);
+    for (const fold of live) fold.refresh();
   }
 
   label(fold) {
@@ -200,24 +250,43 @@ export class DossierTagFolds {
     fold.tag = tag;
     this.label(fold);
     this.foldNodes.set(fold.root, fold);
-    if (previous && fold.root.open) fold.load(true);
+    if (previous) fold.refresh();
     return fold;
   }
 
   link(item, topicId, row = null) {
+    const id = item.message_id;
     if (!row) {
-      row = element(this.doc, 'a', 'tag-dossier');
-      row.dataset.tagDossier = item.message_id;
+      const controls = makeDossierListRow(this.doc, 'a');
+      row = controls.button;
+      this.controls.set(row, controls);
+      row.classList.add('tag-dossier');
+      row.dataset.tagDossier = id;
       row.onclick = event => {
         if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
-        this.open(item.message_id);
+        this.open(id);
       };
     }
-    detailText(row, item.name.trim() || item.excerpt.split('\n', 1)[0].trim() || 'Dossier');
-    row.title = row.textContent;
-    row.href = '?' + new URLSearchParams({ topic: topicId, message: item.message_id, land: 'dossier' });
+    paintDossierListRow(this.controls.get(row), item);
+    row.title = item.title;
+    row.href = '?' + new URLSearchParams({ topic: topicId, message: id, land: 'dossier' });
     return row;
+  }
+
+  async openMenu(row, at) {
+    const request = this.menuRequest = Symbol();
+    const current = () => this.menuRequest === request && this.visible && row.isConnected &&
+      !row.closest('[hidden], details:not([open])');
+    if (!current()) return;
+    this.activeMenu?.close(false);
+    try {
+      const menu = await this.menu?.(row.dataset.tagDossier, row, at, current);
+      if (current()) this.activeMenu = menu;
+      else menu?.close(false);
+    } catch (error) {
+      if (current()) this.failed(error);
+    }
   }
 }
 

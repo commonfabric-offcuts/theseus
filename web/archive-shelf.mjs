@@ -51,7 +51,8 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, openTagged = null, allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
+    readTags = null, openTagged = null, menuTagged = null, tagFailed = () => {},
+    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
     this.read = read; this.allows = allows; this.afterRead = afterRead; this.projected = new Map(); this.given = [];
@@ -75,7 +76,7 @@ export class ArchiveShelf {
     this.notice.setAttribute('role', 'status');
     this.root.append(head, this.row, this.more, this.notice);
     if (readTags) {
-      this.tags = new DossierTagFolds({ doc, read: readTags, open: openTagged, afterRead });
+      this.tags = new DossierTagFolds({ doc, read: readTags, open: openTagged, menu: menuTagged, failed: tagFailed, afterRead });
       this.tagPanel = element(doc, 'section', 'tag-shelf');
       this.tagPanel.hidden = true;
       const tagHead = element(doc, 'div', 'tag-shelf-head');

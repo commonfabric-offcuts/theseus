@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from reader_fixture import ReaderCase
+from tests.historical_fixture import post_fields
 
 
 class DossierTagFoldsTest(ReaderCase):
@@ -73,3 +74,32 @@ class DossierTagFoldsTest(ReaderCase):
             self.assertEqual(page["items"][0]["message_id"], roots[-2 if trashed else -1])
         bad = self.store.view("owner", "dossier_tagged", {"topic_id": "t1", "name": "Project", "cursor": True})
         self.assertEqual(bad["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_tagged_rows_share_open_list_metadata_through_reply_archive_and_trash(self):
+        root = self.post("Planting notes")
+        self.tag(root, "Garden")
+        self.committed(self.command("message.star", {"starred": True}, {"message_id": root}, {"star_revision": 0}))
+
+        def tagged():
+            return self.read("dossier_tagged", name="Garden")["items"]
+
+        before = tagged()[0]
+        opened = next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root)
+        self.assertEqual({key: before[key] for key in opened}, opened)
+        self.assertTrue(before["starred"])
+        self.assertFalse(before["archived"])
+
+        body = {"body": "The seeds arrived.", "reply_to": root,
+                "reply_without_quote": "Synthetic reply for the tagged row.",
+                "intent": "tell", "addressees": ["owner"]}
+        self.committed(self.command("message.post", post_fields(self, "agent-a", body), {"topic_id": "t1"}, actor="agent-a"))
+        with_reply = tagged()[0]
+        self.assertEqual(with_reply["unread"], before["unread"] + 1)
+
+        through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
+        self.committed(self.command("stack.aside", {"through": through, "clear_new": True},
+                                    {"message_id": root}, {"aside_revision": 0}))
+        archived = tagged()[0]
+        self.assertEqual((archived["stage"], archived["archived"], archived["unread"]), ("Archived", True, 0))
+        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": root}, {"trash_revision": 0}))
+        self.assertEqual(tagged(), [])

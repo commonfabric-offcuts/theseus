@@ -197,6 +197,8 @@ class DossierTags:
                     instance_id=self.instance_id, topic_id=topic["id"])
 
     def _view_dossier_tagged(self, db, actor, args):
+        from .dossier_feed import open_list_items
+
         self._tag_reader(db, actor)
         topic = self._topic(db, actor, args.get("topic_id"))
         _, key = _tag_name(args.get("name"))
@@ -210,7 +212,7 @@ class DossierTags:
             " AND target_kind='dossier' AND name_key=:key AND state='applied' AND target_seq<:cursor"
             " ORDER BY target_seq DESC,target_id LIMIT :limit),"
             " page AS MATERIALIZED (SELECT * FROM tagged ORDER BY target_seq DESC,target_id LIMIT :page_size)"
-            " SELECT t.target_id AS message_id,t.target_seq AS seq,m.author_id,a.kind AS author_kind,"
+            " SELECT t.target_id AS id,t.target_seq AS seq,m.author_id,a.kind AS author_kind,"
             + words("m", chars=160) + " AS excerpt,"
             " coalesce((SELECT json_extract(n.value,'$.name') FROM message_acts n"
             " WHERE n.message_id=m.id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1),'') AS name,"
@@ -220,9 +222,14 @@ class DossierTags:
             {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"], "key": key,
              "cursor": cursor, "limit": 2 * TAG_FOLD_PAGE, "page_size": TAG_FOLD_PAGE}).fetchall()
         next_count = max(0, rows[0]["sampled"] - TAG_FOLD_PAGE) if rows else 0
-        items = [dict(row) for row in rows]
-        for item in items:
+        metadata = open_list_items(db, actor, topic["id"], rows, self._iter_waiting_asks(db, topic, actor),
+                                   include_archive_state=True)
+        items = []
+        for row, fields in zip(rows, metadata):
+            item = dict(row, **fields)
+            item["message_id"] = item.pop("id")
             del item["sampled"]
+            items.append(item)
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "key": key, "items": items,
                 "next_cursor": items[-1]["seq"] if next_count else None, "next_count": next_count}
 

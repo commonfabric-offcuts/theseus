@@ -1,3 +1,4 @@
+import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { showLine } from './lines.mjs';
 
@@ -242,7 +243,7 @@ export class OpenDossiers {
       removed.delete(id);
       if (!rows.has(id)) rows.set(id, this.makeRow(id));
       const controls = rows.get(id);
-      this.paintRow(controls, row);
+      paintDossierListRow(controls, row, this.current === row.root_id);
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }
@@ -264,44 +265,13 @@ export class OpenDossiers {
   }
 
   makeRow(id) {
-    const { doc } = this;
-    const item = element(doc, 'li');
-    const button = element(doc, 'button', 'open-dossier-row');
-    const mark = element(doc, 'span', 'open-dossier-mark');
-    const words = element(doc, 'span', 'open-dossier-words');
-    const title = element(doc, 'span', 'open-dossier-title');
-    const detail = element(doc, 'small', 'open-dossier-detail');
-    const unread = element(doc, 'span', 'open-dossier-unread');
-    button.type = 'button';
-    button.dataset.openDossier = id;
-    button.onclick = () => this.land(id).catch(this.failed);
-    for (const decoration of [mark, detail, unread]) decoration.setAttribute('aria-hidden', 'true');
-    words.append(title, detail);
-    button.append(mark, words, unread);
-    item.append(button);
-    return { item, button, mark, title, detail, unread };
-  }
-
-  paintRow(controls, row) {
-    const { button, mark, title, detail, unread } = controls;
-    const words = [row.kind === 'Other' ? null : row.kind, row.stage].filter(Boolean).join(' · ');
-    const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`, row.starred && 'starred', words].filter(Boolean).join(', ');
-    if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
-    if (this.current === row.root_id) button.setAttribute('aria-current', 'true');
-    else button.removeAttribute('aria-current');
-    if (title.textContent !== row.title) title.textContent = row.title;
-    if (detail.textContent !== words) detail.textContent = words;
-    detail.hidden = !words;
-    const count = row.unread ? String(row.unread) : '';
-    if (unread.textContent !== count) unread.textContent = count;
-    const state = row.waits ? 'waiting' : row.unread ? 'new' : row.starred ? 'starred' : '';
-    if (mark.dataset.state !== state) {
-      mark.dataset.state = state;
-      mark.classList.toggle('outcome-light', state === 'waiting');
-      if (state === 'waiting') mark.dataset.light = 'waiting';
-      else delete mark.dataset.light;
-      mark.textContent = state === 'starred' ? '★' : '';
-    }
+    const item = element(this.doc, 'li');
+    const controls = makeDossierListRow(this.doc, 'button');
+    controls.button.type = 'button';
+    controls.button.dataset.openDossier = id;
+    controls.button.onclick = () => this.land(id).catch(this.failed);
+    item.append(controls.button);
+    return { item, ...controls };
   }
 
   setCurrent(id) {

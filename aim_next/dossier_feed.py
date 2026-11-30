@@ -39,6 +39,13 @@ def window_scope(value):
     return {_identifier(root, "root_id") for root in roots}, cursor_key(value["through"])
 
 
+def _archived(db, actor, root, through):
+    if through is None:
+        return False
+    _, newest_other, _ = _dossier_totals(db, actor, root)
+    return newest_other is None or newest_other <= through
+
+
 def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
@@ -62,12 +69,9 @@ def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=N
     selected, open_count, archived = [], 0, 0
     gaps, anchor, gap = [], None, None
     for row in rows:
-        archived_through = row["through"]
-        if archived_through is not None:
-            _, other, _ = _dossier_totals(db, actor, row["id"])
-            if other is None or other <= archived_through:
-                archived += 1
-                continue
+        if _archived(db, actor, row["id"], row["through"]):
+            archived += 1
+            continue
         open_count += 1
         position = key(row)
         if (limit and len(selected) <= limit and (before is None or position < before)
@@ -126,7 +130,7 @@ def recent_members(db, actor, topic_id, roots):
     return replies
 
 
-def open_list_items(db, actor, topic_id, rows, waiting_asks):
+def open_list_items(db, actor, topic_id, rows, waiting_asks, *, include_archive_state=False):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
@@ -169,6 +173,11 @@ def open_list_items(db, actor, topic_id, rows, waiting_asks):
                 stage = "Accepted" if payload.get("done") else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
-        items.append({"root_id": root, "title": title or "Untitled dossier", "unread": unread[root]["unread"],
-                      "waits": waits, "starred": root in stars, "kind": kind, "stage": stage})
+        item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread[root]["unread"],
+                "waits": waits, "starred": root in stars, "kind": kind, "stage": stage}
+        if include_archive_state:
+            item["archived"] = _archived(db, actor, root, current.get("aside"))
+            if item["archived"]:
+                item["stage"] = "Archived"
+        items.append(item)
     return items
