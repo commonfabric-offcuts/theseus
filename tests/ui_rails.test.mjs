@@ -454,8 +454,11 @@ test('a page whose guard holds loads without departing; a departed page stays on
   guarded.shell.leave('?workspace=w1');
   assert.deepEqual(guarded.win.order, ['?workspace=w1'], 'writing not yet safe: the browser asks the person, and the page reads on if they stay');
   const asked = new Event('beforeunload', { cancelable: true });
+  // The browser dispatches a BeforeUnloadEvent with a writable returnValue.
+  Object.defineProperty(asked, 'returnValue', { value: 'pending', writable: true });
   guarded.win.dispatchEvent(asked);
   assert.equal(asked.defaultPrevented, true, 'the guard has the browser ask');
+  assert.equal(asked.returnValue, '', 'the guard sets the browser unload prompt');
   holds = false;
   guarded.shell.leave('?workspace=w2');
   assert.deepEqual(guarded.win.order, ['?workspace=w1', 'depart', '?workspace=w2'], 'once the writing is safe, the load departs');
