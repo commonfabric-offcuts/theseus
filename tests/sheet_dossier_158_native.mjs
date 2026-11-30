@@ -71,7 +71,7 @@ async function verify(context, facts, run) {
   const retry = run.mode === 'retry-go-ahead';
   let holdDossier = false;
   let askId, edit;
-  if (lost || retry) await page.route('**/api/view', async route => {
+  if (lost || retry || run.mode === 'other') await page.route('**/api/view', async route => {
     const request = route.request().postDataJSON();
     if (holdDossier && request.name === 'topic_messages' && request.args?.dossier_id)
       await showDossier.promise;
@@ -155,14 +155,21 @@ async function verify(context, facts, run) {
   }
   if (run.mode === 'other') {
     let newest;
-    await view.getByRole('region', { name: 'Dossier messages' }).evaluate(node => { node.scrollTop = node.scrollHeight; });
-    for (let index = 1; index <= 12; index++) {
-      const receipt = await control({ method: 'agent_message', operation_id: key + '-news-' + index,
-        topic_id: facts.topic, whole_topic: true, body: 'Newer check ' + index,
-        post_args: { reply_to: root, reply_without_quote: 'This follows up on the whole dossier.',
-          addressees: [facts.actor], intent: 'tell' } });
-      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-      newest = receipt.result.message_id;
+    // Make all twelve arrive in one read so the linked Ask is beyond the
+    // newest page even when the reader's current page is retained.
+    holdDossier = true;
+    try {
+      for (let index = 1; index <= 12; index++) {
+        const receipt = await control({ method: 'agent_message', operation_id: key + '-news-' + index,
+          topic_id: facts.topic, whole_topic: true, body: 'Newer check ' + index,
+          post_args: { reply_to: root, reply_without_quote: 'This follows up on the whole dossier.',
+            addressees: [facts.actor], intent: 'tell' } });
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        newest = receipt.result.message_id;
+      }
+    } finally {
+      holdDossier = false;
+      showDossier.resolve();
     }
     await view.getByText('Newer check 12', { exact: true }).waitFor();
     assert.equal(await panel.count(), 0, 'the linked Ask is beyond the recent page');
