@@ -170,13 +170,15 @@ try {
         } finally {
           await other.close();
         }
-        const prefix = page.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
+        const prefixRead = response => new URL(response.url()).pathname === '/api/view' &&
           response.request().postDataJSON()?.name === 'dossier_tag_names' &&
-          response.request().postDataJSON()?.args.prefix === 'Weekend work');
+          response.request().postDataJSON()?.args.prefix === 'Weekend work';
+        const prefix = page.waitForResponse(prefixRead);
         await field.fill('Weekend work');
         assert.equal((await (await prefix).json()).exact.tag_revision, 3);
         const tagWrite = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'stack.tag';
         const restored = page.waitForResponse(response => tagWrite(response.request()));
+        const refreshed = page.waitForResponse(prefixRead);
         const selected = tag('Weekend work');
         await selected.focus();
         await page.keyboard.press('Meta+z');
@@ -184,8 +186,11 @@ try {
         const result = await response.json();
         assert.equal(response.request().postDataJSON().expected.tag_revision, 1, 'Undo keeps the original receipt revision');
         assert.equal(result.error?.code, 'REVISION_CONFLICT');
+        assert.equal((await (await refreshed).json()).exact.tag_revision, 3);
         assert.ok((await stored(id)).includes('Weekend work'));
+        await selected.waitFor();
         await selected.focus();
+        assert.equal(await selected.evaluate(button => button === document.activeElement), true);
         const attempts = [];
         page.on('request', request => { if (tagWrite(request)) attempts.push(request.postDataJSON()); });
         await page.keyboard.press('Meta+z');
