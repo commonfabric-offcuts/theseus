@@ -1019,7 +1019,7 @@ class AdmissionCompatibility(unittest.TestCase):
 
 
 class BackupAndRehearsal(Seat):
-    def backed_up_board(self, *, with_media=False):
+    def backed_up_board(self, *, with_media=False, unreadable_newer=False):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
 
@@ -1038,22 +1038,29 @@ class BackupAndRehearsal(Seat):
         instance = Path(self.settings['instance']).resolve()
         database = instance / 'data.sqlite3'
         instance.mkdir(mode=0o700)
-        binding = initialize(database, 'landing-fixture', [{'id': 'tester', 'kind': 'human'}],
+        actors = [{'id': name, 'kind': 'human'} for name in ('tester', 'other')]
+        binding = initialize(database, 'landing-fixture', actors,
                              authority_path=instance / 'authority.json')['binding']
         profile = instance / 'tester.json'
         write_profile(profile, str(database), 'landing-fixture', 'tester', binding=binding)
         board = Store(database, 'landing-fixture', expected_binding=binding)
         board.record_release({'release': 1, 'commit': head, 'deployed_at': '2026-11-26T10:00:00+00:00',
                               'items': [], 'source': 'deploy'})
-        cli = [sys.executable, '-I', '-B', str(live / 'bin' / 'aim-next'), '--profile', str(profile)]
-        def call(*args):
-            result = subprocess.run(cli + list(args), capture_output=True, text=True)
+        cli = [sys.executable, '-I', '-B', str(live / 'bin' / 'aim-next')]
+
+        def call(*args, seat=profile):
+            result = subprocess.run(cli + ['--profile', str(seat), *args], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stdout.split()
 
         workspace = call('new-outcome', '--title', 'Fixture outcome')[2]
         older = call('start', workspace, '--title', 'First', 'First root')
-        newer = call('start', workspace, '--title', 'Second', 'Second root')
+        newer_seat = profile
+        if unreadable_newer:
+            newer_seat = instance / 'other.json'
+            write_profile(newer_seat, str(database), 'landing-fixture', 'other', binding=binding)
+            workspace = call('new-outcome', '--title', 'Other outcome', seat=newer_seat)[2]
+        newer = call('start', workspace, '--title', 'Second', 'Second root', seat=newer_seat)
         if with_media:
             media = database.with_name(database.name + '.media')
             media.mkdir(mode=0o700)
@@ -1101,6 +1108,31 @@ class BackupAndRehearsal(Seat):
                 result = output['versions']['rehearse']
                 self.assertTrue(result['passed'])
                 self.assertEqual(result['read']['answer']['stack_root'], expected)
+
+    def test_rehearsal_skips_newer_root_in_unreadable_topic(self):
+        live, _, folder, backup, older, newer = self.backed_up_board(unreadable_newer=True)
+        out = folder / 'unpinned'
+        proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live)
+        result = json.loads((out / 'RESULT.json').read_text())['versions']['rehearse']
+        read = result['read']['answer']
+        self.assertEqual(proof.returncode, 0, read)
+        self.assertTrue(result['passed'])
+        self.assertTrue(read['stack_ok'])
+        self.assertEqual(read['stack_root'], older[-1])
+        self.assertIn('level', read['stack_keys'])
+
+        self.settings['rehearsal_topic'] = newer[1]
+        self.write_config()
+        out = folder / 'pinned'
+        proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live)
+        result = json.loads((out / 'RESULT.json').read_text())['versions']['rehearse']
+        self.assertEqual(proof.returncode, 1, proof.stdout + proof.stderr)
+        self.assertFalse(result['passed'])
+        read = result['read']['answer']
+        self.assertFalse(read['stack_ok'])
+        self.assertIsNone(read['stack_root'])
+        self.assertEqual(read['stack_error'], 'NO_READABLE_ROOT')
+        self.assertIn('The landing seat has no readable dossier root in the configured rehearsal topic.', proof.stdout)
 
     def test_stop_to_ready_includes_fresh_backup_and_fast_forward(self):
         from aim_next.store import SCHEMA_VERSION

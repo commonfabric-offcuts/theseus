@@ -33,7 +33,7 @@ BACKUP, OUT, REHEARSE = args.backup.resolve(), args.out.resolve(), args.rehearse
 ROUND_TRIP = args.round_trip
 # The board's own landing seat reads the rehearsed copy; a board without a 'warp' actor has no binding for it.
 ACTOR = config.get('seat') or 'warp'
-# The topic whose newest root the stack read checks; unset, the newest root anywhere on the copy.
+# Optionally restrict the search for the newest readable root to one topic.
 TOPIC = config.get('rehearsal_topic')
 
 
@@ -182,23 +182,41 @@ print(json.dumps(recovery.backup(db, instance, expected_binding=json.loads(bindi
 
 READ = r'''
 import json, sqlite3, sys
+from aim_next.contract import READABLE
 from aim_next.store import Store
+from aim_next.whispers import VISIBLE
 db, instance, binding, actor, topic = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), sys.argv[4], sys.argv[5]
 store = Store(db, instance, expected_binding=binding)
 deliveries = store.view(actor, 'deliveries', {'limit': 50})
-# The newest root in the chosen topic (or anywhere, when none is chosen) that this copy holds, whatever the backup's moment.
+items = deliveries.get('items') or []
+report = {'deliveries_ok': 'error' not in deliveries, 'deliveries_read': len(items),
+          'request_deliveries_read': sum(1 for item in items if item.get('request')),
+          'stack_root': None, 'stack_error': None, 'stack_ok': False, 'stack_keys': []}
+if not report['deliveries_ok']:
+    report['deliveries_error'] = deliveries['error']['code']
+    print(json.dumps(report))
+    sys.exit(0)
+
+# Match the bound stack view's topic and message visibility when choosing a root from the copy.
+scope = 'AND m.topic_id=:topic ' if topic else ''
 with sqlite3.connect('file:%s?mode=ro' % db, uri=True) as conn:
-    if topic:
-        row = conn.execute('SELECT id, topic_id FROM messages WHERE topic_id=? AND reply_to IS NULL ORDER BY rowid DESC LIMIT 1', (topic,)).fetchone()
-    else:
-        row = conn.execute('SELECT id, topic_id FROM messages WHERE reply_to IS NULL ORDER BY rowid DESC LIMIT 1').fetchone()
-    root, topic = row
-stack = store.view(actor, 'stack_positions', {'topic_id': topic, 'message_ids': [root]})
-position = (stack.get('items') or [{}])[0].get('stack_position') or {}
-print(json.dumps({'deliveries_ok': 'error' not in deliveries, 'deliveries_read': len(deliveries.get('items') or []),
-                  'request_deliveries_read': sum(1 for item in deliveries.get('items') or [] if item.get('request')),
-                  'stack_root': root, 'stack_error': (stack.get('error') or {}).get('code'),
-                  'stack_ok': 'error' not in stack and 'level' in position, 'stack_keys': sorted(position)}))
+    row = conn.execute(
+        'SELECT m.id, m.topic_id FROM messages m JOIN topics t ON t.id=m.topic_id '
+        'JOIN workspaces w ON w.id=t.workspace_id '
+        f'WHERE m.reply_to IS NULL AND {READABLE} AND {VISIBLE} {scope}'
+        'ORDER BY m.rowid DESC LIMIT 1',
+        {'actor': actor, 'topic': topic}).fetchone()
+if row is None:
+    where = 'the configured rehearsal topic' if topic else 'the backup'
+    report.update(stack_error='NO_READABLE_ROOT',
+                  stack_note=f'The landing seat has no readable dossier root in {where}.')
+else:
+    root, root_topic = row
+    stack = store.view(actor, 'stack_positions', {'topic_id': root_topic, 'message_ids': [root]})
+    position = (stack.get('items') or [{}])[0].get('stack_position') or {}
+    report.update(stack_root=root, stack_error=(stack.get('error') or {}).get('code'),
+                  stack_ok='error' not in stack and 'level' in position, stack_keys=sorted(position))
+print(json.dumps(report))
 '''
 
 
@@ -366,6 +384,7 @@ SCRATCH = Path(tempfile.mkdtemp(prefix='realdata-', dir=scratch_parent))
 RESULT['scratch'] = str(SCRATCH)
 save()
 ok = True
+summary = {'result': str(OUT / 'RESULT.json')}
 try:
     home, copy, instance, binding, entry = prepare('rehearse', REHEARSE)
     RESULT['versions']['rehearse'] = entry
@@ -399,6 +418,8 @@ try:
     # printed, never message words.
     entry['read'] = child(REHEARSE, home, READ, [str(copy), instance, json.dumps(binding), ACTOR, TOPIC or ''], 'rehearse-read')
     read = entry['read']['answer'] or {}
+    if read.get('stack_note'):
+        summary['reason'] = read['stack_note']
     if not (ROUND_TRIP and changed_schema):
         entry['serve'] = serve(REHEARSE, home, copy, instance, binding)
     # A landing with no schema step finds the copy already at its version: nothing migrates, and that is a pass
@@ -437,5 +458,5 @@ finally:
                          'disk_free_after': shutil.disk_usage(str(SCRATCH.parent)).free}
     RESULT['ended_at_ms'] = int(time.time() * 1000)
     save(final=True)
-print(json.dumps({'ok': ok, 'result': str(OUT / 'RESULT.json')}))
+print(json.dumps({'ok': ok, **summary}))
 sys.exit(0 if ok and 'error' not in RESULT else 1)
