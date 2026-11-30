@@ -1,6 +1,7 @@
 import { checkedView } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
+import { timeNode } from './times.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq) => {
@@ -73,7 +74,7 @@ export class SheetDossier {
     } catch {
       if (this.flight !== flight) return;
       this.status.textContent = 'The dossier could not be read.';
-      this.more.textContent = 'Retry dossier';
+      this.more.textContent = 'Try again';
       this.more.hidden = false;
     } finally {
       if (this.flight === flight) {
@@ -91,6 +92,7 @@ export class SheetDossier {
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
       author.textContent = this.actorName?.(item.author_id) ?? item.author_id;
+      if (Number.isSafeInteger(item.sent_ms)) author.append(' · ', timeNode(item.sent_ms, this.document));
       card.append(author);
       if (item.withheld || item.removal) {
         const notice = this.document.createElement('p');

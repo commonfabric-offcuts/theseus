@@ -52,6 +52,15 @@ async function verify(context, facts, run, route) {
   const label = route === 'workspace=w1' ? 'Outcome' : 'Topic';
   const key = [label, run.width, run.theme].join('-');
   let rootId, expected;
+  const retryFirst = label === 'Topic' && run.width === 390 && run.theme === 'light';
+  let refused = false;
+  const expectedReads = retryFirst ? 2 : 1;
+  if (retryFirst) await page.route('**/api/view', async intercepted => {
+    const data = intercepted.request().postDataJSON();
+    if (refused || data?.name !== 'topic_messages' || !data.args.dossier_id) return intercepted.continue();
+    refused = true;
+    return intercepted.fulfill({ json: { instance_id: facts.instance_id, error: { code: 'FORBIDDEN', message: 'Fixture refuses the first read.' } } });
+  });
   await page.route('**/api/command', async intercepted => {
     const command = intercepted.request().postDataJSON();
     if (command?.kind === 'topic.read_through' && command.target.topic_id === facts.topic) commands.push(command.args);
@@ -94,13 +103,19 @@ async function verify(context, facts, run, route) {
   await field.press('Meta+Enter');
   const open = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
   await open.waitFor();
+  if (retryFirst) {
+    await view.getByText('The dossier could not be read.', { exact: true }).waitFor();
+    await view.getByRole('button', { name: 'Try again', exact: true }).click();
+  }
   await scroll.getByText('Sunday’s run', { exact: true }).waitFor();
   assert.equal(await scroll.locator('strong').textContent(), 'Sunday’s run');
   assert.equal(await scroll.getByRole('article').count(), 5);
+  assert.equal(await scroll.locator('.sheet-dossier-author time[datetime]').count(), 5);
+  assert.ok((await scroll.locator('.sheet-dossier-author').allTextContents()).every(words => words.includes(' · ')));
   assert.equal(await scroll.getByText('This belongs to another dossier.').count(), 0);
-  assert.equal(reads.length, 1);
-  const { topic_id, dossier_id, limit } = reads[0];
-  assert.deepEqual({ topic_id, dossier_id, limit }, { topic_id: facts.topic, dossier_id: rootId, limit: 12 });
+  assert.equal(reads.length, expectedReads);
+  for (const { topic_id, dossier_id, limit } of reads)
+    assert.deepEqual({ topic_id, dossier_id, limit }, { topic_id: facts.topic, dossier_id: rootId, limit: 12 });
   assert.equal(new URL(await open.getAttribute('href'), facts.origin).searchParams.get('message'), rootId);
   await settle(page);
   assert.deepEqual(commands, [], 'an unfocused tab reads nothing');
@@ -139,7 +154,7 @@ async function verify(context, facts, run, route) {
   assert.equal(commands.some(command => command.seq === expected.last), false, 'closing does not mark unseen replies');
   await page.keyboard.press('Alt+c');
   await view.waitFor();
-  assert.equal(reads.length, 1, 'reopening uses the hosted dossier already read');
+  assert.equal(reads.length, expectedReads, 'reopening uses the hosted dossier already read');
   await scroll.evaluate(node => { node.scrollTop = node.scrollHeight; });
   await settle(page);
   assert.equal(commands.some(command => command.seq === expected.last), true);
@@ -159,7 +174,7 @@ async function verify(context, facts, run, route) {
     await field.waitFor();
     assert.equal(await view.isVisible(), false);
     assert.equal(await open.isVisible(), false);
-    assert.equal(reads.length, 1, 'a reload clears the hosted dossier');
+    assert.equal(reads.length, expectedReads, 'a reload clears the hosted dossier');
   }
   assert.deepEqual(run.errors, []);
   run.reads = reads;
