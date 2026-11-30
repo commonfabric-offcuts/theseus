@@ -33,12 +33,17 @@ live = 1_800_000_000_000
 for release in range(116, 156):
     gap = 88 if release == 116 else 4 + release % 20
     live += gap * 60_000
+    stage_title = 'Stage the field notes'
+    archive_title = 'Read the archive'
+    if release == 155:
+        stage_title += ' with the field coordinator and review the missing survey dates before the team publishes its findings'
+        archive_title += ' and check the transcript against the handwritten record before sharing the corrected copy with the volunteers'
     DATA['releases'].append({'release': release, 'deployed_ms': live, 'gap_minutes': gap,
                              'median_10_minutes': 8 + release % 10,
                              'lead_minutes': 144 if release == 116 else None if release == 117 else gap * 4,
-                             'items': [{'number': release + 300, 'title': 'Stage the field notes',
+                             'items': [{'number': release + 300, 'title': stage_title,
                                         'first_build_ms': live - 144 * 60_000 if release != 117 else None},
-                                       {'number': release + 400, 'title': 'Read the archive', 'first_build_ms': None}]})
+                                       {'number': release + 400, 'title': archive_title, 'first_build_ms': None}]})
 
 output, scale = sys.argv[1:]
 count = 3000 if scale == 'large' else 2

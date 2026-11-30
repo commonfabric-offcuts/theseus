@@ -62,6 +62,7 @@ function trackMark(chart, readout) {
     const target = mark(event.target);
     if (!target) return;
     chosen = target;
+    target.focus({ preventScroll: true });
     show();
   });
   chart.addEventListener('keydown', event => {
@@ -75,7 +76,7 @@ function trackMark(chart, readout) {
   });
 }
 
-function plot(doc, rows, title, field, cap, rolling) {
+function plot(doc, rows, labels, title, field, cap, rolling) {
   const width = LEFT + rows.length * SLOT + 12;
   const y = value => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TOP);
   const chart = svg(doc, 'svg', { class: 'chart', width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`,
@@ -87,8 +88,8 @@ function plot(doc, rows, title, field, cap, rolling) {
   const cx = index => LEFT + (index + 0.5) * SLOT;
   rows.forEach((row, index) => {
     const x = cx(index), value = row[field];
-    const label = releaseLabel(row), point = svg(doc, 'g', { class: 'release-chart-stop', 'data-release': row.release,
-      role: 'button', tabindex: 0, 'aria-label': label });
+    const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-release': row.release,
+      role: 'button', tabindex: 0, 'aria-label': labels[index] });
     point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: HEIGHT - TOP }));
     if (value === null) {
       point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM - 5, 'text-anchor': 'middle' }, '—'));
@@ -124,6 +125,8 @@ export function releaseChart(source, doc) {
     wrapper.textContent = 'This Dev release chart has invalid data.';
     return wrapper;
   }
+  const labels = data.releases.map(releaseLabel);
+  const scrollers = [];
   for (const [title, field, cap, rolling] of [
     ['Minutes between releases', 'gap_minutes', data.gap_cap_minutes, true],
     ['Lead time per release (minutes)', 'lead_minutes', data.lead_cap_minutes, false],
@@ -134,11 +137,22 @@ export function releaseChart(source, doc) {
     heading.textContent = title;
     const scroller = doc.createElement('div');
     scroller.className = 'release-chart-scroll';
-    const chart = plot(doc, data.releases, title, field, cap, rolling);
+    scrollers.push(scroller);
+    const chart = plot(doc, data.releases, labels, title, field, cap, rolling);
     scroller.append(chart);
+    const readoutArea = doc.createElement('div');
+    readoutArea.className = 'release-chart-readout';
+    readoutArea.setAttribute('aria-hidden', 'true');
+    const labelSpace = doc.createElement('div');
+    labelSpace.className = 'release-chart-label-space';
+    for (const label of labels) {
+      const line = doc.createElement('span');
+      line.textContent = label;
+      labelSpace.append(line);
+    }
     const readout = doc.createElement('p');
     readout.className = 'chart-readout';
-    readout.setAttribute('aria-hidden', 'true');
+    readoutArea.append(labelSpace, readout);
     trackMark(chart, readout);
     card.append(heading, scroller);
     if (rolling) {
@@ -147,8 +161,14 @@ export function releaseChart(source, doc) {
       legend.textContent = 'Rolling median, 10 releases';
       card.append(legend);
     }
-    card.append(readout);
+    card.append(readoutArea);
     wrapper.append(card);
+  }
+  const [gap, lead] = scrollers;
+  for (const [source, destination] of [[gap, lead], [lead, gap]]) {
+    source.addEventListener('scroll', () => {
+      if (destination.scrollLeft !== source.scrollLeft) destination.scrollLeft = source.scrollLeft;
+    });
   }
   return wrapper;
 }

@@ -61,9 +61,46 @@ try {
       assert.equal(await lead.locator('[data-release="116"] .chart-value').textContent(), '144');
       assert.equal(await lead.locator('[data-release="117"] .chart-mark').count(), 0);
       assert.equal(await cover.locator('iframe,script').count(), 0);
+      const layout = () => cover.evaluate(wrapper => Array.from(wrapper.querySelectorAll('figure'), card => ({
+        height: card.getBoundingClientRect().height,
+        readoutHeight: card.querySelector('.chart-readout').getBoundingClientRect().height,
+      })));
+      const columns = () => cover.evaluate(wrapper => Array.from(wrapper.querySelectorAll('.release-chart-scroll'), scroll => {
+        const left = release => scroll.querySelector(`[data-release="${release}"]`).getBoundingClientRect().left;
+        const rect = scroll.getBoundingClientRect();
+        return { offset: scroll.scrollLeft, oldest: left(116) - rect.left, newest: left(155) - rect.left, width: rect.width };
+      }));
+      const scrollTogether = async (card, offset) => {
+        await card.locator('.release-chart-scroll').evaluate((scroll, x) => { scroll.scrollLeft = x; }, offset);
+        await page.waitForFunction(x => Array.from(document.querySelectorAll('#messages .release-chart-scroll'))
+          .every(scroll => scroll.scrollLeft === x), offset);
+        const [gapColumn, leadColumn] = await columns();
+        assert.equal(gapColumn.newest, leadColumn.newest);
+      };
+      const initialColumns = await columns();
+      assert.deepEqual(initialColumns.map(column => column.offset), [0, 0]);
+      for (const { oldest, newest, width } of initialColumns) {
+        assert.ok(oldest + 44 < 0 && newest >= 0 && newest + 44 <= width);
+      }
+      await scrollTogether(gap, -160);
+      await scrollTogether(lead, 0);
+      const blankLayout = await layout();
+      const readout = gap.locator('.chart-readout');
+      assert.equal(await readout.textContent(), '');
+      const newest = gap.locator('[data-release="155"]');
+      const newestLabel = await newest.getAttribute('aria-label');
+      assert.match(newestLabel, /sharing the corrected copy with the volunteers/);
+      if (phone) await newest.tap();
+      else await newest.hover();
+      await readout.filter({ hasText: newestLabel }).waitFor();
+      assert.deepEqual(await layout(), blankLayout);
+      if (!phone) {
+        await page.mouse.move(0, 0);
+        assert.equal(await readout.textContent(), '');
+        assert.deepEqual(await layout(), blankLayout);
+      }
       const stop = gap.locator('[data-release="116"]');
       const label = await stop.getAttribute('aria-label');
-      const readout = gap.locator('.chart-readout');
       assert.match(label, /Since previous release 88 min.*#416 Stage the field notes · #516 Read the archive/);
       if (phone) {
         await stop.tap();
@@ -79,16 +116,26 @@ try {
         await readout.filter({ hasText: await next.getAttribute('aria-label') }).waitFor();
       }
       const leadStop = lead.locator('[data-release="116"]');
-      if (phone) await leadStop.tap();
-      else await leadStop.hover();
+      if (phone) {
+        await leadStop.tap();
+        const touch = await leadStop.evaluate(node => ({
+          highlight: getComputedStyle(node).getPropertyValue('-webkit-tap-highlight-color'),
+          focused: node === document.activeElement,
+          strokeWidth: getComputedStyle(node.querySelector('.release-chart-hit')).strokeWidth,
+        }));
+        assert.deepEqual(touch, { highlight: 'rgba(0, 0, 0, 0)', focused: true, strokeWidth: '2px' });
+      } else await leadStop.hover();
       const leadReadout = lead.locator('.chart-readout').filter({ hasText: label });
       await leadReadout.waitFor();
       assert.equal(await leadReadout.textContent(), label);
-      if (!phone) await stop.hover();
+      assert.deepEqual(await layout(), blankLayout);
+      await scrollTogether(lead, 0);
+      if (phone) await newest.tap();
+      else await newest.hover();
       assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
       assert.deepEqual(pageErrors, []);
       if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
-      report.cases.push({ width, colorScheme, firstCardMs, requests, label });
+      report.cases.push({ width, colorScheme, firstCardMs, requests, label, initialColumns, blankLayout });
     } finally {
       await context.close();
     }
