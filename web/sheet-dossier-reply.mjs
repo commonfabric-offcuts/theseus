@@ -74,15 +74,18 @@ export class SheetDossierReply {
     choice.sourceState = 'checking';
     this.paint(entries);
     const ref = { kind: 'message', id: choice.item.id };
-    let state;
+    let state, revision;
     try {
       const source = checkedView(await this.api.view('source', ref, options), this.bootstrap.instance_id);
       state = sourceMatches(source, ref, posted, this.bootstrap.instance_id) ? 'available' : 'unavailable';
+      if (state === 'available') revision = source.revision;
     } catch (error) {
       state = readFailure(error).kind === 'forbidden' ? 'unavailable' : 'unconfirmed';
     }
-    if (this.choice === choice && this.posted === posted && this.current() && !options.signal.aborted)
+    if (this.choice === choice && this.posted === posted && this.current() && !options.signal.aborted) {
       choice.sourceState = state;
+      choice.sourceRevision = revision;
+    }
   }
 
   paint(entries = this.entries) {
@@ -111,7 +114,8 @@ export class SheetDossierReply {
     this.sendButton.disabled = this.field.readOnly || !editor?.draft.body.trim();
     this.link.hidden = !choice || !available || (!error && !pending && (!editor || !blocked));
     if (choice) this.link.href = routeHref({ kind: 'topic', id: this.posted.topicId, message: item.id });
-    const excerpt = shown && canReply(shown) && shown.revision === presentation?.source.revision ? choice?.excerpt : '';
+    const revision = shown ? shown.revision : choice?.sourceRevision;
+    const excerpt = available && revision === presentation?.source.revision ? choice?.excerpt : '';
     const recipients = editor?.draft.addressees.map(id => this.name?.(id) ?? id).join(', ');
     const label = available ? [choice?.label, excerpt && '“' + excerpt + '”', recipients && 'To ' + recipients]
       .filter(Boolean).join(' · ') : '';
@@ -126,18 +130,27 @@ export class SheetDossierReply {
     const unavailable = sourceState === 'checking' ? 'Checking the reply’s message…' :
       sourceState === 'unconfirmed' ? 'The reply’s message could not be checked. Saved writing is kept.' :
         'The reply’s message is unavailable. Saved writing is kept.';
-    const words = !choice ? this.sentWords : !available ? unavailable :
-      error || (busy ? 'Sending reply…' : !editor ? 'Reading reply draft…' : pending ? 'Checking whether the reply was sent…' :
+    const words = !choice ? this.sentWords : error || (!available ? unavailable :
+      busy ? 'Sending reply…' : !editor ? 'Reading reply draft…' : pending ? 'Checking whether the reply was sent…' :
       blocked ? 'Continue this saved reply in Conversation.' : editor.draft.body ? registry.status(editor) : '');
     if (this.status.textContent !== words) this.status.textContent = words;
   }
 
-  async begin() {
-    const { posted, latest: item } = this;
+  async begin(item = this.latest, { replace = null } = {}) {
+    const { posted, choice: previous } = this;
     const registry = this.replyRegistry?.();
-    if (!registry || !this.current() || !posted || this.choice || !canReply(item)) return;
+    if (!registry || !this.current() || !posted || !canReply(item)) return;
+    if (previous?.item.id === item.id && (previous.editor || !previous.error)) { this.field.focus(); return; }
+    if (previous && !replace) return;
+    if (previous?.busy) throw Error('Wait for the open reply to finish sending.');
+    if (previous?.editor) {
+      const { editor } = previous, version = editor.localVersion;
+      await previous.registry.persistLocal(editor);
+      if (this.choice !== previous || !replace() || this.posted !== posted || editor.localVersion !== version) return;
+    }
     const topicId = posted.topicId;
-    const choice = this.choice = { item, registry, label: 'In reply to ' + (this.name?.(item.author_id) ?? item.author_id) };
+    const choice = this.choice = { item, registry, sourceState: 'checking',
+      label: 'In reply to ' + (this.name?.(item.author_id) ?? item.author_id) };
     this.sentWords = '';
     this.paint();
     this.field.focus();
@@ -152,16 +165,21 @@ export class SheetDossierReply {
       if (!sourceMatches(source, ref, posted, this.bootstrap.instance_id) || editor?.context.topicId !== topicId ||
           editor.sourceRef.kind !== ref.kind || editor.sourceRef.id !== ref.id || p.destinationAvailable !== true)
         throw Error('The reply’s source could not be confirmed.');
+      if (replace && source.revision !== item.revision) throw Error('The question changed. Review it before answering again.');
       const body = replyWords(source.body, source.reply_basis, item.author_kind === 'agent');
       const target = replyTarget({ source: { ...source, body } }, { sourceRef: ref, topicId }, topic);
       p.hidden = false;
       choice.presentation = p;
       choice.editor = editor;
       choice.sourceState = 'available';
+      choice.sourceRevision = source.revision;
       choice.attempt = pendingReply(editor);
       choice.excerpt = target.excerpt;
       this.paint();
-    } catch (error) { this.error(choice, error); }
+    } catch (error) {
+      choice.sourceState = 'unconfirmed';
+      this.error(choice, error);
+    }
   }
 
   async send() {
