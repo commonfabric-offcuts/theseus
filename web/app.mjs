@@ -3144,7 +3144,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   if (!remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&
       item.topic_id === topic?.id && (item.stack_position?.root_id ?? item.dossier?.root_id) === item.id &&
       !item.acts?.trashed && !item.removal && !item.withheld) {
-    items.push({ label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, anchor) });
+    items.push({ label: 'Tags…', glyph: 'dossier', keys: inReader ? null : '⌥T', act: () => tagDossierFrom(item, { anchor }) });
   }
   if (!inReader && !remote) {
     const card = cardIn(messageEntries.get(item.id));
@@ -3178,14 +3178,14 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
 }
-function tagDossierFrom(item, anchor) {
+function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }) {
   const openedTopic = topic, feed = stackFeed, page = shell.page;
   const current = () => !retired && !topicUnavailable && !outcomeReached && !authorityReviewPending() &&
     openedTopic === topic && feed === stackFeed && page === shell.page;
   const read = async (name, args) => checkedView(await api.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id);
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
-    anchor, isCurrent: current, outcomeName: here?.title || 'this outcome',
+    anchor, trigger, focusTarget, isCurrent: current, outcomeName: here?.title || 'this outcome',
     dossierName: feed.dossierName(item.id) || messagePreview(item) || 'Dossier',
     async loadTags() {
       const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
@@ -3200,6 +3200,20 @@ function tagDossierFrom(item, anchor) {
     readNames: prefix => read('dossier_tag_names', { workspace_id: openedTopic.workspace_id, message_id: item.id, prefix }),
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
   });
+}
+function tagSelectedDossier(event) {
+  if (retired || topicUnavailable || outcomeReached || authorityReviewPending() || !stackFeed ||
+      bootstrap.actor_kind !== 'human') return;
+  const target = menu?.tagTarget(event);
+  if (!target) return;
+  const messages = feedMessages(), selected = messages.get(target.id);
+  const root = selected?.stack_position?.root_id;
+  if (!root || selected.topic_id !== topic?.id || selected.stack_position.trashed) return;
+  const dossier = messages.get(root);
+  if (dossier?.withheld || dossier?.removal || dossier?.acts?.trashed) return;
+  event.preventDefault();
+  event.stopPropagation();
+  tagDossierFrom(dossier ?? { id: root, topic_id: selected.topic_id, body: '' }, target);
 }
 function messageCopyChoice(item, { say, presentation, cover, selected, notice = status } = {}) {
   const entry = messageEntries.get(item.id);
@@ -5145,6 +5159,7 @@ async function initialize() {
     const next = marks.marked(topic.id)[0];
     if (next) return openSource({ kind: 'message', id: next.messageId }, $('read-mark'), marks.capture(next.messageId));
   });
+  document.addEventListener('keydown', tagSelectedDossier);
   // Escape before the Reader shows cancels the open under way.
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !reader.dialog.open && !review.open && registry.cancelOpen()) event.preventDefault();

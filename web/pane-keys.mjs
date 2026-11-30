@@ -76,6 +76,11 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
     const style = doc.defaultView.getComputedStyle(at);
     if (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) return null;
   }
+  return visibleFeedSelection(doc, host, shown) ?? {};
+}
+
+export function visibleFeedSelection(doc, host, shown) {
+  const at = doc.activeElement;
   for (const entry of host.querySelectorAll('[data-id].lit')) {
     const surface = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : shown(entry);
     if (returnShown(surface, doc)) return { entry, dossier: surface !== entry && surface?.matches?.('.reply-stack') ? surface : null };
@@ -86,7 +91,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
     const entry = at.closest('.reply-stack')?.querySelector(':scope > [data-id]');
     if (entry) return { entry, dossier: at.closest('.reply-stack') };
   }
-  return {};
+  return null;
 }
 
 // What a key press means, or null when it means nothing here: 'up', 'down',
