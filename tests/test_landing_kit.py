@@ -7,10 +7,12 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
@@ -260,7 +262,7 @@ class Landing(Seat):
         git(live, 'push', '-q', str(remote), 'b')
         self.settings['remote'] = str(remote)
         ship = self.root / 'ship.py'
-        ship.touch()
+        ship.write_text("def open_turns(): return 0, 'fixture'\n")
         self.settings['ship'] = str(ship)
         self.write_config()
 
@@ -279,9 +281,11 @@ class Landing(Seat):
         (modules / '__init__.py').touch()
         deploy = modules / 'deploy.py'
         deploy.write_text(
+            "import os\n"
             "from collections import namedtuple\n"
             "def load_config(path): return namedtuple('Config', 'path')(path)\n"
-            "def runner_policy(config, source): return {'kind': 'compatible', 'reason': 'fixture'}\n"
+            "def runner_policy(config, source):\n"
+            "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'compatible'), 'reason': 'fixture'}\n"
             "def admit(config, source, judgment=None): assert judgment is not None\n"
         )
         (modules / 'releases.py').write_text('def trailer_items(line): return [int(line)]\n')
@@ -329,6 +333,17 @@ class Landing(Seat):
             "(Path(output)/'RESULT.json').write_text(json.dumps({'fixture': fixture}))\n"
         )
         (self.kit / 'runner_visible.py').write_text("def ensure(path): raise RuntimeError('fixture stops before merge')\n")
+
+        self.env['FIXTURE_RUNNER_POLICY'] = 'restart'
+        for flags in ((), ('--preflight', '--check-detachment')):
+            blocked = self.run_kit('land.py', folder, *flags)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn('STOP preflight Restart landings require a detached worker.', blocked.stdout)
+            self.assertFalse((folder / 'PRE-MERGE.json').exists())
+        preview = self.run_kit('land.py', folder, '--preflight')
+        self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+        self.assertIn('RUNNER POLICY restart', preview.stdout)
+        del self.env['FIXTURE_RUNNER_POLICY']
 
         out = self.run_kit('land.py', folder)
         self.assertIn('fixture stops before merge', out.stdout + out.stderr)
@@ -855,6 +870,73 @@ class RunnerVisible(unittest.TestCase):
             with runner_visible.hold(d):
                 pass
             self.assertTrue((Path(d) / '.runner-hold').exists())
+
+
+class RestartLanding(Seat):
+    def test_an_attached_process_gets_the_detached_launch_command(self):
+        folder = self.folder()
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import restart_landing; '
+                'restart_landing.require_detached(sys.argv[2])')
+        result = subprocess.run([sys.executable, '-I', '-c', code, str(self.kit), str(folder)],
+                                start_new_session=True, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Restart landings require a detached worker.', result.stderr)
+        self.assertIn(shlex.join(['/usr/bin/python3', '-I', str(self.kit / 'restart_landing.py'), str(folder)]),
+                      result.stderr)
+
+    def test_detached_landing_finishes_after_stopping_the_runner_group(self):
+        folder = self.folder()
+        path = folder / 'SPEC.json'
+        spec = json.loads(path.read_text())
+        spec.update(items=[1300], wt=str(self.root), release=2)
+        path.write_text(json.dumps(spec))
+        mock_deploy = self.root / 'mock_deploy.py'
+        mock_deploy.write_text(
+            'import json, os, sys, time\nfrom pathlib import Path\n'
+            'folder = Path(sys.argv[1])\nsys.path.insert(0, sys.argv[2])\n'
+            'from restart_landing import require_detached\nrequire_detached(folder)\n'
+            'assert "LANDING_LOCK_HELD" not in os.environ\n'
+            'started = folder / "started.tmp"\n'
+            'started.write_text(json.dumps({"group": os.getpgrp(), "session": os.getsid(0)}))\n'
+            'started.replace(folder / "started.json")\n'
+            'deadline = time.monotonic() + 12\n'
+            'while not (folder / "runner-stopped").exists():\n'
+            '    assert time.monotonic() < deadline\n'
+            '    time.sleep(0.02)\n'
+            'print("simulation reached the end of deployment")\n'
+        )
+        worker_command = [sys.executable, '-I', str(mock_deploy), str(folder), str(self.kit)]
+        (self.kit / 'land_ordinary.sh').write_text('exec ' + shlex.join(worker_command) + '\n')
+        runner_code = ('import subprocess, sys, time; subprocess.run(sys.argv[1:], check=True); time.sleep(30)')
+        runner = subprocess.Popen(
+            [sys.executable, '-I', '-c', runner_code, sys.executable, '-I',
+             str(self.kit / 'restart_landing.py'), str(folder)],
+            start_new_session=True, env=dict(self.env, LANDING_LOCK_HELD='1'),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def wait_for(path):
+            deadline = time.monotonic() + 8
+            while not path.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            logs = [p.read_text() for p in folder.glob('restart-*.log')]
+            self.assertTrue(path.exists(), logs)
+            return path.read_text()
+
+        try:
+            started = json.loads(wait_for(folder / 'started.json'))
+            self.assertEqual(started['group'], started['session'])
+            self.assertNotEqual(started['group'], runner.pid)
+            os.killpg(runner.pid, signal.SIGTERM)
+            self.assertEqual(runner.wait(timeout=5), -signal.SIGTERM)
+            (folder / 'runner-stopped').touch()
+            log, = folder.glob('restart-*.log')
+            self.assertEqual(wait_for(log.with_suffix('.exit')).strip(), '0')
+            self.assertIn('simulation reached the end of deployment', log.read_text())
+        finally:
+            if runner.poll() is None:
+                os.killpg(runner.pid, signal.SIGTERM)
+                runner.wait(timeout=5)
+            (folder / 'runner-stopped').touch()
 
 
 class AdmissionCompatibility(unittest.TestCase):

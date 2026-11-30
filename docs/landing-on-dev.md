@@ -34,6 +34,26 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+## Landings that restart the runner
+
+Preflight reports the runner policy. For a restart, use the detached launcher
+from the seat's checkout and keep the same Dev configuration.
+
+```sh
+/usr/bin/python3 -I tools/landing/restart_landing.py /absolute/path/to/ITEM-land
+```
+
+The launcher prints the worker PID and the paths to its log and exit receipt.
+The worker starts in a separate session and waits for PID 1 to adopt it
+before running the landing. The landing checks that process before merge and
+again before stopping the runner. An ordinary landing still takes the landing
+lock and publishes through the usual steps. For a judged landing, the worker
+runs the existing direct landing under the lock.
+
+Keep other Build work paused while the restart landing is running. Continue
+the queue after the exit receipt, the live release record and runner health
+agree. A successful launch confirms only that the worker started.
+
 ## Schema changes
 
 Use the judged path. Rehearse the migration up and back down on a disposable
