@@ -15,6 +15,7 @@ from unittest import mock
 import uuid
 
 from aim_next import Store, initialize
+from aim_next.authority import prepare_authority, publish_initial
 from aim_next import store as core
 
 
@@ -91,30 +92,33 @@ class Seed:
         scope = construction_batch(self.path) if batched else contextlib.nullcontext()
         identities = itertools.count(1)
         with scope, mock.patch.object(uuid, "uuid4", side_effect=lambda: uuid.UUID(int=next(identities))):
-            self.command("workspace.create", {"id": "w", "title": "Scale fixture", "team": ["reader", "worker"]})
-            self.first = self.topic("target")
-            for n in range(1, count):
-                body = ("Visible release %02d" % (n - count + 30) if n >= count - 30
-                        else "Historical release event %d" % (n % 3))
-                self.post("target", body, self.first,
-                          ["reader"] if n >= count - 5 else [])
-            self.topic("surrounding")
-            for n in range(dossiers - 2):
-                self.post("surrounding", "Surrounding dossier %03d" % n)
-            self.command("participation.set", {"actor_id": "worker", "present": True}, {"topic_id": "target"},
-                         {"topic_revision": self.view("topic", {"topic_id": "target"})["topic"]["version"]})
-            self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w"}, {"pipeline_revision": 0})
-            for n in range(3):
-                self.command("pipeline.item_add", {"title": "Linked item %d" % n, "section": "now",
-                             "sources": [{"message_id": self.first}]}, {"workspace_id": "w"})
-            self.command("stack.cover", {"stands": "## Done {folded}\nFixed cover words", "waiting": [], "payload": None},
-                         {"message_id": self.first}, {"cover_revision": 0}, actor="worker")
-            self.command("message.star", {"starred": True}, {"message_id": self.first}, {"star_revision": 0}, actor="reader")
-            target = [row for row in self.ledger if row["topic_id"] == "target"]
-            surrounding = [row for row in self.ledger if row["topic_id"] == "surrounding"]
-            self.command("topic.read_through", {"seq": target[-31]["seq"]}, {"topic_id": "target"}, actor="reader")
-            self.command("topic.read_through", {"seq": surrounding[-1]["seq"]}, {"topic_id": "surrounding"}, actor="reader")
+            self.populate()
         self.save()
+
+    def populate(self):
+        self.command("workspace.create", {"id": "w", "title": "Scale fixture", "team": ["reader", "worker"]})
+        self.first = self.topic("target")
+        for n in range(1, self.count):
+            body = ("Visible release %02d" % (n - self.count + 30) if n >= self.count - 30
+                    else "Historical release event %d" % (n % 3))
+            self.post("target", body, self.first,
+                      ["reader"] if n >= self.count - 5 else [])
+        self.topic("surrounding")
+        for n in range(self.dossiers - 2):
+            self.post("surrounding", "Surrounding dossier %03d" % n)
+        self.command("participation.set", {"actor_id": "worker", "present": True}, {"topic_id": "target"},
+                     {"topic_revision": self.view("topic", {"topic_id": "target"})["topic"]["version"]})
+        self.command("pipeline.configure", {"enabled": True}, {"workspace_id": "w"}, {"pipeline_revision": 0})
+        for n in range(3):
+            self.command("pipeline.item_add", {"title": "Linked item %d" % n, "section": "now",
+                         "sources": [{"message_id": self.first}]}, {"workspace_id": "w"})
+        self.command("stack.cover", {"stands": "## Done {folded}\nFixed cover words", "waiting": [], "payload": None},
+                     {"message_id": self.first}, {"cover_revision": 0}, actor="worker")
+        self.command("message.star", {"starred": True}, {"message_id": self.first}, {"star_revision": 0}, actor="reader")
+        target = [row for row in self.ledger if row["topic_id"] == "target"]
+        surrounding = [row for row in self.ledger if row["topic_id"] == "surrounding"]
+        self.command("topic.read_through", {"seq": target[-31]["seq"]}, {"topic_id": "target"}, actor="reader")
+        self.command("topic.read_through", {"seq": surrounding[-1]["seq"]}, {"topic_id": "surrounding"}, actor="reader")
 
     def command(self, kind, args, target=None, expected=None, actor="owner"):
         self.serial += 1
@@ -157,27 +161,59 @@ class Seed:
             raise AssertionError(receipt)
         return self.remember(name, "Opening " + name, receipt["result"])
 
-    def post(self, topic, body, parent=None, addressees=None):
+    def post(self, topic, body, parent=None, addressees=None, actor="owner"):
         args = {"body": body, "reply_to": parent, "addressees": addressees or []}
         if addressees:
             args["intent"] = "tell"
-        return self.remember(topic, body, self.command("message.post", args, {"topic_id": topic}), parent, addressees)
+        return self.remember(topic, body, self.command("message.post", args, {"topic_id": topic}, actor=actor), parent, addressees)
 
-    def save(self):
+    def save(self, **metadata):
         data = {"version": 1, "instance_id": self.instance, "binding": self.binding, "count": self.count,
-                "dossiers": self.dossiers, "first": self.first, "messages": self.ledger}
-        (self.root / "ledger.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        (self.root / "owned-scale-fixture.json").write_text(json.dumps({"kind": "scale1250-disposable", "ledger_sha256": digest(self.root / "ledger.json")}))
+                "dossiers": self.dossiers, "first": self.first, "messages": self.ledger, **metadata}
+        save_ledger(self.root, data)
 
 
-def open_seed(root):
+def save_ledger(root, data):
+    path = root / "ledger.json"
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    (root / "owned-scale-fixture.json").write_text(json.dumps({"kind": "scale1250-disposable", "ledger_sha256": digest(path)}))
+
+
+def seed_ledger(root):
     root = Path(root).resolve()
     owned = json.loads((root / "owned-scale-fixture.json").read_text())
     if owned != {"kind": "scale1250-disposable", "ledger_sha256": digest(root / "ledger.json")}:
         raise AssertionError("Fixture ledger provenance changed")
     ledger = json.loads((root / "ledger.json").read_text())
+    return root, ledger
+
+
+def open_seed(root):
+    root, ledger = seed_ledger(root)
     store = Store(root / "instance.sqlite3", ledger["instance_id"], expected_binding=ledger["binding"], tools=root / "empty-tools")
     return store, ledger
+
+
+def copy_seed(root, target, *, keep_ledger=False):
+    root, ledger = seed_ledger(root)
+    target = Path(target).resolve()
+    target.mkdir(parents=True, exist_ok=False)
+    path = target / "instance.sqlite3"
+    with contextlib.closing(sqlite3.connect((root / "instance.sqlite3").as_uri() + "?mode=ro", uri=True)) as source:
+        before = dict(source.execute("SELECT key,value FROM metadata"))
+        if before.get("instance_id") != ledger["instance_id"] or any(before.get(key) != value for key, value in ledger["binding"].items()):
+            raise ValueError("The seed does not hold its recorded fixture binding")
+        with contextlib.closing(sqlite3.connect(path)) as copy:
+            source.backup(copy)
+    binding, authority = prepare_authority(target / "control/authority.json", path, ledger["instance_id"])
+    publish_initial(binding, authority)
+    with contextlib.closing(sqlite3.connect(path)) as copy, copy:
+        for key, value in binding.items():
+            assert copy.execute("UPDATE metadata SET value=? WHERE key=?", (value, key)).rowcount == 1
+    result = {**ledger, "binding": binding}
+    if keep_ledger:
+        save_ledger(target, result)
+    return path, result
 
 
 def verify(root):

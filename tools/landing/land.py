@@ -219,12 +219,30 @@ try:
     # The schema step and the new code's first reads, on a disposable copy of the backup just taken, before anything
     # is merged or stopped: a refusal here leaves the service, GitHub and the release record as they were.
     phase='rehearsal'
+    rehearsal_root = OUT / 'realdata' / ('rehearse-landing-%d' % int(time.time()))
     rehearsal=subprocess.run(['/usr/bin/python3','-I',str(KIT/'realdata_proof.py'),
-                              json.loads((OUT/'BACKUP-VERIFIED.json').read_text())['bundle_path'],str(OUT/'realdata'/('rehearse-landing-%d'%int(time.time()))),
-                              '--rehearse',str(WT)],capture_output=True,text=True)
+                              json.loads((OUT/'BACKUP-VERIFIED.json').read_text())['bundle_path'],str(rehearsal_root),
+                              '--rehearse',str(WT), *(['--round-trip'] if KIND == 'judged-first' else [])],capture_output=True,text=True)
     save('REHEARSAL.json',{'at':now(),'exit':rehearsal.returncode,'stdout':rehearsal.stdout[-2000:],'stderr':rehearsal.stderr[-2000:]})
     print('REHEARSAL exit',rehearsal.returncode,rehearsal.stdout.strip()[-300:],flush=True)
     assert rehearsal.returncode==0, 'the upgrade rehearsal on the fresh backup failed; nothing was merged or stopped'
+    if KIND == 'judged-first':
+        upgrade = json.loads((rehearsal_root/'RESULT.json').read_text())['versions']['rehearse']['up']['answer']['result']
+        if upgrade['migrated']:
+            phase='scale-rehearsal'
+            old, new = upgrade['from_version'], upgrade['schema_version']
+            scratch = Path(config.get('scratch'))
+            fixture = scratch / ('production-scale-' + old)
+            if not fixture.exists():
+                fixture = scratch / 'production-scale'
+            scale_root = OUT / 'realdata' / ('rehearse-scale-%d' % int(time.time()))
+            scale = subprocess.run(['/usr/bin/python3','-I','-B',str(KIT/'scale_rehearsal.py'),str(fixture),str(scale_root),
+                                    '--rehearse',str(WT),'--from-version',old,'--to-version',new,'--require-production'],
+                                   capture_output=True,text=True)
+            save('SCALE-REHEARSAL.json', {'at':now(),'exit':scale.returncode,'result':str(scale_root/'RESULT.json'),
+                                         'stdout':scale.stdout[-2000:],'stderr':scale.stderr[-2000:]})
+            print('SCALE REHEARSAL exit', scale.returncode, scale.stdout.strip()[-300:], flush=True)
+            assert scale.returncode == 0, 'the production-scale schema rehearsal failed; read SCALE-REHEARSAL.json'
     # The runner must be one the deploy can see before anything is merged: a refusal here changes nothing.
     print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
     phase='merge'

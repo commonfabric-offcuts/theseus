@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+"""Time a candidate's schema migration and rollback on a copied scale fixture."""
+
+import argparse
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(REPO), str(REPO / "tests")]
+from rehearsal_checks import changed_tables, snapshot  # noqa: E402
+from fixtures.scale_1250 import copy_seed, verify  # noqa: E402
+from fixtures.scale_history import verify_history  # noqa: E402
+
+MIGRATE = """
+import json, sys, time
+sys.path.insert(0, sys.argv[1])
+from aim_next.migrations import migrate
+path, instance, binding, target = sys.argv[2:]
+start = time.monotonic()
+result = migrate(path, instance, json.loads(binding), target)
+print(json.dumps({"result": result, "seconds": time.monotonic() - start}))
+"""
+
+
+def step(checkout, db, ledger, target):
+    answer = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", MIGRATE, str(checkout), str(db), ledger["instance_id"],
+         json.dumps(ledger["binding"]), target], capture_output=True, text=True, timeout=300,
+    )
+    if answer.returncode:
+        raise RuntimeError(answer.stderr.strip())
+    return json.loads(answer.stdout)
+
+
+def schema(path):
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        return db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
+    finally:
+        db.close()
+
+
+def git(checkout, *args):
+    return subprocess.check_output(["git", "-C", str(checkout), *args], text=True).strip()
+
+
+def compare(source, output, checkout, before, after, prepare_old=False, require_production=False):
+    output.mkdir(parents=True, exist_ok=False)
+    report = {"ok": False, "fixture": str(source), "checkout": str(checkout), "from_version": before, "to_version": after}
+    started = time.monotonic()
+    try:
+        if not before.isdecimal() or not after.isdecimal() or int(before) >= int(after):
+            raise ValueError("Supply an earlier source schema and a later candidate schema")
+        report["head"] = git(checkout, "rev-parse", "HEAD")
+        report["tree"] = git(checkout, "rev-parse", "HEAD^{tree}")
+        if git(checkout, "status", "--porcelain"):
+            raise ValueError("Use a clean checkout for the candidate schema rehearsal")
+        marker = "production_shape"
+        with tempfile.TemporaryDirectory(dir=output, prefix="copy-") as disposable:
+            copy_started = time.monotonic()
+            db, ledger = copy_seed(source, Path(disposable) / "instance")
+            report["copy_seconds"] = time.monotonic() - copy_started
+            report["source_schema"] = schema(db)
+            if marker in ledger:
+                # The candidate's Reader opens only its own schema. Verify the
+                # predecessor fixture offline before running the candidate.
+                shape = verify_history(source, check_reader=False)
+                report["shape"] = {key: value for key, value in shape.items() if key != "frontier"}
+                if require_production and (shape["messages"] < 30_000 or shape["search_documents"] < 44_000):
+                    raise ValueError("Build the default production-scale fixture before reviewing this schema migration")
+            elif require_production:
+                raise ValueError("A production-shaped fixture is required for a schema landing")
+            else:
+                report["shape"] = verify(source)
+            if report["source_schema"] != before:
+                if not prepare_old or report["source_schema"] != after:
+                    raise ValueError(f"Fixture is at schema {report['source_schema']}; build it with schema {before} before review")
+                report["prepare_old"] = step(checkout, db, ledger, before)
+            report["before"] = snapshot(db)
+            report["upgrade"] = step(checkout, db, ledger, after)
+            report["after_upgrade"] = snapshot(db, report["before"])
+            report["rollback"] = step(checkout, db, ledger, before)
+            report["after_rollback"] = snapshot(db, report["before"])
+            report["changed_on_upgrade"] = changed_tables(report["before"], report["after_upgrade"])
+            report["changed_after_rollback"] = changed_tables(report["before"], report["after_rollback"], restored=True)
+            report["restored_schema"] = schema(db)
+            result = (report["upgrade"]["result"], report["rollback"]["result"])
+            report["ok"] = (result[0]["migrated"] is True and result[1]["migrated"] is True
+                            and (result[0]["from_version"], result[0]["schema_version"]) == (before, after)
+                            and (result[1]["from_version"], result[1]["schema_version"]) == (after, before)
+                            and report["restored_schema"] == before
+                            and not report["changed_on_upgrade"] and not report["changed_after_rollback"]
+                            and all(report[name]["integrity"] == ["ok"] and not report[name]["broken_references"]
+                                    for name in ("before", "after_upgrade", "after_rollback")))
+    except (AssertionError, OSError, RuntimeError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
+        report["error"] = str(error) or type(error).__name__
+    finally:
+        report["total_seconds"] = time.monotonic() - started
+        (output / "RESULT.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--rehearse", type=Path, required=True)
+    parser.add_argument("--from-version", required=True)
+    parser.add_argument("--to-version", required=True)
+    parser.add_argument("--prepare-old", action="store_true", help="Downgrade a fixture copy before a historical round trip")
+    parser.add_argument("--require-production", action="store_true")
+    args = parser.parse_args()
+    output, checkout = args.output.resolve(), args.rehearse.resolve()
+    if output.is_relative_to(REPO) or output.is_relative_to(checkout):
+        parser.error("Keep proof and disposable databases outside the repository")
+    report = compare(args.fixture.resolve(), output, checkout, args.from_version, args.to_version,
+                     args.prepare_old, args.require_production)
+    print(json.dumps({"ok": report["ok"], "result": str(output / "RESULT.json")}))
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
