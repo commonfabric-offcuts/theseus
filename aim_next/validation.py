@@ -79,7 +79,7 @@ COMMANDS = {
     "message.star": "_command_message_star", "message.deal": "_command_message_deal", "message.fold": "_command_message_fold",
     "message.fold_through": "_command_message_fold_through",
     "stack.aside": "_command_stack_aside", "stack.place": "_command_stack_place", "stack.level": "_command_stack_level", "stack.name": "_command_stack_name", "stack.join": "_command_stack_join",
-    "stack.trash": "_command_stack_act",
+    "stack.trash": "_command_stack_act", "stack.tag": "_command_stack_tag",
     "stack.cover": "_command_stack_cover", "stack.move": "_command_stack_move",
     "stack.birth": "_command_stack_birth",
     "stack.cover_refresh": "_command_stack_cover_refresh",
@@ -132,7 +132,7 @@ EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revis
             "rail.dimming_set": {"dim_revision"},
             "message.star": {"star_revision"}, "message.deal": {"deal_revision"}, "message.fold": {"fold_revision"}, "message.fold_through": {"fold_revision"}, "stack.aside": {"aside_revision"},
             "stack.place": {"place_revision"}, "stack.level": {"level_revision"}, "stack.name": {"name_revision"}, "stack.join": {"join_revision"},
-            "stack.trash": {"trash_revision"},
+            "stack.trash": {"trash_revision"}, "stack.tag": {"tag_revision"},
             "stack.cover": {"cover_revision"}, "stack.cover_refresh": {"cover_revision"},
             "stack.birth": {"name_revision", "cover_revision"},
             "stack.move": {"move_revision", "source_topic_id"},
@@ -159,7 +159,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "rail.dimming_set": "dim_revision",
                      "message.star": "star_revision", "message.deal": "deal_revision", "message.fold": "fold_revision", "message.fold_through": "fold_revision", "stack.aside": "aside_revision",
                      "stack.place": "place_revision", "stack.level": "level_revision", "stack.name": "name_revision", "stack.join": "join_revision",
-                     "stack.trash": "trash_revision",
+                     "stack.trash": "trash_revision", "stack.tag": "tag_revision",
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["performance.record"] = set()
@@ -226,6 +226,7 @@ VIEWS = {
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit"},
     "dossier_archive": {"topic_id", "cursor", "limit"},
+    "dossier_tag_names": {"workspace_id", "message_id", "prefix", "limit"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 

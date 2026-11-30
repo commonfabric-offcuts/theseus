@@ -288,6 +288,10 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
         else:
             acts.update(_shown(kind, row))
         acts[kind + "_revision"] = row["revision"]
+    if source_items:
+        from .dossier_tags import shown_tags
+        for message_id, tags in shown_tags(db, actor, message_ids).items():
+            found.setdefault(message_id, dict(EMPTY))["tags"] = tags
     from .source_item_covers import project, has_sources, read_sequence, bulk_sequence
     roots = context.setdefault('roots', StackRoots(db, actor))
     snapshots = context.setdefault('clocks', {})
@@ -657,8 +661,10 @@ def _seen_seq(db, actor, topic):
 
 def _seen_acts(db, actor, topic):
     """The newest act in the topic the reader hears of: their own and the topic's, on messages they can see."""
-    return db.execute("SELECT coalesce(max(a.id),0) FROM message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
+    from .dossier_tags import last_seen_act
+    message_act = db.execute("SELECT coalesce(max(a.id),0) FROM message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                       "WHERE a.topic_id=:topic AND a.owner IN ('',:actor) AND " + VISIBLE, {"topic": topic, "actor": actor}).fetchone()[0]
+    return max(message_act, last_seen_act(db, actor, topic))
 
 
 def _reader_places(db, actor, topic):
@@ -863,6 +869,8 @@ class Stacks:
         # that act or later knows that only its own act came since (docs/reply-stacks.md, item 426).
         before = _seen_acts(db, actor, message["topic_id"])
         version = self._record_act(db, kind, message, owner, actor, value, revision)
+        if kind in ("join", "trash"):
+            self._refresh_dossier_tags(db, [message["id"]], actor=actor if kind == "trash" else None, version=version)
         return dict(result, **value, **{expected_name: revision, "changed": True, "acts_version": version, "acts_before": before}), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 
@@ -1041,10 +1049,23 @@ class Stacks:
         cursor = args.get("cursor", 9223372036854775807)
         if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        params = {"topic": topic["id"], "cursor": cursor, "actor": actor, "limit": limit + 1}
         rows = db.execute("SELECT DISTINCT a.message_id AS id,a.seq FROM message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                           "WHERE a.topic_id=:topic AND a.seq<:cursor AND a.owner IN ('',:actor) AND " + VISIBLE + " "
-                          "ORDER BY a.seq DESC LIMIT :limit", {"topic": topic["id"], "cursor": cursor, "actor": actor, "limit": limit + 1}).fetchall()
+                          "ORDER BY a.seq DESC LIMIT :limit", params).fetchall()
+        tagged = db.execute("SELECT g.target_seq AS seq,g.target_id AS id "
+                            "FROM target_tags g INDEXED BY target_tags_topic_acts CROSS JOIN messages m ON m.id=g.target_id "
+                            "WHERE g.target_kind='dossier' AND g.act_version IS NOT NULL AND g.topic_id=:topic AND g.actor_id=:actor "
+                            "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
+                            "AND g.target_seq<:cursor AND " + VISIBLE + " ORDER BY g.target_seq DESC LIMIT :limit",
+                            params).fetchall()
+        tagged_ids = {row["id"] for row in tagged}
+        if tagged:
+            rows = sorted({row["id"]: row for row in (*rows, *tagged)}.values(),
+                          key=lambda row: row["seq"], reverse=True)[:limit+1]
         found = current_acts(db, actor, [row["id"] for row in rows[:limit]])
+        for mid in tagged_ids & {row["id"] for row in rows[:limit]}:
+            found.setdefault(mid, dict(EMPTY)).setdefault("tags", [])
         return _bounded_page({"instance_id": self.instance_id, "topic_id": topic["id"], "version": _seen_acts(db, actor, topic["id"])}, rows, limit,
                              lambda row: {"message_id": row["id"], "seq": row["seq"], "acts": found.get(row["id"], dict(EMPTY))}, "seq")
 

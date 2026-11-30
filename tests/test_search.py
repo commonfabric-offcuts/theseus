@@ -69,12 +69,13 @@ class SearchCase(ReaderCase):
                                     target={'message_id': root}, expected={'message_revision': 1}))
         messages = self.sql('SELECT * FROM messages ORDER BY seq')
         revisions = self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision')
-        previous, current = next((before, after) for before, after, up, _, _ in STEPS if up is SEARCH_UP)
+        previous = next(before for before, _, up, _, _ in STEPS if up is SEARCH_UP)
         self.assertTrue(migrate(self.path, 'test-instance', self.binding, previous)['migrated'])
         self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name GLOB 'search_*'"), [])
         self.assertEqual(self.sql('SELECT * FROM messages ORDER BY seq'), messages)
         self.assertEqual(self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision'), revisions)
-        self.assertTrue(migrate(self.path, 'test-instance', self.binding, current)['migrated'])
+        # Query through the current reader after the search index is rebuilt.
+        self.assertTrue(migrate(self.path, 'test-instance', self.binding)['migrated'])
         self.assertEqual(self.group('oldwisteria')['total'], 0)
         self.assertEqual([hit['id'] for hit in self.group('newwisteria')['results']], [root])
 
