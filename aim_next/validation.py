@@ -211,7 +211,7 @@ VIEWS = {
     "wakes": set(),
     "health": set(),
     "health_light": set(),
-    "releases": {"cursor", "limit"},
+    "releases": {"cursor", "limit", "order"},
     "conversation": {"workspace_id"},
     "pipeline": {"workspace_id", "section", "cursor", "limit"},
     "pipeline_item": {"workspace_id", "number"},

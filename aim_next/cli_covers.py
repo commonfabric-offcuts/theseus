@@ -12,6 +12,7 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 import time
 
 from .cover_values import COVER_SECTIONS, PAYLOAD_KINDS
+from .release_chart import snapshot, update_stands
 
 
 def _at(ms):
@@ -37,6 +38,7 @@ def register(verb):
     cover.add_argument("--operation")
     # Where it stands, retaining its lines; "" clears it.
     cover.add_argument("--stands")
+    cover.add_argument("--release-chart", metavar="OUTCOME", help="Update the Dev release chart for this pipeline")
     for section in COVER_SECTIONS:
         cover.add_argument("--" + section)
     # What waits on the owner, each with its default: --waits TEXT --default TEXT, once per thing waiting, in order.
@@ -164,7 +166,7 @@ class CoverVerbs:
         if self.options.operation and not self.options.refresh:
             self.refuse("INVALID_ARGUMENT", "--operation on cover accompanies --refresh; nothing was sent")
         if self.options.refresh:
-            if args:
+            if args or self.options.release_chart:
                 self.refuse("INVALID_ARGUMENT", "--refresh requests a new cover; it takes no cover-writing options")
             expected = found["cover_revision"] if self.options.expected is None else self.options.expected
             result = self.command("stack.cover_refresh", {"message_id": found["root_id"]}, {},
@@ -173,6 +175,21 @@ class CoverVerbs:
             self.out.plain("awaiting a new cover from %s (request %s, observed revision %d)" %
                            (refresh["recipient"], refresh.get("request_id") or refresh["request_message_id"], refresh["observed_revision"]))
             return
+        if self.options.release_chart:
+            if args:
+                self.refuse("INVALID_ARGUMENT", "--release-chart updates the chart alone")
+            expected = self.options.expected
+            if expected is not None and expected != found["cover_revision"]:
+                self.refuse("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed")
+            stands = (found["cover"] or {}).get("stands") or ""
+            try:
+                updated = update_stands(stands, snapshot(self.view, self.options.release_chart))
+            except ValueError as error:
+                self.refuse("INVALID_ARGUMENT", str(error))
+            if updated == stands:
+                self.out.plain("no change to the cover of the dossier of %s" % found["root_id"])
+                return
+            args = {"stands": updated}
         if not args:
             if found.get("refresh"):
                 refresh = found["refresh"]

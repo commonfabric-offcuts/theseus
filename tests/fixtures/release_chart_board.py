@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
+
+from aim_next.release_chart import update_stands
+from fixtures.scale_1250 import Seed
+from tools.scale_1250 import served
+
+
+class ChartBoard(Seed):
+    def populate(self):
+        self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
+        self.first = self.topic('target')
+        self.command('stack.cover', {'stands': update_stands('Dev delivery across the last 40 releases.', DATA)},
+                     {'message_id': self.first}, {'cover_revision': 0})
+        self.topic('surrounding')
+        for index in range(self.dossiers):
+            self.post('surrounding', f'Unrelated field dossier {index}')
+            self.command('memory.create', {'title': f'Unrelated notebook {index}', 'body': '## Survey\n\nField notes.',
+                                           'attachments': [], 'references': []},
+                         {'item_id': f'unrelated-page-{index}', 'owner_scope': {'kind': 'topic', 'id': 'surrounding'}},
+                         {'item_revision': 0})
+        self.count = len(self.ledger)
+
+
+DATA = {'version': 1, 'kind': 'dev_releases', 'gap_cap_minutes': 60, 'lead_cap_minutes': 120, 'releases': []}
+live = 1_800_000_000_000
+for release in range(116, 156):
+    gap = 88 if release == 116 else 4 + release % 20
+    live += gap * 60_000
+    stage_title = 'Stage the field notes'
+    archive_title = 'Read the archive'
+    if release == 155:
+        stage_title += ' with the field coordinator and review the missing survey dates before the team publishes its findings'
+        archive_title += ' and check the transcript against the handwritten record before sharing the corrected copy with the volunteers'
+    DATA['releases'].append({'release': release, 'deployed_ms': live, 'gap_minutes': gap,
+                             'median_10_minutes': 8 + release % 10,
+                             'lead_minutes': 144 if release == 116 else None if release == 117 else gap * 4,
+                             'items': [{'number': release + 300, 'title': stage_title,
+                                        'first_build_ms': live - 144 * 60_000 if release != 117 else None},
+                                       {'number': release + 400, 'title': archive_title, 'first_build_ms': None}]})
+
+output, scale = sys.argv[1:]
+count = 3000 if scale == 'large' else 2
+fixture = ChartBoard(output, dossiers=count)
+with served(fixture.root) as facts:
+    print(json.dumps({'origin': facts['origin'], 'root': fixture.first,
+                      'unrelated_dossiers': count, 'unrelated_pages': count}), flush=True)
+    sys.stdin.read()

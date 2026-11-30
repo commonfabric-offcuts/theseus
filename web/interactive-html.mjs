@@ -65,7 +65,7 @@ export function interactiveHTML(source, doc = globalThis.document, original = '`
 
 // Cover text is literal. Consume every kind of fence so an html-looking line
 // inside a different fence never becomes a document. Keep untouched CRLFs.
-export function literalHTMLNodes(text, doc = globalThis.document) {
+export function literalHTMLNodes(text, doc = globalThis.document, renderChart = null) {
   const lines = [...text.matchAll(/[^\n]*(?:\n|$)/g)].filter(line => line[0]);
   const nodes = []; let at = 0;
   const words = line => line[0].replace(/\r?\n$/, '');
@@ -74,11 +74,14 @@ export function literalHTMLNodes(text, doc = globalThis.document) {
     if (!fence || fence.end >= 0) continue;
     let j = i + 1, end = -1;
     for (; j < lines.length; j++) if ((end = fenceEnd(words(lines[j]), fence)) >= 0) break;
-    if (end >= 0 && fence.lang.toLowerCase() === 'html') {
+    const html = fence.lang.toLowerCase() === 'html';
+    const chart = renderChart && fence.info.toLowerCase() === 'theseus-chart';
+    if (end >= 0 && (html || chart)) {
       const start = lines[i].index, finish = lines[j].index + words(lines[j]).length;
       if (at < start) nodes.push(doc.createTextNode(text.slice(at, start)));
       const payload = text.slice(lines[i].index + lines[i][0].length, lines[j].index + end).replace(/\r?\n$/, '');
-      nodes.push(interactiveHTML(payload, doc, text.slice(start, finish))); at = finish;
+      nodes.push(html ? interactiveHTML(payload, doc, text.slice(start, finish)) : renderChart(payload, doc));
+      at = finish;
     }
     i = j;
   }

@@ -236,9 +236,20 @@ def write_judgment(db, number, judgment, now_ms):
 
 class Releases:
     def _view_releases(self, db, actor, args):
-        """The instance's release records, newest first; cursor is the last number a page showed."""
+        """Newest first by number or deployment time. The cursor is the last release number shown."""
         limit = _page_size(args)
         cursor = args.get("cursor")
-        rows = db.execute(RECORDS + (" WHERE releases.number<?" if cursor is not None else "")
-                          + " ORDER BY releases.number DESC LIMIT ?", (() if cursor is None else (cursor,)) + (limit + 1,)).fetchall()
+        order = args.get("order", "number")
+        if order == "deployment":
+            before = (" WHERE (releases.deployed_ms,releases.number) < "
+                      "(SELECT deployed_ms,number FROM releases WHERE number=?)")
+            sort = " ORDER BY releases.deployed_ms DESC, releases.number DESC"
+        elif order == "number":
+            before = " WHERE releases.number<?"
+            sort = " ORDER BY releases.number DESC"
+        else:
+            _refuse("Releases are ordered by number or deployment")
+        bounds = () if cursor is None else (cursor,)
+        rows = db.execute(RECORDS + (before if bounds else "") + sort + " LIMIT ?",
+                          bounds + (limit + 1,)).fetchall()
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, release_item, "release")

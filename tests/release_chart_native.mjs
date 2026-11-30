@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
+
+const [output, engine = 'chromium', scale = 'small'] = process.argv.slice(2);
+assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale));
+await mkdir(output, { recursive: true });
+const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale]);
+const exit = once(fixture, 'exit');
+const lines = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
+let errors = '';
+fixture.stderr.on('data', chunk => { errors += chunk; });
+const report = { engine, scale, cases: [] };
+let browser;
+try {
+  const line = await lines.next();
+  assert.equal(line.done, false, errors);
+  const facts = JSON.parse(line.value);
+  report.unrelated = { dossiers: facts.unrelated_dossiers, pages: facts.unrelated_pages };
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  report.version = browser.version();
+  const variants = scale === 'large' ? Array.from({ length: 4 }, () => [1280, 'light'])
+    : [1280, 390].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
+  for (const [width, colorScheme] of variants) {
+    const phone = width === 390;
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
+      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, locale: 'en-US', timezoneId: 'UTC' });
+    try {
+      const page = await context.newPage(), requests = [], pageErrors = [];
+      page.setDefaultTimeout(10000);
+      page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (path === '/api/view') requests.push(request.postDataJSON().name);
+        if (path === '/interactive-html') requests.push(path);
+      });
+      await page.addInitScript(root => {
+        const observer = new MutationObserver(() => {
+          const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
+          const plotted = document.querySelectorAll('#messages .dev-release-charts [data-release]').length;
+          if (!card?.getClientRects().length || plotted !== 80) return;
+          observer.disconnect();
+          requestAnimationFrame(() => requestAnimationFrame(() => { window.firstChartCard = performance.now(); }));
+        });
+        observer.observe(document, { childList: true, subtree: true, attributes: true });
+      }, facts.root);
+      await page.goto(facts.origin + '/?topic=target');
+      const cover = page.locator('#messages .dev-release-charts');
+      await cover.waitFor();
+      await page.waitForFunction(() => Number.isFinite(window.firstChartCard));
+      const firstCardMs = await page.evaluate(() => window.firstChartCard);
+      const cards = cover.locator('figure');
+      assert.equal(await cards.count(), 2);
+      const gap = cards.first(), lead = cards.nth(1);
+      for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), 40);
+      assert.equal(await gap.locator('[data-release="116"] .chart-value').textContent(), '88');
+      assert.equal(await lead.locator('[data-release="116"] .chart-value').textContent(), '144');
+      assert.equal(await lead.locator('[data-release="117"] .chart-mark').count(), 0);
+      assert.equal(await cover.locator('iframe,script').count(), 0);
+      const layout = () => cover.evaluate(wrapper => Array.from(wrapper.querySelectorAll('figure'), card => ({
+        height: card.getBoundingClientRect().height,
+        readoutHeight: card.querySelector('.chart-readout').getBoundingClientRect().height,
+      })));
+      const columns = () => cover.evaluate(wrapper => Array.from(wrapper.querySelectorAll('.release-chart-scroll'), scroll => {
+        const left = release => scroll.querySelector(`[data-release="${release}"]`).getBoundingClientRect().left;
+        const rect = scroll.getBoundingClientRect();
+        return { offset: scroll.scrollLeft, oldest: left(116) - rect.left, newest: left(155) - rect.left, width: rect.width };
+      }));
+      const scrollTogether = async (card, offset) => {
+        await card.locator('.release-chart-scroll').evaluate((scroll, x) => { scroll.scrollLeft = x; }, offset);
+        await page.waitForFunction(x => Array.from(document.querySelectorAll('#messages .release-chart-scroll'))
+          .every(scroll => scroll.scrollLeft === x), offset);
+        const [gapColumn, leadColumn] = await columns();
+        assert.equal(gapColumn.newest, leadColumn.newest);
+      };
+      const initialColumns = await columns();
+      assert.deepEqual(initialColumns.map(column => column.offset), [0, 0]);
+      for (const { oldest, newest, width } of initialColumns) {
+        assert.ok(oldest + 44 < 0 && newest >= 0 && newest + 44 <= width);
+      }
+      await scrollTogether(gap, -160);
+      await scrollTogether(lead, 0);
+      const blankLayout = await layout();
+      const readout = gap.locator('.chart-readout');
+      assert.equal(await readout.textContent(), '');
+      const newest = gap.locator('[data-release="155"]');
+      const newestLabel = await newest.getAttribute('aria-label');
+      assert.match(newestLabel, /sharing the corrected copy with the volunteers/);
+      if (phone) await newest.tap();
+      else await newest.hover();
+      await readout.filter({ hasText: newestLabel }).waitFor();
+      assert.deepEqual(await layout(), blankLayout);
+      if (!phone) {
+        await page.mouse.move(0, 0);
+        assert.equal(await readout.textContent(), '');
+        assert.deepEqual(await layout(), blankLayout);
+      }
+      const stop = gap.locator('[data-release="116"]');
+      const label = await stop.getAttribute('aria-label');
+      assert.match(label, /Since previous release 88 min.*#416 Stage the field notes · #516 Read the archive/);
+      if (phone) {
+        await stop.tap();
+        await readout.filter({ hasText: label }).waitFor();
+      } else {
+        await stop.hover();
+        await readout.filter({ hasText: label }).waitFor();
+        await page.mouse.move(0, 0);
+        const next = gap.locator('[data-release="117"]');
+        await stop.focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await next.evaluate(node => node === document.activeElement), true);
+        await readout.filter({ hasText: await next.getAttribute('aria-label') }).waitFor();
+      }
+      const leadStop = lead.locator('[data-release="116"]');
+      if (phone) {
+        await leadStop.tap();
+        const touch = await leadStop.evaluate(node => ({
+          highlight: getComputedStyle(node).getPropertyValue('-webkit-tap-highlight-color'),
+          focused: node === document.activeElement,
+          strokeWidth: getComputedStyle(node.querySelector('.release-chart-hit')).strokeWidth,
+        }));
+        assert.deepEqual(touch, { highlight: 'rgba(0, 0, 0, 0)', focused: true, strokeWidth: '2px' });
+      } else await leadStop.hover();
+      const leadReadout = lead.locator('.chart-readout').filter({ hasText: label });
+      await leadReadout.waitFor();
+      assert.equal(await leadReadout.textContent(), label);
+      assert.deepEqual(await layout(), blankLayout);
+      await scrollTogether(lead, 0);
+      if (phone) await newest.tap();
+      else await newest.hover();
+      assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+      assert.deepEqual(pageErrors, []);
+      if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
+      report.cases.push({ width, colorScheme, firstCardMs, requests, label, initialColumns, blankLayout });
+    } finally {
+      await context.close();
+    }
+  }
+} catch (error) {
+  report.failure = error.stack;
+  throw error;
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.cleanup = { browserClosed: !browser?.isConnected(), fixture: await exit, errors };
+  await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+}
