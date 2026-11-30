@@ -224,6 +224,50 @@ class SteeringCase(PipelineCase):
         self.rejected(self.move(mine, section="later", actor="agent-a"), "OWNER_PLACED")
         self.rejected(self.move(mine, section="dropped", actor="agent-a"), "OWNER_PLACED")
 
+    def test_the_coordinator_advances_the_first_owner_placed_item_on_its_placement(self):
+        first = self.add("Originally first")
+        top = self.add("Owner's choice")
+        placement = self.committed(self.move(top, above=first))["event"]
+        self.committed(self.edit(top, description="Clarified after placement", actor="agent-a"))
+        self.assertEqual(self.section("next"), [top, first])
+
+        move = self.committed(self.move(top, section="now", actor="agent-a"))
+        self.assertEqual(self.section("now"), [top])
+        self.assertEqual(self.section("next"), [first])
+        event = next(event for event in self.item(top, actor="agent-a")["events"] if event["seq"] == move["event"])
+        self.assertEqual(event["payload"]["owner_placement_event"], placement)
+        self.assertIsNone(event["payload"]["because_message_id"])
+        self.assertNotIn("go_ahead", event["payload"])
+
+    def test_the_placement_authorizes_only_the_direct_advance_of_the_current_first_item(self):
+        now = self.add("Already in Now", section="now")
+        first = self.add("Initially first")
+        top = self.add("The owner moved this back into Next", section="now")
+        old_revision = self.item(first)["version"]
+        placement = self.committed(self.move(top, section="next", above=first))["event"]
+        self.rejected(self.command("pipeline.item_move", {"section": "now"},
+                                   {"workspace_id": "w1", "number": first},
+                                   {"item_revision": old_revision}, actor="agent-a"), "OWNER_PLACED")
+        for args in ({"section": "later"}, {"section": "dropped"}, {"below": first},
+                     {"section": "now", "above": now}, {"section": "now", "below": now},
+                     {"undo_of": placement}, {"section": "now", "undo_of": placement}):
+            with self.subTest(args=args):
+                self.rejected(self.move(top, actor="agent-a", **args), "OWNER_PLACED")
+        self.rejected(self.move(top, actor="agent-b", section="now"), "FORBIDDEN")
+        self.assertEqual(self.section("next"), [top, first])
+        self.assertEqual(self.section("now"), [now])
+
+    def test_a_release_record_that_overtook_next_does_not_obstruct_its_visible_first_item(self):
+        self.committed(self.on(ships_in_releases=True))
+        shipped = self.add("Shipped from Next")
+        top = self.add("The first unshipped item")
+        self.store.record_release({"release": 19, "commit": "4" * 40, "deployed_at": "2026-11-06T05:28:35-08:00",
+                                   "items": [shipped], "source": "backfill"})
+        self.assertEqual(self.section("next"), [top])
+        self.rejected(self.move(shipped, section="now", actor="agent-a"), "OWNER_PLACED")
+        self.committed(self.move(top, section="now", actor="agent-a"))
+        self.assertEqual(self.section("now"), [top])
+
     def test_only_the_owner_and_the_coordinator_steer(self):
         self.add("Next 1")
         self.add("Next 2", actor="agent-b")
