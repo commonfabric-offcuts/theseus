@@ -10,6 +10,7 @@ from pathlib import Path
 from statistics import median
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from urllib.request import Request, urlopen
@@ -17,7 +18,8 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO), str(REPO / "tests")]
-from fixtures.scale_1250 import Seed, open_seed, verify, verify_unread
+from fixtures.scale_1250 import Seed, copy_seed, open_seed, verify, verify_unread
+from fixtures.scale_history import History, Shape, verify_history
 from aim_next import Store
 from aim_next import store as core
 from aim_next.server import create_server
@@ -145,16 +147,27 @@ def timings(rows):
             "p95_ms": values[math.ceil(.95 * len(values)) - 1]}
 
 
-def run_search(root):
+def run_search(root, fixture=None):
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=False)
-    seed = Seed(root / "search", SEARCH_COUNT)
-    proof = verify(seed.root)
-    _, ledger = open_seed(seed.root)
+    if fixture is None:
+        copied = root / "search"
+        Seed(copied, SEARCH_COUNT)
+        proof = verify(copied)
+        _, ledger = open_seed(copied)
+        return measure_search(root, copied, proof, ledger)
+    proof = verify_history(fixture)
+    with tempfile.TemporaryDirectory(dir=root, prefix="copy-") as disposable:
+        copied = Path(disposable) / "search"
+        _, ledger = copy_seed(fixture, copied, keep_ledger=True)
+        return measure_search(root, copied, proof, ledger)
+
+
+def measure_search(root, copied, proof, ledger):
     newest = proof["frontier"][-1]
     queries = {kind: {"query": query, "records": []} for kind, query in SEARCH_QUERIES.items()}
     post_pairs = []
-    with served(seed.root) as server, ThreadPoolExecutor(max_workers=1) as worker:
+    with served(copied) as server, ThreadPoolExecutor(max_workers=1) as worker:
         for kind in queries:
             for _ in range(2):
                 search_sample(server, kind, newest)
@@ -207,14 +220,30 @@ def run_search(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["seed", "verify", "diagnose", "run", "search"])
+    parser.add_argument("mode", choices=["seed", "verify", "diagnose", "run", "search", "production", "verify-production"])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--count", type=int, default=30000)
+    parser.add_argument("--notebooks", type=int, default=Shape.notebooks)
+    parser.add_argument("--topics", type=int, default=Shape.topics)
+    parser.add_argument("--target-messages", type=int, default=Shape.target_messages)
+    parser.add_argument("--random-seed", type=int, default=Shape.random_seed)
+    parser.add_argument("--fixture", type=Path, help="A production-shaped seed to copy for the search timing run")
     parser.add_argument("--node", default="/opt/homebrew/bin/node")
     parser.add_argument("--view", choices=sorted(VIEW_ARGS), default="topic_messages")
     args = parser.parse_args()
+    if args.fixture and args.mode != "search":
+        parser.error("--fixture applies to search")
+    if args.mode in ("production", "verify-production"):
+        if args.mode == "production":
+            if args.out.resolve().is_relative_to(REPO):
+                parser.error("Keep the generated database outside the repository")
+            History(args.out, Shape(args.count, args.notebooks, args.topics, args.target_messages, args.random_seed))
+        print(json.dumps(verify_history(args.out), indent=2))
+        return 0
     if args.mode == "search":
-        return run_search(args.out)
+        if args.fixture and args.out.resolve().is_relative_to(REPO):
+            parser.error("Keep the generated database outside the repository")
+        return run_search(args.out, fixture=args.fixture)
     if args.mode == "run":
         return run(args.out, args.node, view=args.view)
     if args.mode == "seed":

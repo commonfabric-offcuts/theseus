@@ -71,3 +71,34 @@ required command fails or its completion receipt is absent. Read the exact
 phase and exit receipt before correcting the cause. If a later phase fails,
 read the live and publication records to identify the point from which to
 resume. Keep the original attempt intact.
+
+## Production-scale rehearsal
+
+Build the synthetic fixture using a checkout at the source schema. Set
+`SCRATCH` to the seat's configured landing scratch directory. The default
+shape has 30,000 messages across 181 topics, 14,800 Notebook pages with
+multiple cards, and about 45,000 search documents. The fixture ledger records
+its seed, counts and body-length profile.
+
+```sh
+/usr/bin/python3 -B tools/scale_1250.py production --out "$SCRATCH/production-scale-$FROM"
+/usr/bin/python3 -I -B tools/landing/scale_rehearsal.py \
+  "$SCRATCH/production-scale-$FROM" "$SCRATCH/scale-review-$ITEM" \
+  --rehearse "$CANDIDATE" --from-version "$FROM" --to-version "$TO" --require-production
+```
+
+Run the commands through the landing lane. Use a fresh output directory
+for each attempt. Report the upgrade and rollback timings, table counts and
+any changed table from `RESULT.json` in Review. The judged landing reruns
+the scale rehearsal before merging a schema change. It also rehearses the
+verified backup copy and times the disposable server stop, fresh backup,
+fast-forward, migration and startup as one interval. Both rehearsals compare
+original row values and observe row writes during the migration. They also
+refuse a replacement of a populated original table, even when its values
+match. A schema default can appear without a write to existing rows.
+
+To time search and posts on the same history, run
+`tools/scale_1250.py search --fixture FIXTURE --out OUT`. The benchmark
+writes its posts on a disposable copy and keeps the measurements in
+`search.json`. Other scoped checks can use the fixture's usual bound
+Core views or the scale tool's `diagnose` mode.
