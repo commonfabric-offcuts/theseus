@@ -155,6 +155,7 @@ async function verify(context, facts, run) {
   }
   if (run.mode === 'other') {
     let newest;
+    await view.getByRole('region', { name: 'Dossier messages' }).evaluate(node => { node.scrollTop = node.scrollHeight; });
     for (let index = 1; index <= 12; index++) {
       const receipt = await control({ method: 'agent_message', operation_id: key + '-news-' + index,
         topic_id: facts.topic, whole_topic: true, body: 'Newer check ' + index,
@@ -171,7 +172,7 @@ async function verify(context, facts, run) {
     const writable = () => page.waitForFunction(() => document.querySelector('.sheet-dossier-reply textarea')?.readOnly === false);
     const reference = id => ({ kind: 'message', id });
     const editor = id => facts.api.view('editor_state', { source_ref: reference(id), topic_id: facts.topic });
-    await view.getByRole('button', { name: 'Reply', exact: true }).press('Enter');
+    await target.filter({ hasText: /Newer check 12/ }).waitFor();
     await writable();
     await reply.fill('Keep this separate draft.');
     await status.getByText('Saved to Theseus', { exact: true }).waitFor();

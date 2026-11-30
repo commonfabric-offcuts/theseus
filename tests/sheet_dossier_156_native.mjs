@@ -92,6 +92,22 @@ async function verify(context, facts, run) {
   const answer = (suffix, body) => control({ method: 'agent_message', operation_id: key + '-' + suffix,
     topic_id: facts.topic, whole_topic: true, body, post_args: { reply_to: root, part: true,
       reply_without_quote: 'The whole question is relevant.', addressees: [facts.actor], intent: 'tell' } });
+  async function batch(suffix, words) {
+    const gate = deferred();
+    const hold = async route => {
+      const request = route.request().postDataJSON();
+      if (request?.name !== 'topic_messages' || request.args.dossier_id !== root) return route.fallback();
+      await gate.promise;
+      return route.continue();
+    };
+    await page.route('**/api/view', hold);
+    try {
+      for (let n = 1; n <= 12; n++) await answer(suffix + n, words + n);
+    } finally {
+      gate.resolve();
+      await page.unroute('**/api/view', hold);
+    }
+  }
   const pinnedWords = 'The north gate was shut early.';
   const anchored = run.removal
     ? await facts.command('message.post', key + '-parent', { topic_id: facts.topic }, { body: pinnedWords, reply_to: root })
@@ -116,10 +132,8 @@ async function verify(context, facts, run) {
   });
   const sourceRef = { kind: 'message', id: parentId };
   await dossier.getByText(pinnedWords, { exact: true }).waitFor();
-  const start = dossier.getByRole('button', { name: 'Reply', exact: true });
-  await start.focus();
-  await start.press('Enter');
   const reply = dossier.getByRole('textbox', { name: 'Reply', exact: true });
+  await reply.focus();
   const status = dossier.locator('#inline-dossier-reply-state');
   const target = dossier.locator('#inline-dossier-reply-target');
   const send = dossier.getByRole('button', { name: 'Send reply', exact: true });
@@ -131,7 +145,7 @@ async function verify(context, facts, run) {
     const field = document.querySelector('.sheet-dossier-reply textarea');
     return field && !field.readOnly;
   });
-  assert.match(await target.innerText(), /north gate was shut early/);
+  await target.filter({ hasText: /north gate was shut early/ }).waitFor();
   assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true);
   await reply.fill('Thanks, I’ll check');
   await reply.press('Enter');
@@ -168,10 +182,10 @@ async function verify(context, facts, run) {
 
   if (run.removal) {
     if (run.repair === 'off-page' || interrupt) {
-      for (let n = 1; n <= 12; n++) await answer('beyond-' + n, 'Another message ' + n);
+      await batch('beyond-', 'Another message ');
       await dossier.getByText('Another message 12', { exact: true }).waitFor();
       assert.equal(await dossier.getByText(pinnedWords, { exact: true }).count(), 0);
-      await page.waitForFunction(() => !document.querySelector('.sheet-dossier-reply button').disabled);
+      await page.waitForFunction(() => !document.querySelector('.sheet-dossier-reply button[type=submit]').disabled);
     }
     const removed = await facts.command('message.retract', key + '-retract', { message_id: parentId }, {});
     assert.equal(removed.status, 'committed');
@@ -226,13 +240,13 @@ async function verify(context, facts, run) {
   assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true);
   assert.equal(await reply.inputValue(), words);
   if (flood) {
-    for (let n = 1; n <= 12; n++) await answer('later-' + n, 'Later check ' + n);
+    await batch('later-', 'Later check ');
     await dossier.getByText('Later check 12', { exact: true }).waitFor();
     assert.equal(await dossier.getByText(pinnedWords, { exact: true }).count(), 0);
     assert.equal(await reply.inputValue(), words);
   }
 
-  await page.waitForFunction(() => !document.querySelector('.sheet-dossier-reply button').disabled);
+  await page.waitForFunction(() => !document.querySelector('.sheet-dossier-reply button[type=submit]').disabled);
   const sent = offlineReceipt ? null : page.waitForResponse(response => response.url().endsWith('/api/command') &&
     response.request().postDataJSON()?.kind === 'message.send');
   await reply.press('Meta+Enter');
@@ -244,6 +258,8 @@ async function verify(context, facts, run) {
   assert.equal(message.reply_to, parentId);
   assert.equal(message.topic_id, facts.topic);
   assert.equal(message.body, words);
+  assert.equal(await reply.inputValue(), '');
+  assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true, 'sending keeps the reply caret');
   if (run.repair === 'scope') {
     const { topic } = await facts.api.view('topic', { topic_id: 't1' });
     assert.ok(published.result.topic.version > topic.version + 1, 'Conversation has a higher topic version than the source');
@@ -256,7 +272,6 @@ async function verify(context, facts, run) {
   }
   const requests = writes.filter(request => request.kind === 'message.send');
   assert.equal(new Set(requests.map(request => request.operation_id)).size, 1, 'one frozen send identity');
-  assert.equal(await reply.count(), 0, 'the confirmed reply form gives way to its status');
   if (run.repair !== 'scope') await dossier.getByRole('article').filter({ hasText: 'I’ll use the south gate.' }).waitFor();
   assert.deepEqual(run.errors, []);
   run.sourceId = parentId;
@@ -282,7 +297,7 @@ try {
     const run = { width, theme, route, removal: Boolean(removal), repair, errors: [] };
     runs.push(run);
     try { await verify(context, facts, run); run.passed = true; }
-    catch (error) { run.failure = error.message; }
+    catch (error) { run.failure = error.stack; }
     finally { await context.close(); }
   }
   assert.ok(runs.every(run => run.passed), JSON.stringify(runs.filter(run => !run.passed).map(({ repair, route, failure }) => ({ repair, route, failure }))));

@@ -53,12 +53,13 @@ export class SheetDossier {
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
     this.resize = new this.window.ResizeObserver(this.observe);
     this.resize.observe(this.scroll);
-    this.scroll.addEventListener('scroll', () => {
+    this.onScroll = () => {
       const card = this.entries.get(this.pendingArrival)?.card;
       if (card && card.getBoundingClientRect().top < this.scroll.getBoundingClientRect().bottom)
         this.showNewBelow(null);
       this.observe();
-    }, { passive: true });
+    };
+    this.scroll.addEventListener('scroll', this.onScroll, { passive: true });
     this.visibility = () => {
       this.noteRead();
       if (this.refreshPending || (this.live?.()?.seq ?? 0) > this.lastSeq) this.refresh();
@@ -70,6 +71,7 @@ export class SheetDossier {
     this.more.addEventListener('click', () => this.read(this.cursor));
     this.entries = new Map();
     this.lastSeq = 0;
+    this.newestSeq = 0;
     this.latestIds = new Set();
     this.scope = { kind: 'actor', id: bootstrap.actor };
   }
@@ -86,6 +88,7 @@ export class SheetDossier {
       this.cursor = null;
       this.paged = this.refreshPending = false;
       this.lastSeq = 0;
+      this.newestSeq = 0;
       this.latestIds.clear();
       this.earlierCheckpoint = null;
       this.cards.replaceChildren();
@@ -151,8 +154,9 @@ export class SheetDossier {
     this.more.disabled = true;
     if (!quiet) this.status.textContent = 'Reading dossier…';
     try {
-      if (cursor !== null && !this.paged) {
-        this.earlierCheckpoint = (await this.readChanges(flight, null))?.checkpoint ?? null;
+      let baseline = null;
+      if (!this.earlierCheckpoint) {
+        baseline = (await this.readChanges(flight, null))?.checkpoint ?? null;
         if (this.flight !== flight || !this.current()) return;
       }
       const page = checkedView(await this.api.view('topic_messages', {
@@ -162,23 +166,31 @@ export class SheetDossier {
       if (!Array.isArray(page.items) || cursor === null && !page.items.some(item => item.id === rootId) ||
           page.items.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== rootId))
         throw Error('The dossier identity could not be confirmed.');
-      let reading = null;
+      let reading = null, keep = false;
       if (cursor === null) {
         const ids = new Set(page.items.map(item => item.id));
-        const keep = this.paged && await this.earlierIsCurrent(page, ids, flight);
+        const arrivals = page.items.filter(item => item.seq > this.newestSeq).length;
+        const protect = this.entries.size && !this.nearBottom();
+        const retaining = this.paged || protect;
+        keep = retaining && await this.earlierIsCurrent(page, ids, flight, protect ? arrivals : 0);
         if (this.flight !== flight || !this.current()) return;
         if (this.entries.size) reading = this.captureArrivalPosition();
-        if (!keep) this.forgetEarlier(ids);
+        if (!keep) {
+          const lost = this.forgetEarlier(ids);
+          if (lost && retaining) this.earlierCheckpoint = null;
+        }
+        this.newestSeq = page.items.at(-1).seq;
         this.latestIds = ids;
         this.latestVersion = page.relevant_versions?.topic;
         this.latestMembership = page.membership_revision;
         this.paintCoordinator(page.items.find(item => item.id === rootId));
       }
+      this.earlierCheckpoint ??= baseline;
       this.add(page.items, rootId, cursor !== null);
       if (reading) this.settleArrivals(reading);
       await this.reply.checkSource(this.entries, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' });
       if (this.flight !== flight || !this.current()) return;
-      if (cursor !== null || !this.paged) {
+      if (cursor !== null || !keep) {
         this.paged ||= cursor !== null;
         this.cursor = page.next_cursor ?? null;
       }
@@ -197,6 +209,7 @@ export class SheetDossier {
       if (forbidden) {
         this.entries.clear();
         this.latestIds.clear();
+        this.newestSeq = 0;
         this.earlierCheckpoint = null;
         this.half.disconnect();
         this.cards.replaceChildren();
@@ -227,12 +240,14 @@ export class SheetDossier {
     } catch { return null; }
   }
 
-  // The newest page does not prove the older range is still contiguous or
-  // readable. Keep it only across a complete, unchanged check. Otherwise the
-  // newest cursor lets the person page through that range again.
-  async earlierIsCurrent(page, ids, flight) {
+  // Keep the older range across an unchanged check, or while the reader is
+  // above the bottom and the topic version advanced once for each arrival
+  // in an overlapping page. Changes to older cards still invalidate it.
+  async earlierIsCurrent(page, ids, flight, arrivals) {
+    const versionChanged = this.latestVersion !== page.relevant_versions?.topic;
     if (page.next_cursor === null || !this.earlierCheckpoint ||
-        this.latestVersion !== page.relevant_versions?.topic || this.latestMembership !== page.membership_revision ||
+        (versionChanged && page.relevant_versions?.topic - this.latestVersion !== arrivals) ||
+        this.latestMembership !== page.membership_revision ||
         !page.items.some(item => item.id !== this.posted.rootId && this.latestIds.has(item.id))) return false;
     const older = new Set();
     for (const [id, { item }] of this.entries) {
@@ -252,14 +267,16 @@ export class SheetDossier {
   }
 
   forgetEarlier(ids) {
+    let lost = false;
     for (const [id, { card }] of this.entries) {
       if (ids.has(id)) continue;
       this.half.unobserve(card);
       card.remove();
       this.entries.delete(id);
+      lost = true;
     }
     this.paged = false;
-    this.earlierCheckpoint = null;
+    return lost;
   }
 
   paintReply() {
@@ -268,17 +285,20 @@ export class SheetDossier {
 
   captureArrivalPosition() {
     const box = this.scroll.getBoundingClientRect();
-    let newest = 0, anchor = null;
+    let anchor = null;
     for (const { item, card } of this.entries.values()) {
-      newest = Math.max(newest, item.seq);
       const position = card.getBoundingClientRect();
       if (position.bottom > box.top && position.top < box.bottom &&
-          (!anchor || position.top < anchor.top)) anchor = { id: item.id, top: position.top };
+          (!anchor || position.top - box.top < anchor.offset)) anchor = { id: item.id, offset: position.top - box.top };
     }
+    const top = this.scroll.scrollTop;
+    return { newest: this.newestSeq, anchor, top, bottom: this.nearBottom() };
+  }
+
+  nearBottom() {
     const style = this.window.getComputedStyle(this.cards);
     const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
-    const top = this.scroll.scrollTop;
-    return { newest, anchor, top, bottom: this.scroll.scrollHeight - this.scroll.clientHeight - top <= line };
+    return this.scroll.scrollHeight - this.scroll.clientHeight - this.scroll.scrollTop <= line;
   }
 
   settleArrivals(reading) {
@@ -296,7 +316,8 @@ export class SheetDossier {
     } else {
       const anchor = this.entries.get(reading.anchor?.id)?.card;
       this.showNewBelow(this.entries.has(this.pendingArrival) ? this.pendingArrival : next.item.id);
-      if (anchor) this.scroll.scrollTop += anchor.getBoundingClientRect().top - reading.anchor.top;
+      if (anchor) this.scroll.scrollTop += anchor.getBoundingClientRect().top -
+        this.scroll.getBoundingClientRect().top - reading.anchor.offset;
       else this.scroll.scrollTop = reading.top;
     }
   }
@@ -575,13 +596,13 @@ export class SheetDossier {
   dispose() {
     this.stop();
     this.posted = null;
-    this.reply.reset(null);
+    this.reply.dispose();
     this.goAheadAttempts.clear();
     this.half.disconnect();
     this.resize.disconnect();
     this.document.removeEventListener('visibilitychange', this.visibility);
     this.window.removeEventListener('focus', this.observe);
     this.window.removeEventListener('pagehide', this.depart);
-    this.scroll.removeEventListener('scroll', this.observe);
+    this.scroll.removeEventListener('scroll', this.onScroll);
   }
 }

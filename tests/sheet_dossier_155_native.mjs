@@ -212,16 +212,32 @@ async function verifyRepairs(browser, facts, repair) {
       }
     } else {
       const oldWords = 'These older words should be retracted.';
+      await dossier.getByText('Please verify ' + repair, { exact: true }).waitFor();
+      await context.setOffline(true);
+      await page.evaluate(() => window.liveSockets.at(-1).close());
       const older = await command('message.post', 'original', { topic_id: facts.topic }, { body: oldWords, reply_to: root });
       assert.equal(older.status, 'committed');
       const oldId = older.result.message_id;
       const first = await answer('old-1', 'Prior reply 1');
       for (let n = 2; n <= 13; n++) await answer('old-' + n, 'Prior reply ' + n);
+      await context.setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await dossier.getByText('Prior reply 13', { exact: true }).waitFor();
       await more.click();
       await dossier.getByText(oldWords, { exact: true }).waitFor();
       await more.waitFor({ state: 'hidden' });
       if (repair === 'retraction') {
+        const prior = dossier.getByText('Prior reply 1', { exact: true });
+        const priorView = await facts.api.view('topic_messages', { topic_id: facts.topic, message_ids: [first.result.message_id] });
+        if (priorView.items[0].unread) {
+          const seen = page.waitForResponse(response => {
+            if (!response.url().endsWith('/api/command')) return false;
+            const request = response.request().postDataJSON();
+            return request?.kind === 'topic.read_through' && request.args.seq === first.result.seq;
+          });
+          await prior.scrollIntoViewIfNeeded();
+          assert.equal((await (await seen).json()).status, 'committed');
+        }
         const edited = await control({ method: 'agent_edit', sender: facts.agent, operation_id: repair + '-edit',
           message_id: first.result.message_id, body: '> This answers the whole question.\n\nCorrected words in an older reply.' });
         assert.equal(edited.status, 'committed', JSON.stringify(edited));
@@ -268,7 +284,7 @@ try {
     const row = { repair };
     repairs.push(row);
     try { await verifyRepairs(browser, facts, repair); row.passed = true; }
-    catch (error) { row.error = error.message; }
+    catch (error) { row.error = error.stack; }
   }
   assert.ok(repairs.every(row => row.passed), JSON.stringify(repairs));
 } finally {

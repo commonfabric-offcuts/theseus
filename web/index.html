@@ -166,13 +166,23 @@
             <button data-dossier-new type="button" hidden>New below</button>
             <p data-dossier-status role="status"></p>
             <button data-dossier-more type="button" hidden>Earlier replies</button>
-            <button data-dossier-reply type="button" hidden>Reply</button>
             <form class="sheet-dossier-reply" hidden>
               <p id="inline-dossier-reply-target"></p>
               <textarea rows="3" aria-label="Reply" aria-describedby="inline-dossier-reply-target inline-dossier-reply-state"></textarea>
+              <div class="attachments image-strip" data-reply-images></div>
               <p id="inline-dossier-reply-state" role="status"></p>
-              <button type="submit" class="primary" aria-keyshortcuts="Meta+Enter">Send reply <span aria-hidden="true">⌘↵</span></button>
+              <input type="file" accept="image/*" hidden>
+              <button type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image"><span aria-hidden="true">+</span></button>
+              <button type="submit" class="primary compose-send" aria-keyshortcuts="Meta+Enter">Send reply <span aria-hidden="true">⌘↵</span></button>
               <a hidden>Open reply in Conversation</a>
+              <div id="inline-dossier-reply-plus" class="compose-panel plus-panel" role="dialog" aria-label="Add to this message" hidden>
+                <button type="button" class="panel-done" data-done aria-label="Close">✕</button>
+                <div class="tiles">
+                  <button type="button" class="tile" data-reply-add-image>Add image</button>
+                  <button type="button" class="tile" data-reply-choose-image hidden>Choose file</button>
+                  <button type="button" class="tile" data-reply-cancel-image hidden>Cancel image selection</button>
+                </div>
+              </div>
             </form>
           </section>
           <label class="sr-only" for="inline-writing-body">New message</label>
