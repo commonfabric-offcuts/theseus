@@ -128,14 +128,17 @@ Reads:
 ## Personal tag folds
 
 The first `dossier_archive` page includes `tag_folds` for its human reader.
-It holds the six tags most recently applied in the topic and a `next_cursor`
-when more are available. Each tag has its name, key, latest use in the topic,
+Its `total` counts the distinct tags in use in the topic. The Tags panel
+shows that count above Archived. The page holds the six tags most recently
+applied in the topic and a `next_cursor` when more are available. Each tag has
+its name, key, latest use in the topic,
 and a count capped at 100. `count_more` means more than 100 dossiers use
 that tag here. The same field is omitted on later Archived pages and on an
 agent's read.
 
 `dossier_topic_tags` takes a topic and the two-part tag cursor, then
-returns up to 24 more names in the same order. `dossier_tagged` takes a
+returns up to 24 more names in the same order. A read without a cursor also
+includes `total`. `dossier_tagged` takes a
 topic, tag name and optional message sequence cursor. It returns up to 24
 dossiers newest first. The heads and both page views report `next_count`,
 the number of rows available on the next page, capped at 24. The lookahead

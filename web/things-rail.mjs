@@ -391,6 +391,8 @@ export class ThingsRail {
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
       }
     }
+    const tags = this.host.querySelector('.tag-shelf:not([hidden]) > .tag-folds');
+    if (this.drawnOnce && tags) tagFoldRows(tags, rows);
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
       for (const el of shelf.querySelectorAll('.shelf-dossier')) {
@@ -398,8 +400,6 @@ export class ThingsRail {
       }
       const archiveMore = shelf.querySelector(':scope > .archive-shelf-more:not([hidden])');
       if (archiveMore) rows.push({ el: archiveMore, level: 1, set: shelf, key: 'archive:more', parent: null });
-      const tags = shelf.querySelector('.tag-folds');
-      if (tags) tagFoldRows(tags, rows);
       const trash = shelf.querySelector(':scope > .archive-trash');
       if (trash) {
         const summary = trash.querySelector(':scope > summary');

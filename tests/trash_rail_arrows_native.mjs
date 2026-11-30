@@ -61,8 +61,8 @@ try {
         const summary = trash.locator(':scope > summary');
         const actions = trash.locator('.archive-trash-action');
         const more = trash.locator(':scope > button');
-        const from = index ? shelf.locator('.tag-folds > details > summary').last() :
-          shelf.locator('.archive-shelf-row .shelf-dossier').last();
+        const tags = page.locator('#things > .tag-shelf');
+        const from = shelf.locator('.archive-shelf-row .shelf-dossier').last();
         await from.and(page.locator('[role=treeitem]')).waitFor();
         await summary.waitFor();
         assert.equal(await trash.evaluate(node => node.open), false);
@@ -70,10 +70,18 @@ try {
         assert.equal(await trash.evaluate(node => node === node.parentElement.lastElementChild), true);
         const focused = locator => locator.evaluate(node => node === document.activeElement);
         const press = key => page.keyboard.press(key);
+        if (index) {
+          const tag = tags.locator('.tag-folds > details > summary').last();
+          await tag.focus();
+          await press('ArrowDown');
+          assert.equal(await focused(from), true, 'Down from Tags reaches the archived dossier');
+          await press('ArrowUp');
+          assert.equal(await focused(tag), true, 'Up from Archived returns to the tag fold');
+        } else assert.equal(await tags.isHidden(), true, 'An untagged topic hides the Tags panel');
         await from.focus();
         assert.equal(await focused(from), true);
         await press('ArrowDown');
-        assert.equal(await focused(summary), true, 'Down from ' + (index ? 'Tags' : 'Archived') + ' reaches Trash');
+        assert.equal(await focused(summary), true, 'Down from Archived reaches Trash');
         const ring = await summary.evaluate(node => {
           const style = getComputedStyle(node);
           return node.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
@@ -114,7 +122,7 @@ try {
         await press('ArrowUp');
         assert.equal(await focused(from), true, 'Up from Trash returns to the preceding stop');
         assert.deepEqual(issues, []);
-        report.cases.push({ width, colorScheme, predecessor: index ? 'Tags' : 'Archived', ring });
+        report.cases.push({ width, colorScheme, tagsBeforeArchived: Boolean(index), trashPredecessor: 'Archived', ring });
         await page.close();
       }
     } finally {

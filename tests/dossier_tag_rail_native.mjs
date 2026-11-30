@@ -63,18 +63,22 @@ try {
       if (phone) await page.locator('#things-open').tap();
       const rail = page.locator('#things');
       const shelf = rail.locator('.archive-shelf');
-      const folds = shelf.locator(':scope > .tag-folds');
+      const tagsPanel = rail.locator(':scope > .tag-shelf');
+      const folds = tagsPanel.locator(':scope > .tag-folds');
       const garden = folds.locator(':scope > details[data-tag-fold="name:garden"]');
       const gardenSummary = folds.getByText('Garden', { exact: true }).locator('..');
       const moreTags = folds.locator(':scope > details[data-tag-fold=more]');
       const moreSummary = moreTags.locator(':scope > summary');
       const activate = target => phone ? target.tap() : target.click();
       await gardenSummary.waitFor();
+      assert.equal(await tagsPanel.getByRole('heading', { name: 'Tags', exact: true }).count(), 1);
+      assert.equal(await tagsPanel.locator('.tag-shelf-count').textContent(), '31');
+      assert.ok(await tagsPanel.evaluate(panel => panel.nextElementSibling.classList.contains('archive-shelf') &&
+        panel.getBoundingClientRect().top < panel.nextElementSibling.getBoundingClientRect().top));
+      assert.equal(await shelf.locator('.tag-folds').count(), 0);
       assert.equal(await folds.locator(':scope > details').count(), 7);
       assert.equal(await folds.locator(':scope > details > summary > svg[data-glyph=tag][width="13"]').count(), 7);
       assert.equal(await gardenSummary.locator('.tag-fold-count').textContent(), '26');
-      assert.ok(await folds.evaluate(el => el.previousElementSibling.classList.contains('archive-shelf-notice') &&
-        el.nextElementSibling.classList.contains('archive-trash')));
       assert.equal(requests.filter(req => req.name !== 'dossier_archive').length, 0, 'closed folds make no page requests');
       assert.ok(requests.some(req => req.name === 'dossier_archive'), 'heads ride the Archived read');
 
@@ -177,7 +181,7 @@ try {
       const stillArchived = await control({ method: 'agent_view', actor, name: 'dossier_archive', args: { topic_id: topic } });
       assert.ok(stillArchived.items.some(item => item.message_id === archived));
       assert.deepEqual(errors, []);
-      report.cases.push({ label, heads: 6, dossierPages: [24, 2], moreTagPages: [24, 1], openedInFeed: archived });
+      report.cases.push({ label, totalTags: 31, heads: 6, dossierPages: [24, 2], moreTagPages: [24, 1], openedInFeed: archived });
       console.log('PASS', label);
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, label + '-failure.png') }).catch(() => {});

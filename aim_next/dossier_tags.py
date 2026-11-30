@@ -159,7 +159,9 @@ class DossierTags:
         params = {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"],
                   "last": last_used, "key": last_key, "limit": limit + TAG_FOLD_PAGE}
         # At most one ordered seek per name in use, irrespective of how many
-        # assignments remain on the topic. Limit the count separately.
+        # assignments remain on the topic. The heading counts this same set
+        # on the first page, before trimming it to the displayed names.
+        columns = "*, count(*) OVER () AS total" if cursor is None else "*"
         rows = db.execute(
             "WITH used AS MATERIALIZED ("
             " SELECT n.name_key AS key,n.name,(SELECT g.changed_ms"
@@ -169,7 +171,7 @@ class DossierTags:
             " ORDER BY g.changed_ms DESC LIMIT 1) AS last_used"
             " FROM tag_names n INDEXED BY tag_names_prefix"
             " WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.dossier_count>0)"
-            " SELECT * FROM used WHERE last_used IS NOT NULL AND"
+            f" SELECT {columns} FROM used WHERE last_used IS NOT NULL AND"
             " (:last IS NULL OR last_used<:last OR (last_used=:last AND key>:key))"
             " ORDER BY last_used DESC,key LIMIT :limit", params).fetchall()
         items = []
@@ -179,9 +181,14 @@ class DossierTags:
                 " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
                 " AND target_kind='dossier' AND name_key=:key AND state='applied' LIMIT :sample)",
                 dict(params, key=row["key"], sample=TAG_FOLD_COUNT + 1)).fetchone()[0]
-            items.append(dict(row, count=min(count, TAG_FOLD_COUNT), count_more=count > TAG_FOLD_COUNT))
+            item = dict(row, count=min(count, TAG_FOLD_COUNT), count_more=count > TAG_FOLD_COUNT)
+            item.pop("total", None)
+            items.append(item)
         next_cursor = [items[-1]["last_used"], items[-1]["key"]] if len(rows) > limit else None
-        return {"items": items, "next_cursor": next_cursor, "next_count": len(rows) - len(items)}
+        result = {"items": items, "next_cursor": next_cursor, "next_count": len(rows) - len(items)}
+        if cursor is None:
+            result["total"] = rows[0]["total"] if rows else 0
+        return result
 
     def _view_dossier_topic_tags(self, db, actor, args):
         self._tag_reader(db, actor)
