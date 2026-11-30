@@ -69,6 +69,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href]') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
+  if (at?.closest?.('.tag-folds') && at.matches?.('summary, button, a[href]')) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"]') &&
       host.contains(at) && returnShown(at, doc)) return null;
   const selection = at?.matches?.('.message-card, .fold-line, .stack-toggle');

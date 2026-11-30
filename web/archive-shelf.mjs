@@ -9,6 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
+import { DossierTagFolds } from './dossier-tag-folds.mjs';
 
 const VIEW_KEY = 'theseus-archive-view', AUTO_LIST = 18;
 // Grid: four replicas; List: three rows, each a dot and a line, as the rail's topics.
@@ -50,7 +51,7 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null,
-    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
+    readTags = null, openTagged = null, allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
     this.read = read; this.allows = allows; this.afterRead = afterRead; this.projected = new Map(); this.given = [];
@@ -73,6 +74,10 @@ export class ArchiveShelf {
     this.notice = element(doc, 'span', 'archive-shelf-notice');
     this.notice.setAttribute('role', 'status');
     this.root.append(head, this.row, this.more, this.notice);
+    if (readTags) {
+      this.tags = new DossierTagFolds({ doc, read: readTags, open: openTagged, afterRead });
+      this.root.append(this.tags.root);
+    }
     if (readTrash) {
       this.trash = new ArchiveTrash({ doc, read: readTrash, afterRead, act: trashAction, folded: () => this.trashFolded() });
       this.root.append(this.trash.root);
@@ -94,6 +99,7 @@ export class ArchiveShelf {
   }
   // Gone with its page: a feed left behind that still hears Core draws nothing in the rail.
   leave() {
+    this.tags?.show(false);
     this.trash?.show(false); this.closeMenu?.(false);
     this.gone = true; this.root.remove(); this.watching?.disconnect(); this.panelWatching?.disconnect(); this.wide?.removeEventListener?.('change', this.recheck);
     if (this.drawn) delete this.doc.body.dataset.archiveShelf;
@@ -105,6 +111,7 @@ export class ArchiveShelf {
     this.started = false; this.refreshPending = false; this.pageError = false;
     this.archiveReady = !this.read; this.trashEmpty = false;
     this.trash?.invalidate();
+    this.tags?.learn(null);
     this.projected.clear(); this.cursor = null; this.remaining = null;
     this.paint([], new Set(), true);
   }
@@ -154,11 +161,12 @@ export class ArchiveShelf {
     const visible = !this.unavailable && (beside || panel);
     const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
     const showTrash = this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
-    this.drawn = drawn; this.root.hidden = !(visible && (hasRows || showTrash));
+    this.drawn = drawn; this.root.hidden = !(visible && (hasRows || showTrash || this.tags?.hasRows));
     this.head.hidden = !hasRows;
     if (hasRows) this.root.setAttribute('aria-labelledby', this.heading.id);
     else this.root.removeAttribute('aria-labelledby');
     this.viewGroup.hidden = !hasRows;
+    this.tags?.show(visible);
     this.trash?.show(visible && Boolean(showTrash));
     if (drawn) this.doc.body.dataset.archiveShelf = 'on'; else delete this.doc.body.dataset.archiveShelf;
     if (notify && drawn !== was) this.changed(drawn);
@@ -224,6 +232,7 @@ export class ArchiveShelf {
       if (reset) {
         this.projected.clear();
         this.archiveReady = true; this.trashEmpty = answer.trash_empty === true;
+        this.tags?.learn(answer.tag_folds);
       }
       for (const item of answer.items) {
         if (!this.projected.has(item.message_id)) firstAdded ??= item.message_id;
@@ -235,6 +244,7 @@ export class ArchiveShelf {
       await this.afterRead();
       if (this.gone || this.refreshPending || epoch !== this.epoch) return;
       this.projected.clear(); this.cursor = null; this.remaining = null;
+      if (reset) this.tags?.learn(null);
       this.archiveReady = true; this.trashEmpty = false;
       if (error?.details?.error?.code === 'UNKNOWN_VIEW') this.read = null;
       else this.pageError = true;

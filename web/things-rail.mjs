@@ -27,6 +27,7 @@ import { pipelineHref } from './pipeline.mjs';
 import { reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
+import { tagFoldRows } from './dossier-tag-folds.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
@@ -395,8 +396,10 @@ export class ThingsRail {
       for (const el of shelf.querySelectorAll('.shelf-dossier')) {
         rows.push({ el, level: 1, set: shelf, key: 'archive:' + el.dataset.id, parent: null });
       }
-      const more = shelf.querySelector('.archive-shelf-more:not([hidden])');
-      if (more) rows.push({ el: more, level: 1, set: shelf, key: 'archive:more', parent: null });
+      const archiveMore = shelf.querySelector(':scope > .archive-shelf-more:not([hidden])');
+      if (archiveMore) rows.push({ el: archiveMore, level: 1, set: shelf, key: 'archive:more', parent: null });
+      const tags = shelf.querySelector('.tag-folds');
+      if (tags) tagFoldRows(tags, rows);
     }
     return rows;
   }
@@ -404,6 +407,8 @@ export class ThingsRail {
     // The rail has no Undo of its own; ⌘Z goes on to the page's, as after a Delete chosen from a row's menu.
     if (action === 'undo') return false;
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
+    if (action === 'left' && row.key?.startsWith('tag:') &&
+        this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
     // A plain Left always crosses the pane; folding is an explicit action.
     if (action === 'left') { panes.step('things', 'left', this.doc); return; }
     if (action === 'right') { this.tree.stepIn(row, rows, each => { each.el.parentElement.open = true; }); return; }

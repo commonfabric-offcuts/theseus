@@ -33,6 +33,7 @@ import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
 import { foldInMotion, closeUp } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
+import { confirmTagPage } from './dossier-tag-folds.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
 // first message, else who wrote it, else its folded or earlier row.
@@ -1332,6 +1333,15 @@ export class StackFeed {
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
+      readTags: this.archiveTopic && this.readNamed ? async (tag, cursor) => {
+        const topicId = this.archiveTopic;
+        const page = checkedView(await this.readNamed(tag ? 'dossier_tagged' : 'dossier_topic_tags', {
+          topic_id: topicId, ...(tag ? { name: tag.name } : {}), ...(cursor === null ? {} : { cursor }),
+        }), this.instanceId);
+        if (page.topic_id !== topicId || tag && page.key !== tag.key) throw Error('Could not confirm the tagged dossiers.');
+        return confirmTagPage(page, { dossier: Boolean(tag), previous: cursor });
+      } : null,
+      openTagged: id => this.landArchive(id, false),
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = 24;
         const page = checkedView(await this.readNamed('dossier_trash', {
@@ -1356,6 +1366,7 @@ export class StackFeed {
             page.next_cursor !== null && !Array.isArray(page.next_cursor) ||
             page.remaining !== null && (!Number.isSafeInteger(page.remaining) || page.remaining < 0))
           throw Error('Could not confirm the archived dossiers.');
+        if (page.tag_folds !== undefined) confirmTagPage(page.tag_folds, { limit: 6 });
         return page;
       } : null,
       moveToTrash: stack => this.trashStack(stack),

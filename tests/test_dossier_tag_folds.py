@@ -27,11 +27,14 @@ class DossierTagFoldsTest(ReaderCase):
         self.assertEqual([item["key"] for item in archive["items"]],
                          ["tag %02d" % i for i in range(30, 24, -1)])
         self.assertTrue(all(item["count"] == 1 and not item["count_more"] for item in archive["items"]))
+        self.assertEqual(archive["next_count"], 24)
         more = self.read("dossier_topic_tags", cursor=archive["next_cursor"])
         self.assertEqual([item["key"] for item in more["items"]], ["tag %02d" % i for i in range(24, 0, -1)])
+        self.assertEqual(more["next_count"], 1)
         last = self.read("dossier_topic_tags", cursor=more["next_cursor"])
         self.assertEqual([item["key"] for item in last["items"]], ["tag 00"])
         self.assertIsNone(last["next_cursor"])
+        self.assertEqual(last["next_count"], 0)
         self.assertNotIn("tag_folds", self.read("dossier_archive", actor="agent-a"))
         for view, args in (("dossier_tagged", {"name": "Tag 00"}), ("dossier_topic_tags", {})):
             denied = self.store.view("agent-a", view, dict(topic_id="t1", **args))
@@ -50,8 +53,15 @@ class DossierTagFoldsTest(ReaderCase):
         first = self.read("dossier_tagged", name=" PROJECT ")
         self.assertEqual([row["message_id"] for row in first["items"]], list(reversed(roots))[:24])
         self.assertEqual(first["items"][0]["excerpt"], "Project dossier 100")
+        self.assertEqual(first["next_count"], 24)
         second = self.read("dossier_tagged", name="Project", cursor=first["next_cursor"])
         self.assertEqual([row["message_id"] for row in second["items"]], list(reversed(roots))[24:48])
+        third = self.read("dossier_tagged", name="Project", cursor=second["next_cursor"])
+        fourth = self.read("dossier_tagged", name="Project", cursor=third["next_cursor"])
+        self.assertEqual(fourth["next_count"], 5)
+        last = self.read("dossier_tagged", name="Project", cursor=fourth["next_cursor"])
+        self.assertEqual([row["message_id"] for row in last["items"]], list(reversed(roots))[96:])
+        self.assertEqual((last["next_cursor"], last["next_count"]), (None, 0))
         for revision, trashed in enumerate((True, False)):
             self.committed(self.command("stack.trash", {"trashed": trashed}, {"message_id": roots[-1]},
                                         {"trash_revision": revision}))
