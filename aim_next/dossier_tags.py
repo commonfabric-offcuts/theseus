@@ -42,7 +42,8 @@ TAG_SCHEMA = [
     """CREATE INDEX tag_names_in_use ON tag_names (actor_id, workspace_id)
         WHERE holding_count > 0""",
     """CREATE INDEX target_tags_applied ON target_tags
-        (actor_id, workspace_id, target_kind, name_key, topic_id, target_id) WHERE state = 'applied'""",
+        (actor_id, workspace_id, target_kind, name_key, topic_id, target_seq DESC, target_id)
+        WHERE state = 'applied'""",
     """CREATE INDEX target_tags_visible_dossier ON target_tags (target_id, actor_id, name_key)
         WHERE target_kind='dossier' AND state='applied'""",
     """CREATE INDEX target_tags_held_dossier ON target_tags (target_id, actor_id)
@@ -53,7 +54,8 @@ TAG_SCHEMA = [
         WHERE target_kind='dossier' AND act_version IS NOT NULL""",
     """CREATE INDEX target_tags_topic_acts ON target_tags (actor_id, topic_id, target_seq DESC, target_id)
         WHERE target_kind='dossier' AND act_version IS NOT NULL""",
-    """CREATE INDEX target_tags_scope ON target_tags (actor_id, workspace_id, topic_id, target_id)
+    """CREATE INDEX target_tags_scope ON target_tags
+        (actor_id, workspace_id, topic_id, state, name_key, changed_ms DESC)
         WHERE target_kind='dossier' AND state!='cleared'""",
 ]
 TAG_DOWN = ("DROP TABLE target_tags", "DROP TABLE tag_names")
