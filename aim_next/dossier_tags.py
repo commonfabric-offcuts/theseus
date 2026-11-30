@@ -30,7 +30,7 @@ TAG_SCHEMA = [
         state TEXT NOT NULL CHECK (state IN ('applied', 'resting', 'cleared')),
         revision INTEGER NOT NULL CHECK (revision > 0),
         changed_ms INTEGER NOT NULL,
-        act_version INTEGER NOT NULL,
+        act_version INTEGER,
         PRIMARY KEY (target_kind, target_id, actor_id, name_key),
         FOREIGN KEY (actor_id, workspace_id, name_key)
             REFERENCES tag_names(actor_id, workspace_id, name_key)
@@ -47,9 +47,12 @@ TAG_SCHEMA = [
         WHERE target_kind='dossier' AND state='applied'""",
     """CREATE INDEX target_tags_held_dossier ON target_tags (target_id, actor_id)
         WHERE target_kind='dossier' AND state!='cleared'""",
-    """CREATE INDEX target_tags_reader_acts ON target_tags (actor_id, topic_id, act_version DESC)""",
+    """CREATE UNIQUE INDEX target_tags_act_owner ON target_tags (target_kind, target_id, actor_id)
+        WHERE act_version IS NOT NULL""",
+    """CREATE INDEX target_tags_reader_acts ON target_tags (actor_id, topic_id, act_version DESC)
+        WHERE target_kind='dossier' AND act_version IS NOT NULL""",
     """CREATE INDEX target_tags_topic_acts ON target_tags (actor_id, topic_id, target_seq DESC, target_id)
-        WHERE target_kind='dossier'""",
+        WHERE target_kind='dossier' AND act_version IS NOT NULL""",
     """CREATE INDEX target_tags_scope ON target_tags (actor_id, workspace_id, topic_id, target_id)
         WHERE target_kind='dossier' AND state!='cleared'""",
 ]
@@ -100,14 +103,26 @@ def _act_version(db):
 
 def last_seen_act(db, actor, topic):
     row = db.execute("SELECT act_version FROM target_tags WHERE actor_id=? AND topic_id=? "
+                     "AND target_kind='dossier' AND act_version IS NOT NULL "
                      "ORDER BY act_version DESC LIMIT 1", (actor, topic)).fetchone()
     return row[0] if row else 0
+
+
+def _touch_dossier_tag_act(db, actor, root, version, first_key=None):
+    # One assignment carries the dossier's act clock even after that tag clears.
+    values = (version, root, actor)
+    found = db.execute("UPDATE target_tags INDEXED BY target_tags_act_owner SET act_version=? WHERE target_kind='dossier' "
+                       "AND target_id=? AND actor_id=? AND act_version IS NOT NULL", values).rowcount
+    if not found and first_key is not None:
+        db.execute("UPDATE target_tags SET act_version=? WHERE target_kind='dossier' "
+                   "AND target_id=? AND actor_id=? AND name_key=?", (*values, first_key))
 
 
 def shown_tags(db, actor, message_ids):
     rows = db.execute(
         "SELECT g.target_id,g.name_key,n.name,g.revision FROM json_each(?) i "
-        "CROSS JOIN target_tags g ON g.target_kind='dossier' AND g.target_id=i.value AND g.actor_id=? "
+        "CROSS JOIN target_tags g INDEXED BY target_tags_visible_dossier "
+        "ON g.target_kind='dossier' AND g.target_id=i.value AND g.actor_id=? "
         "JOIN tag_names n USING(actor_id,workspace_id,name_key) "
         "WHERE g.state='applied' AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='human') "
         "ORDER BY g.target_id,g.name_key", (_json(message_ids), actor, actor))
@@ -146,7 +161,7 @@ class DossierTags:
                 raise
             return False
 
-    def _refresh_dossier_tags(self, db, roots, *, actor=None, version=None):
+    def _refresh_dossier_tags(self, db, roots, *, actor=None, version=None, unsent=None):
         """Rest or wake assignments after their dossier or its reader's access changes."""
         params = {"roots": _json(roots)}
         owner = ""
@@ -157,26 +172,34 @@ class DossierTags:
             "SELECT DISTINCT target_id,topic_id,actor_id,state FROM target_tags "
             "WHERE target_kind='dossier' AND target_id IN (SELECT value FROM json_each(:roots)) "
             "AND state!='cleared'" + owner, params).fetchall()
-        states, touched = {}, set()
+        states, touched, updated_roots = {}, set(), set()
         for target, topic, reader, state in targets:
             key = (reader, target)
             if key not in states:
-                states[key] = "applied" if self._tag_dossier_is_visible(db, reader, target) else "resting"
+                if target == unsent:
+                    states[key] = "cleared"
+                else:
+                    states[key] = "applied" if self._tag_dossier_is_visible(db, reader, target) else "resting"
             wanted = states[key]
             if state == wanted:
                 continue
             if version is None:
                 version = _act_version(db)
             updated = db.execute(
-                "UPDATE target_tags SET state=?,revision=revision+1,changed_ms=?,act_version=? "
+                "UPDATE target_tags SET state=?,revision=revision+1,changed_ms=? "
                 "WHERE target_kind='dossier' AND target_id=? AND actor_id=? AND state=? "
                 "RETURNING workspace_id,name_key",
-                (wanted, _now_ms(), version, target, reader, state),
+                (wanted, _now_ms(), target, reader, state),
             ).fetchall()
-            delta = 1 if wanted == "applied" else -1
-            db.executemany("UPDATE tag_names SET dossier_count=dossier_count+? WHERE actor_id=? AND workspace_id=? AND name_key=?",
-                           [(delta, reader, workspace, name) for workspace, name in updated])
+            delta = int(wanted == "applied") - int(state == "applied")
+            held_delta = -int(wanted == "cleared")
+            db.executemany("UPDATE tag_names SET dossier_count=dossier_count+?,holding_count=holding_count+? "
+                           "WHERE actor_id=? AND workspace_id=? AND name_key=?",
+                           [(delta, held_delta, reader, workspace, name) for workspace, name in updated])
+            updated_roots.add(key)
             touched.add((reader, topic))
+        for reader, root in sorted(updated_roots):
+            _touch_dossier_tag_act(db, reader, root, version)
         for reader, topic in sorted(touched):
             self._change(db, "actor", reader, "acts", topic, version)
 
@@ -230,10 +253,11 @@ class DossierTags:
         db.execute("UPDATE tag_names SET dossier_count=dossier_count+?,holding_count=holding_count+?,used_ms=? "
                    "WHERE actor_id=? AND workspace_id=? AND name_key=?",
                    (int(applied) - int(state == "applied"), 1 if applied else -1, now, actor, workspace, key))
-        db.execute("INSERT INTO target_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,target_seq,state,revision,changed_ms,act_version) "
-                   "VALUES (?,?,?,'dossier',?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,"
-                   "revision=excluded.revision,changed_ms=excluded.changed_ms,act_version=excluded.act_version",
-                   (actor, workspace, key, root, topic["id"], message["seq"], "applied" if applied else "cleared", revision + 1, now, version))
+        db.execute("INSERT INTO target_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,target_seq,state,revision,changed_ms) "
+                   "VALUES (?,?,?,'dossier',?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,"
+                   "revision=excluded.revision,changed_ms=excluded.changed_ms",
+                   (actor, workspace, key, root, topic["id"], message["seq"], "applied" if applied else "cleared", revision + 1, now))
+        _touch_dossier_tag_act(db, actor, root, version, first_key=key)
         self._change(db, "actor", actor, "acts", topic["id"], version)
         return dict(result, tag_revision=revision + 1, acts_version=version, changed=True), [
             {"kind": "acts", "id": topic["id"], "version": version}]

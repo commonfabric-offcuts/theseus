@@ -875,12 +875,12 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         else:
             # Topic participation held separately is unchanged.
             db.execute("DELETE FROM workspace_members WHERE workspace_id=? AND actor_id=?", (workspace["id"], member))
-        self._refresh_tag_access(db, member, workspace=workspace["id"])
         # A removed coordinator no longer coordinates; the workspace names nobody.
         coordinator = None if not present and member == workspace["coordinator_id"] else workspace["coordinator_id"]
         db.execute("UPDATE workspaces SET version=version+1,coordinator_id=? WHERE id=?", (coordinator, workspace["id"]))
         # The conversation's people follow the team, and its coordinator (standing_conversation.py).
         self._sync_participants(db, workspace["id"])
+        self._refresh_tag_access(db, member, workspace=workspace["id"])
         if not present:
             # Corrections of messages they can no longer read go with them (message_edit.py).
             self._settle_unreadable_corrections(db, member)

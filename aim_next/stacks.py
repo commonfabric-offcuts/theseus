@@ -1053,9 +1053,9 @@ class Stacks:
         rows = db.execute("SELECT DISTINCT a.message_id AS id,a.seq FROM message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                           "WHERE a.topic_id=:topic AND a.seq<:cursor AND a.owner IN ('',:actor) AND " + VISIBLE + " "
                           "ORDER BY a.seq DESC LIMIT :limit", params).fetchall()
-        tagged = db.execute("SELECT DISTINCT g.target_seq AS seq,g.target_id AS id "
+        tagged = db.execute("SELECT g.target_seq AS seq,g.target_id AS id "
                             "FROM target_tags g INDEXED BY target_tags_topic_acts CROSS JOIN messages m ON m.id=g.target_id "
-                            "WHERE g.target_kind='dossier' AND g.topic_id=:topic AND g.actor_id=:actor "
+                            "WHERE g.target_kind='dossier' AND g.act_version IS NOT NULL AND g.topic_id=:topic AND g.actor_id=:actor "
                             "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
                             "AND g.target_seq<:cursor AND " + VISIBLE + " ORDER BY g.target_seq DESC LIMIT :limit",
                             params).fetchall()

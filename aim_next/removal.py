@@ -167,7 +167,7 @@ class Removal:
             "WHERE a.kind='join' AND json_extract(a.value,'$.into')=? "
             "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
             "WHERE b.message_id=a.message_id AND b.kind='join' AND b.owner='')", (message["id"],))]
-        self._refresh_dossier_tags(db, [message["id"], *joined])
+        self._refresh_dossier_tags(db, [message["id"], *joined], unsent=message["id"] if kind == "unsent" else None)
         # Stop all versions and held rows; releasing an edit cannot revive them.
         for row in db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.message_id=? AND d.state IN ('pending','held')", (message['id'],)).fetchall():
             if row['state'] == 'pending' and row['active']:

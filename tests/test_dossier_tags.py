@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from unittest.mock import patch
 
+from aim_next import store as core
 from aim_next.dossier_tags import TAG_SCHEMA
 from aim_next.migrations import STEPS, MigrationError, migrate
 from aim_next.store import Store
@@ -94,6 +96,71 @@ class DossierTagsTest(ReaderCase):
         self.assertEqual(self.tags(actor="other-reader")["items"], [])
         self.assertEqual(self.sql("SELECT state FROM target_tags"), [("resting",)])
 
+    def test_conversation_tags_follow_final_membership(self):
+        self.member("other-reader")
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        topic = workspace["conversation_id"]
+        root = self.post("Conversation dossier", topic)
+        self.committed(self.tag(root, "Keep", actor="other-reader"))
+        self.member("other-reader", False)
+        self.assertEqual(self.store.view("other-reader", "topic", {"topic_id": topic})["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.sql("SELECT state FROM target_tags"), [("resting",)])
+        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(0, 1)])
+        self.member("other-reader")
+        self.assertEqual(self.tags(root, actor="other-reader")["items"][0]["dossier_count"], 1)
+
+    def test_unsend_releases_visible_and_resting_assignments(self):
+        visible = self.post("A visible tagged dossier")
+        trashed = self.post("A trashed tagged dossier")
+        for root in (visible, trashed):
+            self.committed(self.tag(root, "Reusable name"))
+        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": trashed}, {"trash_revision": 0}))
+        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(1, 2)])
+        self.committed(self.command("message.unsend", {}, {"message_id": visible}))
+        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(0, 1)])
+        self.committed(self.command("message.unsend", {}, {"message_id": trashed}))
+        self.assertEqual(self.sql("SELECT dossier_count,holding_count FROM tag_names"), [(0, 0)])
+        self.assertEqual(self.sql("SELECT state FROM target_tags ORDER BY target_seq"), [("cleared",), ("cleared",)])
+        self.assertEqual(self.tags()["items"], [])
+
+    def test_acts_page_reads_one_row_per_dossier_despite_cleared_history(self):
+        older = self.opening["id"]
+        newer = self.post("Another tagged dossier")
+        self.committed(self.tag(older, "Clear this"))
+        cleared = self.committed(self.tag(older, "Clear this", False, 1))
+        self.committed(self.tag(newer, "Keep this"))
+        original = core._connect
+
+        def read(**args):
+            steps = 0
+            def tick():
+                nonlocal steps
+                steps += 1
+                return 0
+            def connect(*args, **kwargs):
+                db, runtime = original(*args, **kwargs)
+                db.set_progress_handler(tick, 1)
+                return db, runtime
+            with patch.object(core, "_connect", connect):
+                page = self.store.view("owner", "message_acts", {"topic_id": "t1", **args})
+            return page, steps
+
+        baseline, before_steps = read()
+        with sqlite3.connect(self.path) as db:
+            names = [("cleared-%05d" % i,) * 2 for i in range(10_000)]
+            db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,0,0,0)", names)
+            db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'cleared',2,0,NULL "
+                           "FROM messages WHERE id=?", [(name, older) for name, _ in names])
+        actual, after_steps = read()
+        self.assertEqual(actual, baseline)
+        self.assertLessEqual(after_steps, before_steps + 100, (before_steps, after_steps))
+        self.assertEqual([item["message_id"] for item in actual["items"]], [newer, older])
+        self.assertEqual(actual["items"][1]["acts"]["tags"], [])
+        self.assertGreater(actual["version"], cleared["acts_version"])
+        first, _ = read(limit=1)
+        second, _ = read(limit=1, cursor=first["next_cursor"])
+        self.assertEqual([item["message_id"] for item in second["items"]], [older])
+
     def test_exact_limit_refusals(self):
         root = self.opening["id"]
         for index in range(20):
@@ -106,12 +173,14 @@ class DossierTagsTest(ReaderCase):
         with sqlite3.connect(self.path) as db:
             names = ["existing-%03d" % i for i in range(980)]
             db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
-            db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'applied',1,0,1 FROM messages WHERE id=?",
-                           [(name, roots[i // 20]) for i, name in enumerate(names)])
+            db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'applied',1,0,? FROM messages WHERE id=?",
+                           [(name, 1 if i % 20 == 0 else None, roots[i // 20]) for i, name in enumerate(names)])
         full = self.tag(extra, "One name too many")
         self.assertEqual(full["error"]["message"], "Isolated test has 1,000 tags in use, the most it holds. "
                         "Use one of them, or take one you no longer use off its dossiers.")
         self.committed(self.tag(extra, "tag-0"))
+        self.committed(self.command("message.unsend", {}, {"message_id": roots[0]}))
+        self.committed(self.tag(extra, "One name too many"))
 
     def test_schema_75_rolls_back_empty_tables_and_preserves_existing_tags(self):
         def schema():
