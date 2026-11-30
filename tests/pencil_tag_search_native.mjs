@@ -29,11 +29,14 @@ try {
     return receipt.result.message_id;
   };
   const tagged = await post('177-tagged', 'Spring greenhouse orders');
+  const taggedToo = await post('177-tagged-too', 'Sow sweet peas');
   await post('177-untagged', 'Autumn greenhouse orders');
-  const receipt = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '177-tag',
-    kind: 'stack.tag', target: { message_id: tagged }, args: { name: 'Seed orders', applied: true },
-    expected: { authority: { authority_id: authority.authority_id, authority_epoch: authority.authority_epoch }, tag_revision: 0 } });
-  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  for (const [index, id] of [tagged, taggedToo].entries()) {
+    const receipt = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '177-tag-' + index,
+      kind: 'stack.tag', target: { message_id: id }, args: { name: 'Seed orders', applied: true },
+      expected: { authority: { authority_id: authority.authority_id, authority_epoch: authority.authority_epoch }, tag_revision: 0 } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  }
 
   browser = await types[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
@@ -84,6 +87,16 @@ try {
         ['tag:"Seed orders" greenhouse', 'w1'],
       ]);
       await page.screenshot({ path: join(out, label + '-result.png'), animations: 'disabled' });
+      await input.fill('tag:"Seed orders"');
+      const peas = options.filter({ hasText: 'Sow sweet peas' });
+      await peas.waitFor();
+      await result.waitFor();
+      assert.equal(await options.count(), 2);
+      assert.equal(await result.locator('mark').count(), 0);
+      assert.equal(await peas.locator('mark').count(), 0);
+      assert.equal(await input.getAttribute('aria-activedescendant'), await peas.getAttribute('id'));
+      await input.press('ArrowDown');
+      assert.equal(await input.getAttribute('aria-activedescendant'), await result.getAttribute('id'));
       await input.press('Enter');
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, tagged);
       assert.deepEqual(errors, []);

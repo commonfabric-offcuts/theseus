@@ -12,7 +12,8 @@ from .contract import LIMITS, READABLE, Refusal, _json
 from .dossier_tags import _tag_name
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
-from .search_query import SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
+from .search_index import CURRENT_MESSAGE
+from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
 from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
 
@@ -91,7 +92,10 @@ WHERE search_fts MATCH :expression AND d.kind='dossier'
 TAG_ONLY = f"""
 SELECT m.seq AS id,'message' AS source,m.id AS source_id,'dossier' AS kind,
        'topic' AS scope_kind,m.topic_id AS scope_id,'tag' AS field,'' AS ref,
-       {RESULT_COLUMNS}, NULL AS marked
+       {RESULT_COLUMNS},
+       CASE WHEN {CURRENT_MESSAGE}
+            THEN substr(coalesce(edited.body,m.body),1,{MAX_EXCERPT_CHARACTERS})
+            ELSE '' END AS marked
 FROM json_each(:tagged) p JOIN messages m ON m.id=p.value
 JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
 {LATEST_EDIT}
@@ -390,7 +394,7 @@ class Search:
                     if card:
                         match.update(field='card', card_id=card)
                         location = {'cards': identity, 'view': 'cards', 'card': card}
-                excerpt = ({'text': '', 'start': 0, 'end': 0} if expression is None else
+                excerpt = ({'text': marked, 'start': 0, 'end': 0} if expression is None else
                            _snippet(marked, opening, closing) if marked is not None else None)
                 if excerpt is None:
                     continue

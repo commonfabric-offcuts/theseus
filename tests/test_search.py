@@ -69,6 +69,21 @@ class SearchCase(ReaderCase):
         self.assertIsNone(group['more'])
         self.assertEqual(len(group['results']), 2)
 
+    def test_tag_only_results_have_distinct_current_unmarked_opening_words(self):
+        peas = self.post('Sow peas')
+        bulbs = self.post('Order flower bulbs')
+        for identity in (peas, bulbs):
+            self.tag(identity, 'Garden')
+        self.committed(self.command('message.edit', {'body': 'Plant peas ' + 'x' * 200},
+                                    target={'message_id': peas}, expected={'message_revision': 1}))
+        rows = {row['id']: row for row in self.group('tag:garden')['results']}
+        self.assertEqual(rows[bulbs]['excerpt'], 'Order flower bulbs')
+        self.assertEqual(rows[peas]['excerpt'], ('Plant peas ' + 'x' * 200)[:160])
+        self.assertTrue(all((row['match']['start'], row['match']['end']) == (0, 0) for row in rows.values()))
+        self.committed(self.command('message.retract', target={'message_id': bulbs}))
+        rows = self.group('tag:garden')['results']
+        self.assertTrue(all('Order flower bulbs' not in row['excerpt'] for row in rows))
+
     def test_tag_search_matches_joined_words_and_retains_archived_dossiers(self):
         root = self.post('Spring orders')
         joined = self.post('Celestial bluebell')
