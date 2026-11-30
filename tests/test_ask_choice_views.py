@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 import reader_fixture as fixtures
 import test_ask_choice as choice_fixtures
@@ -88,8 +89,10 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
 
     def test_active_projection_keeps_readable_options_but_disables_stale_or_formal_asks(self):
         edited, formal = self.ask(), self.ask(go_ahead=True)
-        self.committed(self.command("message.edit", {"body": "Edited question?"}, target={"message_id": edited},
-                                    expected={"message_revision": 1}, actor="agent-a"))
+        # Recreate an edit saved before Core advanced choice revisions.
+        with patch.object(type(self.store), "_revise_linked_ask", return_value=[]):
+            self.committed(self.command("message.edit", {"body": "Edited question?"}, target={"message_id": edited},
+                                        expected={"message_revision": 1}, actor="agent-a"))
         for ask in (edited, formal):
             row = self.item("owner", ask)["question"]["choice_rows"][0]
             self.assertEqual(row["options"], ["First", "Second"])

@@ -108,11 +108,40 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.rejected(self.command("message.choose", {"ordinal": 0}, target={"message_id": ask}), "INVALID_ARGUMENT")
         self.assertEqual(self.public_state(), before)
         self.assertEqual(self.link(ask), link)
+
+    def test_active_choice_revision_advances_with_a_wording_edit(self):
+        self.participation("other-reader", True)
+        ask = self.ask(people=("owner", "other-reader"))
+        other = self.ask(parent=ask)
+        before = {actor: self.link(ask, actor)[1] for actor in ("owner", "other-reader")}
+        cover = self.store.view("owner", "dossier_cover", {"message_id": ask})
         self.committed(self.command("message.edit", {"body": "Revised question?"}, target={"message_id": ask},
                                     expected={"message_revision": 1}, actor="agent-a"))
         self.rejected(self.choose(ask), "REVISION_CONFLICT")
-        self.rejected(self.choose(ask, revision=2), "CHOICE_REVISION_STALE")
-        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+        after = self.store.view("owner", "dossier_cover", {"message_id": ask})
+        self.assertEqual(after["cover_revision"], cover["cover_revision"] + 1)
+        waiting = {(row["ask_id"], row["actor_id"]): row for row in after["cover"]["waiting"]}
+        self.assertEqual(waiting[(other, "owner")]["revision"], 1)
+        for actor, question in before.items():
+            self.assertEqual(self.link(ask, actor), (1, dict(question, revision=2)))
+            self.assertEqual(waiting[(ask, actor)]["revision"], 2)
+            self.assertEqual(waiting[(ask, actor)]["options"], question["options"])
+        answer = self.committed(self.choose(ask, revision=2))
+        self.assertEqual(answer["choice"]["option"], "Second")
+        self.assertEqual(self.waiting(ask), {(ask, "other-reader"), (other, "owner")})
+
+    def test_edit_preserves_settled_choice_and_reopened_wait_gets_current_revision(self):
+        ask = self.ask()
+        reply = self.committed(self.choose(ask))["choice"]["reply_id"]
+        settled = self.link(ask)
+        self.committed(self.command("message.edit", {"body": "Revised question?"}, target={"message_id": ask},
+                                    expected={"message_revision": 1}, actor="agent-a"))
+        self.assertEqual(self.link(ask), settled)
+        self.committed(self.command("message.unsend", target={"message_id": reply}))
+        active, question = self.link(ask)
+        self.assertEqual((active, question["revision"]), (1, 2))
+        self.assertNotIn("choice", question)
+        self.committed(self.choose(ask, revision=2))
 
     def test_ineligible_questions_and_already_written_answer(self):
         no_choices = self.ask(options=())

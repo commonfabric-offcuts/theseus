@@ -712,6 +712,10 @@
 }
 button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent; }
 .ask-choice-chip[data-wrapped] { inline-size:100%; border-radius:.6rem; padding:.5rem .75rem; }
+span.ask-choice-chip[aria-disabled=true]:not([data-result]) {
+  min-block-size:0; padding:.15rem .2rem; border:0; border-radius:0;
+  background:transparent; color:var(--muted); cursor:default;
+}
 .ask-choice-other { border-style:dashed; border-color:var(--muted); color:var(--muted); }
 button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); }
 button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }

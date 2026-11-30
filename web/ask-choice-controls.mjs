@@ -270,7 +270,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
   } else {
-    const detail = [row.default == null ? 'No default promised' : defaultOrdinal < 0 ? 'Default: ' + row.default : '', row.reason].filter(Boolean);
+    const detail = [edited ? 'Edited after asking. Reply in words.' : '',
+      row.default == null ? 'No default promised' : defaultOrdinal < 0 ? 'Default: ' + row.default : '', row.reason].filter(Boolean);
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
