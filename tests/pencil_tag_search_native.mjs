@@ -62,7 +62,7 @@ try {
       const input = sheet.locator('#inline-search-query');
       const status = sheet.locator('#inline-search-status');
       const scopeLine = sheet.locator('#inline-search-scope');
-      const options = sheet.getByRole('option');
+      const options = sheet.getByRole('group', { name: /^Dossiers/ }).getByRole('option');
       await input.fill('tag:fern');
       await status.filter({ hasText: 'Nothing in Isolated wiring is tagged “fern”.' }).waitFor();
       assert.equal(await options.count(), 0);

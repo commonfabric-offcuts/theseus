@@ -8,8 +8,10 @@ const GROUP_LABELS = {
   person: 'People',
   link: 'Links',
   topic: 'Topics',
+  trash: 'Trash',
 };
-const KINDS = Object.keys(GROUP_LABELS);
+const GROUPS = Object.keys(GROUP_LABELS);
+const KINDS = GROUPS.filter(kind => kind !== 'trash');
 const LIMIT = 5;
 const MORE_LIMIT = 30;
 const PAUSE = 150;
@@ -55,8 +57,9 @@ export class PencilSearch {
     this.timer = null;
     this.version++;
     this.ready = false;
-    this.paint([]);
     const query = this.input.value.trim();
+    if (query.toLowerCase() === 'tag:' && this.everywhere) this.setEverywhere(false);
+    this.paint([]);
     if (!this.active || this.composing || [...query].length < 2) return;
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -74,8 +77,12 @@ export class PencilSearch {
     try {
       const answer = await this.read(query, KINDS, LIMIT, current, null, this.everywhere);
       if (!current()) return;
+      if (Array.isArray(answer.tag_suggestions)) {
+        this.paint([], { suggestions: answer.tag_suggestions });
+        return;
+      }
       const byKind = new Map(answer.groups.map(group => [group.kind, group]));
-      const groups = KINDS.flatMap(kind => {
+      const groups = GROUPS.flatMap(kind => {
         const group = byKind.get(kind);
         return group?.results.length ? [{ ...group, results: group.results.slice(0, LIMIT) }] : [];
       });
@@ -83,12 +90,11 @@ export class PencilSearch {
       const tag = this.tagPresentation(answer);
       const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
       this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty,
-        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: !tag });
+        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true });
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
-      this.paint([], { words: words === 'Close the quoted search phrase' ? 'Keep typing to close the quote.' : words,
-        offerScope: this.everywhere && words === 'Choose an outcome or topic to search your tags' });
+      this.paint([], { words: words === 'Close the quoted search phrase' ? 'Keep typing to close the quote.' : words });
     } finally {
       this.flight = false;
       if (this.ready) this.run(this.input.value.trim());
@@ -111,7 +117,7 @@ export class PencilSearch {
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
       this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected,
-        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: typeof answer.tag !== 'string' });
+        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
@@ -122,19 +128,34 @@ export class PencilSearch {
 
   tagPresentation(answer) {
     if (typeof answer.tag !== 'string') return null;
-    const place = this.scopeName();
+    const outcome = this.everywhere ? '' : this.scopeName();
+    const scope = outcome ? `In ${outcome}` : 'Everywhere';
+    const where = outcome ? ` in ${outcome}` : '';
     const tag = `“${answer.tag}”`;
     const words = answer.tag_words && `“${answer.tag_words}”`;
+    if (answer.tag_place) {
+      const state = answer.tag_place.toLowerCase();
+      let empty = words ? `Nothing ${state}${where} matches ${words}.` : `Nothing${where} is ${state}.`;
+      if (state === 'trash') {
+        const trash = outcome ? `${outcome}'s Trash` : 'your Trash';
+        empty = words ? `Nothing in ${trash} matches ${words}.` : outcome ? `${trash} is empty.` : 'Your Trash is empty.';
+      }
+      return { scopeLine: `${scope} · ${answer.tag_place}` + (words ? ` · matching ${words}` : ''), empty };
+    }
     return {
-      scopeLine: `In ${place} · tagged ${tag}` + (words ? ` · matching ${words}` : ''),
-      empty: words ? `Nothing tagged ${tag} in ${place} matches ${words}.` : `Nothing in ${place} is tagged ${tag}.`,
+      scopeLine: `${scope} · tagged ${tag}` + (words ? ` · matching ${words}` : ''),
+      empty: words ? `Nothing tagged ${tag}${where} matches ${words}.` : `Nothing${where} is tagged ${tag}.`,
     };
   }
 
-  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null, offerScope = false, scopeLine = '' } = {}) {
+  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null, offerScope = false, scopeLine = '', suggestions = [] } = {}) {
     this.groups = groups;
     this.rows = []; this.options = []; this.index = -1;
     const nodes = groups.map(group => this.group(group, partial));
+    const tags = suggestions.filter(suggestion => !suggestion.place);
+    const places = suggestions.filter(suggestion => suggestion.place);
+    if (tags.length) nodes.push(this.suggestions('tags', `Your tags in ${this.scopeName()}`, tags));
+    if (places.length) nodes.push(this.suggestions('places', 'Places', places));
     if (offerScope) {
       const row = { scope: true, title: this.everywhere ? 'Search this outcome' : 'Search everywhere' };
       const option = this.option(row, this.rows.length);
@@ -187,6 +208,24 @@ export class PencilSearch {
     return section;
   }
 
+  suggestions(kind, title, items) {
+    const doc = this.list.ownerDocument;
+    const section = doc.createElement('div'), heading = doc.createElement('h3');
+    heading.id = `${this.list.id}-${kind}-heading`;
+    heading.textContent = title;
+    section.setAttribute('role', 'group');
+    section.setAttribute('aria-labelledby', heading.id);
+    section.append(heading);
+    for (const suggestion of items) {
+      const row = { suggestion, title: suggestion.name };
+      const option = this.option(row, this.rows.length);
+      this.rows.push(row);
+      this.options.push(option);
+      section.append(option);
+    }
+    return section;
+  }
+
   option(row, index) {
     const doc = this.list.ownerDocument;
     const option = doc.createElement('div');
@@ -196,6 +235,16 @@ export class PencilSearch {
     option.setAttribute('aria-selected', 'false');
 
     const title = doc.createElement('strong');
+    if (row.suggestion) {
+      title.textContent = row.title;
+      option.append(title);
+      if (Number.isSafeInteger(row.suggestion.count)) {
+        const count = doc.createElement('small');
+        count.textContent = String(row.suggestion.count);
+        option.append(count);
+      }
+      return option;
+    }
     if (row.more || row.scope) {
       option.className = row.scope ? 'pencil-search-scope' : 'pencil-search-more';
       title.textContent = row.title;
@@ -210,7 +259,7 @@ export class PencilSearch {
     this.markMatch(title, presentation.title);
     option.append(title);
 
-    const dossier = row.kind === 'dossier';
+    const dossier = row.kind === 'dossier' || row.kind === 'trash';
     if (row.kind === 'page') {
       const kind = doc.createElement('small');
       kind.textContent = card ? 'Notebook card' : 'Notebook page';
@@ -275,13 +324,26 @@ export class PencilSearch {
       return this.more(row.more, index);
     }
     if (row.scope) {
-      this.everywhere = !this.everywhere;
-      this.input.setAttribute('aria-label', row.title);
-      this.input.placeholder = row.title + '…';
+      this.setEverywhere(!this.everywhere);
+      this.changed(0);
+      return;
+    }
+    if (row.suggestion) {
+      const { name, place } = row.suggestion;
+      const value = place ? name.toLowerCase() : /[\s"]/.test(name) ? JSON.stringify(name) : name;
+      this.input.value = 'tag:' + value;
+      this.input.focus();
       this.changed(0);
       return;
     }
     if (!newTab) this.setActive(false);
     this.open(row, { newTab });
+  }
+
+  setEverywhere(everywhere) {
+    this.everywhere = everywhere;
+    const name = everywhere ? 'Search everywhere' : 'Search this outcome';
+    this.input.setAttribute('aria-label', name);
+    this.input.placeholder = name + '…';
   }
 }

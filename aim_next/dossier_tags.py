@@ -68,7 +68,8 @@ NAME_LENGTH = 40
 TAG_FOLD_HEADS = 6
 TAG_FOLD_PAGE = 24
 TAG_FOLD_COUNT = 100
-PLACE_NAMES = frozenset({"starred", "star", "archived", "archive", "trash"})
+PLACE_NAMES = {"star": "Starred", "starred": "Starred", "archive": "Archived",
+               "archived": "Archived", "trash": "Trash"}
 DOSSIER_LIMIT_WORDS = "A dossier holds up to 20 tags. Remove one to add another."
 OUTCOME_LIMIT_WORDS = "{title} has 1,000 tags in use, the most it holds. Use one of them, or take one you no longer use off its dossiers."
 
