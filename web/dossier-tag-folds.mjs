@@ -11,6 +11,21 @@ const tagRow = row => row && text(row.key) && row.key && text(row.name) && row.n
 const dossierRow = row => row && text(row.message_id) && row.message_id && text(row.name) && text(row.excerpt) &&
   Number.isSafeInteger(row.seq) && row.seq > 0;
 
+function tagMark(doc) {
+  const svg = 'http://www.w3.org/2000/svg';
+  const icon = doc.createElementNS(svg, 'svg');
+  for (const [key, value] of Object.entries({
+    viewBox: '0 0 24 24', width: '13', height: '13', class: 'glyph',
+    'aria-hidden': 'true', 'data-glyph': 'tag', focusable: 'false',
+  })) icon.setAttribute(key, value);
+  const outline = doc.createElementNS(svg, 'path');
+  outline.setAttribute('d', 'M3 12V4h8l10 10-7 7z M7.5 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z');
+  outline.setAttribute('fill', 'currentColor');
+  outline.setAttribute('fill-rule', 'evenodd');
+  icon.append(outline);
+  return icon;
+}
+
 export function confirmTagPage(page, { limit = 24, dossier = false, previous = null } = {}) {
   const next = page?.next_cursor, count = page?.next_count;
   if (!Array.isArray(page?.items) || page.items.length > limit || !page.items.every(dossier ? dossierRow : tagRow) ||
@@ -29,7 +44,7 @@ class TagFold {
     this.summary = element(doc, 'summary', 'tag-fold-summary');
     this.title = element(doc, 'span', 'tag-fold-title');
     this.count = element(doc, 'span', 'tag-fold-count');
-    this.summary.append(glyph('chevron', doc, 14), glyph('tag', doc, 13), this.title, this.count);
+    this.summary.append(glyph('chevron', doc, 14), tagMark(doc), this.title, this.count);
     this.rows = element(doc, 'div', 'tag-fold-rows');
     this.rows.setAttribute('role', 'group');
     this.notice = element(doc, 'div', 'archive-shelf-notice');

@@ -37,7 +37,6 @@ const DRAWN = {
   back: { d: 'M4 14v4.5h16V14 M12 14V4 M8 8l4-4 4 4' },
   // Trash: a bin with a lid, beside a dossier title.
   trash: { d: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 10v7 M14 10v7' },
-  tag: { d: 'M3 12V4h8l10 10-7 7z M7.5 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3z', sw: '0', fill: true, fillRule: 'evenodd' },
   // Show full message: two arrows pointing out, up and down.
   full: { d: 'M12 3v18 M8 7l4-4 4 4 M8 17l4 4 4-4' },
   // Fold: two arrows pointing in to a line.
@@ -107,12 +106,11 @@ export function glyph(name, doc = globalThis.document, size = 18) {
   const ns = 'http://www.w3.org/2000/svg';
   let node;
   if (Object.hasOwn(DRAWN, name)) {
-    const { d, vb = '0 0 24 24', sw = '1.8', fill = false, fillRule } = DRAWN[name];
+    const { d, vb = '0 0 24 24', sw = '1.8', fill = false } = DRAWN[name];
     node = doc.createElementNS(ns, 'svg');
     node.setAttribute('viewBox', vb);
     const path = doc.createElementNS(ns, 'path');
     for (const [key, value] of Object.entries({ d, fill: fill ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': sw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) path.setAttribute(key, value);
-    if (fillRule) path.setAttribute('fill-rule', fillRule);
     node.append(path);
   } else if (Object.hasOwn(BORROWED, name)) {
     const drawing = doc.getElementById?.(BORROWED[name])?.querySelector('svg');
