@@ -54,6 +54,7 @@ JUDGMENT_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM release_judgments)"
 # Every record with the judgment attached to it, if any.
 RECORDS = ("SELECT releases.*, release_judgments.judgment AS hosted_judgment FROM releases "
            "LEFT JOIN release_judgments ON release_judgments.number=releases.number")
+DEPLOYMENT_ORDER = " ORDER BY releases.deployed_ms DESC, releases.number DESC"
 JUDGMENT_FIELDS = ("head", "producer_runs", "verdict_checks", "audit")
 
 FIELDS = ("release", "commit", "previous", "deployed_at", "items", "measurements", "source", "evidence")
@@ -243,7 +244,7 @@ class Releases:
         if order == "deployment":
             before = (" WHERE (releases.deployed_ms,releases.number) < "
                       "(SELECT deployed_ms,number FROM releases WHERE number=?)")
-            sort = " ORDER BY releases.deployed_ms DESC, releases.number DESC"
+            sort = DEPLOYMENT_ORDER
         elif order == "number":
             before = " WHERE releases.number<?"
             sort = " ORDER BY releases.number DESC"

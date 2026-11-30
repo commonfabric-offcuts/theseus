@@ -13,6 +13,19 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Health shows the release age and puts Core\'s gap warning under Needs attention', () => {
+  const age = minutes => ({ release: 168, deployed_ms: NOW - minutes * MIN, items: [212], minutes_since: minutes });
+  const recent = answer({ release: age(39) });
+  const stale = answer({ release: age(41), release_gap: 'No release in 41 min; 1 approved item waiting' });
+  assert.deepEqual(healthProblems(recent, { now: NOW }), []);
+  assert.deepEqual(healthProblems(stale, { now: NOW }), [stale.release_gap]);
+  for (const [value, minutes] of [[recent, 39], [stale, 41]]) {
+    const line = healthLines(value, { now: NOW }).find(row => row.key === 'release');
+    assert.ok(line.summary.endsWith(`${minutes} min ago`));
+    assert.equal(line.bad, value === stale);
+  }
+});
+
 test('Signal retries and unconfirmed receipts are visible in Health', () => {
   const value = answer({ red: ['owner_signal'], owner_signal: { queued: 1, sending: 1, retrying: 1, unconfirmed: 1 } });
   assert.deepEqual(healthProblems(value, { now: NOW }), ['Signal to Tony: 1 message will try again, and 1 may not have arrived.']);

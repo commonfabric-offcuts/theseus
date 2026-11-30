@@ -57,7 +57,7 @@ from .contract import ACTOR_SEAT_ENDED, Refusal
 from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
-from .releases import RECORDS as _RELEASE_RECORDS
+from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
 from . import owner_signal, runner_faults
 
 
@@ -67,6 +67,8 @@ THROUGH = ("accepted", "queued", "acted", "completed")
 # Attempts in a row that did not get through before the page says the agent cannot be woken.
 FAILING_AFTER = 3
 AGENT_LIMIT = 100
+MINUTE_MS = 60_000
+RELEASE_GAP_MS = 40 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
 HEALTH_ACTOR = "theseus"
@@ -860,6 +862,32 @@ class Health:
         """The commit this read's answer is true at: a view reads in one transaction."""
         return int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
 
+    def _release_gap(self, db, actor, elapsed_ms):
+        if elapsed_ms <= RELEASE_GAP_MS:
+            return None
+        pipeline = db.execute("SELECT * FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
+        if pipeline is None:
+            return None
+        workspace_id = pipeline['workspace_id']
+        try:
+            self._workspace(db, actor, workspace_id)
+        except Refusal as error:
+            if error.code == 'FORBIDDEN':
+                return None
+            raise
+        active, waiting = db.execute(
+            "SELECT count(*), count(*) FILTER (WHERE e.stage_id='wait' AND p.kind='piece') "
+            "FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "JOIN pipeline_piece_members m ON m.piece_id=e.piece_id AND m.left_ms IS NULL "
+            "WHERE e.workspace_id=? AND e.left_ms IS NULL", (workspace_id,)).fetchone()
+        if not active:
+            shipped = self._shipped_numbers(db)
+            if not any(next(self._unshipped_section_items(db, pipeline, section, shipped), None) is not None
+                       for section in ('next', 'now')):
+                return None
+        unit = 'item' if waiting == 1 else 'items'
+        return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
+
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
         from .delivery import _now_ms
@@ -923,20 +951,26 @@ class Health:
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
             agents.append(item)
-        latest = db.execute(_RELEASE_RECORDS + " ORDER BY releases.number DESC LIMIT 1").fetchone()
+        latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
         release = None
+        release_gap = None
         if latest is not None:
+            elapsed_ms = max(0, now - latest['deployed_ms'])
             measured = None if latest["measurements"] is None else json.loads(latest["measurements"])
             attached = None if latest["hosted_judgment"] is None else json.loads(latest["hosted_judgment"])
             release = {"release": latest["number"], "commit": latest["commit_sha"], "deployed_ms": latest["deployed_ms"],
+                       "minutes_since": elapsed_ms // MINUTE_MS,
                        "items": json.loads(latest["items"]), "source": latest["source"],
                        "check": _release_check(measured), "train": _release_train(measured, attached),
                        "scoped": _release_scoped(measured, attached)}
+            release_gap = self._release_gap(db, actor, elapsed_ms)
         schema = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "machine": (self._machine or machine_load)(), "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now),
                 "longest_database_write": longest_write(self.path)}
+        if release_gap is not None:
+            answer['release_gap'] = release_gap
         if owner_signal.active_sender(self.path, self.instance_id) is not None:
             answer["owner_signal"] = owner_signal.health(db)
         return answer
@@ -992,6 +1026,8 @@ def report_lines(answer, at):
     machine = answer.get("machine")
     if overloaded(machine):
         problems.append("The Mac is overloaded: its load is %s on %d cores, so everything here may be slow." % (machine["load"][0], machine["cpus"]))
+    if answer.get('release_gap'):
+        problems.append(answer['release_gap'])
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
@@ -1049,8 +1085,13 @@ def report_lines(answer, at):
             machine["load"][0], cores, ", ".join(str(value) for value in machine["load"])) if machine.get("load")
             else "This Mac: its load could not be read (%s)" % cores)
     release = answer.get("release")
-    lines.append("Latest release: %d, live%s, shipped %s" % (
-        release["release"], when(release.get("deployed_ms")), ", ".join(str(item) for item in release["items"]) or "no pipeline item")
-        if release else "Latest release: none recorded")
+    if release:
+        minutes = release.get('minutes_since')
+        age = f' · {minutes} min ago' if minutes is not None else ''
+        lines.append("Latest release: %d, live%s%s, shipped %s" % (
+            release["release"], when(release.get("deployed_ms")), age,
+            ", ".join(str(item) for item in release["items"]) or "no pipeline item"))
+    else:
+        lines.append("Latest release: none recorded")
     lines.append("Database version %s; read%s." % (answer.get("schema_version"), when(answer.get("read_ms"), "at")))
     return lines
