@@ -152,14 +152,22 @@ test('the first prediction adds a hollow tick and reports early or late on a shi
   const cover = draw(data), [gap, lead] = plots(cover);
   const stop = (chart, release) => chart.querySelectorAll('g').find(mark => mark.getAttribute('data-release') === release);
   const tickOf = mark => mark.querySelector('[class="release-chart-prediction-tick"]');
-  const tick = tickOf(stop(gap, '2'));
+  const barOf = mark => mark.querySelectorAll('rect').find(rect => rect.getAttribute('data-value') !== null);
+  const late = stop(gap, '2'), tick = tickOf(late), bar = barOf(late);
+  assert.equal(tick.getAttribute('width'), '30');
   assert.equal(tick.getAttribute('height'), '4');
+  assert.equal(Number(tick.getAttribute('x')), Number(bar.getAttribute('x')) - 4);
+  assert.equal(Number(tick.getAttribute('width')), Number(bar.getAttribute('width')) + 8);
+  assert.ok(late.children.indexOf(tick) > late.children.indexOf(bar));
+  assert.ok(Number(tick.getAttribute('y')) > Number(bar.getAttribute('y')));
   assert.equal(tick.getAttribute('aria-hidden'), 'true');
   assert.equal(tickOf(stop(gap, '1')), null);
   assert.equal(tickOf(stop(lead, '2')), null);
   assert.match(stop(gap, '2').getAttribute('aria-label'), /Predicted ~.+ · 15 min late/);
-  const early = draw({ ...data, release_predictions: { 2: row(2).deployed_ms + 5 * 60000 } });
-  assert.match(stop(plots(early)[0], '2').getAttribute('aria-label'), /Predicted ~.+ · 5 min early/);
+  const earlyCover = draw({ ...data, release_predictions: { 2: row(2).deployed_ms + 5 * 60000 } });
+  const early = stop(plots(earlyCover)[0], '2');
+  assert.match(early.getAttribute('aria-label'), /Predicted ~.+ · 5 min early/);
+  assert.ok(Number(tickOf(early).getAttribute('y')) + 4 < Number(barOf(early).getAttribute('y')));
   assert.equal(tickOf(draw(forecastFence([]))), null);
 });
 

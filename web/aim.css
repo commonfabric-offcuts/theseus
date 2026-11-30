@@ -902,7 +902,7 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 .release-chart-projected-key::before,.release-chart-boundary-key::before,.release-chart-prediction-key::before{content:'';display:inline-block;margin-right:.35rem;vertical-align:middle}
 .release-chart-projected-key::before{width:.7rem;height:.7rem;border:1.5px dashed var(--chart-1)}
 .release-chart-boundary-key::before{width:1rem;border-top:1.5px dotted var(--chart-forecast)}
-.release-chart-prediction-key::before{width:.55rem;height:.3rem;border:1.5px solid var(--chart-forecast)}
+.release-chart-prediction-key::before{box-sizing:border-box;width:30px;height:4px;border:1.5px solid var(--chart-forecast)}
 .release-chart-readout,.release-chart-label-space{display:grid;min-width:0;overflow-wrap:anywhere;font-size:.82rem}
 .release-chart-readout>*,.release-chart-label-space>span{grid-area:1/1;min-width:0}
 .release-chart-label-space{visibility:hidden;user-select:none;pointer-events:none}

@@ -3,6 +3,7 @@ const MAX_RELEASES = 40;
 const MAX_PROJECTED = 10;
 const MAX_SOURCE = 32000;
 const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
+const BAR_WIDTH = 22, PREDICTION_WIDTH = BAR_WIDTH + 8;
 let hatchNumber = 0;
 const minutes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -204,7 +205,8 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
     if (value === null) {
       point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM - 5, 'text-anchor': 'middle' }, '—'));
     } else {
-      const bar = { x: x - 11, y: Math.min(BOTTOM - 1, y(value)), width: 22, height: Math.max(1, BOTTOM - y(value)) };
+      const bar = { x: x - BAR_WIDTH / 2, y: Math.min(BOTTOM - 1, y(value)), width: BAR_WIDTH,
+        height: Math.max(1, BOTTOM - y(value)) };
       const style = rolling ? 's1' : rounds === null ? 'hollow release-chart-unknown' : 's2';
       point.append(svg(doc, 'rect', { ...bar, class: `chart-mark ${style}${held ? ' release-chart-held' : ''}`,
         'data-value': value }));
@@ -215,8 +217,8 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
     if (rolling && row.prediction_ms !== undefined) {
       // Compare both live times against the previous actual deployment on the gap scale.
       const gap = (row.gap_minutes ?? 0) + (row.prediction_ms - row.deployed_ms) / 60000;
-      point.append(svg(doc, 'rect', { class: 'release-chart-prediction-tick', x: x + 13,
-        y: Math.min(BOTTOM - 2, y(Math.max(0, gap)) - 2), width: 6, height: 4, 'aria-hidden': 'true' }));
+      point.append(svg(doc, 'rect', { class: 'release-chart-prediction-tick', x: x - PREDICTION_WIDTH / 2,
+        y: y(Math.max(0, gap)) - 2, width: PREDICTION_WIDTH, height: 4, 'aria-hidden': 'true' }));
     }
     point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' }, String(row.release)),
       svg(doc, 'text', { class: 'chart-label muted', x, y: BOTTOM + 26, 'text-anchor': 'middle' }, clock.format(row.deployed_ms)));
