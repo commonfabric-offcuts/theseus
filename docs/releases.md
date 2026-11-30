@@ -201,9 +201,12 @@ record without a number on an instance with none is refused with
   `record-release` it is an operator act on the local instance, never an HTTP
   route. `tools/releases.py attach-judgment` reads the judgment from GitHub and
   calls it (docs/tools.md).
-- The `releases` view (`cursor`, `limit`) lists the records newest first;
-  `next_cursor` is the last release number on the page. Every enabled member
-  of the instance can read it, over `/api/view` like any view.
+- The `releases` view takes `cursor`, `limit`, and `order`. The default
+  `order: "number"` sorts by descending release number. The chart snapshot uses
+  `order: "deployment"` to sort by descending deployment time, with descending
+  release number for ties. In either order, `next_cursor` is the last release
+  number on the page. Pass the same order when continuing a page sequence.
+  Every enabled member of the instance can read the view over `/api/view`.
 - `bin/aim-next --profile P releases [--limit N]` prints one line per release,
   newest first; with `--json` it prints each page the view returned.
 

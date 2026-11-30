@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
@@ -80,14 +81,39 @@ class ReleaseChartTest(unittest.TestCase):
 
 
 class ReleaseChartCLITest(ReaderCase):
-    def test_repeating_a_fenced_update_writes_no_new_operation(self):
+    def test_selects_deployments_before_trimming_the_window(self):
+        start = datetime(2026, 11, 6, tzinfo=timezone.utc)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            for release in range(1, 61):
+                minutes = {10: 65, 59: 60}.get(release, release)
+                write_release(db, {'release': release, 'commit': f'{release:040x}', 'items': [],
+                                   'deployed_at': (start + timedelta(minutes=minutes)).isoformat(),
+                                   'source': 'backfill' if release == 10 else 'deploy'}, 100)
+
+        def view(name, args):
+            page = self.store.view('owner', name, dict(args, limit=min(2, args['limit'])))
+            self.assertNotIn('error', page, page)
+            return page
+
+        shown = snapshot(view, 'w1')['releases']
+        self.assertEqual([row['release'] for row in shown], [*range(22, 61), 10])
+        self.assertEqual((shown[0]['gap_minutes'], shown[0]['median_10_minutes']), (1, 1))
+        self.assertEqual([row['gap_minutes'] for row in shown[-3:]], [2, 0, 5])
+
+    def test_repeating_a_fenced_update_preserves_title_whitespace_and_writes_no_new_operation(self):
         root = self.opening['id']
         self.committed(self.command('stack.cover', {'stands': 'Original words.'}, target={'message_id': root},
                                     expected={'cover_revision': 0}))
+        self.committed(self.command('pipeline.configure', {'enabled': True}, {'workspace_id': 'w1'},
+                                    {'pipeline_revision': 0}))
+        title = 'Restore  field notes'
+        item = self.committed(self.command('pipeline.item_add', {'title': title, 'sources': [{'note': 'fixture'}]},
+                                          {'workspace_id': 'w1'}))['number']
         with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
             write_release(db, {'release': 1, 'commit': 'a' * 40, 'previous': None,
-                'deployed_at': '2026-11-06T05:28:35-08:00', 'items': [], 'source': 'deploy',
+                'deployed_at': '2026-11-06T05:28:35-08:00', 'items': [item], 'source': 'deploy',
                 'evidence': 'synthetic release'}, 100)
         profile = Path(self.temp.name) / 'chart-profile.json'
         write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
@@ -102,11 +128,18 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(code, 0, output)
         found = self.store.view('owner', 'dossier_cover', {'message_id': root})
         self.assertEqual(found['cover_revision'], 2)
-        self.assertTrue(found['cover']['stands'].startswith('Original words.\n\n```theseus-chart\n'))
+        stands = found['cover']['stands']
+        self.assertTrue(stands.startswith('Original words.\n\n```theseus-chart\n'))
+        stored_title = json.loads(stands.splitlines()[3])['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
+        operations = self.sql('SELECT count(*) FROM operations')
         code, output = call(2)
         self.assertEqual(code, 0, output)
         self.assertIn('no change', output)
+        with self.subTest('title round trip'):
+            self.assertEqual(stored_title, title)
+        with self.subTest('no new operation'):
+            self.assertEqual(self.sql('SELECT count(*) FROM operations'), operations)
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='commit_seq'"), seq)
         code, output = call(1)
         self.assertEqual(code, 2, output)

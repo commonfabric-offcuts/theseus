@@ -19,7 +19,7 @@ def _recent_releases(view):
     remaining = VISIBLE_RELEASES + MEDIAN_WINDOW
     records, cursor = [], None
     while remaining:
-        args = {'limit': remaining}
+        args = {'limit': remaining, 'order': 'deployment'}
         if cursor is not None:
             args['cursor'] = cursor
         page = view('releases', args)
@@ -28,7 +28,7 @@ def _recent_releases(view):
         cursor = page.get('next_cursor')
         if cursor is None:
             break
-    return sorted(records, key=lambda row: (row['deployed_ms'], row['release']))
+    return list(reversed(records))
 
 
 def _first_build(item):
@@ -98,6 +98,8 @@ def update_stands(stands, chart, limit=STANDS_CHARS):
     for drop in range(len(chart['releases'])):
         data = dict(chart, releases=chart['releases'][drop:])
         json_words = json.dumps(data, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+        # In compact ASCII JSON, only strings can contain spaces. Keep runs through cover whitespace folding.
+        json_words = json_words.replace('  ', r'\u0020\u0020')
         words = before + '```theseus-chart\n' + json_words + '\n```' + after
         if len(words) <= limit:
             return words
