@@ -11,8 +11,9 @@ import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
-import { menuDoor } from './menu-door.mjs';
-export { menuDoor } from './menu-door.mjs';
+import { menuDoor as railMenuDoor } from './menu-door.mjs';
+
+export const menuDoor = railMenuDoor;
 
 export class OutlineMenus {
   constructor(outline, { show = openMessageMenu, copy = copyText } = {}) {
