@@ -52,7 +52,10 @@ try {
         page.on('pageerror', error => issues.push(error.message));
         await page.goto(origin + '/?topic=' + topic);
         await page.locator('body[data-ready=true]').waitFor();
-        if (phone) await page.locator('#things-open').tap();
+        if (phone) {
+          await page.locator('#things-open').tap();
+          await page.keyboard.press('Tab');
+        }
         const shelf = page.locator('#things > .archive-shelf');
         const trash = shelf.locator(':scope > .archive-trash');
         const summary = trash.locator(':scope > summary');
