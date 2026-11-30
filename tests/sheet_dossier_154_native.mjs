@@ -154,7 +154,7 @@ async function verify(context, facts, run) {
   await page.screenshot({ path: capture, animations: 'disabled' });
   captures.push(capture);
   assert.equal(commands.filter(kind => kind === 'message.post').length, 1);
-  assert.equal(commands.some(kind => ['message.answer', 'message.answer_choice', 'stack.cover'].includes(kind)), false);
+  assert.equal(commands.some(kind => ['message.answer', 'message.choose', 'stack.cover'].includes(kind)), false);
 
   if (run.width === 1280 && run.theme === 'dark' && label === 'Outcome') {
     await link(ask).focus();
