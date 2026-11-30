@@ -323,6 +323,12 @@ class Pipeline(PieceFreezes):
                           (item["workspace_id"], item["number"])).fetchone()
         return {"done_ms": done[0]} if done else None
 
+    def _unshipped_section_items(self, db, pipeline, section, releases):
+        rows = db.execute("SELECT * FROM pipeline_items INDEXED BY pipeline_order WHERE workspace_id=? AND section=? "
+                          "ORDER BY candidate_group, position, number", (pipeline["workspace_id"], section))
+        # What shipped is listed under its release, never in its section.
+        return (row for row in rows if not self._shipped(db, pipeline, row, releases))
+
     def _next_release(self, db):
         """The number the next release ships as: one past the last a release record names (1 before any). A number is spent
         only when a deploy records it, so a release piece that ended or was emptied never held one."""
@@ -852,14 +858,24 @@ class Pipeline(PieceFreezes):
         number = item["number"]
         placed = self._placement(db, workspace["id"], number)
         owner = workspace["owner_id"]
-        # D3: what the owner placed stays where the owner put it, unless the move is made on the owner's word (item 170).
+        # D3: the owner’s placement authorizes advancing the head of Next.
+        # Other moves of an owner-placed item still need the owner’s word.
         owner_placed = actor != owner and placed is not None and placed["by"] == owner
         because = args.get("because_message_id")
+        owner_placement_event, releases = None, None
         if owner_placed and because is None:
-            raise Refusal("OWNER_PLACED", "%s placed this item at %s. Say so once in this outcome's conversation; "
-                          "Theseus does not move it back. Once %s says go ahead, move it with that message as because."
-                          % (owner, _clock(placed["ms"]), owner))
-        releases = self._shipped_numbers(db)
+            if (item["section"] == "next" and args.get("section") == "now"
+                    and all(args.get(key) is None for key in ("above", "below", "undo_of"))):
+                releases = self._shipped_numbers(db)
+                first = next(self._unshipped_section_items(db, pipeline, "next", releases), None)
+                if first is not None and first["number"] == number:
+                    owner_placement_event = placed["seq"]
+            if owner_placement_event is None:
+                raise Refusal("OWNER_PLACED", "%s placed this item at %s. Say so once in this outcome's conversation; "
+                              "Theseus does not move it back. Once %s says go ahead, move it with that message as because."
+                              % (owner, _clock(placed["ms"]), owner))
+        if releases is None:
+            releases = self._shipped_numbers(db)
         if self._shipped(db, pipeline, item, releases):
             raise Refusal("ITEM_SHIPPED", "A shipped item stays where it shipped")
         undo_of, undone = args.get("undo_of"), None
@@ -923,6 +939,8 @@ class Pipeline(PieceFreezes):
                 go_ahead = owner
         ms = _now_ms()
         payload = dict({"undo_of": undo_of, "because_message_id": because}, **({"go_ahead": go_ahead} if go_ahead else {}))
+        if owner_placement_event is not None:
+            payload["owner_placement_event"] = owner_placement_event
         if aside is not None:
             # Every item of the piece goes, the one moved first and the rest below it, each with its own event (and Undo).
             names = []
@@ -1720,10 +1738,7 @@ class Pipeline(PieceFreezes):
             "SELECT section,count(*) FROM pipeline_items WHERE workspace_id=? GROUP BY section", (workspace["id"],))}
         if section == "shipped":
             return dict(answer, **self._shipped_groups(db, actor, workspace, pipeline, releases, offset, limit))
-        rows = db.execute("SELECT * FROM pipeline_items INDEXED BY pipeline_order WHERE workspace_id=? AND section=? "
-                          "ORDER BY candidate_group, position, number", (workspace["id"], section)).fetchall()
-        # What shipped is listed under its release, a dropped item a record overtook too, never in its section.
-        rows = [row for row in rows if not self._shipped(db, pipeline, row, releases)]
+        rows = list(self._unshipped_section_items(db, pipeline, section, releases))
         items, size = [], 1024
         for row in rows[offset:offset + limit]:
             item = self._item_view(db, actor, workspace, pipeline, row, releases, asks, by_item, cache)

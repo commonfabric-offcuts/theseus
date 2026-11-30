@@ -96,6 +96,17 @@ class PipelineVerbCase(AgentVerbCase):
         self.assertRegex(ok("move", "w1", "2", "--to", "later", "--because", yes), r"^moved 2 to later \(event \d+\)\n$")
         self.assertRegex(self.ok("item", "w1", "2"), r"event \d+: moved by agent-a .* on owner's word \(%s\)\n" % yes)
 
+    def test_move_to_now_uses_the_owners_first_placement_without_because(self):
+        self.ok("pipeline-on", "w1")
+        for title in ("First", "Second"):
+            self.ok("add", "w1", "--title", title, "--section", "next", "--note", "n", "-", actor="owner")
+        ordered = self.ok("move", "w1", "2", "--above", "1", actor="owner")
+        placement = int(ordered.split("event ")[1].rstrip(")\n"))
+        self.assertRegex(self.ok("move", "w1", "2", "--to", "now"), r"^moved 2 to now \(event \d+\)\n$")
+        item = json.loads(self.ok("--json", "item", "w1", "2"))["item"]
+        self.assertEqual(item["section"], "now")
+        self.assertEqual(item["events"][-1]["payload"]["owner_placement_event"], placement)
+
     def test_the_coordinator_turns_it_off_and_only_the_owner_renames_it(self):
         self.ok("pipeline-on", "w1")
         code, out, err = self.run_cli("pipeline-on", "w1", "--title", "Release pipeline")

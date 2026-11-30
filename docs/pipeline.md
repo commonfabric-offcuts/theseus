@@ -82,9 +82,11 @@ one, and changes an item's title, words, size, group, what it waits for and
 where it gathers; only the owner and the coordinator change who raised it. The
 owner and the coordinator steer together: they move, drop and restore items,
 change the stages, and turn the pipeline on or off. Its title, units, sizing,
-releases and section words (the rest of `configure`) are the owner's alone. An item the
-owner placed is moved only by the owner (`OWNER_PLACED`), or by the coordinator on the
-owner's go-ahead (below). An item being built
+releases and section words (the rest of `configure`) are the owner's alone.
+The coordinator can move the first item in Next directly into Now on the
+owner's placement. The owner can move any item. The coordinator needs the
+owner's go-ahead for other moves of an item the owner placed
+([`OWNER_PLACED`](#the-owners-go-ahead)). An item being built
 stays in Now until it is dropped, its piece is done, or its piece is set aside,
 and dropping it needs a confirmation (`ITEM_UNDERWAY`), whether by a move or by an
 Undo: on the page, each item on a piece card has its own ⋯ with Open its record,
@@ -316,13 +318,18 @@ release check's `--report`, and which piece a candidate's readings name.
 
 ### The owner's go-ahead
 
-A move names the message it is made on as `because_message_id` (the CLI's
+When the owner placed the first item in Next, the coordinator can use
+`move OUTCOME ITEM --to now` on that placement. The move event records the sequence
+of the owner's placement in `owner_placement_event`. Other moves of an
+owner-placed item still require the owner's go-ahead, including skipping
+ahead in Next, choosing a relative position, or undoing a move.
+
+A move can name the message it is made on as `because_message_id` (the CLI's
 `--because`): one the mover can read, and never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper counts as their word: the owner
 may whisper the go-ahead to the coordinator, and everyone else reads the move's
-reason as a message they can't open. For an item the owner
-placed last, a move by the coordinator goes through only when that message is
-the owner's go-ahead for this move:
+reason as a message they can't open. When the coordinator needs a go-ahead
+for an item the owner placed last, the message must meet these conditions.
 
 - it is the owner's own message,
 - in a topic of this outcome the mover can read,
