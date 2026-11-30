@@ -97,7 +97,8 @@ Core requires the addressed human, a still-active linked wait, and a revision
 that matches both the current Ask and the linked question. A press made
 against an earlier revision is refused. A refreshed Ask uses the advanced
 choice revision. For older edits whose choice revision is still stale, the
-card shows the options as muted text and offers Other… to write an answer.
+card and cover show the options as muted text and offer Other… to write an
+answer.
 An explicit go-ahead or a record-owned decision keeps its existing settlement
 path.
 

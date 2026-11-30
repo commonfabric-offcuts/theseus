@@ -10,7 +10,7 @@ const [out, engine = 'chromium'] = process.argv.slice(2);
 assert.ok(out && ['chromium', 'webkit'].includes(engine));
 await mkdir(out, { recursive: true });
 const browsers = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['ask-choice-controls.mjs', 'stack-look.css']);
+const build = pencilBuild(['ask-choice-controls.mjs', 'dossier-cover.mjs', 'stack-look.css']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 const report = { engine, cases: [] };
@@ -60,6 +60,8 @@ try {
           const served = await verifyPencilBuild(page, build);
           const card = page.locator(`#messages .message-card[data-id="${ask}"]`);
           const row = card.locator('.message-ask-choices').getByRole('group', { name: question, includeHidden: true });
+          const cover = page.locator('#messages .dossier-cover .cover-wait').getByRole('group', { name: question });
+          const blockedReason = 'Edited after asking. Reply in words.';
           const expand = async target => {
             await target.waitFor({ state: 'attached' });
             if (!await target.isVisible()) await press(card.locator('.stack-head .stack-who'));
@@ -72,6 +74,8 @@ try {
             assert.equal((await edit()).status, 'committed');
             await card.locator('.message-preview').filter({ hasText: 'Please confirm before Thursday.' }).waitFor({ state: 'attached' });
             await expand(option);
+            await cover.getByRole('button', { name: options[1], exact: true }).waitFor();
+            assert.equal(await cover.getByText(blockedReason, { exact: true }).count(), 0);
             const current = (await source(ask)).question.choice_rows[0];
             assert.equal(current.revision, 2);
             assert.equal(current.can_choose, true);
@@ -88,20 +92,23 @@ try {
             assert.equal(receipt.result.choice.option, options[1]);
             assert.equal((await source(receipt.result.choice.reply_id)).reply_to, ask);
           } else {
-            const reason = row.getByText('Edited after asking. Reply in words.', { exact: true });
-            await expand(reason);
-            const choices = row.locator('span.ask-choice-chip[aria-disabled=true]');
-            assert.equal(await choices.count(), options.length);
-            assert.equal(await row.getByRole('button', { name: options[1], exact: true }).count(), 0);
-            for (const option of await choices.all()) {
-              const style = await option.evaluate(element => {
-                const css = getComputedStyle(element);
-                return { cursor: css.cursor, border: css.borderTopWidth, fill: css.backgroundColor };
-              });
-              assert.deepEqual(style, { cursor: 'default', border: '0px', fill: 'rgba(0, 0, 0, 0)' });
+            await expand(row.getByText(blockedReason, { exact: true }));
+            await cover.waitFor();
+            for (const surface of [row, cover]) {
+              assert.equal(await surface.getByText(blockedReason, { exact: true }).count(), 1);
+              const choices = surface.locator('span.ask-choice-chip[aria-disabled=true]');
+              assert.equal(await choices.count(), options.length);
+              assert.equal(await surface.getByRole('button', { name: options[1], exact: true }).count(), 0);
+              for (const option of await choices.all()) {
+                const style = await option.evaluate(element => {
+                  const css = getComputedStyle(element);
+                  return { cursor: css.cursor, border: css.borderTopWidth, fill: css.backgroundColor };
+                });
+                assert.deepEqual(style, { cursor: 'default', border: '0px', fill: 'rgba(0, 0, 0, 0)' });
+              }
             }
             await page.screenshot({ path: screenshot, animations: 'disabled' });
-            await press(row.getByRole('button', { name: 'Other…', exact: true }));
+            await press(cover.getByRole('button', { name: 'Other…', exact: true }));
             const reader = page.locator('#reader[open]');
             await reader.locator('#source-body').filter({ hasText: 'Please confirm before Thursday.' }).waitFor();
             await reader.locator('textarea').first().waitFor();

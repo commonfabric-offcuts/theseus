@@ -492,7 +492,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     words.append(...inlineNodes(wait.text, { doc }));
     row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
     const actions = ctx.waitActions?.(wait);
-    const waitContext = actions ? { ...ctx, ...actions } : ctx;
+    const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
     if (choices) row.append(choices);
     else {
