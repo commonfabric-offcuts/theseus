@@ -82,7 +82,20 @@ try {
       for (const { oldest, newest, width } of initialColumns) {
         assert.ok(oldest + 44 < 0 && newest >= 0 && newest + 44 <= width);
       }
+      const visibleTicks = (card, anchor) => card.locator('.release-chart-scroll').evaluate((scroll, edge) => {
+        const bounds = scroll.getBoundingClientRect();
+        return Array.from(scroll.querySelectorAll(`.chart-tick[text-anchor="${edge}"]`), text => {
+          const rect = text.getBoundingClientRect();
+          return rect.left >= bounds.left && rect.right <= bounds.right ? text.textContent : null;
+        });
+      }, anchor);
+      assert.deepEqual(await visibleTicks(gap, 'start'), ['0', '30', '60']);
+      assert.deepEqual(await visibleTicks(lead, 'start'), ['0', '60', '120']);
       await scrollTogether(gap, -160);
+      for (const [card, labels] of [[gap, ['0', '30', '60']], [lead, ['0', '60', '120']]]) {
+        await card.locator('.chart-tick[text-anchor="end"]').first().scrollIntoViewIfNeeded();
+        assert.deepEqual(await visibleTicks(card, 'end'), labels);
+      }
       await scrollTogether(lead, 0);
       const blankLayout = await layout();
       const readout = gap.locator('.chart-readout');
