@@ -119,6 +119,21 @@ async function verify(context, facts, run) {
     await ask.getByText('· default', { exact: true }).waitFor();
   }
   assert.equal(await ask.getByRole('button').count(), 0);
+  const presentation = await view.evaluate(node => {
+    const quiet = getComputedStyle(node.querySelector('.sheet-dossier-author')).color;
+    const accent = getComputedStyle(node.querySelector('.answer-in-conversation')).color;
+    const choices = [...node.querySelectorAll('span:is(.cover-answer,.reaction-choice,.ask-choice-chip)')];
+    const waits = [...node.querySelectorAll('.topic-state.mine')];
+    return { choices: choices.length, waits: waits.length,
+      quiet: choices.every(choice => {
+        const style = getComputedStyle(choice);
+        return style.color === quiet && style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
+      }),
+      accent: waits.every(wait => getComputedStyle(wait).borderTopColor === accent) };
+  });
+  assert.ok(presentation.choices > 0 && presentation.waits > 0);
+  assert.equal(presentation.quiet, true);
+  assert.equal(presentation.accent, true);
   assert.equal(reads.length, 1, 'cover and Ask rows arrive with the dossier page');
   assert.equal(reads[0].dossier_id, ids.root);
 
