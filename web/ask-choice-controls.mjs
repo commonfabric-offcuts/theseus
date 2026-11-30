@@ -163,9 +163,18 @@ function showUpdate(doc, key) {
   if (notices.length) keys.add(key);
   else keys.delete(key);
   const reader = doc.querySelector('#reader:modal');
-  const visible = notices.filter(group => (!reader || reader.contains(group)) && group.getClientRects().length);
-  const preferred = visible.find(group => paintRow.get(group).anchor() === group);
-  const active = preferred ?? visible.find(group => group.contains(doc.activeElement)) ?? visible[0];
+  const shown = notices.filter(group => (!reader || reader.contains(group)) && group.getClientRects().length);
+  const { innerHeight, innerWidth } = doc.defaultView;
+  const inView = shown.filter(group => {
+    const { top, bottom, left, right } = group.getBoundingClientRect();
+    return bottom > 0 && top < innerHeight && right > 0 && left < innerWidth;
+  });
+  const copies = inView.length ? inView : shown;
+  const focus = doc.activeElement;
+  const surface = focus?.closest('.message-card, .dossier-cover, .sheet-dossier-ask');
+  const preferred = copies.find(group => paintRow.get(group).anchor() === group);
+  const active = preferred ?? copies.find(group => group.contains(focus)) ??
+    copies.find(group => surface?.contains(group)) ?? copies[0];
   for (const group of groups) paintRow.get(group).paint(group === active);
 }
 

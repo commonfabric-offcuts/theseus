@@ -56,7 +56,21 @@ try {
       await coverChoice.waitFor();
       if (!await feedChoice.isVisible()) await press(card.locator('.stack-head .stack-who'));
       await feedChoice.waitFor();
-      await press(cover.getByRole('link', { name: 'Waits on you' }));
+      if (committedFirst) await press(cover.getByRole('link', { name: 'Waits on you' }));
+      else {
+        // Leave enough room below the fixture card to scroll its cover completely offscreen.
+        await page.locator('#main').evaluate(main => { main.style.paddingBottom = innerHeight + 'px'; });
+        await card.evaluate(node => node.scrollIntoView({ block: 'start' }));
+        assert.ok(await cover.evaluate(node => node.getBoundingClientRect().bottom <= 0));
+        const words = card.locator(':scope > .message-preview');
+        await card.press('Space');
+        const openReader = page.locator('#reader:modal');
+        await card.locator(`#reply-${id}-writing-body`).or(openReader).first().waitFor({ state: 'attached' });
+        if (!await openReader.count()) {
+          await words.evaluate(node => node.scrollIntoView({ block: 'start' }));
+          await card.press('Space');
+        }
+      }
       const reader = page.locator('#reader:modal');
       const choice = reader.getByRole('button', { name: options[1], exact: true });
       const uncertain = reader.locator('#reader-ask-choices .ask-choice-status').filter({ hasText: /^Answer unconfirmed/ });
@@ -102,14 +116,44 @@ try {
       assert.ok(result.failedReads.every(read => !JSON.stringify(read.args).includes(unrelated)));
       await page.screenshot({ path: join(output, key + '-choice-status.png') });
 
-      await press(choice);
-      await reader.getByRole('button', { name: /sending/ }).waitFor();
+      let retryChoice = choice, retryStatus = uncertain, retrySurface = reader;
+      let confirmed = reader.locator('#reader-ask-choices [data-result="chosen"]');
+      if (!committedFirst) {
+        await press(reader.getByRole('button', { name: 'Close reader' }));
+        await reader.waitFor({ state: 'hidden' });
+        assert.equal(await card.evaluate(node => node === document.activeElement), true);
+        const coverBottom = await coverChoice.evaluate(node => node.closest('.ask-choice-group').getBoundingClientRect().bottom);
+        if (!mobile) assert.ok(coverBottom <= 0, `Cover choices should be above the viewport, got ${coverBottom}`);
+        const cardChoicesInView = await feedChoice.evaluate(node => {
+          const { top, bottom } = node.closest('.ask-choice-group').getBoundingClientRect();
+          return bottom > 0 && top < innerHeight;
+        });
+        if (!mobile) assert.equal(cardChoicesInView, true, 'The focused card choices should be in the viewport');
+        // On a phone, closing the modal can restore scroll with the card choices below the viewport.
+        retrySurface = cardChoicesInView ? card.locator('.message-ask-choices') : cover;
+        retryChoice = cardChoicesInView ? feedChoice : coverChoice;
+        retryStatus = retrySurface.locator('.ask-choice-status').filter({ hasText: /^Answer unconfirmed/ });
+        confirmed = retrySurface.locator('[data-result="chosen"]');
+        assert.equal(await page.locator('#page-notices #updates-status').count(), 1);
+        assert.equal(await notices.count(), 1);
+        assert.equal(await retryStatus.count(), 1, 'Reader close should put the unresolved choice on the visible surface');
+        const onScreen = await retryStatus.evaluate(node => {
+          const { top, bottom } = node.getBoundingClientRect();
+          return bottom > 0 && top < innerHeight;
+        });
+        assert.equal(onScreen, true);
+        result.closeBeforeRetry = { focusedCard: true, coverOffscreen: coverBottom <= 0,
+          destination: cardChoicesInView ? 'card' : 'cover', statusOnScreen: onScreen };
+        await page.screenshot({ path: join(output, key + '-focus-return.png') });
+      }
+      await press(retryChoice);
+      await retrySurface.getByRole('button', { name: /sending/ }).waitFor();
       assert.equal(await notices.count(), 1);
-      assert.equal(await uncertain.isVisible(), true);
+      assert.equal(await retryStatus.isVisible(), true);
       failReads = false;
       releaseRetry();
-      await reader.locator('#reader-ask-choices [data-result="chosen"]').waitFor();
-      await delayed.waitFor({ state: 'hidden' });
+      await confirmed.waitFor({ state: committedFirst ? 'visible' : 'attached' });
+      await page.locator('#updates-status').waitFor({ state: 'hidden' });
       assert.equal(await notices.count(), 0);
       const canonical = await answers();
       assert.equal(canonical.length, 1);
@@ -117,9 +161,14 @@ try {
       assert.equal(result.commands.length, 2);
       assert.deepEqual(result.commands[1], result.commands[0]);
       assert.deepEqual(result.errors, []);
-      await press(reader.getByRole('button', { name: 'Close reader' }));
-      await reader.waitFor({ state: 'hidden' });
+      if (committedFirst) {
+        await press(reader.getByRole('button', { name: 'Close reader' }));
+        await reader.waitFor({ state: 'hidden' });
+      }
       assert.equal(await page.locator('#page-notices #updates-status').count(), 1);
+    } catch (error) {
+      await page.screenshot({ path: join(output, key + '-failure.png') }).catch(() => {});
+      throw error;
     } finally {
       releaseRetry();
       await context.close();
