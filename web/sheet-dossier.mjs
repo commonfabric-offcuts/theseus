@@ -31,6 +31,13 @@ export class SheetDossier {
     this.scroll = host.querySelector('[data-dossier-scroll]');
     this.cards = host.querySelector('[data-dossier-cards]');
     this.more = host.querySelector('[data-dossier-more]');
+    this.newBelow = host.querySelector('[data-dossier-new]');
+    this.newBelow.addEventListener('click', () => {
+      const card = this.entries.get(this.pendingArrival)?.card;
+      if (card) this.scrollToCard(card);
+      this.showNewBelow(null);
+      this.scroll.focus({ preventScroll: true });
+    });
     this.reply = new SheetDossierReply({ host, api, bootstrap, current, replyRegistry, modeTab,
       name: actorName, sent: () => this.refresh() });
     const authority = () => replyRegistry?.()?.runtime.current;
@@ -46,7 +53,12 @@ export class SheetDossier {
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
     this.resize = new this.window.ResizeObserver(this.observe);
     this.resize.observe(this.scroll);
-    this.scroll.addEventListener('scroll', this.observe, { passive: true });
+    this.scroll.addEventListener('scroll', () => {
+      const card = this.entries.get(this.pendingArrival)?.card;
+      if (card && card.getBoundingClientRect().top < this.scroll.getBoundingClientRect().bottom)
+        this.showNewBelow(null);
+      this.observe();
+    }, { passive: true });
     this.visibility = () => {
       this.noteRead();
       if (this.refreshPending || (this.live?.()?.seq ?? 0) > this.lastSeq) this.refresh();
@@ -78,6 +90,7 @@ export class SheetDossier {
       this.earlierCheckpoint = null;
       this.cards.replaceChildren();
       this.entries.clear();
+      this.showNewBelow(null);
       this.reply.reset(posted);
       this.goAheadAttempts.clear();
       this.status.textContent = this.coordinator.textContent = '';
@@ -149,10 +162,12 @@ export class SheetDossier {
       if (!Array.isArray(page.items) || cursor === null && !page.items.some(item => item.id === rootId) ||
           page.items.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== rootId))
         throw Error('The dossier identity could not be confirmed.');
+      let reading = null;
       if (cursor === null) {
         const ids = new Set(page.items.map(item => item.id));
         const keep = this.paged && await this.earlierIsCurrent(page, ids, flight);
         if (this.flight !== flight || !this.current()) return;
+        if (this.entries.size) reading = this.captureArrivalPosition();
         if (!keep) this.forgetEarlier(ids);
         this.latestIds = ids;
         this.latestVersion = page.relevant_versions?.topic;
@@ -160,6 +175,7 @@ export class SheetDossier {
         this.paintCoordinator(page.items.find(item => item.id === rootId));
       }
       this.add(page.items, rootId, cursor !== null);
+      if (reading) this.settleArrivals(reading);
       await this.reply.checkSource(this.entries, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' });
       if (this.flight !== flight || !this.current()) return;
       if (cursor !== null || !this.paged) {
@@ -184,6 +200,7 @@ export class SheetDossier {
         this.earlierCheckpoint = null;
         this.half.disconnect();
         this.cards.replaceChildren();
+        this.showNewBelow(null);
         this.coordinator.textContent = '';
         this.cursor = null;
         this.paged = false;
@@ -247,6 +264,50 @@ export class SheetDossier {
 
   paintReply() {
     this.reply.paint(this.entries);
+  }
+
+  captureArrivalPosition() {
+    const box = this.scroll.getBoundingClientRect();
+    let newest = 0, anchor = null;
+    for (const { item, card } of this.entries.values()) {
+      newest = Math.max(newest, item.seq);
+      const position = card.getBoundingClientRect();
+      if (position.bottom > box.top && position.top < box.bottom &&
+          (!anchor || position.top < anchor.top)) anchor = { id: item.id, top: position.top };
+    }
+    const style = this.window.getComputedStyle(this.cards);
+    const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+    const top = this.scroll.scrollTop;
+    return { newest, anchor, top, bottom: this.scroll.scrollHeight - this.scroll.clientHeight - top <= line };
+  }
+
+  settleArrivals(reading) {
+    let next = null;
+    for (const entry of this.entries.values()) {
+      if (entry.item.seq > reading.newest && (!next || entry.item.seq < next.item.seq)) next = entry;
+    }
+    if (!next) {
+      if (!this.entries.has(this.pendingArrival)) this.showNewBelow(null);
+      return;
+    }
+    if (reading.bottom) {
+      this.showNewBelow(null);
+      this.scrollToCard(next.card);
+    } else {
+      const anchor = this.entries.get(reading.anchor?.id)?.card;
+      this.showNewBelow(this.entries.has(this.pendingArrival) ? this.pendingArrival : next.item.id);
+      if (anchor) this.scroll.scrollTop += anchor.getBoundingClientRect().top - reading.anchor.top;
+      else this.scroll.scrollTop = reading.top;
+    }
+  }
+
+  scrollToCard(card) {
+    this.scroll.scrollTop += card.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top;
+  }
+
+  showNewBelow(id) {
+    this.pendingArrival = id;
+    this.newBelow.hidden = !id;
   }
 
   paintCoordinator(root) {
