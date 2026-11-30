@@ -156,7 +156,7 @@ class DossierTags:
     def _topic_tag_folds(self, db, actor, topic, cursor=None, limit=TAG_FOLD_HEADS):
         last_used, last_key = _fold_cursor(cursor)
         params = {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"],
-                  "last": last_used, "key": last_key, "limit": limit + 1}
+                  "last": last_used, "key": last_key, "limit": limit + TAG_FOLD_PAGE}
         # At most one ordered seek per name in use, irrespective of how many
         # assignments remain on the topic. Limit the count separately.
         rows = db.execute(
@@ -180,7 +180,7 @@ class DossierTags:
                 dict(params, key=row["key"], sample=TAG_FOLD_COUNT + 1)).fetchone()[0]
             items.append(dict(row, count=min(count, TAG_FOLD_COUNT), count_more=count > TAG_FOLD_COUNT))
         next_cursor = [items[-1]["last_used"], items[-1]["key"]] if len(rows) > limit else None
-        return {"items": items, "next_cursor": next_cursor}
+        return {"items": items, "next_cursor": next_cursor, "next_count": len(rows) - len(items)}
 
     def _view_dossier_topic_tags(self, db, actor, args):
         self._tag_reader(db, actor)
@@ -200,18 +200,23 @@ class DossierTags:
             " FROM target_tags INDEXED BY target_tags_applied"
             " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
             " AND target_kind='dossier' AND name_key=:key AND state='applied' AND target_seq<:cursor"
-            " ORDER BY target_seq DESC,target_id LIMIT :limit)"
+            " ORDER BY target_seq DESC,target_id LIMIT :limit),"
+            " page AS MATERIALIZED (SELECT * FROM tagged ORDER BY target_seq DESC,target_id LIMIT :page_size)"
             " SELECT t.target_id AS message_id,t.target_seq AS seq,m.author_id,a.kind AS author_kind,"
             + words("m", chars=160) + " AS excerpt,"
             " coalesce((SELECT json_extract(n.value,'$.name') FROM message_acts n"
-            " WHERE n.message_id=m.id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1),'') AS name"
-            " FROM tagged t CROSS JOIN messages m ON m.id=t.target_id AND m.topic_id=:topic"
+            " WHERE n.message_id=m.id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1),'') AS name,"
+            " (SELECT count(*) FROM tagged) AS sampled"
+            " FROM page t CROSS JOIN messages m ON m.id=t.target_id AND m.topic_id=:topic"
             " JOIN actors a ON a.id=m.author_id ORDER BY t.target_seq DESC,t.target_id",
             {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"], "key": key,
-             "cursor": cursor, "limit": TAG_FOLD_PAGE + 1}).fetchall()
-        items = [dict(row) for row in rows[:TAG_FOLD_PAGE]]
+             "cursor": cursor, "limit": 2 * TAG_FOLD_PAGE, "page_size": TAG_FOLD_PAGE}).fetchall()
+        next_count = max(0, rows[0]["sampled"] - TAG_FOLD_PAGE) if rows else 0
+        items = [dict(row) for row in rows]
+        for item in items:
+            del item["sampled"]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "key": key, "items": items,
-                "next_cursor": items[-1]["seq"] if len(rows) > TAG_FOLD_PAGE else None}
+                "next_cursor": items[-1]["seq"] if next_count else None, "next_count": next_count}
 
     def _tag_root(self, db, actor, message_id):
         from .stacks import StackRoots

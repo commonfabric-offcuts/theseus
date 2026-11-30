@@ -1,0 +1,191 @@
+import { detailChildren, detailText } from './card-detail-dom.mjs';
+import { readFailure } from './freshness.mjs';
+import { glyph } from './glyphs.mjs';
+
+const element = (doc, tag, className) => Object.assign(doc.createElement(tag), { className });
+const text = value => typeof value === 'string';
+const tagCursor = value => Array.isArray(value) && value.length === 2 && Number.isSafeInteger(value[0]) &&
+  value[0] >= 0 && text(value[1]) && Boolean(value[1]);
+const tagRow = row => row && text(row.key) && row.key && text(row.name) && row.name &&
+  Number.isSafeInteger(row.count) && row.count >= 1 && row.count <= 100 && typeof row.count_more === 'boolean';
+const dossierRow = row => row && text(row.message_id) && row.message_id && text(row.name) && text(row.excerpt) &&
+  Number.isSafeInteger(row.seq) && row.seq > 0;
+
+export function confirmTagPage(page, { limit = 24, dossier = false, previous = null } = {}) {
+  const next = page?.next_cursor, count = page?.next_count;
+  if (!Array.isArray(page?.items) || page.items.length > limit || !page.items.every(dossier ? dossierRow : tagRow) ||
+      !Number.isSafeInteger(count) || count < 0 || count > 24 || (next === null) !== (count === 0) ||
+      next !== null && (dossier ? !Number.isSafeInteger(next) || next <= 0 || previous !== null && next >= previous
+        : !tagCursor(next) || previous && JSON.stringify(next) === JSON.stringify(previous)))
+    throw Error('Could not confirm the tag page.');
+  return page;
+}
+
+class TagFold {
+  constructor(doc, key, read, draw, afterRead) {
+    Object.assign(this, { doc, read, draw, afterRead });
+    this.root = element(doc, 'details', 'tag-fold');
+    this.root.dataset.tagFold = key;
+    this.summary = element(doc, 'summary', 'tag-fold-summary');
+    this.title = element(doc, 'span', 'tag-fold-title');
+    this.count = element(doc, 'span', 'tag-fold-count');
+    this.summary.append(glyph('chevron', doc, 14), this.title, this.count);
+    this.rows = element(doc, 'div', 'tag-fold-rows');
+    this.rows.setAttribute('role', 'group');
+    this.notice = element(doc, 'div', 'archive-shelf-notice');
+    this.notice.setAttribute('role', 'status');
+    this.more = element(doc, 'button', 'archive-shelf-more tag-fold-more');
+    this.more.type = 'button';
+    this.more.onclick = () => this.load();
+    this.root.append(this.summary, this.rows, this.notice, this.more);
+    this.root.ontoggle = () => {
+      if (!this.root.open) this.reset();
+      else if (!this.loaded && !this.failed) this.load();
+    };
+    this.reset();
+  }
+
+  reset() {
+    if (this.rows.contains(this.doc.activeElement) || this.more === this.doc.activeElement)
+      this.summary.focus({ preventScroll: true });
+    Object.assign(this, { cursor: null, countNext: 0, loaded: false, failed: false, attempt: null });
+    this.seen = new Set();
+    this.rows.replaceChildren();
+    this.paint();
+  }
+
+  reload() {
+    this.reset();
+    if (this.root.open) this.load();
+  }
+
+  async load() {
+    const shown = () => this.root.isConnected && this.root.open && !this.root.closest('[hidden], details:not([open])');
+    if (!shown() || this.attempt || this.loaded && this.cursor === null) return;
+    const focusMore = this.doc.activeElement === this.more;
+    const attempt = this.attempt = {};
+    const current = () => shown() && this.attempt === attempt;
+    this.failed = false;
+    this.paint();
+    let first;
+    try {
+      const page = await this.read(this.cursor);
+      await this.afterRead();
+      if (!current()) return;
+      for (const item of page.items) {
+        const key = item.key ?? item.message_id;
+        if (this.seen.has(key)) continue;
+        this.seen.add(key);
+        const row = this.draw(item, page);
+        first ??= row.matches('details') ? row.firstElementChild : row;
+        this.rows.append(row);
+      }
+      this.cursor = page.next_cursor;
+      this.countNext = page.next_count;
+      this.loaded = true;
+    } catch (error) {
+      await this.afterRead();
+      if (!current()) return;
+      if (['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) {
+        this.reset();
+        this.attempt = attempt;
+      }
+      this.failed = true;
+    } finally {
+      if (current()) {
+        this.attempt = null;
+        this.paint();
+        if (focusMore && [this.more, this.doc.body].includes(this.doc.activeElement))
+          (first ?? (this.more.hidden ? this.summary : this.more)).focus({ preventScroll: true });
+      }
+    }
+  }
+
+  paint() {
+    this.notice.textContent = this.attempt ? 'Loading…' : this.failed ? 'Could not load this fold.' :
+      this.loaded && !this.seen.size ? 'This fold is empty.' : '';
+    this.more.hidden = !this.failed && this.cursor === null;
+    this.more.disabled = Boolean(this.attempt);
+    this.more.textContent = this.failed ? 'Retry' : `Show ${this.countNext} more`;
+  }
+}
+
+export class DossierTagFolds {
+  constructor({ doc, read, open, afterRead }) {
+    Object.assign(this, { doc, read, open, afterRead });
+    this.root = element(doc, 'div', 'tag-folds');
+    this.folds = new Map();
+  }
+
+  get hasRows() { return this.folds.size > 0 || Boolean(this.more); }
+
+  show(visible) {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (!visible) for (const fold of [...this.folds.values(), this.more].filter(Boolean)) {
+      fold.root.open = false;
+      fold.reset();
+    }
+  }
+
+  learn(heads) {
+    const previous = this.folds;
+    this.folds = new Map((heads?.items ?? []).map(tag => {
+      const fold = previous.get(tag.key) ?? this.foldFor(tag);
+      fold.tag = tag;
+      this.label(fold);
+      return [tag.key, fold];
+    }));
+    if (heads?.next_cursor) {
+      this.more ??= new TagFold(this.doc, 'more', cursor => this.read(null, cursor ?? this.moreCursor),
+        tag => this.foldFor(tag).root, this.afterRead);
+      this.more.title.textContent = 'More tags';
+      this.moreCursor = heads.next_cursor;
+    } else this.more = null;
+    const live = [...this.folds.values(), this.more].filter(Boolean);
+    detailChildren(this.root, live.map(fold => fold.root));
+    for (const fold of live) if (fold.root.open) fold.reload();
+  }
+
+  label(fold) {
+    const { name, count, count_more: more } = fold.tag;
+    detailText(fold.title, name);
+    detailText(fold.count, more ? '100+' : String(count));
+  }
+
+  foldFor(tag) {
+    const fold = new TagFold(this.doc, 'name:' + tag.key, cursor => this.read(fold.tag, cursor),
+      (item, page) => this.link(item, page.topic_id), this.afterRead);
+    fold.tag = tag;
+    this.label(fold);
+    return fold;
+  }
+
+  link(item, topicId) {
+    const row = element(this.doc, 'a', 'tag-dossier');
+    row.dataset.tagDossier = item.message_id;
+    row.textContent = item.name.trim() || item.excerpt.split('\n', 1)[0].trim() || 'Dossier';
+    row.title = row.textContent;
+    row.href = '?' + new URLSearchParams({ topic: topicId, message: item.message_id, land: 'dossier' });
+    row.onclick = event => {
+      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      this.open(item.message_id);
+    };
+    return row;
+  }
+}
+
+export function tagFoldRows(host, rows, parent = null, level = 1, prefix = 'tag:') {
+  for (const el of host.children) {
+    if (el.matches('details.tag-fold')) {
+      const summary = el.firstElementChild, key = prefix + JSON.stringify(el.dataset.tagFold);
+      rows.push({ el: summary, level, set: host, key, parent, expanded: el.open });
+      if (el.open) tagFoldRows(el.querySelector(':scope > .tag-fold-rows'), rows, summary, level + 1, key + '|');
+      const more = el.open && el.querySelector(':scope > .tag-fold-more:not([hidden])');
+      if (more) rows.push({ el: more, level: level + 1, set: el.querySelector(':scope > .tag-fold-rows'), key: key + '|more', parent: summary });
+    } else if (el.matches('a.tag-dossier')) {
+      rows.push({ el, level, set: host, key: prefix + JSON.stringify(el.dataset.tagDossier), parent });
+    }
+  }
+}
