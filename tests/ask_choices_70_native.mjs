@@ -388,7 +388,7 @@ try {
       if (key === '1280-dark') {
         await press(friday);
         await row.getByRole('status').getByText('This answer was refused in the test').waitFor();
-        assert.equal(await cardRow.locator('[role=status]').textContent(), await row.getByRole('status').textContent());
+        assert.equal(await cardRow.locator('[role=status]').textContent(), '');
         assert.equal(await friday.isEnabled(), true);
         assert.equal(await cardFriday.isEnabled(), true);
         await picture(cover, 'refusal');

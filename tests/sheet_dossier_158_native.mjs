@@ -175,7 +175,8 @@ async function verify(context, facts, run) {
       savedChoice = await selection.promise;
       assert.equal(savedChoice.target.message_id, askId);
       release.resolve();
-      await cover.getByRole('status').filter({ hasText: /Answer unconfirmed/ }).waitFor();
+      await panel.getByRole('status').filter({ hasText: /Answer unconfirmed/ }).waitFor();
+      assert.equal(await cover.getByRole('status').filter({ hasText: /Answer unconfirmed/ }).count(), 0);
     }
     const revised = 'Which trail should we walk together?';
     const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',

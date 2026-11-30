@@ -30,7 +30,7 @@ export class AskChoices {
     const state = this.state(row);
     const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
-      this.states.delete(keyOf(row));
+      return this.states.delete(keyOf(row));
     }
   }
   removeReply(id) {
@@ -40,7 +40,7 @@ export class AskChoices {
       if (this.current()) state.changed();
     }
   }
-  async choose(row, ordinal, changed) {
+  async choose(row, ordinal, changed, group) {
     const key = keyOf(row), previous = this.state(row);
     if (!this.current() || row.can_choose !== true || previous?.busy || previous?.reply ||
         !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= row.options.length) return;
@@ -54,7 +54,8 @@ export class AskChoices {
         target: { message_id: row.ask_id }, expected: { message_revision: row.revision, authority: { authority_id, authority_epoch } },
         args: { ordinal } };
     }
-    const pending = { request, busy: true, notice: '' };
+    const anchor = group ? new WeakRef(group) : previous?.anchor;
+    const pending = { request, busy: true, notice: previous?.request ? previous.notice : '', anchor };
     this.states.set(key, pending); changed();
     let receipt, failure;
     try { receipt = await this.api.command(request); }
@@ -68,14 +69,14 @@ export class AskChoices {
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
       if (this.removed(reply)) this.states.delete(key);
-      else this.states.set(key, { reply, changed, notice: 'Answer saved.' });
+      else this.states.set(key, { reply, changed, notice: 'Answer saved.', anchor });
     } else if (refused && recorded || !previous?.request && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
       const notice = missed.why || NOT_TAKEN[missed.kind] || 'The answer was refused.';
-      this.states.set(key, { notice, ...(missed.kind === 'busy' ? { retry: request } : {}) });
+      this.states.set(key, { notice, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
       // may already have committed, so keep its exact command for the retry.
-      this.states.set(key, { request, notice: 'Answer unconfirmed. Press the same option again to check.' });
+      this.states.set(key, { request, notice: 'Answer unconfirmed. Press the same option again to check.', anchor });
     }
     if (this.current()) {
       changed();
@@ -83,11 +84,12 @@ export class AskChoices {
     }
   }
 
-  async checkEditedChoice(row, changed) {
+  async checkEditedChoice(row, changed, group) {
     const previous = this.state(row), request = previous?.request;
     if (!this.current() || row.can_reply_after_edit !== true || !request || previous.busy ||
         request.expected.message_revision !== row.revision) return;
-    const key = keyOf(row), pending = { request, busy: true };
+    const key = keyOf(row), anchor = group ? new WeakRef(group) : previous.anchor;
+    const pending = { request, busy: true, anchor };
     this.states.set(key, pending);
     changed();
     let receipt;
@@ -103,11 +105,11 @@ export class AskChoices {
     const rejected = exact && receipt.kind === request.kind && receipt.status === 'rejected' &&
       receipt.recorded === true && Boolean(receipt.error?.code);
     const reply = exact && savedChoice(receipt, request, row);
-    if (reply && !this.removed(reply)) this.states.set(key, { reply, changed, notice: 'Answer saved.' });
+    if (reply && !this.removed(reply)) this.states.set(key, { reply, changed, notice: 'Answer saved.', anchor });
     else if (unknown || rejected || reply) {
       // Core has already fenced this choice revision with the newer Ask edit.
       this.states.delete(key);
-    } else this.states.set(key, { request, checkFailed: true });
+    } else this.states.set(key, { request, checkFailed: true, anchor });
     if (this.current()) {
       changed();
       if (reply) this.refresh(row.ask_id);
@@ -116,6 +118,7 @@ export class AskChoices {
 }
 
 const paintRow = new WeakMap();
+const noticeKeys = new WeakMap();
 const choiceLayouts = new WeakMap();
 const choiceObservers = new WeakMap();
 
@@ -153,10 +156,21 @@ function watchChoiceShape(group, chips) {
 }
 
 function showUpdate(doc, key) {
-  for (const group of doc.querySelectorAll('.ask-choice-group')) {
-    const entry = paintRow.get(group);
-    if (entry?.key === key) entry.paint();
-  }
+  const groups = [...doc.querySelectorAll(`[data-choice-key="${CSS.escape(key)}"]`)];
+  const notices = groups.filter(group => paintRow.get(group).words());
+  let keys = noticeKeys.get(doc);
+  if (!keys) noticeKeys.set(doc, keys = new Set());
+  if (notices.length) keys.add(key);
+  else keys.delete(key);
+  const reader = doc.querySelector('#reader:modal');
+  const visible = notices.filter(group => (!reader || reader.contains(group)) && group.getClientRects().length);
+  const preferred = visible.find(group => paintRow.get(group).anchor() === group);
+  const active = preferred ?? visible.find(group => group.contains(doc.activeElement)) ?? visible[0];
+  for (const group of groups) paintRow.get(group).paint(group === active);
+}
+
+export function repaintChoiceNotices(doc) {
+  for (const key of noticeKeys.get(doc) ?? []) showUpdate(doc, key);
 }
 
 function text(doc, words, className = '') {
@@ -200,7 +214,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
-  owner?.learn(row);
+  const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
@@ -214,7 +228,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       chip.type = 'button'; controls.push(chip);
       chip.onclick = event => {
         event.stopPropagation();
-        if (current()) return owner.choose(row, ordinal, () => showUpdate(doc, keyOf(row)));
+        if (current()) return owner.choose(row, ordinal, () => showUpdate(doc, key), group);
       };
     } else chip.setAttribute('aria-disabled', 'true');
     group.append(chip);
@@ -227,7 +241,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       event.stopPropagation();
       if (!current()) return;
       const state = owner.state(row);
-      if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, keyOf(row)));
+      if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
       if (!state?.request && !state?.reply) owner.other(row, other);
     };
     controls.push(other); group.append(other);
@@ -253,7 +267,12 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
   if (otherActionable) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
-    const paint = () => {
+    const words = () => {
+      const state = owner.state(row);
+      if (!edited || !state?.request) return state?.notice ?? '';
+      return state.checkFailed ? 'Couldn’t check the earlier choice. Try again.' : 'The earlier choice is unconfirmed.';
+    };
+    const paint = (active = false) => {
       const state = owner.state(row), ordinal = state?.request?.args.ordinal;
       for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
         const sending = Boolean(state?.busy && ordinal === index);
@@ -264,11 +283,14 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const other = controls.at(-1), check = edited && Boolean(state?.request);
       other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
       other.disabled = Boolean(state?.busy || state?.reply || state?.request && !check);
-      status.textContent = check ? (state.busy ? '' : state.checkFailed ?
-        'Couldn’t check the earlier choice. Try again.' : 'The earlier choice is unconfirmed.') : state?.notice ?? '';
+      const notice = active ? words() : '';
+      if (status.textContent !== notice) status.textContent = notice;
       layout();
     };
-    paintRow.set(group, { key: keyOf(row), paint }); paint();
+    group.dataset.choiceKey = key;
+    paintRow.set(group, { words, anchor: () => owner.state(row)?.anchor?.deref(), paint });
+    paint();
   }
+  if (settled || otherActionable && owner.state(row)) queueMicrotask(() => showUpdate(doc, key));
   return group;
 }
