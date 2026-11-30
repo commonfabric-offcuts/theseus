@@ -52,7 +52,7 @@ try {
       await page.keyboard.press('Escape');
       await picker.waitFor({ state: 'hidden' });
       const line = dossier.locator('.stack-head .stack-tags');
-      await line.waitFor();
+      await line.locator('.stack-tags-more').waitFor();
       const mark = line.getByRole('img', { name: 'Tags', exact: true });
       assert.equal(await mark.getAttribute('width'), '13');
       assert.equal(await mark.locator('path').getAttribute('fill'), 'currentColor');
