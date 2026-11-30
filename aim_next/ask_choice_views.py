@@ -113,5 +113,5 @@ def cover_answers(db, reader, root_id):
             question = json.loads(link["value"])
             answer = _answer(db, reader, ask, link, question)
             if answer is not None:
-            rows.append(_row(question, answer, {"can_choose": False}))
+                rows.append(_row(question, answer, {"can_choose": False}))
     return rows
