@@ -122,6 +122,44 @@ try {
         assert.equal(await dossier.getAttribute('data-fold'), 'open');
         assert.equal(await chevron.evaluate(button => button === document.activeElement), true);
 
+        if (!phone) {
+          const heading = card.locator(':scope > .stack-head');
+          // Give the fixture the tall card and two head positions from the design review.
+          await card.evaluate(node => { node.style.minHeight = '60dvh'; });
+          for (const [y, side] of [[150, 'below'], [700, 'above']]) {
+            await heading.evaluate((head, top) => {
+              const stack = head.closest('.reply-stack');
+              stack.style.position = 'relative';
+              stack.style.top = '0px';
+              stack.style.top = (top - head.getBoundingClientRect().top) + 'px';
+            }, y);
+            await chevron.evaluate(node => node.focus({ preventScroll: true }));
+            await physical(variants[0]);
+            await picker.getByRole('button', { name: 'Novels', exact: true, pressed: true }).waitFor();
+            const [headBox, pickerBox, cardBox] = await Promise.all([
+              heading.boundingBox(), picker.boundingBox(), card.boundingBox(),
+            ]);
+            assert.ok(cardBox.height >= 510, 'the fixture card is tall');
+            assert.ok(Math.abs(pickerBox.x + pickerBox.width - headBox.x - headBox.width) <= 1,
+              'picker and dossier head right edges line up');
+            const expectedTop = side === 'below' ? headBox.y + headBox.height + 4 : headBox.y - pickerBox.height - 4;
+            assert.ok(Math.abs(pickerBox.y - expectedTop) <= 1, `picker sits just ${side} the dossier head`);
+            assert.ok(pickerBox.y >= 8 && pickerBox.y + pickerBox.height <= 852,
+              'the picker, including its chips, fits in the viewport');
+            await page.screenshot({ path: join(out, '1280-light-picker-' + side + '.png'), animations: 'disabled' });
+            (result.headPlacement ??= []).push({ side, headBox, pickerBox, cardHeight: cardBox.height });
+            await page.keyboard.press('Escape');
+            await picker.waitFor({ state: 'hidden' });
+            assert.equal(await chevron.evaluate(button => button === document.activeElement), true);
+          }
+          await card.evaluate(node => {
+            node.style.removeProperty('min-height');
+            const stack = node.closest('.reply-stack');
+            stack.style.removeProperty('top');
+            stack.style.removeProperty('position');
+          });
+        }
+
         await send('agent-primer', { sender: 'aim-ux', join: true, addressees: [actor], body: 'Ready to review.' });
         const internal = await send('agent-root', { sender: 'aim-core', join: true, addressees: ['aim-ux'],
           body: 'Check between agents.' });

@@ -278,9 +278,12 @@ export class MessageMenu {
     const { entry } = selected;
     const foldLine = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : null;
     const trigger = this.moreFor(entry);
-    const anchor = trigger ?? (foldLine?.getClientRects().length ? foldLine : cardIn(entry));
+    const card = cardIn(entry);
+    const head = entry.closest('.reply-stack')?.querySelector('.stack-head');
+    const anchor = trigger ?? [foldLine, head, card.querySelector(':scope > .message-author')]
+      .find(candidate => candidate?.getClientRects().length);
     if (!anchor?.isConnected || !anchor.getClientRects().length) return null;
-    const focusTarget = pageItself(at, this.doc) ? anchor : at;
+    const focusTarget = pageItself(at, this.doc) ? trigger ?? (anchor === foldLine ? foldLine : card) : at;
     return { id: entry.dataset.id, anchor, trigger, focusTarget };
   }
   // Moves the keyboard's place, coarsely, to what a click or tap fell in: the

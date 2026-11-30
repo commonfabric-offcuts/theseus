@@ -220,8 +220,9 @@ selects1. The rail menu uses the same choice writer.
   chips have a check mark. Tab and Shift-Tab cycle through the field, chips,
   Add when shown, and Done. Done, Command-Return, or Escape closes the picker
   and focuses its opener. Chips stay in order while the picker is open.
-  Option-T opens it for the selected dossier. The dossier line shows up to
-  two tag names and how many more it has.
+  Option-T opens it for the selected dossier. When the ⋯ is hidden, the
+  picker aligns with the dossier's head line, or its fold line when folded.
+  The dossier line shows up to two tag names and how many more it has.
 
 ## Writing
 
