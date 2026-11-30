@@ -106,7 +106,10 @@ async function verify(context, facts, run) {
   await cover.getByText(wait.text, { exact: true }).waitFor();
   await cover.getByText(wait.default, { exact: true }).waitFor();
   assert.equal(await cover.getByText('Waits on you', { exact: true }).count(), 2);
-  assert.equal(await cover.getByRole('button').count(), 0);
+  const linkedWait = cover.locator('.cover-wait').filter({ hasText: permission ? goAhead : question });
+  const manualWait = cover.locator('.cover-wait').filter({ hasText: wait.text });
+  assert.equal(await manualWait.getByRole('button').count(), 0);
+  assert.equal(await linkedWait.getByRole('button').count(), permission ? 2 : 3);
   assert.equal(await articles.count(), 2);
   const askCard = articles.nth(1);
   const ask = askCard.getByRole('region', { name: 'Ask' });
@@ -124,14 +127,14 @@ async function verify(context, facts, run) {
     const accent = getComputedStyle(node.querySelector('.answer-in-conversation')).color;
     const choices = [...node.querySelectorAll('span:is(.cover-answer,.reaction-choice,.ask-choice-chip)')];
     const waits = [...node.querySelectorAll('.topic-state.mine')];
-    return { choices: choices.length, waits: waits.length,
+    return { options: node.querySelectorAll(':is(.cover-answer,.reaction-choice,.ask-choice-chip)').length, waits: waits.length,
       quiet: choices.every(choice => {
         const style = getComputedStyle(choice);
         return style.color === quiet && style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
       }),
       accent: waits.every(wait => getComputedStyle(wait).borderTopColor === accent) };
   });
-  assert.ok(presentation.choices > 0 && presentation.waits > 0);
+  assert.ok(presentation.options > 0 && presentation.waits > 0);
   assert.equal(presentation.quiet, true);
   assert.equal(presentation.accent, true);
   assert.equal(reads.length, 1, 'cover and Ask rows arrive with the dossier page');
@@ -140,7 +143,7 @@ async function verify(context, facts, run) {
   const link = where => where.getByRole('link', { name: 'Answer in Conversation', exact: true });
   const dest = node => node.getAttribute('href').then(href => new URL(href, facts.origin).searchParams);
   const coverIds = await Promise.all((await link(cover).all()).map(async anchor => (await dest(anchor)).get('message')));
-  assert.deepEqual(new Set(coverIds), new Set([ids.root, ids.ask]));
+  assert.deepEqual(coverIds, [ids.root]);
   const params = await dest(ask.locator('a.answer-in-conversation'));
   assert.equal(params.get('topic'), facts.topic);
   assert.equal(params.get('message'), ids.ask);
@@ -157,9 +160,9 @@ async function verify(context, facts, run) {
   assert.equal(commands.some(kind => ['message.answer', 'message.choose', 'stack.cover'].includes(kind)), false);
 
   if (run.width === 1280 && run.theme === 'dark' && label === 'Outcome') {
-    await link(cover).and(cover.locator('a[href*=' + JSON.stringify(ids.ask) + ']')).focus();
+    await link(manualWait).focus();
     await page.keyboard.press('Enter');
-    await page.waitForURL(url => url.searchParams.get('topic') === facts.topic && url.searchParams.get('message') === ids.ask);
+    await page.waitForURL(url => url.searchParams.get('topic') === facts.topic && url.searchParams.get('message') === ids.root);
   }
   assert.deepEqual(run.errors, []);
   run.reads = reads;

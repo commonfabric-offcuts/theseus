@@ -140,7 +140,11 @@ function coverHeader(doc, cover, view, context) {
 }
 
 // The cover a message carries, or null: only a dossier's first message carries one.
-export const coverOf = item => currentQuestionCover(item?.acts?.cover ?? null);
+export function coverOf(item) {
+  const { cover, answered_choices } = item?.acts ?? {};
+  const available = answered_choices?.length ? { ...(cover ?? { waiting: [] }), answered_choices } : cover;
+  return currentQuestionCover(available ?? null, item?.topic_id);
+}
 
 // Who a cover's line names, as the reader reads it: "you" for the reader.
 const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
@@ -486,7 +490,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
-    const choices = choiceControls(doc, wait, ctx);
+    const actions = ctx.waitActions?.(wait);
+    const waitContext = actions ? { ...ctx, ...actions } : ctx;
+    const choices = choiceControls(doc, wait, waitContext);
     if (choices) row.append(choices);
     else {
       const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
@@ -499,8 +505,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       }
       row.append(note);
     }
-    const answers = coverAnswers(doc, wait, ctx); if (answers) row.append(answers);
-    if (ctx.readOnly && (wait.actor_id ?? cover.owner) === ctx.viewer) {
+    const answers = coverAnswers(doc, wait, waitContext); if (answers) row.append(answers);
+    if (ctx.readOnly && !actions && (wait.actor_id ?? cover.owner) === ctx.viewer) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       if (message) row.append(answerInConversation(doc, ctx.topicId, message));
     }

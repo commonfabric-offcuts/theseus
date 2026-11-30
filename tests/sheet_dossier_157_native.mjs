@@ -100,7 +100,7 @@ async function verify(context, facts, run) {
   const panel = view.getByRole('region', { name: 'Ask', exact: true });
   await panel.waitFor();
   const cover = view.getByRole('note', { name: 'Dossier cover' });
-  assert.equal(await cover.getByRole('button').count(), 0, 'cover waits stay passive in this slice');
+  assert.equal(await cover.getByRole('button').count(), run.mode === 'ineligible' ? 0 : run.goAhead ? 2 : 3);
 
   if (run.mode === 'ineligible') {
     assert.equal(await panel.getByRole('button').count(), 0);
@@ -116,8 +116,11 @@ async function verify(context, facts, run) {
   assert.equal(await panel.getByRole('link', { name: 'Answer in Conversation' }).count(), 0);
   await panel.getByText('Waiting on you', { exact: true }).waitFor();
   if (run.mode === 'other') {
+    const url = page.url();
     await panel.getByRole('button', { name: 'Other…', exact: true }).press('Enter');
-    await page.waitForURL(url => url.searchParams.get('topic') === facts.topic && url.searchParams.get('message') === askId);
+    await page.waitForFunction(() => document.querySelector('.sheet-dossier-reply textarea')?.readOnly === false);
+    assert.match(await view.locator('#inline-dossier-reply-target').innerText(), /Which route should we check first/);
+    assert.equal(page.url(), url);
     assert.ok(commands.every(command => !['message.choose', 'message.answer'].includes(command.kind)));
     assert.deepEqual(run.errors, []);
     return;
