@@ -1,4 +1,5 @@
 import { omitTitle, searchExcerpt } from './search-excerpt.mjs';
+import { tagMark } from './glyphs.mjs';
 
 // The pencil owns its query and can render only the bounded search answer.
 const GROUP_LABELS = {
@@ -257,7 +258,24 @@ export class PencilSearch {
     const nameMatch = row.kind === 'person' && row.excerpt?.startsWith(row.title + ' ') &&
       row.match.end <= [...row.title].length;
     this.markMatch(title, presentation.title);
-    option.append(title);
+    if (row.kind === 'dossier' && row.tags?.length) {
+      const line = doc.createElement('div');
+      line.className = 'pencil-search-tagged-title';
+      const tags = doc.createElement('span');
+      tags.className = 'pencil-search-tags';
+      const labels = doc.createElement('span');
+      labels.textContent = row.tags.join(', ');
+      labels.title = labels.textContent;
+      tags.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), labels);
+      if (row.more_tags > 0) {
+        const more = doc.createElement('span');
+        more.textContent = `+${row.more_tags}`;
+        more.setAttribute('aria-label', `${row.more_tags} more ${row.more_tags === 1 ? 'tag' : 'tags'}`);
+        tags.append(more);
+      }
+      line.append(title, tags);
+      option.append(line);
+    } else option.append(title);
 
     const dossier = row.kind === 'dossier' || row.kind === 'trash';
     if (row.kind === 'page') {
