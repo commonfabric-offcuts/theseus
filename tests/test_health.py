@@ -1286,6 +1286,25 @@ class CommandLineCase(HealthCase):
 
 @own_cases
 class ReleaseGapCase(PipelineCase):
+    def test_health_release_gap_uses_deployment_order_and_breaks_ties_by_number(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.add('Next review', section='next')
+        self.store.record_release({'release': 170, 'commit': 'a' * 40, 'deployed_at': '2026-11-07T08:00:00+00:00',
+                                   'items': [], 'source': 'backfill'})
+        newer = self.store.record_release({'release': 169, 'commit': 'b' * 40, 'deployed_at': '2026-11-07T09:00:00+00:00',
+                                           'items': [], 'source': 'backfill'})['release']
+        with mock.patch('aim_next.delivery._now_ms', return_value=newer['deployed_ms'] + 5 * 60_000):
+            reading = self.store.view('owner', 'health', {})
+            self.assertEqual(reading['release']['release'], 169)
+            self.assertEqual(reading['release']['minutes_since'], 5)
+            self.assertNotIn('release_gap', reading)
+            self.assertTrue(any(line.startswith('Latest release: 169,') and '5 min ago' in line
+                                for line in report_lines(reading, str)))
+
+            self.store.record_release({'release': 171, 'commit': 'c' * 40, 'deployed_at': '2026-11-07T09:00:00+00:00',
+                                       'items': [], 'source': 'backfill'})
+            self.assertEqual(self.store.view('owner', 'health', {})['release']['release'], 171)
+
     def test_health_flags_a_release_gap_only_while_unshipped_work_waits(self):
         pipeline = self.committed(self.on(ships_in_releases=True))
         self.committed(self.command('pipeline.stages_set', {'stages': [{'stage_id': 'build', 'name': 'Build'},

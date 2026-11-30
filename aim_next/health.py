@@ -57,7 +57,7 @@ from .contract import ACTOR_SEAT_ENDED, Refusal
 from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
-from .releases import RECORDS as _RELEASE_RECORDS
+from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
 from . import owner_signal, runner_faults
 
 
@@ -951,7 +951,7 @@ class Health:
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
             agents.append(item)
-        latest = db.execute(_RELEASE_RECORDS + " ORDER BY releases.number DESC LIMIT 1").fetchone()
+        latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
         release = None
         release_gap = None
         if latest is not None:
