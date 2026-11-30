@@ -11,6 +11,11 @@ const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { cases: [] };
+function pauseRead() {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  return { wait, release };
+}
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
@@ -43,6 +48,12 @@ try {
   await commit({ method: 'stack_act', sender: actor, message_id: pending, kind: 'stack.cover',
     args: { waiting: [{ text: 'Pick a route across the creek', default: 'Take the upper trail' }] } });
   const fresh = await post('Rain gauge readings', { addressees: [actor], read: false });
+  const thumbs = new Map();
+  const react = async message_id => {
+    const thumbed = !thumbs.get(message_id);
+    await commit({ method: 'agent_thumb', sender: actor, message_id, thumbed });
+    thumbs.set(message_id, thumbed);
+  };
   const view = (name, args) => control({ method: 'agent_view', actor, name, args: { topic_id: topic, ...args } });
   const total = (await view('topic_open_dossiers')).counts.open;
   assert.equal(total, 53);
@@ -61,12 +72,17 @@ try {
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/view') requests.push(request.postDataJSON());
     });
-    let releaseMore;
-    const holdMore = new Promise(resolve => { releaseMore = resolve; });
+    let head = pauseRead(), morePages = pauseRead(), failHead = false;
     const name = 'topic_open_dossiers';
+    const roster = request => new URL(request.url()).pathname === '/api/view' && request.postDataJSON().name === name;
     await page.route('**/api/view', async route => {
       const query = route.request().postDataJSON();
-      if (query.name === name && query.args.cursor) await holdMore;
+      if (query.name === name) {
+        if (!query.args.cursor && failHead) {
+          return route.fulfill({ status: 200, json: { error: { code: 'FIXTURE', message: 'The fixture refused this read.' } } });
+        }
+        await (query.args.cursor ? morePages : head)?.wait;
+      }
       await route.continue();
     });
     const box = page.locator('#open-dossiers-popup');
@@ -76,6 +92,31 @@ try {
     const section = id => page.locator(`#messages .reply-stack[data-stack="${id}"]`);
     const snap = suffix => page.screenshot({ path: join(out, key + '-' + suffix + '.png'), animations: 'disabled' });
     const press = locator => phone ? locator.tap() : locator.click();
+    const layout = from => from.evaluate(el => {
+      const status = el.querySelector('.open-dossiers-status');
+      const more = el.querySelector('.open-dossiers-more');
+      const bounds = el.getBoundingClientRect();
+      return { height: bounds.height, bottom: bounds.bottom,
+        rows: el.querySelectorAll('[data-open-dossier]').length,
+        status: status.hidden ? '' : status.textContent,
+        more: more.hidden ? '' : more.textContent };
+    });
+    const refresh = async (from, message, suffix) => {
+      const before = await layout(from);
+      assert.equal(before.status, '');
+      head = pauseRead();
+      const requested = page.waitForRequest(request => roster(request) && !request.postDataJSON().args.cursor);
+      await react(message);
+      await requested;
+      assert.deepEqual(await layout(from), before, 'the rendered surface stays steady during a reaction refresh');
+      if (look === 'bookends') await snap(suffix);
+      const received = page.waitForResponse(response => roster(response.request()));
+      head.release();
+      head = null;
+      await (await received).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return before;
+    };
     const readState = async (id, expected) => {
       await page.waitForFunction(({ id, expected }) => document.querySelector(`#things button[data-open-dossier="${id}"] .open-dossier-mark`)?.dataset.state === expected, { id, expected });
     };
@@ -90,6 +131,10 @@ try {
       assert.ok(Number.parseInt(partial) < total);
       await press(title);
       await box.waitFor();
+      await box.getByText('Loading open dossiers…').waitFor();
+      if (!phone && colorScheme === 'light' && look === 'bookends') await snap('initial-loading');
+      head.release();
+      head = null;
       await row(box, starred).waitFor();
       assert.equal(await box.locator('button[data-open-dossier]').count(), 40);
       assert.equal(await box.getAttribute('open'), '');
@@ -100,22 +145,37 @@ try {
       assert.equal(await row(box, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       if (!phone) assert.ok((await title.boundingBox()).y < (await box.boundingBox()).y);
       await snap('title-list');
+      const popupDuringRefresh = await refresh(box, fresh, 'refresh-popup');
       if (!phone && colorScheme === 'light' && look === 'bookends') {
         const more = box.getByRole('button', { name: `Show ${total - 40} more` });
+        failHead = true;
+        await react(checked);
+        await box.getByText('Could not load open dossiers.').waitFor();
+        assert.equal(await box.locator('button[data-open-dossier]').count(), 40);
+        failHead = false;
+        await box.getByRole('button', { name: 'Try again' }).click();
+        await more.waitFor();
+
+        head = pauseRead();
+        const background = page.waitForRequest(request => roster(request) && !request.postDataJSON().args.cursor);
+        await react(checked);
+        await background;
+        assert.equal((await layout(box)).more, `Show ${total - 40} more`);
         const beforeMore = requests.length;
-        await Promise.all([
-          page.waitForRequest(request => new URL(request.url()).pathname === '/api/view' &&
-            request.postDataJSON().name === name && Boolean(request.postDataJSON().args.cursor)),
-          more.click(),
-        ]);
+        const requestedMore = page.waitForRequest(request => roster(request) && Boolean(request.postDataJSON().args.cursor));
+        await more.click();
         await box.getByText(`Loading ${total - 40} more…`).waitFor();
+        head.release();
+        head = null;
+        await requestedMore;
         await box.locator('.open-dossiers-list').evaluate(list => { list.scrollTop = list.scrollHeight; });
         await snap('loading-more');
         const update = await post('The gauge matches this morning’s reading.', {
           reply_to: fresh, reply_without_quote: 'A new observation for the existing dossier.',
         });
         await section(fresh).locator(`[data-id="${update}"]`).first().waitFor({ state: 'attached' });
-        releaseMore();
+        morePages.release();
+        morePages = null;
         await row(box, roots[0]).waitFor();
         const pages = requests.slice(beforeMore).filter(request => request.name === name);
         const refreshed = pages.findIndex(request => !request.args.cursor);
@@ -128,6 +188,14 @@ try {
         assert.deepEqual(ids, [...firstPage.items, ...nextPage.items].map(row => row.root_id));
         assert.equal(await row(box, decision).locator('.open-dossier-detail').textContent(), 'Feature · Delivered');
         report.paginationRefresh = { count: ids.length, pages: pages.map(request => request.args) };
+        morePages = pauseRead();
+        const replay = page.waitForRequest(request => roster(request) && Boolean(request.postDataJSON().args.cursor));
+        const expanded = await layout(box);
+        await react(checked);
+        await replay;
+        assert.deepEqual(await layout(box), expanded, 'a multi-page refresh preserves all rendered rows');
+        morePages.release();
+        morePages = null;
       }
       await page.keyboard.press('Escape');
       await box.waitFor({ state: 'hidden' });
@@ -141,6 +209,7 @@ try {
       await readState(pending, 'waiting');
       assert.equal(await row(rail, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       await snap('rail');
+      const railDuringRefresh = await refresh(rail, starred, 'refresh-rail');
       if (!phone) {
         const target = row(rail, pending);
         await target.hover();
@@ -161,7 +230,8 @@ try {
       if (colorScheme === 'light' && look === 'bookends') {
         const archiveRoot = phone ? decision : checked;
         if (phone) {
-          releaseMore();
+          morePages?.release();
+          morePages = null;
           const more = rail.locator('.open-dossiers-more').filter({ hasText: `Show ${total - 40} more` });
           await more.tap();
           await row(rail, roots[0]).waitFor();
@@ -193,14 +263,15 @@ try {
         await snap('returned');
       }
       assert.deepEqual(pageErrors, []);
-      report.cases.push({ width, colorScheme, look, total, partial, jumpTop, fresh,
+      report.cases.push({ width, colorScheme, look, total, partial, jumpTop, fresh, popupDuringRefresh, railDuringRefresh,
         rosterReads: requests.filter(request => request.name === name).map(request => request.args) });
     } catch (error) {
       await snap('failure').catch(() => {});
       report.failure = { key, error: error.stack, pageErrors, requests: requests.slice(-24) };
       throw error;
     } finally {
-      releaseMore();
+      head?.release();
+      morePages?.release();
       await context.close();
     }
   }

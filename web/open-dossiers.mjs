@@ -20,7 +20,6 @@ export class OpenDossiers {
     this.atLine = new Set();
     this.countAt = -1;
     this.cursor = null;
-    this.extent = 0;
     this.moreRequest = null;
     this.epoch = 0;
     this.dirty = true;
@@ -73,7 +72,8 @@ export class OpenDossiers {
     more.onclick = () => {
       if (!this.error) this.moreRequest = { offset: this.items.size, focus: null };
       if (this.moreRequest) this.moreRequest.focus = this.doc.activeElement === more ? { list, more } : null;
-      this.load();
+      if (this.busy) this.paint();
+      else this.load();
     };
     box.append(list, note, more);
     const cancelMenu = menuDoor(box, target => target.closest?.('button[data-open-dossier]'),
@@ -139,11 +139,12 @@ export class OpenDossiers {
   }
 
   shown() {
-    if (!this.dirty || this.queued || this.busy || !this.seen()) return;
+    const needsRead = () => this.dirty || this.moreRequest && !this.error;
+    if (!needsRead() || this.queued || this.busy || !this.seen()) return;
     this.queued = true;
     this.win.requestAnimationFrame(() => {
       this.queued = false;
-      if (this.dirty && this.seen()) this.load();
+      if (needsRead() && this.seen()) this.load();
     });
   }
 
@@ -155,15 +156,16 @@ export class OpenDossiers {
     const request = this.moreRequest;
     const append = request && !this.dirty && this.cursor !== null;
     const items = new Map(append ? this.items : []);
-    const want = request ? request.offset + PAGE : Math.max(this.extent, PAGE);
+    const want = request ? request.offset + PAGE : Math.max(this.items.size, PAGE);
     let cursor = append ? this.cursor : null;
     this.error = null;
     this.dirty = false;
     this.busy = true;
     this.paint();
     try {
+      let answer;
       do {
-        const answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current);
+        answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current);
         if (!current()) return;
         if (this.dirty) return;
         if (answer.commit_seq < this.countAt) {
@@ -172,14 +174,14 @@ export class OpenDossiers {
         }
         for (const row of answer.items) items.set(row.root_id, row);
         cursor = answer.next_cursor;
-        this.items = items;
-        this.cursor = cursor;
-        this.setCount(answer.counts.open, answer.commit_seq);
       } while (cursor !== null && items.size < want && this.seen());
       if (cursor !== null && items.size < want) this.dirty = true;
       if (!this.dirty) {
-        this.extent = items.size;
-        this.moreRequest = null;
+        // Keep the displayed extent and controls while replaying its pages.
+        this.items = items;
+        this.cursor = cursor;
+        if (this.moreRequest === request || cursor === null) this.moreRequest = null;
+        this.setCount(answer.counts.open, answer.commit_seq);
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
           focus.list.children[request.offset]?.firstElementChild?.focus();
@@ -246,12 +248,14 @@ export class OpenDossiers {
       rows.delete(id);
     }
     const remaining = Math.max(0, (this.count ?? 0) - this.items.size);
-    const loading = this.busy || Boolean(this.moreRequest) && !this.error;
-    const words = this.error ? 'Could not load open dossiers.' : loading || !this.items.size && this.count === undefined ?
-      remaining && this.items.size ? `Loading ${remaining} more…` : 'Loading open dossiers…' : this.count === 0 ? 'No open dossiers.' : '';
+    const loadingMore = Boolean(this.moreRequest) && !this.error;
+    const loadingFirst = !this.items.size && this.count !== 0 && (this.busy || this.count === undefined);
+    const words = this.error ? 'Could not load open dossiers.' : loadingMore ? `Loading ${remaining} more…` :
+      loadingFirst ? 'Loading open dossiers…' : this.count === 0 ? 'No open dossiers.' : '';
     if (view.words !== words) { view.words = words; showLine(note, words); }
-    more.hidden = loading || !this.error && this.cursor === null;
-    if (!more.hidden) more.textContent = this.error ? 'Try again' : `Show ${remaining} more`;
+    more.hidden = loadingMore || !this.error && this.cursor === null;
+    const moreWords = this.error ? 'Try again' : `Show ${remaining} more`;
+    if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
   }
 
   makeRow(id) {
@@ -337,7 +341,6 @@ export class OpenDossiers {
     this.epoch++;
     this.items.clear();
     this.cursor = null;
-    this.extent = 0;
     this.moreRequest = null;
     this.count = undefined;
     this.countAt = -1;
