@@ -194,6 +194,13 @@ class EffectsRunnerCase(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony')")
             db.execute("INSERT INTO workspace_members VALUES ('w1','tony')")
+        script = self.root / "signal-fixture.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o700)
+        self.save(self.root / "owner-signal.json", {
+            "instance_id": "test-instance", "origin": "https://example.ts.net", "script": str(script),
+        })
+        self.clock.wall = time.time_ns() // 1_000_000 + 1
         created_at = self.clock.wall_ms()
         topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
         with mock.patch("aim_next.topic_state._now_ms", return_value=created_at), \
