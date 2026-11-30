@@ -9,18 +9,19 @@ const EMPTY_UPLOADS = { current: () => [] };
 const TEXT = 'input, textarea, select, [contenteditable]';
 
 export class OutcomePencil {
-  constructor({ api, bootstrap, workspace, search, button, sheet }) {
-    Object.assign(this, { api, bootstrap, workspace, search, button, sheet });
+  constructor({ api, bootstrap, workspace, search, button, sheet, recovery }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
     sheet.setAttribute('data-outcome-pencil', '');
     this.click = () => this.open('conversation');
     this.key = event => {
-      if (this.composer || event.defaultPrevented || !this.workspace() ||
-          event.target?.closest?.(TEXT) || this.document.activeElement?.closest?.(TEXT) ||
-          this.document.querySelector('dialog[open]')) return;
+      if (event.defaultPrevented || !this.workspace() || this.document.querySelector('dialog[open]')) return;
       const mode = pencilShortcut(event, 'conversation');
       if (mode !== 'search' && mode !== 'conversation') return;
+      const active = this.document.activeElement;
+      const fromPurpose = event.code === 'KeyC' && active?.id === 'outcome-purpose-input';
+      if (!fromPurpose && (this.composer || event.target?.closest?.(TEXT) || active?.closest?.(TEXT))) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) {
@@ -34,6 +35,9 @@ export class OutcomePencil {
     this.depart = () => this.dispose();
     this.document.defaultView.addEventListener('pagehide', this.depart, { once: true });
   }
+
+  get sending() { return this.composer?.conversation.sending === true; }
+  get hasUnprotectedWriting() { return this.sending || this.registry?.hasUnprotectedWriting === true; }
 
   available() {
     const available = Boolean(this.workspace());
@@ -69,7 +73,10 @@ export class OutcomePencil {
       status: editor => registry(editor)?.status(editor) ?? '',
       sign: editor => registry(editor)?.saveSign(editor).state,
       savedAt: editor => registry(editor)?.savedTime(editor),
-      needsReview: () => false,
+      reviewState: editor => this.recovery.state(editor),
+      review: (editor, p, opener) => this.recovery.open(editor, opener, p, {
+        registry: this.registry, journal: this.journal, changed: () => composer.paintStatus(), surface: composer,
+      }),
       renderPending: () => {},
       retry: () => this.loadWriting(workspace, composer, matches),
       openConversation: () => this.loadWriting(workspace, composer, matches),
@@ -93,7 +100,8 @@ export class OutcomePencil {
       if (!matches()) { journal.close(); return; }
       this.journal = journal;
       this.registry = new EditorRegistry({ api, bootstrap, journal, present: p => { if (matches()) composer.show(p, { keepOpen: true }); },
-        changed: () => { if (matches()) composer.paintStatus(); }, activity: () => { if (matches()) composer.paintStatus(); } });
+        changed: editor => { if (matches()) { composer.paintStatus(); this.recovery.changed(editor); } },
+        activity: () => { if (matches()) composer.paintStatus(); } });
       await this.registry.initializeInline(room);
     } catch (error) {
       this.registry?.dispose(); this.registry = null;

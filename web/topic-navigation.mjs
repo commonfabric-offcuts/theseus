@@ -263,8 +263,8 @@ export async function reread(pages, read, pageMax = PAGE) {
 // nothing (docs/replies-in-doubt.md, item 547): it is kept, in Core and on this
 // device, and its Review button is there when the reader comes back.
 export class TopicNavigation {
-  constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave }) {
-    Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave }); this.serial = 0;
+  constructor({ registry, topicId, current = topicId ? {kind:'topic',id:topicId} : {kind:'root'}, navigate, navigateTarget, beforeLeave, sending }) {
+    Object.assign(this, { registry, topicId, current, navigate, navigateTarget, beforeLeave, sending }); this.serial = 0;
   }
   cancelPending() { this.serial++; }
   open(topicId, title = topicId) { return this.openTarget({kind:'topic',id:topicId},title); }
@@ -277,20 +277,23 @@ export class TopicNavigation {
     // wait first, in-place-navigation.mjs). Without writing owners there is nothing for it to look at.
     const navigate = (still = () => true) => this.navigateTarget ? this.navigateTarget(structuredClone(destination), still) :
       destination.kind==='topic' ? this.navigate(destination.id, still) : badRoute();
-    const registry = this.registry;
-    // Root/outcome browsing has no writing owners. Creation supplies its own
-    // registered owners before admitting any editable surface.
-    if (!registry) { navigate();return true; }
+    // An outcome only creates its registry once the pencil needs writing.
+    const writing = () => typeof this.registry === 'function' ? this.registry() : this.registry;
+    const registry = writing();
+    if (!registry) {
+      navigate(() => request === this.serial && !writing()?.hasUnprotectedWriting && !this.sending?.());
+      return true;
+    }
     const inline = registry.inline, current = registry.current;
     const snapshots = [...registry.sessions.values()].map(owner => ({ owner, editor: owner.editor, version: owner.editor.localVersion,
       sendIds: JSON.stringify(owner.editor.submissions.map(item => item.id)), needsSave: owner.editor.dirty }));
     const editors = snapshots.map(s => s.editor);
-    const same = () => !registry.disposed && registry.inline === inline && registry.current === current &&
+    const same = () => writing() === registry && !registry.disposed && registry.inline === inline && registry.current === current &&
       registry.sessions.size === snapshots.length &&
       snapshots.every(s => registry.sessions.get(s.editor.key) === s.owner && s.owner?.editor === s.editor && s.editor.localVersion === s.version &&
         JSON.stringify(s.editor.submissions.map(item => item.id)) === s.sendIds);
     const sendGuard = () => {
-      if (registry.hasInFlightSend) throw Error('Wait for the send to finish before changing topics.');
+      if (registry.hasInFlightSend || this.sending?.()) throw Error('Wait for the send to finish before changing topics.');
     };
     // An image Theseus already holds (one the draft names, retained from it) loses nothing when the page leaves,
     // even while this page is still checking it; only an image still on its way to Theseus holds the press.
