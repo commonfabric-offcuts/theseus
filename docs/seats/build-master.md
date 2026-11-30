@@ -31,6 +31,10 @@ only that page is.
   auditor, and cite its result in the ask.
 - Freeze the exact candidate and ask the auditor once. Fix what a hold names;
   ask again with only the delta.
+- Land each item as soon as the auditor approves it. Hold approved items in
+  Wait to combine only when the item words carry the owner's explicit request
+  for a combined release. Land the approved items separately if any other item
+  in the group is still in Build or Review.
 - Land through the landing machine and report Live in the item's topic.
   A database change takes the judged path described in Landing on Dev.
   Rehearse the migration up and back down on a disposable copy of the verified

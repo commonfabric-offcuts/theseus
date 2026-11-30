@@ -119,6 +119,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   if (overloaded(machine)) {
     problems.push(`The Mac is overloaded: its load is ${machine.load[0]} on ${machine.cpus} cores, so everything here may be slow.`);
   }
+  if (typeof answer.release_gap === 'string' && answer.release_gap) problems.push(answer.release_gap);
   return problems;
 }
 
@@ -247,7 +248,8 @@ export function healthLines(answer, { now, feed } = {}) {
       details.push('No release check summary was kept for it.');
     }
     if (release.items.length) details.push(`It shipped pipeline ${release.items.length === 1 ? 'item' : 'items'} ${list(release.items.map(String))}.`);
-    lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}`, details, bad: false });
+    const age = Number.isInteger(release.minutes_since) ? ` · ${count(release.minutes_since)} min ago` : '';
+    lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: `Release ${release.release} went live at ${at(release.deployed_ms, now)}${age}`, details, bad: Boolean(answer.release_gap) });
   } else {
     lines.push({ group: 'This Mac and releases', key: 'release', label: 'Latest release', summary: 'No release is recorded yet', details: [], bad: false });
   }

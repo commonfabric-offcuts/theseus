@@ -19,6 +19,7 @@ from aim_next.health import FAILING_AFTER, HANDOVER_MS, WHY, machine_load as _re
 from aim_next.profile import write_profile
 from aim_next.runner import RunnerError
 from test_hosted_schedule import OTHER_THREAD, THREAD
+from test_pipeline_steering import PipelineCase
 from test_wake_contract import HostedFixture, own_cases
 
 
@@ -1281,3 +1282,41 @@ class CommandLineCase(HealthCase):
                         "a stopped runner that is not red is not a problem")
         answer["red"] = ["runner"]
         self.assertEqual(report_lines(answer, str)[1], "  - The agent runner is stopped at 1000, so no wakes are going out.")
+
+
+@own_cases
+class ReleaseGapCase(PipelineCase):
+    def test_health_flags_a_release_gap_only_while_unshipped_work_waits(self):
+        pipeline = self.committed(self.on(ships_in_releases=True))
+        self.committed(self.command('pipeline.stages_set', {'stages': [{'stage_id': 'build', 'name': 'Build'},
+                                                                       {'stage_id': 'wait', 'name': 'Wait'}]},
+                                    {'workspace_id': 'w1'}, {'pipeline_revision': pipeline['pipeline_revision']}))
+        waiting = self.add('Approved field notes', section='now', size='small')
+        self.build_topic('gap-piece')
+        self.committed(self.command('pipeline.piece_start', {'numbers': [waiting], 'topic_id': 'gap-piece', 'stage_id': 'wait'},
+                                    {'workspace_id': 'w1'}))
+        first = self.store.record_release({'release': 1, 'commit': 'a' * 40, 'deployed_at': '2026-11-07T08:00:00+00:00',
+                                           'items': [], 'source': 'backfill'})['release']
+
+        def read(deployed, minutes, actor='owner'):
+            with mock.patch('aim_next.delivery._now_ms', return_value=deployed + minutes * 60_000):
+                return self.store.view(actor, 'health', {})
+
+        for minutes in (39, 40):
+            quiet = read(first['deployed_ms'], minutes)
+            self.assertNotIn('release_gap', quiet)
+            self.assertEqual(quiet['release']['minutes_since'], minutes)
+        warned = read(first['deployed_ms'], 41)
+        warning = 'No release in 41 min; 1 approved item waiting'
+        self.assertEqual(warned['release_gap'], warning)
+        self.assertEqual(warned['release']['minutes_since'], 41)
+        self.assertIn('  - ' + warning, report_lines(warned, str))
+        self.assertTrue(any('41 min ago' in line for line in report_lines(warned, str)))
+        self.assertNotIn('release_gap', read(first['deployed_ms'], 41, actor='outsider'))
+
+        second = self.store.record_release({'release': 2, 'commit': 'b' * 40, 'deployed_at': '2026-11-07T09:00:00+00:00',
+                                            'items': [waiting], 'source': 'deploy'})['release']
+        self.add('Later review', section='later')
+        self.assertNotIn('release_gap', read(second['deployed_ms'], 41))
+        self.add('Next review', section='next')
+        self.assertEqual(read(second['deployed_ms'], 41)['release_gap'], 'No release in 41 min; 0 approved items waiting')
