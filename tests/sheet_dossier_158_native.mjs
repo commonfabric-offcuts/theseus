@@ -69,9 +69,10 @@ async function verify(context, facts, run) {
   const kind = run.goAhead ? 'message.answer' : 'message.choose';
   const lost = run.mode === 'lost-go-ahead';
   const retry = run.mode === 'retry-go-ahead';
+  const lostChoice = run.mode === 'lost-choice-edit';
   let holdDossier = false;
   let askId, edit;
-  if (lost || retry || run.mode === 'other') await page.route('**/api/view', async route => {
+  if (lost || retry || lostChoice || run.mode === 'other') await page.route('**/api/view', async route => {
     const request = route.request().postDataJSON();
     if (holdDossier && request.name === 'topic_messages' && request.args?.dossier_id)
       await showDossier.promise;
@@ -83,6 +84,7 @@ async function verify(context, facts, run) {
     if (request.kind === kind && run.mode !== 'ineligible') {
       selection.resolve(request);
       await release.promise;
+      if (lostChoice) return route.abort('connectionreset');
       if (lost) {
         holdDossier = true;
         try {
@@ -153,10 +155,18 @@ async function verify(context, facts, run) {
     }
     await page.mouse.move(0, 0);
   }
-  if (run.mode === 'other') {
+  if (run.mode === 'other' || lostChoice) {
     let newest;
     const target = view.locator('#inline-dossier-reply-target');
     await target.filter({ hasText: questionText }).waitFor();
+    let savedChoice;
+    if (lostChoice) {
+      await messageChoice.click();
+      savedChoice = await selection.promise;
+      assert.equal(savedChoice.target.message_id, askId);
+      release.resolve();
+      await cover.getByRole('status').filter({ hasText: /Answer unconfirmed/ }).waitFor();
+    }
     const revised = 'Which trail should we walk together?';
     const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',
       message_id: askId, body: '> This follows up on the whole dossier.\n\n' + revised });
@@ -193,6 +203,22 @@ async function verify(context, facts, run) {
     await status.getByText('Saved to Theseus', { exact: true }).waitFor();
     const url = page.url();
     assert.equal(await cover.getByRole('button', { name: options[0], exact: true }).count(), 0);
+    if (lostChoice) {
+      const check = cover.getByRole('button', { name: 'Check answer', exact: true });
+      assert.equal(await cover.getByRole('button', { name: 'Other…', exact: true }).count(), 0);
+      await check.scrollIntoViewIfNeeded();
+      const capture = out + '/check-answer-' + run.width + '-' + run.theme + '.png';
+      await page.screenshot({ path: capture, animations: 'disabled' });
+      captures.push(capture);
+      const checked = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+        response.request().postDataJSON()?.name === 'operation');
+      await check.click();
+      const response = await checked;
+      assert.deepEqual(response.request().postDataJSON().args, { operation_id: savedChoice.operation_id });
+      assert.deepEqual(await response.json(), { instance_id: facts.instance_id, operation_id: savedChoice.operation_id,
+        status: 'unknown', recorded: false });
+      assert.equal(await cover.getByRole('button', { name: options[0], exact: true }).count(), 0);
+    }
     const otherReply = cover.getByRole('button', { name: 'Other…', exact: true });
     await otherReply.scrollIntoViewIfNeeded();
     const capture = out + '/edited-ask-' + run.width + '-' + run.theme + '.png';
@@ -224,7 +250,8 @@ async function verify(context, facts, run) {
     assert.equal(message.body, words);
     assert.equal(message.topic_id, facts.topic);
     assert.equal((await editor(newest)).draft?.body, 'Keep this separate draft.');
-    assert.ok(commands.every(command => !['message.choose', 'message.answer'].includes(command.kind)));
+    assert.deepEqual(commands.filter(command => ['message.choose', 'message.answer'].includes(command.kind)),
+      lostChoice ? [savedChoice] : []);
     assert.deepEqual(run.errors, []);
     return;
   }
@@ -302,6 +329,8 @@ try {
     ['topic=t1', 'workspace=w1'].map((route, index) => ({ width, theme, route, goAhead: (theme === 'dark') === Boolean(index) }))));
   const extra = ['ineligible', 'stale', 'other'].map(mode => ({ width: 1280, theme: 'light', route: 'topic=t1', mode }));
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'other' });
+  extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'lost-choice-edit' },
+    { width: 1280, theme: 'light', route: 'topic=t1', mode: 'lost-choice-edit' });
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });
