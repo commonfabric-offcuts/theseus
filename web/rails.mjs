@@ -31,7 +31,7 @@ shell.extend((doc, win) => {
       if (!items.length) return;
       hotkeys.menu=openMessageMenu({anchor:row,at,items,label:'Rail item',sheet:true,doc,win});
       hotkeys.decorateMenu(hotkeys.menu,items,at);
-    });
+    }, { clearSecondarySelection: true });
   }
   const outline = doc.getElementById('outline'), things = doc.getElementById('things');
   if (outline) {
