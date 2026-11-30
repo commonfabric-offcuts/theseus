@@ -24,7 +24,7 @@ const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
 
 // The inline DOM adapter shares the existing registry/session/upload owners.
-// It has no source body, note editor, storage or retry scheduler of its own.
+// It has no source body, note editor or retry scheduler of its own.
 export class InlineComposer {
   constructor(callbacks, { root = document.querySelector('#inline-composer'), prefix = 'inline-', cardReply = false, outcome = false } = {}) {
     this.callbacks = callbacks; this.root = root; this.prefix = prefix; this.cardReply = cardReply; this.outcome = outcome;
@@ -40,7 +40,15 @@ export class InlineComposer {
     this.$('note-page')?.addEventListener('change', () => {
       const value = this.$('note-page').value;
       if (!this.admits() || this.pageBusy() || value && !this.notePages.some(page => page.id === value)) return;
-      this.noteTarget = value; this.paintStatus();
+      this.noteTarget = value;
+      this.noteChoiceOpening = this.opening;
+      const key = this.notePageKey();
+      if (key) try {
+        const storage = this.root.ownerDocument.defaultView.localStorage;
+        if (value) storage.setItem(key, value);
+        else storage.removeItem(key);
+      } catch {}
+      this.paintStatus();
     });
     this.kinds = outcome ? [] : ['message', 'note-card'];
     if (outcome) for (const kind of ['message', 'note-card']) this.$('kind-' + kind).hidden = true;
@@ -278,6 +286,11 @@ export class InlineComposer {
     this.drawEditor();
     Promise.resolve(this.callbacks.edit(editor, p)).catch(error => this.notice(error, p, editor));
   }
+  notePageKey() {
+    const { instanceId, actor, topicId } = this.editor?.context ?? {};
+    if (this.cardReply || this.outcome || !instanceId || !actor || !topicId) return null;
+    return 'aim-next.pencil-note-page.' + JSON.stringify([instanceId, actor, topicId]);
+  }
   async loadNotePages() {
     if (!this.callbacks.notebook?.pages) return;
     const p = this.presentation, editor = this.editor, opening = this.opening;
@@ -286,7 +299,17 @@ export class InlineComposer {
     try {
       const pages = await this.callbacks.notebook.pages();
       if (!this.admits(p, editor) || this.opening !== opening || this.noteReading !== reading) return;
-      this.notePages = pages; this.paintKind();
+      this.notePages = pages;
+      // A page read may finish after someone used the picker in this opening.
+      if (this.noteChoiceOpening !== opening) {
+        this.noteChoiceOpening = opening;
+        const key = this.notePageKey();
+        if (key) try {
+          const saved = this.root.ownerDocument.defaultView.localStorage.getItem(key);
+          if (pages.some(page => page.id === saved)) this.noteTarget = saved;
+        } catch {}
+      }
+      this.paintKind();
     } catch (error) {
       if (this.admits(p, editor) && this.opening === opening && this.kind === 'note-card') this.notice(Error('Notebook pages could not be read.', { cause: error }), p, editor);
     } finally { if (this.noteReading === reading) this.noteReading = null; }

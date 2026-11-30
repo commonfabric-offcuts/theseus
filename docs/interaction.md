@@ -364,6 +364,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   An outcome’s home pencil has Search and Conversation. On that page,
   Option-C, Option-D and Option-M all open Conversation.
   The writing tabs share a field and keep its selection and Notebook destination.
+  The topic pencil remembers the Notebook page you pick in this browser, for
+  your account and that topic. Note restores it once the page list loads.
+  Picking New page forgets the choice. Note starts on New page when the
+  remembered page is unavailable.
   Search keeps its own query. Up and Down select a result and Return opens it.
   Pages and cards open in the Notebook sheet, files go to their source, people
   go to their Team entry, and saved links open in a new tab. A complete group
