@@ -401,7 +401,7 @@ class Conversation:
             if isinstance(ref, dict) and ref.get("kind") == "cover":
                 self._validate_cover_quote(db, actor, topic_id, snapshot.get("reply_to"), quote, private)
                 continue
-            source = self._source(db, actor, ref)
+            source = self._source(db, actor, ref, for_quote=True)
             excerpt = _body(quote.get("excerpt", ""))
             if not excerpt:
                 raise Refusal("INVALID_QUOTE", "The excerpt must preserve the referenced source's words")
@@ -472,8 +472,11 @@ class Conversation:
         # would. An agent's deliveries are its work, which it acknowledges
         # itself (delivery.ack), so its replies settle nothing.
         if snapshot.get("reply_to") and self._actor(db, actor)["kind"] == "human":
-            answered = db.execute("SELECT d.* FROM deliveries d CROSS JOIN delivery_groups g ON g.id=d.group_id "
-                                  "WHERE d.message_id=? AND d.recipient_id=? AND d.revision=1 AND d.state='pending' AND g.active=1",
+            # A human cannot receive the synthetic answer delivery for an agent's Ask.
+            answered = db.execute("SELECT d.* FROM deliveries d INDEXED BY ordinary_message_delivery "
+                                  "CROSS JOIN delivery_groups g ON g.id=d.group_id "
+                                  "WHERE d.message_id=? AND d.recipient_id=? AND d.answer_id IS NULL "
+                                  "AND d.revision=1 AND d.state='pending' AND g.active=1",
                                   (snapshot["reply_to"], actor)).fetchone()
             if answered is not None:
                 self._acknowledge(db, actor, answered)
@@ -559,35 +562,44 @@ class Conversation:
         except Refusal:
             # An addressed recipient can read precisely the delivered source;
             # this does not enroll them or grant all of the topic's history.
-            if not db.execute("SELECT 1 FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id WHERE d.message_id=? AND d.recipient_id=? AND r.reason='addressed'", (row["id"], actor)).fetchone():
+            if not db.execute("SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
+                              "CROSS JOIN delivery_reasons r ON r.delivery_id=d.id "
+                              "WHERE d.message_id=? AND d.recipient_id=? AND d.answer_id IS NULL AND r.reason='addressed'",
+                              (row["id"], actor)).fetchone():
                 raise Refusal("FORBIDDEN", "No readable source")
         return row
 
-    def _source(self, db, actor, ref, *, include_edit_echo=False):
+    def _source(self, db, actor, ref, *, include_edit_echo=False, for_quote=False):
         if isinstance(ref, dict) and ref.get("kind") == "memory":
             return self._memory_source(db, actor, ref)
         if not isinstance(ref, dict) or ref.get("kind") != "message":
             raise Refusal("INVALID_SOURCE", "Unsupported source reference")
         # Reach comes first, so a reader who may not read it is refused FORBIDDEN, held or not.
         identity = self._message_access(db, actor, ref.get("id"))
-        row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,m.reply_to,m.exchange_id,m.sent_ms,m.intent,"
-                         "m.private_to,m.go_ahead,a.kind AS author_kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (identity["id"],)).fetchone()
+        message_id = identity["id"]
         # A message its author has open in Edit is held from agents: its words, attachments and quotes are left out
         # (docs/message-edit.md). The hold is decided here, before any words are read, so commands and open_media,
         # which run outside a view, are held too.
         if reading.get() is not None:
-            held = withheld(row["id"])
+            held = withheld(message_id)
         else:
             from .delivery import _now_ms
-            held = self._actor(db, actor)["kind"] == "agent" and is_held(db, row["id"], _now_ms())
+            held = self._actor(db, actor)["kind"] == "agent" and is_held(db, message_id, _now_ms())
         # The latest words, their revision (1 when never edited) and when they were edited (message_edit.py).
-        body, current, edited_ms = current_words(db, row["id"])
-        quotes = [] if held else self._source_quotes(db, actor, json.loads(row["quotes"]))
-        # For a person who had read words its agent author has since changed, those words, struck through (item 614).
-        seen = None if held or current <= 1 else struck(db, actor, row["id"], current, current_words(db, row["id"], plain=True)[0])
+        body, current, edited_ms = current_words(db, message_id)
         echo_number = ref.get("edit_echo_revision")
         if "edit_echo_revision" in ref and (type(echo_number) is not int or not 2 <= echo_number <= current):
             raise Refusal("INVALID_ARGUMENT", "Choose an existing edited revision")
+        if for_quote:
+            # Sending needs source words and access, without projecting reader state inside the write.
+            return {"source_ref": {"kind": "message", "id": message_id}, "author": identity["author_id"],
+                    "body": "" if held else body, "revision": current, "withheld": held,
+                    **whispers.whisper_fields(identity)}
+        row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,m.reply_to,m.exchange_id,m.sent_ms,m.intent,"
+                         "m.private_to,m.go_ahead,a.kind AS author_kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
+        quotes = [] if held else self._source_quotes(db, actor, json.loads(row["quotes"]))
+        # For a person who had read words its agent author has since changed, those words, struck through (item 614).
+        seen = None if held or current <= 1 else struck(db, actor, message_id, current, current_words(db, message_id, plain=True)[0])
         echo = (edit_echo_for_source(db, actor, row, current, echo_number)
                 if include_edit_echo and current > 1 and not held and not removal_value(db, row["id"]) else None)
         result = {"instance_id": self.instance_id, "source_ref": {"kind": "message", "id": row["id"]},
