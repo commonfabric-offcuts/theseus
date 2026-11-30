@@ -88,7 +88,7 @@ test('the lead chart shows the highest audit round and excludes unknown releases
   const stop = (chart, release) => chart.querySelectorAll('g').find(mark => mark.getAttribute('data-release') === release);
   const svgPart = (group, tag, style) => group.querySelectorAll(tag).find(node => node.getAttribute('class') === style);
   assert.equal(lead.querySelector('.release-chart-audit-caption').text,
-    'First pass: 9 of the last 10 releases · 10 of 11 shown');
+    'First pass: 7 of 8 recent releases · 10 of 11 shown');
   assert.equal(gap.querySelector('.release-chart-audit-caption'), null);
   assert.deepEqual(lead.querySelector('.release-chart-audit-legend').children.map(key => key.textContent),
     ['Held at audit; the ring counts its rounds', 'Solid: passed first time', 'Outline: audit history unavailable']);

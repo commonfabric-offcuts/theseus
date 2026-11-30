@@ -157,7 +157,7 @@ function auditCaption(doc, rounds) {
   const caption = doc.createElement('span');
   caption.className = 'release-chart-audit-caption';
   const known = rounds.filter(round => round !== null);
-  const sample = known.slice(-10);
+  const sample = rounds.slice(-10).filter(round => round !== null);
   const firstPass = values => values.filter(round => round === 1).length;
   const recent = doc.createElement('strong');
   const sampleLabel = sample.length === 10 ? 'the last 10 releases' :
