@@ -57,6 +57,10 @@ queue after the exit receipt, the live release record and runner health
 agree. On a redone turn, find the worker's `landing-*.log` and `.exit`
 receipt in the landing folder before starting another attempt.
 
+The fresh-backup rehearsal checks a stack position on the newest dossier
+root the landing seat can read. `rehearsal_topic` limits that search to one
+topic. The rehearsal fails with a specific reason if it finds no readable root.
+
 ## Schema changes
 
 Use the judged path. Rehearse the migration up and back down on a disposable
