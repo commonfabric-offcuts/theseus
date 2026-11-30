@@ -19,6 +19,7 @@ export class OpenDossiers {
     this.sections = new Map();
     this.atLine = new Set();
     this.countAt = -1;
+    this.listCount = undefined;
     this.cursor = null;
     this.moreRequest = null;
     this.epoch = 0;
@@ -180,6 +181,7 @@ export class OpenDossiers {
         // Keep the displayed extent and controls while replaying its pages.
         this.items = items;
         this.cursor = cursor;
+        this.listCount = answer.counts.open;
         if (this.moreRequest === request || cursor === null) this.moreRequest = null;
         this.setCount(answer.counts.open, answer.commit_seq);
         const focus = request?.focus;
@@ -247,11 +249,11 @@ export class OpenDossiers {
       item.remove();
       rows.delete(id);
     }
-    const remaining = Math.max(0, (this.count ?? 0) - this.items.size);
+    const remaining = Math.max(0, (this.listCount ?? 0) - this.items.size);
     const loadingMore = Boolean(this.moreRequest) && !this.error;
     const loadingFirst = !this.items.size && this.count !== 0 && (this.busy || this.count === undefined);
     const words = this.error ? 'Could not load open dossiers.' : loadingMore ? `Loading ${remaining} more…` :
-      loadingFirst ? 'Loading open dossiers…' : this.count === 0 ? 'No open dossiers.' : '';
+      loadingFirst ? 'Loading open dossiers…' : !this.items.size && this.count === 0 ? 'No open dossiers.' : '';
     if (view.words !== words) { view.words = words; showLine(note, words); }
     more.hidden = loadingMore || !this.error && this.cursor === null;
     const moreWords = this.error ? 'Try again' : `Show ${remaining} more`;
@@ -343,6 +345,7 @@ export class OpenDossiers {
     this.cursor = null;
     this.moreRequest = null;
     this.count = undefined;
+    this.listCount = undefined;
     this.countAt = -1;
     this.busy = false;
     this.dirty = true;

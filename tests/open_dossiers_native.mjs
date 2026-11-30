@@ -95,8 +95,7 @@ try {
     const layout = from => from.evaluate(el => {
       const status = el.querySelector('.open-dossiers-status');
       const more = el.querySelector('.open-dossiers-more');
-      const bounds = el.getBoundingClientRect();
-      return { height: bounds.height, bottom: bounds.bottom,
+      return { height: el.getBoundingClientRect().height,
         rows: el.querySelectorAll('[data-open-dossier]').length,
         status: status.hidden ? '' : status.textContent,
         more: more.hidden ? '' : more.textContent };
