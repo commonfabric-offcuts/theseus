@@ -194,6 +194,13 @@ class EffectsRunnerCase(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony')")
             db.execute("INSERT INTO workspace_members VALUES ('w1','tony')")
+        script = self.root / "signal-fixture.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o700)
+        self.save(self.root / "owner-signal.json", {
+            "instance_id": "test-instance", "origin": "https://example.ts.net", "script": str(script),
+        })
+        self.clock.wall = time.time_ns() // 1_000_000 + 1
         created_at = self.clock.wall_ms()
         topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
         with mock.patch("aim_next.topic_state._now_ms", return_value=created_at), \
@@ -202,7 +209,8 @@ class EffectsRunnerCase(unittest.TestCase):
                                   target={"topic_id": "t1"}, expected={"topic_revision": topic["version"]})
         self.assertEqual(result["status"], "committed", result)
         self.wait.stop_at = 65
-        sender = SimpleNamespace(origin="https://example.ts.net", advance=mock.Mock(side_effect=[None, "sent"]))
+        settings = self.api().SignalTransport.configured(self.profile).settings
+        sender = SimpleNamespace(settings=settings, advance=mock.Mock(side_effect=[None, "sent"]))
         self.assertEqual(self.loop(owner_signal=sender)["status"], "stopped")
         self.assertEqual(sender.advance.call_count, 2)
         first = sender.advance.call_args_list[0].args

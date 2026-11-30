@@ -8,11 +8,13 @@ from urllib.parse import urlencode
 
 from .contract import READABLE, _json
 from .message_edit import words
+from .owner_signal_transport import sender_settings
 from .whispers import VISIBLE
 
 
 RECIPIENT = "tony"
 BATCH_MS = 60_000
+MAX_NOTICE_AGE_MS = 24 * 60 * 60 * 1000
 SIGNAL_LIMIT = 650  # The board account's signal-fyi.sh limit.
 NOTICE = "owner_signal.notice."
 PENDING = "owner_signal.pending."
@@ -41,8 +43,22 @@ def _record(db, notice_id, topic_id, message_id, author, now):
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
 
 
-def record_ask(db, topic_id, message_id, author, recipients, now):
-    if author != RECIPIENT and RECIPIENT in recipients:
+def active_sender(db_path, instance_id):
+    try:
+        return sender_settings(db_path, instance_id)
+    except (OSError, ValueError):
+        return None
+
+
+def matching_sender(db_path, instance_id, revision):
+    if revision is None:
+        return None
+    sender = active_sender(db_path, instance_id)
+    return sender if sender and sender.revision == revision else None
+
+
+def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
+    if author != RECIPIENT and RECIPIENT in recipients and active_sender(db_path, instance_id) is not None:
         _record(db, "ask:" + message_id, topic_id, message_id, author, now)
 
 
@@ -121,7 +137,7 @@ def next_due(db, now):
     return min(deadlines, default=None)
 
 
-def _visible_notices(db, ids, is_actionable):
+def _visible_notices(db, ids, is_actionable, cutoff):
     """Read the current, actionable sources in original batch order."""
     rows = db.execute(
         "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,"
@@ -132,8 +148,8 @@ def _visible_notices(db, ids, is_actionable):
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
         "WHERE m.private_to IS NULL AND t.archived=0 AND t.replaced_by IS NULL "
         "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND enabled=1) AND " + READABLE
-        + " AND " + VISIBLE + " ORDER BY i.key",
-        {"ids": _json(ids), "notice": NOTICE, "actor": RECIPIENT},
+        + " AND " + VISIBLE + " AND json_extract(n.value,'$.queued_ms')>=:cutoff ORDER BY i.key",
+        {"ids": _json(ids), "notice": NOTICE, "actor": RECIPIENT, "cutoff": cutoff},
     )
     return [
         dict(json.loads(row["notice"]), topic_id=row["topic_id"], author_id=row["author_id"],
@@ -143,8 +159,8 @@ def _visible_notices(db, ids, is_actionable):
     ]
 
 
-def _current_body(db, batch, origin, is_actionable):
-    notices = _visible_notices(db, batch["notice_ids"], is_actionable)
+def _current_body(db, batch, origin, is_actionable, cutoff):
+    notices = _visible_notices(db, batch["notice_ids"], is_actionable, cutoff)
     if notices:
         ids, body = format_batch(notices, origin)
         if (ids, body) == (batch["notice_ids"], batch["body"]):
@@ -152,11 +168,12 @@ def _current_body(db, batch, origin, is_actionable):
     return None
 
 
-def startable_body(db, batch_id, attempt, origin, is_actionable):
+def startable_body(db, batch_id, attempt, sender, is_actionable, cutoff):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (ACTIVE + batch_id,)).fetchone()
     batch = json.loads(row[0]) if row else None
-    if batch and batch["state"] == "sending" and batch["attempt"] == attempt:
-        return _current_body(db, batch, origin, is_actionable)
+    if (batch and batch["state"] == "sending" and batch["attempt"] == attempt
+            and batch.get("sender_revision") == sender.revision):
+        return _current_body(db, batch, sender.origin, is_actionable, cutoff)
     return None
 
 
@@ -165,14 +182,15 @@ def _retire(db, notice_id):
     _write(db, NOTICE + notice_id, {"id": notice_id, "retired": True})
 
 
-def claim(db, now, origin, is_actionable):
+def claim(db, now, sender, is_actionable, cutoff):
     """Resume the captured attempt or transactionally bind a new batch."""
     active = _active(db)
     batch = next((b for b in active if b["state"] == "sending"), None)
     if batch:
         # The old worker may already own this attempt. Preserve its immutable
-        # payload for reconciliation, but never launch it again with stale text.
-        if _current_body(db, batch, origin, is_actionable) is None:
+        # payload for reconciliation. Launch only with the captured settings and words.
+        if (batch.get("sender_revision") != sender.revision
+                or _current_body(db, batch, sender.origin, is_actionable, cutoff) is None):
             return dict(batch, allow_start=False), False
         return batch, False
     batch = min((b for b in active if b["state"] == "retry" and b["due_ms"] <= now),
@@ -181,15 +199,18 @@ def claim(db, now, origin, is_actionable):
         notice_ids = batch["notice_ids"]
     else:
         oldest = oldest_notice(db)
-        if oldest is None or oldest + BATCH_MS > now:
+        if oldest is None or (oldest >= cutoff and oldest + BATCH_MS > now):
             return None, False
         lower = _range(PENDING)[0]
-        upper = f"{PENDING}{oldest + BATCH_MS:019d}."
+        # Drain expired entries in bounded batches so an old timestamp
+        # cannot start the grouping window for fresh notices.
+        end = cutoff if oldest < cutoff else oldest + BATCH_MS
+        upper = f"{PENDING}{end:019d}."
         queued = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 32",
                             (lower, upper)).fetchall()
         notice_ids = [row[1] for row in queued]
 
-    notices = _visible_notices(db, notice_ids, is_actionable)
+    notices = _visible_notices(db, notice_ids, is_actionable, cutoff)
     retired = set(notice_ids) - {notice["id"] for notice in notices}
     for notice_id in retired:
         _retire(db, notice_id)
@@ -200,7 +221,7 @@ def claim(db, now, origin, is_actionable):
             db.executemany("DELETE FROM metadata WHERE key=?", [(row[0],) for row in queued])
         return None, True
 
-    ids, body = format_batch(notices, origin)
+    ids, body = format_batch(notices, sender.origin)
     if batch:
         # A moved message can have a longer URL. Preserve any excess sources in
         # the queue rather than dropping a link that no longer fits this batch.
@@ -210,7 +231,8 @@ def claim(db, now, origin, is_actionable):
         batch = dict(id=uuid.uuid4().hex, attempt=0, sent_ms=None, reason=None)
         consumed = retired | set(ids)
         db.executemany("DELETE FROM metadata WHERE key=?", [(key,) for key, ref in queued if ref in consumed])
-    batch.update(notice_ids=ids, body=body, state="sending", attempt=batch["attempt"] + 1, due_ms=now)
+    batch.update(notice_ids=ids, body=body, sender_revision=sender.revision,
+                 state="sending", attempt=batch["attempt"] + 1, due_ms=now)
     _write(db, ACTIVE + batch["id"], batch)
     return batch, True
 
