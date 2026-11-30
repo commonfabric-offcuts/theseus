@@ -58,7 +58,7 @@ from .database_contention import longest_write
 from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import RECORDS as _RELEASE_RECORDS
-from . import runner_faults
+from . import owner_signal, runner_faults
 
 
 # Attempts that got through: a notice in the agent's chat, an earlier one leading there, the agent
@@ -645,6 +645,8 @@ class Health:
         from .wake_health import PARKED_AFTER
         routes = self._health_routes(db) if routes is None else routes
         reds = {}
+        if owner_signal.has_retry(db):
+            reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
         light = dict(self._runner_light(db, now))
         if not light["live"]:
             red, tell = True, now  # a recorded fault is told at once
@@ -934,7 +936,7 @@ class Health:
         return {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
                 "failing_after": FAILING_AFTER, "release": release, "machine": (self._machine or machine_load)(), "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now),
-                "longest_database_write": longest_write(self.path)}
+                "longest_database_write": longest_write(self.path), "owner_signal": owner_signal.health(db)}
 
 
 def report_lines(answer, at):
@@ -960,6 +962,13 @@ def report_lines(answer, at):
     problems = []
     if "runner" in red:
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
+    signal = answer.get("owner_signal") or {}
+    retrying = signal.get("retrying", 0)
+    unconfirmed = signal.get("unconfirmed", 0)
+    if "owner_signal" in red and retrying:
+        retry = _count(retrying, "message", "messages") + " will try again"
+        uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
+        problems.append(f"Signal to Tony: {retry}{uncertain}.")
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
         if failing:
@@ -983,6 +992,19 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    signal_summary = [
+        f"{number:,} {words}" for number, words in (
+            (signal.get("queued", 0), "waiting to send"), (signal.get("sending", 0), "sending"),
+            (retrying, "will try again"), (unconfirmed, "may not have arrived"),
+        ) if number
+    ]
+    if signal_summary:
+        lines.append("Signal to Tony: " + " · ".join(signal_summary))
+        if retrying:
+            lines.append("  Signal refused it. It tries again by itself, waiting longer each time, up to an hour.")
+        if unconfirmed:
+            lines.append("  Signal didn't say whether it arrived, so it isn't sent again, in case you'd get it twice. "
+                         "If it's not on your phone, everything it said is on the board.")
     prior = runner.get("prior")
     if prior:
         ended = when(prior.get("ended_ms"), "at")

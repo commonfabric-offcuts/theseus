@@ -9,7 +9,7 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, organises, _body, _iden
 from .delivery import _now_ms
 from .responsibility import responsibility_note
 from .work import OTHER_MESSAGE, work_by_topic
-from . import whispers, root_posts
+from . import whispers, root_posts, owner_signal
 from .standing_conversation import open_items_clause
 from .topic_state import derived_conversation
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
@@ -518,6 +518,8 @@ class Conversation:
             if intent == "ask":
                 waited += self._ask(db, topic, actor, message_id, sent_ms, snapshot["addressees"])
         if not record_only:
+            if intent == "ask":
+                owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms)
             self._sync_linked_attention(db, topic, actor)
         version = self._touch_topic(db, topic)
         for question in superseded:

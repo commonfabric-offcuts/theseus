@@ -5,7 +5,7 @@ import os
 import sqlite3
 import uuid
 
-from . import delivery
+from . import delivery, owner_signal
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold
@@ -842,6 +842,9 @@ class Runner:
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
+                    due = owner_signal.next_due(db, delivery._now_ms())
+                    if due is not None:
+                        result["owner_signal_due_ms"] = due
                     return result
                 finally:
                     try:
@@ -854,6 +857,50 @@ class Runner:
             if runner_faults.busy(error):
                 raise RunnerError("DATABASE_BUSY", "Runner schedule is busy; retry the read", retryable=True) from error
             raise RunnerError("RUNNER_STORAGE_ERROR", "Runner schedule could not be confirmed") from error
+
+    def _owner_signal_actionable(self, db, topic, message):
+        return (self._closed(db, topic["workspace_id"]) is None
+                and self._ask_waits(db, topic, message, owner_signal.RECIPIENT))
+
+    def claim_owner_signal(self, guard, runner_token, origin):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            def actionable(topic, message):
+                return self._owner_signal_actionable(db, topic, message)
+            batch, changed = owner_signal.claim(db, now, origin, actionable)
+            return {"status": "claimed" if batch else "idle", "batch": batch}, changed
+        return self._effect(guard, action)
+
+    def authorize_owner_signal_start(self, batch_id, attempt, origin, take_fence):
+        """Authorize and fence a local detached attempt in one database snapshot."""
+        from .store import _connect
+        with self._authority.shared() as authority:
+            db, _ = _connect(self.path, write=True)
+            try:
+                # Reserve the writer slot through the filesystem fence. No
+                # revoke, edit or answer can commit between the check and start.
+                db.execute("BEGIN IMMEDIATE")
+                authority.verify()
+                self._check_instance(db)
+
+                def actionable(topic, message):
+                    return self._owner_signal_actionable(db, topic, message)
+
+                body = owner_signal.startable_body(db, batch_id, attempt, origin, actionable)
+                return take_fence(), body
+            finally:
+                db.close()
+
+    def finish_owner_signal(self, guard, runner_token, batch_id, attempt, outcome):
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            changed = owner_signal.finish(db, now, batch_id, attempt, outcome)
+            return {"status": "recorded" if changed else "stale"}, changed
+        return self._effect(guard, action)
 
     def runner_status(self):
         from .store import _connect

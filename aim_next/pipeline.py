@@ -27,7 +27,7 @@ import uuid
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
-from . import outcome_rules, pipeline_state
+from . import outcome_rules, owner_signal, pipeline_state
 from .work import work_by_topic
 from .standing_conversation import partial
 from .whispers import actor_kind, private_source_refused
@@ -1095,6 +1095,10 @@ class Pipeline(PieceFreezes):
         self._entry_write(db, piece["workspace_id"],
                           "INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,size,entered_ms,entered_by,ask_message_id,note) "
                           "VALUES (?,?,?,?,?,?,?,?,?)", (piece["id"], piece["workspace_id"], stage["stage_id"], round_number, size, ms, actor, ask, note))
+        if ask is not None:
+            source = db.execute("SELECT m.topic_id,w.owner_id FROM messages m JOIN topics t ON t.id=m.topic_id "
+                                "JOIN workspaces w ON w.id=t.workspace_id WHERE m.id=?", (ask,)).fetchone()
+            owner_signal.record_ask(db, source["topic_id"], ask, actor, (source["owner_id"],), ms)
 
     def _leave(self, db, actor, entry, outcome, ms, note=""):
         """Closes an open entry, saying who left it and how."""

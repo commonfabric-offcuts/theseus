@@ -313,3 +313,16 @@ carry STORE_OPEN_UNCONFIRMED at startup, in the parent and in the broker child.
 Native signal checks cover arrival after the wait timeout is selected and
 observe the actual signal kevent. Removing the signal filter must fail that
 prompt-wake check; a pre-wait stop flag alone does not establish this property.
+## Signal delivery for Tony
+
+The runner reads optional `owner-signal.json` next to its instance database
+at startup. The operator-owned JSON has the instance's `instance_id`, the
+board's HTTPS `origin`, and the absolute `script` path to the board account's
+`signal-fyi.sh`. Disposable instances can use a fixture sender.
+
+Core records committed Asks to Tony and new explicit waits. The runner groups
+notices from the first minute into as few Signals as fit the sender's character
+limit. Each notice keeps its reply link. Core records a send after the worker
+saves the script's receipt. Confirmed failures retry with backoff. Health shows
+queued notices, retries, and deliveries whose receipts could not be confirmed.
+An unconfirmed receipt stays visible for the operator to reconcile.
