@@ -7,22 +7,30 @@ WORKTREE's code, then that code's first reads and a server start on the copy. Ex
 the copy already at its version), left no broken reference that was not there before, kept every compared row, and
 integrity_check reads ok.
 With --round-trip, it also checks every original table through the upgrade and rollback
-and times the disposable server's migration-to-ready interval.
+and times a disposable deploy from requesting the server stop through candidate readiness.
 
 A copy is bound to its own scratch authority before it is migrated: the backup's metadata names the live store's
 authority, which a copy at another path cannot hold. That rebinding (three metadata rows) is the only change made to a
 copy before its migration, and both bindings are recorded. Every copy and scratch authority is deleted at the end,
 and the deletion is read back. The migration runs in its own process with WORKTREE's code on its path."""
-import hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, traceback
+import argparse, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config, rehearsal_checks  # noqa: E402
 
-if len(sys.argv) < 5 or sys.argv[3] != '--rehearse' or sys.argv[5:] not in ([], ['--round-trip']):
-    raise SystemExit('usage: realdata_proof.py BACKUP_DIR OUT_DIR --rehearse WORKTREE [--round-trip]')
-BACKUP, OUT, REHEARSE = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[4])
-ROUND_TRIP = sys.argv[5:] == ['--round-trip']
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('backup', type=Path)
+parser.add_argument('out', type=Path)
+parser.add_argument('--rehearse', type=Path, required=True)
+parser.add_argument('--round-trip', action='store_true')
+parser.add_argument('--base')
+parser.add_argument('--proposed-merge')
+args = parser.parse_args()
+if args.round_trip and not (args.base and args.proposed_merge):
+    parser.error('--round-trip requires --base and --proposed-merge')
+BACKUP, OUT, REHEARSE = args.backup.resolve(), args.out.resolve(), args.rehearse.resolve()
+ROUND_TRIP = args.round_trip
 # The board's own landing seat reads the rehearsed copy; a board without a 'warp' actor has no binding for it.
 ACTOR = config.get('seat') or 'warp'
 # The topic whose newest root the stack read checks; unset, the newest root anywhere on the copy.
@@ -141,6 +149,33 @@ with sqlite3.connect(db) as conn:
 print(json.dumps({'binding': binding, 'replaced': before}))
 '''
 
+STAGE_MEDIA = r'''
+import json, sqlite3, sys
+from contextlib import closing
+from pathlib import Path
+from aim_next.backup import media_rows
+from aim_next.recovery_io import copy_file
+
+db, bundle = Path(sys.argv[1]), Path(sys.argv[2])
+with closing(sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)) as conn:
+    media = media_rows(conn)
+assert media == json.loads((bundle / 'manifest.json').read_text()).get('media', [])
+if media:
+    destination = db.with_name(db.name + '.media')
+    destination.mkdir(mode=0o700)
+    for row in media:
+        name = row['name']
+        copy_file(bundle / 'media' / name, destination / name,
+                  {'size': row['size'], 'sha256': row['sha256']}, clone=True)
+print(json.dumps({'files': len(media), 'bytes': sum(row['size'] for row in media)}))
+'''
+
+FRESH_BACKUP = r'''
+import json, sys
+from aim_next import recovery
+db, instance, binding, destination = sys.argv[1:]
+print(json.dumps(recovery.backup(db, instance, expected_binding=json.loads(binding), bundle_path=destination)))
+'''
 
 READ = r'''
 import json, sqlite3, sys
@@ -183,12 +218,13 @@ def child(wt, home, code, argv, tag):
     return record
 
 
-def serve(wt, home, copy, instance, binding, stopped_at=None):
+def serve(wt, home, copy, instance, binding, *, stop_only=False, stop_requested_at=None):
     """The candidate's own server process on the upgraded copy, as 07-server and 10-verify meet it: started on a
     loopback port the OS picks, its ready line awaited, / and /api/bootstrap read, then stopped with SIGTERM. The
     server makes no outbound call. It runs as the configured seat through a profile bound to the copy's scratch authority."""
     import select, signal, urllib.error, urllib.request
-    profile = home / 'serve-profile.json'
+    tag = 'predecessor' if stop_only else 'rehearse'
+    profile = home / (tag + '-serve-profile.json')
     fd = os.open(str(profile), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as stream:
         json.dump({'v': 2, 'instance_id': instance, 'actor_id': ACTOR, 'db_path': str(copy),
@@ -205,16 +241,17 @@ def serve(wt, home, copy, instance, binding, stopped_at=None):
     try:
         ready, _, _ = select.select([proc.stdout], [], [], 120)
         raw_line = proc.stdout.readline() if ready else b''
-        exclusive(OUT / 'runs' / 'rehearse-serve-ready.txt', raw_line)
-        result['ready_line'] = {'path': str(OUT / 'runs' / 'rehearse-serve-ready.txt'), 'sha256': hashlib.sha256(raw_line).hexdigest()}
+        ready_at = time.monotonic()
+        evidence = OUT / 'runs' / (tag + '-serve-ready.txt')
+        exclusive(evidence, raw_line)
+        result['ready_line'] = {'path': str(evidence), 'sha256': hashlib.sha256(raw_line).hexdigest()}
         line = raw_line.decode('utf-8', 'replace').strip()
         result['ready_line_keys'] = sorted(json.loads(line)) if line.startswith('{') else None
         result['ready'] = bool(line.startswith('{') and json.loads(line).get('status') == 'ready')
-        ready_at = time.monotonic()
         result['ready_after_s'] = ready_at - started
-        if result['ready']:
-            if stopped_at is not None:
-                result['stop_to_ready_seconds'] = ready_at - stopped_at
+        if result['ready'] and not stop_only:
+            if stop_requested_at is not None:
+                result['stop_to_ready_seconds'] = ready_at - stop_requested_at
             origin = json.loads(line)['url']
             result['root_status'] = urllib.request.urlopen(origin + '/', timeout=60).status
             # 10-verify reads /api/bootstrap without a session and keeps whatever status it answers.
@@ -231,6 +268,8 @@ def serve(wt, home, copy, instance, binding, stopped_at=None):
     except Exception as error:
         result['error'] = '%s: %s' % (type(error).__name__, error)
     finally:
+        if stop_only:
+            result['stop_requested_at'] = time.monotonic()
         proc.send_signal(signal.SIGTERM)
         try:
             proc.wait(timeout=30)
@@ -238,9 +277,12 @@ def serve(wt, home, copy, instance, binding, stopped_at=None):
             proc.kill()
             proc.wait()
         result['exit'] = proc.returncode
+        if stop_only:
+            result['stop_seconds'] = time.monotonic() - result['stop_requested_at']
         err = proc.stderr.read()
-        exclusive(OUT / 'runs' / 'rehearse-serve.stderr', err)
-        result['stderr'] = {'path': str(OUT / 'runs' / 'rehearse-serve.stderr'), 'sha256': hashlib.sha256(err).hexdigest()}
+        evidence = OUT / 'runs' / (tag + '-serve.stderr')
+        exclusive(evidence, err)
+        result['stderr'] = {'path': str(evidence), 'sha256': hashlib.sha256(err).hexdigest()}
         result['stopped'] = proc.poll() is not None
         result['worktree_pyc_after'] = pyc_count(wt)
         result['pycache_prefix_files_after'] = sum(1 for p in (home / 'pyc').rglob('*') if p.is_file())
@@ -273,6 +315,42 @@ def migrate(name, wt, home, copy, instance, binding, target, step):
     return run
 
 
+def rehearse_readiness(entry):
+    # Prepare a disposable predecessor checkout and store before starting the clock.
+    checkout = SCRATCH / 'deploy-checkout'
+    assert git(REHEARSE, 'rev-parse', args.proposed_merge + '^{tree}') == entry['tree']
+    subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', 'clone', '-q', '--shared', '--no-checkout',
+                    '--', str(REHEARSE), str(checkout)], check=True)
+    git(checkout, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', args.base)
+    home, copy, instance, binding, readiness = prepare('readiness', checkout)
+    entry['readiness_copy'] = readiness
+    media = child(checkout, home, STAGE_MEDIA, [str(copy), str(BACKUP)], 'readiness-media')
+    entry['readiness_media'] = media
+    assert media['answer'] is not None, 'could not stage the verified media for the disposable backup'
+
+    stopped = serve(checkout, home, copy, instance, binding, stop_only=True)
+    entry['readiness_stop'] = stopped
+    assert stopped['ready'] and stopped['stopped'] and stopped['exit'] == 0 and not stopped.get('error'), (
+        'the disposable predecessor server did not start and stop cleanly; read readiness_stop'
+    )
+    started = time.monotonic()
+    backup = child(checkout, home, FRESH_BACKUP,
+                   [str(copy), instance, json.dumps(binding), str(home / 'post-stop-backup')], 'readiness-backup')
+    backup['elapsed_seconds'] = time.monotonic() - started
+    entry['readiness_backup'] = backup
+    assert backup['answer'] is not None, 'the disposable post-stop backup failed'
+
+    started = time.monotonic()
+    git(checkout, '-c', 'core.hooksPath=/dev/null', 'merge', '--ff-only', args.proposed_merge)
+    entry['readiness_fast_forward'] = {'seconds': time.monotonic() - started, 'head': git(checkout, 'rev-parse', 'HEAD')}
+    assert entry['readiness_fast_forward']['head'] == args.proposed_merge
+    entry['readiness_up'] = migrate('readiness', checkout, home, copy, instance, binding, None, 'up')
+    entry['serve'] = serve(checkout, home, copy, instance, binding, stop_requested_at=stopped['stop_requested_at'])
+    if entry['serve'].get('ready'):
+        entry['rehearsed_stop_to_ready_seconds'] = entry['serve']['stop_to_ready_seconds']
+    return home, copy, instance, binding
+
+
 scratch_parent = Path(config.get('scratch'))
 free_before = shutil.disk_usage(scratch_parent).free
 manifest = json.loads((BACKUP / 'manifest.json').read_text())
@@ -302,14 +380,8 @@ try:
         entry['changed_on_upgrade'] = rehearsal_checks.changed_tables(before, entry['after_all_tables'])
         entry['changed_after_rollback'] = rehearsal_checks.changed_tables(before, entry['rollback_all_tables'], restored=True)
         # Startup and authenticated reads can record first exposures. Give
-        # those operations their own copy and measure readiness without snapshots in the interval.
-        home, copy, instance, binding, readiness = prepare('readiness', REHEARSE)
-        entry['readiness_copy'] = readiness
-        stopped_at = time.monotonic()
-        entry['readiness_up'] = migrate('readiness', REHEARSE, home, copy, instance, binding, None, 'up')
-        entry['serve'] = serve(REHEARSE, home, copy, instance, binding, stopped_at=stopped_at)
-        if entry['serve'].get('ready'):
-            entry['rehearsed_stop_to_ready_seconds'] = entry['serve']['stop_to_ready_seconds']
+        # them their own copy and rehearse the deploy without snapshots in the interval.
+        home, copy, instance, binding = rehearse_readiness(entry)
     # The new code opens the upgraded store as the server will and reads what 858 changed: request deliveries
     # (refresh_requests under message_acts) and a dossier's stack position (the level). Only counts and keys are
     # printed, never message words.
@@ -334,7 +406,7 @@ try:
     if ROUND_TRIP and changed_schema:
         before = entry['before_all_tables']
         rollback = (entry['rollback']['answer'] or {}).get('result') or {}
-        ok = (ok and entry['rehearsed_stop_to_ready_seconds'] < 60
+        ok = (ok and entry.get('rehearsed_stop_to_ready_seconds', float('inf')) < 60
               and entry['readiness_up']['answer'] == entry['up']['answer']
               and rollback.get('migrated') is True and rollback.get('schema_version') == result['from_version']
               and not entry['changed_on_upgrade'] and not entry['changed_after_rollback']

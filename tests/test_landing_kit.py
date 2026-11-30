@@ -1,11 +1,13 @@
 """The landing kit's decisions (1196): each step's refusals and passes, driven through the real scripts where they are
 scripts, against a copy of the kit and a seat config in a scratch folder. Nothing here reaches a board, a clone or a
 deploy."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -225,6 +227,115 @@ class Landing(Seat):
         out = self.run_kit('carry_ordinary.sh', '1300', A, BASE, 'branch')
         self.assertNotEqual(out.returncode, 0)
         self.assertIn('its review was written of bbbbbbbb', out.stdout + out.stderr)
+
+    def test_judged_schema_landing_rehearses_the_merge_and_uses_seat_scratch(self):
+        live = Path(self.settings['live'])
+        git(live, 'init', '-q', '-b', 'b')
+        git(live, 'config', 'user.name', 'Fixture')
+        git(live, 'config', 'user.email', 'fixture@example.com')
+        git(live, 'config', 'commit.gpgsign', 'false')
+        (live / 'aim_next').mkdir()
+        (live / 'aim_next' / 'judgment.py').write_text('PLANNING_PATHS = ()\n')
+        cli = live / 'bin' / 'aim-next'
+        cli.write_text(
+            "import json, os, sys\n"
+            "if 'releases' in sys.argv:\n"
+            "    print(json.dumps({'items': [{'release': 1, 'commit': os.environ['FIXTURE_BASE']}]}))\n"
+            "else:\n"
+            "    assert 'item' in sys.argv\n"
+            "    print(json.dumps({'item': {'piece': {'id': 'p', 'topic': {'id': 't'}}, "
+            "'stage': {'stage_id': 'wait'}}}))\n"
+        )
+        git(live, 'add', '.')
+        git(live, 'commit', '-qm', 'Base')
+        base = git(live, 'rev-parse', 'HEAD')
+        candidate = self.root / 'candidate'
+        git(live, 'worktree', 'add', '-q', '--detach', str(candidate))
+        (candidate / 'schema.txt').write_text('75\n')
+        git(candidate, 'add', 'schema.txt')
+        git(candidate, 'commit', '-qm', 'Candidate')
+        head, tree = git(candidate, 'rev-parse', 'HEAD', 'HEAD^{tree}').splitlines()
+        remote = self.root / 'remote.git'
+        git(self.root, 'init', '-q', '--bare', str(remote))
+        git(live, 'push', '-q', str(remote), 'b')
+        self.settings['remote'] = str(remote)
+        ship = self.root / 'ship.py'
+        ship.touch()
+        self.settings['ship'] = str(ship)
+        self.write_config()
+
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        pull = {'state': 'OPEN', 'headRefOid': head, 'baseRefName': 'b'}
+        gh = bin_dir / 'gh'
+        gh.write_text(f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n")
+        gh.chmod(0o755)
+        self.env.update(PATH=str(bin_dir) + os.pathsep + self.env['PATH'], FIXTURE_BASE=base, FIXTURE_TREE=tree)
+
+        # Use a deploy Config without .get(), as the installed deploy tool does.
+        guard_dir = self.root / 'guard'
+        modules = guard_dir / 'tools'
+        modules.mkdir(parents=True)
+        (modules / '__init__.py').touch()
+        deploy = modules / 'deploy.py'
+        deploy.write_text(
+            "from collections import namedtuple\n"
+            "def load_config(path): return namedtuple('Config', 'path')(path)\n"
+            "def runner_policy(config, source): return {'kind': 'compatible', 'reason': 'fixture'}\n"
+            "def admit(config, source, judgment=None): assert judgment is not None\n"
+        )
+        (modules / 'releases.py').write_text('def trailer_items(line): return [int(line)]\n')
+        (modules / 'train.py').write_text(
+            "def guarded(paths): return []\n"
+            "class deterministic_admission:\n"
+            "    @staticmethod\n"
+            "    def shape(judgment): pass\n"
+        )
+        (modules / 'gauntlet_admission.py').write_text('def approved(config, run): return [], [], 0\n')
+        (Path(self.settings['coordinator']) / self.settings['guard']).write_text(json.dumps({
+            'checkout': str(guard_dir), 'tool': str(deploy), 'tool_sha256': hashlib.sha256(deploy.read_bytes()).hexdigest(),
+            'verified_file_sha256': {}, 'head': base,
+        }))
+        folder = self.folder()
+        cohort = folder / 'cohort.json'
+        cohort.write_text('{"pieces": []}\n')
+        (folder / 'SPEC.json').write_text(json.dumps({
+            'kind': 'judged-first', 'wt': str(candidate), 'base': base, 'source': head, 'tree': tree, 'pr': 1,
+            'items': [1300], 'piece': 'p', 'topic': 't', 'release': 2, 'review': 'Fixture review', 'title': 'Fixture',
+            'files': 1, 'guard': self.settings['guard'], 'review_head': head, 'approved_head': head,
+            'judgment': {'carry': {'head': head, 'tree': tree},
+                         'core_cohort': {'path': str(cohort), 'sha256': hashlib.sha256(cohort.read_bytes()).hexdigest()}},
+        }))
+        (folder / 'MERGE-BODY.txt').write_text('Fixture\n\nPipeline: 1300\n')
+        (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
+        (self.kit / 'realdata_proof.py').write_text(
+            "import json, os, subprocess, sys\nfrom pathlib import Path\n"
+            "_, backup, output, _, wt, *options = sys.argv\n"
+            "assert options[:4] == ['--round-trip', '--base', os.environ['FIXTURE_BASE'], '--proposed-merge']\n"
+            "parents = subprocess.check_output(['git', '-C', wt, 'rev-parse', options[4]+'^1', options[4]+'^{tree}'], text=True)\n"
+            "assert parents.split() == [os.environ['FIXTURE_BASE'], os.environ['FIXTURE_TREE']]\n"
+            "Path(output).mkdir(parents=True)\n"
+            "(Path(output)/'RESULT.json').write_text(json.dumps({'versions': {'rehearse': {'up': {'answer': {"
+            "'result': {'migrated': True, 'from_version': '74', 'schema_version': '75'}}}}}}))\n"
+        )
+        fixture = Path(self.settings['scratch']) / 'production-scale-74'
+        fixture.mkdir()
+        (self.kit / 'scale_rehearsal.py').write_text(
+            "import json, sys\nfrom pathlib import Path\n"
+            "fixture, output, _, wt, *options = sys.argv[1:]\n"
+            "assert Path(fixture).is_dir() and Path(wt).is_dir()\n"
+            "assert options == ['--from-version', '74', '--to-version', '75', '--require-production']\n"
+            "Path(output).mkdir(parents=True)\n"
+            "(Path(output)/'RESULT.json').write_text(json.dumps({'fixture': fixture}))\n"
+        )
+        (self.kit / 'runner_visible.py').write_text("def ensure(path): raise RuntimeError('fixture stops before merge')\n")
+
+        out = self.run_kit('land.py', folder)
+        self.assertIn('fixture stops before merge', out.stdout + out.stderr)
+        receipt = json.loads((folder / 'SCALE-REHEARSAL.json').read_text())
+        self.assertEqual(receipt['exit'], 0)
+        self.assertEqual(json.loads(Path(receipt['result']).read_text())['fixture'], str(fixture))
+        self.assertFalse((folder / 'MERGED.json').exists())
 
 
 def git(cwd, *args):
@@ -775,13 +886,15 @@ class AdmissionCompatibility(unittest.TestCase):
 
 
 class BackupAndRehearsal(Seat):
-    def test_fresh_instance_backup_and_rehearsal_use_the_configured_seat(self):
+    def backed_up_board(self, *, with_media=False):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
 
         live = Path(self.settings['live'])
         for part in ('aim_next', 'bin', 'web'):
             shutil.copytree(ROOT / part, live / part, ignore=shutil.ignore_patterns('__pycache__'), dirs_exist_ok=True)
+        (live / 'tools').mkdir()
+        shutil.copyfile(ROOT / 'tools' / 'steps_for.py', live / 'tools' / 'steps_for.py')
         git = ['git', '-C', str(live)]
         subprocess.run(git + ['init', '-q'], check=True)
         subprocess.run(git + ['add', '.'], check=True)
@@ -808,6 +921,24 @@ class BackupAndRehearsal(Seat):
         workspace = call('new-outcome', '--title', 'Fixture outcome')[2]
         older = call('start', workspace, '--title', 'First', 'First root')
         newer = call('start', workspace, '--title', 'Second', 'Second root')
+        if with_media:
+            media = database.with_name(database.name + '.media')
+            media.mkdir(mode=0o700)
+            blob = b'fixture attachment'
+            (media / 'fixture').write_bytes(blob)
+            (media / 'fixture').chmod(0o600)
+            connection = sqlite3.connect(database)
+            try:
+                with connection:
+                    connection.execute(
+                        "INSERT INTO media_intents "
+                        "(id, actor_id, revision, state, publish_operation_id, authority_id, authority_epoch, "
+                        "name, content_type, size_bytes, sha256, blob_key) "
+                        "VALUES ('media-fixture', 'tester', 1, 'ready', 'op-fixture', ?, ?, 'fixture.txt', 'text/plain', ?, ?, 'fixture')",
+                        (binding['authority_id'], binding['authority_epoch'], len(blob), hashlib.sha256(blob).hexdigest()),
+                    )
+            finally:
+                connection.close()
         self.settings['profile'] = str(profile)
         self.write_config()
         (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(
@@ -820,7 +951,10 @@ class BackupAndRehearsal(Seat):
         backup = json.loads(saved.stdout)['bundle_path']
         self.assertEqual((instance / 'backups').stat().st_mode & 0o777, 0o700)
         self.assertTrue(json.loads((folder / 'BACKUP-VERIFIED.json').read_text())['verified'])
+        return live, head, folder, backup, older, newer
 
+    def test_fresh_instance_backup_and_rehearsal_use_the_configured_seat(self):
+        live, _, folder, backup, older, newer = self.backed_up_board()
         for name, selected, expected in [('default', None, newer[-1]), ('selected', older[1], older[-1])]:
             with self.subTest(name=name):
                 if selected:
@@ -834,6 +968,40 @@ class BackupAndRehearsal(Seat):
                 result = output['versions']['rehearse']
                 self.assertTrue(result['passed'])
                 self.assertEqual(result['read']['answer']['stack_root'], expected)
+
+    def test_stop_to_ready_includes_fresh_backup_and_fast_forward(self):
+        from aim_next.store import SCHEMA_VERSION
+
+        live, base, folder, backup, _, _ = self.backed_up_board(with_media=True)
+        next_version = str(int(SCHEMA_VERSION) + 1)
+        migrations = live / 'aim_next' / 'migrations.py'
+        text = migrations.read_text()
+        end = text.index('\n)', text.index('STEPS = ('))
+        step = (SCHEMA_VERSION, next_version, ('CREATE TABLE rehearsal_sample (id INTEGER PRIMARY KEY)',),
+                ('DROP TABLE rehearsal_sample',), 'SELECT 0')
+        migrations.write_text(text[:end] + f'\n    {step!r},' + text[end:])
+        store = live / 'aim_next' / 'store.py'
+        store.write_text(store.read_text().replace(f'SCHEMA_VERSION = "{SCHEMA_VERSION}"', f'SCHEMA_VERSION = "{next_version}"'))
+        git(live, '-c', 'commit.gpgsign=false', 'commit', '-qam', 'Disposable schema change')
+        candidate = git(live, 'rev-parse', 'HEAD')
+        tree = git(live, 'rev-parse', 'HEAD^{tree}')
+        proposed = git(live, 'commit-tree', tree, '-p', base, '-p', candidate, '-m', 'Proposed landing')
+        out = folder / 'timing'
+        proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live,
+                             '--round-trip', '--base', base, '--proposed-merge', proposed)
+        result = json.loads((out / 'RESULT.json').read_text())
+        self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr + repr(result.get('error')))
+        measured = result['versions']['rehearse']
+        self.assertEqual(measured['readiness_copy']['head'], base)
+        self.assertEqual(measured['readiness_fast_forward']['head'], proposed)
+        self.assertEqual(measured['readiness_media']['answer']['files'], 1)
+        stop, backup = measured['readiness_stop'], measured['readiness_backup']
+        self.assertTrue(stop['stopped'])
+        self.assertIn('bundle_digest', backup['answer'])
+        self.assertEqual(measured['changed_after_rollback'], [])
+        subtotal = (stop['stop_seconds'] + backup['elapsed_seconds'] + measured['readiness_fast_forward']['seconds']
+                    + measured['readiness_up']['elapsed_seconds'] + measured['serve']['ready_after_s'])
+        self.assertGreaterEqual(measured['rehearsed_stop_to_ready_seconds'], subtotal)
 
 
 if __name__ == '__main__':

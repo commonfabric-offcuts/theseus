@@ -182,10 +182,10 @@ try:
         assert current['stage']['stage_id'] in ('combine','checks'), ('release piece stage', current['stage']['stage_id'])
     print('PREFLIGHT OK: stage', current['stage'] and current['stage']['stage_id'], 'changed', len(changed), 'guard', guard['head'][:8], flush=True)
     # Export and verify source before the outer wait; legacy/runtime/schema changes still wait.
-    config=deployment.load_config(str(CO/'deploy-trains.json'))
+    deploy_config=deployment.load_config(str(CO/'deploy-trains.json'))
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
-    host_policy=deployment.runner_policy(config,SOURCE)
+    host_policy=deployment.runner_policy(deploy_config,SOURCE)
     # 987: the admission read before any boundary, merge or allocation; refuses a judged candidate while an ordinary approved head is unshipped.
     # The pre-merge admission reads the candidate's own commits for their Pipeline trailers; the carry's commits carry
     # none and the merge commit carries them, so the candidate admitted here is the exact merge this landing makes:
@@ -194,7 +194,7 @@ try:
     pre=git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
-    deployment.admit(config, pre, **admission_options)
+    deployment.admit(deploy_config, pre, **admission_options)
     save('RUNNER-POLICY-PREMERGE.json',host_policy)
     print('RUNNER POLICY',host_policy['kind'],host_policy['reason'],flush=True)
     if PREFLIGHT:
@@ -220,9 +220,10 @@ try:
     # is merged or stopped: a refusal here leaves the service, GitHub and the release record as they were.
     phase='rehearsal'
     rehearsal_root = OUT / 'realdata' / ('rehearse-landing-%d' % int(time.time()))
+    round_trip = ['--round-trip', '--base', BASE, '--proposed-merge', pre] if KIND == 'judged-first' else []
     rehearsal=subprocess.run(['/usr/bin/python3','-I',str(KIT/'realdata_proof.py'),
                               json.loads((OUT/'BACKUP-VERIFIED.json').read_text())['bundle_path'],str(rehearsal_root),
-                              '--rehearse',str(WT), *(['--round-trip'] if KIND == 'judged-first' else [])],capture_output=True,text=True)
+                              '--rehearse',str(WT), *round_trip],capture_output=True,text=True)
     save('REHEARSAL.json',{'at':now(),'exit':rehearsal.returncode,'stdout':rehearsal.stdout[-2000:],'stderr':rehearsal.stderr[-2000:]})
     print('REHEARSAL exit',rehearsal.returncode,rehearsal.stdout.strip()[-300:],flush=True)
     assert rehearsal.returncode==0, 'the upgrade rehearsal on the fresh backup failed; nothing was merged or stopped'
@@ -231,7 +232,7 @@ try:
         if upgrade['migrated']:
             phase='scale-rehearsal'
             old, new = upgrade['from_version'], upgrade['schema_version']
-            scratch = Path(config.get('scratch'))
+            scratch = Path(SETTINGS['scratch'])
             fixture = scratch / ('production-scale-' + old)
             if not fixture.exists():
                 fixture = scratch / 'production-scale'
@@ -276,13 +277,13 @@ try:
     # runner the deploy cannot see stops the landing here, with the server still up (377's first deploy).
     with runner_visible.hold(LANDDIR):
         print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
-        host_policy=deployment.runner_policy(config,merge)
+        host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
         if host_policy['kind']=='restart': wait_boundary(ship)
         phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
-        deployment.deploy(config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
+        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
 except BaseException as error:
     if not (PREFLIGHT and isinstance(error, SystemExit)):

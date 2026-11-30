@@ -71,3 +71,23 @@ class ProductionShape(unittest.TestCase):
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("UPDATE notes SET body='before' WHERE id=1")
         self.assertEqual(changed_tables(before, snapshot(path, before), restored=True), [])
+
+    def test_backfill_in_a_new_column_flags_an_existing_row(self):
+        path = self.root / "backfilled.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE actors (id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO actors VALUES ('reader')")
+        before = snapshot(path)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("ALTER TABLE actors ADD COLUMN description TEXT")
+        self.assertEqual(changed_tables(before, snapshot(path, before)), [])
+
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE actors SET description='rewritten' WHERE id='reader'")
+        upgraded = snapshot(path, before)
+        self.assertEqual(upgraded["tables"]["actors"]["added_non_null"], {"description": 1})
+        self.assertEqual(changed_tables(before, upgraded), ["actors"])
+
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("ALTER TABLE actors DROP COLUMN description")
+        self.assertEqual(changed_tables(before, snapshot(path, before), restored=True), [])
