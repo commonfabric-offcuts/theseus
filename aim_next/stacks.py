@@ -1072,7 +1072,10 @@ class Stacks:
     def _view_dossier_archive(self, db, actor, args):
         from .archive_projection import archive_page
         topic = self._topic(db, actor, args.get("topic_id"))
-        return archive_page(db, actor, topic["id"], self.instance_id, args)
+        page = archive_page(db, actor, topic["id"], self.instance_id, args)
+        if args.get("cursor") is None and self._actor_kind(db, actor) == "human":
+            page["tag_folds"] = self._topic_tag_folds(db, actor, topic)
+        return page
 
     def _view_dossier_trash(self, db, actor, args):
         from .removal import value as removal_value
