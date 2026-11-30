@@ -70,6 +70,7 @@ try {
       const activate = target => phone ? target.tap() : target.click();
       await gardenSummary.waitFor();
       assert.equal(await folds.locator(':scope > details').count(), 7);
+      assert.equal(await folds.locator(':scope > details > summary > svg[data-glyph=tag][width="13"]').count(), 7);
       assert.equal(await gardenSummary.locator('.tag-fold-count').textContent(), '26');
       assert.ok(await folds.evaluate(el => el.previousElementSibling.classList.contains('archive-shelf-notice') &&
         el.nextElementSibling.classList.contains('archive-trash')));
@@ -129,6 +130,12 @@ try {
       const seedOrders = folds.getByText('Seed orders', { exact: true }).locator('..');
       await activate(seedOrders);
       await seedOrders.locator('..').locator('.tag-dossier').waitFor();
+      assert.ok(await seedOrders.evaluate(summary => {
+        const name = summary.querySelector('.tag-fold-title'), row = summary.parentElement.querySelector('.tag-dossier');
+        const style = getComputedStyle(row);
+        return row.getBoundingClientRect().left + parseFloat(style.paddingLeft) > name.getBoundingClientRect().left &&
+          [summary, row].every(node => getComputedStyle(node).webkitTapHighlightColor === 'rgba(0, 0, 0, 0)');
+      }));
       await shelf.locator('.archive-trash > summary').scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-tag-folds.png'), animations: 'disabled' });
 

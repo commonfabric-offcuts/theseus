@@ -29,7 +29,7 @@ class TagFold {
     this.summary = element(doc, 'summary', 'tag-fold-summary');
     this.title = element(doc, 'span', 'tag-fold-title');
     this.count = element(doc, 'span', 'tag-fold-count');
-    this.summary.append(glyph('chevron', doc, 14), this.title, this.count);
+    this.summary.append(glyph('chevron', doc, 14), glyph('tag', doc, 13), this.title, this.count);
     this.rows = element(doc, 'div', 'tag-fold-rows');
     this.rows.setAttribute('role', 'group');
     this.notice = element(doc, 'div', 'archive-shelf-notice');
