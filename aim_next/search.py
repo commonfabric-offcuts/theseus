@@ -9,10 +9,12 @@ import time
 from urllib.parse import urlencode
 
 from .contract import LIMITS, READABLE, Refusal, _json
+from .dossier_tags import _tag_name
 from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
-from .search_query import SEARCH_TOKENIZER, marked_excerpt, match_expression
-from .stacks import StackRoots, current_acts
+from .search_index import CURRENT_MESSAGE
+from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
+from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
 
 
@@ -23,22 +25,29 @@ MAX_MATCH_ROWS = 1536
 BUDGET_SECONDS = .075
 # A message's source remains fenced by the same topic and whisper rules as a
 # normal read. Counts, grouping and cursors are built from the projected rows.
-MATCH = f"""
-SELECT d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,
+RESULT_COLUMNS = """
        t.title AS topic_title,t.archived,w.id AS workspace_id,w.title AS workspace_title,
-       m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms,
+       m.author_id,coalesce(edited.edited_ms,m.sent_ms) AS sent_ms
+"""
+LATEST_EDIT = """
+LEFT JOIN message_revisions edited ON edited.message_id=m.id AND edited.revision=(
+    SELECT r.revision FROM message_revisions r WHERE r.message_id=m.id ORDER BY r.revision DESC LIMIT 1)
+"""
+SEARCH_COLUMNS = f"""
+SELECT d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,{RESULT_COLUMNS},
        CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,
        coalesce(edited.revision,1) AS revision,
        CASE WHEN d.source='page' AND d.field='page' THEN
             CASE WHEN instr(d.words,'<!-- theseus-card: ') = 0
                  THEN highlight(search_fts,0,:open,:close) END
             ELSE snippet(search_fts,0,:open,:close,'…',24) END AS marked
+"""
+MATCH = SEARCH_COLUMNS + f"""
 FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 LEFT JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN d.scope_id END
 LEFT JOIN messages m ON d.source IN ('message','cover','release') AND m.id=d.source_id AND m.topic_id=t.id
-LEFT JOIN message_revisions edited ON edited.message_id=m.id AND edited.revision=(
-    SELECT r.revision FROM message_revisions r WHERE r.message_id=m.id ORDER BY r.revision DESC LIMIT 1)
+{LATEST_EDIT}
 WHERE search_fts MATCH :expression
   AND (d.source NOT IN ('message','cover','release') OR (m.id IS NOT NULL AND {VISIBLE}))
   AND (d.scope_kind='instance' OR (d.scope_kind='topic' AND t.id IS NOT NULL AND {READABLE})
@@ -59,6 +68,37 @@ WHERE search_fts MATCH :expression
            SELECT 1 FROM memory_items p JOIN memory_revisions r ON r.item_id=p.id AND r.revision=p.current_revision
            WHERE p.id=d.source_id AND r.draft=1)
        END)
+"""
+
+# Seek the applied-tag index before reading a word or expanding a dossier.
+TAGGED_CANDIDATES = f"""
+SELECT g.target_id
+FROM target_tags g INDEXED BY target_tags_applied
+CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=g.workspace_id
+JOIN workspaces w ON w.id=t.workspace_id
+JOIN messages m ON m.id=g.target_id AND m.topic_id=t.id
+WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.target_kind='dossier'
+  AND g.name_key=:tag_key AND g.state='applied' AND {VISIBLE} AND {READABLE}
+"""
+TAG_MATCH = dossier_members("SELECT value FROM json_each(:tagged)") + SEARCH_COLUMNS + f"""
+FROM members p CROSS JOIN messages m ON m.id=p.id
+CROSS JOIN search_documents d INDEXED BY search_document_source
+  ON d.source IN ('message','cover') AND d.source_id=m.id AND d.scope_id=m.topic_id
+CROSS JOIN search_fts ON search_fts.rowid=d.id
+JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+{LATEST_EDIT}
+WHERE search_fts MATCH :expression AND d.kind='dossier'
+"""
+TAG_ONLY = f"""
+SELECT m.seq AS id,'message' AS source,m.id AS source_id,'dossier' AS kind,
+       'topic' AS scope_kind,m.topic_id AS scope_id,'tag' AS field,'' AS ref,
+       {RESULT_COLUMNS},
+       CASE WHEN {CURRENT_MESSAGE}
+            THEN substr(coalesce(edited.body,m.body),1,{MAX_EXCERPT_CHARACTERS})
+            ELSE '' END AS marked
+FROM json_each(:tagged) p JOIN messages m ON m.id=p.value
+JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+{LATEST_EDIT}
 """
 
 
@@ -268,7 +308,12 @@ class Search:
 
     def _view_search(self, db, actor, args):
         query = args.get('query')
-        expression = match_expression(query)
+        tag, words = tag_filter(query)
+        tag_key = None
+        if tag is not None:
+            self._tag_reader(db, actor)
+            tag, tag_key = _tag_name(tag)
+        expression = match_expression(words) if tag is None or words else None
         scope = self._search_scope(db, actor, args)
         requested = args.get('kinds', list(DEFAULT_KINDS))
         limit = args.get('limit', 10)
@@ -279,9 +324,20 @@ class Search:
             raise Refusal('INVALID_ARGUMENT', 'Choose one or more search kinds')
         archived_only = 'archived' in requested and 'dossier' not in requested
         kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
-        fingerprint = hashlib.sha256(_json([self.instance_id, actor, expression, scope, kinds, archived_only]).encode()).hexdigest()
+        statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
+        if tag is not None:
+            if scope.get('everywhere'):
+                raise Refusal('INVALID_ARGUMENT', 'Choose an outcome or topic to search your tags')
+            kinds = tuple(kind for kind in kinds if kind == 'dossier')
+            statement_key.append(tag_key)
+        fingerprint = hashlib.sha256(_json(statement_key).encode()).hexdigest()
         cursor = _read_token(args['more'], fingerprint, kinds) if 'more' in args else None
         groups = {kind: {} for kind in ((cursor[0],) if cursor else kinds)}
+        answer = {'instance_id': self.instance_id, 'query': query, 'scope': scope, 'partial': False, 'groups': []}
+        if tag is not None:
+            answer.update(tag=tag, tag_words=words)
+        if not groups:
+            return answer
         sources = set(groups)
         if 'trash' in sources:
             sources.update(('dossier', 'file', 'release'))
@@ -294,6 +350,7 @@ class Search:
             params[f'k{index}'] = kind
         placeholders = ','.join(f':k{index}' for index in range(len(sources)))
         budget_finished = False
+        too_many_tags = False
         deadline = time.monotonic() + BUDGET_SECONDS
 
         def expire():
@@ -305,7 +362,20 @@ class Search:
         notebook = NotebookMatches(expire)
         db.set_progress_handler(expire, 250)
         try:
-            statement = MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC LIMIT {MAX_MATCH_ROWS + 1}'
+            if tag is None:
+                statement = MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC'
+            else:
+                params['tag_key'] = tag_key
+                candidates = TAGGED_CANDIDATES
+                if params['topic'] is not None:
+                    params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=?',
+                                                     (params['topic'],)).fetchone()[0]
+                    candidates += ' AND g.topic_id=:topic'
+                roots = [row[0] for row in db.execute(candidates + f' LIMIT {MAX_MATCH_ROWS + 1}', params)]
+                too_many_tags = len(roots) > MAX_MATCH_ROWS
+                params['tagged'] = _json(roots[:MAX_MATCH_ROWS])
+                statement = TAG_MATCH if expression else TAG_ONLY
+            statement += f' LIMIT {MAX_MATCH_ROWS + 1}'
             for ordinal, row in enumerate(db.execute(statement, params)):
                 if ordinal == MAX_MATCH_ROWS or expire():
                     budget_finished = True
@@ -324,16 +394,16 @@ class Search:
                     if card:
                         match.update(field='card', card_id=card)
                         location = {'cards': identity, 'view': 'cards', 'card': card}
-                if marked is None:
-                    continue
-                excerpt = _snippet(marked, opening, closing)
+                excerpt = ({'text': marked, 'start': 0, 'end': 0} if expression is None else
+                           _snippet(marked, opening, closing) if marked is not None else None)
                 if excerpt is None:
                     continue
                 old = groups[group].get(identity)
-                if old:
+                if old and old['_ordinal'] > row['id']:
                     old['match']['count'] += 1
                     continue
-                match.update(count=1, start=excerpt['start'], end=excerpt['end'])
+                match.update(count=1 + (old['match']['count'] if old else 0),
+                             start=excerpt['start'], end=excerpt['end'])
                 words = excerpt['text']
                 if row['source'] == 'message' and row['field'] == 'message':
                     words = mark(row['source_id'], row['revision'], words)
@@ -350,6 +420,7 @@ class Search:
             db.set_progress_handler(None, 0)
             notebook.close()
 
+        budget_finished |= too_many_tags
         output = []
         group_budget = (LIMITS['summary_utf8_bytes'] - 2048) // len(groups)
         for kind, records in groups.items():
@@ -366,5 +437,5 @@ class Search:
                     _page_token(fingerprint, kind, page[-1]['_ordinal'], page[-1]['id']))
             output.append({'kind': kind, 'total': None if budget_finished else len(rows), 'more': more,
                            'results': [{key: value for key, value in row.items() if key != '_ordinal'} for row in page]})
-        return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
-                'partial': budget_finished, 'groups': output}
+        answer.update(partial=budget_finished, groups=output)
+        return answer

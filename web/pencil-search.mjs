@@ -80,12 +80,15 @@ export class PencilSearch {
         return group?.results.length ? [{ ...group, results: group.results.slice(0, LIMIT) }] : [];
       });
       const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
-      const empty = `Nothing${scope} matches "${query}".`;
-      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty, offerScope: true });
+      const tag = this.tagPresentation(answer);
+      const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
+      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty,
+        scopeLine: groups.length ? tag?.scopeLine : '', offerScope: !tag });
     } catch (error) {
       if (!current()) return;
       const words = error.details?.error?.code === 'INVALID_ARGUMENT' ? error.message : 'Search is unavailable. Edit your query to try again.';
-      this.paint([], { words: words === 'Close the quoted search phrase' ? 'Keep typing to close the quote.' : words });
+      this.paint([], { words: words === 'Close the quoted search phrase' ? 'Keep typing to close the quote.' : words,
+        offerScope: this.everywhere && words === 'Choose an outcome or topic to search your tags' });
     } finally {
       this.flight = false;
       if (this.ready) this.run(this.input.value.trim());
@@ -107,7 +110,8 @@ export class PencilSearch {
       const results = [...group.results, ...next.results.slice(0, MORE_LIMIT).filter(row => !existing.has(row.id))];
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
-      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected, offerScope: true });
+      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected,
+        scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: typeof answer.tag !== 'string' });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
     } finally {
@@ -116,7 +120,18 @@ export class PencilSearch {
     }
   }
 
-  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null, offerScope = false } = {}) {
+  tagPresentation(answer) {
+    if (typeof answer.tag !== 'string') return null;
+    const place = this.scopeName();
+    const tag = `“${answer.tag}”`;
+    const words = answer.tag_words && `“${answer.tag_words}”`;
+    return {
+      scopeLine: `In ${place} · tagged ${tag}` + (words ? ` · matching ${words}` : ''),
+      empty: words ? `Nothing tagged ${tag} in ${place} matches ${words}.` : `Nothing in ${place} is tagged ${tag}.`,
+    };
+  }
+
+  paint(groups, { words = '', partial = false, selectedIndex = 0, selected = null, offerScope = false, scopeLine = '' } = {}) {
     this.groups = groups;
     this.rows = []; this.options = []; this.index = -1;
     const nodes = groups.map(group => this.group(group, partial));
@@ -131,7 +146,8 @@ export class PencilSearch {
     this.input.setAttribute('aria-expanded', String(this.rows.length > 0));
     this.list.hidden = !this.rows.length;
     this.list.replaceChildren(...nodes);
-    this.scope.hidden = !this.everywhere;
+    this.scope.textContent = scopeLine || 'Everywhere';
+    this.scope.hidden = !scopeLine && !this.everywhere;
     this.status.textContent = partial ? PARTIAL : words;
     if (this.rows.length) {
       const retained = selected ? this.rows.findIndex(row => {

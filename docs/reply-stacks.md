@@ -1236,3 +1236,18 @@ in the feed. The button omits the excerpt for a withdrawn or removed original.
 The existing actor-scoped withdrawal event can update a reply's loaded context
 without fetching its off-page parent. The button uses starred landing for a
 readable original and focuses the dossier when Unsend removed the original.
+
+## Search by personal dossier tag
+
+In a topic or outcome, Search accepts `tag:name` and `tag:"two words"`.
+The optional search words match current text and covers inside those dossiers.
+The tag name is exact, with the same case and spacing rules as the tag picker.
+Archived dossiers can match. Trash, inaccessible dossiers, and other readers’
+tags are absent. Only a person can use the tag filter.
+
+Core seeks the reader’s tag index with a 1,536-dossier cap. It then reads
+search documents for those dossiers’ visible members under the existing
+search time and result limits. The sheet marks a partial answer and names
+the outcome, tag and any search words above the results. The empty state
+also names the words when the search included them. The existing search
+request carries the whole query.

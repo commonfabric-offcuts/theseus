@@ -11,6 +11,7 @@ MAX_QUERY_CHARACTERS = 256
 MAX_QUERY_WORDS = 24
 MAX_EXCERPT_CHARACTERS = 160
 QUERY_PARTS = re.compile(r'"([^"]*)"|([^\s"]+)|(")')
+TAG_PARTS = re.compile(r'"[^"]*"|(?<!\S)(?i:tag:)(?:"([^"]*)"|([^\s"]*))|[^\s"]+|"')
 
 
 def _words(text):
@@ -26,12 +27,15 @@ def _words(text):
         yield ''.join(word)
 
 
-def match_expression(query):
-    """Compile the public word/phrase grammar as a literal, parameter-bound FTS5 string."""
+def _validate_length(query):
     if (not isinstance(query, str) or len(query) > MAX_QUERY_CHARACTERS
             or any(unicodedata.category(char) == 'Cs' for char in query)):
         raise Refusal('INVALID_ARGUMENT', f'Use a search query of up to {MAX_QUERY_CHARACTERS} characters')
 
+
+def match_expression(query):
+    """Compile the public word/phrase grammar as a literal, parameter-bound FTS5 string."""
+    _validate_length(query)
     clauses = []
     count = 0
     prefix_last = False
@@ -55,6 +59,27 @@ def match_expression(query):
     if prefix_last:
         clauses[-1] += '*'
     return ' AND '.join(clauses)
+
+
+def tag_filter(query):
+    """Separate one tag filter from the words, leaving quoted search phrases intact."""
+    _validate_length(query)
+    for part in TAG_PARTS.finditer(query):
+        if part.group() == '"':
+            raise Refusal('INVALID_ARGUMENT', 'Close the quoted search phrase')
+        phrase, bare = part.groups()
+        if phrase is None and bare is None:
+            continue
+        end = part.end()
+        if end < len(query) and not query[end].isspace():
+            if bare == '' and query[end] == '"':
+                raise Refusal('INVALID_ARGUMENT', 'Close the quoted search phrase')
+            raise Refusal('INVALID_ARGUMENT', 'Put a space after the tag name')
+        words = ' '.join(piece for piece in (query[:part.start()].rstrip(), query[end:].lstrip()) if piece)
+        if any(other.lastindex is not None for other in TAG_PARTS.finditer(words)):
+            raise Refusal('INVALID_ARGUMENT', 'Search for one tag at a time')
+        return (phrase if phrase is not None else bare), words
+    return None, query
 
 
 def marked_excerpt(text, start, end):

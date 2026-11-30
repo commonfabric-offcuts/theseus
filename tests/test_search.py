@@ -33,6 +33,73 @@ class SearchCase(ReaderCase):
     def group(self, words, actor='owner', kind='dossier', **options):
         return self.query(words, actor, (kind,), **options)['groups'][0]
 
+    def tag(self, root, name, actor='owner'):
+        self.committed(self.command('stack.tag', {'name': name, 'applied': True},
+                                    target={'message_id': root}, expected={'tag_revision': 0}, actor=actor))
+
+    def test_tag_search_finds_words_in_a_tagged_dossier_and_keeps_tags_personal(self):
+        root = self.post('Greenhouse notes')
+        hit = self.post('Perennial violet', reply_to=root)
+        untagged = self.post('Perennial violet')
+        self.tag(root, 'Seed orders')
+        self.participation('other-reader', True)
+        self.tag(untagged, 'Seed orders', 'other-reader')
+        group = self.group('tag:"SEED   ORDERS" perennial vio')
+        self.assertEqual([row['id'] for row in group['results']], [root])
+        self.assertEqual(group['results'][0]['match']['message_id'], hit)
+        self.assertEqual([row['id'] for row in self.group('tag:"seed orders"')['results']], [root])
+        self.assertEqual([row['id'] for row in self.group('tag:"seed orders"', 'other-reader', topic_id='t1')['results']],
+                         [untagged])
+        self.assertEqual(self.group('tag:"seed orders" greenhouse', 'other-reader', topic_id='t1')['total'], 0)
+        refused = self.store.view('agent-a', 'search', {'query': 'tag:"Seed orders"', 'topic_id': 't1'})
+        self.assertEqual(refused['error']['code'], 'FORBIDDEN')
+
+    def test_tag_search_excludes_trash_and_signals_a_bounded_candidate_set(self):
+        tagged = [self.post('Perennial violet') for _ in range(4)]
+        for root in tagged:
+            self.tag(root, 'Garden')
+        self.committed(self.command('stack.trash', {'trashed': True}, target={'message_id': tagged[0]},
+                                    expected={'trash_revision': 0}))
+        self.assertEqual({row['id'] for row in self.group('tag:garden')['results']}, set(tagged[1:]))
+        with patch('aim_next.search.MAX_MATCH_ROWS', 2):
+            bounded = self.query('tag:garden perennial', topic_id='t1')
+        self.assertTrue(bounded['partial'])
+        group = bounded['groups'][0]
+        self.assertIsNone(group['total'])
+        self.assertIsNone(group['more'])
+        self.assertEqual(len(group['results']), 2)
+
+    def test_tag_only_results_have_distinct_current_unmarked_opening_words(self):
+        peas = self.post('Sow peas')
+        bulbs = self.post('Order flower bulbs')
+        for identity in (peas, bulbs):
+            self.tag(identity, 'Garden')
+        self.committed(self.command('message.edit', {'body': 'Plant peas ' + 'x' * 200},
+                                    target={'message_id': peas}, expected={'message_revision': 1}))
+        rows = {row['id']: row for row in self.group('tag:garden')['results']}
+        self.assertEqual(rows[bulbs]['excerpt'], 'Order flower bulbs')
+        self.assertEqual(rows[peas]['excerpt'], ('Plant peas ' + 'x' * 200)[:160])
+        self.assertTrue(all((row['match']['start'], row['match']['end']) == (0, 0) for row in rows.values()))
+        self.committed(self.command('message.retract', target={'message_id': bulbs}))
+        rows = self.group('tag:garden')['results']
+        self.assertTrue(all('Order flower bulbs' not in row['excerpt'] for row in rows))
+
+    def test_tag_search_matches_joined_words_and_retains_archived_dossiers(self):
+        root = self.post('Spring orders')
+        joined = self.post('Celestial bluebell')
+        self.tag(root, 'Garden')
+        self.committed(self.command('stack.join', {'into': root}, target={'message_id': joined},
+                                    expected={'join_revision': 0}))
+        seq = self.sql('SELECT seq FROM messages WHERE id=?', (joined,))[0][0]
+        self.committed(self.command('stack.aside', {'through': seq}, target={'message_id': root},
+                                    expected={'aside_revision': 0}))
+        archived = self.group('tag:Garden "celestial bluebell"', kind='archived', workspace_id='w1')
+        self.assertEqual([(row['id'], row['match']['message_id'], row['archived'])
+                          for row in archived['results']], [(root, joined, True)])
+        self.assertEqual(self.query('tag:Garden', kinds=('page',), workspace_id='w1')['groups'], [])
+        refused = self.store.view('owner', 'search', {'query': 'tag:Garden', 'everywhere': True})
+        self.assertEqual(refused['error']['code'], 'INVALID_ARGUMENT')
+
     def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
         a = self.post('Garden violet')
         b = self.post('Garden violet', reply_to=a)

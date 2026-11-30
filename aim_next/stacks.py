@@ -454,9 +454,10 @@ class StackRoots:
 # replies under it that no join took elsewhere, and the stacks joined into it, and theirs in turn. Both recursive arms
 # seek indexed children of the current member. The join arm accepts only the latest act; a nonempty join overrides
 # reply ancestry. The unary + drops the CTE column's affinity so SQLite can seek the JSON expression index.
-MEMBERS = """
+def dossier_members(seed):
+    return """
         WITH RECURSIVE members(id) AS (
-          SELECT :root
+          """ + seed + """
           UNION
           SELECT m.id FROM members p JOIN messages m ON m.reply_to=p.id
           JOIN messages parent ON parent.id=p.id AND parent.topic_id=m.topic_id
@@ -470,6 +471,9 @@ MEMBERS = """
           WHERE a.owner='' AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='join' AND b.owner='')
             AND """ + VISIBLE + """
         )"""
+
+
+MEMBERS = dossier_members("SELECT :root")
 
 
 def _dossier_totals(db, actor, root):

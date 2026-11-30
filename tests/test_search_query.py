@@ -5,7 +5,7 @@ import sqlite3
 import unittest
 
 from aim_next.contract import Refusal
-from aim_next.search_query import SEARCH_TOKENIZER, marked_excerpt, match_expression
+from aim_next.search_query import SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
 
 
 class SearchQuery(unittest.TestCase):
@@ -33,6 +33,14 @@ class SearchQuery(unittest.TestCase):
     def test_boolean_words_are_literal_search_terms(self):
         self.assertEqual(self.matches('green OR blu'), [(5,)])
         self.assertEqual(match_expression('title:green -(blu*)'), '"title" AND "green" AND "blu"*')
+
+    def test_tag_filter_preserves_quoted_words_and_reads_a_quoted_name(self):
+        self.assertEqual(tag_filter('"tag:violet" garden'), (None, '"tag:violet" garden'))
+        self.assertEqual(tag_filter('TAG:"Seed orders" garden'), ('Seed orders', 'garden'))
+        self.assertEqual(tag_filter('"green orchid" tag:Garden'), ('Garden', '"green orchid"'))
+        for words in ('tag:"Garden', 'tag:"Garden"orchid', 'tag:iris tag:orchid'):
+            with self.subTest(words=words), self.assertRaises(Refusal):
+                tag_filter(words)
 
     def test_unicode_words_match_without_stripping_accents(self):
         self.assertEqual(self.matches('café gard'), [(8,)])
