@@ -57,6 +57,7 @@ try {
       reducedMotion: 'reduce', isMobile: phone, hasTouch: phone });
     try {
       const page = await context.newPage(), errors = [];
+      page.setDefaultTimeout(10000);
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(facts.origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -86,8 +87,16 @@ try {
       assert.equal((await view('topic_unread', { topic_id: topic })).oldest_unread.id, other);
       await card.waitFor({ state: 'hidden' });
       await otherCard.waitFor();
+      await page.goto(facts.origin + '/?workspace=w1');
+      await page.locator('body[data-ready=true]').waitFor();
       if (phone) await page.locator('#rail-open').tap();
+      const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
+      if (await disclosure.getAttribute('aria-expanded') === 'false') {
+        if (phone) await disclosure.tap(); else await disclosure.click();
+      }
       const unread = page.locator('#outline a[data-topic-id="' + topic + '"] .unread-count[data-lands]').first();
+      await unread.waitFor();
+      assert.equal(await unread.textContent(), String(baseline[0] + 1));
       if (phone) await unread.tap(); else await unread.click();
       await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, other);
       if (phone) await page.locator('#things-open').tap();
