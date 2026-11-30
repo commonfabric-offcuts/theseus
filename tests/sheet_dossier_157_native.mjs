@@ -174,6 +174,7 @@ async function verify(context, facts, run) {
   assert.equal(reply.reply_to, askId);
   assert.equal(reply.topic_id, facts.topic);
   if (run.goAhead) {
+    assert.equal(request.expected.message_revision, 1);
     assert.equal(request.args.answer, run.theme === 'dark' ? 'no' : 'yes');
     await panel.getByRole('button', { name: choice, exact: true, pressed: true }).waitFor();
   } else {

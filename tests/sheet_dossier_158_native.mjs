@@ -18,6 +18,7 @@ let browser;
 const questionText = 'Which route should we check first?';
 const options = ['Check the north route', 'Keep the usual route'];
 const goAheadText = 'May I share the route report?';
+const editedGoAheadText = 'May I share the final route report with the team?';
 const other = 'fixture-other-person';
 
 async function seed() {
@@ -102,9 +103,10 @@ async function verify(context, facts, run) {
         holdDossier = true;
         return route.abort('connectionreset');
       }
-      if (run.mode === 'stale' && !edit) {
+      if (['stale', 'stale-go-ahead'].includes(run.mode) && !edit) {
+        const words = run.goAhead ? editedGoAheadText : 'Which route should we walk together?';
         edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-edit', message_id: askId,
-          body: '> This follows up on the whole dossier.\n\nWhich route should we walk together?' });
+          body: '> This follows up on the whole dossier.\n\n' + words });
         assert.equal(edit.status, 'committed', JSON.stringify(edit));
       }
     }
@@ -304,11 +306,34 @@ async function verify(context, facts, run) {
     }
   } finally { showDossier.resolve(); }
   assert.deepEqual(request.target, { message_id: askId });
-  assert.equal(run.goAhead ? request.expected.answer_revision : request.expected.message_revision, run.goAhead ? 0 : 1);
+  assert.equal(request.expected.message_revision, 1);
+  if (run.goAhead) assert.equal(request.expected.answer_revision, 0);
   const answers = commands.filter(command => command.kind === kind);
   assert.equal(answers.length, retry ? 2 : 1);
   assert.ok(answers.every(command => command.target.message_id === askId));
-  if (run.mode === 'stale') {
+  if (run.mode === 'stale-go-ahead') {
+    assert.equal(receipt.status, 'rejected');
+    assert.equal(receipt.recorded, false);
+    assert.equal(receipt.error.code, 'QUESTION_CHANGED');
+    assert.match(receipt.error.message, /Review it before answering again/);
+    const review = cover.getByRole('link', { name: 'Review edited Ask' });
+    await review.waitFor();
+    assert.ok((await review.getAttribute('href')).includes('message=' + askId));
+    assert.equal(await coverChoice.count(), 0);
+    const edited = await facts.api.view('source', { kind: 'message', id: askId });
+    assert.equal(edited.revision, 2);
+    assert.ok(edited.body.includes(editedGoAheadText));
+    await review.scrollIntoViewIfNeeded();
+    const capture = out + '/edited-go-ahead-' + run.width + '-' + run.theme + '.png';
+    await page.screenshot({ path: capture, animations: 'disabled' });
+    captures.push(capture);
+    const newer = responseFor('message.answer');
+    if (run.width === 390) await messageChoice.tap();
+    else await messageChoice.press('Enter');
+    const response = await newer;
+    assert.equal(response.request().postDataJSON().expected.message_revision, 2);
+    assert.equal((await response.json()).status, 'committed');
+  } else if (run.mode === 'stale') {
     assert.equal(receipt.status, 'rejected');
     assert.ok(['QUESTION_NOT_WAITING', 'REVISION_CONFLICT', 'CHOICE_REVISION_STALE'].includes(receipt.error.code), JSON.stringify(receipt));
     const message = await facts.api.view('source', { kind: 'message', id: askId });
@@ -345,6 +370,8 @@ try {
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });
+  extra.push(...[390, 1280].flatMap(width => ['light', 'dark'].map(theme =>
+    ({ width, theme, route: 'topic=t1', mode: 'stale-go-ahead', goAhead: true }))));
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'cli-options' });
   const cases = process.env.AIM_COVER_CASE === 'hover' ? variants.filter(run => run.width === 1280 && !run.goAhead) :
     process.env.AIM_COVER_CASE === 'choice' ? variants.filter(run => !run.goAhead).slice(0, 1) :

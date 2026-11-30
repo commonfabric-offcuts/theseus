@@ -20,6 +20,7 @@ a named reply counts because it is the owner's own reply to that message. Until 
 import json
 
 from .contract import Refusal, _identifier
+from .message_edit import revision
 from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
@@ -219,12 +220,18 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
                 del wait[key]
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
-        ask = db.execute("SELECT m.go_ahead,m.addressees FROM messages m WHERE m.id=:id AND " + VISIBLE,
+        ask = db.execute("SELECT m.addressees," + revision() + " AS message_revision "
+                         "FROM messages m WHERE m.id=:id AND m.go_ahead=1 AND " + VISIBLE,
                          {"id": wait["ask_id"], "actor": actor}).fetchone()
-        if ask is not None and ask["go_ahead"] and actor in json.loads(ask["addressees"]):
+        if ask is not None and actor in json.loads(ask["addressees"]):
+            wait["go_ahead"] = True
+            # The authored cover question retains its original words through an edit.
+            if ask["message_revision"] != 1:
+                wait["go_ahead_changed"] = True
+                continue
             answer = db.execute("SELECT revision FROM message_reactions WHERE message_id=? AND actor_id=? AND kind='answer'",
                                 (wait["ask_id"], actor)).fetchone()
-            wait.update(go_ahead=True, answer_revision=answer[0] if answer else 0)
+            wait["answer_revision"] = answer[0] if answer else 0
     cover = {"stands": value["stands"], "waiting": waiting,
              "payload": dict(payload) if payload is not None else None, "by": by, "at_ms": at_ms, "owner": owner}
     if payload is not None:

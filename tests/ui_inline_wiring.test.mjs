@@ -5496,11 +5496,15 @@ const cardDecision860 = (f, choice) => entryIn(f, 'decision860')?.querySelector(
 
 test('860/889 actual Reader answer uses the current revision, paints the card and requests close without losing writing', async () => {
   const d = await decisionPage860(), { f } = d;
+  d.presentation.source.revision = 2;
+  d.paint();
   assert.ok(d.answer('yes'), 'the actual Reader exposes Go ahead'); const stale = d.answer('yes');
-  f.views.messages.set(d.item.id, { ...f.views.messages.get(d.item.id), reactions: decisionReactions860({ answer_revision: 19 }) });
+  f.views.messages.set(d.item.id, { ...f.views.messages.get(d.item.id), revision: 3,
+    reactions: decisionReactions860({ answer_revision: 19 }) });
   const held = defer(); d.setCommand(async () => held.promise); const sent = stale.onclick();
   assert.equal(d.commands.length, 1); assert.equal(d.commands[0].kind, 'message.answer');
   assert.equal(d.commands[0].target.message_id, 'decision860'); assert.equal(d.commands[0].expected.answer_revision, 19, 'latest revision at press');
+  assert.equal(d.commands[0].expected.message_revision, 2, 'the words shown in Reader');
   assert.deepEqual({ ...d.commands[0].expected.authority }, { authority_id: 'a1', authority_epoch: 'e1' });
   assert.equal(d.commands[0].args.answer, 'yes');
   assert.equal(d.answer('yes').disabled, true); assert.equal(d.answer('no').disabled, true);
@@ -5521,6 +5525,7 @@ test('860 the actual card answer callback paints the open Reader and the card', 
   await f.runObservation("menu.answer(views.messages.get('decision860'), 'no')"); await drain();
   assert.ok(d.answer('no'), 'the open Reader offers the same decisions');
   assert.equal(d.commands.length, 1); assert.equal(d.commands[0].args.answer, 'no');
+  assert.equal(d.commands[0].expected.message_revision, 1);
   assert.equal(d.answer('no').getAttribute('aria-pressed'), 'true');
   assert.equal(cardDecision860(f, 'no').classList.contains('mine'), true);
 });
@@ -6125,6 +6130,7 @@ test('889 Reader Waiting-on buttons share the close owner and their observed ans
       const buttons = d.paintCover(); assert.equal(buttons.length, 2);
       await buttons[index].onclick({ stopPropagation() {} }); await drain();
       assert.equal(d.commands[0].target.message_id, 'linked889'); assert.equal(d.commands[0].expected.answer_revision, 4);
+      assert.equal(d.commands[0].expected.message_revision, 1);
       assert.equal(d.commands[0].args.answer, index ? 'no' : 'yes');
       assert.equal(d.closes.length, 1); assert.equal(d.saved.length, 1, 'the cover answer keeps writing before closing');
       assert.equal(d.saved[0].draft.body, 'unsent exact words'); assert.equal(d.f.registry.current, null);

@@ -507,7 +507,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(note);
     }
     const answers = coverAnswers(doc, wait, waitContext); if (answers) row.append(answers);
-    if (ctx.readOnly && !actions && (wait.actor_id ?? cover.owner) === ctx.viewer) {
+    if (ctx.readOnly && !actions && !wait.go_ahead_changed && (wait.actor_id ?? cover.owner) === ctx.viewer) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       if (message) row.append(answerInConversation(doc, ctx.topicId, message));
     }

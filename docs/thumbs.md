@@ -158,6 +158,12 @@ The person asked can use `answer MESSAGE --go-ahead` or
 decision and reply as the page. The receipt names the operation and the reply
 it wrote. Repeating the same decision with a fresh operation creates no reply.
 
+The page sends the displayed Ask revision as `expected.message_revision`
+with `message.answer`. If the words changed, Core asks the reader to review
+the question again before it records an answer. The cover links to the edited
+Ask when its authored summary still shows the original question. Existing
+command callers may omit the Ask revision.
+
 ## Reading
 
 `topic_messages` items and the `source` view carry, for a message with any,

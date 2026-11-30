@@ -256,7 +256,9 @@ export class Reactions {
   }
   answer(item, answer, said = null) {
     if (!(answer in ANSWER_WORDS)) throw Error('A go-ahead is answered yes or no.');
-    return this.send('message.answer', item, { answer }, { answer_revision: reactionsOf(item).answer_revision }, said);
+    return this.send('message.answer', item, { answer }, {
+      answer_revision: reactionsOf(item).answer_revision, message_revision: revisionOf(item)
+    }, said);
   }
 }
 // A thumbs-up or an answer that did not commit, in the page's own words (api.mjs

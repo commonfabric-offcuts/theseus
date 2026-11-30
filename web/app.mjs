@@ -2931,7 +2931,7 @@ function paintReaderThumb$() {
   const item = readerItem();
   paintReaderThumb($('thumb-source'), reactions && item, bootstrap.actor, Boolean(item && reactions?.busy.has(item.id)), item ? reactions?.pending.get(item.id) ?? null : null);
   paintReaderReactions($('reader-reactions'), reactions && item, bootstrap.actor, bootstrap.actor_kind, {
-    busy: Boolean(item && reactions?.busy.has(item.id)), answer: (id, choice) => run(() => answerFromReader(id, choice)),
+    busy: Boolean(item && reactions?.busy.has(item.id)), answer: (_id, choice) => run(() => answerFromReader(item, choice)),
     repeat: () => thumbFromReader(false, item) });
 }
 function thumbFromReader(closeOnGive = true, expected = null) {
@@ -2973,12 +2973,12 @@ async function foldReaderMessage(source) {
       reader.notice(feed.notices.get(error.envelope?.operation_id)?.words ?? error);
   }
 }
-// Read the current item at the press: an old button cannot answer a new source.
-async function answerFromReader(id, choice) {
-  const item = readerItem(), presentation = registry.current;
-  if (!reactions || !item || item.id !== id || !mayAnswer(item, bootstrap.actor, bootstrap.actor_kind)) return;
+// The command uses the revision of the source displayed with this button.
+async function answerFromReader(item, choice) {
+  const presentation = registry.current, current = readerItem();
+  if (!reactions || !item || current?.id !== item.id || !mayAnswer(current, bootstrap.actor, bootstrap.actor_kind)) return;
   try {
-    const pending = reactions.answer(item, choice);
+    const pending = reactions.answer({ ...current, revision: revisionOf(item) }, choice);
     paintReaderThumb$();
     const receipt = await pending;
     await closeReaderAfterAnswer(presentation, receipt);
