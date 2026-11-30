@@ -316,10 +316,10 @@ export class InlineComposer {
     const saved = this.noteChoiceOpening === opening ? '' : retry ? previous.saved : this.savedNotePage();
     this.clearPageReadNotice();
     const reading = this.noteReading = { opening, saved, pending: true };
-    const current = () => this.admits(p, editor) && this.opening === opening && this.noteReading === reading;
+    const currentRead = () => this.admits(p, editor) && this.opening === opening && this.noteReading === reading;
     try {
       const pages = await this.callbacks.notebook.pages();
-      if (!current()) return;
+      if (!currentRead()) return;
       this.notePages = pages;
       // A page read may finish after someone used the picker in this opening.
       if (this.noteChoiceOpening !== opening) {
@@ -327,13 +327,13 @@ export class InlineComposer {
         if (saved && pages.some(page => page.id === saved)) this.noteTarget = saved;
       }
     } catch (error) {
-      if (current() && this.kind === 'note-card') {
+      if (currentRead() && this.kind === 'note-card') {
         this.notice(Error('Notebook pages could not be read. Choose Note to try again.', { cause: error }), p, editor);
         reading.noticeVersion = this.noticeVersion;
       }
     } finally {
       reading.pending = false;
-      if (current()) this.paintStatus();
+      if (currentRead()) this.paintStatus();
     }
   }
   paintKind() {
