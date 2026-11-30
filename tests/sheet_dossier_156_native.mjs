@@ -14,6 +14,20 @@ const build = pencilBuild(['app.mjs', 'sheet-dossier.mjs', 'sheet-dossier-reply.
 const runs = [], captures = [];
 let browser;
 
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+async function arrived(gate) {
+  let timeout;
+  try {
+    await Promise.race([gate.promise, new Promise((_, fail) => {
+      timeout = setTimeout(() => fail(Error('The retracted parent’s source read did not arrive')), 9000);
+    })]);
+  } finally { clearTimeout(timeout); }
+}
+
 async function seed() {
   const facts = await control({ method: 'ready' });
   const api = new Api(facts.token, (path, init) => fetch(new URL(path, facts.origin),
@@ -84,6 +98,22 @@ async function verify(context, facts, run) {
     : await answer('parent', pinnedWords);
   assert.equal(anchored.status, 'committed');
   const parentId = anchored.result.message_id;
+  const interrupt = run.repair?.startsWith('interrupt-');
+  const rechecks = interrupt ? [0, 1].map(() => ({ started: deferred(), return: deferred() })) : [];
+  let recheck = 0;
+  if (interrupt) await page.route('**/api/view', async route => {
+    const request = route.request().postDataJSON();
+    const ref = request?.args?.source_ref ?? request?.args;
+    if (request?.name !== 'source' || ref?.id !== parentId || recheck >= rechecks.length) return route.continue();
+    const response = await route.fetch();
+    const answer = await response.json();
+    if (answer.removal?.kind !== 'retracted' || recheck >= rechecks.length) return route.fulfill({ response });
+    const gate = rechecks[recheck++];
+    gate.started.resolve();
+    await gate.return.promise;
+    // The first response can be aborted by closing or switching modes.
+    await route.fulfill({ response }).catch(() => {});
+  });
   const sourceRef = { kind: 'message', id: parentId };
   await dossier.getByText(pinnedWords, { exact: true }).waitFor();
   const start = dossier.getByRole('button', { name: 'Reply', exact: true });
@@ -137,7 +167,7 @@ async function verify(context, facts, run) {
   }
 
   if (run.removal) {
-    if (run.repair === 'off-page') {
+    if (run.repair === 'off-page' || interrupt) {
       for (let n = 1; n <= 12; n++) await answer('beyond-' + n, 'Another message ' + n);
       await dossier.getByText('Another message 12', { exact: true }).waitFor();
       assert.equal(await dossier.getByText(pinnedWords, { exact: true }).count(), 0);
@@ -145,6 +175,31 @@ async function verify(context, facts, run) {
     }
     const removed = await facts.command('message.retract', key + '-retract', { message_id: parentId }, {});
     assert.equal(removed.status, 'committed');
+    if (interrupt) {
+      try {
+        await arrived(rechecks[0].started);
+        if (run.repair === 'interrupt-close') {
+          await page.keyboard.press('Escape');
+          await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+        } else {
+          await sheet.getByRole('tab', { name: 'Search', exact: true }).click();
+          assert.equal(await sheet.getByRole('tab', { name: 'Search', exact: true }).getAttribute('aria-selected'), 'true');
+        }
+        rechecks[0].return.resolve();
+        if (run.repair === 'interrupt-close') await page.keyboard.press('Alt+c');
+        else await sheet.getByRole('tab', { name: 'Conversation', exact: true }).click();
+        await page.locator('#new-message-sheet[open]').waitFor();
+        await reply.waitFor();
+        assert.equal(await sheet.getByRole('tab', { name: 'Conversation', exact: true }).getAttribute('aria-selected'), 'true');
+        assert.equal(await reply.inputValue(), words);
+        const readOnly = await reply.evaluate(field => field.readOnly);
+        assert.ok(readOnly, 'the reply stays read-only after reopening during a source check: ' + await status.textContent());
+        assert.equal(await send.isDisabled(), true);
+        await arrived(rechecks[1].started);
+        assert.equal(await send.isDisabled(), true);
+        rechecks[1].return.resolve();
+      } finally { for (const gate of rechecks) gate.return.resolve(); }
+    }
     await status.getByText('The reply’s message is unavailable. Saved writing is kept.', { exact: true }).waitFor();
     assert.equal(await reply.inputValue(), words);
     assert.equal(await dossier.getByRole('button', { name: 'Send reply' }).isDisabled(), true);
@@ -177,6 +232,7 @@ async function verify(context, facts, run) {
     assert.equal(await reply.inputValue(), words);
   }
 
+  await page.waitForFunction(() => !document.querySelector('.sheet-dossier-reply button').disabled);
   const sent = offlineReceipt ? null : page.waitForResponse(response => response.url().endsWith('/api/command') &&
     response.request().postDataJSON()?.kind === 'message.send');
   await reply.press('Meta+Enter');
@@ -217,7 +273,9 @@ try {
     : [390, 1280].flatMap(width => ['light', 'dark'].flatMap(theme => ['topic=t1', 'workspace=w1'].map(route => [width, theme, route])));
   const repairs = [[1280, 'light', 'topic=t1', false, 'scope'], [390, 'dark', 'workspace=w1', true, 'off-page'],
     [1280, 'dark', 'topic=t1', false, 'tabs'], [1280, 'light', 'workspace=w1', false, 'tabs']];
-  const cases = process.env.AIM_REPLY_REPAIR_ONLY ? repairs : [...variants, [390, 'light', 'workspace=w1', true], ...repairs];
+  const interrupts = [[1280, 'light', 'topic=t1', true, 'interrupt-close'], [390, 'dark', 'workspace=w1', true, 'interrupt-search']];
+  const cases = process.env.AIM_REPLY_INTERRUPT_ONLY ? interrupts : process.env.AIM_REPLY_REPAIR_ONLY
+    ? [...repairs, ...interrupts] : [...variants, [390, 'light', 'workspace=w1', true], ...repairs, ...interrupts];
   for (const [width, theme, route, removal, repair] of cases) {
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
       colorScheme: theme, hasTouch: width === 390, reducedMotion: 'reduce' });

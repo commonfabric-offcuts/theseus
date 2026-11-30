@@ -52,7 +52,12 @@ export class SheetDossier {
     this.scope = { kind: 'actor', id: bootstrap.actor };
   }
 
-  show(posted, active) {
+  show(posted, active, opening) {
+    const newOpening = this.opening !== opening;
+    if (newOpening) {
+      this.stop();
+      this.opening = opening;
+    }
     if (this.posted !== posted) {
       this.stop();
       this.posted = posted;
@@ -68,7 +73,10 @@ export class SheetDossier {
       this.more.hidden = true;
       this.half.disconnect();
     }
+    const wasHidden = this.host.hidden;
     this.host.hidden = !posted || !active;
+    const reopening = !this.host.hidden && (wasHidden || newOpening);
+    if (reopening) this.reply.checkOnOpen(this.entries);
     this.paintReply();
     if (this.host.hidden) { this.stop(); return; }
     const feed = this.live?.();
@@ -78,6 +86,7 @@ export class SheetDossier {
       });
       if (feed.seq > this.lastSeq) this.refresh();
     }
+    if (reopening && this.reply.needsSourceCheck) this.refresh();
     if (!this.entries.size && !this.flight && !this.status.textContent) this.read();
     this.noteRead();
   }
@@ -137,7 +146,6 @@ export class SheetDossier {
         this.latestVersion = page.relevant_versions?.topic;
         this.latestMembership = page.membership_revision;
         this.paintCoordinator(page.items.find(item => item.id === rootId));
-        this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       }
       this.add(page.items, rootId, cursor !== null);
       await this.reply.checkSource(this.entries, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' });
@@ -152,6 +160,8 @@ export class SheetDossier {
         this.status.textContent = '';
       }
       this.paintReply();
+      // An interrupted read still owes its pinned-source check on reopen.
+      if (cursor === null) this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       this.noteRead();
     } catch (error) {
       if (this.flight !== flight) return;

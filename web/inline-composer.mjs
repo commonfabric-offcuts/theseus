@@ -364,7 +364,7 @@ export class InlineComposer {
         current: () => this.sheet.open && this.mode === 'conversation' && this.root.isConnected && !this.root.hidden && this.admits() &&
           !this.presentation.sourceUnavailable && !this.presentation.availabilityUnconfirmed && !this.editor.authorityRecovery });
     }
-    this.dossier?.show(result, published && this.sheet.open);
+    this.dossier?.show(result, published && this.sheet.open, this.opening);
     if (active) this.$('send').querySelector('.send-word').textContent =
       this.conversation.pending && !this.conversation.sending && !published ? 'Retry send' : 'Send';
   }

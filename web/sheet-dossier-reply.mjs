@@ -47,11 +47,17 @@ export class SheetDossierReply {
   }
 
   get editingField() { return this.choice && !this.host.hidden ? this.field : null; }
+  get needsSourceCheck() { return ['checking', 'unconfirmed'].includes(this.choice?.sourceState); }
 
   reset(posted) {
     this.posted = posted;
     this.choice = null;
     this.sentWords = '';
+  }
+
+  checkOnOpen(entries) {
+    const choice = this.choice;
+    if (choice?.editor && !entries.has(choice.item.id)) choice.sourceState = 'checking';
   }
 
   // A page can omit the pinned parent because newer replies filled it.
@@ -65,6 +71,8 @@ export class SheetDossierReply {
       choice.sourceState = canReply(shown) ? 'available' : 'unavailable';
       return;
     }
+    choice.sourceState = 'checking';
+    this.paint(entries);
     const ref = { kind: 'message', id: choice.item.id };
     let state;
     try {
@@ -115,8 +123,9 @@ export class SheetDossierReply {
         if (!pending && editor?.draft.caret) this.field.setSelectionRange(editor.draft.caret.start, editor.draft.caret.end);
       }
     }
-    const unavailable = sourceState === 'unconfirmed' ? 'The reply’s message could not be checked. Saved writing is kept.' :
-      'The reply’s message is unavailable. Saved writing is kept.';
+    const unavailable = sourceState === 'checking' ? 'Checking the reply’s message…' :
+      sourceState === 'unconfirmed' ? 'The reply’s message could not be checked. Saved writing is kept.' :
+        'The reply’s message is unavailable. Saved writing is kept.';
     const words = !choice ? this.sentWords : !available ? unavailable :
       error || (busy ? 'Sending reply…' : !editor ? 'Reading reply draft…' : pending ? 'Checking whether the reply was sent…' :
       blocked ? 'Continue this saved reply in Conversation.' : editor.draft.body ? registry.status(editor) : '');
