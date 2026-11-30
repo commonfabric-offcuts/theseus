@@ -31,6 +31,7 @@ try {
   const tagged = await post('177-tagged', 'Spring greenhouse orders');
   const taggedToo = await post('177-tagged-too', 'Sow sweet peas');
   await post('177-untagged', 'Autumn greenhouse orders');
+  await post('192-word-match', 'Seed orders arrived');
   for (const [index, id] of [tagged, taggedToo].entries()) {
     const receipt = await api.command({ v: 1, instance_id: facts.instance_id, operation_id: '177-tag-' + index,
       kind: 'stack.tag', target: { message_id: id }, args: { name: 'Seed orders', applied: true },
@@ -87,7 +88,22 @@ try {
         ['tag:"Seed orders" greenhouse', 'w1'],
       ]);
       await page.screenshot({ path: join(out, label + '-result.png'), animations: 'disabled' });
-      await input.fill('tag:"Seed orders"');
+      await input.fill('seed or');
+      const suggestion = sheet.getByRole('option', { name: 'tag: Seed orders · 2', exact: true });
+      const wordMatch = options.filter({ hasText: 'Seed orders arrived' });
+      await suggestion.waitFor();
+      await wordMatch.waitFor();
+      assert.equal(await options.count(), 1);
+      assert.equal(await suggestion.getAttribute('data-index'), '0');
+      assert.equal(await input.getAttribute('aria-activedescendant'), await wordMatch.getAttribute('id'));
+      await page.screenshot({ path: join(out, label + '-word-suggestion.png'), animations: 'disabled' });
+      if (phone) await suggestion.tap();
+      else {
+        await input.press('Tab');
+        assert.equal(await suggestion.evaluate(node => node === document.activeElement), true);
+        await page.keyboard.press('Enter');
+      }
+      assert.equal(await input.inputValue(), 'tag:"Seed orders"');
       const peas = options.filter({ hasText: 'Sow sweet peas' });
       await peas.waitFor();
       await result.waitFor();

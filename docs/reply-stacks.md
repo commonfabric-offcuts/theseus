@@ -1267,3 +1267,12 @@ Choosing an option fills the filter; the search field stays ready for
 matching words. These places use the reader’s existing acts and search
 visibility. Search everywhere seeks the same named tag in each readable
 outcome and keeps the same candidate and time limits.
+
+Ordinary search can include one `tag_suggestion` with the reader’s tag name
+and its count. An exact name wins, otherwise the most recently used name
+with the typed prefix wins. The seek uses the active tag-name index under
+the existing search time budget. A topic only offers names applied there.
+The suggestion uses the saved outcome count, or sums counts for the same
+name across outcomes in Search everywhere. Word matches and their paging
+stay the same. The pencil puts the suggestion above the word results.
+Selecting it by click or by Tab then Return runs the exact tag search.

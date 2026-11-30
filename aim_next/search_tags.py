@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .contract import READABLE
+from .dossier_tags import NAME_LENGTH, _normalize, _prefix_end
 from .whispers import VISIBLE
 
 
@@ -44,6 +45,38 @@ def suggestions(db, actor, workspace):
         (actor, workspace))
     return [dict(row, place=False) for row in tags] + [
         {'name': name, 'place': True} for name in PLACE_ACTS]
+
+
+def word_suggestion(db, actor, scope, words):
+    name = _normalize(words)
+    if not 1 <= len(name) <= NAME_LENGTH:
+        return None
+    prefix = name.casefold()
+    params = {'actor': actor, 'prefix': prefix, 'upper': _prefix_end(prefix), 'topic': scope.get('topic'),
+              'workspace': scope.get('outcome')}
+    source = 'FROM tag_names n INDEXED BY tag_names_prefix'
+    if scope.get('everywhere'):
+        source = f'FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix'
+        scoped = 'n.workspace_id=s.id'
+    elif params['topic'] is not None:
+        scoped = """n.workspace_id=(SELECT workspace_id FROM topics WHERE id=:topic)
+            AND EXISTS (SELECT 1 FROM target_tags g INDEXED BY target_tags_applied
+                        WHERE g.actor_id=:actor AND g.workspace_id=n.workspace_id AND g.target_kind='dossier'
+                          AND g.name_key=n.name_key AND g.topic_id=:topic AND g.state='applied')"""
+    else:
+        scoped = 'n.workspace_id=:workspace'
+    upper = 'AND n.name_key<:upper' if params['upper'] is not None else ''
+    row = db.execute(f"""
+        WITH matches AS MATERIALIZED (
+            SELECT n.name,n.name_key,n.dossier_count,n.used_ms,n.workspace_id
+            {source}
+            WHERE n.actor_id=:actor AND {scoped} AND n.dossier_count>0 AND n.name_key>=:prefix {upper}
+        )
+        SELECT name,(SELECT sum(dossier_count) FROM matches WHERE name_key=chosen.name_key) AS count
+        FROM (SELECT name,name_key FROM matches
+              ORDER BY (name_key=:prefix) DESC,used_ms DESC,name_key,workspace_id LIMIT 1) chosen
+    """, params).fetchone()
+    return dict(row) if row is not None else None
 
 
 def tagged_candidates(db, params, limit):

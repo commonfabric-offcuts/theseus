@@ -15,7 +15,7 @@ from aim_next.dossier_tags import shown_tags
 from aim_next.migrations import STEPS, migrate
 from aim_next.profile import write_profile
 from aim_next.search_index import SEARCH_UP
-from aim_next.search_tags import tagged_candidates
+from aim_next.search_tags import tagged_candidates, word_suggestion
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
 
@@ -148,6 +148,26 @@ class SearchCase(ReaderCase):
         refused = self.store.view('agent-a', 'search', {'query': 'tag:', 'topic_id': 't1'})
         self.assertEqual(refused['error']['code'], 'FORBIDDEN')
 
+    def test_word_search_offers_one_personal_tag_and_keeps_its_word_results(self):
+        tagged = self.post('Routine greenhouse jobs')
+        word = self.post('Seed orders arrived')
+        self.participation('other-reader', True)
+        with patch('aim_next.dossier_tags._now_ms', return_value=100):
+            self.tag(tagged, 'Seed')
+            self.tag(tagged, 'Seed orders')
+        with patch('aim_next.dossier_tags._now_ms', return_value=200):
+            self.tag(word, 'Seed stock')
+        self.tag(word, 'Private seed list', 'other-reader')
+
+        exact = self.query('sEEd', workspace_id='w1')
+        self.assertEqual(exact['tag_suggestion'], {'name': 'Seed', 'count': 1})
+        self.assertEqual([row['id'] for row in exact['groups'][0]['results']], [word])
+        self.assertEqual(self.query('se', topic_id='t1')['tag_suggestion'], {'name': 'Seed stock', 'count': 1})
+        self.assertEqual(self.query(' seed   or  ', everywhere=True)['tag_suggestion'], {'name': 'Seed orders', 'count': 1})
+        self.assertNotIn('tag_suggestion', self.query('seed', 'other-reader', topic_id='t1'))
+        self.assertNotIn('tag_suggestion', self.query('seed', 'agent-a', topic_id='t1'))
+        self.assertNotIn('tag_suggestion', self.query('tag:seed', workspace_id='w1'))
+
     def test_place_filters_keep_current_private_stars_archived_and_trash_separate(self):
         archived = self.post('Archive greenhouse')
         trash = self.post('Trash greenhouse')
@@ -190,13 +210,17 @@ class SearchCase(ReaderCase):
         self.assertEqual([r['id'] for r in self.group(query, workspace_id='w1')['results']], [first])
         all_outcomes = self.group(query, everywhere=True)
         self.assertEqual({r['id'] for r in all_outcomes['results']}, {first, second})
+        self.assertEqual(self.query('garden', workspace_id='w1')['tag_suggestion'],
+                         {'name': 'Garden "west"', 'count': 1})
+        self.assertEqual(self.query('garden', everywhere=True)['tag_suggestion'],
+                         {'name': 'Garden "west"', 'count': 2})
 
     def test_search_everywhere_skips_outcomes_with_only_cleared_tags(self):
         root = self.post('Current garden')
         self.tag(root, 'Garden')
         params = {'actor': 'owner', 'workspace': None, 'topic': None, 'tag_key': 'garden'}
 
-        def candidates(db):
+        def measured(db, lookup):
             steps = 0
 
             def tick():
@@ -206,22 +230,30 @@ class SearchCase(ReaderCase):
 
             db.set_progress_handler(tick, 1)
             try:
-                return tagged_candidates(db, params, 1536), steps
+                return lookup(db), steps
             finally:
                 db.set_progress_handler(None, 0)
 
         with sqlite3.connect(self.path) as db:
-            baseline, before = candidates(db)
+            db.row_factory = sqlite3.Row
+            dossiers = lambda conn: tagged_candidates(conn, params, 1536)
+            suggestion = lambda conn: word_suggestion(conn, 'owner', {'everywhere': True}, 'Garden')
+            baseline, before = measured(db, dossiers)
+            suggested, suggested_before = measured(db, suggestion)
             # Cleared workspaces on both sides exercise both indexed seeks.
             scopes = [(f'{side}-cleared-{index:04d}',) for side in ('a', 'z') for index in range(5000)]
             db.executemany("INSERT INTO workspaces(id,owner_id,title,purpose,version) "
                            "VALUES (?,'owner','Cleared tags','',1)", scopes)
             db.executemany("INSERT INTO tag_names VALUES ('owner',?,'garden','Garden',0,0,1)", scopes)
-            actual, after = candidates(db)
+            actual, after = measured(db, dossiers)
+            suggested_after_name, suggested_after = measured(db, suggestion)
 
         self.assertEqual(baseline, ([root], False))
         self.assertEqual(actual, baseline)
         self.assertLessEqual(after, before + 100, (before, after))
+        self.assertEqual(suggested, {'name': 'Garden', 'count': 1})
+        self.assertEqual(suggested_after_name, suggested)
+        self.assertLessEqual(suggested_after, suggested_before + 100, (suggested_before, suggested_after))
         self.assertEqual([r['id'] for r in self.group('tag:garden', everywhere=True)['results']], [root])
 
     def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
