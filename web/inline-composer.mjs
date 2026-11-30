@@ -353,8 +353,8 @@ export class InlineComposer {
     else open.removeAttribute('href');
     this.$('conversation-new').hidden = !published;
     if (published && this.sheet.open && !this.dossier) {
-      const { api, bootstrap, seen, actorName, displayRules } = this.callbacks.conversation;
-      this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules,
+      const { api, bootstrap, seen, actorName, displayRules, live } = this.callbacks.conversation;
+      this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules, live,
         current: () => this.sheet.open && this.mode === 'conversation' && this.root.isConnected && !this.root.hidden && this.admits() &&
           !this.presentation.sourceUnavailable && !this.presentation.availabilityUnconfirmed && !this.editor.authorityRecovery });
     }

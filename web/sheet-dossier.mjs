@@ -1,4 +1,4 @@
-import { checkedView } from './freshness.mjs';
+import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
 import { timeNode } from './times.mjs';
@@ -20,11 +20,12 @@ export function conversationReadThrough(api, bootstrap) {
 // The confirmed post owns this snapshot. Opening and closing the sheet
 // changes visibility, while New question discards the snapshot.
 export class SheetDossier {
-  constructor({ host, api, bootstrap, current, seen, actorName, displayRules }) {
-    Object.assign(this, { host, api, bootstrap, current, seen, actorName, displayRules });
+  constructor({ host, api, bootstrap, current, seen, actorName, displayRules, live }) {
+    Object.assign(this, { host, api, bootstrap, current, seen, actorName, displayRules, live });
     this.document = host.ownerDocument;
     this.window = this.document.defaultView;
-    this.status = host.querySelector('[role=status]');
+    this.status = host.querySelector('[data-dossier-status]');
+    this.coordinator = host.querySelector('[data-dossier-coordinator]');
     this.scroll = host.querySelector('[data-dossier-scroll]');
     this.cards = host.querySelector('[data-dossier-cards]');
     this.more = host.querySelector('button');
@@ -33,52 +34,131 @@ export class SheetDossier {
     this.resize = new this.window.ResizeObserver(this.observe);
     this.resize.observe(this.scroll);
     this.scroll.addEventListener('scroll', this.observe, { passive: true });
-    this.document.addEventListener('visibilitychange', this.observe);
+    this.visibility = () => {
+      this.noteRead();
+      if (this.refreshPending || (this.live?.()?.seq ?? 0) > this.lastSeq) this.refresh();
+    };
+    this.document.addEventListener('visibilitychange', this.visibility);
     this.window.addEventListener('focus', this.observe);
     this.depart = () => this.dispose();
     this.window.addEventListener('pagehide', this.depart, { once: true });
     this.more.addEventListener('click', () => this.read(this.cursor));
     this.entries = new Map();
+    this.lastSeq = 0;
+    this.latestIds = new Set();
+    this.scope = { kind: 'actor', id: bootstrap.actor };
   }
 
   show(posted, active) {
     if (this.posted !== posted) {
+      this.stop();
       this.posted = posted;
-      this.cursor = this.flight = null;
+      this.cursor = null;
+      this.paged = this.refreshPending = false;
+      this.lastSeq = 0;
+      this.latestIds.clear();
+      this.earlierCheckpoint = null;
       this.cards.replaceChildren();
       this.entries.clear();
-      this.status.textContent = '';
+      this.status.textContent = this.coordinator.textContent = '';
       this.more.hidden = true;
       this.half.disconnect();
     }
     this.host.hidden = !posted || !active;
-    if (this.host.hidden) return;
+    if (this.host.hidden) { this.stop(); return; }
+    const feed = this.live?.();
+    if (!this.unlisten && feed) {
+      this.unlisten = feed.listen(event => {
+        if (event.state === 'live' || event.kind === 'commit' && event.seq > this.lastSeq) this.refresh();
+      });
+      if (feed.seq > this.lastSeq) this.refresh();
+    }
     if (!this.entries.size && !this.flight && !this.status.textContent) this.read();
     this.noteRead();
   }
 
-  async read(cursor = null) {
+  refresh() {
+    if (this.host.hidden || !this.current()) return;
+    this.refreshPending = true;
+    if (this.timer != null || this.flight || this.document.visibilityState !== 'visible') return;
+    this.timer = this.window.setTimeout(() => {
+      this.timer = null;
+      if (this.host.hidden || !this.current() || this.document.visibilityState !== 'visible') return;
+      this.refreshPending = false;
+      this.read(null, this.entries.size > 0);
+    }, 100);
+  }
+
+  stop() {
+    this.unlisten?.();
+    this.unlisten = null;
+    if (this.timer != null) this.window.clearTimeout(this.timer);
+    this.timer = null;
+    this.flight?.abort();
+    this.flight = null;
+    this.more.disabled = false;
+    if (this.status.textContent === 'Reading dossier…') this.status.textContent = '';
+  }
+
+  async read(cursor = null, quiet = false) {
     if (!this.posted || this.flight || this.host.hidden || !this.current()) return;
-    const posted = this.posted, flight = this.flight = {};
+    if (cursor === null && this.timer != null) {
+      this.window.clearTimeout(this.timer);
+      this.timer = null;
+      this.refreshPending = false;
+    }
+    const posted = this.posted, flight = this.flight = new this.window.AbortController();
     const { topicId, rootId } = posted;
     this.more.disabled = true;
-    this.status.textContent = 'Reading dossier…';
+    if (!quiet) this.status.textContent = 'Reading dossier…';
     try {
+      if (cursor !== null && !this.paged) {
+        this.earlierCheckpoint = (await this.readChanges(flight, null))?.checkpoint ?? null;
+        if (this.flight !== flight || !this.current()) return;
+      }
       const page = checkedView(await this.api.view('topic_messages', {
         topic_id: topicId, dossier_id: rootId, limit: 12, ...(cursor !== null && { cursor }),
-      }), this.bootstrap.instance_id);
-      if (this.flight !== flight) return;
+      }, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' }), this.bootstrap.instance_id);
+      if (this.flight !== flight || !this.current()) return;
       if (!Array.isArray(page.items) || cursor === null && !page.items.some(item => item.id === rootId) ||
           page.items.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== rootId))
         throw Error('The dossier identity could not be confirmed.');
-      this.add(page.items, rootId);
-      this.cursor = page.next_cursor ?? null;
-      this.more.hidden = this.cursor === null;
-      this.more.textContent = 'Earlier replies';
-      this.status.textContent = '';
+      if (cursor === null) {
+        const ids = new Set(page.items.map(item => item.id));
+        const keep = this.paged && await this.earlierIsCurrent(page, ids, flight);
+        if (this.flight !== flight || !this.current()) return;
+        if (!keep) this.forgetEarlier(ids);
+        this.latestIds = ids;
+        this.latestVersion = page.relevant_versions?.topic;
+        this.latestMembership = page.membership_revision;
+        this.paintCoordinator(page.items.find(item => item.id === rootId));
+        this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
+      }
+      this.add(page.items, rootId, cursor !== null);
+      if (cursor !== null || !this.paged) {
+        this.paged ||= cursor !== null;
+        this.cursor = page.next_cursor ?? null;
+      }
+      if (!quiet || !this.status.textContent) {
+        this.more.hidden = this.cursor === null;
+        this.more.textContent = 'Earlier replies';
+        this.status.textContent = '';
+      }
       this.noteRead();
-    } catch {
+    } catch (error) {
       if (this.flight !== flight) return;
+      const forbidden = readFailure(error).kind === 'forbidden';
+      if (forbidden) {
+        this.entries.clear();
+        this.latestIds.clear();
+        this.earlierCheckpoint = null;
+        this.half.disconnect();
+        this.cards.replaceChildren();
+        this.coordinator.textContent = '';
+        this.cursor = null;
+        this.paged = false;
+      }
+      if (quiet && !forbidden) return;
       this.status.textContent = 'The dossier could not be read.';
       this.more.textContent = 'Try again';
       this.more.hidden = false;
@@ -86,14 +166,68 @@ export class SheetDossier {
       if (this.flight === flight) {
         this.flight = null;
         this.more.disabled = false;
+        if (this.refreshPending) this.refresh();
       }
     }
   }
 
-  add(items, rootId) {
+  async readChanges(flight, cursor) {
+    try {
+      const args = { scope: this.scope, limit: 50, ...(cursor && { cursor }) };
+      const answer = await this.api.view('changes', args, { signal: flight.signal, readClass: 'background' });
+      return scopedChangesPage(answer, this.bootstrap, this.scope, cursor);
+    } catch { return null; }
+  }
+
+  // The newest page does not prove the older range is still contiguous or
+  // readable. Keep it only across a complete, unchanged check. Otherwise the
+  // newest cursor lets the person page through that range again.
+  async earlierIsCurrent(page, ids, flight) {
+    if (page.next_cursor === null || !this.earlierCheckpoint ||
+        this.latestVersion !== page.relevant_versions?.topic || this.latestMembership !== page.membership_revision ||
+        !page.items.some(item => item.id !== this.posted.rootId && this.latestIds.has(item.id))) return false;
+    const older = new Set();
+    for (const [id, { item }] of this.entries) {
+      if (ids.has(id)) continue;
+      older.add(id);
+      if (item.reply_to) older.add(item.reply_to);
+    }
+    if (!older.size) return false;
+    const changes = await this.readChanges(flight, this.earlierCheckpoint);
+    if (this.flight !== flight || !this.current() || !changes || changes.has_more) return false;
+    const changed = changes.items.some(({ resource_id: id, resource_kind: kind }) =>
+      older.has(id) &&
+      ['edit', 'edit_session', 'removal', 'withdrawal', 'question', 'reaction'].includes(kind));
+    if (changed) return false;
+    this.earlierCheckpoint = changes.checkpoint;
+    return true;
+  }
+
+  forgetEarlier(ids) {
+    for (const [id, { card }] of this.entries) {
+      if (ids.has(id)) continue;
+      this.half.unobserve(card);
+      card.remove();
+      this.entries.delete(id);
+    }
+    this.paged = false;
+    this.earlierCheckpoint = null;
+  }
+
+  paintCoordinator(root) {
+    const answered = root.item?.takes?.some(take => take.kind === 'answer' && take.readable && !take.part) === true;
+    const words = answered ? 'The coordinator answered' : root.item?.state === 'new' ? 'The coordinator is reading it' : '';
+    if (this.coordinator.textContent !== words) this.coordinator.textContent = words;
+  }
+
+  add(items, rootId, earlier) {
     const height = this.scroll.scrollHeight, top = this.scroll.scrollTop;
+    let returnFocus = null;
     for (const item of items) {
-      if (this.entries.has(item.id)) continue;
+      const signature = JSON.stringify([item.author_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
+        item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.intent, item.withdrawal, item.question, item.go_ahead, item.reactions?.answers]);
+      const existing = this.entries.get(item.id);
+      if (existing?.signature === signature) continue;
       const card = this.document.createElement('article');
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
@@ -116,13 +250,22 @@ export class SheetDossier {
         this.addDetails(card, item, rootId);
       }
       const mayRead = this.isReply(item, rootId);
-      this.entries.set(item.id, { item, card, mayRead });
+      if (existing) {
+        const active = this.document.activeElement;
+        if (existing.card.contains(active) && active.href) returnFocus = [...card.querySelectorAll('a')].find(link => link.href === active.href);
+        this.half.unobserve(existing.card);
+        existing.card.remove();
+      }
+      this.entries.set(item.id, { item, card, mayRead, signature });
       if (mayRead) this.half.observe(card);
     }
     const sorted = [...this.entries.values()].sort((a, b) => a.item.seq - b.item.seq);
-    const oldRoot = this.cards.firstElementChild;
-    this.cards.replaceChildren(...sorted.map(entry => entry.card));
-    if (oldRoot && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
+    sorted.forEach(({ card }, index) => {
+      const there = this.cards.children[index] ?? null;
+      if (card !== there) this.cards.insertBefore(card, there);
+    });
+    if (earlier && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
+    returnFocus?.focus({ preventScroll: true });
   }
 
   addDetails(card, item, rootId) {
@@ -186,10 +329,11 @@ export class SheetDossier {
   }
 
   dispose() {
-    this.posted = this.flight = null;
+    this.stop();
+    this.posted = null;
     this.half.disconnect();
     this.resize.disconnect();
-    this.document.removeEventListener('visibilitychange', this.observe);
+    this.document.removeEventListener('visibilitychange', this.visibility);
     this.window.removeEventListener('focus', this.observe);
     this.window.removeEventListener('pagehide', this.depart);
     this.scroll.removeEventListener('scroll', this.observe);

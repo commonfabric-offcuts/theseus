@@ -105,7 +105,8 @@ export class PencilConversation {
         throw Error('The posted message could not be confirmed.' + AGAIN);
       }
       const { id: topicId } = answer.topic, { message_id: rootId } = answer;
-      this.result = { topicId, rootId, href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
+      this.result = { topicId, rootId,
+        href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
       this.words = 'Sent';
       return answer;
     } catch (error) {
