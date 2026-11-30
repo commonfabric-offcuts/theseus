@@ -1723,15 +1723,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             # --blocks release:44, or piece:p-…: Core checks it names this outcome's piece or release, and that the post asks.
             kind, _, ref = options.blocks.partition(":")
             args["blocks"] = {"kind": kind.strip(), "ref": ref.strip()}
+        if options.attach:
+            args["attachments"] = self.attach()
         if options.asks is not None and options.ask_wait is None:
+            # Uploads can outlast an edit to the cover. Read its revision once the files are ready.
             self.default_ask_wait(args, operation, choice_flags)
         wait = args.get("ask_wait")
         questions = wait.get("questions") if isinstance(wait, dict) else None
         if options.asks is not None and not options.go_ahead and isinstance(questions, list) and questions and all(
                 isinstance(row, dict) and row.get("options") == [] for row in questions):
             self.out.problem("This Ask has no buttons. Add --option TEXT and --default TEXT to offer choices.")
-        if options.attach:
-            args["attachments"] = self.attach()
         if options.reply_to and not self.out.as_json and (operation is None or
                 not (self.outbox() / (operation + ".request.json")).exists()):
             self.post_edit_hint({"topic_id": options.topic, "reply_to": options.reply_to})

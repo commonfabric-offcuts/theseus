@@ -4,9 +4,11 @@ import io
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 from aim_next import cli, hosted_notice
 from aim_next.profile import write_profile
+from aim_next.store import Store
 from reader_fixture import ReaderCase
 
 
@@ -127,6 +129,44 @@ class AgentPostingCarryCase(ReaderCase):
                 self.assertEqual(code, 2)
                 self.assertIn("INVALID_ARGUMENT", stderr)
         self.assertEqual(self.public(), before)
+
+    def test_fresh_asks_read_the_cover_after_attachment_upload(self):
+        root = self.root()
+        attachment = Path(self.temp.name) / "review.txt"
+        attachment.write_text("A review to share.")
+        publish = Store.publish_media
+        for flags, options, default in [
+            (("--no-go-ahead",), [], None),
+            (("--option", "Ship", "--option", "Wait", "--default", "Wait"), ["Ship", "Wait"], "Wait"),
+        ]:
+            with self.subTest(options=options):
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})
+                updated = []
+                stands = "Changed during upload for a button Ask." if options else "Changed during upload for a free-text Ask."
+
+                def publish_after_cover_edit(store, actor, envelope, stream):
+                    updated.append(self.committed(self.command("stack.cover", {"stands": stands},
+                        target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]})))
+                    return publish(store, actor, envelope, stream)
+
+                with mock.patch.object(Store, "publish_media", publish_after_cover_edit):
+                    code, output, _ = self.run_cli("reply", root, "--quote", "Opening", "--asks", "owner",
+                        "--attach", str(attachment), *flags, "When should we ship?", transcript=io.StringIO())
+                self.assertEqual(len(updated), 1)
+                self.assertGreater(updated[0]["cover_revision"], cover["cover_revision"])
+                self.assertEqual(code, 0, output)
+                if options:
+                    self.assertNotIn("This Ask has no buttons.", output)
+                else:
+                    self.assertLess(output.index("attached "), output.index("This Ask has no buttons."))
+                    self.assertLess(output.index("This Ask has no buttons."), output.index("posted "))
+                message = next(line.split()[1] for line in output.splitlines() if line.startswith("posted "))
+                source = self.source({"kind": "message", "id": message})
+                self.assertEqual(source["attachments"][0]["name"], attachment.name)
+                current = self.store.view("owner", "dossier_cover", {"message_id": root})
+                self.assertEqual(current["cover"]["stands"], stands)
+                question = next(row for row in current["cover"]["waiting"] if row["ask_id"] == message)
+                self.assertEqual((question["options"], question["default"]), (options, default))
 
     def test_no_advisory_for_tells_human_asks_or_agent_only_asks(self):
         for actor, flag, receiver in [("agent-a", "--tells", "owner"),
