@@ -8,7 +8,7 @@ import unittest
 
 from fixtures.scale_1250 import copy_seed, digest
 from fixtures.scale_history import History, Shape, verify_history
-from tools.landing.rehearsal_checks import changed_tables, snapshot
+from tools.landing.rehearsal_checks import changed_tables, observe_writes, snapshot
 from tools.landing.scale_rehearsal import step
 
 
@@ -44,15 +44,16 @@ class ProductionShape(unittest.TestCase):
         self.assertNotEqual(ledger["binding"], source.binding)
         step(ROOT, copy, ledger, "73")
         before = snapshot(copy)
-        upgrade = step(ROOT, copy, ledger, "74")
+        original_tables = sorted(before["tables"])
+        upgrade = step(ROOT, copy, ledger, "74", original_tables)
         after = snapshot(copy, before)
         self.assertTrue(upgrade["result"]["migrated"])
         self.assertGreater(after["tables"]["search_documents"]["count"], SHAPE.messages)
-        self.assertEqual(changed_tables(before, after), [])
-        rollback = step(ROOT, copy, ledger, "73")
+        self.assertEqual(changed_tables(before, after, written=upgrade["written_tables"]), [])
+        rollback = step(ROOT, copy, ledger, "73", original_tables)
         restored = snapshot(copy, before)
         self.assertTrue(rollback["result"]["migrated"])
-        self.assertEqual(changed_tables(before, restored, restored=True), [])
+        self.assertEqual(changed_tables(before, restored, written=rollback["written_tables"], restored=True), [])
         self.assertEqual(digest(source.path), verified_digest)
         self.assertTrue(verify_history(source.root)["verified"])
 
@@ -72,22 +73,24 @@ class ProductionShape(unittest.TestCase):
             db.execute("UPDATE notes SET body='before' WHERE id=1")
         self.assertEqual(changed_tables(before, snapshot(path, before), restored=True), [])
 
-    def test_backfill_in_a_new_column_flags_an_existing_row(self):
+    def test_schema_default_leaves_rows_alone_but_writing_null_is_observed(self):
         path = self.root / "backfilled.sqlite3"
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("CREATE TABLE actors (id TEXT PRIMARY KEY)")
             db.execute("INSERT INTO actors VALUES ('reader')")
         before = snapshot(path)
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute("ALTER TABLE actors ADD COLUMN description TEXT")
-        self.assertEqual(changed_tables(before, snapshot(path, before)), [])
-
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute("UPDATE actors SET description='rewritten' WHERE id='reader'")
-        upgraded = snapshot(path, before)
-        self.assertEqual(upgraded["tables"]["actors"]["added_non_null"], {"description": 1})
-        self.assertEqual(changed_tables(before, upgraded), ["actors"])
-
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute("ALTER TABLE actors DROP COLUMN description")
+        written = set()
+        with closing(sqlite3.connect(path)) as db:
+            observe_writes(db, before["tables"], written)
+            db.execute("ALTER TABLE actors ADD COLUMN alias TEXT DEFAULT 'guest'")
+            self.assertEqual(db.execute("SELECT alias FROM actors").fetchone(), ("guest",))
+            self.assertEqual(changed_tables(before, snapshot(path, before), written=written), [])
+            with db:
+                db.execute("UPDATE actors SET alias=NULL WHERE id='missing'")
+            self.assertEqual(written, set())
+            with db:
+                db.execute("UPDATE actors SET alias=NULL WHERE id='reader'")
+            self.assertEqual(db.execute("SELECT alias FROM actors").fetchone(), (None,))
+            self.assertEqual(changed_tables(before, snapshot(path, before), written=written), ["actors"])
+            db.execute("ALTER TABLE actors DROP COLUMN alias")
         self.assertEqual(changed_tables(before, snapshot(path, before), restored=True), [])

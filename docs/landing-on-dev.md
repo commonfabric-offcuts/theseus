@@ -92,8 +92,9 @@ for each attempt. Report the upgrade and rollback timings, table counts and
 any changed table from `RESULT.json` in Review. The judged landing reruns
 the scale rehearsal before merging a schema change. It also rehearses the
 verified backup copy and times the disposable server stop, fresh backup,
-fast-forward, migration and startup as one interval. Both rehearsals check
-original row values and refuse populated new columns in existing tables.
+fast-forward, migration and startup as one interval. Both rehearsals compare
+original row values and observe row writes during the migration. A schema
+default can appear in an added column without a write to existing rows.
 
 To time search and posts on the same history, run
 `tools/scale_1250.py search --fixture FIXTURE --out OUT`. The benchmark

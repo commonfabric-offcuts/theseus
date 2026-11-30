@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import hashlib
+from pathlib import Path
 import sqlite3
 
 
@@ -28,7 +29,7 @@ def digest_rows(db, table, columns):
 
 
 def snapshot(path, original=None):
-    """Hash original values and count populated new columns in existing tables."""
+    """Hash original values. Added tables still get a count."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         names = [row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")]
         entries = {}
@@ -38,22 +39,62 @@ def snapshot(path, original=None):
             kept = old["columns"] if old else columns
             compared = digest_rows(db, name, kept) if all(column in columns for column in kept) else None
             count = compared["count"] if compared else db.execute(f"SELECT count(*) FROM {identifier(name)}").fetchone()[0]
-            added = [column for column in columns if column not in kept]
-            populated = {}
-            if added:
-                counts = ",".join(f"COUNT({identifier(column)})" for column in added)
-                values = db.execute(f"SELECT {counts} FROM {identifier(name)}").fetchone()
-                populated = dict(zip(added, values))
-            entries[name] = {"columns": columns, "rows": compared, "count": count, "added_non_null": populated}
+            entries[name] = {"columns": columns, "rows": compared, "count": count}
         return {"tables": entries, "integrity": [r[0] for r in db.execute("PRAGMA integrity_check")],
                 "broken_references": sorted(list(row) for row in db.execute("PRAGMA foreign_key_check"))}
 
 
-def changed_tables(before, after, *, restored=False):
+def changed_tables(before, after, *, written=(), restored=False):
     first, second = before["tables"], after["tables"]
     changed = {name for name in first if name not in second or first[name]["rows"] != second[name]["rows"]}
-    changed.update(name for name in first.keys() & second.keys() if any(second[name]["added_non_null"].values()))
+    changed.update(written)
     if restored:
         changed.update(set(second) - set(first))
         changed.update(name for name in first.keys() & second.keys() if first[name]["columns"] != second[name]["columns"])
     return sorted(changed)
+
+
+def observe_writes(db, original_tables, written):
+    """Observe actual row operations, including updates that write a default or NULL."""
+    db.create_function("rehearsal_row_written", 1, written.add)
+    # SQLite forbids triggers on virtual and shadow tables. The row digests
+    # still cover them, including any change to the existing search index.
+    tables = {name for name, kind in db.execute("SELECT name, type FROM pragma_table_list WHERE schema='main'")
+              if kind == "table" and not name.startswith("sqlite_")}
+    for index, name in enumerate(sorted(tables.intersection(original_tables))):
+        literal = "'" + name.replace("'", "''") + "'"
+        for action in ("UPDATE", "DELETE", "INSERT"):
+            condition = ""
+            if name == "metadata" and action == "UPDATE":
+                condition = ("WHEN OLD.key NOT IN ('schema_version','commit_seq','commit_id')"
+                             " OR NEW.key IS NOT OLD.key")
+            db.execute(f"CREATE TEMP TRIGGER rehearsal_{index}_{action} AFTER {action} ON main.{identifier(name)} "
+                       f"{condition} BEGIN SELECT rehearsal_row_written({literal}); END")
+
+
+def migrate(db_path, instance_id, binding, target, original_tables):
+    """Instrument the candidate's normal migration connection only on a rehearsal copy."""
+    from aim_next import migrations, store
+
+    if original_tables is None:
+        return migrations.migrate(db_path, instance_id, binding, target), []
+    connect = store._connect
+    copy = Path(db_path).resolve()
+    written = set()
+
+    def observed_connect(path, *args, **kwargs):
+        db, facts = connect(path, *args, **kwargs)
+        if Path(path).resolve() == copy:
+            try:
+                observe_writes(db, original_tables, written)
+            except Exception:
+                db.close()
+                raise
+        return db, facts
+
+    store._connect = observed_connect
+    try:
+        result = migrations.migrate(db_path, instance_id, binding, target)
+    finally:
+        store._connect = connect
+    return result, sorted(written)

@@ -977,8 +977,8 @@ class BackupAndRehearsal(Seat):
         migrations = live / 'aim_next' / 'migrations.py'
         text = migrations.read_text()
         end = text.index('\n)', text.index('STEPS = ('))
-        step = (SCHEMA_VERSION, next_version, ('CREATE TABLE rehearsal_sample (id INTEGER PRIMARY KEY)',),
-                ('DROP TABLE rehearsal_sample',), 'SELECT 0')
+        step = (SCHEMA_VERSION, next_version, ("ALTER TABLE actors ADD COLUMN alias TEXT DEFAULT 'guest'",),
+                ('ALTER TABLE actors DROP COLUMN alias',), 'SELECT 0')
         migrations.write_text(text[:end] + f'\n    {step!r},' + text[end:])
         store = live / 'aim_next' / 'store.py'
         store.write_text(store.read_text().replace(f'SCHEMA_VERSION = "{SCHEMA_VERSION}"', f'SCHEMA_VERSION = "{next_version}"'))
@@ -990,18 +990,37 @@ class BackupAndRehearsal(Seat):
         proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live,
                              '--round-trip', '--base', base, '--proposed-merge', proposed)
         result = json.loads((out / 'RESULT.json').read_text())
-        self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr + repr(result.get('error')))
         measured = result['versions']['rehearse']
+        diagnostic = "\n".join(path.read_text() for path in sorted((out / 'runs').glob('*.stderr')))
+        observed = {key: measured.get(key) for key in ('changed_on_upgrade', 'changed_after_rollback', 'passed')}
+        observed['upgrade'] = measured.get('up', {}).get('answer')
+        self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr + diagnostic + repr(result.get('error')) + repr(observed))
         self.assertEqual(measured['readiness_copy']['head'], base)
         self.assertEqual(measured['readiness_fast_forward']['head'], proposed)
         self.assertEqual(measured['readiness_media']['answer']['files'], 1)
-        stop, backup = measured['readiness_stop'], measured['readiness_backup']
+        stop, backup_phase = measured['readiness_stop'], measured['readiness_backup']
         self.assertTrue(stop['stopped'])
-        self.assertIn('bundle_digest', backup['answer'])
+        self.assertIn('bundle_digest', backup_phase['answer'])
+        self.assertEqual(measured['up']['answer']['written_tables'], [])
         self.assertEqual(measured['changed_after_rollback'], [])
-        subtotal = (stop['stop_seconds'] + backup['elapsed_seconds'] + measured['readiness_fast_forward']['seconds']
+        subtotal = (stop['stop_seconds'] + backup_phase['elapsed_seconds'] + measured['readiness_fast_forward']['seconds']
                     + measured['readiness_up']['elapsed_seconds'] + measured['serve']['ready_after_s'])
         self.assertGreaterEqual(measured['rehearsed_stop_to_ready_seconds'], subtotal)
+
+        backfill = step[:2] + (step[2] + ("UPDATE actors SET alias=NULL WHERE id='tester'",),) + step[3:]
+        migrations.write_text(text[:end] + f'\n    {backfill!r},' + text[end:])
+        git(live, '-c', 'commit.gpgsign=false', 'commit', '-qam', 'Disposable NULL backfill')
+        candidate = git(live, 'rev-parse', 'HEAD')
+        out = folder / 'null-backfill'
+        proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live,
+                             '--round-trip', '--base', base, '--proposed-merge', candidate)
+        result = json.loads((out / 'RESULT.json').read_text())
+        measured = result['versions']['rehearse']
+        self.assertEqual(proof.returncode, 1, proof.stdout + proof.stderr)
+        self.assertNotIn('error', result)
+        self.assertEqual(measured['up']['answer']['written_tables'], ['actors'])
+        self.assertEqual(measured['changed_on_upgrade'], ['actors'])
+        self.assertEqual(measured['changed_after_rollback'], [])
 
 
 if __name__ == '__main__':

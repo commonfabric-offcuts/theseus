@@ -19,19 +19,20 @@ from fixtures.scale_history import verify_history  # noqa: E402
 
 MIGRATE = """
 import json, sys, time
-sys.path.insert(0, sys.argv[1])
-from aim_next.migrations import migrate
-path, instance, binding, target = sys.argv[2:]
+checkout, kit, path, instance, binding, target, tables = sys.argv[1:]
+sys.path[:0] = [checkout, kit]
+from rehearsal_checks import migrate
 start = time.monotonic()
-result = migrate(path, instance, json.loads(binding), target)
-print(json.dumps({"result": result, "seconds": time.monotonic() - start}))
+result, written = migrate(path, instance, json.loads(binding), target, json.loads(tables))
+print(json.dumps({"result": result, "seconds": time.monotonic() - start, "written_tables": written}))
 """
 
 
-def step(checkout, db, ledger, target):
+def step(checkout, db, ledger, target, original_tables=None):
     answer = subprocess.run(
-        [sys.executable, "-I", "-B", "-c", MIGRATE, str(checkout), str(db), ledger["instance_id"],
-         json.dumps(ledger["binding"]), target], capture_output=True, text=True, timeout=300,
+        [sys.executable, "-I", "-B", "-c", MIGRATE, str(checkout), str(Path(__file__).resolve().parent),
+         str(db), ledger["instance_id"], json.dumps(ledger["binding"]), target, json.dumps(original_tables)],
+        capture_output=True, text=True, timeout=300,
     )
     if answer.returncode:
         raise RuntimeError(answer.stderr.strip())
@@ -83,12 +84,15 @@ def compare(source, output, checkout, before, after, prepare_old=False, require_
                     raise ValueError(f"Fixture is at schema {report['source_schema']}; build it with schema {before} before review")
                 report["prepare_old"] = step(checkout, db, ledger, before)
             report["before"] = snapshot(db)
-            report["upgrade"] = step(checkout, db, ledger, after)
+            original_tables = sorted(report["before"]["tables"])
+            report["upgrade"] = step(checkout, db, ledger, after, original_tables)
             report["after_upgrade"] = snapshot(db, report["before"])
-            report["rollback"] = step(checkout, db, ledger, before)
+            report["rollback"] = step(checkout, db, ledger, before, original_tables)
             report["after_rollback"] = snapshot(db, report["before"])
-            report["changed_on_upgrade"] = changed_tables(report["before"], report["after_upgrade"])
-            report["changed_after_rollback"] = changed_tables(report["before"], report["after_rollback"], restored=True)
+            report["changed_on_upgrade"] = changed_tables(
+                report["before"], report["after_upgrade"], written=report["upgrade"]["written_tables"])
+            report["changed_after_rollback"] = changed_tables(
+                report["before"], report["after_rollback"], written=report["rollback"]["written_tables"], restored=True)
             report["restored_schema"] = schema(db)
             result = (report["upgrade"]["result"], report["rollback"]["result"])
             report["ok"] = (result[0]["migrated"] is True and result[1]["migrated"] is True

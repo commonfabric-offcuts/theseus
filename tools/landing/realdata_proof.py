@@ -123,9 +123,12 @@ def snapshot(db_path, integrity=False, columns=None):
 CHILD = r'''
 import json, sys, traceback
 from aim_next import migrations
-db, instance, binding, target = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), (sys.argv[4] or None)
+db, instance, binding, target, kit, tables = sys.argv[1:]
+sys.path.insert(0, kit)
+from rehearsal_checks import migrate
 try:
-    print(json.dumps({'ok': True, 'result': migrations.migrate(db, instance, binding, target)}))
+    result, written = migrate(db, instance, json.loads(binding), target or None, json.loads(tables))
+    print(json.dumps({'ok': True, 'result': result, 'written_tables': written}))
 except migrations.MigrationError as error:
     chain, cause = [], error.__cause__
     while cause is not None:
@@ -308,9 +311,11 @@ def prepare(name, wt):
     return home, copy, instance, rebind['answer']['binding'], entry
 
 
-def migrate(name, wt, home, copy, instance, binding, target, step):
+def migrate(name, wt, home, copy, instance, binding, target, step, original_tables=None):
     started = time.monotonic()
-    run = child(wt, home, CHILD, [str(copy), instance, json.dumps(binding), target or ''], '%s-%s' % (name, step))
+    argv = [str(copy), instance, json.dumps(binding), target or '', str(Path(__file__).resolve().parent),
+            json.dumps(original_tables)]
+    run = child(wt, home, CHILD, argv, '%s-%s' % (name, step))
     run['elapsed_seconds'] = time.monotonic() - started
     return run
 
@@ -365,9 +370,11 @@ try:
     home, copy, instance, binding, entry = prepare('rehearse', REHEARSE)
     RESULT['versions']['rehearse'] = entry
     entry['before'] = snapshot(copy)
+    original_tables = None
     if ROUND_TRIP:
         entry['before_all_tables'] = rehearsal_checks.snapshot(copy)
-    entry['up'] = migrate('rehearse', REHEARSE, home, copy, instance, binding, None, 'up')
+        original_tables = sorted(entry['before_all_tables']['tables'])
+    entry['up'] = migrate('rehearse', REHEARSE, home, copy, instance, binding, None, 'up', original_tables)
     answer = entry['up']['answer'] or {}
     result = answer.get('result') or {}
     changed_schema = result.get('migrated') is True
@@ -375,10 +382,14 @@ try:
     if ROUND_TRIP and changed_schema:
         before = entry['before_all_tables']
         entry['after_all_tables'] = rehearsal_checks.snapshot(copy, before)
-        entry['rollback'] = migrate('rehearse', REHEARSE, home, copy, instance, binding, result['from_version'], 'down')
+        entry['rollback'] = migrate('rehearse', REHEARSE, home, copy, instance, binding, result['from_version'], 'down',
+                                    original_tables)
         entry['rollback_all_tables'] = rehearsal_checks.snapshot(copy, before)
-        entry['changed_on_upgrade'] = rehearsal_checks.changed_tables(before, entry['after_all_tables'])
-        entry['changed_after_rollback'] = rehearsal_checks.changed_tables(before, entry['rollback_all_tables'], restored=True)
+        rollback_answer = entry['rollback']['answer'] or {}
+        entry['changed_on_upgrade'] = rehearsal_checks.changed_tables(
+            before, entry['after_all_tables'], written=answer['written_tables'])
+        entry['changed_after_rollback'] = rehearsal_checks.changed_tables(
+            before, entry['rollback_all_tables'], written=rollback_answer.get('written_tables', []), restored=True)
         # Startup and authenticated reads can record first exposures. Give
         # them their own copy and rehearse the deploy without snapshots in the interval.
         home, copy, instance, binding = rehearse_readiness(entry)
@@ -400,14 +411,15 @@ try:
           and entry['serve'].get('error') is None
           and entry['after']['broken_references'] <= entry['before']['broken_references']
           and entry['after']['rows'] == entry['before']['rows']
-          and all(n == 0 for t in entry['after']['columns'].values() for n in t['added'].values())
+          and ((ROUND_TRIP and changed_schema)
+               or all(n == 0 for t in entry['after']['columns'].values() for n in t['added'].values()))
           and entry['after']['acts_sequence'] == entry['before']['acts_sequence']
           and entry['after']['integrity_check'] == 'ok')
     if ROUND_TRIP and changed_schema:
         before = entry['before_all_tables']
         rollback = (entry['rollback']['answer'] or {}).get('result') or {}
         ok = (ok and entry.get('rehearsed_stop_to_ready_seconds', float('inf')) < 60
-              and entry['readiness_up']['answer'] == entry['up']['answer']
+              and (entry['readiness_up']['answer'] or {}).get('result') == result
               and rollback.get('migrated') is True and rollback.get('schema_version') == result['from_version']
               and not entry['changed_on_upgrade'] and not entry['changed_after_rollback']
               and before['integrity'] == entry['after_all_tables']['integrity'] == entry['rollback_all_tables']['integrity'] == ['ok']
