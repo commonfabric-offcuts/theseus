@@ -51,7 +51,8 @@ async function verify(context, facts, run, route) {
   const passage = 'the instrument logs for Sunday morning';
   const label = route === 'workspace=w1' ? 'Outcome' : 'Topic';
   const key = [label, run.width, run.theme].join('-');
-  let rootId, expected;
+  let rootId, expected, posts = 0;
+  const oldest = 'The earliest extra reply was before this page.';
   const retryFirst = label === 'Topic' && run.width === 390 && run.theme === 'light';
   let refused = false;
   const expectedReads = retryFirst ? 2 : 1;
@@ -68,7 +69,15 @@ async function verify(context, facts, run, route) {
     const response = await intercepted.fetch();
     const receipt = await response.json();
     assert.equal(receipt.status, 'committed');
-    rootId = receipt.result.message_id;
+    const posted = receipt.result.message_id;
+    if (++posts === 2) {
+      for (let i = 0; i < 12; i++) await control({ method: 'agent_message', operation_id: key + '-older-' + i,
+        topic_id: facts.topic, reply_to: posted, addressees: [facts.actor],
+        body: i === 0 ? oldest : 'An extra reply for the next page, number ' + (i + 1),
+        reply_without_quote: 'These details add to the whole question.' });
+      return intercepted.fulfill({ response });
+    }
+    rootId = posted;
     const send = async (name, body, extra = {}) => {
       const answer = await control({ method: 'agent_message', operation_id: key + '-' + name, topic_id: facts.topic,
         reply_to: rootId, addressees: [facts.actor], body, ...extra });
@@ -81,9 +90,11 @@ async function verify(context, facts, run, route) {
     const tall = await send('tall', Array.from({ length: 21 }, (_, i) => 'Measurement ' + (i + 1) + ' matched its expected range.').join('\n\n'), { reply_without_quote: 'The full comparison follows.' });
     const own = await send('own', 'My own note in the same dossier.', { sender: 'person', addressees: [] });
     const last = await send('last', 'I’ll file the last measurement this afternoon.', { reply_without_quote: 'A follow-up for the whole question.' });
+    const attachment = await send('attachment', '', { reply_without_quote: 'The attached log is the answer.',
+      attachments: [{ name: 'station-log.png', png: [24, 15] }] });
     const { items } = await facts.api.view('topic_messages', { topic_id: facts.topic, dossier_id: rootId, limit: 12 });
     const seq = id => items.find(item => item.id === id)?.seq;
-    expected = { first: seq(first), tall: seq(tall), last: seq(last), own: seq(own) };
+    expected = { first: seq(first), tall: seq(tall), last: seq(last), own: seq(own), attachment: seq(attachment) };
     assert.equal(seq(unrelated), undefined);
     await intercepted.fulfill({ response });
   });
@@ -105,12 +116,13 @@ async function verify(context, facts, run, route) {
   await open.waitFor();
   if (retryFirst) {
     await view.getByText('The dossier could not be read.', { exact: true }).waitFor();
-    await view.getByRole('button', { name: 'Try again', exact: true }).click();
+    await view.getByRole('button', { name: 'Try again', exact: true }).focus();
+    await page.keyboard.press('Enter');
   }
   await scroll.getByText('Sunday’s run', { exact: true }).waitFor();
   assert.equal(await scroll.locator('strong').textContent(), 'Sunday’s run');
-  assert.equal(await scroll.getByRole('article').count(), 5);
-  assert.equal(await scroll.locator('.sheet-dossier-author time[datetime]').count(), 5);
+  assert.equal(await scroll.getByRole('article').count(), 6);
+  assert.equal(await scroll.locator('.sheet-dossier-author time[datetime]').count(), 6);
   assert.ok((await scroll.locator('.sheet-dossier-author').allTextContents()).every(words => words.includes(' · ')));
   assert.equal(await scroll.getByText('This belongs to another dossier.').count(), 0);
   assert.equal(reads.length, expectedReads);
@@ -159,6 +171,14 @@ async function verify(context, facts, run, route) {
   await settle(page);
   assert.equal(commands.some(command => command.seq === expected.last), true);
   assert.equal(commands.some(command => command.from_seq <= expected.own && expected.own <= command.seq), false);
+  const attachment = scroll.getByText('Attachment in Conversation', { exact: true });
+  assert.equal(await attachment.isVisible(), true);
+  const attachmentShown = await attachment.evaluate(node => {
+    const box = node.closest('article').getBoundingClientRect(), root = node.closest('[data-dossier-scroll]').getBoundingClientRect();
+    return Math.min(box.bottom, root.bottom) - Math.max(box.top, root.top) >= box.height / 2;
+  });
+  assert.equal(attachmentShown, true, 'the attachment-only reply can be on screen');
+  assert.equal(commands.some(command => command.from_seq <= expected.attachment && expected.attachment <= command.seq), false);
   assert.ok(commands.every(command => command.from_seq === command.seq));
   assert.deepEqual(new Set(commands.map(command => command.seq)), new Set([expected.first, expected.tall, expected.last]));
 
@@ -167,6 +187,18 @@ async function verify(context, facts, run, route) {
     assert.equal(await view.isVisible(), false);
     await field.waitFor();
     assert.equal(await field.inputValue(), '');
+    if (retryFirst) {
+      await field.fill('A second question with enough replies to page.');
+      await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
+      await field.press('Meta+Enter');
+      const earlier = view.getByRole('button', { name: 'Earlier replies', exact: true });
+      await earlier.waitFor();
+      assert.equal(await scroll.getByText(oldest, { exact: true }).count(), 0);
+      await earlier.focus();
+      await page.keyboard.press('Enter');
+      await scroll.getByText(oldest, { exact: true }).waitFor();
+      assert.equal(Number.isSafeInteger(reads.at(-1).cursor), true);
+    }
   } else {
     await page.reload();
     await page.locator('body[data-ready=true]').waitFor();

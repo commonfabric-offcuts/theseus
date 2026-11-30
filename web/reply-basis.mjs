@@ -15,6 +15,22 @@ export function replyBasisPresentation(body, { replyBasis, agentReply = false } 
   return { headingEnd: legacy ? legacyReplyHeading.length : 0, label: `Reply without a quote: ${words}` };
 }
 
+// The stored reply starts with Core’s quoted passage or its reason. Neither
+// counts as the reply's own words when an attachment is all it adds.
+export function replyWords(body, basis, agentReply) {
+  if (!agentReply) return body;
+  const quoted = basis?.reason ?? basis?.excerpt;
+  if (typeof quoted === 'string') {
+    const heading = typeof basis.reason === 'string' && basis.reason_format !== 2 ? legacyReplyHeading : '';
+    const prefix = heading + quoted.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
+    if (body.startsWith(prefix)) return body.slice(prefix.length);
+    if (prefix.startsWith(body)) return '';
+  }
+  // Older or withheld sources may not carry the basis in this view.
+  const words = body.startsWith(legacyReplyHeading) ? body.slice(legacyReplyHeading.length) : body;
+  return words.replace(/^(?:> [^\n]*(?:\n|$))+\n?/, '');
+}
+
 export function replyBasisMark(presentation, doc) {
   const mark = doc.createElement('span');
   mark.className = 'reply-basis-mark'; mark.title = presentation.label;

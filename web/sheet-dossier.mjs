@@ -2,6 +2,7 @@ import { checkedView } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
 import { timeNode } from './times.mjs';
+import { replyWords } from './reply-basis.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq) => {
@@ -100,11 +101,17 @@ export class SheetDossier {
         card.append(notice);
       } else {
         paintCardWords(card, item, cardWordOptions(item, { revision: item.revision, displayRules: this.displayRules?.() }));
+        const count = item.attachments?.length ?? 0;
+        if (count) {
+          const attachment = this.document.createElement('p');
+          attachment.className = 'sheet-dossier-attachment';
+          attachment.textContent = count === 1 ? 'Attachment in Conversation' : `${count} attachments in Conversation`;
+          card.append(attachment);
+        }
       }
-      this.entries.set(item.id, { item, card });
-      if (this.isReply(item, rootId)) {
-        this.half.observe(card);
-      }
+      const mayRead = this.isReply(item, rootId);
+      this.entries.set(item.id, { item, card, mayRead });
+      if (mayRead) this.half.observe(card);
     }
     const sorted = [...this.entries.values()].sort((a, b) => a.item.seq - b.item.seq);
     const oldRoot = this.cards.firstElementChild;
@@ -113,7 +120,8 @@ export class SheetDossier {
   }
 
   isReply(item, rootId) {
-    return item.id !== rootId && item.reply_to && item.author_id !== this.bootstrap.actor && !item.withheld && !item.removal;
+    return item.id !== rootId && item.reply_to && item.author_id !== this.bootstrap.actor && !item.withheld && !item.removal &&
+      (!item.attachments?.length || Boolean(replyWords(item.body, item.reply_basis, item.author_kind === 'agent').trim()));
   }
 
   noteRead() {
@@ -122,8 +130,8 @@ export class SheetDossier {
     const root = this.scroll.getBoundingClientRect();
     const top = Math.max(0, root.top), bottom = Math.min(this.window.innerHeight, root.bottom);
     const middle = (top + bottom) / 2;
-    for (const { item, card } of this.entries.values()) {
-      if (!this.isReply(item, this.posted.rootId)) continue;
+    for (const { item, card, mayRead } of this.entries.values()) {
+      if (!mayRead) continue;
       const box = card.getBoundingClientRect();
       const shown = Math.min(box.bottom, bottom) - Math.max(box.top, top);
       if (shown > 0 && (shown >= box.height / 2 || box.top <= middle && box.bottom >= middle))

@@ -58,6 +58,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   .sheet-dossier article+article{border-top:1px solid var(--sheet-hair)}
   .sheet-dossier article :is(.message-preview, .message-preview-cue){display:block}
   .sheet-dossier-author{margin:0 0 .25rem;color:var(--sheet-quiet);font-size:.78rem;font-weight:650}
+  .sheet-dossier-attachment{margin:.25rem 0 0;color:var(--sheet-quiet);font-size:.78rem}
   .sheet-dossier>p{margin:.35rem 0;color:var(--sheet-quiet);font-size:.78rem}
   .sheet-dossier>p:empty{display:none}
   .sheet-dossier>button{min-height:2.75rem}
