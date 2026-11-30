@@ -103,21 +103,44 @@ def _chart_fence(data):
     return '```theseus-chart\n' + _chart_json(data) + '\n```'
 
 
+def _compact_item_numbers(items):
+    numbers = []
+    for item in items:
+        number = item['number']
+        if numbers:
+            previous = numbers[-1]
+            first, last = previous if isinstance(previous, list) else (previous, previous)
+            if number == last + 1:
+                numbers[-1] = [first, number]
+                continue
+        numbers.append(number)
+    return numbers
+
+
 def _fit_projected_titles(rows):
     if len(_chart_json(rows)) <= PROJECTED_CHARS:
         return
-    items = [item for row in rows for item in row['items']]
-    titles = [item['title'] for item in items]
+    titles = {item['number']: item['title'] for row in rows for item in row['items']}
 
     def shorten(length):
-        for item, title in zip(items, titles):
-            item['title'] = title if len(title) <= length else title[:length].rstrip() + '…'
+        for row in rows:
+            for item in row.get('items', ()):
+                title = titles[item['number']]
+                item['title'] = title if len(title) <= length else title[:length].rstrip() + '…'
 
-    # Keep each group and its item identities even when their titles need abbreviating.
-    low, high = 0, max(map(len, titles))
+    low, high = 0, max(map(len, titles.values()))
     shorten(low)
     if len(_chart_json(rows)) > PROJECTED_CHARS:
-        raise ValueError('The projected groups cannot fit within the chart forecast budget.')
+        for row in sorted(rows, key=lambda row: len(row['items']), reverse=True):
+            row['item_numbers'] = _compact_item_numbers(row.pop('items'))
+            if len(_chart_json(rows)) <= PROJECTED_CHARS:
+                break
+        else:
+            # If the numbers alone exceed the forecast target, the cover's size limit still applies.
+            return
+        shorten(high)
+        if len(_chart_json(rows)) <= PROJECTED_CHARS:
+            return
     while high - low > 1:
         length = (low + high) // 2
         shorten(length)

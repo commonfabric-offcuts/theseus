@@ -19,6 +19,18 @@ const minuteY = (value, cap) => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TO
 const minuteTicks = cap => [0, cap / 2, cap];
 const titleText = value => typeof value === 'string' && value.trim() && [...value].length <= 500;
 const itemSize = value => value === null || ['small', 'medium', 'large'].includes(value);
+const numberOrRun = value => id(value) || Array.isArray(value) && value.length === 2 &&
+  value.every(id) && value[0] < value[1];
+
+function validProjectedRow(row) {
+  if (!Number.isFinite(row?.gap_minutes) || row.gap_minutes < 0) return false;
+  if (objectWith(row, ['items', 'gap_minutes'])) {
+    return Array.isArray(row.items) && row.items.length && row.items.every(item =>
+      objectWith(item, ['number', 'title', 'size']) && id(item.number) && titleText(item.title) && itemSize(item.size));
+  }
+  return objectWith(row, ['item_numbers', 'gap_minutes']) && Array.isArray(row.item_numbers) &&
+    row.item_numbers.length && row.item_numbers.every(numberOrRun);
+}
 
 function projectTimes(rows, lastTime, snapshotTime) {
   let time = lastTime;
@@ -57,10 +69,7 @@ export function parseReleaseChart(source) {
   }
   if (data.version === 3) {
     if (!timestamp(data.projected_at_ms) || !Array.isArray(data.projected) || data.projected.length > MAX_PROJECTED ||
-        !data.projected.every(row => objectWith(row, ['items', 'gap_minutes']) &&
-          Number.isFinite(row.gap_minutes) && row.gap_minutes >= 0 && Array.isArray(row.items) && row.items.length &&
-          row.items.every(item => objectWith(item, ['number', 'title', 'size']) && id(item.number) &&
-            titleText(item.title) && itemSize(item.size)))) return null;
+        !data.projected.every(validProjectedRow)) return null;
     if (!projectTimes(data.projected, lastTime, data.projected_at_ms).every(timestamp)) return null;
   }
   return data;
@@ -89,7 +98,9 @@ function releaseLabel(row, rounds) {
 }
 
 function projectedLabel(row, time) {
-  const items = row.items.map(item => `#${item.number} ${item.title} · ${item.size ?? 'unsized'}`).join(' · ');
+  const items = row.item_numbers ? row.item_numbers.map(value => Array.isArray(value) ?
+    `#${value[0]}–#${value[1]}` : `#${value}`).join(', ') :
+    row.items.map(item => `#${item.number} ${item.title} · ${item.size ?? 'unsized'}`).join(' · ');
   return `Projected · ${items} · about ${approximateTime.format(time)} · projected gap ${inMinutes(row.gap_minutes)}`;
 }
 
@@ -189,6 +200,8 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
   if (forecast) {
     forecast.rows.forEach((row, index) => {
       const x = cx(rows.length + index);
+      const first = row.item_numbers?.[0] ?? row.items[0].number;
+      const number = Array.isArray(first) ? first[0] : first;
       const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-projected': index,
         role: 'button', tabindex: 0, 'aria-label': forecast.labels[index] });
       point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: height - TOP }));
@@ -201,7 +214,7 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
         }, minutes.format(row.gap_minutes)));
       }
       point.append(svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' },
-        `#${row.items[0].number}`),
+        `#${number}`),
       svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 26, 'text-anchor': 'middle' },
         `~${clock.format(forecast.times[index])}`));
       chart.append(point);

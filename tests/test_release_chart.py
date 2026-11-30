@@ -125,6 +125,32 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual([row['items'][0]['number'] for row in rows], list(range(1, 11)))
         self.assertTrue(all(row['items'][0]['title'].endswith('…') for row in rows))
 
+    def test_an_oversized_release_group_refreshes_as_one_forecast_row(self):
+        numbers = [*range(1001, 1065), *range(2001, 2065), *range(1201, 1265)]
+        items = [{'number': number, 'title': f'Write field note {number}', 'size': 'small'} for number in numbers]
+        upcoming = {'number': 3001, 'title': 'File the summary', 'size': 'medium'}
+
+        def view(name, args):
+            if name == 'releases':
+                return {'items': [{'release': 1, 'deployed_ms': 1, 'items': []}]}
+            if args['section'] == 'now':
+                offset = args.get('cursor', 0)
+                return {'pipeline': {'enabled': True}, 'release_piece': {'items': numbers},
+                        'items': items[offset:offset + 32], 'next_cursor': offset + 32 if offset + 32 < len(items) else None}
+            return {'items': [upcoming]}
+
+        before = 'Keep the cover prose.\n\n```theseus-chart\n{}\n```'
+        after = update_stands(before, snapshot(view, 'w1'))
+        self.assertTrue(after.startswith('Keep the cover prose.\n\n'))
+        raw = after.splitlines()[3]
+        forecast = json.loads(raw)['projected']
+        self.assertEqual(len(forecast), 2)
+        recovered = [number for span in forecast[0]['item_numbers'] for number in (
+            range(span[0], span[1] + 1) if isinstance(span, list) else [span])]
+        self.assertEqual(recovered, numbers)
+        self.assertEqual(forecast[1]['items'], [upcoming])
+        self.assertLessEqual(len(raw.split('"projected":', 1)[1][:-1]), PROJECTED_CHARS)
+
     def test_replaces_only_the_chart_and_trims_whole_oldest_rows_to_fit(self):
         data = {'version': 1, 'kind': 'dev_releases', 'gap_cap_minutes': 60, 'lead_cap_minutes': 120,
                 'releases': [{'release': i, 'deployed_ms': i, 'gap_minutes': None, 'lead_minutes': None,

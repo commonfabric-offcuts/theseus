@@ -150,10 +150,31 @@ test('version 3 bounds the projected rows, validates item groups and checks fore
     forecastFence([projected(4, forecastItem(1, 'Too big', 'giant'))]),
     forecastFence([projected(4, forecastItem(0))]),
     forecastFence([projected(4, forecastItem(1, '  '))]),
+    forecastFence([{ item_numbers: [], gap_minutes: 4 }]),
+    forecastFence([{ item_numbers: [0], gap_minutes: 4 }]),
+    forecastFence([{ item_numbers: [[8, 4]], gap_minutes: 4 }]),
+    forecastFence([{ item_numbers: [[3, 3]], gap_minutes: 4 }]),
+    forecastFence([{ item_numbers: [[3, 9, 10]], gap_minutes: 4 }]),
+    forecastFence([{ item_numbers: [[3, Number.MAX_SAFE_INTEGER + 1]], gap_minutes: 4 }]),
+    forecastFence([{ ...valid, item_numbers: [120] }]),
     forecastFence([valid, projected(1e16, forecastItem(4))]),
     { ...forecastFence([valid]), projected_at_ms: -1 },
     { ...forecastFence([valid]), version: 2 },
   ]) assert.equal(parseReleaseChart(JSON.stringify(data)), null);
+});
+
+test('a compact forecast lists its item numbers and ranges at one chart stop', () => {
+  const data = forecastFence([{ item_numbers: [[201, 264], 999, [311, 374]], gap_minutes: 21 },
+    projected(29, forecastItem(405, 'Write the summary'))]);
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  const cover = coverSheet(miniDocument(), { stands: fence(data), waiting: [] }, { nameOf: x => x });
+  for (const plot of plots(cover)) {
+    const stops = plot.querySelectorAll('g').filter(node => node.getAttribute('data-projected') !== null);
+    assert.equal(stops.length, 2);
+    assert.equal(stops[0].querySelectorAll('text')[0].textContent, '#201');
+    assert.match(stops[0].getAttribute('aria-label'), /Projected · #201–#264, #999, #311–#374 · about .* · projected gap 21 min/);
+    assert.match(stops[1].getAttribute('aria-label'), /#405 Write the summary · medium/);
+  }
 });
 
 test('projected columns share the release axis and use the clamped forecast time and last median', () => {
