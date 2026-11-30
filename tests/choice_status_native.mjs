@@ -117,6 +117,9 @@ try {
       assert.equal(result.commands.length, 2);
       assert.deepEqual(result.commands[1], result.commands[0]);
       assert.deepEqual(result.errors, []);
+      await press(reader.getByRole('button', { name: 'Close reader' }));
+      await reader.waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#page-notices #updates-status').count(), 1);
     } finally {
       releaseRetry();
       await context.close();

@@ -4176,7 +4176,7 @@ function revisionOffer(presentation) {
   } };
 }
 function placeUpdateStatus(dialog) {
-  const notice = $('updates-status'), inReader = dialog.matches(':modal');
+  const notice = $('updates-status'), inReader = dialog.open && dialog.matches(':modal');
   const home = inReader ? $('reader-updates') : $('page-notices');
   if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
   repaintChoiceNotices(document);
