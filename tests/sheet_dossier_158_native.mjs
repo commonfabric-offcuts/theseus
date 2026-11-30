@@ -69,9 +69,10 @@ async function verify(context, facts, run) {
   const kind = run.goAhead ? 'message.answer' : 'message.choose';
   const lost = run.mode === 'lost-go-ahead';
   const retry = run.mode === 'retry-go-ahead';
+  const lostChoice = run.mode === 'lost-choice-edit';
   let holdDossier = false;
   let askId, edit;
-  if (lost || retry) await page.route('**/api/view', async route => {
+  if (lost || retry || lostChoice || run.mode === 'other') await page.route('**/api/view', async route => {
     const request = route.request().postDataJSON();
     if (holdDossier && request.name === 'topic_messages' && request.args?.dossier_id)
       await showDossier.promise;
@@ -83,6 +84,7 @@ async function verify(context, facts, run) {
     if (request.kind === kind && run.mode !== 'ineligible') {
       selection.resolve(request);
       await release.promise;
+      if (lostChoice) return route.abort('connectionreset');
       if (lost) {
         holdDossier = true;
         try {
@@ -153,34 +155,79 @@ async function verify(context, facts, run) {
     }
     await page.mouse.move(0, 0);
   }
-  if (run.mode === 'other') {
+  if (run.mode === 'other' || lostChoice) {
     let newest;
-    for (let index = 1; index <= 12; index++) {
-      const receipt = await control({ method: 'agent_message', operation_id: key + '-news-' + index,
-        topic_id: facts.topic, whole_topic: true, body: 'Newer check ' + index,
-        post_args: { reply_to: root, reply_without_quote: 'This follows up on the whole dossier.',
-          addressees: [facts.actor], intent: 'tell' } });
-      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-      newest = receipt.result.message_id;
+    const target = view.locator('#inline-dossier-reply-target');
+    await target.filter({ hasText: questionText }).waitFor();
+    let savedChoice;
+    if (lostChoice) {
+      await messageChoice.click();
+      savedChoice = await selection.promise;
+      assert.equal(savedChoice.target.message_id, askId);
+      release.resolve();
+      await cover.getByRole('status').filter({ hasText: /Answer unconfirmed/ }).waitFor();
+    }
+    const revised = 'Which trail should we walk together?';
+    const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',
+      message_id: askId, body: '> This follows up on the whole dossier.\n\n' + revised });
+    assert.equal(edit.status, 'committed', JSON.stringify(edit));
+    const edited = await facts.api.view('source', { source_ref: { kind: 'message', id: askId } });
+    assert.equal(edited.revision, 2);
+    assert.ok(edited.body.includes(revised));
+    // Make all twelve arrive in one read so the linked Ask is beyond the
+    // newest page even when the reader's current page is retained.
+    holdDossier = true;
+    try {
+      for (let index = 1; index <= 12; index++) {
+        const receipt = await control({ method: 'agent_message', operation_id: key + '-news-' + index,
+          topic_id: facts.topic, whole_topic: true, body: 'Newer check ' + index,
+          post_args: { reply_to: root, reply_without_quote: 'This follows up on the whole dossier.',
+            addressees: [facts.actor], intent: 'tell' } });
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        newest = receipt.result.message_id;
+      }
+    } finally {
+      holdDossier = false;
+      showDossier.resolve();
     }
     await view.getByText('Newer check 12', { exact: true }).waitFor();
     assert.equal(await panel.count(), 0, 'the linked Ask is beyond the recent page');
     const reply = view.getByRole('textbox', { name: 'Reply', exact: true });
     const status = view.locator('#inline-dossier-reply-state');
-    const target = view.locator('#inline-dossier-reply-target');
     const writable = () => page.waitForFunction(() => document.querySelector('.sheet-dossier-reply textarea')?.readOnly === false);
     const reference = id => ({ kind: 'message', id });
     const editor = id => facts.api.view('editor_state', { source_ref: reference(id), topic_id: facts.topic });
-    await view.getByRole('button', { name: 'Reply', exact: true }).press('Enter');
+    await target.filter({ hasText: /Newer check 12/ }).waitFor();
     await writable();
     await reply.fill('Keep this separate draft.');
     await status.getByText('Saved to Theseus', { exact: true }).waitFor();
     const url = page.url();
-    await cover.getByRole('button', { name: 'Other…', exact: true }).press('Enter');
-    await target.filter({ hasText: /Which route should we check first/ }).waitFor();
+    assert.equal(await cover.getByRole('button', { name: options[0], exact: true }).count(), 0);
+    if (lostChoice) {
+      const check = cover.getByRole('button', { name: 'Check answer', exact: true });
+      assert.equal(await cover.getByRole('button', { name: 'Other…', exact: true }).count(), 0);
+      await check.scrollIntoViewIfNeeded();
+      const capture = out + '/check-answer-' + run.width + '-' + run.theme + '.png';
+      await page.screenshot({ path: capture, animations: 'disabled' });
+      captures.push(capture);
+      const checked = page.waitForResponse(response => response.url().endsWith('/api/view') &&
+        response.request().postDataJSON()?.name === 'operation');
+      await check.click();
+      const response = await checked;
+      assert.deepEqual(response.request().postDataJSON().args, { operation_id: savedChoice.operation_id });
+      assert.deepEqual(await response.json(), { instance_id: facts.instance_id, operation_id: savedChoice.operation_id,
+        status: 'unknown', recorded: false });
+      assert.equal(await cover.getByRole('button', { name: options[0], exact: true }).count(), 0);
+    }
+    const otherReply = cover.getByRole('button', { name: 'Other…', exact: true });
+    await otherReply.scrollIntoViewIfNeeded();
+    const capture = out + '/edited-ask-' + run.width + '-' + run.theme + '.png';
+    await page.screenshot({ path: capture, animations: 'disabled' });
+    captures.push(capture);
+    await otherReply.press('Enter');
+    await target.filter({ hasText: revised }).waitFor();
     await writable();
     assert.equal(page.url(), url);
-    assert.match(await target.innerText(), /Which route should we check first/);
     assert.equal(await reply.inputValue(), '');
     assert.equal((await editor(newest)).draft?.body, 'Keep this separate draft.');
     const words = 'Let’s compare both routes tomorrow.';
@@ -203,7 +250,8 @@ async function verify(context, facts, run) {
     assert.equal(message.body, words);
     assert.equal(message.topic_id, facts.topic);
     assert.equal((await editor(newest)).draft?.body, 'Keep this separate draft.');
-    assert.ok(commands.every(command => !['message.choose', 'message.answer'].includes(command.kind)));
+    assert.deepEqual(commands.filter(command => ['message.choose', 'message.answer'].includes(command.kind)),
+      lostChoice ? [savedChoice] : []);
     assert.deepEqual(run.errors, []);
     return;
   }
@@ -280,6 +328,9 @@ try {
   const variants = [390, 1280].flatMap(width => ['light', 'dark'].flatMap(theme =>
     ['topic=t1', 'workspace=w1'].map((route, index) => ({ width, theme, route, goAhead: (theme === 'dark') === Boolean(index) }))));
   const extra = ['ineligible', 'stale', 'other'].map(mode => ({ width: 1280, theme: 'light', route: 'topic=t1', mode }));
+  extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'other' });
+  extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'lost-choice-edit' },
+    { width: 1280, theme: 'light', route: 'topic=t1', mode: 'lost-choice-edit' });
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });

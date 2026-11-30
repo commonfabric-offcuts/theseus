@@ -4,6 +4,11 @@ import { replyWords } from './reply-basis.mjs';
 import { routeHref } from './topic-navigation.mjs';
 import { currentImages, imageBarrier, samePin } from './upload-state.mjs';
 import { WritingInput } from './writing-input.mjs';
+import { holdsWriting, written } from './editor.mjs';
+import { ComposeBar } from './compose-bar.mjs';
+import { clipboardHoldsImage, clipboardImage } from './image-pick.mjs';
+import { paintImageRows } from './image-rows.mjs';
+import { imageChoices, namedPastedImage, pasteImageError, writingState } from './writing-helpers.mjs';
 
 const canReply = item => Boolean(item && !item.whisper && !item.withheld && !item.removal && !item.withdrawal);
 const sourceMatches = (source, ref, { topicId, rootId }, instanceId) =>
@@ -13,8 +18,8 @@ const sourceMatches = (source, ref, { topicId, rootId }, instanceId) =>
 const pendingReply = editor => editor?.submissions.findLast(act => !act.detached && ['preparing', 'prepared'].includes(act.status));
 
 const hasOtherWriting = editor => {
-  const { attachments, quotes, whisper, intent } = editor.draft;
-  return attachments.length || quotes.length || whisper || intent === 'ask' || currentImages(editor).length || imageBarrier(editor);
+  const { quotes, whisper, intent } = editor.draft;
+  return quotes.length || whisper || intent === 'ask';
 };
 
 // The hosted dossier owns the choice of parent. The registry owns every
@@ -22,19 +27,35 @@ const hasOtherWriting = editor => {
 export class SheetDossierReply {
   constructor({ host, api, bootstrap, current, replyRegistry, modeTab, name, sent }) {
     Object.assign(this, { host, api, bootstrap, current, replyRegistry, name, sent });
-    this.open = host.querySelector('[data-dossier-reply]');
     this.form = host.querySelector('form');
     this.target = this.form.querySelector('#inline-dossier-reply-target');
     this.status = this.form.querySelector('[role=status]');
     this.field = this.form.querySelector('textarea');
-    this.sendButton = this.form.querySelector('button');
+    this.sendButton = this.form.querySelector('[type=submit]');
     this.link = this.form.querySelector('a');
+    this.images = this.form.querySelector('[data-reply-images]');
+    this.file = this.form.querySelector('[type=file]');
+    this.plus = this.form.querySelector('.plus-button');
+    this.addImage = this.form.querySelector('[data-reply-add-image]');
+    this.chooseImage = this.form.querySelector('[data-reply-choose-image]');
+    this.cancelImage = this.form.querySelector('[data-reply-cancel-image]');
+    this.bar = new ComposeBar({ root: this.form, field: this.field, openers: { plus: this.plus },
+      panels: { plus: this.form.querySelector('.plus-panel') }, changed: (_state, panel) => {
+        if (panel === 'plus') this.checkClipboard();
+        this.paint();
+      } });
     const input = new WritingInput({ field: this.field, editor: () => this.choice?.editor,
       admits: () => this.current() && !this.field.readOnly,
       changed: editor => {
         const choice = this.choice;
+        this.sentWords = choice.imageNotice = '';
         choice.registry.edited(editor).catch(error => this.error(choice, error));
       } });
+    this.field.addEventListener('compositionstart', () => { this.composing = true; });
+    this.field.addEventListener('compositionend', () => {
+      this.composing = false;
+      queueMicrotask(() => this.paint());
+    });
     this.field.addEventListener('keydown', event => {
       if (input.writingKey(event) || modeTab?.(event) || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Enter' && event.metaKey && !event.repeat) {
@@ -42,22 +63,64 @@ export class SheetDossierReply {
         if (!this.sendButton.disabled) this.send();
       }
     });
-    this.open.addEventListener('click', () => this.begin());
     this.form.addEventListener('submit', event => { event.preventDefault(); this.send(); });
+    this.field.addEventListener('paste', event => {
+      const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
+      if (!items.length) return;
+      event.preventDefault();
+      this.addImages(items.map(item => item.getAsFile()));
+    });
+    this.field.addEventListener('dragover', event => {
+      if (this.current() && !this.plus.disabled &&
+          [...(event.dataTransfer?.items ?? [])].some(item => item.type.startsWith('image/'))) event.preventDefault();
+    });
+    this.field.addEventListener('drop', event => {
+      const files = [...(event.dataTransfer?.files ?? [])].filter(file => file.type.startsWith('image/'));
+      if (!files.length) return;
+      event.preventDefault();
+      this.addImages(files);
+    });
+    this.addImage.onclick = () => this.openImagePicker(this.pasteReady);
+    this.chooseImage.onclick = () => this.openImagePicker();
+    this.cancelImage.onclick = () => this.cancelPicker();
+    this.file.addEventListener('cancel', () => this.cancelPicker());
+    this.file.addEventListener('change', event => {
+      const picker = this.picker;
+      this.picker = null;
+      if (picker) this.chooseFile(picker, event.target.files?.[0]);
+    });
   }
 
-  get editingField() { return this.choice && !this.host.hidden ? this.field : null; }
+  get editingField() { return !this.form.hidden && !this.host.hidden ? this.field : null; }
   get needsSourceCheck() { return ['checking', 'unconfirmed'].includes(this.choice?.sourceState); }
 
   reset(posted) {
     this.posted = posted;
-    this.choice = null;
+    this.choice = this.follower = this.followFailure = this.retargeting = null;
     this.sentWords = '';
+    this.composing = false;
+    this.cancelPicker();
+    this.bar.close();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.follower = this.retargeting = null;
+    this.cancelPicker();
+    this.bar.dispose();
   }
 
   checkOnOpen(entries) {
+    this.followFailure = null;
     const choice = this.choice;
     if (choice?.editor && !entries.has(choice.item.id)) choice.sourceState = 'checking';
+  }
+
+  latestPageRead(entries) {
+    // A failed follow must not retry on every repaint. A successful dossier
+    // read is a new chance to follow the same parent.
+    this.followFailure = null;
+    this.paint(entries);
   }
 
   // A page can omit the pinned parent because newer replies filled it.
@@ -88,36 +151,44 @@ export class SheetDossierReply {
     }
   }
 
-  paint(entries = this.entries) {
+  paint(entries = this.entries ?? new Map()) {
+    if (this.disposed) return;
     this.entries = entries;
     this.latest = null;
     for (const { item } of entries.values()) {
-      if (!this.latest || item.seq > this.latest.seq) this.latest = item;
+      if (canReply(item) && (!this.latest || item.seq > this.latest.seq)) this.latest = item;
     }
     const choice = this.choice;
     const { editor, presentation, registry, item, busy, error, sourceState } = choice ?? {};
     const shown = entries.get(item?.id)?.item;
     const available = entries.size && (shown ? canReply(shown) : sourceState === 'available');
     const pending = pendingReply(editor);
-    if (!busy && choice?.attempt?.status === 'confirmed' && !choice.attempt.detached && !editor.draft.body) {
+    if (!busy && choice?.attempt?.status === 'confirmed' && !choice.attempt.detached && !written(editor.draft)) {
       this.finish();
       return;
     }
+    const current = !this.disposed && !this.host.hidden && this.current();
     const blocked = !available || !editor || !registry.isCurrent(presentation, editor) || editor.unavailable ||
       editor.authorityRecovery || editor.conflict || editor.adopting || hasOtherWriting(editor) ||
       !samePin(presentation.sourceAuthority, registry.runtime.current);
-    this.open.hidden = Boolean(choice) || !canReply(this.latest);
-    this.open.disabled = !this.current() || !this.replyRegistry?.();
-    this.form.hidden = !choice && !this.sentWords;
-    this.field.hidden = this.sendButton.hidden = !choice;
-    this.field.readOnly = Boolean(blocked || pending || busy || error);
-    this.sendButton.disabled = this.field.readOnly || !editor?.draft.body.trim();
-    this.link.hidden = !choice || !available || (!error && !pending && (!editor || !blocked));
-    if (choice) this.link.href = routeHref({ kind: 'topic', id: this.posted.topicId, message: item.id });
+    const active = current && !blocked && !pending && !busy && !error;
+    const state = editor && writingState(editor, { active });
+    const related = item ?? this.latest;
+    this.form.hidden = !related;
+    this.field.readOnly = !active;
+    this.sendButton.disabled = !active || state.sendDisabled;
+    this.plus.disabled = !active || state.addDisabled;
+    this.addImage.hidden = Boolean(editor?.imageReservation);
+    this.addImage.disabled = this.chooseImage.disabled = this.plus.disabled;
+    this.addImage.textContent = this.pasteReady ? 'Paste image' : 'Add image';
+    this.chooseImage.hidden = this.addImage.hidden || !this.pasteReady;
+    this.cancelImage.hidden = !this.picker;
+    this.link.hidden = !related || !(this.followFailure && !choice || available && (error || pending || blocked));
+    if (related) this.link.href = routeHref({ kind: 'topic', id: this.posted.topicId, message: related.id });
     const revision = shown ? shown.revision : choice?.sourceRevision;
-    const excerpt = available && revision === presentation?.source.revision ? choice?.excerpt : '';
+    const excerpt = available && revision === choice?.excerptRevision ? choice?.excerpt : '';
     const recipients = editor?.draft.addressees.map(id => this.name?.(id) ?? id).join(', ');
-    const label = available ? [choice?.label, excerpt && '“' + excerpt + '”', recipients && 'To ' + recipients]
+    const label = related ? [this.label(related), excerpt && '“' + excerpt + '”', recipients && 'To ' + recipients]
       .filter(Boolean).join(' · ') : '';
     if (this.target.textContent !== label) this.target.textContent = label;
     if (!busy) {
@@ -130,56 +201,206 @@ export class SheetDossierReply {
     const unavailable = sourceState === 'checking' ? 'Checking the reply’s message…' :
       sourceState === 'unconfirmed' ? 'The reply’s message could not be checked. Saved writing is kept.' :
         'The reply’s message is unavailable. Saved writing is kept.';
-    const words = !choice ? this.sentWords : error || (!available ? unavailable :
-      busy ? 'Sending reply…' : !editor ? 'Reading reply draft…' : pending ? 'Checking whether the reply was sent…' :
-      blocked ? 'Continue this saved reply in Conversation.' : editor.draft.body ? registry.status(editor) : '');
+    const words = !choice ? this.followFailure?.error || (related ? 'Reading reply draft…' : '') :
+      error || (!available ? unavailable : busy ? 'Sending reply…' : pending ? 'Checking whether the reply was sent…' :
+      blocked ? 'Continue this saved reply in Conversation.' : choice.imageNotice || imageBarrier(editor) ||
+      (written(editor.draft) ? registry.status(editor) : this.sentWords));
     if (this.status.textContent !== words) this.status.textContent = words;
+    this.paintImages(choice, active);
+    if (current) this.followLatest();
   }
 
-  async begin(item = this.latest, { replace = null } = {}) {
-    const { posted, choice: previous } = this;
+  label(item) {
+    return 'In reply to ' + (this.name?.(item.author_id) ?? item.author_id);
+  }
+
+  mayFollow() {
+    const { choice, composing } = this;
+    if (composing || this.bar.panel || this.retargeting || choice?.explicit || choice?.busy || choice?.error) return false;
+    const editor = choice?.editor;
+    return !editor || !(holdsWriting(editor.draft) || hasOtherWriting(editor) || editor.dirty ||
+      pendingReply(editor) || currentImages(editor).length || imageBarrier(editor));
+  }
+
+  // Read the candidate while the previous editor stays writable. If the
+  // person starts writing during the read, keep the editor they saw.
+  async followLatest() {
+    const { latest: item, posted, choice: previous } = this;
     const registry = this.replyRegistry?.();
-    if (!registry || !this.current() || !posted || !canReply(item)) return;
-    if (previous?.item.id === item.id && (previous.editor || !previous.error)) { this.field.focus(); return; }
-    if (previous && !replace) return;
-    if (previous?.busy) throw Error('Wait for the open reply to finish sending.');
-    if (previous?.editor) {
-      const { editor } = previous, version = editor.localVersion;
-      await previous.registry.persistLocal(editor);
-      if (this.choice !== previous || !replace() || this.posted !== posted || editor.localVersion !== version) return;
-    }
-    const topicId = posted.topicId;
-    const choice = this.choice = { item, registry, sourceState: 'checking',
-      label: 'In reply to ' + (this.name?.(item.author_id) ?? item.author_id) };
-    this.sentWords = '';
-    this.paint();
-    this.field.focus();
+    if (!posted || !registry || !item || previous?.item.id === item.id || !this.mayFollow() ||
+        [this.follower, this.followFailure].some(target => target?.id === item.id && target.revision === item.revision)) return;
+    const ticket = this.follower = { id: item.id, revision: item.revision };
+    const current = () => this.follower === ticket && this.posted === posted && this.choice === previous &&
+      this.latest?.id === item.id && this.current() && this.mayFollow();
     try {
-      const { topic } = checkedView(await this.api.view('reply_destination', { topic_id: topicId }), this.bootstrap.instance_id);
-      if (this.choice !== choice) return;
-      if (topic?.id !== topicId || topic.archived !== false) throw Error('Open Conversation to review the reply destination.');
-      const ref = { kind: 'message', id: item.id };
-      const p = await registry.initializeCard(ref, topic);
-      if (this.choice !== choice) return;
-      const editor = p?.editors.reply, source = p?.source;
-      if (!sourceMatches(source, ref, posted, this.bootstrap.instance_id) || editor?.context.topicId !== topicId ||
-          editor.sourceRef.kind !== ref.kind || editor.sourceRef.id !== ref.id || p.destinationAvailable !== true)
-        throw Error('The reply’s source could not be confirmed.');
-      if (replace && source.revision !== item.revision) throw Error('The question changed. Review it before answering again.');
-      const body = replyWords(source.body, source.reply_basis, item.author_kind === 'agent');
-      const target = replyTarget({ source: { ...source, body } }, { sourceRef: ref, topicId }, topic);
-      p.hidden = false;
-      choice.presentation = p;
-      choice.editor = editor;
-      choice.sourceState = 'available';
-      choice.sourceRevision = source.revision;
-      choice.attempt = pendingReply(editor);
-      choice.excerpt = target.excerpt;
-      this.paint();
+      const choice = await this.readChoice(item, posted, registry, current);
+      if (choice && current()) {
+        this.choice = choice;
+        this.followFailure = null;
+      }
     } catch (error) {
-      choice.sourceState = 'unconfirmed';
-      this.error(choice, error);
+      if (current()) this.followFailure = { ...ticket, error: error.message };
+    } finally {
+      if (this.follower === ticket) {
+        this.follower = null;
+        this.paint();
+      }
     }
+  }
+
+  async begin(item, { replace }) {
+    const { posted, choice: previous } = this, registry = this.replyRegistry?.();
+    if (!posted || !registry || !replace() || !canReply(item)) return;
+    if (previous?.busy || pendingReply(previous?.editor) || previous?.editor?.imageReservation)
+      throw Error('Finish the open reply or image selection first.');
+    const editor = previous?.editor, version = editor?.localVersion;
+    this.follower = null;
+    const ticket = this.retargeting = Symbol();
+    const current = () => this.retargeting === ticket && this.choice === previous && this.posted === posted &&
+      editor?.localVersion === version && !previous?.busy && !editor?.imageReservation && replace();
+    try {
+      if (editor && previous.item.id !== item.id) await previous.registry.persistLocal(editor);
+      if (!current()) return;
+      const choice = await this.readChoice(item, posted, registry, current, true);
+      if (!choice || !current()) return;
+      this.choice = choice;
+      this.followFailure = null;
+      this.sentWords = '';
+      this.bar.close();
+      this.paint();
+      this.field.focus();
+    } finally {
+      if (this.retargeting === ticket) {
+        this.retargeting = null;
+        this.paint();
+      }
+    }
+  }
+
+  async readChoice(item, posted, registry, current, explicit = false) {
+    const { topicId } = posted;
+    const { topic } = checkedView(await this.api.view('reply_destination', { topic_id: topicId }), this.bootstrap.instance_id);
+    if (!current()) return null;
+    if (topic?.id !== topicId || topic.archived !== false) throw Error('Open Conversation to review the reply destination.');
+    const ref = { kind: 'message', id: item.id };
+    const presentation = await registry.initializeCard(ref, topic);
+    if (!current()) return null;
+    const editor = presentation?.editors.reply;
+    // Other uses the current Ask. The registry can keep a presentation
+    // opened before an edit, and that presentation still owns its draft.
+    const source = explicit
+      ? checkedView(await this.api.view('source', ref), this.bootstrap.instance_id)
+      : presentation?.source;
+    if (!current()) return null;
+    if (!sourceMatches(source, ref, posted, this.bootstrap.instance_id) || editor?.context.topicId !== topicId ||
+        editor.sourceRef.kind !== ref.kind || editor.sourceRef.id !== ref.id || presentation.destinationAvailable !== true)
+      throw Error('The reply’s source could not be confirmed.');
+    if (explicit && source.revision !== item.revision) throw Error('The question changed. Review it before answering again.');
+    const body = replyWords(source.body, source.reply_basis, item.author_kind === 'agent');
+    const { excerpt } = replyTarget({ source: { ...source, body } }, { sourceRef: ref, topicId }, topic);
+    presentation.hidden = false;
+    return { item, registry, presentation, editor, explicit, sourceState: 'available', sourceRevision: source.revision,
+      attempt: pendingReply(editor), excerpt, excerptRevision: source.revision };
+  }
+
+  async checkClipboard() {
+    const choice = this.choice;
+    const ready = await clipboardHoldsImage();
+    if (this.choice === choice && !this.disposed && this.pasteReady !== ready) {
+      this.pasteReady = ready;
+      this.paint();
+    }
+  }
+
+  async openImagePicker(paste = false) {
+    const choice = this.choice;
+    if (!choice || !this.current() || this.plus.disabled) return;
+    try {
+      const uploads = choice.registry.sessionFor(choice.editor).uploads;
+      choice.imageNotice = '';
+      const token = uploads.reserve(choice.presentation);
+      const picker = this.picker = { choice, uploads, token };
+      if (paste) {
+        const file = await clipboardImage();
+        if (this.picker !== picker) return;
+        if (file) {
+          this.picker = null;
+          await this.chooseFile(picker, namedPastedImage(file));
+          return;
+        }
+        this.pasteReady = false;
+      }
+      this.file.value = '';
+      this.paint();
+      this.file.click();
+    } catch (error) {
+      this.cancelPicker();
+      this.imageError(choice, error);
+      this.paint();
+    }
+  }
+
+  cancelPicker() {
+    const picker = this.picker;
+    this.picker = null;
+    picker?.uploads.cancel(picker.token);
+    this.file.value = '';
+    this.paint();
+  }
+
+  async chooseFile({ choice, uploads, token }, file) {
+    try {
+      if (this.choice !== choice || choice.sourceState !== 'available') uploads.cancel(token);
+      else await uploads.choose(token, file);
+    }
+    catch (error) { this.imageError(choice, error); }
+    finally { this.paint(); }
+  }
+
+  async addImages(files) {
+    const choice = this.choice;
+    if (!choice?.editor) return;
+    try {
+      const refusal = pasteImageError(choice.editor, 'reply', !this.current() || this.plus.disabled);
+      if (refusal) throw Error(refusal);
+      if (files.some(file => !file)) throw Error('Could not read the pasted image. Try Add image to choose the file.');
+      choice.imageNotice = '';
+      const uploads = choice.registry.sessionFor(choice.editor).uploads;
+      const results = await Promise.allSettled(files.map(async file => {
+        const named = namedPastedImage(file);
+        await uploads.choose(uploads.reserve(choice.presentation), named);
+      }));
+      const failure = results.find(result => result.status === 'rejected');
+      if (failure) this.imageError(choice, failure.reason);
+    } catch (error) { this.imageError(choice, error); }
+    finally { this.paint(); }
+  }
+
+  imageError(choice, error) {
+    if (this.choice === choice) choice.imageNotice = error.message;
+  }
+
+  paintImages(choice, active) {
+    if (!choice?.editor || choice.registry.sessions.get(choice.editor.key)?.editor !== choice.editor) {
+      this.images.replaceChildren();
+      return;
+    }
+    const { registry, editor, presentation } = choice;
+    const uploads = registry.sessionFor(editor).uploads;
+    paintImageRows(this.images, imageChoices(uploads, active), active, async (action, image, control) => {
+      try {
+        if (this.choice !== choice || !this.current() || this.field.readOnly || !registry.isCurrent(presentation, editor)) return;
+        choice.imageNotice = '';
+        await uploads[action.method](image.id);
+        const doc = this.host.ownerDocument;
+        if (action.method === 'remove' && this.choice === choice && this.current() &&
+            [doc.body, control].includes(doc.activeElement)) this.field.focus({ preventScroll: true });
+      } catch (error) { this.imageError(choice, error); }
+      finally {
+        if (control.isConnected) control.disabled = this.field.readOnly;
+        this.paint();
+      }
+    }, id => uploads.preview(id));
   }
 
   async send() {
@@ -187,6 +408,7 @@ export class SheetDossierReply {
     this.paint();
     if (!choice || this.choice !== choice || !this.current() || this.sendButton.disabled) return;
     const { editor, presentation, registry } = choice;
+    this.field.focus({ preventScroll: true });
     choice.busy = true;
     this.paint();
     try {
@@ -195,13 +417,13 @@ export class SheetDossierReply {
       if (this.choice !== choice || !this.current() || !registry.isCurrent(presentation, editor) ||
           localVersion !== editor.localVersion || clientCycleId !== editor.clientCycleId) return;
       if (!sourceMatches(source, sourceRef, this.posted, this.bootstrap.instance_id)) throw Error('The reply’s message is unavailable. Saved writing is kept.');
-      if (editor.conflict || editor.authorityRecovery || hasOtherWriting(editor) || pendingReply(editor) ||
+      if (editor.conflict || editor.authorityRecovery || hasOtherWriting(editor) || imageBarrier(editor) || pendingReply(editor) ||
           !samePin(presentation.sourceAuthority, registry.runtime.current)) return;
       const sending = registry.send(editor, { presentation, stay: true, replyArchiveConfirmed: false });
       choice.attempt = editor.submissions.at(-1);
       const result = await sending;
       if (this.choice !== choice) return;
-      if (result?.status === 'confirmed' && !result.detached && !editor.draft.body) this.finish();
+      if (result?.status === 'confirmed' && !result.detached && !written(editor.draft)) this.finish();
       else if (result?.status === 'refused' || result?.detached) this.error(choice, Error('The reply was not sent. Review it in Conversation.'));
     } catch (error) { this.error(choice, error); }
     finally {
@@ -217,11 +439,11 @@ export class SheetDossierReply {
   }
 
   finish() {
-    const focused = this.form.contains(this.host.ownerDocument.activeElement);
-    this.choice = null;
+    this.choice.attempt = null;
+    this.choice.explicit = false;
+    this.choice.imageNotice = '';
     this.sentWords = 'Reply sent';
     this.paint();
-    if (focused && this.current() && !this.open.hidden) this.open.focus();
     this.sent();
   }
 }

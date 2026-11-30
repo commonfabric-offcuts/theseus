@@ -94,7 +94,10 @@ class AskChoiceViewsCase(fixtures.ReaderCase):
             row = self.item("owner", ask)["question"]["choice_rows"][0]
             self.assertEqual(row["options"], ["First", "Second"])
             self.assertFalse(row["can_choose"])
-            self.assertFalse(self.cover(ask)["cover"]["waiting"][0]["can_choose"])
+            wait = self.cover(ask)["cover"]["waiting"][0]
+            self.assertFalse(wait["can_choose"])
+            self.assertIs(row.get("can_reply_after_edit", False), ask == edited)
+            self.assertIs(wait.get("can_reply_after_edit", False), ask == edited)
 
     def test_summary_is_bounded_and_scoped_to_its_dossier(self):
         root = self.ask()

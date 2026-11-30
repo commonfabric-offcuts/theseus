@@ -44,21 +44,24 @@ def _answer(db, reader, ask, link, question):
     }
 
 
-def _row(question, answer, can_choose):
+def _row(question, answer, actions):
     return dict({key: question[key] for key in ("ask_id", "actor_id", "revision", "text", "options", "default", "reason")},
-                answer=answer, can_choose=can_choose)
+                answer=answer, **actions)
 
 
-def _can_choose(db, reader, ask, question):
+def _actions(db, reader, ask, question):
     if (reader != question["actor_id"] or not ask["topic_readable"] or ask["archived"] or ask["go_ahead"]
-            or ask["replaced_by"] is not None or ask["revision"] != question["revision"]
+            or ask["replaced_by"] is not None
             or record_ask(db, ask["id"], ask["workspace_id"], ask["topic_id"])):
-        return False
-    return db.execute(
+        return {"can_choose": False}
+    active = db.execute(
         "SELECT EXISTS (SELECT 1 FROM topic_waiting WHERE topic_id=? AND actor_id=? AND archived=0 AND ask_message_id IS NOT NULL) "
         "AND NOT EXISTS (SELECT 1 FROM outcome_reached WHERE workspace_id=?) "
         "AND NOT EXISTS (SELECT 1 FROM outcome_ends WHERE workspace_id=? AND state<>'open')",
         (ask["topic_id"], reader, ask["workspace_id"], ask["workspace_id"])).fetchone()[0] == 1
+    if active and ask["revision"] > question["revision"]:
+        return {"can_choose": False, "can_reply_after_edit": True}
+    return {"can_choose": active and ask["revision"] == question["revision"]}
 
 
 def reply_choice(db, reader, reply_id, ask_id, author_id):
@@ -87,19 +90,19 @@ def ask_rows(db, reader, ask_id, waiting_on):
     for link in links:
         question = json.loads(link["value"])
         if link["active"] and link["actor_id"] in waiting_on and question["options"]:
-            rows.append(_row(question, None, _can_choose(db, reader, ask, question)))
+            rows.append(_row(question, None, _actions(db, reader, ask, question)))
         else:
             answer = _answer(db, reader, ask, link, question)
             if answer is not None:
-                rows.append(_row(question, answer, False))
+                rows.append(_row(question, answer, {"can_choose": False}))
     return rows
 
 
-def cover_wait_choice(db, reader, wait):
+def cover_wait_actions(db, reader, wait):
     if not wait.get("ask_id") or not wait.get("options"):
-        return None
+        return {}
     ask = _public_message(db, reader, wait["ask_id"])
-    return _can_choose(db, reader, ask, wait) if ask is not None else None
+    return _actions(db, reader, ask, wait) if ask is not None else {}
 
 
 def cover_answers(db, reader, root_id):
@@ -110,5 +113,5 @@ def cover_answers(db, reader, root_id):
             question = json.loads(link["value"])
             answer = _answer(db, reader, ask, link, question)
             if answer is not None:
-                rows.append(_row(question, answer, False))
+                rows.append(_row(question, answer, {"can_choose": False}))
     return rows
