@@ -431,6 +431,7 @@ export class SheetDossier {
     const question = questionOf(item), choices = question?.choice_rows ?? [];
     const waiting = question?.archived === false && question.state === 'waiting' && question.waiting_on?.includes(viewer);
     const pickable = waiting && choices.some(row => row.actor_id === viewer && row.can_choose === true);
+    const replyAfterEdit = waiting && choices.some(row => row.actor_id === viewer && row.can_reply_after_edit === true);
     const goAhead = this.goAheadAvailable(item);
     const decision = item.go_ahead ? this.goAheadRow(item) : null;
     if (!choices.length && !decision && !waiting) return;
@@ -448,7 +449,7 @@ export class SheetDossier {
       host.className = 'sheet-dossier-choices';
       const words = item.body.trim();
       const asked = choices[0].text;
-      paintChoiceRows(host, choices, { ...context, readOnly: !pickable, choices: this.askChoices,
+      paintChoiceRows(host, choices, { ...context, readOnly: !pickable && !replyAfterEdit, replyAfterEdit, choices: this.askChoices,
         current: () => this.askChoices.current() && this.entries.get(item.id)?.item === item }, {
         showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)),
       });
@@ -457,7 +458,7 @@ export class SheetDossier {
     if (decision) panel.append(decision);
     if (waiting) {
       const link = answerInConversation(doc, item.topic_id, item.id);
-      link.hidden = Boolean(pickable || goAhead);
+      link.hidden = Boolean(pickable || replyAfterEdit || goAhead);
       panel.append(link);
     }
     card.append(panel);
@@ -467,12 +468,13 @@ export class SheetDossier {
     const viewer = this.bootstrap.actor;
     const goAhead = this.bootstrap.actor_kind === 'human' && wait.go_ahead === true &&
       Number.isSafeInteger(wait.answer_revision) && wait.answer_revision >= 0;
-    if (!wait.ask_id || wait.actor_id !== viewer || !goAhead && wait.can_choose !== true) return null;
+    const acceptsReply = row => row.can_choose === true || row.can_reply_after_edit === true;
+    if (!wait.ask_id || wait.actor_id !== viewer || !goAhead && !acceptsReply(wait)) return null;
     const current = () => this.askChoices.current() && this.posted?.rootId === rootId &&
       this.entries.get(rootId)?.item.acts?.cover?.waiting?.some(row =>
         row.ask_id === wait.ask_id && row.actor_id === viewer && row.revision === wait.revision &&
-        (goAhead ? row.go_ahead && row.answer_revision === wait.answer_revision : row.can_choose === true));
-    return { readOnly: false, choices: this.askChoices, current,
+        (goAhead ? row.go_ahead && row.answer_revision === wait.answer_revision : acceptsReply(row)));
+    return { readOnly: false, choices: this.askChoices, current, replyAfterEdit: true,
       answerState: this.goAheadAttempts.get(wait.ask_id),
       answerWait: goAhead ? (row, answer) => this.answerGoAhead(row.ask_id, answer, { row, current }) : undefined,
     };
@@ -497,8 +499,10 @@ export class SheetDossier {
     try {
       const item = await this.readAsk(row.ask_id, posted);
       if (!current()) return;
-      const active = questionOf(item)?.choice_rows?.some(choice => choice.actor_id === this.bootstrap.actor &&
-        choice.revision === row.revision && choice.can_choose === true);
+      const question = questionOf(item), viewer = this.bootstrap.actor;
+      const active = question?.archived === false && question.state === 'waiting' && question.waiting_on?.includes(viewer) &&
+        question.choice_rows?.some(choice => choice.actor_id === viewer && choice.revision === row.revision &&
+          (choice.can_choose === true || choice.can_reply_after_edit === true));
       if (!active) throw Error('The question changed. Review it before answering again.');
       await this.reply.begin(item, { replace: current });
     } catch (error) {

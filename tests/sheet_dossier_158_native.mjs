@@ -161,7 +161,9 @@ async function verify(context, facts, run) {
     const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',
       message_id: askId, body: '> This follows up on the whole dossier.\n\n' + revised });
     assert.equal(edit.status, 'committed', JSON.stringify(edit));
-    await view.getByRole('article').filter({ hasText: revised }).waitFor();
+    const edited = await facts.api.view('source', { source_ref: { kind: 'message', id: askId } });
+    assert.equal(edited.revision, 2);
+    assert.ok(edited.body.includes(revised));
     // Make all twelve arrive in one read so the linked Ask is beyond the
     // newest page even when the reader's current page is retained.
     holdDossier = true;
@@ -190,7 +192,13 @@ async function verify(context, facts, run) {
     await reply.fill('Keep this separate draft.');
     await status.getByText('Saved to Theseus', { exact: true }).waitFor();
     const url = page.url();
-    await cover.getByRole('button', { name: 'Other…', exact: true }).press('Enter');
+    assert.equal(await cover.getByRole('button', { name: options[0], exact: true }).count(), 0);
+    const otherReply = cover.getByRole('button', { name: 'Other…', exact: true });
+    await otherReply.scrollIntoViewIfNeeded();
+    const capture = out + '/edited-ask-' + run.width + '-' + run.theme + '.png';
+    await page.screenshot({ path: capture, animations: 'disabled' });
+    captures.push(capture);
+    await otherReply.press('Enter');
     await target.filter({ hasText: revised }).waitFor();
     await writable();
     assert.equal(page.url(), url);
@@ -293,6 +301,7 @@ try {
   const variants = [390, 1280].flatMap(width => ['light', 'dark'].flatMap(theme =>
     ['topic=t1', 'workspace=w1'].map((route, index) => ({ width, theme, route, goAhead: (theme === 'dark') === Boolean(index) }))));
   const extra = ['ineligible', 'stale', 'other'].map(mode => ({ width: 1280, theme: 'light', route: 'topic=t1', mode }));
+  extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'other' });
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });

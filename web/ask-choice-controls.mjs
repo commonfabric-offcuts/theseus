@@ -126,7 +126,7 @@ function text(doc, words, className = '') {
 }
 
 export function paintChoiceRows(host, rows, context, { showQuestion = true } = {}) {
-  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly]);
+  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly, context.replyAfterEdit]);
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   const doc = host.ownerDocument;
@@ -149,12 +149,15 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
   host.hidden = panels.length === 0;
 }
 
-export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices, current = () => true } = {}) {
+export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
+  current = () => true, replyAfterEdit = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
+  const otherActionable = actionable || (replyAfterEdit && row.can_reply_after_edit === true &&
+    row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
   owner?.learn(row);
@@ -177,7 +180,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     group.append(chip);
     return { chip, suffix };
   });
-  if (actionable) {
+  if (otherActionable) {
     const other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other'; other.textContent = 'Other…';
     other.onclick = event => { event.stopPropagation(); if (current()) owner.other(row, other); };
@@ -202,11 +205,11 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     if (detail.length) group.append(text(doc, detail.join(' · '), 'ask-choice-detail'));
   }
   const layout = watchChoiceShape(group, buttons.map(({ chip }) => chip));
-  if (actionable) {
+  if (otherActionable) {
     const status = text(doc, '', 'ask-choice-status'); status.setAttribute('role', 'status'); group.append(status);
     const paint = () => {
       const state = owner.state(row), ordinal = state?.request?.args.ordinal;
-      for (const [index, { chip, suffix }] of buttons.entries()) {
+      for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
         const sending = Boolean(state?.busy && ordinal === index);
         chip.dataset.sending = String(sending);
         chip.disabled = Boolean(state?.busy || state?.reply || state?.request && ordinal !== index);
