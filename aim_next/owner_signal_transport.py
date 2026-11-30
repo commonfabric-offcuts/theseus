@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -53,7 +54,6 @@ def _claim_start(job):
 
 def _finish(job, outcome):
     _atomic(job / "receipt", outcome + "\n")
-    (job / "request").unlink(missing_ok=True)
     return outcome
 
 
@@ -64,8 +64,11 @@ def _cancel_unstarted(job):
 
 
 class SignalTransport:
-    def __init__(self, origin, script, spool):
+    def __init__(self, origin, script, spool, profile):
         self.origin, self.script, self.spool = origin, script, spool
+        # Pin the binding already selected by the parent. A detached worker
+        # never rereads a profile that could now point to a different store.
+        self.worker_binding = (str(profile.db_path), profile.instance_id, json.dumps(profile.binding))
         self.processes = {}
 
     @classmethod
@@ -91,7 +94,7 @@ class SignalTransport:
         _owned_file(script)
         if not os.access(script, os.X_OK):
             raise ValueError("The configured Signal script is not executable")
-        return cls(value["origin"], script, instance / "owner-signal-outbox")
+        return cls(value["origin"], script, instance / "owner-signal-outbox", profile)
 
     def advance(self, batch, now_ms):
         """Return a durable outcome or let the runner check again shortly."""
@@ -119,15 +122,10 @@ class SignalTransport:
                 return None
             self.processes.pop(job, None)
             return _cancel_unstarted(job)
-        body = job / "request"
-        if body.exists():
-            if body.read_text() != batch["body"]:
-                return "unknown"
-        else:
-            _atomic(body, batch["body"])
         try:
             self.processes[job] = subprocess.Popen(
-                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(job), str(self.script)],
+                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(job), str(self.script),
+                 self.origin, *self.worker_binding],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
@@ -136,13 +134,17 @@ class SignalTransport:
         return None
 
 
-def deliver(job, script):
-    """The detached worker owns one attempt, even if two runners start it."""
-    if not _claim_start(job):
+def deliver(job, script, authorize):
+    """Only a worker that authorizes the current source and takes the fence can send."""
+    owned, body = authorize(lambda: _claim_start(job))
+    if not owned:
+        return
+    if body is None:
+        _finish(job, "not_sent")
         return
     outcome = "unknown"
     try:
-        result = subprocess.run([str(script), (job / "request").read_text()], stdin=subprocess.DEVNULL,
+        result = subprocess.run([str(script), body], stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=SEND_TIMEOUT)
         if result.returncode == 0 and re.search(r"^sent: .+ applied\s*$", result.stdout, re.M):
             outcome = "sent"
@@ -159,5 +161,20 @@ def deliver(job, script):
     _finish(job, outcome)
 
 
+def _worker(job, script, origin, db_path, instance_id, binding):
+    from aim_next.store import Store, StoreError
+
+    def authorize(take_fence):
+        store = Store(db_path, instance_id, expected_binding=json.loads(binding))
+        batch, attempt = job.name.rsplit("-", 1)
+        return store.authorize_owner_signal_start(batch, int(attempt), origin, take_fence)
+
+    try:
+        deliver(job, script, authorize)
+    except (OSError, StoreError, ValueError, sqlite3.Error):
+        _cancel_unstarted(job)
+
+
 if __name__ == "__main__":
-    deliver(Path(sys.argv[1]), Path(sys.argv[2]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    _worker(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

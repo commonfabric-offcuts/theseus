@@ -226,11 +226,7 @@ class TopicState:
                 raise Refusal("INVALID_ARGUMENT", "Only a waiting topic waits on someone")
             waiting = self._waiting_on(db, topic, waiting)
             now = _now_ms()
-            ask_owner = (operation_id is not None and actor != owner_signal.RECIPIENT
-                         and owner_signal.RECIPIENT in waiting and not args.get("archived", topic["archived"])
-                         and db.execute("SELECT 1 FROM actors WHERE id=? AND enabled=1", (owner_signal.RECIPIENT,)).fetchone()
-                         and not db.execute("SELECT 1 FROM topic_waiting WHERE topic_id=? AND actor_id=?",
-                                            (topic["id"], owner_signal.RECIPIENT)).fetchone())
+            wait_source = owner_signal.wait_source(db, topic["id"])
             db.execute("UPDATE topics SET state=?,state_note=?,state_by=?,state_ms=?,state_message_id=NULL,activity_ms=max(activity_ms,?) WHERE id=?",
                        (state, note, actor, now, now, topic["id"]))
             # Only what was said changes here: a row an open ask still holds stays, ordered by its ask.
@@ -240,15 +236,22 @@ class TopicState:
             db.executemany("INSERT INTO topic_waiting(topic_id,actor_id,state_ms,archived,said) SELECT id,?,state_ms,archived,1 FROM topics WHERE id=? "
                            "ON CONFLICT(topic_id,actor_id) DO UPDATE SET said=1,state_ms=excluded.state_ms",
                            [(member, topic["id"]) for member in waiting])
-            if ask_owner:
-                sent, affected = self._publish_wait_question(db, topic["id"], actor, operation_id, note)
-            elif owner_signal.RECIPIENT not in waiting:
-                source_id = owner_signal.wait_source(db, topic["id"])
-                if source_id is not None:
-                    owner_signal.clear_wait_source(db, topic["id"])
+            if owner_signal.RECIPIENT not in waiting and wait_source:
+                owner_signal.clear_wait_source(db, topic["id"])
+                if wait_source["generated"]:
                     resolved = db.execute("SELECT id,seq,author_id,addressees,topic_id,private_to FROM messages WHERE id=?",
-                                          (source_id,)).fetchone()
+                                          (wait_source["message_id"],)).fetchone()
                     affected = self._close_question(db, actor or resolved["author_id"], topic, resolved, "resolved")
+            elif (operation_id is not None and actor != owner_signal.RECIPIENT
+                  and owner_signal.RECIPIENT in waiting and not args.get("archived", topic["archived"])
+                  and not wait_source
+                  and db.execute("SELECT 1 FROM actors WHERE id=? AND enabled=1", (owner_signal.RECIPIENT,)).fetchone()):
+                question = db.execute("SELECT ask_message_id FROM topic_waiting WHERE topic_id=? AND actor_id=?",
+                                      (topic["id"], owner_signal.RECIPIENT)).fetchone()[0]
+                if question is not None:
+                    owner_signal.bind_wait_source(db, topic["id"], question, generated=False)
+                else:
+                    sent, affected = self._publish_wait_question(db, topic["id"], actor, operation_id, note)
         else:
             waiting = old_waiting
         version = sent["topic"]["version"] if sent is not None else self._touch_topic(db, topic)
@@ -263,8 +266,9 @@ class TopicState:
                 "note": row["state_note"], "waiting_on": waiting, "state_by": row["state_by"], "state_ms": row["state_ms"],
                 # Named only to a reader who may see the message that reopened it (whispers.py).
                 "state_message_id": redact_topic(db, actor, row)["state_message_id"]}
-        if sent is not None:
-            result["wait_message_id"] = sent["message_id"]
+        wait_source = owner_signal.wait_source(db, topic["id"])
+        if wait_source:
+            result["wait_message_id"] = wait_source["message_id"]
         return result, [{"kind": "topic", "id": topic["id"], "version": version}] + [
             change for change in affected if change["kind"] != "topic"]
 
@@ -279,7 +283,7 @@ class TopicState:
                                                    "options": [], "default": None,
                                                    "reason": "The topic started waiting for your reply."}]}
         sent, affected = self._publish(db, actor, operation_id, topic_id, snapshot, topic=self._topic(db, actor, topic_id))
-        owner_signal.bind_wait_source(db, topic_id, sent["message_id"])
+        owner_signal.bind_wait_source(db, topic_id, sent["message_id"], generated=True)
         return sent, affected
 
     def _may_say(self, db, topic, actor):

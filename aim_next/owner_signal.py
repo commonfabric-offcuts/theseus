@@ -48,12 +48,11 @@ def record_ask(db, topic_id, message_id, author, recipients, now):
 
 def wait_source(db, topic_id):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,)).fetchone()
-    return row[0] if row else None
+    return json.loads(row[0]) if row else None
 
 
-def bind_wait_source(db, topic_id, message_id):
-    db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-               (WAIT_SOURCE + topic_id, message_id))
+def bind_wait_source(db, topic_id, message_id, *, generated):
+    _write(db, WAIT_SOURCE + topic_id, {"message_id": message_id, "generated": generated})
 
 
 def clear_wait_source(db, topic_id):
@@ -61,8 +60,9 @@ def clear_wait_source(db, topic_id):
 
 
 def clear_said_wait(db, topic_id, message_id):
-    """Resolving or moving the generated question clears its explicit wait."""
-    if wait_source(db, topic_id) != message_id:
+    """Resolving or moving the bound question clears its explicit wait."""
+    source = wait_source(db, topic_id)
+    if source is None or source["message_id"] != message_id:
         return False
     clear_wait_source(db, topic_id)
     db.execute("UPDATE topic_waiting SET said=0,state_ms=(SELECT sent_ms FROM messages WHERE id=ask_message_id) "
@@ -143,6 +143,23 @@ def _visible_notices(db, ids, is_actionable):
     ]
 
 
+def _current_body(db, batch, origin, is_actionable):
+    notices = _visible_notices(db, batch["notice_ids"], is_actionable)
+    if notices:
+        ids, body = format_batch(notices, origin)
+        if (ids, body) == (batch["notice_ids"], batch["body"]):
+            return body
+    return None
+
+
+def startable_body(db, batch_id, attempt, origin, is_actionable):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (ACTIVE + batch_id,)).fetchone()
+    batch = json.loads(row[0]) if row else None
+    if batch and batch["state"] == "sending" and batch["attempt"] == attempt:
+        return _current_body(db, batch, origin, is_actionable)
+    return None
+
+
 def _retire(db, notice_id):
     # Keep the key as a deduplication receipt. It contains no captured words.
     _write(db, NOTICE + notice_id, {"id": notice_id, "retired": True})
@@ -155,8 +172,7 @@ def claim(db, now, origin, is_actionable):
     if batch:
         # The old worker may already own this attempt. Preserve its immutable
         # payload for reconciliation, but never launch it again with stale text.
-        notices = _visible_notices(db, batch["notice_ids"], is_actionable)
-        if not notices or format_batch(notices, origin) != (batch["notice_ids"], batch["body"]):
+        if _current_body(db, batch, origin, is_actionable) is None:
             return dict(batch, allow_start=False), False
         return batch, False
     batch = min((b for b in active if b["state"] == "retry" and b["due_ms"] <= now),

@@ -6,6 +6,7 @@ import subprocess
 import sqlite3
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +32,10 @@ class OwnerSignalCase(ReaderCase):
     def ask(self, words):
         return self.committed(self.command("message.post", {"body": words, "intent": "ask", "addressees": ["tony"]},
                                           target={"topic_id": "t1"}))["message_id"]
+
+    def transport(self, origin, script, spool):
+        profile = SimpleNamespace(db_path=self.path, instance_id="test-instance", binding=self.binding)
+        return SignalTransport(origin, script, spool, profile)
 
     def test_only_committed_asks_addressed_to_tony_create_notices(self):
         target = {"topic_id": "t1"}
@@ -87,6 +92,21 @@ class OwnerSignalCase(ReaderCase):
         source = self.source({"kind": "message", "id": start["wait_message_id"]}, actor="tony")
         self.assertEqual(source["question"]["state"], "resolved")
         self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
+
+    def test_an_explicit_wait_reuses_an_open_ask_and_its_reply_clears_both(self):
+        ask = self.ask("Proceed now?")
+        start = self.set_state({"state": "waiting", "note": "Waiting for the decision", "waiting_on": ["tony"]})
+        self.assertEqual(start["wait_message_id"], ask)
+        self.assertEqual(self.notices(), [("t1", ask, "owner")])
+
+        self.set_state({"state": "active"})
+        source = self.source({"kind": "message", "id": ask}, actor="tony")
+        self.assertEqual(source["question"]["waiting_on"], ["tony"])
+        self.set_state({"state": "waiting", "waiting_on": ["tony"]})
+        self.committed(self.command("message.post", {"body": "Proceed", "reply_to": ask},
+                                   target={"topic_id": "t1"}, actor="tony"))
+        topic = self.store.view("tony", "topic", {"topic_id": "t1"})["topic"]
+        self.assertEqual((topic["waiting_on"], topic["asks"]), ([], []))
 
     def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):
         origin = "https://example.ts.net:5193"
@@ -186,10 +206,65 @@ class OwnerSignalCase(ReaderCase):
                 resumed = self.store.claim_owner_signal(guard, token, origin)["batch"]
                 self.assertEqual(resumed, dict(claim, allow_start=False))
                 with tempfile.TemporaryDirectory() as directory:
-                    transport = SignalTransport(origin, Path("/fixture-unused"), Path(directory) / "outbox")
+                    transport = self.transport(origin, Path("/fixture-unused"), Path(directory) / "outbox")
                     with patch("aim_next.owner_signal_transport.subprocess.Popen") as launcher:
                         self.assertEqual(transport.advance(resumed, clock.return_value), "not_sent")
                         launcher.assert_not_called()
+
+    def test_the_detached_worker_rechecks_the_bound_store_at_the_start_fence(self):
+        origin = "https://example.ts.net"
+        root = Path(self.temp.name)
+        script, log = root / "sender", root / "deliveries"
+        script.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> " + shlex.quote(str(log))
+                          + "\nprintf 'sent: fixture applied\\n'\n")
+        script.chmod(0o700)
+        outbox = root / "outbox"
+        transport = self.transport(origin, script, outbox)
+
+        def prepare_worker(batch, wall):
+            with patch("aim_next.owner_signal_transport.subprocess.Popen") as launcher:
+                self.assertIsNone(transport.advance(batch, wall))
+                launcher.assert_called_once()
+                job = outbox / f"{batch['id']}-{batch['attempt']}"
+                self.assertEqual(list(job.iterdir()), [])
+                return launcher.call_args.args[0]
+
+        def run_worker(argv):
+            ran = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
+            self.ask("Eligible question")
+            with self.store.runner_guard("signal-worker-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                clock.return_value = 70_000
+                valid = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                run_worker(prepare_worker(valid, clock.return_value))
+                self.assertEqual(transport.advance(valid, clock.return_value), "sent")
+                self.assertEqual(log.read_text().splitlines(), [valid["body"]])
+                self.store.finish_owner_signal(guard, token, valid["id"], 1, "sent")
+
+                ask = self.ask("These words must stay on the board")
+                clock.return_value = 129_999
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                clock.return_value = 130_000
+                first = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.store.finish_owner_signal(guard, token, first["id"], 1, "not_sent")
+                clock.return_value = 190_000
+                retry = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                argv = prepare_worker(retry, clock.return_value)
+
+                # Revoke after the parent offered its still-allowed cached
+                # attempt but before the actual worker can take the fence.
+                self.committed(self.command("message.unsend", {}, target={"message_id": ask}))
+                workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+                self.committed(self.command("workspace.member_set", {"actor_id": "tony", "present": False},
+                                            target={"workspace_id": "w1"},
+                                            expected={"workspace_revision": workspace["version"]}))
+                run_worker(argv)
+                self.assertEqual(transport.advance(retry, clock.return_value), "not_sent")
+                self.assertEqual(log.read_text().splitlines(), [valid["body"]])
 
 
 class SignalMessageTest(unittest.TestCase):
@@ -219,6 +294,8 @@ class SignalMessageTest(unittest.TestCase):
 
 
 class SignalTransportTest(unittest.TestCase):
+    profile = SimpleNamespace(db_path=Path("/unused-fixture"), instance_id="fixture", binding={})
+
     def test_start_failure_fences_or_reconciles_a_late_detached_worker(self):
         for old_starts_first in (False, True):
             with self.subTest(old_starts_first=old_starts_first), tempfile.TemporaryDirectory() as directory:
@@ -231,26 +308,30 @@ class SignalTransportTest(unittest.TestCase):
                 spool = root / "outbox"
                 job = spool / "abc-1"
                 batch, now = {"id": "abc", "attempt": 1, "body": "exact words"}, int(time.time() * 1000)
-                old = SignalTransport("https://example.ts.net", script, spool)
+                old = SignalTransport("https://example.ts.net", script, spool, self.profile)
                 with patch("aim_next.owner_signal_transport.subprocess.Popen"):
                     self.assertIsNone(old.advance(batch, now))
                 self.assertFalse((job / "started").exists())
 
                 # The replacement's local spawn fails while the old child can
                 # still own this exact attempt. Control which reaches the fence.
-                new = SignalTransport("https://example.ts.net", script, spool)
+                new = SignalTransport("https://example.ts.net", script, spool, self.profile)
+
+                def authorize(take_fence):
+                    return take_fence(), batch["body"]
+
                 if old_starts_first:
                     real_popen = subprocess.Popen
 
                     def failed_spawn(*args, **kwargs):
                         with patch("aim_next.owner_signal_transport.subprocess.Popen", new=real_popen):
-                            deliver(job, script)
+                            deliver(job, script, authorize)
                         raise OSError("replacement cannot spawn")
                 else:
                     failed_spawn = OSError("replacement cannot spawn")
                 with patch("aim_next.owner_signal_transport.subprocess.Popen", side_effect=failed_spawn):
                     outcome = new.advance(batch, now)
-                deliver(job, script)
+                deliver(job, script, authorize)
                 self.assertEqual(outcome, None if old_starts_first else "not_sent")
                 self.assertEqual(new.advance(batch, now), "sent" if old_starts_first else "not_sent")
                 self.assertEqual(log.read_text().splitlines() if log.exists() else [],
@@ -268,10 +349,12 @@ class SignalTransportTest(unittest.TestCase):
             job = spool / "abc-1"
             job.mkdir(parents=True)
             body = "Designer needs you: Please choose https://example.ts.net/?topic=t&message=m"
-            (job / "request").write_text(body)
-            deliver(job, script)
-            deliver(job, script)
-            new_runner = SignalTransport("https://example.ts.net", script, spool)
+            def authorize(take_fence):
+                return take_fence(), body
+
+            deliver(job, script, authorize)
+            deliver(job, script, authorize)
+            new_runner = SignalTransport("https://example.ts.net", script, spool, self.profile)
             outcome = new_runner.advance({"id": "abc", "attempt": 1, "body": body}, int(time.time() * 1000))
             self.assertEqual(outcome, "sent")
             self.assertEqual(log.read_text().splitlines(), [body])
