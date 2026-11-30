@@ -77,13 +77,16 @@ function trackMark(chart, readout) {
 }
 
 function plot(doc, rows, labels, title, field, cap, rolling) {
-  const width = LEFT + rows.length * SLOT + 12;
+  const right = LEFT + rows.length * SLOT;
+  const width = right + LEFT;
   const y = value => BOTTOM - Math.min(value / cap, 1) * (BOTTOM - TOP);
   const chart = svg(doc, 'svg', { class: 'chart', width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`,
     role: 'group', 'aria-label': title });
   for (const tick of [0, cap / 2, cap]) {
-    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: LEFT, x2: width - 12, y1: y(tick), y2: y(tick) }),
-      svg(doc, 'text', { class: 'chart-tick', x: LEFT - 4, y: y(tick) + 3, 'text-anchor': 'end' }, minutes.format(tick)));
+    const level = y(tick), label = minutes.format(tick);
+    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: LEFT, x2: right, y1: level, y2: level }),
+      svg(doc, 'text', { class: 'chart-tick', x: LEFT - 4, y: level + 3, 'text-anchor': 'end' }, label),
+      svg(doc, 'text', { class: 'chart-tick', x: right + 4, y: level + 3, 'text-anchor': 'start', 'aria-hidden': 'true' }, label));
   }
   const cx = index => LEFT + (index + 0.5) * SLOT;
   rows.forEach((row, index) => {

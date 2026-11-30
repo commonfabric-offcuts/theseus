@@ -38,6 +38,15 @@ test('a cover draws capped values and a median from one inert release snapshot',
   const cover = coverSheet(doc, { stands: `Before\n\n${fence(data)}\n\nAfter`, waiting: [] }, { nameOf: x => x });
   const charts = cover.querySelectorAll('svg');
   assert.equal(charts.length, 2);
+  for (const [chart, labels] of [[charts[0], ['0', '30', '60']], [charts[1], ['0', '60', '120']]]) {
+    const ticks = chart.querySelectorAll('text').filter(text => text.getAttribute('class') === 'chart-tick');
+    const left = ticks.filter(text => text.getAttribute('text-anchor') === 'end');
+    const right = ticks.filter(text => text.getAttribute('text-anchor') === 'start');
+    assert.deepEqual(left.map(text => text.textContent), labels);
+    assert.deepEqual(right.map(text => text.textContent), labels);
+    assert.deepEqual(right.map(text => text.getAttribute('y')), left.map(text => text.getAttribute('y')));
+    assert.ok(right.every(text => text.getAttribute('aria-hidden') === 'true'));
+  }
   const bar = node => node.querySelectorAll('rect').find(rect => rect.getAttribute('data-value') !== null);
   const stop = (chart, release) => chart.querySelectorAll('g').find(mark => mark.getAttribute('data-release') === release);
   assert.equal(bar(charts[0]).getAttribute('height'), '112');
