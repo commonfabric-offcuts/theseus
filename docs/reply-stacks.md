@@ -140,17 +140,23 @@ agent's read.
 returns up to 24 more names in the same order. A read without a cursor also
 includes `total`. `dossier_tagged` takes a
 topic, tag name and optional message sequence cursor. It returns up to 24
-dossiers newest first. The heads and both page views report `next_count`,
+dossiers newest first, with the same title, kind, stage, star and unread
+metadata as Open dossiers. Both lists read those facts from the selected
+dossiers and their visible members. The `archived` flag identifies rows whose
+stage is Archived. The tagged page reports its snapshot's `commit_seq` so a
+fold can keep rows that already cover an unread change. The heads and both
+page views report `next_count`,
 the number of rows available on the next page, capped at 24. The lookahead
 uses the same ordered indexes and only the current page projects excerpts.
 Both views are personal. A trashed or joined dossier
 leaves its fold and count while its assignment is resting. Archived
 dossiers keep their tags.
 
-The right rail shows the tag folds between Archived and Trash, including
-in Pipeline & pages on phones. Opening a fold reads its first page. The
-rail's arrows move between rows and open or close folds. Selecting a tagged
-dossier shows it in the feed.
+The right rail shows the Tags panel above Archived, including in Pipeline &
+pages on phones. Opening a fold reads its first page. Open folds in view
+refresh as the topic and unread state change. The rail's arrows move between rows and open
+or close folds. Selecting a tagged dossier shows it in the feed. Its menu
+uses the same actions and gestures as Open dossiers.
 
 ## Minted names (479)
 

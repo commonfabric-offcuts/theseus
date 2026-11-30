@@ -2,7 +2,7 @@
 // local command name never proves that another recorded consequence is absent.
 import { scopedChangesPage, supportsAdmission, readFailure, bindingOf } from './freshness.mjs';
 
-export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'read', 'shown', 'wakes', 'participants']);
+export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']);
 
 export function recordedInvalidation(windows) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
@@ -18,8 +18,9 @@ export function recordedInvalidation(windows) {
       if (kind === 'memory_read') add('read', 'shown');
       else if (kind === 'memory_star' || kind === 'outcome_order' || kind === 'outcome_color') continue; // Shell owns these projections.
       else if (kind === 'topic_order') add('topics');
-      else if (kind === 'mark') add('marks', 'unread', 'read', 'topics', 'conversation');
-      else if (['delivery', 'waiting', 'whisper'].includes(kind)) add('marks', 'unread', 'read', 'topics', 'conversation', 'wakes');
+      else if (kind === 'mark') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation');
+      else if (kind === 'delivery') add('marks', 'unread', 'tagRows', 'read', 'topics', 'conversation', 'wakes');
+      else if (['waiting', 'whisper'].includes(kind)) add('marks', 'unread', 'read', 'topics', 'conversation', 'wakes');
       else if (['acts', 'dossier_move', 'source_cover', 'source_cover_read', 'question', 'withdrawal', 'removal'].includes(kind)) add('topics', 'conversation', 'unread', 'read', 'marks');
       else if (kind === 'hosted_seat') add('wakes', 'participants', 'seatPeople');
       else if (kind === 'agent_execution') add('wakes', 'participants');
@@ -94,7 +95,7 @@ export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId,
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
     if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty));
-    for (const name of ['conversation', 'marks', 'unread', 'read', 'shown', 'wakes', 'participants']) {
+    for (const name of ['conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']) {
       if (!current()) return false;
       if (selected.has(name)) results.push(await (name === 'participants'
         ? owners.participants(!dirty || selected.has('seatPeople')) : owners[name]()));

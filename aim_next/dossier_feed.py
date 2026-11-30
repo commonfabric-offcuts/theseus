@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _identifier
+from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, starred_in, starred_unread
+from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts
 from .topic_preview import opening
+from .topic_reading import unread_groups
 from .whispers import VISIBLE
 
 
@@ -39,6 +41,13 @@ def window_scope(value):
     return {_identifier(root, "root_id") for root in roots}, cursor_key(value["through"])
 
 
+def _archived(db, actor, root, through):
+    if through is None:
+        return False
+    _, newest_other, _ = _dossier_totals(db, actor, root)
+    return newest_other is None or newest_other <= through
+
+
 def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
@@ -62,12 +71,9 @@ def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=N
     selected, open_count, archived = [], 0, 0
     gaps, anchor, gap = [], None, None
     for row in rows:
-        archived_through = row["through"]
-        if archived_through is not None:
-            _, other, _ = _dossier_totals(db, actor, row["id"])
-            if other is None or other <= archived_through:
-                archived += 1
-                continue
+        if _archived(db, actor, row["id"], row["through"]):
+            archived += 1
+            continue
         open_count += 1
         position = key(row)
         if (limit and len(selected) <= limit and (before is None or position < before)
@@ -126,14 +132,40 @@ def recent_members(db, actor, topic_id, roots):
     return replies
 
 
-def open_list_items(db, actor, topic_id, rows, waiting_asks):
+def _row_members(db, actor, topic, root, groups):
+    # The recursive arms seek the dossier's visible replies and joins. Each
+    # fact then probes that member's own delivery, mark, star or addressee key.
+    return db.execute(MEMBERS + """
+        SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead,
+          CASE WHEN m.author_id<>:actor THEN (
+            SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
+            WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
+              AND d.topic_id=:topic AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
+          ) ELSE 0 END AS pending,
+          EXISTS (
+            SELECT 1 FROM message_marks k INDEXED BY sqlite_autoindex_message_marks_1
+            CROSS JOIN topics t ON t.id=k.topic_id
+            JOIN workspaces w ON w.id=t.workspace_id
+            WHERE k.actor_id=:actor AND k.message_id=m.id AND k.topic_id=:topic AND """ + MARKED_BY_MESSAGE + """
+          ) AS marked,
+          coalesce((
+            SELECT json_extract(s.value,'$.starred') FROM message_acts s
+            WHERE s.message_id=m.id AND s.kind='star' AND s.owner=:actor AND s.topic_id=:topic
+            ORDER BY s.revision DESC LIMIT 1
+          ),0) AS starred,
+          m.intent='ask' AND EXISTS (
+            SELECT 1 FROM message_addressees a WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq=m.seq
+          ) AS asked
+        FROM members p CROSS JOIN messages m ON m.id=p.id
+        WHERE m.topic_id=:topic AND """ + VISIBLE,
+        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups})
+
+
+def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
-    ancestry = StackRoots(db, actor)
-    unread = starred_unread(db, actor, topic_id, ancestry, set(ids))
-    stars = starred_in(db, actor, topic_id, ancestry)
-    asks = {ancestry.root(ask["id"]) for ask in waiting_asks if not withheld(ask["id"])}
+    groups = json.dumps(unread_groups(db, actor, topic["id"]))
     acts = current_acts(db, actor, ids, source_items=False)
     first = {row["id"]: row for row in db.execute(
         "SELECT m.id," + revision("m") + " AS revision,"
@@ -151,7 +183,15 @@ def open_list_items(db, actor, topic_id, rows, waiting_asks):
         if not title and not hidden:
             line = next((text for part in source["first_line"].splitlines() if (text := opening(part)[0])), "")
             title = mark(root, source["revision"], line)
-        waits = root in asks
+        unread = newest_other = 0
+        waits = starred = False
+        for member in _row_members(db, actor, topic, root, groups):
+            unread += member["pending"] + member["marked"]
+            starred = starred or bool(member["starred"])
+            if not waits and member["asked"] and not withheld(member["id"]):
+                waits = ask_waits(db, topic, member, actor)
+            if member["author_id"] != actor:
+                newest_other = max(newest_other, member["seq"])
         kind = stage = None
         if cover and not hidden:
             waiting = cover.get("waiting", [])
@@ -169,6 +209,12 @@ def open_list_items(db, actor, topic_id, rows, waiting_asks):
                 stage = "Accepted" if payload.get("done") else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
-        items.append({"root_id": root, "title": title or "Untitled dossier", "unread": unread[root]["unread"],
-                      "waits": waits, "starred": root in stars, "kind": kind, "stage": stage})
+        item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,
+                "waits": waits, "starred": starred, "kind": kind, "stage": stage}
+        if include_archive_state:
+            through = current.get("aside")
+            item["archived"] = through is not None and newest_other <= through
+            if item["archived"]:
+                item["stage"] = "Archived"
+        items.append(item)
     return items

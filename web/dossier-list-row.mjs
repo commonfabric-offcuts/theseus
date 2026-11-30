@@ -1,0 +1,40 @@
+function element(doc, tag, className) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  return node;
+}
+
+export function makeDossierListRow(doc, tag) {
+  const button = element(doc, tag, 'open-dossier-row');
+  const mark = element(doc, 'span', 'open-dossier-mark');
+  const words = element(doc, 'span', 'open-dossier-words');
+  const title = element(doc, 'span', 'open-dossier-title');
+  const detail = element(doc, 'small', 'open-dossier-detail');
+  const unread = element(doc, 'span', 'open-dossier-unread');
+  for (const decoration of [mark, detail, unread]) decoration.setAttribute('aria-hidden', 'true');
+  words.append(title, detail);
+  button.append(mark, words, unread);
+  return { button, mark, title, detail, unread };
+}
+
+export function paintDossierListRow(controls, row, current = false) {
+  const { button, mark, title, detail, unread } = controls;
+  const words = [row.kind === 'Other' ? null : row.kind, row.stage].filter(Boolean).join(' · ');
+  const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`, row.starred && 'starred', words].filter(Boolean).join(', ');
+  if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
+  if (current) button.setAttribute('aria-current', 'true');
+  else button.removeAttribute('aria-current');
+  if (title.textContent !== row.title) title.textContent = row.title;
+  if (detail.textContent !== words) detail.textContent = words;
+  detail.hidden = !words;
+  const count = row.unread ? String(row.unread) : '';
+  if (unread.textContent !== count) unread.textContent = count;
+  const state = row.waits ? 'waiting' : row.unread ? 'new' : row.starred ? 'starred' : '';
+  if (mark.dataset.state !== state) {
+    mark.dataset.state = state;
+    mark.classList.toggle('outcome-light', state === 'waiting');
+    if (state === 'waiting') mark.dataset.light = 'waiting';
+    else delete mark.dataset.light;
+    mark.textContent = state === 'starred' ? '★' : '';
+  }
+}

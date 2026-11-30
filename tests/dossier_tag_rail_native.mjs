@@ -14,7 +14,7 @@ const report = { engine, cases: [] };
 let browser;
 
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, agent } = await control({ method: 'ready' });
   const topic = 'garden-tags';
   await control({ method: 'light_outcome', outcome: 'garden', title: 'Garden notes',
     topic: { id: topic, title: 'Spring planting' } });
@@ -36,9 +36,15 @@ try {
   for (const [index, name] of ['Mulch', 'Herbs', 'Early planting', 'Weekend', 'Seed orders'].entries())
     await tags(roots[index], name);
   for (const id of [...roots, trashed]) await tags(id, 'Garden');
+  const withCover = roots.at(-2);
+  const coverReply = await command({ method: 'agent_message', sender: agent, reply_to: withCover,
+    body: 'Trial beds to compare.', reply_without_quote: 'Synthetic plant trial.', read: true });
+  await command({ method: 'stack_act', sender: agent, kind: 'stack.birth', message_id: withCover,
+    args: { reply_id: coverReply.message_id, nature: 'Research', done_when: 'Compare two trial beds.' } });
   const recent = await control({ method: 'agent_view', actor, name: 'topic_messages',
     args: { topic_id: topic, direction: 'before', limit: 30 } });
   await act('stack.aside', archived, { through: recent.items.find(item => item.id === archived).seq });
+  await act('message.star', roots.at(-2), { starred: true });
   await act('stack.trash', trashed, { trashed: true });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.browserVersion = browser.version();
@@ -56,7 +62,8 @@ try {
       page.on('request', request => {
         if (new URL(request.url()).pathname !== '/api/view') return;
         const read = request.postDataJSON();
-        if (['dossier_archive', 'dossier_topic_tags', 'dossier_tagged'].includes(read?.name)) requests.push(read);
+        if (['dossier_archive', 'dossier_topic_tags', 'dossier_tagged'].includes(read?.name) ||
+            read?.name === 'topic_messages' && read.args.dossier_id) requests.push(read);
       });
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -97,18 +104,52 @@ try {
       // The key tree names interactive rows treeitems after their first draw.
       await garden.getByText('Show 2 more', { exact: true }).waitFor();
       assert.equal(await gardenRows.count(), 24);
-      assert.equal(await gardenRows.first().textContent(), 'Planting notes 26');
+      assert.equal(await gardenRows.first().locator('.open-dossier-title').textContent(), 'Planting notes 26');
+      assert.equal(await gardenRows.first().locator('.open-dossier-detail').textContent(), 'Archived');
+      assert.equal(await gardenRows.nth(1).locator('.open-dossier-mark').textContent(), '★');
+      assert.equal(await gardenRows.nth(1).locator('.open-dossier-detail').textContent(), 'Research · Open');
       const firstGardenRead = requests.filter(req => req.name === 'dossier_tagged');
       assert.equal(firstGardenRead.length, 1);
       assert.equal(firstGardenRead[0].args.name, 'Garden');
       await page.keyboard.press('ArrowRight');
       assert.equal(await gardenRows.first().evaluate(el => el === document.activeElement), true);
+      const first = gardenRows.first();
+      const menu = page.getByRole('menu', { name: 'This message' });
+      await first.scrollIntoViewIfNeeded();
+      assert.equal(requests.filter(req => req.args.dossier_id === archived).length, 0);
+      let gesture;
+      if (phone && colorScheme === 'light' && engine === 'chromium') {
+        gesture = 'touch hold';
+        const cdp = await context.newCDPSession(page);
+        const { x, y, width, height } = await first.boundingBox();
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+        await new Promise(resolve => setTimeout(resolve, 650));
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else if (!phone && colorScheme === 'light') {
+        gesture = 'right-click';
+        await first.click({ button: 'right' });
+      } else {
+        gesture = phone ? 'ContextMenu' : 'Shift+F10';
+        await first.focus();
+        await page.keyboard.press(gesture);
+      }
+      await menu.waitFor();
+      assert.equal(requests.filter(req => req.args.dossier_id === archived).length, 1);
+      const bringBack = menu.locator('[data-menu-key=aside]');
+      await bringBack.waitFor();
+      assert.match(await bringBack.getAttribute('aria-label'), /^Bring back/);
+      await menu.getByRole('menuitem', { name: 'Move to trash', exact: true }).waitFor();
+      await page.screenshot({ path: join(output, label + '-menu.png'), animations: 'disabled' });
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      await first.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(output, label + '-rows.png'), animations: 'disabled' });
       const gardenNext = garden.getByText('Show 2 more', { exact: true });
       await gardenNext.focus();
       await page.keyboard.press('Enter');
       await gardenRows.nth(25).waitFor();
       assert.equal(await gardenRows.count(), 26);
-      assert.equal(await gardenRows.last().textContent(), 'Planting notes 01');
+      assert.equal(await gardenRows.last().locator('.open-dossier-title').textContent(), 'Planting notes 01');
       assert.equal(await gardenRows.nth(24).evaluate(el => el === document.activeElement), true);
       assert.equal(await garden.locator(':scope > .tag-fold-more').isHidden(), true);
       const gardenReads = requests.filter(req => req.name === 'dossier_tagged');
@@ -129,6 +170,35 @@ try {
         assert.equal(await held.evaluate(el => el === document.activeElement && el.isConnected), true,
           'a background edit preserves the page-two element and its focus');
         report.refreshKeptPageTwo = true;
+
+        const seedSummary = folds.getByText('Seed orders', { exact: true }).locator('..');
+        const seed = seedSummary.locator('..');
+        await seedSummary.click();
+        await seed.locator('.tag-dossier').waitFor();
+        await gardenSummary.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        assert.ok(await seed.evaluate(el => el.getBoundingClientRect().top >= innerHeight));
+        const seedReads = () => requests.filter(req => req.name === 'dossier_tagged' && req.args.name === 'Seed orders').length;
+        const beforeEdit = seedReads();
+        const reread = page.waitForResponse(response => {
+          const request = response.request();
+          return new URL(request.url()).pathname === '/api/view' && request.method() === 'POST' &&
+            request.postDataJSON()?.name === 'dossier_archive';
+        });
+        await command({ method: 'agent_edit', message_id: unrelated, revision: 2, body: 'Weather after the rain' });
+        await (await reread).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(seedReads(), beforeEdit, 'an open fold below the viewport makes no request');
+        const deferred = page.waitForResponse(response => {
+          const request = response.request();
+          if (new URL(request.url()).pathname !== '/api/view' || request.method() !== 'POST') return false;
+          const read = request.postDataJSON();
+          return read?.name === 'dossier_tagged' && read.args.name === 'Seed orders';
+        });
+        await seedSummary.scrollIntoViewIfNeeded();
+        await (await deferred).finished();
+        await seedSummary.click();
+        await held.focus();
+        report.offscreenRefreshDeferred = true;
       }
       if (label === '390-dark') {
         await gardenRows.last().focus();
@@ -171,9 +241,43 @@ try {
       await page.screenshot({ path: join(output, label + '-tag-folds.png'), animations: 'disabled' });
 
       await activate(gardenSummary);
+      if (label === '1280-light') {
+        const row = garden.locator(`a[data-tag-dossier="${withCover}"]`);
+        const count = row.locator('.open-dossier-unread');
+        const card = page.locator(`#messages .message-card[data-id="${coverReply.message_id}"]`);
+        const menu = page.getByRole('menu', { name: 'This message' });
+        await row.scrollIntoViewIfNeeded();
+        assert.equal(await count.textContent(), '');
+        await card.click({ button: 'right' });
+        await menu.getByRole('menuitemcheckbox', { name: 'Mark unread', exact: true }).click();
+        await count.filter({ hasText: /^1$/ }).waitFor();
+        await page.screenshot({ path: join(output, label + '-mark-unread.png'), animations: 'disabled' });
+        await card.click({ button: 'right' });
+        await menu.getByRole('menuitemcheckbox', { name: 'Mark read', exact: true }).click();
+        await count.filter({ hasText: /^$/ }).waitFor({ state: 'attached' });
+        report.markUnreadAndRead = true;
+      }
+      if (label === '390-dark') {
+        const id = roots[2];
+        const row = garden.locator(`a[data-tag-dossier="${id}"]`);
+        await row.scrollIntoViewIfNeeded();
+        const reply = await command({ method: 'agent_message', sender: agent, join: true,
+          reply_to: id, body: 'The seeds arrived.', addressees: [actor], reply_without_quote: 'Synthetic planting update.' });
+        const count = row.locator('.open-dossier-unread');
+        await count.filter({ hasText: /^1$/ }).waitFor();
+        assert.equal(await garden.locator(':scope > .archive-shelf-notice').textContent(), '');
+        const pageData = await control({ method: 'agent_view', name: 'topic_messages', actor,
+          args: { topic_id: topic, message_ids: [reply.message_id] } });
+        await act('stack.aside', id, { through: pageData.items[0].seq, clear_new: true });
+        await row.locator('.open-dossier-detail').filter({ hasText: /^Archived$/ }).waitFor();
+        assert.equal(await count.textContent(), '');
+        await act('stack.trash', id, { trashed: true });
+        await row.waitFor({ state: 'detached' });
+        report.replyArchiveTrash = true;
+      }
       const target = gardenRows.first();
       await target.waitFor();
-      assert.equal(await target.textContent(), 'Planting notes 26');
+      assert.equal(await target.locator('.open-dossier-title').textContent(), 'Planting notes 26');
       if (phone) await target.tap();
       else { await target.focus(); await page.keyboard.press('Enter'); }
       await page.waitForFunction(id => document.activeElement?.dataset.id === id, archived);
@@ -181,7 +285,7 @@ try {
       const stillArchived = await control({ method: 'agent_view', actor, name: 'dossier_archive', args: { topic_id: topic } });
       assert.ok(stillArchived.items.some(item => item.message_id === archived));
       assert.deepEqual(errors, []);
-      report.cases.push({ label, totalTags: 31, heads: 6, dossierPages: [24, 2], moreTagPages: [24, 1], openedInFeed: archived });
+      report.cases.push({ label, gesture, totalTags: 31, heads: 6, dossierPages: [24, 2], moreTagPages: [24, 1], openedInFeed: archived });
       console.log('PASS', label);
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, label + '-failure.png') }).catch(() => {});
