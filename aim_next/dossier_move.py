@@ -174,6 +174,9 @@ class DossierMove:
         # immutable cover acts remain the source for rebuilding the index.
         db.execute("UPDATE cover_waiting SET topic_id=?,workspace_id=? WHERE message_id IN (%s)" % marks,
                    [destination["id"], destination["workspace_id"]] + ids)
+        db.execute("UPDATE target_tags SET topic_id=? WHERE target_kind='dossier' AND target_id IN (%s)" % marks,
+                   [destination["id"]] + ids)
+        self._refresh_dossier_tags(db, ids)
         self._move_waits(db, found, source, destination, waiting, removed)
         # Membership retains unsent history, while shared summaries count only
         # readable public messages. Retractions remain readable original words.

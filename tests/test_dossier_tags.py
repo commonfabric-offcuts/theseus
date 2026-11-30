@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import sqlite3
+
+from reader_fixture import ReaderCase
+
+
+class DossierTagsTest(ReaderCase):
+    def tags(self, root=None, actor="owner", **args):
+        return self.store.view(actor, "dossier_tag_names", dict(workspace_id="w1", message_id=root, **args))
+
+    def tag(self, root, name, applied=True, revision=0, actor="owner"):
+        return self.command("stack.tag", {"name": name, "applied": applied}, {"message_id": root},
+                            {"tag_revision": revision}, actor=actor)
+
+    def member(self, actor, present=True):
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": actor, "present": present},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+
+    def post(self, body, topic="t1"):
+        return self.committed(self.command("message.post", {"body": body}, {"topic_id": topic}))["message_id"]
+
+    def test_normalization_fences_and_personal_feed_changes(self):
+        root = self.opening["id"]
+        self.member("other-reader")
+        scopes = {actor: {"kind": "actor", "id": actor} for actor in ("owner", "other-reader")}
+        before = {actor: self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+                  for actor, scope in scopes.items()}
+        tagged = self.committed(self.tag(root, "  Café   Work "))
+        self.assertEqual((tagged["name"], tagged["key"], tagged["tag_revision"]), ("Café Work", "café work", 1))
+        self.assertEqual(self.tags(root, prefix="CAFE\u0301")["items"][0]["dossier_count"], 1)
+        self.rejected(self.tag(root, "café work", False), "REVISION_CONFLICT")
+        self.rejected(self.tag(root, "Starred"), "TAG_IS_A_PLACE")
+        self.rejected(self.tag(root, "x" * 41), "INVALID_ARGUMENT")
+        self.rejected(self.tag(root, "No tag", actor="agent-a"), "FORBIDDEN")
+        self.assertEqual(self.tags(root, actor="agent-a")["error"]["code"], "FORBIDDEN")
+        for actor, scope in scopes.items():
+            view = self.store.view(actor, "changes", {"scope": scope, "cursor": before[actor]})
+            self.assertEqual([entry["resource_kind"] for entry in view["items"]], ["acts"] if actor == "owner" else [])
+            self.assertEqual(bool(self.source({"kind": "message", "id": root}, actor)["acts"].get("tags")), actor == "owner")
+        self.committed(self.tag(root, "CAFÉ Work", False, 1))
+        dropped = self.tags(root, prefix="café work")
+        self.assertEqual(dropped["items"], [])
+        self.assertEqual(dropped["exact"]["tag_revision"], 2)
+        self.assertEqual(self.committed(self.tag(root, "Café Work", True, 2))["tag_revision"], 3)
+
+    def test_trash_is_personal_and_archive_keeps_the_tag(self):
+        root = self.opening["id"]
+        self.member("other-reader")
+        self.committed(self.tag(root, "Later"))
+        self.committed(self.tag(root, "Later", actor="other-reader"))
+        for revision, trashed in enumerate((True, False)):
+            self.committed(self.command("stack.trash", {"trashed": trashed}, {"message_id": root}, {"trash_revision": revision}))
+            self.assertEqual(bool(self.tags(root)["items"]), not trashed)
+            self.assertEqual(len(self.tags(root, actor="other-reader")["items"]), 1)
+            self.assertEqual(bool(self.source({"kind": "message", "id": root})["acts"].get("tags")), not trashed)
+        sequence = self.source({"kind": "message", "id": root})["seq"]
+        self.committed(self.command("stack.aside", {"through": sequence},
+                                    {"message_id": root}, {"aside_revision": 0}))
+        self.assertEqual(self.tags(root)["items"][0]["dossier_count"], 1)
+
+    def test_join_move_removal_and_access_update_counts(self):
+        root = self.opening["id"]
+        self.member("other-reader")
+        self.committed(self.tag(root, "Keep", actor="other-reader"))
+        self.member("other-reader", False)
+        self.member("other-reader", True)
+        self.assertEqual(self.tags(root, actor="other-reader")["items"][0]["dossier_count"], 1)
+        other = self.post("Destination of the join")
+        self.committed(self.command("stack.join", {"into": other}, {"message_id": root}, {"join_revision": 0}))
+        self.assertEqual(self.tags(actor="other-reader")["items"], [])
+        self.committed(self.command("stack.join", {"into": None}, {"message_id": root}, {"join_revision": 1}))
+        self.assertEqual(self.tags(root, actor="other-reader")["items"][0]["tag_revision"], 5)
+        opening = "tag-move-topic"
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "destination", "title": "Destination", "body": "", "participants": [],
+            "attachments": [],
+        }, {"opening_id": opening}, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": opening}, expected={"opening_revision": 1}))
+        self.committed(self.command("stack.move", {"topic_id": "destination"}, {"message_id": root},
+                                    {"source_topic_id": "t1", "move_revision": 0}))
+        self.assertEqual(self.sql("SELECT topic_id,state FROM target_tags"), [("destination", "applied")])
+        self.committed(self.command("message.retract", {}, {"message_id": root}))
+        self.assertEqual(self.tags(actor="other-reader")["items"], [])
+        self.assertEqual(self.sql("SELECT state FROM target_tags"), [("resting",)])
+
+    def test_exact_limit_refusals(self):
+        root = self.opening["id"]
+        for index in range(20):
+            self.committed(self.tag(root, "Tag-%d" % index))
+        excess = self.tag(root, "Twenty-first")
+        self.assertEqual(excess["error"]["message"], "A dossier holds up to 20 tags. Remove one to add another.")
+        extra = self.post("Still has room")
+        # Seed the other 980 active names over dossiers with at most 20 each.
+        roots = [self.post("Remaining dossier %d" % index) for index in range(49)]
+        with sqlite3.connect(self.path) as db:
+            names = ["existing-%03d" % i for i in range(980)]
+            db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
+            db.executemany("INSERT INTO target_tags VALUES ('owner','w1',?,'dossier',?,'t1','applied',1,0,1)",
+                           [(name, roots[i // 20]) for i, name in enumerate(names)])
+        full = self.tag(extra, "One name too many")
+        self.assertEqual(full["error"]["message"], "Isolated test has 1,000 tags in use, the most it holds. "
+                        "Use one of them, or take one you no longer use off its dossiers.")
+        self.committed(self.tag(extra, "tag-0"))

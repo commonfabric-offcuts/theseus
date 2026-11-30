@@ -174,6 +174,8 @@ class Conversation:
                    "ON CONFLICT(topic_id,actor_id) DO UPDATE SET active=excluded.active,epoch=excluded.epoch,"
                    "responsibility=excluded.responsibility,responsibility_revision=excluded.responsibility_revision",
                    (topic["id"], member, int(present), epoch, responsibility, revision))
+        if old is None or bool(old["active"]) != present:
+            self._refresh_tag_access(db, member, topic=topic["id"])
         unwaited = not present and self._unwait(db, member, "id", topic["id"])
         if not present:
             # Leaving the topic may take messages from them: corrections of those go too (message_edit.py).
