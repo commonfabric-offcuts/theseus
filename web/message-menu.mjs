@@ -458,7 +458,11 @@ export class MessageMenu {
       if (on && visible !== undefined && visible !== revisionOf(item)) return;
       return this.thumb(item, on);
     }
-    if ((name === 'yes' || name === 'no') && mayAnswer(item, this.viewer, this.kind) && name in ANSWER_WORDS) return this.answer(item, name);
+    if ((name === 'yes' || name === 'no') && mayAnswer(item, this.viewer, this.kind) && name in ANSWER_WORDS) {
+      // An edit can reach the cache before the card can redraw its words.
+      const revision = drawnRevision(card.querySelector(':scope > .message-preview'));
+      if (revision !== undefined) return this.answer({ ...item, revision }, name);
+    }
   }
   // Return consumes only the visible promise, before native activation or a
   // dossier handler. With no outline use the existing current-page pencil.
