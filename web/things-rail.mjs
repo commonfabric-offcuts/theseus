@@ -391,8 +391,8 @@ export class ThingsRail {
         rows.push({ el, level: 2, set: part.details, key: `section:${key}|${identity}`, parent: summary });
       }
     }
-    const tags = this.host.querySelector('.tag-shelf:not([hidden]) > .tag-folds');
-    if (this.drawnOnce && tags) tagFoldRows(tags, rows);
+    const tags = this.host.querySelector('.tag-shelf');
+    if (this.drawnOnce && tags && !tags.hidden) tagFoldRows(tags.querySelector('.tag-folds'), rows);
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
       for (const el of shelf.querySelectorAll('.shelf-dossier')) {
