@@ -163,8 +163,9 @@ export function paintReaderThumb(button, item, viewer, busy = false, pending = n
 
 // The Reader's line below the message shares its card's decisions. The
 // separate 👍 beside Send remains the reader's own thumbs-up action.
-export function paintReaderReactions(line, item, viewer, kind, { busy = false, answer = () => {}, repeat = null } = {}) {
-  const doc = line.ownerDocument, thumbs = currentThumbs(item), earlier = earlierThumbs(item), parts = [];
+export function paintReaderReactions(line, item, viewer, kind, { busy = false, answer = () => {}, repeat = null, answersOnly = false } = {}) {
+  const doc = line.ownerDocument, parts = [];
+  const thumbs = answersOnly ? [] : currentThumbs(item), earlier = answersOnly ? [] : earlierThumbs(item);
   if (thumbs.length) {
     const names = thumbNames(thumbs, viewer).join(', ');
     parts.push(node(doc, 'span', `👍 ${thumbs.length} ${names}`));

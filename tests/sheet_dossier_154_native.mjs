@@ -118,7 +118,7 @@ async function verify(context, facts, run) {
     await ask.getByText(choices[0], { exact: true }).waitFor();
     await ask.getByText('· default', { exact: true }).waitFor();
   }
-  assert.equal(await ask.getByRole('button').count(), 0);
+  assert.equal(await ask.getByRole('button').count(), permission ? 2 : 3);
   const presentation = await view.evaluate(node => {
     const quiet = getComputedStyle(node.querySelector('.sheet-dossier-author')).color;
     const accent = getComputedStyle(node.querySelector('.answer-in-conversation')).color;
@@ -141,7 +141,7 @@ async function verify(context, facts, run) {
   const dest = node => node.getAttribute('href').then(href => new URL(href, facts.origin).searchParams);
   const coverIds = await Promise.all((await link(cover).all()).map(async anchor => (await dest(anchor)).get('message')));
   assert.deepEqual(new Set(coverIds), new Set([ids.root, ids.ask]));
-  const params = await dest(link(ask));
+  const params = await dest(ask.locator('a.answer-in-conversation'));
   assert.equal(params.get('topic'), facts.topic);
   assert.equal(params.get('message'), ids.ask);
   assert.equal(params.get('land'), 'waiting');
@@ -157,7 +157,7 @@ async function verify(context, facts, run) {
   assert.equal(commands.some(kind => ['message.answer', 'message.choose', 'stack.cover'].includes(kind)), false);
 
   if (run.width === 1280 && run.theme === 'dark' && label === 'Outcome') {
-    await link(ask).focus();
+    await link(cover).and(cover.locator('a[href*=' + JSON.stringify(ids.ask) + ']')).focus();
     await page.keyboard.press('Enter');
     await page.waitForURL(url => url.searchParams.get('topic') === facts.topic && url.searchParams.get('message') === ids.ask);
   }

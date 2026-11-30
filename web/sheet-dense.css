@@ -73,9 +73,11 @@ dialog.composer-home[open]:not(.notebook-mode){
   @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>button>span{display:none}}
   .sheet-dossier-reply>a{grid-column:1;grid-row:4;color:var(--accent);font-size:.78rem}
   .sheet-dossier :is(.dossier-cover,.sheet-dossier-ask){margin-top:.45rem}
-  .sheet-dossier .answer-in-conversation{display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}
+  .sheet-dossier .answer-in-conversation:not([hidden]){display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}
   .sheet-dossier-ask{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}
   .sheet-dossier-ask>p{margin:0}
+  .sheet-go-ahead>p{margin:.25rem 0 0;font-size:.78rem;color:var(--sheet-quiet)}
+  .sheet-go-ahead>p:empty{display:none}
   .sheet-dossier-choices{flex-basis:100%}
   .sheet-dossier-ask>.answer-in-conversation{margin-inline-start:0}
   .sheet-dossier span:is(.cover-answer,.reaction-choice,.ask-choice-chip){

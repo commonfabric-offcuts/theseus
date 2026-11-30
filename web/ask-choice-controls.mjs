@@ -149,9 +149,9 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
   host.hidden = panels.length === 0;
 }
 
-export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false } = {}) {
+export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices, current = () => true } = {}) {
   if (!hasChoiceOptions(row)) return null;
-  const owner = readOnly ? null : runtime?.(), group = text(doc, '', 'ask-choice-group');
+  const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);
@@ -171,7 +171,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       chip.type = 'button'; controls.push(chip);
       chip.onclick = event => {
         event.stopPropagation();
-        return owner.choose(row, ordinal, () => showUpdate(doc, keyOf(row)));
+        if (current()) return owner.choose(row, ordinal, () => showUpdate(doc, keyOf(row)));
       };
     } else chip.setAttribute('aria-disabled', 'true');
     group.append(chip);
@@ -180,7 +180,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (actionable) {
     const other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other'; other.textContent = 'Other…';
-    other.onclick = event => { event.stopPropagation(); owner.other(row, other); };
+    other.onclick = event => { event.stopPropagation(); if (current()) owner.other(row, other); };
     controls.push(other); group.append(other);
   }
   for (const button of controls) {
