@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
+
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const out = process.argv[2];
+await mkdir(out, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const build = pencilBuild(['app.mjs', 'sheet-dossier.mjs', 'sheet-dossier-reply.mjs', 'inline-composer.mjs', 'outcome-pencil.mjs']);
+const runs = [], captures = [];
+let browser;
+
+async function seed() {
+  const facts = await control({ method: 'ready' });
+  const api = new Api(facts.token, (path, init) => fetch(new URL(path, facts.origin),
+    { ...init, headers: { ...init.headers, Origin: facts.origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const authority = { authority_id, authority_epoch };
+  const target = { workspace_id: 'w1' };
+  const { workspace } = await api.view('workspace', target);
+  const command = (kind, operation_id, target, args, expected = {}) =>
+    api.command({ v: 1, instance_id: facts.instance_id, operation_id, kind, target, expected: { authority, ...expected }, args });
+  const member = await command('workspace.member_set', '156-seed-member', target,
+    { actor_id: facts.agent, present: true }, { workspace_revision: workspace.version });
+  assert.equal(member.status, 'committed');
+  const coordinator = await command('workspace.coordinator_set', '156-seed-coordinator', target,
+    { actor_id: facts.agent }, { workspace_revision: member.result.version });
+  assert.equal(coordinator.status, 'committed');
+  return { ...facts, api, command, topic: workspace.conversation_id };
+}
+
+async function verify(context, facts, run) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => run.errors.push(error.message));
+  const label = run.route === 'workspace=w1' ? 'Outcome' : 'Topic';
+  const key = ['156', label, run.width, run.theme, run.removal ? 'removed' : 'reply'].join('-');
+  const offlineReceipt = label === 'Topic' && run.width === 390 && run.theme === 'light' && !run.removal;
+  const flood = label === 'Outcome' && run.width === 390 && run.theme === 'dark';
+  const writes = [];
+  let published = null;
+  await page.route('**/api/command', async route => {
+    const request = route.request().postDataJSON();
+    writes.push(request);
+    if (request?.kind !== 'message.send' || !offlineReceipt || published) return route.continue();
+    const response = await route.fetch();
+    published = await response.json();
+    assert.equal(published.status, 'committed');
+    await route.abort('connectionreset');
+  });
+  await page.goto(facts.origin + '/?' + run.route);
+  await page.locator('body[data-ready=true]').waitFor();
+  run.served = await verifyPencilBuild(page, build);
+  const sheet = page.locator('#new-message-sheet');
+  const dossier = sheet.getByRole('region', { name: 'Posted dossier' });
+  const prompt = sheet.locator('#inline-writing-body');
+  const subject = 'Could you confirm the north gate?';
+  await page.getByRole('button', { name: 'New message', exact: true }).click();
+  await sheet.getByRole('tab', { name: 'Conversation', exact: true }).click();
+  await prompt.fill(subject);
+  await page.waitForFunction(() => !document.getElementById('inline-send').disabled);
+  const posted = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    response.request().postDataJSON()?.kind === 'message.post');
+  await prompt.press('Meta+Enter');
+  const post = await (await posted).json();
+  assert.equal(post.status, 'committed');
+  const root = post.result.message_id;
+  const answer = (suffix, body) => control({ method: 'agent_message', operation_id: key + '-' + suffix,
+    topic_id: facts.topic, whole_topic: true, body, post_args: { reply_to: root, part: true,
+      reply_without_quote: 'The whole question is relevant.', addressees: [facts.actor], intent: 'tell' } });
+  const pinnedWords = 'The north gate was shut early.';
+  const anchored = run.removal
+    ? await facts.command('message.post', key + '-parent', { topic_id: facts.topic }, { body: pinnedWords, reply_to: root })
+    : await answer('parent', pinnedWords);
+  assert.equal(anchored.status, 'committed');
+  const parentId = anchored.result.message_id;
+  const sourceRef = { kind: 'message', id: parentId };
+  await dossier.getByText(pinnedWords, { exact: true }).waitFor();
+  const start = dossier.getByRole('button', { name: 'Reply', exact: true });
+  await start.focus();
+  await start.press('Enter');
+  const reply = dossier.getByRole('textbox', { name: 'Reply', exact: true });
+  const status = dossier.locator('#inline-dossier-reply-state');
+  const target = dossier.locator('#inline-dossier-reply-target');
+  await page.waitForFunction(() => {
+    const field = document.querySelector('.sheet-dossier-reply textarea');
+    return field && !field.readOnly;
+  });
+  assert.match(await target.innerText(), /north gate was shut early/);
+  assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true);
+  await reply.fill('Thanks, I’ll check');
+  await reply.press('Enter');
+  await reply.press('End');
+  await reply.pressSequentially('I’ll use the south gate.');
+  const words = 'Thanks, I’ll check\nI’ll use the south gate.';
+  assert.equal(await reply.inputValue(), words);
+  await status.getByText('Saved to Theseus', { exact: true }).waitFor();
+  const saved = await facts.api.view('editor_state', { source_ref: sourceRef, topic_id: facts.topic });
+  assert.equal(saved.draft?.body, words);
+  assert.deepEqual(saved.source_ref, sourceRef);
+  assert.deepEqual(saved.destination, { topic_id: facts.topic });
+  assert.ok(writes.some(request => request.kind === 'draft.save' && request.args.topic_id === facts.topic &&
+    request.args.source_ref.id === parentId && request.args.body === words));
+
+  if (run.removal) {
+    const removed = await facts.command('message.retract', key + '-retract', { message_id: parentId }, {});
+    assert.equal(removed.status, 'committed');
+    await status.getByText('The reply’s message is unavailable. Saved writing is kept.', { exact: true }).waitFor();
+    assert.equal(await reply.inputValue(), words);
+    assert.equal(await dossier.getByRole('button', { name: 'Send reply' }).isDisabled(), true);
+    assert.ok(writes.every(request => request.kind !== 'submission.prepare' && request.kind !== 'message.send'));
+    assert.deepEqual(run.errors, []);
+    return;
+  }
+
+  await answer('newer', 'Security checked a second time.');
+  await dossier.getByText('Security checked a second time.', { exact: true }).waitFor();
+  assert.match(await target.innerText(), /north gate was shut early/);
+  assert.equal(await reply.inputValue(), words);
+  const capture = out + '/' + label + ' saved reply ' + run.width + ' ' + run.theme + '.png';
+  await reply.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: capture, animations: 'disabled' });
+  captures.push(capture);
+
+  await page.keyboard.press('Escape');
+  await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+  await page.keyboard.press('Alt+c');
+  await reply.waitFor();
+  assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true);
+  assert.equal(await reply.inputValue(), words);
+  if (flood) {
+    for (let n = 1; n <= 12; n++) await answer('later-' + n, 'Later check ' + n);
+    await dossier.getByText('Later check 12', { exact: true }).waitFor();
+    assert.equal(await dossier.getByText(pinnedWords, { exact: true }).count(), 0);
+    assert.equal(await reply.inputValue(), words);
+  }
+
+  const sent = offlineReceipt ? null : page.waitForResponse(response => response.url().endsWith('/api/command') &&
+    response.request().postDataJSON()?.kind === 'message.send');
+  await reply.press('Meta+Enter');
+  if (sent) published = await (await sent).json();
+  await status.getByText('Reply sent', { exact: true }).waitFor();
+  assert.equal(published?.status, 'committed');
+  const messageId = published.result.message_id;
+  const message = await facts.api.view('source', { kind: 'message', id: messageId });
+  assert.equal(message.reply_to, parentId);
+  assert.equal(message.topic_id, facts.topic);
+  assert.equal(message.body, words);
+  const requests = writes.filter(request => request.kind === 'message.send');
+  assert.equal(new Set(requests.map(request => request.operation_id)).size, 1, 'one frozen send identity');
+  assert.equal(await reply.count(), 0, 'the confirmed reply form gives way to its status');
+  await dossier.getByRole('article').filter({ hasText: 'I’ll use the south gate.' }).waitFor();
+  assert.deepEqual(run.errors, []);
+  run.sourceId = parentId;
+  run.publishedId = messageId;
+  run.lostReceipt = offlineReceipt;
+  run.outsideNewestPage = flood;
+}
+
+try {
+  const facts = await seed();
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const variants = process.env.AIM_ONE_REPLY_CASE
+    ? [[390, 'light', 'topic=t1']]
+    : [390, 1280].flatMap(width => ['light', 'dark'].flatMap(theme => ['topic=t1', 'workspace=w1'].map(route => [width, theme, route])));
+  for (const [width, theme, route, removal] of [...variants, [390, 'light', 'workspace=w1', true]]) {
+    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
+      colorScheme: theme, hasTouch: width === 390, reducedMotion: 'reduce' });
+    const run = { width, theme, route, removal: Boolean(removal), errors: [] };
+    runs.push(run);
+    try { await verify(context, facts, run); run.passed = true; }
+    finally { await context.close(); }
+  }
+} finally {
+  try { if (browser) await browser.close(); }
+  finally {
+    fixture.stdin.end();
+    const fixtureExit = await exit;
+    await writeFile(out + '/results.json', JSON.stringify({ build, runs, captures, fixtureExit, fixtureErrors: errors() }, null, 2));
+    assert.deepEqual(fixtureExit, { code: 0, signal: null });
+    assert.equal(errors(), '');
+  }
+}
+console.log(runs.length + ' Chrome saved reply runs passed');
