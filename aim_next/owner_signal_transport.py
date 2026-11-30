@@ -38,6 +38,31 @@ def _atomic(path, words):
         temporary.unlink(missing_ok=True)
 
 
+def _claim_start(job):
+    """The worker and anyone proving it never started contend for one fence."""
+    try:
+        fd = os.open(job / "started", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "w") as marker:
+        marker.write(str(time.time()))
+        marker.flush()
+        os.fsync(marker.fileno())
+    return True
+
+
+def _finish(job, outcome):
+    _atomic(job / "receipt", outcome + "\n")
+    (job / "request").unlink(missing_ok=True)
+    return outcome
+
+
+def _cancel_unstarted(job):
+    # A detached worker from an older runner may still be about to start.
+    # Only the winner of the same filesystem fence may report "not sent".
+    return _finish(job, "not_sent") if _claim_start(job) else None
+
+
 class SignalTransport:
     def __init__(self, origin, script, spool):
         self.origin, self.script, self.spool = origin, script, spool
@@ -86,14 +111,14 @@ class SignalTransport:
             # delivery without a durable receipt cannot be retried safely.
             age = now_ms / 1000 - started.stat().st_mtime
             return "unknown" if age >= RECEIPT_TIMEOUT else None
+        if not batch.get("allow_start", True):
+            return _cancel_unstarted(job)
         child = self.processes.get(job)
         if child is not None:
             if child.poll() is None:
                 return None
             self.processes.pop(job, None)
-            if receipt.exists() or started.exists():
-                return None
-            return "not_sent"
+            return _cancel_unstarted(job)
         body = job / "request"
         if body.exists():
             if body.read_text() != batch["body"]:
@@ -107,20 +132,14 @@ class SignalTransport:
                 start_new_session=True,
             )
         except OSError:
-            return "not_sent"
+            return _cancel_unstarted(job)
         return None
 
 
 def deliver(job, script):
     """The detached worker owns one attempt, even if two runners start it."""
-    try:
-        fd = os.open(job / "started", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
+    if not _claim_start(job):
         return
-    with os.fdopen(fd, "w") as marker:
-        marker.write(str(time.time()))
-        marker.flush()
-        os.fsync(marker.fileno())
     outcome = "unknown"
     try:
         result = subprocess.run([str(script), (job / "request").read_text()], stdin=subprocess.DEVNULL,
@@ -137,8 +156,7 @@ def deliver(job, script):
         outcome = "not_sent"
     except (subprocess.TimeoutExpired, UnicodeError):
         pass
-    _atomic(job / "receipt", outcome + "\n")
-    (job / "request").unlink(missing_ok=True)
+    _finish(job, outcome)
 
 
 if __name__ == "__main__":

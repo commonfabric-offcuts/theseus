@@ -7,6 +7,7 @@ import uuid
 from urllib.parse import urlencode
 
 from .contract import READABLE, _json
+from .message_edit import words
 from .whispers import VISIBLE
 
 
@@ -17,10 +18,7 @@ NOTICE = "owner_signal.notice."
 PENDING = "owner_signal.pending."
 ACTIVE = "owner_signal.active."
 SENT = "owner_signal.sent."
-ACCESSIBLE_PENDING = (
-    " FROM metadata q JOIN metadata n ON n.key=:notice||q.value "
-    "JOIN topics t ON t.id=json_extract(n.value,'$.topic_id') JOIN workspaces w ON w.id=t.workspace_id "
-)
+WAIT_SOURCE = "owner_signal.wait_source."
 
 
 def _range(prefix):
@@ -32,11 +30,15 @@ def _write(db, key, value):
                (key, _json(value)))
 
 
-def _record(db, notice_id, topic_id, message_id, author, now, note=None):
-    value = dict(id=notice_id, topic_id=topic_id, message_id=message_id, author_id=author, queued_ms=now, note=note)
+def _pending_key(notice):
+    return f"{PENDING}{notice['queued_ms']:019d}.{notice['id']}"
+
+
+def _record(db, notice_id, topic_id, message_id, author, now):
+    value = dict(id=notice_id, topic_id=topic_id, message_id=message_id, author_id=author, queued_ms=now)
     if db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)",
                   (NOTICE + notice_id, _json(value))).rowcount:
-        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (f"{PENDING}{now:019d}.{notice_id}", notice_id))
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
 
 
 def record_ask(db, topic_id, message_id, author, recipients, now):
@@ -44,16 +46,28 @@ def record_ask(db, topic_id, message_id, author, recipients, now):
         _record(db, "ask:" + message_id, topic_id, message_id, author, now)
 
 
-def record_wait(db, topic_id, author, note, now):
-    if author is None or author == RECIPIENT:
-        return
-    # An explicit topic wait can be set without an Ask. Link its author's
-    # latest public message when there is one to answer on the board.
-    row = db.execute(
-        "SELECT id FROM messages WHERE topic_id=? AND author_id=? AND private_to IS NULL ORDER BY seq DESC LIMIT 1",
-        (topic_id, author),
-    ).fetchone()
-    _record(db, "wait:" + uuid.uuid4().hex, topic_id, row[0] if row else None, author, now, note)
+def wait_source(db, topic_id):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,)).fetchone()
+    return row[0] if row else None
+
+
+def bind_wait_source(db, topic_id, message_id):
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+               (WAIT_SOURCE + topic_id, message_id))
+
+
+def clear_wait_source(db, topic_id):
+    db.execute("DELETE FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,))
+
+
+def clear_said_wait(db, topic_id, message_id):
+    """Resolving or moving the generated question clears its explicit wait."""
+    if wait_source(db, topic_id) != message_id:
+        return False
+    clear_wait_source(db, topic_id)
+    db.execute("UPDATE topic_waiting SET said=0,state_ms=(SELECT sent_ms FROM messages WHERE id=ask_message_id) "
+               "WHERE topic_id=? AND actor_id=?", (topic_id, RECIPIENT))
+    return True
 
 
 def format_batch(notices, origin):
@@ -61,17 +75,14 @@ def format_batch(notices, origin):
     entries, used = [], 0
     separator = " | "
     for notice in notices:
-        words = notice.get("note") if notice.get("note") is not None else notice.get("body")
         first = next(
-            (" ".join(line.split()) for line in (words or "").splitlines()
+            (" ".join(line.split()) for line in (notice.get("body") or "").splitlines()
              if line.strip() and not line.lstrip().startswith(">")),
             "",
         )
         author = " ".join((notice.get("author_name") or notice["author_id"]).split())[:80]
         prefix = f"{author} needs you: "
-        query = {"topic": notice["topic_id"]}
-        if notice["message_id"]:
-            query["message"] = notice["message_id"]
+        query = {"topic": notice["topic_id"], "message": notice["message_id"]}
         link = f"{origin.rstrip('/')}/?{urlencode(query)}"
         required = len(prefix) + len(link) + bool(first) + (len(separator) if entries else 0)
         if used + required > SIGNAL_LIMIT:
@@ -90,20 +101,11 @@ def format_batch(notices, origin):
     return [entry[0] for entry in entries], separator.join(lines)
 
 
-def _query_window(cutoff=None):
-    lower, upper = _range(PENDING)
-    if cutoff is not None:
-        upper = f"{PENDING}{cutoff:019d}."
-    return {"actor": RECIPIENT, "notice": NOTICE, "lower": lower, "upper": upper}
-
-
 def oldest_notice(db):
     row = db.execute(
-        "SELECT json_extract(n.value,'$.queued_ms')" + ACCESSIBLE_PENDING
-        + "WHERE q.key>=:lower AND q.key<:upper AND " + READABLE + " ORDER BY q.key LIMIT 1",
-        _query_window(),
+        "SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 1", _range(PENDING),
     ).fetchone()
-    return row[0] if row else None
+    return int(row[0][len(PENDING):].split(".", 1)[0]) if row else None
 
 
 def _active(db):
@@ -119,43 +121,81 @@ def next_due(db, now):
     return min(deadlines, default=None)
 
 
-def claim(db, now, origin):
+def _visible_notices(db, ids, is_actionable):
+    """Read the current, actionable sources in original batch order."""
+    rows = db.execute(
+        "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,"
+        "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,"
+        + words("m", chars=SIGNAL_LIMIT, plain=True) + " AS current_body "
+        "FROM json_each(:ids) i JOIN metadata n ON n.key=:notice||i.value "
+        "JOIN messages m ON m.id=json_extract(n.value,'$.message_id') JOIN actors a ON a.id=m.author_id "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "WHERE m.private_to IS NULL AND t.archived=0 AND t.replaced_by IS NULL "
+        "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND enabled=1) AND " + READABLE
+        + " AND " + VISIBLE + " ORDER BY i.key",
+        {"ids": _json(ids), "notice": NOTICE, "actor": RECIPIENT},
+    )
+    return [
+        dict(json.loads(row["notice"]), topic_id=row["topic_id"], author_id=row["author_id"],
+             author_name=row["author_name"], body=row["current_body"])
+        for row in rows if is_actionable(
+            {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
+    ]
+
+
+def _retire(db, notice_id):
+    # Keep the key as a deduplication receipt. It contains no captured words.
+    _write(db, NOTICE + notice_id, {"id": notice_id, "retired": True})
+
+
+def claim(db, now, origin, is_actionable):
     """Resume the captured attempt or transactionally bind a new batch."""
     active = _active(db)
     batch = next((b for b in active if b["state"] == "sending"), None)
     if batch:
+        # The old worker may already own this attempt. Preserve its immutable
+        # payload for reconciliation, but never launch it again with stale text.
+        notices = _visible_notices(db, batch["notice_ids"], is_actionable)
+        if not notices or format_batch(notices, origin) != (batch["notice_ids"], batch["body"]):
+            return dict(batch, allow_start=False), False
         return batch, False
     batch = min((b for b in active if b["state"] == "retry" and b["due_ms"] <= now),
                 key=lambda b: (b["due_ms"], b["id"]), default=None)
     if batch:
-        batch.update(state="sending", attempt=batch["attempt"] + 1, due_ms=now)
-        _write(db, ACTIVE + batch["id"], batch)
-        return batch, True
+        notice_ids = batch["notice_ids"]
+    else:
+        oldest = oldest_notice(db)
+        if oldest is None or oldest + BATCH_MS > now:
+            return None, False
+        lower = _range(PENDING)[0]
+        upper = f"{PENDING}{oldest + BATCH_MS:019d}."
+        queued = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 32",
+                            (lower, upper)).fetchall()
+        notice_ids = [row[1] for row in queued]
 
-    oldest = oldest_notice(db)
-    if oldest is None or oldest + BATCH_MS > now:
-        return None, False
-    rows = db.execute(
-        "SELECT q.key,n.value,a.name,CASE WHEN r.message_id IS NULL AND " + VISIBLE + " THEN "
-        "coalesce((SELECT e.body FROM message_revisions e WHERE e.message_id=m.id ORDER BY revision DESC LIMIT 1),m.body) END"
-        + ACCESSIBLE_PENDING
-        + "JOIN actors a ON a.id=json_extract(n.value,'$.author_id') "
-        "LEFT JOIN messages m ON m.id=json_extract(n.value,'$.message_id') "
-        "LEFT JOIN message_removals r ON r.message_id=m.id "
-        "WHERE q.key>=:lower AND q.key<:upper AND " + READABLE + " ORDER BY q.key LIMIT 32",
-        _query_window(oldest + BATCH_MS),
-    ).fetchall()
-    notices = [dict(json.loads(value), queue_key=key, author_name=author, body=body)
-               for key, value, author, body in rows]
+    notices = _visible_notices(db, notice_ids, is_actionable)
+    retired = set(notice_ids) - {notice["id"] for notice in notices}
+    for notice_id in retired:
+        _retire(db, notice_id)
+    if not notices:
+        if batch:
+            db.execute("DELETE FROM metadata WHERE key=?", (ACTIVE + batch["id"],))
+        else:
+            db.executemany("DELETE FROM metadata WHERE key=?", [(row[0],) for row in queued])
+        return None, True
+
     ids, body = format_batch(notices, origin)
-    batch = dict(id=uuid.uuid4().hex, body=body, state="sending", attempt=1, due_ms=now, sent_ms=None, reason=None)
+    if batch:
+        # A moved message can have a longer URL. Preserve any excess sources in
+        # the queue rather than dropping a link that no longer fits this batch.
+        for notice in notices[len(ids):]:
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(notice), notice["id"]))
+    else:
+        batch = dict(id=uuid.uuid4().hex, attempt=0, sent_ms=None, reason=None)
+        consumed = retired | set(ids)
+        db.executemany("DELETE FROM metadata WHERE key=?", [(key,) for key, ref in queued if ref in consumed])
+    batch.update(notice_ids=ids, body=body, state="sending", attempt=batch["attempt"] + 1, due_ms=now)
     _write(db, ACTIVE + batch["id"], batch)
-    for notice in notices[:len(ids)]:
-        queue_key = notice.pop("queue_key")
-        notice.pop("author_name")
-        notice.pop("body")
-        _write(db, NOTICE + notice["id"], dict(notice, batch_id=batch["id"]))
-        db.execute("DELETE FROM metadata WHERE key=?", (queue_key,))
     return batch, True
 
 
@@ -173,10 +213,10 @@ def finish(db, now, batch_id, attempt, outcome):
     state = "retry" if outcome == "not_sent" else outcome
     due = now + min(3_600_000, BATCH_MS * 2 ** min(attempt - 1, 6)) if state == "retry" else now
     batch.update(state=state, due_ms=due, sent_ms=now if state == "sent" else None, reason=OUTCOMES[outcome])
+    batch.pop("body")
     if state == "sent":
         db.execute("DELETE FROM metadata WHERE key=?", (key,))
         key = SENT + batch_id
-        batch.pop("body")
     _write(db, key, batch)
     return True
 

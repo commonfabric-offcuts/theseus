@@ -577,7 +577,9 @@ class EffectsLoop:
             self.signal_batch = result['batch']
             self.signal_outcome = None
             self.signal_poll_at = now
-            return None
+            if result['batch'] is None:
+                self.read_needed = True
+                return None
 
         batch = self.signal_batch
         if self.signal_outcome is None:

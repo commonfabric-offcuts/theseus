@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shlex
+import subprocess
 import sqlite3
 import tempfile
 import time
@@ -24,8 +25,12 @@ class OwnerSignalCase(ReaderCase):
 
     def notices(self):
         return self.sql("SELECT json_extract(value,'$.topic_id'),json_extract(value,'$.message_id'),"
-                        "json_extract(value,'$.author_id'),json_extract(value,'$.note') FROM metadata "
+                        "json_extract(value,'$.author_id') FROM metadata "
                         "WHERE key GLOB 'owner_signal.notice.*' ORDER BY rowid")
+
+    def ask(self, words):
+        return self.committed(self.command("message.post", {"body": words, "intent": "ask", "addressees": ["tony"]},
+                                          target={"topic_id": "t1"}))["message_id"]
 
     def test_only_committed_asks_addressed_to_tony_create_notices(self):
         target = {"topic_id": "t1"}
@@ -51,30 +56,45 @@ class OwnerSignalCase(ReaderCase):
         message = self.committed(post())["message_id"]
         self.assertEqual(self.committed(post())["message_id"], message)
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
-        self.assertEqual(self.notices(), [("t1", message, "agent-a", None)])
+        self.assertEqual(self.notices(), [("t1", message, "agent-a")])
 
-    def test_a_said_wait_queues_only_on_the_transition(self):
+    def set_state(self, args, actor="agent-a"):
         target = {"topic_id": "t1"}
+        revision = self.store.view(actor, "topic", target)["topic"]["version"]
+        return self.committed(self.command("topic.update", args, target=target,
+                                           expected={"topic_revision": revision}, actor=actor))
 
-        def state(note):
-            revision = self.store.view("owner", "topic", target)["topic"]["version"]
-            self.committed(self.command("topic.update", {
-                "state": "waiting", "note": note, "waiting_on": ["tony"],
-            }, target=target, expected={"topic_revision": revision}))
+    def test_a_said_wait_creates_one_exact_reply_target_and_a_reply_closes_it(self):
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='agent-a'"), [(0,)])
+        target = {"topic_id": "t1"}
+        start = self.set_state({"state": "waiting", "note": "May we ship?", "waiting_on": ["tony"]})
+        self.set_state({"note": "The same decision is still needed"})
+        ask = start["wait_message_id"]
+        self.assertEqual(self.notices(), [("t1", ask, "agent-a")])
+        source = self.source({"kind": "message", "id": ask}, actor="tony")
+        self.assertEqual((source["body"], source["intent"]), ("May we ship?", "ask"))
+        self.assertEqual(source["question"]["waiting_on"], ["tony"])
 
-        state("A decision is needed")
-        state("The same decision is still needed")
-        self.assertEqual(len(self.notices()), 1)
-        self.assertEqual(self.notices()[0][2:], ("owner", "A decision is needed"))
+        self.committed(self.command("message.post", {"body": "An unrelated note"}, target=target, actor="tony"))
+        self.assertEqual(self.store.view("tony", "topic", target)["topic"]["waiting_on"], ["tony"])
+        self.committed(self.command("message.post", {"body": "Ship it", "reply_to": ask}, target=target, actor="tony"))
+        topic = self.store.view("tony", "topic", target)["topic"]
+        self.assertEqual((topic["waiting_on"], topic["asks"]), ([], []))
+
+    def test_manually_ending_the_wait_closes_its_question(self):
+        start = self.set_state({"state": "waiting", "waiting_on": ["tony"]})
+        self.set_state({"state": "active"}, actor="owner")
+        source = self.source({"kind": "message", "id": start["wait_message_id"]}, actor="tony")
+        self.assertEqual(source["question"]["state"], "resolved")
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
 
     def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):
-        target = {"topic_id": "t1"}
         origin = "https://example.ts.net:5193"
         with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
                 patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
-            first = self.send("First decision", addressees=["tony"], intent="ask")["id"]
+            first = self.ask("First decision")
             clock.return_value = 12_000
-            second = self.send("Second decision", addressees=["tony"], intent="ask")["id"]
+            second = self.ask("Second decision")
             with self.store.runner_guard("signal-fixture") as guard:
                 token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
                 self.assertEqual(self.store.runner_schedule([])["owner_signal_due_ms"], 70_000)
@@ -118,13 +138,67 @@ class OwnerSignalCase(ReaderCase):
                 self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
 
 
+    def test_retry_uses_current_question_and_retires_unreadable_sources(self):
+        origin = "https://example.ts.net"
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
+            obsolete = self.ask("Old words that must not leave the board")
+            retained = self.ask("The first version of the remaining question")
+            with self.store.runner_guard("signal-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                clock.return_value = 70_000
+                first = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertIn(obsolete, first["body"])
+                self.store.finish_owner_signal(guard, token, first["id"], 1, "not_sent")
+                self.committed(self.command("message.unsend", {}, target={"message_id": obsolete}))
+                self.committed(self.command("message.edit", {"body": "Revised question"},
+                                            target={"message_id": retained}, expected={"message_revision": 1}))
+                clock.return_value = 129_999
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                clock.return_value = 130_000
+                retry = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertEqual(retry["body"], f"owner needs you: Revised question {origin}/?topic=t1&message={retained}")
+                self.assertEqual(retry["notice_ids"], ["ask:" + retained])
+                self.store.finish_owner_signal(guard, token, retry["id"], 2, "not_sent")
+                workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+                self.committed(self.command("workspace.member_set", {"actor_id": "tony", "present": False},
+                                            target={"workspace_id": "w1"},
+                                            expected={"workspace_revision": workspace["version"]}))
+                clock.return_value = 249_998
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                clock.return_value = 250_000
+                self.assertEqual(self.store.claim_owner_signal(guard, token, origin)["status"], "idle")
+                self.assertNotIn("owner_signal_due_ms", self.store.runner_schedule([]))
+                self.assertEqual(self.store.view("owner", "health", {})["owner_signal"]["retrying"], 0)
+
+    def test_resuming_a_captured_attempt_fences_a_source_that_has_changed(self):
+        origin = "https://example.ts.net"
+        with patch("aim_next.delivery._now_ms", return_value=10_000) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
+            ask = self.ask("Before the correction")
+            with self.store.runner_guard("signal-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                clock.return_value = 70_000
+                claim = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.committed(self.command("message.edit", {"body": "After the correction"},
+                                            target={"message_id": ask}, expected={"message_revision": 1}))
+                self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+                resumed = self.store.claim_owner_signal(guard, token, origin)["batch"]
+                self.assertEqual(resumed, dict(claim, allow_start=False))
+                with tempfile.TemporaryDirectory() as directory:
+                    transport = SignalTransport(origin, Path("/fixture-unused"), Path(directory) / "outbox")
+                    with patch("aim_next.owner_signal_transport.subprocess.Popen") as launcher:
+                        self.assertEqual(transport.advance(resumed, clock.return_value), "not_sent")
+                        launcher.assert_not_called()
+
+
 class SignalMessageTest(unittest.TestCase):
     def test_batched_aside_preserves_exact_reply_links(self):
         origin = "https://example.ts.net:5193"
         first = {"id": "first", "topic_id": "t-1", "message_id": "m-1", "author_id": "design",
                  "author_name": "Designer", "body": "> Older words\n\nPlease choose the preview.\nDetails below."}
         second = {"id": "second", "topic_id": "t-2", "message_id": "m-2", "author_id": "architect",
-                  "note": "Approve the next slice"}
+                  "body": "Approve the next slice"}
         ids, body = format_batch([first, second], origin)
         self.assertEqual(ids, ["first", "second"])
         self.assertEqual(body, "Designer needs you: Please choose the preview. "
@@ -145,6 +219,43 @@ class SignalMessageTest(unittest.TestCase):
 
 
 class SignalTransportTest(unittest.TestCase):
+    def test_start_failure_fences_or_reconciles_a_late_detached_worker(self):
+        for old_starts_first in (False, True):
+            with self.subTest(old_starts_first=old_starts_first), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                script = root / "sender"
+                log = root / "deliveries"
+                script.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> " + shlex.quote(str(log))
+                                  + "\nprintf 'sent: fixture applied\\n'\n")
+                script.chmod(0o700)
+                spool = root / "outbox"
+                job = spool / "abc-1"
+                batch, now = {"id": "abc", "attempt": 1, "body": "exact words"}, int(time.time() * 1000)
+                old = SignalTransport("https://example.ts.net", script, spool)
+                with patch("aim_next.owner_signal_transport.subprocess.Popen"):
+                    self.assertIsNone(old.advance(batch, now))
+                self.assertFalse((job / "started").exists())
+
+                # The replacement's local spawn fails while the old child can
+                # still own this exact attempt. Control which reaches the fence.
+                new = SignalTransport("https://example.ts.net", script, spool)
+                if old_starts_first:
+                    real_popen = subprocess.Popen
+
+                    def failed_spawn(*args, **kwargs):
+                        with patch("aim_next.owner_signal_transport.subprocess.Popen", new=real_popen):
+                            deliver(job, script)
+                        raise OSError("replacement cannot spawn")
+                else:
+                    failed_spawn = OSError("replacement cannot spawn")
+                with patch("aim_next.owner_signal_transport.subprocess.Popen", side_effect=failed_spawn):
+                    outcome = new.advance(batch, now)
+                deliver(job, script)
+                self.assertEqual(outcome, None if old_starts_first else "not_sent")
+                self.assertEqual(new.advance(batch, now), "sent" if old_starts_first else "not_sent")
+                self.assertEqual(log.read_text().splitlines() if log.exists() else [],
+                                 [batch["body"]] if old_starts_first else [])
+
     def test_a_new_runner_recovers_the_receipt_without_sending_twice(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

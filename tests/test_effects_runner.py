@@ -196,7 +196,8 @@ class EffectsRunnerCase(unittest.TestCase):
             db.execute("INSERT INTO workspace_members VALUES ('w1','tony')")
         created_at = self.clock.wall_ms()
         topic = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]
-        with mock.patch("aim_next.topic_state._now_ms", return_value=created_at):
+        with mock.patch("aim_next.topic_state._now_ms", return_value=created_at), \
+                mock.patch("aim_next.conversation._now_ms", return_value=created_at):
             result = self.command("topic.update", {"state": "waiting", "note": "Please decide", "waiting_on": ["tony"]},
                                   target={"topic_id": "t1"}, expected={"topic_revision": topic["version"]})
         self.assertEqual(result["status"], "committed", result)

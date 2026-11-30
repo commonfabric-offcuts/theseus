@@ -863,7 +863,10 @@ class Runner:
             ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
             if ownership != "running":
                 return {"status": ownership}, False
-            batch, changed = owner_signal.claim(db, now, origin)
+            def actionable(topic, message):
+                return (self._closed(db, topic["workspace_id"]) is None
+                        and self._ask_waits(db, topic, message, owner_signal.RECIPIENT))
+            batch, changed = owner_signal.claim(db, now, origin, actionable)
             return {"status": "claimed" if batch else "idle", "batch": batch}, changed
         return self._effect(guard, action)
 
