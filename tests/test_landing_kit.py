@@ -4,11 +4,13 @@ deploy."""
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'tools' / 'landing'
@@ -369,6 +371,9 @@ class NodeSuite(Seat):
         live = self.root / 'livetree'
         (live / 'tests').mkdir(parents=True)
         (live / 'lib').mkdir()
+        reporter = live / 'tools' / 'landing' / 'node_reporter.mjs'
+        reporter.parent.mkdir(parents=True)
+        shutil.copy(KIT / reporter.name, reporter)
         (live / 'tests' / 'a.test.mjs').write_text(self.SUITE)
         (live / 'lib' / 'flag.mjs').write_text('export const ready = true;\n')
         subprocess.run(['git', 'init', '-q', str(live)], check=True)
@@ -381,10 +386,11 @@ class NodeSuite(Seat):
         git(carry, 'commit', '-q', '-am', 'carry')
         return carry, live
 
-    def check(self, carry, live, named=()):
+    def check(self, carry, live, named=(), *, inherit_env=False):
         spec = self.root / 'SPEC.json'
         spec.write_text(json.dumps({'execution_changes': list(named)}))
-        return self.run_kit('node_suite_check.sh', carry, live, self.root / 'out', spec)
+        options = ['--inherit-env'] if inherit_env else []
+        return self.run_kit('node_suite_check.sh', carry, live, self.root / 'out', spec, *options)
 
     def test_a_case_the_carry_skips_from_outside_its_file_refuses(self):
         out = self.check(*self.trees('false'))
@@ -405,6 +411,125 @@ class NodeSuite(Seat):
         out = self.check(*self.trees('false'), named=[{'file': 'tests/a.test.mjs', 'names': 'needs the flag', 'why': 'the flag is off until 1300'}])
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('needs the flag -> skip (the flag is off until 1300)', out.stdout)
+
+    def watch_node(self, name='first-node'):
+        real = shlex.quote(shutil.which('node'))
+        bin_dir = self.root / name
+        bin_dir.mkdir()
+        node = bin_dir / 'node'
+        self.calls = self.root / 'node-calls'
+        self.node_version = bin_dir / 'version'
+        self.node_version.write_text('v22.17.1\n')
+        node.write_text('#!/bin/sh\nif [ "$1" = --version ]; then\n'
+                        f'  cat {shlex.quote(str(self.node_version))}\n  exit 0\nfi\n'
+                        f'echo run >> {shlex.quote(str(self.calls))}\n'
+                        f'exec {real} "$@"\n')
+        node.chmod(0o700)
+        self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
+
+    def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        self.assertEqual(self.check(carry, live).returncode, 0)
+        before = git(carry, 'rev-parse', 'HEAD')
+        git(carry, 'commit', '-q', '--allow-empty', '-m', 'same tree, different commit')
+        self.assertNotEqual(git(carry, 'rev-parse', 'HEAD'), before)
+        matched = self.check(carry, live)
+        self.assertEqual(matched.returncode, 0, matched.stdout + matched.stderr)
+        self.assertEqual(matched.stdout.count('reused from head'), 2)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        (carry / 'lib' / 'flag.mjs').write_text('export const ready = true; // changed tree\n')
+        git(carry, 'commit', '-q', '-am', 'different tree')
+        changed = self.check(carry, live)
+        self.assertEqual(changed.returncode, 0, changed.stdout + changed.stderr)
+        self.assertRegex(changed.stdout, r'carry:.*ran fresh')
+        self.assertRegex(changed.stdout, r'live:.*reused from head')
+        self.assertEqual(len(self.calls.read_text().splitlines()), 3)
+
+    def test_changed_node_path_version_and_suite_command_each_run_fresh(self):
+        trees = self.trees('true')
+        self.watch_node()
+        self.assertEqual(self.check(*trees).returncode, 0)
+        self.node_version.write_text('v22.17.2\n')
+        version = self.check(*trees)
+        self.assertEqual(version.returncode, 0, version.stdout + version.stderr)
+        self.assertEqual(version.stdout.count('ran fresh'), 2)
+        self.watch_node('second-node')
+        path = self.check(*trees)
+        self.assertEqual(path.returncode, 0, path.stdout + path.stderr)
+        self.assertEqual(path.stdout.count('ran fresh'), 2)
+        script = self.kit / 'node_suite_check.sh'
+        script.write_text(script.read_text().replace('--test --test-reporter=tap', '--test --test-concurrency=1 --test-reporter=tap'))
+        command = self.check(*trees)
+        self.assertEqual(command.returncode, 0, command.stdout + command.stderr)
+        self.assertEqual(command.stdout.count('ran fresh'), 2)
+        self.assertIn('--test-concurrency=1', (self.root / 'out' / 'binding.txt').read_text())
+        self.assertEqual(len(self.calls.read_text().splitlines()), 8)
+
+    def test_rebuilds_a_damaged_saved_result(self):
+        trees = self.trees('true')
+        self.assertEqual(self.check(*trees).returncode, 0)
+        cache = Path(self.settings['scratch']) / 'node-suite-results'
+        for entry in cache.glob('*.zip'):
+            with zipfile.ZipFile(entry) as saved:
+                tag = json.loads(saved.read('source.json'))['tag']
+            if tag == 'carry':
+                entry.write_bytes(b'incomplete receipt')
+        repaired = self.check(*trees)
+        self.assertEqual(repaired.returncode, 0, repaired.stdout + repaired.stderr)
+        self.assertRegex(repaired.stdout, r'carry:.*ran fresh \(saved result is unreadable\)')
+        self.assertRegex(repaired.stdout, r'live:.*reused from head')
+        self.assertEqual(self.check(*trees).stdout.count('reused from head'), 2)
+
+    def test_dirty_tree_runs_and_its_result_does_not_replace_clean_evidence(self):
+        carry, live = self.trees('true')
+        self.assertEqual(self.check(carry, live).returncode, 0)
+        flag = carry / 'lib' / 'flag.mjs'
+        before = flag.read_text()
+        flag.write_text('export const ready = false;\n')
+        dirty = self.check(carry, live)
+        self.assertEqual(dirty.returncode, 5, dirty.stdout + dirty.stderr)
+        self.assertRegex(dirty.stdout, r'carry:.*ran fresh \(checkout does not match its clean committed tree\)')
+        self.assertIn('needs the flag -> skip', dirty.stdout)
+        flag.write_text(before)
+        self.assertEqual(self.check(carry, live).stdout.count('reused from head'), 2)
+
+    def test_reuse_checks_the_current_execution_changes(self):
+        trees = self.trees('false')
+        covered = self.check(*trees, named=[{'file': 'tests/a.test.mjs', 'names': 'needs the flag', 'why': 'named change'}])
+        self.assertEqual(covered.returncode, 0, covered.stdout + covered.stderr)
+        unapproved = self.check(*trees)
+        self.assertEqual(unapproved.returncode, 5, unapproved.stdout + unapproved.stderr)
+        self.assertEqual(unapproved.stdout.count('reused from head'), 2)
+        self.assertIn('needs the flag -> skip', unapproved.stdout)
+
+    def test_an_environment_selected_run_neither_reads_nor_writes_whole_suite_receipts(self):
+        self.SUITE += ("if (process.env.ESCAPE1172_PHASE !== 'red') "
+                       "test('normal Escape cases', () => {});\n")
+        trees = self.trees('true')
+        cache = Path(self.settings['scratch']) / 'node-suite-results'
+        self.env['ESCAPE1172_PHASE'] = 'red'
+        diagnostic = self.check(*trees, inherit_env=True)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stdout + diagnostic.stderr)
+        self.assertEqual(diagnostic.stdout.count('tests 1001 pass 1001'), 2)
+        self.assertFalse(cache.exists())
+
+        full = self.check(*trees)
+        self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        self.assertEqual(full.stdout.count('tests 1002 pass 1002'), 2)
+        self.assertEqual(full.stdout.count('ran fresh'), 2)
+        cached = {p.name: p.read_bytes() for p in cache.iterdir()}
+        diagnostic = self.check(*trees, inherit_env=True)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stdout + diagnostic.stderr)
+        self.assertEqual(diagnostic.stdout.count('tests 1001 pass 1001'), 2)
+        self.assertEqual(diagnostic.stdout.count('diagnostic environment overrides; reuse disabled'), 2)
+        self.assertEqual({p.name: p.read_bytes() for p in cache.iterdir()}, cached)
+
+        del self.env['ESCAPE1172_PHASE']
+        restored = self.check(*trees)
+        self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+        self.assertEqual(restored.stdout.count('tests 1002 pass 1002'), 2)
+        self.assertEqual(restored.stdout.count('reused from head'), 2)
 
 
 STUB_CLI = r"""

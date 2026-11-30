@@ -18,6 +18,17 @@
    inputs, compares the whole Node suite against live, and checks the inputs
    again before merge and deploy. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
+   The Node comparison can reuse a complete result for each side when its
+   clean source tree, Node executable path and version, and suite command
+   match. It records the source of each reused result and runs a fresh suite
+   when a matching result is unavailable. Both paths use the same comparison
+   and current execution changes from the landing specification. Saved test
+   results in seat scratch follow the three-day evidence retention window.
+   The comparison sets an explicit environment for the child suite and
+   records it with the command. A diagnostic invocation of
+   `node_suite_check.sh` can set `--inherit-env` after the specification
+   argument to use test selectors. Diagnostic results always run fresh
+   and stay out of the landing cache.
 4. Verify the bound health and release records, the live commit and the
    changed surface. Preserve the attempt's commands, outputs and exit receipts.
    If deployment succeeded and publication failed, resume with
