@@ -26,6 +26,7 @@ TAG_SCHEMA = [
         target_kind TEXT NOT NULL,
         target_id TEXT NOT NULL,
         topic_id TEXT NOT NULL REFERENCES topics(id),
+        target_seq INTEGER NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('applied', 'resting', 'cleared')),
         revision INTEGER NOT NULL CHECK (revision > 0),
         changed_ms INTEGER NOT NULL,
@@ -47,6 +48,8 @@ TAG_SCHEMA = [
     """CREATE INDEX target_tags_held_dossier ON target_tags (target_id, actor_id)
         WHERE target_kind='dossier' AND state!='cleared'""",
     """CREATE INDEX target_tags_reader_acts ON target_tags (actor_id, topic_id, act_version DESC)""",
+    """CREATE INDEX target_tags_topic_acts ON target_tags (actor_id, topic_id, target_seq DESC, target_id)
+        WHERE target_kind='dossier'""",
     """CREATE INDEX target_tags_scope ON target_tags (actor_id, workspace_id, topic_id, target_id)
         WHERE target_kind='dossier' AND state!='cleared'""",
 ]
@@ -227,10 +230,10 @@ class DossierTags:
         db.execute("UPDATE tag_names SET dossier_count=dossier_count+?,holding_count=holding_count+?,used_ms=? "
                    "WHERE actor_id=? AND workspace_id=? AND name_key=?",
                    (int(applied) - int(state == "applied"), 1 if applied else -1, now, actor, workspace, key))
-        db.execute("INSERT INTO target_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,state,revision,changed_ms,act_version) "
-                   "VALUES (?,?,?,'dossier',?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,"
+        db.execute("INSERT INTO target_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,target_seq,state,revision,changed_ms,act_version) "
+                   "VALUES (?,?,?,'dossier',?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,"
                    "revision=excluded.revision,changed_ms=excluded.changed_ms,act_version=excluded.act_version",
-                   (actor, workspace, key, root, topic["id"], "applied" if applied else "cleared", revision + 1, now, version))
+                   (actor, workspace, key, root, topic["id"], message["seq"], "applied" if applied else "cleared", revision + 1, now, version))
         self._change(db, "actor", actor, "acts", topic["id"], version)
         return dict(result, tag_revision=revision + 1, acts_version=version, changed=True), [
             {"kind": "acts", "id": topic["id"], "version": version}]

@@ -39,7 +39,13 @@ class DossierTagsTest(ReaderCase):
             view = self.store.view(actor, "changes", {"scope": scope, "cursor": before[actor]})
             self.assertEqual([entry["resource_kind"] for entry in view["items"]], ["acts"] if actor == "owner" else [])
             self.assertEqual(bool(self.source({"kind": "message", "id": root}, actor)["acts"].get("tags")), actor == "owner")
+        acts = self.store.view("owner", "message_acts", {"topic_id": "t1"})
+        self.assertEqual((acts["items"][0]["message_id"], acts["items"][0]["acts"]["tags"][0]["name"]),
+                         (root, "Café Work"))
+        self.assertEqual(acts["version"], tagged["acts_version"])
         self.committed(self.tag(root, "CAFÉ Work", False, 1))
+        cleared = self.store.view("owner", "message_acts", {"topic_id": "t1"})
+        self.assertEqual(cleared["items"][0]["acts"]["tags"], [])
         dropped = self.tags(root, prefix="café work")
         self.assertEqual(dropped["items"], [])
         self.assertEqual(dropped["exact"]["tag_revision"], 2)
@@ -97,7 +103,7 @@ class DossierTagsTest(ReaderCase):
         with sqlite3.connect(self.path) as db:
             names = ["existing-%03d" % i for i in range(980)]
             db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
-            db.executemany("INSERT INTO target_tags VALUES ('owner','w1',?,'dossier',?,'t1','applied',1,0,1)",
+            db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'applied',1,0,1 FROM messages WHERE id=?",
                            [(name, roots[i // 20]) for i, name in enumerate(names)])
         full = self.tag(extra, "One name too many")
         self.assertEqual(full["error"]["message"], "Isolated test has 1,000 tags in use, the most it holds. "

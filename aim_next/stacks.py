@@ -1049,10 +1049,23 @@ class Stacks:
         cursor = args.get("cursor", 9223372036854775807)
         if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        params = {"topic": topic["id"], "cursor": cursor, "actor": actor, "limit": limit + 1}
         rows = db.execute("SELECT DISTINCT a.message_id AS id,a.seq FROM message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
                           "WHERE a.topic_id=:topic AND a.seq<:cursor AND a.owner IN ('',:actor) AND " + VISIBLE + " "
-                          "ORDER BY a.seq DESC LIMIT :limit", {"topic": topic["id"], "cursor": cursor, "actor": actor, "limit": limit + 1}).fetchall()
+                          "ORDER BY a.seq DESC LIMIT :limit", params).fetchall()
+        tagged = db.execute("SELECT DISTINCT g.target_seq AS seq,g.target_id AS id "
+                            "FROM target_tags g INDEXED BY target_tags_topic_acts CROSS JOIN messages m ON m.id=g.target_id "
+                            "WHERE g.target_kind='dossier' AND g.topic_id=:topic AND g.actor_id=:actor "
+                            "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND kind='human') "
+                            "AND g.target_seq<:cursor AND " + VISIBLE + " ORDER BY g.target_seq DESC LIMIT :limit",
+                            params).fetchall()
+        tagged_ids = {row["id"] for row in tagged}
+        if tagged:
+            rows = sorted({row["id"]: row for row in (*rows, *tagged)}.values(),
+                          key=lambda row: row["seq"], reverse=True)[:limit+1]
         found = current_acts(db, actor, [row["id"] for row in rows[:limit]])
+        for mid in tagged_ids & {row["id"] for row in rows[:limit]}:
+            found.setdefault(mid, dict(EMPTY)).setdefault("tags", [])
         return _bounded_page({"instance_id": self.instance_id, "topic_id": topic["id"], "version": _seen_acts(db, actor, topic["id"])}, rows, limit,
                              lambda row: {"message_id": row["id"], "seq": row["seq"], "acts": found.get(row["id"], dict(EMPTY))}, "seq")
 
