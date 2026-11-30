@@ -16,7 +16,8 @@ class ChartBoard(Seed):
     def populate(self):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
-        self.command('stack.cover', {'stands': update_stands('Dev delivery across the last 40 releases.', DATA)},
+        intro = '' if DATA['version'] == 3 else 'Dev delivery across the last 40 releases.'
+        self.command('stack.cover', {'stands': update_stands(intro, DATA)},
                      {'message_id': self.first}, {'cover_revision': 0})
         self.topic('surrounding')
         for index in range(self.dossiers):
@@ -46,7 +47,7 @@ for release in range(116, 156):
                                        {'number': release + 400, 'title': archive_title, 'first_build_ms': None}]})
 
 output, scale, *chart_modes = sys.argv[1:]
-if chart_modes in (['audit'], ['audit-partial']):
+if chart_modes in (['audit'], ['audit-partial'], ['forecast']):
     DATA['version'] = 2
     first_pass = set(range(116, 124)) | {146, 148, 150, 151, 153, 155}
     for row in DATA['releases']:
@@ -55,6 +56,12 @@ if chart_modes in (['audit'], ['audit-partial']):
         row['items'][1]['review_rounds'] = 1 if release in first_pass else 2 + release % 3
         if chart_modes == ['audit-partial']:
             row['items'][1]['review_rounds'] = {152: 4, 155: 1}.get(release)
+if chart_modes == ['forecast']:
+    DATA.update(version=3, projected_at_ms=live + 35 * 60_000,
+                projected=[{'gap_minutes': 12 + index, 'items': [
+                    {'number': 192 + index, 'title': 'Review the field notes', 'size': 'medium'}]}
+                    for index in range(10)])
+    DATA['projected'][0]['items'].append({'number': 203, 'title': 'File the summary', 'size': None})
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:

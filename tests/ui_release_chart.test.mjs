@@ -122,3 +122,77 @@ test('a partial audit history uses the available sample and an outlined unknown 
   assert.match(unknown.getAttribute('aria-label'), /Audit: history unavailable · #42/);
   assert.match(lead.querySelector('.release-chart-audit-legend').text, /Outline: audit history unavailable/);
 });
+
+const forecastItem = (number, title = 'Check the records', size = 'medium') => ({ number, title, size });
+const projected = (gap_minutes, ...items) => ({ items, gap_minutes });
+const forecastAt = deployed + 45 * 60000;
+const forecastFence = forecast => ({
+  ...snapshot([row(1), row(2, { items: [{ number: 72, title: 'First', first_build_ms: deployed, review_rounds: 1 }] })]),
+  version: 3, projected_at_ms: forecastAt, projected: forecast,
+});
+
+test('version 3 bounds the projected rows, validates item groups and checks forecast time overflow', () => {
+  const valid = projected(0, forecastItem(120));
+  for (const count of [0, 1, 10]) {
+    const data = forecastFence(Array.from({ length: count }, (_, index) => projected(20, forecastItem(index + 1))));
+    assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  }
+  for (const data of [
+    forecastFence(Array(11).fill(valid)),
+    forecastFence([projected(-1, forecastItem(1))]),
+    forecastFence([projected(null, forecastItem(1))]),
+    forecastFence([projected(4)]),
+    forecastFence([projected(4, forecastItem(1, 'Too big', 'giant'))]),
+    forecastFence([projected(4, forecastItem(0))]),
+    forecastFence([projected(4, forecastItem(1, '  '))]),
+    forecastFence([valid, projected(1e16, forecastItem(4))]),
+    { ...forecastFence([valid]), projected_at_ms: -1 },
+    { ...forecastFence([valid]), version: 2 },
+  ]) assert.equal(parseReleaseChart(JSON.stringify(data)), null);
+});
+
+test('projected columns share the release axis and use the clamped forecast time and last median', () => {
+  const doc = miniDocument();
+  const data = forecastFence([
+    projected(10, forecastItem(192), forecastItem(193, 'File the summary', null)),
+    projected(70, forecastItem(194, 'Compare the results', 'large')),
+  ]);
+  const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: x => x });
+  const [gap, lead] = cover.querySelectorAll('svg');
+  const forecasts = chart => chart.querySelectorAll('g').filter(node => node.getAttribute('data-projected') !== null);
+  const svgPart = (group, tag, style) => group.querySelectorAll(tag).find(node => node.getAttribute('class') === style);
+  const labelTime = time => new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(time);
+  assert.equal(cover.querySelector('.release-chart-projection-summary').textContent,
+    'Dev delivery across the last 2 releases, and the next 2 projected.');
+  assert.equal(gap.getAttribute('width'), lead.getAttribute('width'));
+  for (const chart of [gap, lead]) {
+    const [first, second] = forecasts(chart);
+    assert.equal(forecasts(chart).length, 2);
+    assert.deepEqual(first.querySelectorAll('text').map(node => node.textContent), ['#192', '~' + labelTime(forecastAt)]);
+    assert.equal(second.querySelectorAll('text').at(-1).textContent, '~' + labelTime(forecastAt + 70 * 60000));
+    assert.match(first.getAttribute('aria-label'), /Projected · #192 Check the records · medium · #193 File the summary · unsized · about .* · projected gap 10 min/);
+    assert.equal(svgPart(chart, 'text', 'release-chart-forecast-stamp').textContent,
+      'Projected at ' + labelTime(forecastAt));
+    assert.equal(svgPart(chart, 'line', 'release-chart-forecast-boundary').getAttribute('x1'), '124');
+  }
+  const mark = stop => svgPart(stop, 'rect', 'release-chart-forecast-mark');
+  assert.equal(mark(forecasts(gap)[0]).getAttribute('width'), '20');
+  assert.equal(mark(forecasts(gap)[1]).getAttribute('height'), '112');
+  assert.ok(forecasts(lead).every(stop => !mark(stop) && !svgPart(stop, 'circle', 'release-chart-round-ring')));
+  const median = svgPart(gap, 'line', 'release-chart-forecast-median');
+  assert.equal(median.getAttribute('x1'), '102');
+  assert.equal(median.getAttribute('x2'), '190');
+  assert.equal(median.getAttribute('y1'), median.getAttribute('y2'));
+  assert.equal(svgPart(lead, 'line', 'release-chart-forecast-median'), undefined);
+  assert.match(cover.querySelector('.release-chart-forecast-legend').text, /Projected, from the Next orderWhere the record ends/);
+});
+
+test('an empty version 3 forecast renders the release history without a projection header or columns', () => {
+  const doc = miniDocument(), data = forecastFence([]);
+  const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: x => x });
+  assert.equal(cover.querySelector('.release-chart-projection-summary'), null);
+  assert.ok(cover.querySelector('.release-chart-audit-caption'));
+  assert.ok(cover.querySelectorAll('g').every(node => node.getAttribute('data-projected') === null));
+});

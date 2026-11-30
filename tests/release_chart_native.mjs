@@ -7,7 +7,7 @@ import { once } from 'node:events';
 
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
-  ['legacy', 'audit', 'audit-partial'].includes(chartMode));
+  ['legacy', 'audit', 'audit-partial', 'forecast'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -58,6 +58,47 @@ try {
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
       for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), 40);
+      if (chartMode === 'forecast') {
+        assert.equal(await cover.locator('.release-chart-projection-summary').textContent(),
+          'Dev delivery across the last 40 releases, and the next 10 projected.');
+        for (const card of [gap, lead]) assert.equal(await card.locator('[data-projected]').count(), 10);
+        assert.equal(await gap.locator('.release-chart-forecast-mark').count(), 10);
+        assert.equal(await lead.locator('.release-chart-forecast-mark').count(), 0);
+        assert.equal(await lead.locator('[data-projected] .release-chart-round-count').count(), 0);
+        assert.equal(await gap.locator('.release-chart-forecast-median').count(), 1);
+        assert.equal(await lead.locator('.release-chart-forecast-median').count(), 0);
+        const stamp = (await gap.locator('.release-chart-forecast-stamp').textContent()).slice('Projected at '.length);
+        const first = gap.locator('[data-projected="0"]');
+        assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp]);
+        assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
+        await gap.locator('.release-chart-scroll').evaluate(scroll => {
+          const bounds = scroll.getBoundingClientRect();
+          const boundary = scroll.querySelector('.release-chart-forecast-boundary').getBoundingClientRect();
+          scroll.scrollLeft += boundary.left - bounds.left - scroll.clientWidth / 3;
+        });
+        await page.waitForFunction(() => {
+          const scrolls = [...document.querySelectorAll('#messages .release-chart-scroll')];
+          return scrolls.length === 2 && scrolls.every(scroll => scroll.scrollLeft === scrolls[0].scrollLeft);
+        });
+        const positions = await cover.locator('.release-chart-forecast-boundary').evaluateAll(lines =>
+          lines.map(line => line.getBoundingClientRect().x));
+        assert.equal(positions[0], positions[1]);
+        const gapReadout = gap.locator('.chart-readout');
+        const initialHeight = await gapReadout.evaluate(node => node.getBoundingClientRect().height);
+        if (phone) await first.tap();
+        else await first.hover();
+        assert.equal(await gapReadout.locator('strong').textContent(), 'Projected');
+        assert.match(await gapReadout.textContent(), /#203 File the summary/);
+        assert.ok(await gapReadout.evaluate(node => node.getBoundingClientRect().height) === initialHeight);
+        const leadFirst = lead.locator('[data-projected="0"]');
+        await leadFirst.focus();
+        await lead.locator('.chart-readout').filter({ hasText: 'Projected' }).waitFor();
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
+        report.cases.push({ width, colorScheme, firstCardMs, requests, stamp, positions });
+        continue;
+      }
       if (chartMode === 'audit') {
         const held = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
         assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
