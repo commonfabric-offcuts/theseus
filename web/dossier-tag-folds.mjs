@@ -36,6 +36,24 @@ export function confirmTagPage(page, { limit = 24, dossier = false, previous = n
   return page;
 }
 
+const rowControl = row => row?.matches('details') ? row.firstElementChild : row;
+
+// Keep a focused control by identity. If its row is gone, walk forward and
+// then backward through the old neighbors before falling back to the fold.
+function reconcileRows(host, desired, fallback = null) {
+  const active = host.ownerDocument.activeElement;
+  const previous = [...host.children];
+  const at = previous.findIndex(row => row.contains(active));
+  detailChildren(host, desired);
+  if (at < 0 || (active.isConnected && active === host.ownerDocument.activeElement)) return;
+  const remains = new Set(desired);
+  const target = remains.has(previous[at]) ? active : rowControl(
+    previous.slice(at + 1).find(row => remains.has(row)) ??
+    previous.slice(0, at).findLast(row => remains.has(row)) ??
+    desired[Math.min(at, desired.length - 1)]);
+  (target ?? fallback)?.focus({ preventScroll: true });
+}
+
 class TagFold {
   constructor(doc, key, read, draw, afterRead) {
     Object.assign(this, { doc, read, draw, afterRead });
@@ -51,11 +69,11 @@ class TagFold {
     this.notice.setAttribute('role', 'status');
     this.more = element(doc, 'button', 'archive-shelf-more tag-fold-more');
     this.more.type = 'button';
-    this.more.onclick = () => this.load();
+    this.more.onclick = () => this.load(this.failed === 'refresh');
     this.root.append(this.summary, this.rows, this.notice, this.more);
     this.root.ontoggle = () => {
       if (!this.root.open) this.reset();
-      else if (!this.loaded && !this.failed) this.load();
+      else if (!this.depth && !this.failed) this.load();
     };
     this.reset();
   }
@@ -63,41 +81,55 @@ class TagFold {
   reset() {
     if (this.rows.contains(this.doc.activeElement) || this.more === this.doc.activeElement)
       this.summary.focus({ preventScroll: true });
-    Object.assign(this, { cursor: null, countNext: 0, loaded: false, failed: false, attempt: null });
-    this.seen = new Set();
+    Object.assign(this, { cursor: null, countNext: 0, depth: 0, failed: null, attempt: null });
+    this.items = new Map();
     this.rows.replaceChildren();
     this.paint();
   }
 
-  reload() {
-    this.reset();
-    if (this.root.open) this.load();
+  shown() {
+    return this.root.isConnected && this.root.open && !this.root.closest('[hidden], details:not([open])');
   }
 
-  async load() {
-    const shown = () => this.root.isConnected && this.root.open && !this.root.closest('[hidden], details:not([open])');
-    if (!shown() || this.attempt || this.loaded && this.cursor === null) return;
-    const focusMore = this.doc.activeElement === this.more;
-    const attempt = this.attempt = {};
-    const current = () => shown() && this.attempt === attempt;
-    this.failed = false;
+  async load(refresh = false) {
+    if (!this.shown()) return;
+    if (this.attempt) {
+      if (refresh) this.attempt.again = true;
+      else if (this.attempt.refresh) this.attempt.more = true;
+      return;
+    }
+    if (!refresh && this.depth && this.cursor === null) return;
+    const focusMore = !refresh && this.doc.activeElement === this.more;
+    const attempt = this.attempt = { refresh };
+    const current = () => this.shown() && this.attempt === attempt;
+    this.failed = null;
     this.paint();
     let first;
     try {
-      const page = await this.read(this.cursor);
+      const pages = [];
+      const limit = refresh ? Math.max(1, this.depth) : 1;
+      let cursor = refresh ? null : this.cursor;
+      do {
+        const page = await this.read(cursor);
+        if (!current()) return;
+        pages.push(page);
+        cursor = page.next_cursor;
+      } while (cursor !== null && pages.length < limit);
       await this.afterRead();
       if (!current()) return;
-      for (const item of page.items) {
+      const items = refresh ? new Map() : this.items;
+      for (const page of pages) for (const item of page.items) {
         const key = item.key ?? item.message_id;
-        if (this.seen.has(key)) continue;
-        this.seen.add(key);
-        const row = this.draw(item, page);
-        first ??= row.matches('details') ? row.firstElementChild : row;
-        this.rows.append(row);
+        if (items.has(key)) continue;
+        const row = this.draw(item, page, this.items.get(key));
+        items.set(key, row);
+        first ??= rowControl(row);
       }
-      this.cursor = page.next_cursor;
-      this.countNext = page.next_count;
-      this.loaded = true;
+      this.items = items;
+      this.cursor = cursor;
+      this.countNext = pages.at(-1).next_count;
+      this.depth = refresh ? Math.max(this.depth, pages.length) : this.depth + pages.length;
+      reconcileRows(this.rows, [...items.values()], this.summary);
     } catch (error) {
       await this.afterRead();
       if (!current()) return;
@@ -105,22 +137,29 @@ class TagFold {
         this.reset();
         this.attempt = attempt;
       }
-      this.failed = true;
+      this.failed = refresh ? 'refresh' : 'page';
     } finally {
-      if (current()) {
+      if (this.attempt === attempt) {
         this.attempt = null;
+        if (!this.shown()) return;
+        const hadMore = this.doc.activeElement === this.more;
         this.paint();
-        if (focusMore && [this.more, this.doc.body].includes(this.doc.activeElement))
+        if (focusMore && [this.more, this.doc.body].includes(this.doc.activeElement)) {
           (first ?? (this.more.hidden ? this.summary : this.more)).focus({ preventScroll: true });
+        } else if (hadMore && this.more.hidden) {
+          (rowControl(this.rows.lastElementChild) ?? this.summary).focus({ preventScroll: true });
+        }
+        if (attempt.again) this.load(true);
+        if (attempt.more) this.load(this.failed === 'refresh');
       }
     }
   }
 
   paint() {
-    this.notice.textContent = this.attempt ? 'Loading…' : this.failed ? 'Could not load this fold.' :
-      this.loaded && !this.seen.size ? 'This fold is empty.' : '';
+    this.notice.textContent = this.attempt && !this.attempt.refresh ? 'Loading…' : this.failed ? 'Could not load this fold.' :
+      this.depth && !this.items.size ? 'This fold is empty.' : '';
     this.more.hidden = !this.failed && this.cursor === null;
-    this.more.disabled = Boolean(this.attempt);
+    this.more.disabled = Boolean(this.attempt && !this.attempt.refresh);
     this.more.textContent = this.failed ? 'Retry' : `Show ${this.countNext} more`;
   }
 }
@@ -130,6 +169,7 @@ export class DossierTagFolds {
     Object.assign(this, { doc, read, open, afterRead });
     this.root = element(doc, 'div', 'tag-folds');
     this.folds = new Map();
+    this.foldNodes = new WeakMap();
   }
 
   get hasRows() { return this.folds.size > 0 || Boolean(this.more); }
@@ -153,13 +193,13 @@ export class DossierTagFolds {
     }));
     if (heads?.next_cursor) {
       this.more ??= new TagFold(this.doc, 'more', cursor => this.read(null, cursor ?? this.moreCursor),
-        tag => this.foldFor(tag).root, this.afterRead);
+        (tag, _page, row) => this.foldFor(tag, row).root, this.afterRead);
       this.more.title.textContent = 'More tags';
       this.moreCursor = heads.next_cursor;
     } else this.more = null;
     const live = [...this.folds.values(), this.more].filter(Boolean);
-    detailChildren(this.root, live.map(fold => fold.root));
-    for (const fold of live) if (fold.root.open) fold.reload();
+    reconcileRows(this.root, live.map(fold => fold.root));
+    for (const fold of live) if (fold.root.open) fold.load(true);
   }
 
   label(fold) {
@@ -168,25 +208,30 @@ export class DossierTagFolds {
     detailText(fold.count, more ? '100+' : String(count));
   }
 
-  foldFor(tag) {
-    const fold = new TagFold(this.doc, 'name:' + tag.key, cursor => this.read(fold.tag, cursor),
-      (item, page) => this.link(item, page.topic_id), this.afterRead);
+  foldFor(tag, row = null) {
+    const previous = row && this.foldNodes.get(row);
+    const fold = previous ?? new TagFold(this.doc, 'name:' + tag.key, cursor => this.read(fold.tag, cursor),
+      (item, page, link) => this.link(item, page.topic_id, link), this.afterRead);
     fold.tag = tag;
     this.label(fold);
+    this.foldNodes.set(fold.root, fold);
+    if (previous && fold.root.open) fold.load(true);
     return fold;
   }
 
-  link(item, topicId) {
-    const row = element(this.doc, 'a', 'tag-dossier');
-    row.dataset.tagDossier = item.message_id;
-    row.textContent = item.name.trim() || item.excerpt.split('\n', 1)[0].trim() || 'Dossier';
+  link(item, topicId, row = null) {
+    if (!row) {
+      row = element(this.doc, 'a', 'tag-dossier');
+      row.dataset.tagDossier = item.message_id;
+      row.onclick = event => {
+        if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        this.open(item.message_id);
+      };
+    }
+    detailText(row, item.name.trim() || item.excerpt.split('\n', 1)[0].trim() || 'Dossier');
     row.title = row.textContent;
     row.href = '?' + new URLSearchParams({ topic: topicId, message: item.message_id, land: 'dossier' });
-    row.onclick = event => {
-      if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      event.preventDefault();
-      this.open(item.message_id);
-    };
     return row;
   }
 }

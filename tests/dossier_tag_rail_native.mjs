@@ -31,6 +31,7 @@ try {
   const roots = [];
   for (let i = 1; i <= 26; i++) roots.push(await post('Planting notes ' + String(i).padStart(2, '0')));
   const archived = roots.at(-1), trashed = await post('Old potting notes');
+  const unrelated = await post('Weather and rain');
   for (let i = 1; i <= 25; i++) await tags(roots[i % roots.length], 'Seed batch ' + String(i).padStart(2, '0'));
   for (const [index, name] of ['Mulch', 'Herbs', 'Early planting', 'Weekend', 'Seed orders'].entries())
     await tags(roots[index], name);
@@ -109,11 +110,37 @@ try {
       const gardenReads = requests.filter(req => req.name === 'dossier_tagged');
       assert.equal(gardenReads.length, 2);
       assert.ok(Number.isSafeInteger(gardenReads[1].args.cursor));
+      if (label === '1280-light') {
+        const held = await gardenRows.nth(24).elementHandle();
+        const secondPage = page.waitForResponse(response => {
+          const request = response.request();
+          if (new URL(request.url()).pathname !== '/api/view' || request.method() !== 'POST') return false;
+          const read = request.postDataJSON();
+          return read?.name === 'dossier_tagged' && read.args.name === 'Garden' && Number.isSafeInteger(read.args.cursor);
+        });
+        await command({ method: 'agent_edit', message_id: unrelated, body: 'Weather and the first rain' });
+        await (await secondPage).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await gardenRows.count(), 26, 'a background edit preserves the loaded page depth');
+        assert.equal(await held.evaluate(el => el === document.activeElement && el.isConnected), true,
+          'a background edit preserves the page-two element and its focus');
+        report.refreshKeptPageTwo = true;
+      }
+      if (label === '390-dark') {
+        await gardenRows.last().focus();
+        await act('stack.tag', roots[0], { name: 'Garden', applied: false });
+        await page.waitForFunction(id => {
+          const rows = [...document.querySelectorAll('details[data-tag-fold="name:garden"] .tag-dossier')];
+          return rows.length === 25 && rows.at(-1)?.dataset.tagDossier === id && rows.at(-1) === document.activeElement;
+        }, roots[1]);
+        report.refreshFocusedNeighbor = true;
+      }
       await page.keyboard.press('ArrowLeft');
       assert.equal(await gardenSummary.evaluate(el => el === document.activeElement), true);
       await page.keyboard.press('ArrowLeft');
       assert.equal(await garden.getAttribute('open'), null);
 
+      const dossierReads = requests.filter(req => req.name === 'dossier_tagged').length;
       await moreSummary.focus();
       await page.keyboard.press('Enter');
       await moreTags.getByText('Show 1 more', { exact: true }).waitFor();
@@ -124,7 +151,7 @@ try {
       await moreTags.getByText('Seed batch 01', { exact: true }).waitFor();
       assert.equal(await moreTags.locator('.tag-fold-rows > details').count(), 25);
       assert.equal(nameReads().length, 2);
-      assert.equal(requests.filter(req => req.name === 'dossier_tagged').length, 2, 'closed nested folds make no requests');
+      assert.equal(requests.filter(req => req.name === 'dossier_tagged').length, dossierReads, 'closed nested folds make no requests');
       await moreSummary.focus();
       await page.keyboard.press('ArrowLeft');
       const seedOrders = folds.getByText('Seed orders', { exact: true }).locator('..');
