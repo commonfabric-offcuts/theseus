@@ -741,11 +741,14 @@ function changed(editor) {
     paintVersionButton($('review-versions'), reader.editor);
   }
   if (inline?.editor === editor) inline.paintStatus();
+  else inline?.dossier?.paintReply();
   cardReplies?.paint(editor);
   invalidateComparison(editor);
+  // The hosted Conversation reply can belong to a different topic than this page.
+  if (editor.context.topicId !== topic?.id) return;
   const version = registry.localTopicVersion(editor);
   if (version > localEffectVersion) {
-    if (editor.context.topicId === topic?.id) releaseTopArrivals();
+    releaseTopArrivals();
     localEffectVersion = version; freshness?.invalidate('topic', version); freshness?.request();
   }
 }
@@ -4793,7 +4796,7 @@ async function initialize() {
       open: (...args) => openPencilResult(topic.workspace_id, ...args),
     },
     conversation: { api, bootstrap, workspaceId: topic.workspace_id, sourceTopicId: topic.id, title: () => here.title,
-      live: () => live, seen: (topicId, seq) => readThrough?.seen(topicId, seq, seq), actorName: displayActor, displayRules,
+      live: () => live, replyRegistry: () => registry, seen: (topicId, seq) => readThrough?.seen(topicId, seq, seq), actorName: displayActor, displayRules,
       ownsDraft: (p, editor) => registry?.ownsInlineDraft(p, editor),
       keepDraft: (p, editor) => registry?.keepInlineDraft(p, editor) },
     images: topicImages, imageBytes,

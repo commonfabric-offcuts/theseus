@@ -8,6 +8,7 @@ import { answerInConversation } from './cover-answers.mjs';
 import { paintChoiceRows } from './ask-choice-controls.mjs';
 import { questionOf } from './question-state.mjs';
 import { answerParts } from './reactions.mjs';
+import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq) => {
@@ -20,7 +21,7 @@ export function conversationReadThrough(api, bootstrap) {
 // The confirmed post owns this snapshot. Opening and closing the sheet
 // changes visibility, while New question discards the snapshot.
 export class SheetDossier {
-  constructor({ host, api, bootstrap, current, seen, actorName, displayRules, live }) {
+  constructor({ host, api, bootstrap, current, seen, actorName, displayRules, live, replyRegistry, modeTab }) {
     Object.assign(this, { host, api, bootstrap, current, seen, actorName, displayRules, live });
     this.document = host.ownerDocument;
     this.window = this.document.defaultView;
@@ -28,7 +29,9 @@ export class SheetDossier {
     this.coordinator = host.querySelector('[data-dossier-coordinator]');
     this.scroll = host.querySelector('[data-dossier-scroll]');
     this.cards = host.querySelector('[data-dossier-cards]');
-    this.more = host.querySelector('button');
+    this.more = host.querySelector('[data-dossier-more]');
+    this.reply = new SheetDossierReply({ host, api, bootstrap, current, replyRegistry, modeTab,
+      name: actorName, sent: () => this.refresh() });
     this.observe = () => this.noteRead();
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
     this.resize = new this.window.ResizeObserver(this.observe);
@@ -49,7 +52,12 @@ export class SheetDossier {
     this.scope = { kind: 'actor', id: bootstrap.actor };
   }
 
-  show(posted, active) {
+  show(posted, active, opening) {
+    const newOpening = this.opening !== opening;
+    if (newOpening) {
+      this.stop();
+      this.opening = opening;
+    }
     if (this.posted !== posted) {
       this.stop();
       this.posted = posted;
@@ -60,11 +68,16 @@ export class SheetDossier {
       this.earlierCheckpoint = null;
       this.cards.replaceChildren();
       this.entries.clear();
+      this.reply.reset(posted);
       this.status.textContent = this.coordinator.textContent = '';
       this.more.hidden = true;
       this.half.disconnect();
     }
+    const wasHidden = this.host.hidden;
     this.host.hidden = !posted || !active;
+    const reopening = !this.host.hidden && (wasHidden || newOpening);
+    if (reopening) this.reply.checkOnOpen(this.entries);
+    this.paintReply();
     if (this.host.hidden) { this.stop(); return; }
     const feed = this.live?.();
     if (!this.unlisten && feed) {
@@ -73,6 +86,7 @@ export class SheetDossier {
       });
       if (feed.seq > this.lastSeq) this.refresh();
     }
+    if (reopening && this.reply.needsSourceCheck) this.refresh();
     if (!this.entries.size && !this.flight && !this.status.textContent) this.read();
     this.noteRead();
   }
@@ -132,9 +146,10 @@ export class SheetDossier {
         this.latestVersion = page.relevant_versions?.topic;
         this.latestMembership = page.membership_revision;
         this.paintCoordinator(page.items.find(item => item.id === rootId));
-        this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       }
       this.add(page.items, rootId, cursor !== null);
+      await this.reply.checkSource(this.entries, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' });
+      if (this.flight !== flight || !this.current()) return;
       if (cursor !== null || !this.paged) {
         this.paged ||= cursor !== null;
         this.cursor = page.next_cursor ?? null;
@@ -144,6 +159,9 @@ export class SheetDossier {
         this.more.textContent = 'Earlier replies';
         this.status.textContent = '';
       }
+      this.paintReply();
+      // An interrupted read still owes its pinned-source check on reopen.
+      if (cursor === null) this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       this.noteRead();
     } catch (error) {
       if (this.flight !== flight) return;
@@ -157,6 +175,7 @@ export class SheetDossier {
         this.coordinator.textContent = '';
         this.cursor = null;
         this.paged = false;
+        this.paintReply();
       }
       if (quiet && !forbidden) return;
       this.status.textContent = 'The dossier could not be read.';
@@ -212,6 +231,10 @@ export class SheetDossier {
     }
     this.paged = false;
     this.earlierCheckpoint = null;
+  }
+
+  paintReply() {
+    this.reply.paint(this.entries);
   }
 
   paintCoordinator(root) {
@@ -331,6 +354,7 @@ export class SheetDossier {
   dispose() {
     this.stop();
     this.posted = null;
+    this.reply.reset(null);
     this.half.disconnect();
     this.resize.disconnect();
     this.document.removeEventListener('visibilitychange', this.visibility);

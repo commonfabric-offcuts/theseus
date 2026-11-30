@@ -66,7 +66,7 @@ export class OutcomePencil {
       search: this.search,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
         title: () => this.workspace()?.title ?? workspace.title,
-        live: this.live, seen: (id, seq) => readThrough.seen(id, seq, seq), actorName: this.actorName, displayRules: this.displayRules,
+        live: this.live, replyRegistry: () => this.registry, seen: (id, seq) => readThrough.seen(id, seq, seq), actorName: this.actorName, displayRules: this.displayRules,
         ownsDraft: (p, editor) => matches() && registry(editor)?.ownsInlineDraft(p, editor),
         keepDraft: (p, editor) => matches() && registry(editor)?.keepInlineDraft(p, editor) },
       admits: (p, editor) => matches() && (p === fallback || this.registry?.isCurrent(p, editor)),

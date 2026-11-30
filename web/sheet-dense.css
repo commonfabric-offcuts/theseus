@@ -62,6 +62,16 @@ dialog.composer-home[open]:not(.notebook-mode){
   .sheet-dossier>p{margin:.35rem 0;color:var(--sheet-quiet);font-size:.78rem}
   .sheet-dossier>p:empty{display:none}
   .sheet-dossier>button{min-height:2.75rem}
+  .sheet-dossier-reply:not([hidden]){display:grid;grid-template-columns:1fr auto;gap:.4rem .6rem;align-items:center;margin:.45rem 0 .15rem}
+  .sheet-dossier-reply>p,.sheet-dossier-reply>textarea{grid-column:1/-1;min-width:0}
+  .sheet-dossier-reply>p{margin:0;font-size:.78rem;color:var(--sheet-quiet);overflow-wrap:anywhere}
+  .sheet-dossier-reply>p:empty{display:none}
+  #inline-composer .sheet-dossier-reply>textarea{width:100%;box-sizing:border-box;resize:vertical;padding:.45rem .6rem;border:1px solid var(--sheet-hair);border-radius:.45rem}
+  #inline-composer .sheet-dossier-reply>textarea:focus-visible{border-color:var(--accent)}
+  .sheet-dossier-reply>button{grid-column:2;grid-row:4;min-height:2.75rem}
+  .sheet-dossier-reply>button>span{margin-inline-start:.2rem;font-size:.8em;opacity:.75}
+  @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>button>span{display:none}}
+  .sheet-dossier-reply>a{grid-column:1;grid-row:4;color:var(--accent);font-size:.78rem}
   .sheet-dossier :is(.dossier-cover,.sheet-dossier-ask){margin-top:.45rem}
   .sheet-dossier .answer-in-conversation{display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}
   .sheet-dossier-ask{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}

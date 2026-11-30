@@ -164,7 +164,15 @@
             <p data-dossier-coordinator role="status"></p>
             <div data-dossier-scroll tabindex="0" role="region" aria-label="Dossier messages"><div data-dossier-cards></div></div>
             <p data-dossier-status role="status"></p>
-            <button type="button" hidden>Earlier replies</button>
+            <button data-dossier-more type="button" hidden>Earlier replies</button>
+            <button data-dossier-reply type="button" hidden>Reply</button>
+            <form class="sheet-dossier-reply" hidden>
+              <p id="inline-dossier-reply-target"></p>
+              <textarea rows="3" aria-label="Reply" aria-describedby="inline-dossier-reply-target inline-dossier-reply-state"></textarea>
+              <p id="inline-dossier-reply-state" role="status"></p>
+              <button type="submit" class="primary" aria-keyshortcuts="Meta+Enter">Send reply <span aria-hidden="true">⌘↵</span></button>
+              <a hidden>Open reply in Conversation</a>
+            </form>
           </section>
           <label class="sr-only" for="inline-writing-body">New message</label>
           <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>

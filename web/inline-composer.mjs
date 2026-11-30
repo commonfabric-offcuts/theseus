@@ -246,11 +246,15 @@ export class InlineComposer {
   }
   // Every opening starts on Dossier; a Note takes a press (item 925).
   defaultKind() { return this.outcome ? 'conversation' : 'message'; }
-  mainField() { return this.mode === 'search' ? this.search.input : this.field; }
+  mainField() {
+    if (this.mode === 'search') return this.search.input;
+    return this.hostedReplyField ?? this.field;
+  }
+  get hostedReplyField() { return this.mode === 'conversation' ? this.dossier?.reply.editingField : null; }
   chooseKind(kind, { fromStrip = false } = {}) {
     if ((!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
-    const switchedField = (this.mode === 'search') !== (kind === 'search');
+    const previousField = this.mainField();
     this.mode = kind;
     if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
     this.bar.close(); this.images?.close(); this.input?.mentions?.close();
@@ -261,7 +265,8 @@ export class InlineComposer {
       this.callbacks.openConversation?.();
     }
     this.paintStatus();
-    if (switchedField && !fromStrip) this.mainField().focus({ preventScroll: true });
+    const field = this.mainField();
+    if (!fromStrip && (field !== previousField || this.hostedReplyField)) field.focus({ preventScroll: true });
     return true;
   }
   recoverConversationWriting() {
@@ -353,12 +358,13 @@ export class InlineComposer {
     else open.removeAttribute('href');
     this.$('conversation-new').hidden = !published;
     if (published && this.sheet.open && !this.dossier) {
-      const { api, bootstrap, seen, actorName, displayRules, live } = this.callbacks.conversation;
-      this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules, live,
+      const { api, bootstrap, seen, actorName, displayRules, live, replyRegistry } = this.callbacks.conversation;
+      this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules, live, replyRegistry,
+        modeTab: event => pencilModeTab(event, this),
         current: () => this.sheet.open && this.mode === 'conversation' && this.root.isConnected && !this.root.hidden && this.admits() &&
           !this.presentation.sourceUnavailable && !this.presentation.availabilityUnconfirmed && !this.editor.authorityRecovery });
     }
-    this.dossier?.show(result, published && this.sheet.open);
+    this.dossier?.show(result, published && this.sheet.open, this.opening);
     if (active) this.$('send').querySelector('.send-word').textContent =
       this.conversation.pending && !this.conversation.sending && !published ? 'Retry send' : 'Send';
   }
@@ -491,8 +497,8 @@ export class InlineComposer {
     this.syncWidthPlacement?.({ opening: true });
     // Start at one line and fit the writing at the sheet’s current width.
     this.bar.fit();
-    const field = this.mode === 'conversation' && this.conversation.result ? this.$('conversation-open')
-      : kind === 'search' ? this.search.input : this.field;
+    const field = this.hostedReplyField ?? (this.mode === 'conversation' && this.conversation.result ? this.$('conversation-open')
+      : kind === 'search' ? this.search.input : this.field);
     field.focus();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
