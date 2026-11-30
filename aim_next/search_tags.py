@@ -10,14 +10,16 @@ PLACE_ACTS = {
     'Trash': ('trash', "json_extract(a.value,'$.trashed')=1"),
 }
 
-# Skip between the workspace keys of this reader's tags. Each step uses the
-# tag-name primary key, so more tags or history in one workspace adds no work.
+# Skip between workspaces with a current tag for this reader. The partial
+# index excludes cleared history and names with only resting assignments.
 # The dossier lookup below checks read access for every candidate.
 TAG_WORKSPACES = """
     WITH RECURSIVE scopes(id) AS (
-      SELECT (SELECT workspace_id FROM tag_names WHERE actor_id=:actor ORDER BY workspace_id LIMIT 1)
+      SELECT (SELECT workspace_id FROM tag_names INDEXED BY tag_names_recent
+              WHERE actor_id=:actor AND dossier_count>0 ORDER BY workspace_id LIMIT 1)
       UNION ALL
-      SELECT (SELECT workspace_id FROM tag_names WHERE actor_id=:actor AND workspace_id>scopes.id
+      SELECT (SELECT workspace_id FROM tag_names INDEXED BY tag_names_recent
+              WHERE actor_id=:actor AND dossier_count>0 AND workspace_id>scopes.id
               ORDER BY workspace_id LIMIT 1)
       FROM scopes WHERE id IS NOT NULL
     )

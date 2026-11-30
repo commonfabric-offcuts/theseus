@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -13,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from aim_next.migrations import STEPS, migrate
 from aim_next.profile import write_profile
 from aim_next.search_index import SEARCH_UP
+from aim_next.search_tags import tagged_candidates
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
 
@@ -159,6 +161,39 @@ class SearchCase(ReaderCase):
         self.assertEqual([r['id'] for r in self.group(query, workspace_id='w1')['results']], [first])
         all_outcomes = self.group(query, everywhere=True)
         self.assertEqual({r['id'] for r in all_outcomes['results']}, {first, second})
+
+    def test_search_everywhere_skips_outcomes_with_only_cleared_tags(self):
+        root = self.post('Current garden')
+        self.tag(root, 'Garden')
+        params = {'actor': 'owner', 'workspace': None, 'topic': None, 'tag_key': 'garden'}
+
+        def candidates(db):
+            steps = 0
+
+            def tick():
+                nonlocal steps
+                steps += 1
+                return 0
+
+            db.set_progress_handler(tick, 1)
+            try:
+                return tagged_candidates(db, params, 1536), steps
+            finally:
+                db.set_progress_handler(None, 0)
+
+        with sqlite3.connect(self.path) as db:
+            baseline, before = candidates(db)
+            # Cleared workspaces on both sides exercise both indexed seeks.
+            scopes = [(f'{side}-cleared-{index:04d}',) for side in ('a', 'z') for index in range(5000)]
+            db.executemany("INSERT INTO workspaces(id,owner_id,title,purpose,version) "
+                           "VALUES (?,'owner','Cleared tags','',1)", scopes)
+            db.executemany("INSERT INTO tag_names VALUES ('owner',?,'garden','Garden',0,0,1)", scopes)
+            actual, after = candidates(db)
+
+        self.assertEqual(baseline, ([root], False))
+        self.assertEqual(actual, baseline)
+        self.assertLessEqual(after, before + 100, (before, after))
+        self.assertEqual([r['id'] for r in self.group('tag:garden', everywhere=True)['results']], [root])
 
     def test_groups_dossier_matches_and_uses_a_scoped_cursor(self):
         a = self.post('Garden violet')
