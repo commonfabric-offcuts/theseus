@@ -85,8 +85,10 @@ try {
       });
       if (chartMode.startsWith('forecast')) {
         const count = chartMode.endsWith('-short') ? 1 : 10;
+        const historySummary = releaseCount === 1 ? 'the last release' : 'the last 40 releases';
+        const forecastSummary = count === 1 ? 'the next one projected' : 'the next 10 projected';
         assert.equal(await cover.locator('.release-chart-projection-summary').textContent(),
-          `Dev delivery across the last ${releaseCount} releases, and the next ${count} projected.`);
+          `Dev delivery across ${historySummary}, and ${forecastSummary}.`);
         for (const card of [gap, lead]) assert.equal(await card.locator('[data-projected]').count(), count);
         assert.equal(await gap.locator('.release-chart-forecast-mark').count(), count);
         assert.equal(await lead.locator('.release-chart-forecast-mark').count(), 0);

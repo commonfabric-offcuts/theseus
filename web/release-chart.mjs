@@ -348,7 +348,9 @@ export function releaseChart(source, doc) {
       labels: data.projected.map((row, index) => projectedLabel(row, times[index])) };
     const summary = doc.createElement('span');
     summary.className = 'release-chart-projection-summary';
-    summary.textContent = `Dev delivery across the last ${data.releases.length} releases, and the next ${times.length} projected.`;
+    const history = data.releases.length === 1 ? 'the last release' : `the last ${data.releases.length} releases`;
+    const projection = times.length === 1 ? 'the next one projected' : `the next ${times.length} projected`;
+    summary.textContent = `Dev delivery across ${history}, and ${projection}.`;
     wrapper.append(summary);
   }
   const frames = [];
