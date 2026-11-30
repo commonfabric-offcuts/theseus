@@ -275,10 +275,13 @@ export class MessageMenu {
     if (!pageItself(at, this.doc) && !this.host.contains(at) && !this.ownsControls(at)) return null;
     const selected = visibleFeedSelection(this.doc, this.host, shownSelected);
     if (!selected) return null;
-    const { entry, dossier } = selected;
-    const card = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : cardIn(entry);
-    const anchor = this.moreFor(entry) ?? dossier?.querySelector(':scope > .stack-toggle') ?? card;
-    return anchor?.isConnected ? { id: entry.dataset.id, anchor } : null;
+    const { entry } = selected;
+    const foldLine = entry.matches('.message-fold') ? entry.querySelector('.fold-line') : null;
+    const trigger = this.moreFor(entry);
+    const anchor = trigger ?? (foldLine?.getClientRects().length ? foldLine : cardIn(entry));
+    if (!anchor?.isConnected || !anchor.getClientRects().length) return null;
+    const focusTarget = pageItself(at, this.doc) ? anchor : at;
+    return { id: entry.dataset.id, anchor, trigger, focusTarget };
   }
   // Moves the keyboard's place, coarsely, to what a click or tap fell in: the
   // dossier's chevron, or the message (a head's row is its head, which stands

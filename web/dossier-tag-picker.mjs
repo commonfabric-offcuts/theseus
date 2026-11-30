@@ -8,7 +8,7 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
   Trash: 'Use Move to Trash for this place.' };
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 
-export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent }) {
+export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const root = doc.createElement('section');
   root.className = 'message-menu-list dossier-tag-picker';
@@ -69,8 +69,8 @@ export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTag
     doc.removeEventListener('focusin', unfocused);
     win.removeEventListener('resize', placed);
     root.remove();
-    anchor.setAttribute('aria-expanded', 'false');
-    if (restore && anchor.isConnected && isCurrent()) focus(anchor);
+    trigger?.setAttribute('aria-expanded', 'false');
+    if (restore && anchor.isConnected && isCurrent()) focus(focusTarget?.isConnected ? focusTarget : anchor);
   }
 
   function outside(event) {
@@ -280,7 +280,7 @@ export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTag
   }
 
   (anchor.closest('dialog[open]') ?? doc.body).append(root);
-  anchor.setAttribute('aria-expanded', 'true');
+  trigger?.setAttribute('aria-expanded', 'true');
   placed();
   focus(field);
   doc.addEventListener('pointerdown', outside, true);
