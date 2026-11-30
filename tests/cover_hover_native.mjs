@@ -103,9 +103,19 @@ async function verify(page, sample, key) {
   assert.ok(left < litPixels / 20, `previous passage paint remains on ${left} of ${litPixels} pixels`);
   await hoverWords(whatWords);
   assert.deepEqual(await lit(), [what]);
-  await page.screenshot({ path: output + '/' + key + '-hover.png', animations: 'disabled' });
   await whatRow.locator('summary .cover-section-label').hover();
   assert.deepEqual(await lit(), [what]);
+  if (kind === 'Feature') {
+    await hoverWords(whatWords);
+    await page.mouse.down();
+    await page.mouse.up();
+    assert.deepEqual(await lit(), [what], 'clicking the lit passage keeps its highlight');
+    assert.equal(await whatWords.evaluate(node => {
+      const selection = document.getSelection();
+      return selection?.isCollapsed && node.contains(selection.anchorNode);
+    }), true, 'a plain click still places the native caret');
+  }
+  await page.screenshot({ path: output + '/' + key + '-hover.png', animations: 'disabled' });
   await page.keyboard.press('Enter');
   const composer = page.locator(`#reply-${root}-composer`);
   const field = composer.locator(`#reply-${root}-writing-body`);
