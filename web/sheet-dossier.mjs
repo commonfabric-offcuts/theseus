@@ -1,4 +1,4 @@
-import { checkedView, readFailure } from './freshness.mjs';
+import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
 import { timeNode } from './times.mjs';
@@ -45,6 +45,8 @@ export class SheetDossier {
     this.more.addEventListener('click', () => this.read(this.cursor));
     this.entries = new Map();
     this.lastSeq = 0;
+    this.latestIds = new Set();
+    this.scope = { kind: 'actor', id: bootstrap.actor };
   }
 
   show(posted, active) {
@@ -54,6 +56,8 @@ export class SheetDossier {
       this.cursor = null;
       this.paged = this.refreshPending = false;
       this.lastSeq = 0;
+      this.latestIds.clear();
+      this.earlierCheckpoint = null;
       this.cards.replaceChildren();
       this.entries.clear();
       this.status.textContent = this.coordinator.textContent = '';
@@ -108,6 +112,10 @@ export class SheetDossier {
     this.more.disabled = true;
     if (!quiet) this.status.textContent = 'Reading dossier…';
     try {
+      if (cursor !== null && !this.paged) {
+        this.earlierCheckpoint = (await this.readChanges(flight, null))?.checkpoint ?? null;
+        if (this.flight !== flight || !this.current()) return;
+      }
       const page = checkedView(await this.api.view('topic_messages', {
         topic_id: topicId, dossier_id: rootId, limit: 12, ...(cursor !== null && { cursor }),
       }, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' }), this.bootstrap.instance_id);
@@ -115,11 +123,18 @@ export class SheetDossier {
       if (!Array.isArray(page.items) || cursor === null && !page.items.some(item => item.id === rootId) ||
           page.items.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== rootId))
         throw Error('The dossier identity could not be confirmed.');
-      this.add(page.items, rootId, cursor !== null);
       if (cursor === null) {
+        const ids = new Set(page.items.map(item => item.id));
+        const keep = this.paged && await this.earlierIsCurrent(page, ids, flight);
+        if (this.flight !== flight || !this.current()) return;
+        if (!keep) this.forgetEarlier(ids);
+        this.latestIds = ids;
+        this.latestVersion = page.relevant_versions?.topic;
+        this.latestMembership = page.membership_revision;
         this.paintCoordinator(page.items.find(item => item.id === rootId));
         this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       }
+      this.add(page.items, rootId, cursor !== null);
       if (cursor !== null || !this.paged) {
         this.paged ||= cursor !== null;
         this.cursor = page.next_cursor ?? null;
@@ -135,6 +150,8 @@ export class SheetDossier {
       const forbidden = readFailure(error).kind === 'forbidden';
       if (forbidden) {
         this.entries.clear();
+        this.latestIds.clear();
+        this.earlierCheckpoint = null;
         this.half.disconnect();
         this.cards.replaceChildren();
         this.coordinator.textContent = '';
@@ -154,10 +171,51 @@ export class SheetDossier {
     }
   }
 
+  async readChanges(flight, cursor) {
+    try {
+      const args = { scope: this.scope, limit: 50, ...(cursor && { cursor }) };
+      const answer = await this.api.view('changes', args, { signal: flight.signal, readClass: 'background' });
+      return scopedChangesPage(answer, this.bootstrap, this.scope, cursor);
+    } catch { return null; }
+  }
+
+  // The newest page does not prove the older range is still contiguous or
+  // readable. Keep it only across a complete, unchanged check. Otherwise the
+  // newest cursor lets the person page through that range again.
+  async earlierIsCurrent(page, ids, flight) {
+    if (page.next_cursor === null || !this.earlierCheckpoint ||
+        this.latestVersion !== page.relevant_versions?.topic || this.latestMembership !== page.membership_revision ||
+        !page.items.some(item => item.id !== this.posted.rootId && this.latestIds.has(item.id))) return false;
+    const older = new Set();
+    for (const [id, { item }] of this.entries) {
+      if (ids.has(id)) continue;
+      older.add(id);
+      if (item.reply_to) older.add(item.reply_to);
+    }
+    if (!older.size) return false;
+    const changes = await this.readChanges(flight, this.earlierCheckpoint);
+    if (this.flight !== flight || !this.current() || !changes || changes.has_more) return false;
+    const changed = changes.items.some(({ resource_id: id, resource_kind: kind }) =>
+      older.has(id) &&
+      ['edit', 'edit_session', 'removal', 'withdrawal', 'question', 'reaction'].includes(kind));
+    if (changed) return false;
+    this.earlierCheckpoint = changes.checkpoint;
+    return true;
+  }
+
+  forgetEarlier(ids) {
+    for (const [id, { card }] of this.entries) {
+      if (ids.has(id)) continue;
+      this.half.unobserve(card);
+      card.remove();
+      this.entries.delete(id);
+    }
+    this.paged = false;
+    this.earlierCheckpoint = null;
+  }
+
   paintCoordinator(root) {
-    const coordinator = this.posted.coordinator;
-    if (!coordinator) return;
-    const answered = root.item?.takes?.some(take => take.kind === 'answer' && take.actor_id === coordinator && take.readable && !take.part) === true;
+    const answered = root.item?.takes?.some(take => take.kind === 'answer' && take.readable && !take.part) === true;
     const words = answered ? 'The coordinator answered' : root.item?.state === 'new' ? 'The coordinator is reading it' : '';
     if (this.coordinator.textContent !== words) this.coordinator.textContent = words;
   }

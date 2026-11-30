@@ -10,7 +10,7 @@ export class PencilConversation {
   constructor({ api, bootstrap, workspaceId, sourceTopicId, changed }) {
     Object.assign(this, { api, bootstrap, workspaceId, changed });
     this.key = JSON.stringify(['pencil-conversation', bootstrap.instance_id, bootstrap.actor, sourceTopicId]);
-    this.destination = this.coordinator = null;
+    this.destination = null;
     this.result = null;
     this.words = '';
     this.loading = this.sending = false;
@@ -64,12 +64,11 @@ export class PencilConversation {
     this.changed();
     try {
       const answer = checkedView(await this.api.view('conversation', { workspace_id: this.workspaceId }), this.bootstrap.instance_id);
-      this.coordinator = answer.conversation?.coordinator?.actor_id ?? null;
       this.destination = answer.conversation?.coordinator ? answer.conversation.topic_id : null;
       if (!answer.conversation) this.words = 'This outcome has no Conversation.';
       else if (!this.destination) this.words = 'This Conversation has no coordinator.';
     } catch {
-      this.destination = this.coordinator = null;
+      this.destination = null;
       this.words = 'The Conversation could not be read. Choose its tab to try again.';
     } finally {
       this.loading = false;
@@ -106,7 +105,7 @@ export class PencilConversation {
         throw Error('The posted message could not be confirmed.' + AGAIN);
       }
       const { id: topicId } = answer.topic, { message_id: rootId } = answer;
-      this.result = { topicId, rootId, coordinator: topicId === this.destination ? this.coordinator : null,
+      this.result = { topicId, rootId,
         href: routeHref({ kind: 'topic', id: topicId, message: rootId, land: 'dossier' }) };
       this.words = 'Sent';
       return answer;
