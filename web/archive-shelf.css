@@ -1,10 +1,10 @@
 /* Archived dossiers follow the rail's other sections and scroll with them. */
-.archive-shelf{margin:.75rem 0 0;padding:.75rem 0 0;border-top:1px solid var(--line)}
-.archive-shelf[hidden]{display:none}
-.archive-shelf-head{display:flex;align-items:baseline;gap:.45rem;margin-bottom:.55rem}
+.archive-shelf,.tag-shelf{margin:.75rem 0 0;padding:.75rem 0 0;border-top:1px solid var(--line)}
+.archive-shelf[hidden],.tag-shelf[hidden]{display:none}
+.archive-shelf-head,.tag-shelf-head{display:flex;align-items:baseline;gap:.45rem;margin-bottom:.55rem}
 .archive-shelf-head[hidden]{display:none}
-.archive-shelf-head h2{margin:0;font-size:.72rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.archive-shelf-count{font-size:.72rem;color:var(--muted)}
+.archive-shelf-head h2,.tag-shelf-head h2{margin:0;font-size:.72rem;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.archive-shelf-count,.tag-shelf-count{font-size:.72rem;color:var(--muted)}
 :root .archive-shelf-more{display:block;width:100%;margin:.3rem 0 0;padding:.4rem .35rem;border:0;border-radius:.35rem;
   background:transparent;color:var(--muted);font-size:.8rem;text-align:left;cursor:pointer}
 :root .archive-shelf-more[hidden]{display:none}
@@ -74,8 +74,7 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 /*1053: the feed’s New/count mark, quiet on the replica in either view. */
 .shelf-new{flex:none;color:var(--accent);font-size:.7rem;font-weight:700;white-space:nowrap}
 
-.tag-folds:not(:empty){margin:.55rem 0 0;--tag-child-inset:calc(27px + 1.1rem)}
-.archive-shelf-head[hidden]~.tag-folds{margin-top:0}
+.tag-folds{--tag-child-inset:calc(27px + 1.1rem)}
 .tag-fold-summary,.tag-dossier{display:flex;align-items:center;gap:.35rem;min-height:1.75rem;
   padding:.25rem .35rem;border-radius:.35rem;font-size:.8rem;color:var(--rail-ink-2,var(--ink));-webkit-tap-highlight-color:transparent}
 .tag-fold-summary{list-style:none;cursor:pointer;font-weight:600}
@@ -94,7 +93,6 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 
 .archive-trash{margin:.55rem 0 0;border-top:1px solid var(--line)}
 .archive-shelf-head[hidden]~.archive-trash{margin-top:0;border-top:0}
-.tag-folds:not(:empty)+.archive-trash{margin-top:.55rem;border-top:1px solid var(--line)}
 .archive-trash>summary{display:flex;align-items:center;gap:.32rem;min-height:2rem;padding:0 .2rem;color:var(--muted);
   list-style:none;font-size:.8rem;font-weight:600;cursor:pointer;border-radius:.35rem;-webkit-tap-highlight-color:transparent}
 .archive-trash>summary::-webkit-details-marker{display:none}

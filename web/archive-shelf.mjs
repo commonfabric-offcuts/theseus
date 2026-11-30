@@ -9,7 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
-import { DossierTagFolds } from './dossier-tag-folds.mjs';
+import { DossierTagFolds, tagFoldRows } from './dossier-tag-folds.mjs';
 
 const VIEW_KEY = 'theseus-archive-view', AUTO_LIST = 18;
 // Grid: four replicas; List: three rows, each a dot and a line, as the rail's topics.
@@ -76,7 +76,15 @@ export class ArchiveShelf {
     this.root.append(head, this.row, this.more, this.notice);
     if (readTags) {
       this.tags = new DossierTagFolds({ doc, read: readTags, open: openTagged, afterRead });
-      this.root.append(this.tags.root);
+      this.tagPanel = element(doc, 'section', 'tag-shelf');
+      this.tagPanel.hidden = true;
+      const tagHead = element(doc, 'div', 'tag-shelf-head');
+      const tagHeading = element(doc, 'h2', '', 'Tags');
+      tagHeading.id = 'tag-shelf-heading';
+      this.tagPanel.setAttribute('aria-labelledby', tagHeading.id);
+      this.tagCount = element(doc, 'span', 'tag-shelf-count');
+      tagHead.append(tagHeading, this.tagCount);
+      this.tagPanel.append(tagHead, this.tags.root);
     }
     if (readTrash) {
       this.trash = new ArchiveTrash({ doc, read: readTrash, readCounts: readTrashCounts, afterRead, act: trashAction, folded: () => this.trashFolded() });
@@ -100,6 +108,7 @@ export class ArchiveShelf {
   // Gone with its page: a feed left behind that still hears Core draws nothing in the rail.
   leave() {
     this.tags?.show(false);
+    this.tagPanel?.remove();
     this.trash?.show(false); this.closeMenu?.(false);
     this.gone = true; this.root.remove(); this.watching?.disconnect(); this.panelWatching?.disconnect(); this.wide?.removeEventListener?.('change', this.recheck);
     if (this.drawn) delete this.doc.body.dataset.archiveShelf;
@@ -137,8 +146,11 @@ export class ArchiveShelf {
     if (!things) return false;
     // One shelf in the rail: another page's, if any were left, goes. It is put in once: moving a node
     // drops the focus inside it, so its place at the rail's foot is the stylesheet's (order).
-    for (const other of things.querySelectorAll('.archive-shelf')) if (other !== this.root) other.remove();
+    for (const other of things.querySelectorAll('.archive-shelf, .tag-shelf')) {
+      if (other !== this.root && other !== this.tagPanel) other.remove();
+    }
     if (this.root.parentElement !== things) things.append(this.root);
+    if (this.tagPanel && this.tagPanel.parentElement !== things) things.insertBefore(this.tagPanel, this.root);
     this.watch(things);
     return true;
   }
@@ -161,12 +173,15 @@ export class ArchiveShelf {
     const visible = !this.unavailable && (beside || panel);
     const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
     const showTrash = this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
-    this.drawn = drawn; this.root.hidden = !(visible && (hasRows || showTrash || this.tags?.hasRows));
+    this.drawn = drawn; this.root.hidden = !(visible && (hasRows || showTrash));
     this.head.hidden = !hasRows;
     if (hasRows) this.root.setAttribute('aria-labelledby', this.heading.id);
     else this.root.removeAttribute('aria-labelledby');
     this.viewGroup.hidden = !hasRows;
-    this.tags?.show(visible);
+    if (this.tagPanel) {
+      this.tagPanel.hidden = !(visible && this.tags.hasRows);
+      this.tags.show(visible);
+    }
     this.trash?.show(visible && Boolean(showTrash));
     if (drawn) this.doc.body.dataset.archiveShelf = 'on'; else delete this.doc.body.dataset.archiveShelf;
     if (notify && drawn !== was) this.changed(drawn);
@@ -181,7 +196,9 @@ export class ArchiveShelf {
     if (focused && this.root.hidden) {
       const rail = this.root.parentElement;
       const sections = rail?.querySelectorAll('.things-sec:not([hidden]) > summary') ?? [];
-      (Array.from(sections).at(-1) ?? rail?.querySelector('#things-close'))?.focus({ preventScroll: true });
+      const tagRows = [];
+      if (this.tagPanel && !this.tagPanel.hidden) tagFoldRows(this.tags.root, tagRows);
+      (tagRows.at(-1)?.el ?? Array.from(sections).at(-1) ?? rail?.querySelector('#things-close'))?.focus({ preventScroll: true });
     }
   }
   // Drawn again as the rail moves beside the page or away: a resize across the wide rail's width, the Notebook
@@ -233,6 +250,8 @@ export class ArchiveShelf {
         this.projected.clear();
         this.archiveReady = true; this.trashEmpty = answer.trash_empty === true;
         this.tags?.learn(answer.tag_folds);
+        const total = answer.tag_folds?.total;
+        if (this.tagCount) this.tagCount.textContent = Number.isSafeInteger(total) && total >= 0 ? String(total) : '';
       }
       for (const item of answer.items) {
         if (!this.projected.has(item.message_id)) firstAdded ??= item.message_id;

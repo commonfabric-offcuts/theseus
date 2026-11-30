@@ -24,6 +24,7 @@ class DossierTagFoldsTest(ReaderCase):
             for i in range(31):
                 self.tag(roots[i % 2], "Tag %02d" % i)
         archive = self.read("dossier_archive")["tag_folds"]
+        self.assertEqual(archive["total"], 31)
         self.assertEqual([item["key"] for item in archive["items"]],
                          ["tag %02d" % i for i in range(30, 24, -1)])
         self.assertTrue(all(item["count"] == 1 and not item["count_more"] for item in archive["items"]))
@@ -42,7 +43,8 @@ class DossierTagFoldsTest(ReaderCase):
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
                                     {"workspace_id": "w1"}, {"workspace_revision": version}))
-        self.assertEqual(self.read("dossier_archive", actor="other-reader")["tag_folds"]["items"], [])
+        empty = self.read("dossier_archive", actor="other-reader")["tag_folds"]
+        self.assertEqual((empty["items"], empty["total"]), ([], 0))
 
     def test_counts_stop_at_100_and_newest_paging_tracks_trash(self):
         roots = [self.post("Project dossier %03d" % i) for i in range(101)]
