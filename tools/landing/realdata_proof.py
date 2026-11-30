@@ -127,8 +127,8 @@ db, instance, binding, target, kit, tables = sys.argv[1:]
 sys.path.insert(0, kit)
 from rehearsal_checks import migrate
 try:
-    result, written = migrate(db, instance, json.loads(binding), target or None, json.loads(tables))
-    print(json.dumps({'ok': True, 'result': result, 'written_tables': written}))
+    result, written, replaced = migrate(db, instance, json.loads(binding), target or None, json.loads(tables))
+    print(json.dumps({'ok': True, 'result': result, 'written_tables': written, 'replaced_tables': replaced}))
 except migrations.MigrationError as error:
     chain, cause = [], error.__cause__
     while cause is not None:
@@ -387,9 +387,10 @@ try:
         entry['rollback_all_tables'] = rehearsal_checks.snapshot(copy, before)
         rollback_answer = entry['rollback']['answer'] or {}
         entry['changed_on_upgrade'] = rehearsal_checks.changed_tables(
-            before, entry['after_all_tables'], written=answer['written_tables'])
+            before, entry['after_all_tables'], written=answer['written_tables'], replaced=answer['replaced_tables'])
         entry['changed_after_rollback'] = rehearsal_checks.changed_tables(
-            before, entry['rollback_all_tables'], written=rollback_answer.get('written_tables', []), restored=True)
+            before, entry['rollback_all_tables'], written=rollback_answer.get('written_tables', []),
+            replaced=rollback_answer.get('replaced_tables', []), restored=True)
         # Startup and authenticated reads can record first exposures. Give
         # them their own copy and rehearse the deploy without snapshots in the interval.
         home, copy, instance, binding = rehearse_readiness(entry)

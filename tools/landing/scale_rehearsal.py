@@ -23,8 +23,9 @@ checkout, kit, path, instance, binding, target, tables = sys.argv[1:]
 sys.path[:0] = [checkout, kit]
 from rehearsal_checks import migrate
 start = time.monotonic()
-result, written = migrate(path, instance, json.loads(binding), target, json.loads(tables))
-print(json.dumps({"result": result, "seconds": time.monotonic() - start, "written_tables": written}))
+result, written, replaced = migrate(path, instance, json.loads(binding), target, json.loads(tables))
+print(json.dumps({"result": result, "seconds": time.monotonic() - start,
+                  "written_tables": written, "replaced_tables": replaced}))
 """
 
 
@@ -90,9 +91,11 @@ def compare(source, output, checkout, before, after, prepare_old=False, require_
             report["rollback"] = step(checkout, db, ledger, before, original_tables)
             report["after_rollback"] = snapshot(db, report["before"])
             report["changed_on_upgrade"] = changed_tables(
-                report["before"], report["after_upgrade"], written=report["upgrade"]["written_tables"])
+                report["before"], report["after_upgrade"], written=report["upgrade"]["written_tables"],
+                replaced=report["upgrade"]["replaced_tables"])
             report["changed_after_rollback"] = changed_tables(
-                report["before"], report["after_rollback"], written=report["rollback"]["written_tables"], restored=True)
+                report["before"], report["after_rollback"], written=report["rollback"]["written_tables"],
+                replaced=report["rollback"]["replaced_tables"], restored=True)
             report["restored_schema"] = schema(db)
             result = (report["upgrade"]["result"], report["rollback"]["result"])
             report["ok"] = (result[0]["migrated"] is True and result[1]["migrated"] is True

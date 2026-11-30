@@ -8,7 +8,7 @@ import unittest
 
 from fixtures.scale_1250 import copy_seed, digest
 from fixtures.scale_history import History, Shape, verify_history
-from tools.landing.rehearsal_checks import changed_tables, observe_writes, snapshot
+from tools.landing.rehearsal_checks import changed_tables, observe_writes, replaced_tables, snapshot
 from tools.landing.scale_rehearsal import step
 
 
@@ -94,3 +94,31 @@ class ProductionShape(unittest.TestCase):
             self.assertEqual(changed_tables(before, snapshot(path, before), written=written), ["actors"])
             db.execute("ALTER TABLE actors DROP COLUMN alias")
         self.assertEqual(changed_tables(before, snapshot(path, before), restored=True), [])
+
+    def test_a_recreated_populated_table_loses_its_original_witnesses(self):
+        definition = "CREATE TABLE actors (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)"
+        for drop_original in (False, True):
+            with self.subTest(drop_original=drop_original):
+                path = self.root / f"replace-{drop_original}.sqlite3"
+                with closing(sqlite3.connect(path)) as db:
+                    db.execute(definition)
+                    with db:
+                        db.execute("INSERT INTO actors VALUES ('reader','human','Reader',1)")
+                    before = snapshot(path)
+                    written = set()
+                    witnesses = observe_writes(db, before["tables"], written)
+                    db.execute(definition.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+                    self.assertEqual(replaced_tables(db, witnesses), set())
+                    db.execute("ALTER TABLE actors RENAME TO actors_original")
+                    db.execute(definition)
+                    with db:
+                        db.execute("INSERT INTO actors SELECT * FROM actors_original")
+                        if drop_original:
+                            db.execute("DROP TABLE actors_original")
+                        db.execute("ALTER TABLE actors ADD COLUMN alias TEXT DEFAULT 'guest'")
+                        self.assertEqual(db.execute("UPDATE actors SET alias=NULL").rowcount, 1)
+                    after = snapshot(path, before)
+                    self.assertEqual(changed_tables(before, after, written=written), [])
+                    replaced = replaced_tables(db, witnesses)
+                    self.assertEqual(replaced, {"actors"})
+                    self.assertEqual(changed_tables(before, after, written=written, replaced=replaced), ["actors"])

@@ -44,10 +44,11 @@ def snapshot(path, original=None):
                 "broken_references": sorted(list(row) for row in db.execute("PRAGMA foreign_key_check"))}
 
 
-def changed_tables(before, after, *, written=(), restored=False):
+def changed_tables(before, after, *, written=(), replaced=(), restored=False):
     first, second = before["tables"], after["tables"]
     changed = {name for name in first if name not in second or first[name]["rows"] != second[name]["rows"]}
     changed.update(written)
+    changed.update(replaced)
     if restored:
         changed.update(set(second) - set(first))
         changed.update(name for name in first.keys() & second.keys() if first[name]["columns"] != second[name]["columns"])
@@ -61,15 +62,44 @@ def observe_writes(db, original_tables, written):
     # still cover them, including any change to the existing search index.
     tables = {name for name, kind in db.execute("SELECT name, type FROM pragma_table_list WHERE schema='main'")
               if kind == "table" and not name.startswith("sqlite_")}
+    witnesses = {}
     for index, name in enumerate(sorted(tables.intersection(original_tables))):
+        populated = db.execute(f"SELECT EXISTS(SELECT 1 FROM main.{identifier(name)})").fetchone()[0]
         literal = "'" + name.replace("'", "''") + "'"
         for action in ("UPDATE", "DELETE", "INSERT"):
+            trigger = f"rehearsal_{index}_{action}"
             condition = ""
             if name == "metadata" and action == "UPDATE":
                 condition = ("WHEN OLD.key NOT IN ('schema_version','commit_seq','commit_id')"
                              " OR NEW.key IS NOT OLD.key")
-            db.execute(f"CREATE TEMP TRIGGER rehearsal_{index}_{action} AFTER {action} ON main.{identifier(name)} "
+            db.execute(f"CREATE TEMP TRIGGER {trigger} AFTER {action} ON main.{identifier(name)} "
                        f"{condition} BEGIN SELECT rehearsal_row_written({literal}); END")
+            if populated:
+                witnesses[trigger] = name
+    return witnesses
+
+
+def replaced_tables(db, witnesses):
+    # SQLite rebinds these triggers on a rename and removes them on a drop.
+    # A new table with the old name cannot retain the original table's witnesses.
+    surviving = dict(db.execute("SELECT name, tbl_name FROM temp.sqlite_schema WHERE type='trigger'"))
+    return {name for trigger, name in witnesses.items() if surviving.get(trigger) != name}
+
+
+class ObservedMigrationConnection:
+    def __init__(self, db, witnesses, replaced):
+        self._db = db
+        self._witnesses = witnesses
+        self._replaced = replaced
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def close(self):
+        try:
+            self._replaced.update(replaced_tables(self._db, self._witnesses))
+        finally:
+            self._db.close()
 
 
 def migrate(db_path, instance_id, binding, target, original_tables):
@@ -77,19 +107,21 @@ def migrate(db_path, instance_id, binding, target, original_tables):
     from aim_next import migrations, store
 
     if original_tables is None:
-        return migrations.migrate(db_path, instance_id, binding, target), []
+        return migrations.migrate(db_path, instance_id, binding, target), [], []
     connect = store._connect
     copy = Path(db_path).resolve()
     written = set()
+    replaced = set()
 
     def observed_connect(path, *args, **kwargs):
         db, facts = connect(path, *args, **kwargs)
         if Path(path).resolve() == copy:
             try:
-                observe_writes(db, original_tables, written)
+                witnesses = observe_writes(db, original_tables, written)
             except Exception:
                 db.close()
                 raise
+            db = ObservedMigrationConnection(db, witnesses, replaced)
         return db, facts
 
     store._connect = observed_connect
@@ -97,4 +129,4 @@ def migrate(db_path, instance_id, binding, target, original_tables):
         result = migrations.migrate(db_path, instance_id, binding, target)
     finally:
         store._connect = connect
-    return result, sorted(written)
+    return result, sorted(written), sorted(replaced)
