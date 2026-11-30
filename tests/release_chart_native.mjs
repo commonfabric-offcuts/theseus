@@ -7,7 +7,7 @@ import { once } from 'node:events';
 
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
-  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short'].includes(chartMode));
+  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -39,16 +39,16 @@ try {
         if (path === '/api/view') requests.push(request.postDataJSON().name);
         if (path === '/interactive-html') requests.push(path);
       });
-      await page.addInitScript(root => {
+      await page.addInitScript(({ root, releaseCount }) => {
         const observer = new MutationObserver(() => {
           const card = document.querySelector(`#messages .message-card[data-id="${root}"]`);
           const plotted = document.querySelectorAll('#messages .dev-release-charts [data-release]').length;
-          if (!card?.getClientRects().length || plotted !== 80) return;
+          if (!card?.getClientRects().length || plotted !== 2 * releaseCount) return;
           observer.disconnect();
           requestAnimationFrame(() => requestAnimationFrame(() => { window.firstChartCard = performance.now(); }));
         });
         observer.observe(document, { childList: true, subtree: true, attributes: true });
-      }, facts.root);
+      }, { root: facts.root, releaseCount: facts.release_count });
       await page.goto(facts.origin + '/?topic=target');
       const cover = page.locator('#messages .dev-release-charts');
       await cover.waitFor();
@@ -57,7 +57,8 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
-      for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), 40);
+      const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
+      for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), releaseCount);
       const scales = () => cover.locator('.release-chart-frame').evaluateAll(frames => frames.map(frame => {
         const boxes = [...frame.querySelectorAll('.release-chart-scale')];
         const scroll = frame.querySelector('.release-chart-scroll').getBoundingClientRect();
@@ -83,9 +84,9 @@ try {
         return scrolls.length === 2 && scrolls.every(scroll => scroll.scrollLeft === scrolls[0].scrollLeft);
       });
       if (chartMode.startsWith('forecast')) {
-        const count = chartMode === 'forecast-short' ? 1 : 10;
+        const count = chartMode.endsWith('-short') ? 1 : 10;
         assert.equal(await cover.locator('.release-chart-projection-summary').textContent(),
-          `Dev delivery across the last 40 releases, and the next ${count} projected.`);
+          `Dev delivery across the last ${releaseCount} releases, and the next ${count} projected.`);
         for (const card of [gap, lead]) assert.equal(await card.locator('[data-projected]').count(), count);
         assert.equal(await gap.locator('.release-chart-forecast-mark').count(), count);
         assert.equal(await lead.locator('.release-chart-forecast-mark').count(), 0);
@@ -96,17 +97,16 @@ try {
         const first = gap.locator('[data-projected="0"]');
         assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp]);
         assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
-        await page.waitForFunction(() => {
-          const scrolls = [...document.querySelectorAll('#messages .release-chart-scroll')];
-          return scrolls.length === 2 && scrolls.every(scroll => {
+        const boundaries = await cover.locator('.release-chart-scroll').evaluateAll(scrolls =>
+          scrolls.map(scroll => {
             const bounds = scroll.parentElement.getBoundingClientRect();
             const boundary = scroll.querySelector('.release-chart-forecast-boundary').getBoundingClientRect();
-            return Math.abs(boundary.left - bounds.left - bounds.width / 3) <= 2;
-          });
-        });
-        const positions = await cover.locator('.release-chart-forecast-boundary').evaluateAll(lines =>
-          lines.map(line => line.getBoundingClientRect().x));
-        assert.equal(positions[0], positions[1]);
+            return { offset: boundary.left - bounds.left, width: bounds.width };
+          }));
+        assert.deepEqual(boundaries[0], boundaries[1]);
+        for (const { offset, width } of boundaries) {
+          assert.ok(Math.abs(offset - width / 3) <= 2, `Forecast line at ${offset}px in a ${width}px chart frame`);
+        }
         if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-chart.png') });
         const forecastScroll = gap.locator('.release-chart-scroll');
         const initialOffset = await forecastScroll.evaluate(scroll => scroll.scrollLeft);
@@ -127,7 +127,7 @@ try {
         await lead.locator('.chart-readout').filter({ hasText: 'Projected' }).waitFor();
         assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
         assert.deepEqual(pageErrors, []);
-        report.cases.push({ width, colorScheme, firstCardMs, requests, stamp, positions, initialOffset, fixedScales: initialScales });
+        report.cases.push({ width, colorScheme, firstCardMs, requests, stamp, boundaries, initialOffset, fixedScales: initialScales });
         continue;
       }
       if (chartMode === 'audit') {

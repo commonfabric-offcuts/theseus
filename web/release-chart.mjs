@@ -243,7 +243,7 @@ function minuteScale(doc, cap, height, right) {
   return axis;
 }
 
-function plotFrame(doc, chart, cap, forecast) {
+function plotFrame(doc, chart, cap) {
   const frame = doc.createElement('div');
   frame.className = 'release-chart-frame';
   const scroller = doc.createElement('div');
@@ -251,17 +251,10 @@ function plotFrame(doc, chart, cap, forecast) {
   const track = doc.createElement('div');
   track.className = 'release-chart-track';
   track.append(chart);
-  let tail = null;
-  if (forecast) {
-    tail = doc.createElement('span');
-    tail.className = 'release-chart-tail';
-    tail.setAttribute('aria-hidden', 'true');
-    track.append(tail);
-  }
   scroller.append(track);
   const height = chart.getAttribute('height');
   frame.append(minuteScale(doc, cap, height, false), scroller, minuteScale(doc, cap, height, true));
-  return { frame, scroller, tail };
+  return { frame, scroller, track };
 }
 
 function openAtForecast(doc, frames, historyWidth, forecastWidth) {
@@ -272,11 +265,15 @@ function openAtForecast(doc, frames, historyWidth, forecastWidth) {
     const width = gap.scroller.clientWidth;
     if (!width) return;
     const position = Math.max(0, (width + 2 * SCALE_WIDTH) / 3 - SCALE_WIDTH);
-    // Leave room to align even a short forecast at one third of the viewport.
-    const padding = Math.max(0, Math.ceil(width - position - forecastWidth));
-    for (const { tail } of frames) tail.style.width = `${padding}px`;
+    // The track must reach both viewport edges with the boundary at the target.
+    const before = Math.max(0, Math.ceil(position - historyWidth));
+    const after = Math.max(0, Math.ceil(width - position - forecastWidth));
+    for (const { track } of frames) {
+      track.style.paddingLeft = `${before}px`;
+      track.style.paddingRight = `${after}px`;
+    }
     const travel = gap.scroller.scrollWidth - width;
-    gap.scroller.scrollLeft = historyWidth - position - travel;
+    gap.scroller.scrollLeft = before + historyWidth - position - travel;
     lead.scroller.scrollLeft = gap.scroller.scrollLeft;
     observer.disconnect();
   });
@@ -366,8 +363,8 @@ export function releaseChart(source, doc) {
     const audit = rolling ? null : rounds;
     if (audit) heading.append(auditCaption(doc, audit));
     const chart = plot(doc, data.releases, labels, title, field, cap, rolling, audit, forecast);
-    const { frame, scroller, tail } = plotFrame(doc, chart, cap, forecast);
-    frames.push({ scroller, tail });
+    const plotBox = plotFrame(doc, chart, cap);
+    frames.push(plotBox);
     const readoutArea = doc.createElement('div');
     readoutArea.className = 'release-chart-readout';
     readoutArea.setAttribute('aria-hidden', 'true');
@@ -382,7 +379,7 @@ export function releaseChart(source, doc) {
     readout.className = 'chart-readout';
     readoutArea.append(labelSpace, readout);
     trackMark(doc, chart, readout);
-    card.append(heading, frame);
+    card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast));
     if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));
     card.append(readoutArea);
