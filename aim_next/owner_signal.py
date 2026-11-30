@@ -43,16 +43,22 @@ def _record(db, notice_id, topic_id, message_id, author, now):
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
 
 
-def activation_ms(db_path, instance_id):
+def active_sender(db_path, instance_id):
     try:
-        settings = sender_settings(db_path, instance_id)
+        return sender_settings(db_path, instance_id)
     except (OSError, ValueError):
         return None
-    return settings.activated_ms if settings else None
+
+
+def matching_sender(db_path, instance_id, revision):
+    if revision is None:
+        return None
+    sender = active_sender(db_path, instance_id)
+    return sender if sender and sender.revision == revision else None
 
 
 def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
-    if author != RECIPIENT and RECIPIENT in recipients and activation_ms(db_path, instance_id) is not None:
+    if author != RECIPIENT and RECIPIENT in recipients and active_sender(db_path, instance_id) is not None:
         _record(db, "ask:" + message_id, topic_id, message_id, author, now)
 
 
@@ -162,11 +168,12 @@ def _current_body(db, batch, origin, is_actionable, cutoff):
     return None
 
 
-def startable_body(db, batch_id, attempt, origin, is_actionable, cutoff):
+def startable_body(db, batch_id, attempt, sender, is_actionable, cutoff):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (ACTIVE + batch_id,)).fetchone()
     batch = json.loads(row[0]) if row else None
-    if batch and batch["state"] == "sending" and batch["attempt"] == attempt:
-        return _current_body(db, batch, origin, is_actionable, cutoff)
+    if (batch and batch["state"] == "sending" and batch["attempt"] == attempt
+            and batch.get("sender_revision") == sender.revision):
+        return _current_body(db, batch, sender.origin, is_actionable, cutoff)
     return None
 
 
@@ -175,14 +182,15 @@ def _retire(db, notice_id):
     _write(db, NOTICE + notice_id, {"id": notice_id, "retired": True})
 
 
-def claim(db, now, origin, is_actionable, cutoff):
+def claim(db, now, sender, is_actionable, cutoff):
     """Resume the captured attempt or transactionally bind a new batch."""
     active = _active(db)
     batch = next((b for b in active if b["state"] == "sending"), None)
     if batch:
         # The old worker may already own this attempt. Preserve its immutable
-        # payload for reconciliation, but never launch it again with stale text.
-        if _current_body(db, batch, origin, is_actionable, cutoff) is None:
+        # payload for reconciliation. Launch only with the captured settings and words.
+        if (batch.get("sender_revision") != sender.revision
+                or _current_body(db, batch, sender.origin, is_actionable, cutoff) is None):
             return dict(batch, allow_start=False), False
         return batch, False
     batch = min((b for b in active if b["state"] == "retry" and b["due_ms"] <= now),
@@ -213,7 +221,7 @@ def claim(db, now, origin, is_actionable, cutoff):
             db.executemany("DELETE FROM metadata WHERE key=?", [(row[0],) for row in queued])
         return None, True
 
-    ids, body = format_batch(notices, origin)
+    ids, body = format_batch(notices, sender.origin)
     if batch:
         # A moved message can have a longer URL. Preserve any excess sources in
         # the queue rather than dropping a link that no longer fits this batch.
@@ -223,7 +231,8 @@ def claim(db, now, origin, is_actionable, cutoff):
         batch = dict(id=uuid.uuid4().hex, attempt=0, sent_ms=None, reason=None)
         consumed = retired | set(ids)
         db.executemany("DELETE FROM metadata WHERE key=?", [(key,) for key, ref in queued if ref in consumed])
-    batch.update(notice_ids=ids, body=body, state="sending", attempt=batch["attempt"] + 1, due_ms=now)
+    batch.update(notice_ids=ids, body=body, sender_revision=sender.revision,
+                 state="sending", attempt=batch["attempt"] + 1, due_ms=now)
     _write(db, ACTIVE + batch["id"], batch)
     return batch, True
 

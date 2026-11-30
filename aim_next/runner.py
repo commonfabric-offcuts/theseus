@@ -823,7 +823,7 @@ class Runner:
             return {"status": "recorded"}, True
         return self._effect(guard, action)
 
-    def runner_schedule(self, recipients):
+    def runner_schedule(self, recipients, *, signal_sender_revision=None):
         """Bounded scheduling facts for the routed recipients, not evidence of runner ownership."""
         from .store import _connect
         routed = _routed(recipients)
@@ -842,7 +842,7 @@ class Runner:
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
-                    if owner_signal.activation_ms(self.path, self.instance_id) is not None:
+                    if owner_signal.matching_sender(self.path, self.instance_id, signal_sender_revision):
                         due = owner_signal.next_due(db, delivery._now_ms())
                         if due is not None:
                             result["owner_signal_due_ms"] = due
@@ -863,23 +863,23 @@ class Runner:
         return (self._closed(db, topic["workspace_id"]) is None
                 and self._ask_waits(db, topic, message, owner_signal.RECIPIENT))
 
-    def claim_owner_signal(self, guard, runner_token, origin):
+    def claim_owner_signal(self, guard, runner_token, sender_revision):
         def action(db, now):
             ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
             if ownership != "running":
                 return {"status": ownership}, False
-            activation = owner_signal.activation_ms(self.path, self.instance_id)
-            if activation is None:
+            sender = owner_signal.matching_sender(self.path, self.instance_id, sender_revision)
+            if sender is None:
                 return {"status": "idle", "batch": None}, False
 
             def actionable(topic, message):
                 return self._owner_signal_actionable(db, topic, message)
-            cutoff = max(activation, now - owner_signal.MAX_NOTICE_AGE_MS)
-            batch, changed = owner_signal.claim(db, now, origin, actionable, cutoff)
+            cutoff = max(sender.activated_ms, now - owner_signal.MAX_NOTICE_AGE_MS)
+            batch, changed = owner_signal.claim(db, now, sender, actionable, cutoff)
             return {"status": "claimed" if batch else "idle", "batch": batch}, changed
         return self._effect(guard, action)
 
-    def authorize_owner_signal_start(self, batch_id, attempt, origin, take_fence):
+    def authorize_owner_signal_start(self, batch_id, attempt, origin, script, sender_revision, take_fence):
         """Authorize and fence a local detached attempt in one database snapshot."""
         from .store import _connect
         with self._authority.shared() as authority:
@@ -891,15 +891,15 @@ class Runner:
                 authority.verify()
                 self._check_instance(db)
 
-                activation = owner_signal.activation_ms(self.path, self.instance_id)
-                if activation is None:
+                sender = owner_signal.matching_sender(self.path, self.instance_id, sender_revision)
+                if sender is None or (sender.origin, sender.script) != (origin, script):
                     return take_fence(), None
 
                 def actionable(topic, message):
                     return self._owner_signal_actionable(db, topic, message)
 
-                cutoff = max(activation, delivery._now_ms() - owner_signal.MAX_NOTICE_AGE_MS)
-                body = owner_signal.startable_body(db, batch_id, attempt, origin, actionable, cutoff)
+                cutoff = max(sender.activated_ms, delivery._now_ms() - owner_signal.MAX_NOTICE_AGE_MS)
+                body = owner_signal.startable_body(db, batch_id, attempt, sender, actionable, cutoff)
                 return take_fence(), body
             finally:
                 db.close()

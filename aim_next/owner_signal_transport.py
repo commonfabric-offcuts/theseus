@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Run the configured Signal script and keep its receipt across runner restarts."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ class SenderSettings(NamedTuple):
     origin: str
     script: Path
     activated_ms: int
+    revision: str
 
 
 def sender_settings(db_path, instance_id):
@@ -58,7 +60,9 @@ def sender_settings(db_path, instance_id):
     if not os.access(script, os.X_OK):
         raise ValueError("The configured Signal script is not executable")
     activated_ms = max(info.st_ctime_ns, info.st_mtime_ns) // 1_000_000
-    return SenderSettings(value["origin"], script, activated_ms)
+    identity = (value["origin"], str(script), info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns)
+    revision = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return SenderSettings(value["origin"], script, activated_ms, revision)
 
 
 def _atomic(path, words):
@@ -98,8 +102,8 @@ def _cancel_unstarted(job):
 
 
 class SignalTransport:
-    def __init__(self, origin, script, spool, profile):
-        self.origin, self.script, self.spool = origin, script, spool
+    def __init__(self, settings, spool, profile):
+        self.settings, self.spool = settings, spool
         # Pin the binding already selected by the parent. A detached worker
         # never rereads a profile that could now point to a different store.
         self.worker_binding = (str(profile.db_path), profile.instance_id, json.dumps(profile.binding))
@@ -110,7 +114,7 @@ class SignalTransport:
         settings = sender_settings(profile.db_path, profile.instance_id)
         if settings is None:
             return None
-        return cls(settings.origin, settings.script, profile.db_path.parent / "owner-signal-outbox", profile)
+        return cls(settings, profile.db_path.parent / "owner-signal-outbox", profile)
 
     def advance(self, batch, now_ms):
         """Return a durable outcome or let the runner check again shortly."""
@@ -130,7 +134,7 @@ class SignalTransport:
             # delivery without a durable receipt cannot be retried safely.
             age = now_ms / 1000 - started.stat().st_mtime
             return "unknown" if age >= RECEIPT_TIMEOUT else None
-        if not batch.get("allow_start", True):
+        if not batch.get("allow_start", True) or batch.get("sender_revision") != self.settings.revision:
             return _cancel_unstarted(job)
         child = self.processes.get(job)
         if child is not None:
@@ -140,8 +144,8 @@ class SignalTransport:
             return _cancel_unstarted(job)
         try:
             self.processes[job] = subprocess.Popen(
-                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(job), str(self.script),
-                 self.origin, *self.worker_binding],
+                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(job), str(self.settings.script),
+                 self.settings.origin, self.settings.revision, *self.worker_binding],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
@@ -177,13 +181,13 @@ def deliver(job, script, authorize):
     _finish(job, outcome)
 
 
-def _worker(job, script, origin, db_path, instance_id, binding):
+def _worker(job, script, origin, sender_revision, db_path, instance_id, binding):
     from aim_next.store import Store, StoreError
 
     def authorize(take_fence):
         store = Store(db_path, instance_id, expected_binding=json.loads(binding))
         batch, attempt = job.name.rsplit("-", 1)
-        return store.authorize_owner_signal_start(batch, int(attempt), origin, take_fence)
+        return store.authorize_owner_signal_start(batch, int(attempt), origin, script, sender_revision, take_fence)
 
     try:
         deliver(job, script, authorize)

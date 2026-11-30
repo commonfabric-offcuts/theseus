@@ -265,7 +265,9 @@ class EffectsLoop:
         return None
 
     def _read(self, hint):
-        value = self._preclaim('schedule',lambda:self.store.runner_schedule(self.routed))
+        signal_options = ({'signal_sender_revision': self.owner_signal.settings.revision}
+                          if self.owner_signal is not None else {})
+        value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **signal_options))
         if value is None: return
         if (value.get('state') not in ('idle','running','paused','stopped','exited')
                 or not _integer(value.get('version'))
@@ -565,7 +567,7 @@ class EffectsLoop:
     def _signal_tick(self, now, wall):
         if self.signal_batch is None:
             result = self._preclaim('signal', lambda: self.store.claim_owner_signal(
-                self.guard, self.token, self.owner_signal.origin))
+                self.guard, self.token, self.owner_signal.settings.revision))
             if result is None:
                 return None
             stopped = self._paused_or_lost(result)
