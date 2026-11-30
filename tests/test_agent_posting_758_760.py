@@ -216,6 +216,15 @@ class AgentPostingCarryCase(ReaderCase):
         instructions = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")
         self.assertIn("Decisions: ask with options and a default; FYIs are tells.", instructions)
 
+    def test_hosted_and_cli_bound_agents_are_told_to_describe_item_numbers(self):
+        rule = ("When writing to a person, give every pipeline item number a short description. "
+                "Put lists of pipeline items in a table with columns for the number, what it does, and where it stands.")
+        instructions = hosted_notice.developer_instructions("agent-a", "/fixture/bin/aim-next", "/fixture/profile")
+        guide = (Path(__file__).resolve().parents[1] / "docs" / "agent-guide.md").read_text(encoding="utf-8")
+        for source, text in (("hosted seat instructions", instructions), ("agent guide", guide)):
+            with self.subTest(source=source):
+                self.assertIn(rule, " ".join(text.split()))
+
     def test_agent_reply_missing_passage_refuses_without_side_effects(self):
         before = self.public()
         receipt = self.post("agent-a", {"body": "Answer", "reply_to": self.root()}, "missing-passage")

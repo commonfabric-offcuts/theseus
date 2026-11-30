@@ -335,6 +335,10 @@ on the owner with the default that holds if they say nothing, and, once the
 dossier has produced something, its payload and the message that delivered it.
 Put current facts and numbers in a simple table in plain language: one row per thing the reader tracks, with its name in the first column; 2 to 4 columns and at most 7 rows; dates written out (Nov 27, 3 PM), units in the column header, and no IDs or hashes. Place each table under the heading it answers, usually What, When or Who. Use sentences, not a table, for reasons, decisions and anything under three rows. Put history, step-by-step logs, raw output and superseded values under a last heading, ## Log; like every section, it folds.
 
+- When writing to a person, give every pipeline item number a short description.
+  Put lists of pipeline items in a table with columns for the number, what it
+  does, and where it stands.
+
 ```sh
 aim-next cover ROOT --stands "Answered: the second weekend, with the lake open"
 aim-next cover ROOT --waits "Book the cabin for that weekend?" --default "booked on Friday if nothing is said"
