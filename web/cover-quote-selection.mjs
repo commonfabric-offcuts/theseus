@@ -135,7 +135,16 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
   doc.addEventListener('pointermove', event => point(event), { passive: true });
   doc.addEventListener('pointerdown', event => {
     shiftPress = event.shiftKey && event.button === 0 && lit?.anchor.row && point(event, true);
-    if (shiftPress) event.preventDefault(); else clear();
+    if (shiftPress) { event.preventDefault(); return; }
+    // A plain click in the lit words can place a caret without taking the
+    // passage away. A drag still clears the light on movement or selection.
+    const target = element(event.target);
+    const inside = lit && event.pointerType !== 'touch' && event.button === 0 &&
+      !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey &&
+      target?.closest(FIELD + ',' + PEEK) === lit.words && !target.closest(RETURN_CONTROL) &&
+      [...lit.range.getClientRects()].some(box => event.clientX >= box.left && event.clientX <= box.right &&
+        event.clientY >= box.top && event.clientY <= box.bottom);
+    if (!inside) clear();
   }, true);
   doc.addEventListener('click', event => {
     if (!shiftPress) return;
