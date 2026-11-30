@@ -386,10 +386,11 @@ class NodeSuite(Seat):
         git(carry, 'commit', '-q', '-am', 'carry')
         return carry, live
 
-    def check(self, carry, live, named=()):
+    def check(self, carry, live, named=(), *, inherit_env=False):
         spec = self.root / 'SPEC.json'
         spec.write_text(json.dumps({'execution_changes': list(named)}))
-        return self.run_kit('node_suite_check.sh', carry, live, self.root / 'out', spec)
+        options = ['--inherit-env'] if inherit_env else []
+        return self.run_kit('node_suite_check.sh', carry, live, self.root / 'out', spec, *options)
 
     def test_a_case_the_carry_skips_from_outside_its_file_refuses(self):
         out = self.check(*self.trees('false'))
@@ -416,14 +417,15 @@ class NodeSuite(Seat):
         bin_dir = self.root / name
         bin_dir.mkdir()
         node = bin_dir / 'node'
+        self.calls = self.root / 'node-calls'
+        self.node_version = bin_dir / 'version'
+        self.node_version.write_text('v22.17.1\n')
         node.write_text('#!/bin/sh\nif [ "$1" = --version ]; then\n'
-                        '  echo "$LANDING_FIXTURE_NODE_VERSION"\n  exit 0\nfi\n'
-                        'echo run >> "$LANDING_FIXTURE_NODE_CALLS"\n'
+                        f'  cat {shlex.quote(str(self.node_version))}\n  exit 0\nfi\n'
+                        f'echo run >> {shlex.quote(str(self.calls))}\n'
                         f'exec {real} "$@"\n')
         node.chmod(0o700)
-        self.calls = self.root / 'node-calls'
-        self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'],
-                        LANDING_FIXTURE_NODE_VERSION='v22.17.1', LANDING_FIXTURE_NODE_CALLS=str(self.calls))
+        self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
 
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
@@ -448,7 +450,7 @@ class NodeSuite(Seat):
         trees = self.trees('true')
         self.watch_node()
         self.assertEqual(self.check(*trees).returncode, 0)
-        self.env['LANDING_FIXTURE_NODE_VERSION'] = 'v22.17.2'
+        self.node_version.write_text('v22.17.2\n')
         version = self.check(*trees)
         self.assertEqual(version.returncode, 0, version.stdout + version.stderr)
         self.assertEqual(version.stdout.count('ran fresh'), 2)
@@ -500,6 +502,34 @@ class NodeSuite(Seat):
         self.assertEqual(unapproved.returncode, 5, unapproved.stdout + unapproved.stderr)
         self.assertEqual(unapproved.stdout.count('reused from head'), 2)
         self.assertIn('needs the flag -> skip', unapproved.stdout)
+
+    def test_an_environment_selected_run_neither_reads_nor_writes_whole_suite_receipts(self):
+        self.SUITE += ("if (process.env.ESCAPE1172_PHASE !== 'red') "
+                       "test('normal Escape cases', () => {});\n")
+        trees = self.trees('true')
+        cache = Path(self.settings['scratch']) / 'node-suite-results'
+        self.env['ESCAPE1172_PHASE'] = 'red'
+        diagnostic = self.check(*trees, inherit_env=True)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stdout + diagnostic.stderr)
+        self.assertEqual(diagnostic.stdout.count('tests 1001 pass 1001'), 2)
+        self.assertFalse(cache.exists())
+
+        full = self.check(*trees)
+        self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        self.assertEqual(full.stdout.count('tests 1002 pass 1002'), 2)
+        self.assertEqual(full.stdout.count('ran fresh'), 2)
+        cached = {p.name: p.read_bytes() for p in cache.iterdir()}
+        diagnostic = self.check(*trees, inherit_env=True)
+        self.assertEqual(diagnostic.returncode, 0, diagnostic.stdout + diagnostic.stderr)
+        self.assertEqual(diagnostic.stdout.count('tests 1001 pass 1001'), 2)
+        self.assertEqual(diagnostic.stdout.count('diagnostic environment overrides; reuse disabled'), 2)
+        self.assertEqual({p.name: p.read_bytes() for p in cache.iterdir()}, cached)
+
+        del self.env['ESCAPE1172_PHASE']
+        restored = self.check(*trees)
+        self.assertEqual(restored.returncode, 0, restored.stdout + restored.stderr)
+        self.assertEqual(restored.stdout.count('tests 1002 pass 1002'), 2)
+        self.assertEqual(restored.stdout.count('reused from head'), 2)
 
 
 STUB_CLI = r"""

@@ -1,5 +1,5 @@
 #!/bin/bash
-# node_suite_check.sh CARRY_WORKTREE [LIVE_CHECKOUT] [OUT_DIR] [SPEC]
+# node_suite_check.sh CARRY_WORKTREE [LIVE_CHECKOUT] [OUT_DIR] [SPEC] [--inherit-env]
 # Runs the whole node unit suite on the carry tree and on live, and names any failure the carry adds, any shared
 # failure whose cause changed, and any case that passed on live and no longer runs on the carry.
 # Receipts in OUT_DIR (a landing names its sealed attempt folder): binding.txt (each path, head and tree, the Node
@@ -17,10 +17,19 @@ SCRATCH=$(cfg scratch) || exit 2
 OUT="${3:-$SCRATCH/node-suite}"; SPEC="${4:-}"; mkdir -p "$OUT" || exit 2
 OUT=$(cd "$OUT" && pwd -P) || exit 2
 suite_cache="$SCRATCH/node-suite-results"
-suite_node=$(command -v node) && suite_version=$("$suite_node" --version) || exit 2
+cache_allowed=yes
+suite_launcher=(/usr/bin/env -i)
+case "${5:-}" in
+  '') for key in PATH HOME TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TZ USER LOGNAME; do
+        if value=$(/usr/bin/printenv "$key"); then suite_launcher+=("$key=$value"); fi
+      done ;;
+  --inherit-env) cache_allowed=no; suite_launcher=(/usr/bin/env) ;;
+  *) echo "unknown suite option: $5"; exit 2 ;;
+esac
+suite_node=$(command -v node) && suite_version=$("${suite_launcher[@]}" "$suite_node" --version) || exit 2
 suite_argv() {
   local node_path="$1" events="$2"; shift 2
-  argv=(nice -n 15 "$node_path" --test --test-reporter=tap --test-reporter-destination=stdout
+  argv=("${suite_launcher[@]}" /usr/bin/nice -n 15 "$node_path" --test --test-reporter=tap --test-reporter-destination=stdout
     --test-reporter=./tools/landing/node_reporter.mjs --test-reporter-destination="$events" "$@")
 }
 # Bind the same invocation for every tree. The executable is recorded separately, the relative reporter and test
@@ -74,7 +83,9 @@ cache() {
 run_side() {
   local tag="$1" dir="$2" tree="$3" clean=no detail result rc
   record=no
-  if clean_tree "$dir" "$tree"; then
+  if [ "$cache_allowed" = no ]; then
+    detail="diagnostic environment overrides; reuse disabled"
+  elif clean_tree "$dir" "$tree"; then
     clean=yes
     if detail=$(cache restore "$tag" "$tree"); then
       if result=$(check_side "$tag" "$dir") && clean_tree "$dir" "$tree"; then
