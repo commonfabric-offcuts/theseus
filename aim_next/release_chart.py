@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left, bisect_right
 from itertools import islice
+from math import floor
 from statistics import median
 
 from .cover_values import STANDS_CHARS
@@ -17,6 +19,8 @@ SIZE_ORDER = {None: 0, 'small': 1, 'medium': 2, 'large': 3}
 GAP_CAP_MINUTES = 60
 LEAD_CAP_MINUTES = 120
 MINUTE_MS = 60_000
+MAX_DATE_MS = 8_640_000_000_000_000
+MAX_SAFE_ID = (1 << 53) - 1
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
 
@@ -192,7 +196,7 @@ def snapshot(view, workspace):
         projected.append({'items': [{field: item[field] for field in ('number', 'title', 'size')} for item in group],
                           'gap_minutes': estimates.get(size, fallback)})
     _fit_projected_titles(projected)
-    return {'version': 3, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
+    return {'version': 4, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
             'projected_at_ms': projected_at, 'projected': projected}
 
@@ -221,26 +225,107 @@ def _parts(stands):
     return stands + ('\n\n' if stands else ''), '', ''
 
 
-def _previous_snapshot_time(fence):
+def _previous_chart(fence):
     try:
         chart = json.loads('\n'.join(fence.splitlines()[1:-1]))
     except (ValueError, RecursionError):
+        return {}
+    return chart if isinstance(chart, dict) and chart.get('version') in (3, 4) else {}
+
+
+def _timestamp(value):
+    return type(value) is int and 0 <= value <= MAX_DATE_MS
+
+
+def _pending_predictions(previous):
+    spans = previous.get('first_predictions', [])
+    if not isinstance(spans, list):
+        raise ValueError('The previous chart has invalid first predictions.')
+    last = 0
+    for span in spans:
+        if (not isinstance(span, list) or len(span) != 3
+                or any(type(number) is not int for number in span[:2])
+                or not last < span[0] <= span[1] <= MAX_SAFE_ID or not _timestamp(span[2])):
+            raise ValueError('The previous chart has invalid first predictions.')
+        last = span[1]
+    return [tuple(span) for span in spans]
+
+
+def _without_shipped(spans, shipped):
+    for start, end, stamp in spans:
+        for index in range(bisect_left(shipped, start), bisect_right(shipped, end)):
+            number = shipped[index]
+            if start < number:
+                yield start, number - 1, stamp
+            start = number + 1
+        if start <= end:
+            yield start, end, stamp
+
+
+def _keep_predictions(chart, previous):
+    old = _pending_predictions(previous)
+    starts = [span[0] for span in old]
+
+    def first_time(number):
+        index = bisect_right(starts, number) - 1
+        if index >= 0 and number <= old[index][1]:
+            return old[index][2]
         return None
-    if isinstance(chart, dict) and chart.get('version') == 3:
-        stamp = chart.get('projected_at_ms')
-        if type(stamp) is int and 0 <= stamp <= 8_640_000_000_000_000:
-            return stamp
-    return None
+
+    kept = previous.get('release_predictions', {})
+    if not isinstance(kept, dict) or not all(_timestamp(stamp) for stamp in kept.values()):
+        raise ValueError('The previous chart has invalid release predictions.')
+    shipped, released = set(), {}
+    for row in chart['releases']:
+        key = str(row['release'])
+        numbers = [item['number'] for item in row['items']]
+        shipped.update(numbers)
+        stamp = kept.get(key)
+        if stamp is None:
+            stamp = max((first for first in map(first_time, numbers) if first is not None), default=None)
+        if stamp is not None:
+            released[key] = stamp
+
+    pending = list(_without_shipped(old, sorted(shipped)))
+    covered = set(shipped)
+    stamp = chart['releases'][-1]['deployed_ms']
+    for index, row in enumerate(chart['projected']):
+        # Match the displayed forecast, including the first row's floor and rounded gaps.
+        stamp += floor(row['gap_minutes'] * MINUTE_MS + 0.5)
+        if index == 0:
+            stamp = max(stamp, chart['projected_at_ms'])
+        if not _timestamp(stamp):
+            raise ValueError('The projected live time is out of range.')
+        numbers = row.get('item_numbers')
+        if numbers is None:
+            numbers = [item['number'] for item in row['items']]
+        for span in numbers:
+            start, end = span if isinstance(span, list) else (span, span)
+            for number in range(start, end + 1):
+                if number not in covered and first_time(number) is None:
+                    pending.append((number, number, stamp))
+                    covered.add(number)
+
+    merged = []
+    for start, end, stamp in sorted(pending):
+        if merged and merged[-1][1] + 1 == start and merged[-1][2] == stamp:
+            merged[-1][1] = end
+        else:
+            merged.append([start, end, stamp])
+    return dict(chart, first_predictions=merged, release_predictions=released)
 
 
 def update_stands(stands, chart, limit=STANDS_CHARS):
     before, fence, after = _parts(stands)
-    previous_time = _previous_snapshot_time(fence) if chart['version'] == 3 and fence else None
+    previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
+    previous_time = previous.get('projected_at_ms')
+    if chart['version'] == 4:
+        chart = _keep_predictions(chart, previous if previous.get('version') == 4 else {})
     for drop in range(len(chart['releases'])):
         data = dict(chart, releases=chart['releases'][drop:])
         words = before + _chart_fence(data) + after
         if len(words) <= limit:
-            if (previous_time is not None and len(stands) <= limit and
+            if (_timestamp(previous_time) and len(stands) <= limit and
                     _chart_fence(dict(data, projected_at_ms=previous_time)) == fence):
                 return stands
             return words

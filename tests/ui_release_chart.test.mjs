@@ -136,6 +136,33 @@ const forecastFence = forecast => ({
   version: 3, projected_at_ms: forecastAt, projected: forecast,
 });
 
+test('the first prediction adds a hollow tick and reports early or late on a shipped release', () => {
+  const data = { ...forecastFence([]), version: 4, first_predictions: [[5, 8, forecastAt]],
+    release_predictions: { 2: row(2).deployed_ms - 15 * 60000 } };
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  for (const invalid of [
+    { ...data, first_predictions: [[5, 8, forecastAt], [8, 8, forecastAt]] },
+    { ...data, first_predictions: [[5, 8, -1]] },
+    { ...data, release_predictions: { '02': forecastAt } },
+    { ...data, release_predictions: { 2: 9e15 } },
+  ]) assert.equal(parseReleaseChart(JSON.stringify(invalid)), null);
+
+  const doc = miniDocument();
+  const draw = value => coverSheet(doc, { stands: fence(value), waiting: [] }, { nameOf: x => x });
+  const cover = draw(data), [gap, lead] = plots(cover);
+  const stop = (chart, release) => chart.querySelectorAll('g').find(mark => mark.getAttribute('data-release') === release);
+  const tickOf = mark => mark.querySelector('[class="release-chart-prediction-tick"]');
+  const tick = tickOf(stop(gap, '2'));
+  assert.equal(tick.getAttribute('height'), '4');
+  assert.equal(tick.getAttribute('aria-hidden'), 'true');
+  assert.equal(tickOf(stop(gap, '1')), null);
+  assert.equal(tickOf(stop(lead, '2')), null);
+  assert.match(stop(gap, '2').getAttribute('aria-label'), /Predicted ~.+ · 15 min late/);
+  const early = draw({ ...data, release_predictions: { 2: row(2).deployed_ms + 5 * 60000 } });
+  assert.match(stop(plots(early)[0], '2').getAttribute('aria-label'), /Predicted ~.+ · 5 min early/);
+  assert.equal(tickOf(draw(forecastFence([]))), null);
+});
+
 test('version 3 bounds the projected rows, validates item groups and checks forecast time overflow', () => {
   const valid = projected(0, forecastItem(120));
   for (const count of [0, 1, 10]) {
