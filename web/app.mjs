@@ -3185,7 +3185,8 @@ function tagDossierFrom(item, anchor) {
   const read = async (name, args) => checkedView(await api.view(name, args, { readClass: 'foreground' }), bootstrap.instance_id);
   dossierTags?.close();
   dossierTags = openDossierTagPicker({
-    anchor, isCurrent: current,
+    anchor, isCurrent: current, outcomeName: here?.title || 'this outcome',
+    dossierName: feed.dossierName(item.id) || messagePreview(item) || 'Dossier',
     async loadTags() {
       const answer = await read('topic_messages', { topic_id: item.topic_id, message_ids: [item.id] });
       const chosen = answer.items?.[0];
@@ -3193,7 +3194,8 @@ function tagDossierFrom(item, anchor) {
           chosen.withheld || chosen.removal || chosen.acts?.trashed) {
         throw Error('This dossier is unavailable or has moved.');
       }
-      return chosen.acts?.tags ?? [];
+      return { tags: chosen.acts?.tags ?? [],
+        name: chosen.stack_position.name?.text || messagePreview(chosen) || 'Dossier' };
     },
     readNames: prefix => read('dossier_tag_names', { workspace_id: openedTopic.workspace_id, message_id: item.id, prefix }),
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),

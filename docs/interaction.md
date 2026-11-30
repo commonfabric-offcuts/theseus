@@ -216,8 +216,10 @@ selects1. The rail menu uses the same choice writer.
   the ⋯, above it when space is short, or in a bottom sheet on a phone. Type
   to find tags. Down from the field enters the chips at the first match, and
   the arrows then follow the chips on screen. Space or Return toggles a chip,
-  Return adds a new name, and Command-Z reverses the last tag change. Chips
-  stay in order while the picker is open. Escape closes it and focuses ⋯.
+  Return adds a new name, and Command-Z reverses the last tag change. Applied
+  chips have a check mark. Tab and Shift-Tab cycle through the field, chips,
+  Add when shown, and Done. Done, Command-Return, or Escape closes the picker
+  and focuses ⋯. Chips stay in order while the picker is open.
 
 ## Writing
 

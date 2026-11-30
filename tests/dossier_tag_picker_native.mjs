@@ -40,6 +40,7 @@ try {
       const desk = page.getByRole('dialog', { name: 'Tags', exact: true });
       const field = desk.getByRole('textbox');
       const tag = name => desk.getByRole('button', { name, exact: true });
+      const done = tag('Done');
       const visibleChips = () => desk.locator('.dossier-tag-chips button:visible').allTextContents();
       const activate = locator => phone ? locator.tap() : locator.click();
       const open = async (message = id) => {
@@ -76,11 +77,20 @@ try {
       };
       await open(seed);
       for (const name of ['Vegetables', 'Perennials', 'Sketches', 'Compost and mulch', 'Early planting']) await create(name);
-      await page.keyboard.press('Escape');
+      await activate(done);
       const opener = await open();
       await tag('Vegetables').waitFor();
+      assert.equal(await desk.getByRole('heading', { name: 'Tags' }).count(), 1);
+      assert.equal(await desk.locator('#dossier-tag-privacy').textContent(), 'Spring beds · your tags in Garden, only you see them');
       const original = await visibleChips();
       assert.equal(original.length, 5);
+      const hasFocus = locator => locator.evaluate(node => node === document.activeElement);
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await hasFocus(done), 'Shift-Tab from the field wraps to Done');
+      await page.keyboard.press('Tab');
+      assert.ok(await hasFocus(field), 'Tab from Done wraps to the field');
+      await page.keyboard.press('Tab');
+      assert.ok(await hasFocus(tag(original[0])), 'Tab goes from the field to the first chip');
       const geometry = await desk.evaluate(node => {
         const r = node.getBoundingClientRect();
         return { bottom: r.bottom, top: r.top, right: r.right, sheet: node.classList.contains('menu-sheet') };
@@ -90,10 +100,13 @@ try {
       if (phone) {
         assert.ok(Math.abs(geometry.bottom - 860) < 2, JSON.stringify(geometry));
         assert.ok((await tag('Vegetables').boundingBox()).height >= 44);
+        assert.ok((await done.boundingBox()).height >= 44);
       } else {
         assert.ok(Math.abs(geometry.right - anchor.x - anchor.width) < 2, JSON.stringify({ geometry, anchor }));
         assert.ok(Math.abs(geometry.top - anchor.y - anchor.height - 4) < 2 || Math.abs(geometry.bottom - anchor.y + 4) < 2);
+        assert.equal(await done.locator('kbd').textContent(), '⌘↵');
       }
+      await field.focus();
       await page.screenshot({ path: join(output, key + '-recent.png'), animations: 'disabled' });
       await field.fill('per');
       await desk.locator('.tag-match').waitFor();
@@ -104,9 +117,16 @@ try {
       await page.keyboard.press('Space');
       await page.waitForFunction(() => document.querySelector('.tag-match')?.getAttribute('aria-pressed') === 'true');
       assert.deepEqual(await stored(id), ['Perennials']);
+      assert.equal(await desk.getByRole('status').textContent(), 'Tagged “Perennials”.');
+      assert.deepEqual(await tag('Perennials').evaluate(button => {
+        const check = getComputedStyle(button, '::before');
+        return [check.content, check.visibility];
+      }), ['"✓"', 'visible']);
       await page.keyboard.press('Meta+z');
       await page.waitForFunction(() => document.querySelector('.tag-match')?.getAttribute('aria-pressed') === 'false');
       assert.deepEqual(await stored(id), []);
+      assert.equal(await desk.getByRole('status').textContent(), 'Removed “Perennials”.');
+      assert.equal(await tag('Perennials').evaluate(button => getComputedStyle(button, '::before').visibility), 'hidden');
       await field.fill('');
       assert.deepEqual(await visibleChips(), original);
       await page.keyboard.press('ArrowDown');
@@ -119,14 +139,26 @@ try {
       assert.deepEqual(await visibleChips(), original);
       await field.fill('Trash');
       await desk.getByRole('status').getByText('Use Move to Trash for this place.').waitFor();
+      await field.fill('Weekend work');
+      const add = tag('Add “Weekend work”');
+      await add.waitFor();
+      await page.keyboard.press('Tab');
+      assert.ok(await hasFocus(add), 'Tab goes from the field to Add when no chip matches');
+      await page.keyboard.press('Tab');
+      assert.ok(await hasFocus(done), 'Tab goes from Add to Done');
+      await page.keyboard.press('Tab');
+      assert.ok(await hasFocus(field), 'Done wraps while Add is shown');
       await create('Weekend work');
       assert.ok((await stored(id)).includes('Weekend work'));
+      assert.equal(await desk.getByRole('status').textContent(), 'Tagged “Weekend work”.');
       await page.screenshot({ path: join(output, key + '-tagged.png'), animations: 'disabled' });
       await page.keyboard.press('Escape');
       assert.equal(await opener.getAttribute('aria-expanded'), 'false');
       assert.equal(await opener.evaluate(button => button === document.activeElement), true);
       await open();
       assert.equal(await tag('Weekend work').getAttribute('aria-pressed'), 'true');
+      await page.keyboard.press('Meta+Enter');
+      await desk.waitFor({ state: 'hidden' });
       assert.deepEqual(errors, []);
       report.cases.push({ key, geometry, initial: original, stored: await stored(id), keyboardRing: true });
       console.log('PASS', key);

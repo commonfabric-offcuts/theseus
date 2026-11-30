@@ -8,12 +8,23 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
   Trash: 'Use Move to Trash for this place.' };
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 
-export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, isCurrent }) {
+export function openDossierTagPicker({ anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const root = doc.createElement('section');
   root.className = 'message-menu-list dossier-tag-picker';
   root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-label', 'Tags');
+  root.setAttribute('aria-labelledby', 'dossier-tag-title');
+  root.setAttribute('aria-describedby', 'dossier-tag-privacy');
+  const header = doc.createElement('header');
+  header.className = 'dossier-tag-header';
+  const title = doc.createElement('h2');
+  title.id = 'dossier-tag-title';
+  title.textContent = 'Tags';
+  const privacy = doc.createElement('p');
+  privacy.id = 'dossier-tag-privacy';
+  const showName = name => { privacy.textContent = `${name} · your tags in ${outcomeName}, only you see them`; };
+  showName(dossierName);
+  header.append(title, privacy);
   const field = doc.createElement('input');
   field.type = 'text';
   field.placeholder = 'Find or add a tag';
@@ -28,7 +39,19 @@ export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, is
   const status = doc.createElement('div');
   status.className = 'dossier-tag-status';
   status.setAttribute('role', 'status');
-  root.append(field, chips, add, status);
+  const done = doc.createElement('button');
+  done.type = 'button';
+  done.className = 'dossier-tag-done';
+  done.textContent = 'Done';
+  done.setAttribute('aria-keyshortcuts', 'Meta+Enter');
+  const shortcut = doc.createElement('kbd');
+  shortcut.setAttribute('aria-hidden', 'true');
+  shortcut.textContent = '⌘↵';
+  done.append(shortcut);
+  const footer = doc.createElement('footer');
+  footer.className = 'dossier-tag-footer';
+  footer.append(status, done);
+  root.append(header, field, chips, add, footer);
 
   const rows = new Map(), at = anchor.getBoundingClientRect();
   let closed = false, ready = false, reading = 0, timer, initial = [], highlighted, typed, undo, busy = false;
@@ -77,12 +100,15 @@ export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, is
     if (known) {
       known.tag = tag;
       known.button.textContent = tag.name;
+      known.button.setAttribute('aria-label', tag.name);
       known.button.setAttribute('aria-pressed', String(tag.applied));
       return known;
     }
     const button = doc.createElement('button');
     button.type = 'button';
+    button.className = 'dossier-tag-chip';
     button.textContent = tag.name;
+    button.setAttribute('aria-label', tag.name);
     button.setAttribute('aria-pressed', String(tag.applied));
     const row = { tag, button };
     rows.set(tag.key, row);
@@ -168,7 +194,7 @@ export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, is
           focus(field);
           showInitial();
         }
-        status.textContent = restoring ? 'Tag change undone.' : result.applied ? 'Tag added.' : 'Tag removed.';
+        status.textContent = `${result.applied ? 'Tagged' : 'Removed'} “${result.name}”.`;
       },
       refused: error => {
         if (!settle()) return;
@@ -186,14 +212,22 @@ export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, is
   }
 
   add.addEventListener('click', () => save(typed, true));
+  done.addEventListener('click', () => close(true));
   field.addEventListener('input', event => { if (!event.isComposing) change(); });
   field.addEventListener('compositionend', () => change());
   root.addEventListener('keydown', event => {
     event.stopPropagation();
     if (event.isComposing) return;
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' || event.key === 'Enter' && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
       close(true);
+      return;
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      const stops = [field, ...chips.querySelectorAll('button:not([hidden])'), ...(add.hidden ? [] : [add]), done];
+      const current = stops.indexOf(doc.activeElement), step = event.shiftKey ? -1 : 1;
+      focus(stops[(current + step + stops.length) % stops.length]);
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
@@ -226,8 +260,9 @@ export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, is
     const version = ++reading;
     ready = false;
     try {
-      const [tags, names] = await Promise.all([loadTags(), readNames('')]);
+      const [{ tags, name }, names] = await Promise.all([loadTags(), readNames('')]);
       if (!current() || version !== reading) return;
+      showName(name);
       const applied = tags.map(tag => ({ ...tag, applied: true }));
       initial = [...new Set([...applied, ...names.items].map(tag => learn(tag).tag.key))];
       ready = true;

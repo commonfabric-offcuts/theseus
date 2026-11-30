@@ -792,6 +792,8 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
   width:22rem;gap:.65rem;padding:.85rem;background:#252526;color:#f4f2ef;border-color:#525051;
   box-shadow:0 12px 38px rgb(0 0 0 / .35);
 }
+.dossier-tag-header h2{margin:0;font-size:1rem;font-weight:650}
+.dossier-tag-header p{margin:.25rem 0 0;font-size:.82rem;color:#ddd7da;overflow-wrap:anywhere}
 .dossier-tag-picker>input{
   width:100%;min-height:2.5rem;padding:.4rem .65rem;border:1px solid #666264;border-radius:.5rem;
   background:#1d1d1e;color:inherit;font:inherit;
@@ -808,9 +810,14 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 }
 .message-menu-list.dossier-tag-picker button:hover{background:#4a4649}
 .message-menu-list.dossier-tag-picker button[aria-pressed=true]{background:#254d3c;border-color:#7fb497;color:#f2fff5}
+.dossier-tag-chip::before{content:'✓';width:1em;flex:none;margin-right:.25em;visibility:hidden}
+.dossier-tag-chip[aria-pressed=true]::before{visibility:visible}
 .message-menu-list.dossier-tag-picker button.tag-match{border-color:#ded6d9}
 .dossier-tag-picker :is(input,button):focus-visible{outline:2px solid #e1cde4;outline-offset:2px}
 .dossier-tag-status{font-size:.82rem;line-height:1.45;color:#ddd7da}
+.dossier-tag-footer{display:flex;align-items:center;gap:.75rem}
+.dossier-tag-footer .dossier-tag-done{margin-left:auto;flex:none}
+.dossier-tag-done kbd{margin-left:.45rem;color:#ddd7da;font-size:.8em}
 .message-menu-list .menu-check{contain:inline-size;block-size:1.5rem;padding:.2rem .85rem;line-height:1rem;font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :root .message-menu-list button[aria-disabled=true],:root .message-menu-list.menu-sheet button[aria-disabled=true]:is(:hover,:focus,:active){background:transparent;color:var(--muted)}
 .notebook-drop-target{outline:2px solid var(--ink);outline-offset:2px;background:var(--soft)}
@@ -1086,6 +1093,7 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 :root .message-menu-list.dossier-tag-picker.menu-sheet button{min-height:44px}
 :root .message-menu-list.dossier-tag-picker.menu-sheet button:is(:hover,:focus,:active){background:#4a4649;color:inherit}
 :root .message-menu-list.dossier-tag-picker.menu-sheet button[aria-pressed=true]{background:#254d3c;color:#f2fff5}
+.dossier-tag-picker.menu-sheet .dossier-tag-done kbd{display:none}
 @media(max-width:760px){
   dialog#reader,dialog#reader[data-layout=wide]{top:var(--vv-top,0px);bottom:auto;height:var(--vv-height,100dvh);max-height:var(--vv-height,100dvh)}
   /* Stacked, the reply is never taller than what the header leaves (its row's minimum is the pane's, 0): past that it scrolls inside itself, as it can here, where its panels open in its flow rather than over the message; as the keyboard comes up it scrolls the field back into view (compose-bar.mjs), so no part of it goes past the screen and the Reader itself never scrolls. */
