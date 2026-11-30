@@ -33,13 +33,14 @@ import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
 import { foldInMotion, closeUp } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
+import { confirmTagPage } from './dossier-tag-folds.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
 // first message, else who wrote it, else its folded or earlier row.
 const LINES = [':scope > .stack-head', ':scope > .message-author', ':scope > .message-folded', ':scope > .message-earlier'];
 const lineOf = card => LINES.map(selector => card?.querySelector(selector)).find(line => line?.getClientRects().length) ?? card;
 const NOTE_FOLD = 'Fold saved; your private note keeps this message whole';
-const FIELD = { 'stack.level': 'level', 'stack.aside': 'aside', 'stack.trash': 'trash', 'message.star': 'star', 'message.deal': 'deal', 'message.fold': 'fold', 'message.fold_through': 'fold', 'stack.place': 'place', 'stack.name': 'name', 'stack.join': 'join' };
+const FIELD = { 'stack.level': 'level', 'stack.aside': 'aside', 'stack.trash': 'trash', 'stack.tag': 'tag', 'message.star': 'star', 'message.deal': 'deal', 'message.fold': 'fold', 'message.fold_through': 'fold', 'stack.place': 'place', 'stack.name': 'name', 'stack.join': 'join' };
 // Feed and rail commands share the same revision fence and envelope.
 export function stackActEnvelope({ instanceId, authority, kind, item, args, operationId = crypto.randomUUID() }) {
   const field = FIELD[kind];
@@ -90,6 +91,7 @@ const DOING = {
   'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
   'stack.aside': args => args.through === null ? 'bringing back' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
+  'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
   'message.deal': () => 'marking as dealt with',
   'message.fold': args => args.folded ? 'folding' : 'unfolding',
@@ -543,6 +545,19 @@ export class StackFeed {
     sent.then(result => committed?.(result), error => this.failed({ kind, item, args, committed }, error, true));
     return sent;
   }
+  tagDossier(item, tag, applied, { committed, refused, pending }) {
+    const kind = 'stack.tag', args = { name: tag.name, applied };
+    const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind,
+      item: { id: item.id, acts: { tag_revision: tag.tag_revision } }, args });
+    const sent = this.chain.then(() => this.send(kind, item, args, envelope));
+    this.chain = sent.catch(() => {});
+    sent.then(committed, error => {
+      if (error instanceof ActFailure) {
+        if (waiting(error)) pending();
+        this.failed({ kind, item, args, committed, refused }, error, true);
+      } else refused(error);
+    });
+  }
   // An act that did not commit (docs/reply-stacks.md, "When an answer is lost").
   // One not settled is kept and said as such, by its act and its card, until
   // Core answers it. The acts are read again the first time, so the card shows
@@ -559,7 +574,10 @@ export class StackFeed {
       this.doubts.set(op, { ...act, envelope: error.envelope, after: contact.answered, out: false }); this.listen();
       if (!QUIET.has(act.kind)) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
-    } else if (!QUIET.has(act.kind)) this.answered(op, notSaved(what, notTaken(error)), 'acts');
+    } else {
+      if (!QUIET.has(act.kind)) this.answered(op, notSaved(what, notTaken(error)), 'acts');
+      act.refused?.(error);
+    }
     if (first || !why || why === 'unreached') this.reread();
   }
   // Each act not settled goes again, as it was made, once Theseus has answered
@@ -657,6 +675,7 @@ export class StackFeed {
         this.archiveReads.delete(envelope.operation_id);
       throw new ActFailure(envelope, { receipt });
     }
+    if (kind === 'stack.tag') return receipt.result;
     if (clearing) {
       if (!archiveReadConfirmed(receipt, envelope, item.topic_id))
         throw new ActFailure(envelope, { receipt });
@@ -1314,6 +1333,15 @@ export class StackFeed {
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
+      readTags: this.archiveTopic && this.readNamed ? async (tag, cursor) => {
+        const topicId = this.archiveTopic;
+        const page = checkedView(await this.readNamed(tag ? 'dossier_tagged' : 'dossier_topic_tags', {
+          topic_id: topicId, ...(tag ? { name: tag.name } : {}), ...(cursor === null ? {} : { cursor }),
+        }), this.instanceId);
+        if (page.topic_id !== topicId || tag && page.key !== tag.key) throw Error('Could not confirm the tagged dossiers.');
+        return confirmTagPage(page, { dossier: Boolean(tag), previous: cursor });
+      } : null,
+      openTagged: id => this.landArchive(id, false),
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = 24;
         const page = checkedView(await this.readNamed('dossier_trash', {
@@ -1338,6 +1366,7 @@ export class StackFeed {
             page.next_cursor !== null && !Array.isArray(page.next_cursor) ||
             page.remaining !== null && (!Number.isSafeInteger(page.remaining) || page.remaining < 0))
           throw Error('Could not confirm the archived dossiers.');
+        if (page.tag_folds !== undefined) confirmTagPage(page.tag_folds, { limit: 6 });
         return page;
       } : null,
       moveToTrash: stack => this.trashStack(stack),

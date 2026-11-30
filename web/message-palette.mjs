@@ -3,7 +3,7 @@ import {glyph} from './glyphs.mjs';
 const keyOf=item=>item.key??item.label;
 const pressed=new Set(['Unstar','Mark read','Bring back']);
 const keyItems=new Set(['fold','fold-stack','open-stack','level','move-up','move-down','join-up','join-down','undo','reset','moves']);
-const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Start a topic from this','Start a new dossier','Add to pipeline','Move to topic…','Withdraw question','Show full message','split'];
+const rowOrder=['Copy text','Ask for update','cover-refresh','Edit','Tags…','Start a topic from this','Start a new dossier','Add to pipeline','Move to topic…','Withdraw question','Show full message','split'];
 const families=[['fold',['fold','fold-stack','open-stack','level']],['move',['move-up','move-down']],['join',['join-up','join-down']],['',['undo','reset','moves']]];
 const short={reset:'reset place',moves:'move or join…'};
 
