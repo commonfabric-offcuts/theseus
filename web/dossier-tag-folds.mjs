@@ -69,7 +69,7 @@ class TagFold {
     this.notice.setAttribute('role', 'status');
     this.more = element(doc, 'button', 'archive-shelf-more tag-fold-more');
     this.more.type = 'button';
-    this.more.onclick = () => this.load(this.failed === 'refresh');
+    this.more.onclick = () => this.load(this.failed === 'reread');
     this.root.append(this.summary, this.rows, this.notice, this.more);
     this.root.ontoggle = () => {
       if (!this.root.open) this.reset();
@@ -137,7 +137,7 @@ class TagFold {
         this.reset();
         this.attempt = attempt;
       }
-      this.failed = refresh ? 'refresh' : 'page';
+      this.failed = refresh ? 'reread' : 'page';
     } finally {
       if (this.attempt === attempt) {
         this.attempt = null;
@@ -150,7 +150,7 @@ class TagFold {
           (rowControl(this.rows.lastElementChild) ?? this.summary).focus({ preventScroll: true });
         }
         if (attempt.again) this.load(true);
-        if (attempt.more) this.load(this.failed === 'refresh');
+        if (attempt.more) this.load(this.failed === 'reread');
       }
     }
   }
