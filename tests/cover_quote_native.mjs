@@ -104,8 +104,8 @@ try {
   assert.equal(await field.inputValue(), opening);
   const label = composer.locator('.cover-quote-attribution');
   assert.equal(await label.textContent(), attribution);
-  assert.equal(await label.evaluate(node => node.nextElementSibling === node.parentElement.querySelector('textarea') &&
-    !node.isContentEditable), true);
+  assert.equal(await label.evaluate((node, fieldId) => node.nextElementSibling?.id === fieldId &&
+    !node.isContentEditable, `reply-${root}-writing-body`), true);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await field.evaluate(node => node.scrollTop), 0, 'the composer opens with the attribution visible');
   await page.screenshot({ path: artifact + '/inline-cover-quote.png' });

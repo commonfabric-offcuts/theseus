@@ -162,7 +162,7 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     const source = lit && coverQuoteSource(lit.words);
     const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
       available(source) && host.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
-    if (!picked && !hover) return;
+    if (!field && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (picked) choose(words, picked);
     else if (hover && returning) { clear(); choose(hover.words, hover.excerpt); }
