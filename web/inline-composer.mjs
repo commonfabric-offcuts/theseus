@@ -254,7 +254,7 @@ export class InlineComposer {
   chooseKind(kind, { fromStrip = false } = {}) {
     if ((!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
-    const switchedField = (this.mode === 'search') !== (kind === 'search');
+    const previousField = this.mainField();
     this.mode = kind;
     if (kind !== 'search' && kind !== 'conversation') this.kind = kind;
     this.bar.close(); this.images?.close(); this.input?.mentions?.close();
@@ -265,7 +265,8 @@ export class InlineComposer {
       this.callbacks.openConversation?.();
     }
     this.paintStatus();
-    if (!fromStrip && (switchedField || this.hostedReplyField)) this.mainField().focus({ preventScroll: true });
+    const field = this.mainField();
+    if (!fromStrip && (field !== previousField || this.hostedReplyField)) field.focus({ preventScroll: true });
     return true;
   }
   recoverConversationWriting() {
@@ -359,6 +360,7 @@ export class InlineComposer {
     if (published && this.sheet.open && !this.dossier) {
       const { api, bootstrap, seen, actorName, displayRules, live, replyRegistry } = this.callbacks.conversation;
       this.dossier = new SheetDossier({ host: this.$('sheet-dossier'), api, bootstrap, seen, actorName, displayRules, live, replyRegistry,
+        modeTab: event => pencilModeTab(event, this),
         current: () => this.sheet.open && this.mode === 'conversation' && this.root.isConnected && !this.root.hidden && this.admits() &&
           !this.presentation.sourceUnavailable && !this.presentation.availabilityUnconfirmed && !this.editor.authorityRecovery });
     }

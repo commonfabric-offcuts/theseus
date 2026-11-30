@@ -21,7 +21,7 @@ export function conversationReadThrough(api, bootstrap) {
 // The confirmed post owns this snapshot. Opening and closing the sheet
 // changes visibility, while New question discards the snapshot.
 export class SheetDossier {
-  constructor({ host, api, bootstrap, current, seen, actorName, displayRules, live, replyRegistry }) {
+  constructor({ host, api, bootstrap, current, seen, actorName, displayRules, live, replyRegistry, modeTab }) {
     Object.assign(this, { host, api, bootstrap, current, seen, actorName, displayRules, live });
     this.document = host.ownerDocument;
     this.window = this.document.defaultView;
@@ -30,7 +30,7 @@ export class SheetDossier {
     this.scroll = host.querySelector('[data-dossier-scroll]');
     this.cards = host.querySelector('[data-dossier-cards]');
     this.more = host.querySelector('[data-dossier-more]');
-    this.reply = new SheetDossierReply({ host, api, bootstrap, current, replyRegistry,
+    this.reply = new SheetDossierReply({ host, api, bootstrap, current, replyRegistry, modeTab,
       name: actorName, sent: () => this.refresh() });
     this.observe = () => this.noteRead();
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
@@ -140,6 +140,8 @@ export class SheetDossier {
         this.lastSeq = Math.max(this.lastSeq, page.commit_seq ?? 0);
       }
       this.add(page.items, rootId, cursor !== null);
+      await this.reply.checkSource(this.entries, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' });
+      if (this.flight !== flight || !this.current()) return;
       if (cursor !== null || !this.paged) {
         this.paged ||= cursor !== null;
         this.cursor = page.next_cursor ?? null;

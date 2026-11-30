@@ -38,9 +38,9 @@ async function verify(context, facts, run) {
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => run.errors.push(error.message));
   const label = run.route === 'workspace=w1' ? 'Outcome' : 'Topic';
-  const key = ['156', label, run.width, run.theme, run.removal ? 'removed' : 'reply'].join('-');
-  const offlineReceipt = label === 'Topic' && run.width === 390 && run.theme === 'light' && !run.removal;
-  const flood = label === 'Outcome' && run.width === 390 && run.theme === 'dark';
+  const key = ['156', label, run.width, run.theme, run.repair ?? (run.removal ? 'removed' : 'reply')].join('-');
+  const offlineReceipt = label === 'Topic' && run.width === 390 && run.theme === 'light' && !run.removal && !run.repair;
+  const flood = label === 'Outcome' && run.width === 390 && run.theme === 'dark' && !run.repair;
   const writes = [];
   let published = null;
   await page.route('**/api/command', async route => {
@@ -69,6 +69,12 @@ async function verify(context, facts, run) {
   const post = await (await posted).json();
   assert.equal(post.status, 'committed');
   const root = post.result.message_id;
+  if (run.repair === 'scope') {
+    for (let n = 0; n < 12; n++) {
+      const receipt = await facts.command('message.post', key + '-bump-' + n, { topic_id: facts.topic }, { body: 'Separate Conversation update ' + n });
+      assert.equal(receipt.status, 'committed');
+    }
+  }
   const answer = (suffix, body) => control({ method: 'agent_message', operation_id: key + '-' + suffix,
     topic_id: facts.topic, whole_topic: true, body, post_args: { reply_to: root, part: true,
       reply_without_quote: 'The whole question is relevant.', addressees: [facts.actor], intent: 'tell' } });
@@ -111,7 +117,32 @@ async function verify(context, facts, run) {
   assert.ok(writes.some(request => request.kind === 'draft.save' && request.args.topic_id === facts.topic &&
     request.args.source_ref.id === parentId && request.args.body === words));
 
+  if (run.repair === 'tabs') {
+    const selected = () => reply.evaluate(field => [field.selectionStart, field.selectionEnd, field.selectionDirection]);
+    await reply.evaluate(field => field.setSelectionRange(2, 7, 'backward'));
+    const before = await selected();
+    const mode = name => sheet.getByRole('tab', { name, exact: true });
+    await reply.press('Tab');
+    assert.equal(await mode(label === 'Topic' ? 'Dossier' : 'Search').getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await mode('Conversation').getAttribute('aria-selected'), 'true');
+    assert.deepEqual(await selected(), before);
+    await reply.press('Shift+Tab');
+    assert.equal(await mode('Search').getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('Tab');
+    await reply.waitFor();
+    assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true);
+    assert.deepEqual(await selected(), before);
+    assert.equal(await reply.inputValue(), words);
+  }
+
   if (run.removal) {
+    if (run.repair === 'off-page') {
+      for (let n = 1; n <= 12; n++) await answer('beyond-' + n, 'Another message ' + n);
+      await dossier.getByText('Another message 12', { exact: true }).waitFor();
+      assert.equal(await dossier.getByText(pinnedWords, { exact: true }).count(), 0);
+      await page.waitForFunction(() => !document.querySelector('.sheet-dossier-reply button').disabled);
+    }
     const removed = await facts.command('message.retract', key + '-retract', { message_id: parentId }, {});
     assert.equal(removed.status, 'committed');
     await status.getByText('The reply’s message is unavailable. Saved writing is kept.', { exact: true }).waitFor();
@@ -127,9 +158,11 @@ async function verify(context, facts, run) {
   assert.match(await target.innerText(), /north gate was shut early/);
   assert.equal(await reply.inputValue(), words);
   const capture = out + '/' + label + ' saved reply ' + run.width + ' ' + run.theme + '.png';
-  await reply.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: capture, animations: 'disabled' });
-  captures.push(capture);
+  if (!run.repair) {
+    await reply.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: capture, animations: 'disabled' });
+    captures.push(capture);
+  }
 
   await page.keyboard.press('Escape');
   await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
@@ -155,10 +188,20 @@ async function verify(context, facts, run) {
   assert.equal(message.reply_to, parentId);
   assert.equal(message.topic_id, facts.topic);
   assert.equal(message.body, words);
+  if (run.repair === 'scope') {
+    const { topic } = await facts.api.view('topic', { topic_id: 't1' });
+    assert.ok(published.result.topic.version > topic.version + 1, 'Conversation has a higher topic version than the source');
+    await page.keyboard.press('Escape');
+    await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+    const arrival = 'The source topic received its next live message.';
+    const received = await facts.command('message.post', key + '-source-arrival', { topic_id: 't1' }, { body: arrival });
+    assert.equal(received.status, 'committed');
+    await page.locator('#messages .message-preview').getByText(arrival, { exact: true }).waitFor();
+  }
   const requests = writes.filter(request => request.kind === 'message.send');
   assert.equal(new Set(requests.map(request => request.operation_id)).size, 1, 'one frozen send identity');
   assert.equal(await reply.count(), 0, 'the confirmed reply form gives way to its status');
-  await dossier.getByRole('article').filter({ hasText: 'I’ll use the south gate.' }).waitFor();
+  if (run.repair !== 'scope') await dossier.getByRole('article').filter({ hasText: 'I’ll use the south gate.' }).waitFor();
   assert.deepEqual(run.errors, []);
   run.sourceId = parentId;
   run.publishedId = messageId;
@@ -172,14 +215,19 @@ try {
   const variants = process.env.AIM_ONE_REPLY_CASE
     ? [[390, 'light', 'topic=t1']]
     : [390, 1280].flatMap(width => ['light', 'dark'].flatMap(theme => ['topic=t1', 'workspace=w1'].map(route => [width, theme, route])));
-  for (const [width, theme, route, removal] of [...variants, [390, 'light', 'workspace=w1', true]]) {
+  const repairs = [[1280, 'light', 'topic=t1', false, 'scope'], [390, 'dark', 'workspace=w1', true, 'off-page'],
+    [1280, 'dark', 'topic=t1', false, 'tabs'], [1280, 'light', 'workspace=w1', false, 'tabs']];
+  const cases = process.env.AIM_REPLY_REPAIR_ONLY ? repairs : [...variants, [390, 'light', 'workspace=w1', true], ...repairs];
+  for (const [width, theme, route, removal, repair] of cases) {
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
       colorScheme: theme, hasTouch: width === 390, reducedMotion: 'reduce' });
-    const run = { width, theme, route, removal: Boolean(removal), errors: [] };
+    const run = { width, theme, route, removal: Boolean(removal), repair, errors: [] };
     runs.push(run);
     try { await verify(context, facts, run); run.passed = true; }
+    catch (error) { run.failure = error.message; }
     finally { await context.close(); }
   }
+  assert.ok(runs.every(run => run.passed), JSON.stringify(runs.filter(run => !run.passed).map(({ repair, route, failure }) => ({ repair, route, failure }))));
 } finally {
   try { if (browser) await browser.close(); }
   finally {

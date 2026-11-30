@@ -744,9 +744,11 @@ function changed(editor) {
   else inline?.dossier?.paintReply();
   cardReplies?.paint(editor);
   invalidateComparison(editor);
+  // The hosted Conversation reply can belong to a different topic than this page.
+  if (editor.context.topicId !== topic?.id) return;
   const version = registry.localTopicVersion(editor);
   if (version > localEffectVersion) {
-    if (editor.context.topicId === topic?.id) releaseTopArrivals();
+    releaseTopArrivals();
     localEffectVersion = version; freshness?.invalidate('topic', version); freshness?.request();
   }
 }

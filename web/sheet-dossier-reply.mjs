@@ -1,4 +1,4 @@
-import { checkedView } from './freshness.mjs';
+import { checkedView, readFailure } from './freshness.mjs';
 import { replyTarget } from './reply-target.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -20,7 +20,7 @@ const hasOtherWriting = editor => {
 // The hosted dossier owns the choice of parent. The registry owns every
 // version and operation of the reply to that parent.
 export class SheetDossierReply {
-  constructor({ host, api, bootstrap, current, replyRegistry, name, sent }) {
+  constructor({ host, api, bootstrap, current, replyRegistry, modeTab, name, sent }) {
     Object.assign(this, { host, api, bootstrap, current, replyRegistry, name, sent });
     this.open = host.querySelector('[data-dossier-reply]');
     this.form = host.querySelector('form');
@@ -36,7 +36,7 @@ export class SheetDossierReply {
         choice.registry.edited(editor).catch(error => this.error(choice, error));
       } });
     this.field.addEventListener('keydown', event => {
-      if (input.writingKey(event) || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (input.writingKey(event) || modeTab?.(event) || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Enter' && event.metaKey && !event.repeat) {
         event.preventDefault();
         if (!this.sendButton.disabled) this.send();
@@ -54,6 +54,29 @@ export class SheetDossierReply {
     this.sentWords = '';
   }
 
+  // A page can omit the pinned parent because newer replies filled it.
+  // Refresh that one source while open so a retraction can stop the editor
+  // without moving the draft to whichever message came next.
+  async checkSource(entries, options) {
+    const choice = this.choice, posted = this.posted;
+    if (!choice?.editor || !this.current()) return;
+    const shown = entries.get(choice.item.id)?.item;
+    if (shown) {
+      choice.sourceState = canReply(shown) ? 'available' : 'unavailable';
+      return;
+    }
+    const ref = { kind: 'message', id: choice.item.id };
+    let state;
+    try {
+      const source = checkedView(await this.api.view('source', ref, options), this.bootstrap.instance_id);
+      state = sourceMatches(source, ref, posted, this.bootstrap.instance_id) ? 'available' : 'unavailable';
+    } catch (error) {
+      state = readFailure(error).kind === 'forbidden' ? 'unavailable' : 'unconfirmed';
+    }
+    if (this.choice === choice && this.posted === posted && this.current() && !options.signal.aborted)
+      choice.sourceState = state;
+  }
+
   paint(entries = this.entries) {
     this.entries = entries;
     this.latest = null;
@@ -61,9 +84,9 @@ export class SheetDossierReply {
       if (!this.latest || item.seq > this.latest.seq) this.latest = item;
     }
     const choice = this.choice;
-    const { editor, presentation, registry, item, busy, error } = choice ?? {};
+    const { editor, presentation, registry, item, busy, error, sourceState } = choice ?? {};
     const shown = entries.get(item?.id)?.item;
-    const available = entries.size && (!shown || canReply(shown));
+    const available = entries.size && (shown ? canReply(shown) : sourceState === 'available');
     const pending = pendingReply(editor);
     if (!busy && choice?.attempt?.status === 'confirmed' && !choice.attempt.detached && !editor.draft.body) {
       this.finish();
@@ -92,7 +115,9 @@ export class SheetDossierReply {
         if (!pending && editor?.draft.caret) this.field.setSelectionRange(editor.draft.caret.start, editor.draft.caret.end);
       }
     }
-    const words = !choice ? this.sentWords : !available ? 'The reply’s message is unavailable. Saved writing is kept.' :
+    const unavailable = sourceState === 'unconfirmed' ? 'The reply’s message could not be checked. Saved writing is kept.' :
+      'The reply’s message is unavailable. Saved writing is kept.';
+    const words = !choice ? this.sentWords : !available ? unavailable :
       error || (busy ? 'Sending reply…' : !editor ? 'Reading reply draft…' : pending ? 'Checking whether the reply was sent…' :
       blocked ? 'Continue this saved reply in Conversation.' : editor.draft.body ? registry.status(editor) : '');
     if (this.status.textContent !== words) this.status.textContent = words;
@@ -123,6 +148,7 @@ export class SheetDossierReply {
       p.hidden = false;
       choice.presentation = p;
       choice.editor = editor;
+      choice.sourceState = 'available';
       choice.attempt = pendingReply(editor);
       choice.excerpt = target.excerpt;
       this.paint();
