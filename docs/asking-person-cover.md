@@ -68,8 +68,10 @@ and cover revision; a new root uses null/0. A changed root or stale cover refuse
 the entire act. The linked wait records the generated question message, source
 revision 1, addressed person and publication root in schema 54. Existing asks
 have no link rows and retain their legacy meaning; migration never reinterprets
-them. Downgrade refuses once any link exists, even settled. Message edits do
-not retarget or rewrite the linked question. Private asks remain forbidden.
+them. Downgrade refuses once any link exists, even settled. A wording edit
+advances active linked waits to the saved message revision in the edit
+transaction. The question metadata and choice positions are retained.
+Private asks remain forbidden.
 
 In the same transaction Core appends cover waits, retaining existing stands,
 payload and independent owner waits. Linked waits carry `ask_id`, `revision`,
@@ -92,16 +94,22 @@ Private answer ids/words never enter public cover history.
 `expected.message_revision` (the revision displayed with the choices), and
 `args.ordinal` (the zero-based position in the addressed person's options).
 Core requires the addressed human, a still-active linked wait, and a revision
-that matches both the current Ask and the linked question. Editing the Ask
-leaves its existing wait in place for a written answer. An explicit go-ahead
-or a record-owned decision keeps its existing settlement path.
+that matches both the current Ask and the linked question. A press made
+against an earlier revision is refused. A refreshed Ask uses the advanced
+choice revision. For older edits whose choice revision is still stale, the
+card and cover show the options as muted text and offer Other… to write an
+answer.
+An explicit go-ahead or a record-owned decision keeps its existing settlement
+path.
 
 Core publishes the stored option verbatim as the person's public reply to the
 Ask, using ordinary reply delivery and exact settlement. The result names the
 Ask and topic in `message_id` and `topic_id` and includes
 `choice: {reply_id, option, ordinal}`. The existing link's JSON stores that
-same `choice` in the same transaction. If ordinary reply removal reopens the
-wait, the active link carries the original question without the choice.
+same `choice` in the same transaction. A wording edit preserves that answer's
+recorded question revision. If ordinary reply removal reopens the wait, the
+active link carries the question at the current message revision and clears
+the previous choice.
 
 An exact operation replay returns its original receipt. A new press for an
 inactive wait, an outdated revision or an invalid position is refused before

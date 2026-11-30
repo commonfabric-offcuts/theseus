@@ -784,6 +784,7 @@ class MessageEdit:
         echo = write_edit_echo(db, message["id"], number, edited_ms, now_words, body)
         db.execute("INSERT INTO message_revisions(message_id,revision,author_id,operation_id,body,edited_ms,edit_echo) VALUES (?,?,?,?,?,?,?)",
                    (message["id"], number, actor, envelope["operation_id"], body, edited_ms, echo))
+        linked_cover = self._revise_linked_ask(db, actor, message["id"], number)
         # The holder's Save ends the edit session and releases the hold before any correction is queued, so released
         # deliveries are pending again when the corrections run. Any other Save leaves the session as it is.
         session = db.execute("SELECT * FROM message_edit_sessions WHERE message_id=?", (message["id"],)).fetchone()
@@ -828,6 +829,7 @@ class MessageEdit:
         refresh_version = self._complete_refresh(db, actor, message, "message_refresh", number)
         return (dict(result, corrections=len(exposed), unread_again=unread_again),
                 [{"kind": "message", "id": message["id"], "version": number}] +
+                linked_cover +
                 ([{"kind": "acts", "id": message["topic_id"], "version": refresh_version}] if refresh_version else []))
 
     def _unread_again(self, db, message, readers, revision):

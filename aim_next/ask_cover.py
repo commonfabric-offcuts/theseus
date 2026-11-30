@@ -136,6 +136,22 @@ class AskCover:
         version = self._record_act(db, 'cover', root, '', actor, value, current + 1)
         return [{'kind': 'acts', 'id': root['topic_id'], 'version': version}]
 
+    def _revise_linked_ask(self, db, actor, ask_id, revision):
+        links = db.execute('SELECT root_id,actor_id FROM ask_cover_links WHERE ask_id=? AND active=1',
+                           (ask_id,)).fetchall()
+        if not links:
+            return []
+        db.execute("UPDATE ask_cover_links SET value=json_set(value,'$.revision',?) WHERE ask_id=? AND active=1",
+                   (revision, ask_id))
+        root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?',
+                          (links[0]['root_id'],)).fetchone()
+        readers = {link['actor_id'] for link in links}
+        value = stored_value(self._act_value(db, root['id'], 'cover', ''))
+        for wait in value['waiting']:
+            if wait.get('ask_id') == ask_id and wait.get('actor_id') in readers:
+                wait['revision'] = revision
+        return self._write_linked_cover(db, actor, root, value)
+
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None):
         # actor identifies the person asked. Withdrawal is the asker's act,
         # while the ordinary answer/recovery path belongs to that person.
@@ -147,9 +163,10 @@ class AskCover:
         question = row['value']
         if active:
             waiting = json.loads(question)
-            if 'choice' in waiting:
-                del waiting['choice']
-                question = _json(waiting)
+            waiting.pop('choice', None)
+            waiting['revision'] = db.execute('SELECT coalesce(max(revision),1) FROM message_revisions WHERE message_id=?',
+                                             (ask_id,)).fetchone()[0]
+            question = _json(waiting)
         db.execute('UPDATE ask_cover_links SET active=?,value=? WHERE ask_id=? AND actor_id=?',
                    (int(active), question, ask_id, actor))
         root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?', (row['root_id'],)).fetchone()

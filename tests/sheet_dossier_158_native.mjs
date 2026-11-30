@@ -180,7 +180,7 @@ async function verify(context, facts, run) {
     }
     const revised = 'Which trail should we walk together?';
     const edit = await control({ method: 'agent_edit', sender: facts.agent, operation_id: key + '-revised-ask',
-      message_id: askId, body: '> This follows up on the whole dossier.\n\n' + revised });
+      message_id: askId, legacy_ask_revision: true, body: '> This follows up on the whole dossier.\n\n' + revised });
     assert.equal(edit.status, 'committed', JSON.stringify(edit));
     const edited = await facts.api.view('source', { source_ref: { kind: 'message', id: askId } });
     assert.equal(edited.revision, 2);
