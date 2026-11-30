@@ -739,7 +739,7 @@ class Conversation:
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(OPEN_LIST_SIZE, _page_size(args))
         roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")))
-        items = open_list_items(db, actor, topic["id"], roots[:limit], self._iter_waiting_asks(db, topic, actor))
+        items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                 "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}

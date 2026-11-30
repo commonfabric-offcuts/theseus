@@ -18,6 +18,7 @@ const dossierRow = row => row && text(row.message_id) && row.message_id && row.r
 export function confirmTagPage(page, { limit = 24, dossier = false, previous = null } = {}) {
   const next = page?.next_cursor, count = page?.next_count;
   if (!Array.isArray(page?.items) || page.items.length > limit || !page.items.every(dossier ? dossierRow : tagRow) ||
+      dossier && (!Number.isSafeInteger(page.commit_seq) || page.commit_seq < 0) ||
       !Number.isSafeInteger(count) || count < 0 || count > 24 || (next === null) !== (count === 0) ||
       next !== null && (dossier ? !Number.isSafeInteger(next) || next <= 0 || previous !== null && next >= previous
         : !tagCursor(next) || previous && JSON.stringify(next) === JSON.stringify(previous)))
@@ -72,7 +73,7 @@ class TagFold {
       this.summary.focus({ preventScroll: true });
     this.stopWatching();
     for (const item of this.items?.values() ?? []) this.forget(item);
-    Object.assign(this, { cursor: null, countNext: 0, depth: 0, failed: null, attempt: null });
+    Object.assign(this, { cursor: null, countNext: 0, depth: 0, readAt: -1, failed: null, attempt: null });
     this.items = new Map();
     this.rows.replaceChildren();
     this.paint();
@@ -96,8 +97,8 @@ class TagFold {
       box.right > Math.max(0, rail?.left ?? 0) && box.left < Math.min(view.innerWidth, rail?.right ?? view.innerWidth);
   }
 
-  refresh() {
-    if (!this.shown()) return;
+  refresh(at = Infinity) {
+    if (!this.shown() || this.readAt >= at) return;
     if (!this.onScreen()) {
       const Observer = this.doc.defaultView.IntersectionObserver;
       if (!this.watcher && Observer) {
@@ -109,13 +110,13 @@ class TagFold {
       return;
     }
     this.stopWatching();
-    this.load(true);
+    this.load(true, at);
   }
 
-  async load(refresh = false) {
+  async load(refresh = false, at = Infinity) {
     if (!this.shown()) return;
     if (this.attempt) {
-      if (refresh) this.attempt.again = true;
+      if (refresh) this.attempt.again = Math.max(this.attempt.again ?? -1, at);
       else if (this.attempt.refresh) this.attempt.more = true;
       return;
     }
@@ -129,12 +130,15 @@ class TagFold {
     try {
       const pages = [];
       const limit = refresh ? Math.max(1, this.depth) : 1;
+      // Every loaded row must cover the unread snapshot before a reread can be skipped.
+      let readAt = refresh || !this.depth ? Infinity : this.readAt;
       let cursor = refresh ? null : this.cursor;
       do {
         if (refresh && !this.onScreen()) { this.refresh(); return; }
         const page = await this.read(cursor);
         if (!current()) return;
         pages.push(page);
+        readAt = Math.min(readAt, page.commit_seq ?? -1);
         cursor = page.next_cursor;
       } while (cursor !== null && pages.length < limit);
       await this.afterRead();
@@ -149,6 +153,7 @@ class TagFold {
       }
       if (refresh) for (const [key, row] of this.items) if (!items.has(key)) this.forget(row);
       this.items = items;
+      this.readAt = readAt;
       this.cursor = cursor;
       this.countNext = pages.at(-1).next_count;
       this.depth = refresh ? Math.max(this.depth, pages.length) : this.depth + pages.length;
@@ -172,7 +177,7 @@ class TagFold {
         } else if (hadMore && this.more.hidden) {
           (rowControl(this.rows.lastElementChild) ?? this.summary).focus({ preventScroll: true });
         }
-        if (attempt.again) this.refresh();
+        if (attempt.again !== undefined) this.refresh(attempt.again);
         if (attempt.more) this.load(this.failed === 'reread');
       }
     }
@@ -241,6 +246,11 @@ export class DossierTagFolds {
     const { name, count, count_more: more } = fold.tag;
     detailText(fold.title, name);
     detailText(fold.count, more ? '100+' : String(count));
+  }
+
+  refreshRows(at) {
+    for (const fold of this.folds.values()) fold.refresh(at);
+    for (const row of this.more?.items.values() ?? []) this.foldNodes.get(row)?.refresh(at);
   }
 
   foldFor(tag, row = null) {

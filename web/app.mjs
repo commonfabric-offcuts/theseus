@@ -5234,6 +5234,7 @@ async function initialize() {
     shown: () => registry.current?.source?.source_ref?.kind === 'memory',
     owners: { sections: dirty => outcomeScope.load(dirty), conversation: loadConversation, marks: loadMarks,
       unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
+      tagRows: () => stackFeed?.shelf?.tags?.refreshRows(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();
         participantsPanel?.paint(); return true;

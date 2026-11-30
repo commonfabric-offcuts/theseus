@@ -15,11 +15,12 @@ from .standing_conversation import is_conversation
 
 def held_ask(db, topic_id, writer):
     """The id of an ask in topic_id to writer that an open record still needs, or None."""
+    # Start from open records so this lookup never walks the topic's messages.
     rows = db.execute(
         "SELECT r.ask_message_id FROM outcome_target_revisions r INDEXED BY held_target_asks "
-        "JOIN messages m ON m.id=r.ask_message_id WHERE r.outcome IS NULL AND r.ask_message_id IS NOT NULL AND m.topic_id=? "
+        "CROSS JOIN messages m ON m.id=r.ask_message_id WHERE r.outcome IS NULL AND r.ask_message_id IS NOT NULL AND m.topic_id=? "
         "UNION ALL SELECT e.ask_message_id FROM pipeline_stage_entries e INDEXED BY held_stage_asks "
-        "JOIN messages m ON m.id=e.ask_message_id WHERE e.ask_message_id IS NOT NULL AND e.left_ms IS NULL AND m.topic_id=?",
+        "CROSS JOIN messages m ON m.id=e.ask_message_id WHERE e.ask_message_id IS NOT NULL AND e.left_ms IS NULL AND m.topic_id=?",
         (topic_id, topic_id)).fetchall()
     for (message_id,) in rows:
         addressees = db.execute("SELECT addressees FROM messages WHERE id=?", (message_id,)).fetchone()[0]

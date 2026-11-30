@@ -241,6 +241,22 @@ try {
       await page.screenshot({ path: join(output, label + '-tag-folds.png'), animations: 'disabled' });
 
       await activate(gardenSummary);
+      if (label === '1280-light') {
+        const row = garden.locator(`a[data-tag-dossier="${withCover}"]`);
+        const count = row.locator('.open-dossier-unread');
+        const card = page.locator(`#messages .message-card[data-id="${coverReply.message_id}"]`);
+        const menu = page.getByRole('menu', { name: 'This message' });
+        await row.scrollIntoViewIfNeeded();
+        assert.equal(await count.textContent(), '');
+        await card.click({ button: 'right' });
+        await menu.getByRole('menuitemcheckbox', { name: 'Mark unread', exact: true }).click();
+        await count.filter({ hasText: /^1$/ }).waitFor();
+        await page.screenshot({ path: join(output, label + '-mark-unread.png'), animations: 'disabled' });
+        await card.click({ button: 'right' });
+        await menu.getByRole('menuitemcheckbox', { name: 'Mark read', exact: true }).click();
+        await count.filter({ hasText: /^$/ }).waitFor({ state: 'attached' });
+        report.markUnreadAndRead = true;
+      }
       if (label === '390-dark') {
         const id = roots[2];
         const row = garden.locator(`a[data-tag-dossier="${id}"]`);
