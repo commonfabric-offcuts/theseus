@@ -50,7 +50,7 @@ const path = (rect, end) => {
 export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
-  constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null,
+  constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
     readTags = null, openTagged = null, allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
@@ -79,7 +79,7 @@ export class ArchiveShelf {
       this.root.append(this.tags.root);
     }
     if (readTrash) {
-      this.trash = new ArchiveTrash({ doc, read: readTrash, afterRead, act: trashAction, folded: () => this.trashFolded() });
+      this.trash = new ArchiveTrash({ doc, read: readTrash, readCounts: readTrashCounts, afterRead, act: trashAction, folded: () => this.trashFolded() });
       this.root.append(this.trash.root);
     }
     const replicaOf = event => event.target.closest?.('.shelf-dossier') ?? null;

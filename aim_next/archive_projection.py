@@ -41,7 +41,7 @@ def _trash_known_empty(db, actor, topic):
     return len(candidates) < 9 and not any(row[0] for row in candidates)
 
 
-def _unread(db, actor, root, groups):
+def dossier_unread(db, actor, root, groups):
     # The member's message id drives both indexed unread probes. Unrelated
     # pending deliveries and marks never become candidates for this count.
     return db.execute(MEMBERS +
@@ -109,7 +109,7 @@ def archive_page(db, actor, topic, instance, args):
             "excerpt": detail["excerpt"], "name": detail["name"] or "", "count": count,
             "starred": bool(row["starred"]), "through": row["through"], "aside_revision": row["revision"],
             "order_key": row["rank"], "order_tie": row["tie"], "order_entry_key": row["entry_key"], "latest": latest,
-            "unread": _unread(db, actor, root, groups),
+            "unread": dossier_unread(db, actor, root, groups),
         })
         last = row
     remaining = following if at == len(candidates) and following <= 8 else None

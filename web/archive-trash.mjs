@@ -1,7 +1,10 @@
 import { glyph } from './glyphs.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { readFailure } from './freshness.mjs';
+import { reloader } from './live.mjs';
 import { paintRemoval } from './message-removal.mjs';
+
+export const TRASH_PAGE_SIZE = 24;
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag);
@@ -13,11 +16,11 @@ const element = (doc, tag, className, text) => {
 // Trash has its own lifetime and cursor. A response is only for the open
 // fold that asked for it, even if that fold closes and reopens meanwhile.
 export class ArchiveTrash {
-  constructor({ doc, read, afterRead, act = null, folded = () => {} }) {
-    Object.assign(this, { doc, read, afterRead, act, folded });
-    this.rows = new Map();
+  constructor({ doc, read, readCounts = null, afterRead, act = null, folded = () => {} }) {
+    Object.assign(this, { doc, read, readCounts, afterRead, act, folded });
     this.records = new Map();
     this.removals = new Map();
+    this.refreshUnread = reloader(() => this.readUnread());
     this.epoch = 0;
     this.confirmedEmpty = false;
     this.root = element(doc, 'details', 'archive-trash');
@@ -64,6 +67,29 @@ export class ArchiveTrash {
     return this.load();
   }
 
+  async readUnread() {
+    const rows = this.rows;
+    const current = () => this.visible && this.root.open && this.rows === rows;
+    if (!this.readCounts || !current()) return;
+    await this.attempt?.done;
+    if (!current() || !rows.size) return;
+
+    // Refresh the rows by identity, even when a move changes the page a
+    // row belongs to. Leave the fold's cursor and its controls in place.
+    const ids = [...rows.keys()], counts = new Map();
+    for (let start = 0; start < ids.length; start += TRASH_PAGE_SIZE) {
+      const items = await this.readCounts(ids.slice(start, start + TRASH_PAGE_SIZE));
+      if (!current()) return;
+      for (const item of items) counts.set(item.message_id, item.unread);
+    }
+    await this.afterRead();
+    if (!current()) return;
+    for (const id of ids) {
+      const row = rows.get(id);
+      if (row) this.paintUnread(row, counts.get(id) ?? 0);
+    }
+  }
+
   learnStar({ message_id, starred, star_revision }) {
     const record = this.records.get(message_id);
     if (!record || record.star_revision > star_revision) return;
@@ -94,7 +120,7 @@ export class ArchiveTrash {
     this.loaded = false;
     this.loadedAt = null;
     this.failed = false;
-    this.rows.clear(); this.records.clear();
+    this.rows = new Map(); this.records.clear();
     this.removals.clear();
     this.list.replaceChildren();
     this.paint();
@@ -118,9 +144,28 @@ export class ArchiveTrash {
     paintRemoval(row, { removal }, this.doc);
   }
 
+  paintUnread(row, count) {
+    const action = row.querySelector('.archive-trash-action');
+    const host = action ?? row;
+    let badge = host.querySelector('.shelf-new');
+    const fresh = count ? `${count} new` : '';
+    if (!fresh) badge?.remove();
+    else {
+      if (!badge) {
+        badge = element(this.doc, 'span', 'shelf-new');
+        host.insertBefore(badge, host.querySelector('.archive-trash-more-symbol'));
+      }
+      badge.textContent = fresh;
+    }
+    action?.setAttribute('aria-label', 'Actions for ' + row.title + (fresh ? `, ${fresh}` : ''));
+  }
+
   async load() {
     if (!this.visible || !this.root.open || this.attempt || this.loaded && this.cursor === null) return;
     const attempt = {}, focused = this.doc.activeElement === this.more;
+    let finish;
+    attempt.done = new Promise(resolve => { finish = resolve; });
+    const cursor = this.cursor;
     if (!this.loaded) {
       this.loadedAt = this.epoch;
       this.confirmedEmpty = false;
@@ -130,7 +175,7 @@ export class ArchiveTrash {
     this.paint();
     const current = () => this.visible && this.root.open && this.attempt === attempt;
     try {
-      const page = await this.read(this.cursor);
+      const page = await this.read(cursor);
       await this.afterRead();
       if (!current()) return;
       for (const item of page.items) {
@@ -147,7 +192,6 @@ export class ArchiveTrash {
           const action = element(this.doc, 'button', 'archive-trash-action');
           action.type = 'button';
           action.setAttribute('aria-haspopup', 'menu');
-          action.setAttribute('aria-label', 'Actions for ' + title);
           const more = element(this.doc, 'span', 'archive-trash-more-symbol');
           more.setAttribute('aria-hidden', 'true');
           action.append(icon, words, more);
@@ -163,6 +207,7 @@ export class ArchiveTrash {
             event.preventDefault(); this.menu(action, item);
           };
         } else row.append(icon, words);
+        this.paintUnread(row, item.unread);
         this.paintTerminal(row, removal);
         this.rows.set(item.message_id, row);
         this.list.append(row);
@@ -174,13 +219,14 @@ export class ArchiveTrash {
       if (!current()) return;
       if (['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) {
         this.menuOwner?.close(false); this.menuOwner = null;
-        this.rows.clear(); this.records.clear();
+        this.rows = new Map(); this.records.clear();
         this.list.replaceChildren();
         this.loaded = false;
         this.cursor = null;
       }
       this.failed = true;
     } finally {
+      finish();
       if (current()) {
         this.attempt = null;
         this.paint();

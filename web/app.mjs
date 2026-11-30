@@ -1675,7 +1675,11 @@ function paintViews(kind, reactionId = null) {
     refreshDossierCounts();
   }
   if (kind === 'messages' && stackFeed && stackFeed.archiveNewest !== views.newest) {
-    if (stackFeed.archiveNewest !== undefined) stackFeed.shelf?.refresh();
+    if (stackFeed.archiveNewest !== undefined) {
+      stackFeed.shelf?.refresh();
+      const trash = stackFeed.shelf?.trash;
+      if (trash) run(() => trash.refreshUnread());
+    }
     stackFeed.archiveNewest = views.newest;
   }
   if (kind === 'starred') { keepListAnchor(paintStarredStatus); return; }
@@ -4147,8 +4151,11 @@ function loadUnread() {
   if (authorityReviewPending()) return Promise.resolve(false);
   const accessEpoch = listAccessEpoch;
   return views.readUnread(async (name, args) => checkedView(await registry.cleanup.list(options => api.view(name, args, options)), bootstrap.instance_id),
-    () => accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending()).then(done => {
-    if (done) openDossiers?.invalidate();
+    () => accessEpoch === listAccessEpoch && !topicUnavailable && !authorityReviewPending()).then(async done => {
+    if (done) {
+      openDossiers?.invalidate();
+      await stackFeed?.shelf?.trash?.refreshUnread();
+    }
     return done;
   }).catch(() => false);
 }

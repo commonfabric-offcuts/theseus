@@ -194,7 +194,11 @@ def _value(kind, args):
     if kind == "star":
         return _flag(args, "starred", "Name one message and whether it is starred")
     if kind == "trash":
-        return _flag(args, "trashed", "Say whether the dossier is in Trash")
+        if set(args) - {"trashed", "through"} or type(args.get("trashed")) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Say whether the dossier is in Trash")
+        if "through" in args and (not args["trashed"] or type(args["through"]) is not int or args["through"] < 1):
+            raise Refusal("INVALID_ARGUMENT", "Name the last observed message sequence when moving to Trash")
+        return {"trashed": args["trashed"]}
     if kind == "deal":
         return _flag(args, "dealt", "Name one message and whether its stack is dealt with")
     if kind == "fold":
@@ -786,9 +790,9 @@ class Stacks:
         raise Refusal("INVALID_ARGUMENT", "This stack is joined too deep to join again")
 
     def _clear_archive_new(self, db, actor, message, through):
-        """Read this actor's visible dossier through Archive's observed boundary.
+        """Read this actor's visible dossier through the observed boundary.
 
-        Called only after all aside/root/access/revision fences, within
+        Called only after all placement, root, access and revision fences, within
         the command transaction. Reuse the delivery and mark owners so counts,
         wake eligibility and change records agree. No topic-wide read range,
         other reader, or later message is consumed. The receipt is counts only.
@@ -825,13 +829,14 @@ class Stacks:
     def _command_stack_act(self, db, actor, envelope):
         kind, expected_name = KINDS[envelope["kind"]]
         message, topic = self._acted_message(db, actor, envelope["target"])
-        value = _value(kind, envelope["args"])
+        args = envelope["args"]
+        value = _value(kind, args)
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
-        if kind == "aside":
-            if value["through"] is not None and value["through"] > _seen_seq(db, actor, message["topic_id"]):
-                raise Refusal("INVALID_ARGUMENT", "The observed sequence is ahead of this topic")
+        through = args.get("through") if kind in ("aside", "trash") else None
+        if through is not None and through > _seen_seq(db, actor, message["topic_id"]):
+            raise Refusal("INVALID_ARGUMENT", "The observed sequence is ahead of this topic")
         personal = kind in PERSONAL
         if not personal:
             # A reached, archived or completed outcome's topics are kept to read: its stacks keep their names and joins.
@@ -857,8 +862,10 @@ class Stacks:
                 code, words = NOT_THE_NAMER[why]
                 raise Refusal(code, words % namer if "%s" in words else words)
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
-        if kind == "aside" and envelope["args"].get("clear_new") is True:
-            result["cleared_new"] = self._clear_archive_new(db, actor, message, value["through"])
+        if kind == "aside" and args.get("clear_new") is True or kind == "trash" and through is not None:
+            result["cleared_new"] = self._clear_archive_new(db, actor, message, through)
+            if kind == "trash":
+                result["through"] = through
         same = (self._act_value(db, message["id"], kind, owner) or NONE[kind]) == value
         if kind == "place":
             root = StackRoots(db, actor).root(message["id"])
@@ -1082,9 +1089,12 @@ class Stacks:
         return page
 
     def _view_dossier_trash(self, db, actor, args):
+        from .archive_projection import dossier_unread
         from .removal import value as removal_value
 
         topic = self._topic(db, actor, args.get("topic_id"))
+        if "message_ids" in args:
+            return self._trash_unread(db, actor, topic["id"], args)
         limit = _page_size(args)
         cursor = args.get("cursor", 9223372036854775807)
         if type(cursor) is not int or not 0 < cursor <= 9223372036854775807:
@@ -1109,15 +1119,38 @@ class Stacks:
         roots = StackRoots(db, actor)
         current = [row for row in candidates[:budget]
                    if row["eligible"] and roots.root(row["message_id"]) == row["message_id"]]
+        groups = json.dumps(unread_groups(db, actor, topic["id"]))
         page = _bounded_page({"instance_id": self.instance_id, "topic_id": topic["id"]}, current, limit,
                              lambda row: {"message_id": row["message_id"], "trash_id": row["trash_id"],
                                           "trash_revision": row["revision"], "name": row["name"],
                                           "excerpt": row["excerpt"], "withheld": withheld(row["message_id"]),
                                           "removal": removal_value(db, row["message_id"]),
+                                          "unread": dossier_unread(db, actor, row["message_id"], groups),
                                           "starred": bool(row["starred"]), "star_revision": row["star_revision"]}, "trash_id")
         if page["next_cursor"] is None and len(candidates) > budget:
             page["next_cursor"] = candidates[budget - 1]["trash_id"]
         return page
+
+    def _trash_unread(self, db, actor, topic, args):
+        from .archive_projection import dossier_unread
+
+        ids = args["message_ids"]
+        if "cursor" in args or "limit" in args or not isinstance(ids, list) or not 1 <= len(ids) <= 24:
+            raise Refusal("INVALID_ARGUMENT", "Name up to 24 trashed dossiers without a cursor or limit")
+        ids = list(dict.fromkeys(_identifier(mid, "message id") for mid in ids))
+        # Seek the reader's current act for each displayed root. The fold's
+        # previous page boundaries may have shifted since those rows loaded.
+        candidates = db.execute(
+            "SELECT m.id FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+            "JOIN message_acts a ON a.id=(SELECT id FROM message_acts "
+            "WHERE message_id=m.id AND owner=:actor AND kind='trash' ORDER BY revision DESC LIMIT 1) "
+            "WHERE m.topic_id=:topic AND a.topic_id=:topic AND json_extract(a.value,'$.trashed')=1 AND " + VISIBLE,
+            {"ids": json.dumps(ids), "actor": actor, "topic": topic}).fetchall()
+        roots = StackRoots(db, actor)
+        groups = json.dumps(unread_groups(db, actor, topic))
+        items = [{"message_id": mid, "unread": dossier_unread(db, actor, mid, groups)}
+                 for (mid,) in candidates if not withheld(mid) and roots.root(mid) == mid]
+        return {"instance_id": self.instance_id, "topic_id": topic, "items": items}
 
     def _view_stars(self, db, actor, args):
         """The reader's starred messages, wherever they can still read them, the newest star first, paged by star."""
