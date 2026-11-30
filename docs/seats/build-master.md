@@ -17,6 +17,8 @@ only that page is.
 ## Work the queue
 - Take items in Next order. Tony places items; don't reorder them yourself, and
   when the board asks for the owner's word, ask Tony through the board.
+  Give an Ask to Tony options and a default as described in
+  [Writing to Tony](working-with-tony.md).
 - Before building, write a few lines in the item's topic: what you'll change,
   how you'll check it, and an honest Build-to-Live forecast (45 minutes is the
   target for ordinary work). For anything touching topic-sized data, say what

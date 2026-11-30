@@ -191,8 +191,8 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B (--go-ahead|--no-go-ahead) | --tells A,B] [--part] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| post TOPIC [--asks A,B (--go-ahead|--no-go-ahead) | --tells A,B] [--reply-to MESSAGE] [--divergence-reason TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --tells A,B] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --tells A,B] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| thumb MESSAGE [--off] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--stands TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -348,6 +348,8 @@ def _parser():
         self_quote_options(post)
         post.add_argument("--divergence-reason")
         post.add_argument("--asks")
+        post.add_argument("--option", action="append", default=[], help="choice button for an agent Ask to a person, up to four")
+        post.add_argument("--default", help="the promised default for an agent Ask to a person")
         post.add_argument("--ask-wait", help="literal ask_wait JSON; omitted agent asks use the last question line, or first line, with no choices/default")
         post.add_argument("--tells")
         post.add_argument("--to")
@@ -1662,9 +1664,19 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
 
     def do_post(self):
         options = self.options
+        choice_flags = bool(options.option) or options.default is not None
         if options.to is not None or (options.asks is not None and options.tells is not None):
             self.refuse("INTENT_REQUIRED", "A message to someone says whether it asks or tells: use --asks A,B or --tells A,B "
                         "(not --to, and not both); nothing was sent")
+        if choice_flags:
+            if options.asks is None or options.ask_wait is not None or options.go_ahead is True:
+                self.refuse("INVALID_ARGUMENT", "Use --option and --default with --asks without --go-ahead or --ask-wait. Nothing was sent.")
+            if len(options.option) > 4:
+                self.refuse("INVALID_ARGUMENT", "An Ask offers up to four --option values. Nothing was sent.")
+            for value in options.option + ([options.default] if options.default is not None else []):
+                if not value.strip() or len(value) > 200:
+                    self.refuse("INVALID_ARGUMENT", "--option and --default take nonempty text of up to 200 characters. Nothing was sent.")
+            options.go_ahead = False
         if options.asks is not None and options.go_ahead is None:
             self.refuse("GO_AHEAD_REQUIRED", "An Ask explicitly chooses --go-ahead or --no-go-ahead; nothing was sent")
         if options.asks is None and options.go_ahead is not None:
@@ -1694,8 +1706,6 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 reply_passages.select(source, dict(args, reply_to=options.reply_to))
             except Refusal as error:
                 self.refuse(error.code, error.message)
-        if options.attach:
-            args["attachments"] = self.attach()
         if addressees:
             args["intent"] = "ask" if options.asks is not None else "tell"
         if getattr(options, "divergence_reason", None) is not None:
@@ -1714,7 +1724,14 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             kind, _, ref = options.blocks.partition(":")
             args["blocks"] = {"kind": kind.strip(), "ref": ref.strip()}
         if options.asks is not None and options.ask_wait is None:
-            self.default_ask_wait(args, operation)
+            self.default_ask_wait(args, operation, choice_flags)
+        wait = args.get("ask_wait")
+        questions = wait.get("questions") if isinstance(wait, dict) else None
+        if options.asks is not None and not options.go_ahead and isinstance(questions, list) and questions and all(
+                isinstance(row, dict) and row.get("options") == [] for row in questions):
+            self.out.problem("This Ask has no buttons. Add --option TEXT and --default TEXT to offer choices.")
+        if options.attach:
+            args["attachments"] = self.attach()
         if options.reply_to and not self.out.as_json and (operation is None or
                 not (self.outbox() / (operation + ".request.json")).exists()):
             self.post_edit_hint({"topic_id": options.topic, "reply_to": options.reply_to})
@@ -1722,7 +1739,6 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         held = result.get("blocks")
         self.out.plain("posted %s in %s (%s deliveries queued)%s" % (result["message_id"], result["topic"]["id"], result["delivery"]["queued"],
                                                                      "; it holds %s %s until it is answered" % (held["kind"], held["ref"]) if held else ""))
-        self.choice_advisory(args["body"], args.get("ask_wait"))
         if options.reply_to:
             self.namer_hint(result["message_id"])
         self.post_edit_hint({"message_id": result["message_id"]})
@@ -1789,7 +1805,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         self.out.problem("Replace TEXT with a passage from the Ask, or use --without-quote with your reason.")
         self.out.problem("For a new subject, supply --divergence-reason with a fresh operation.")
 
-    def default_ask_wait(self, args, operation):
+    def default_ask_wait(self, args, operation, choice_flags):
         """Keep ordinary CLI asks usable without inventing choices or promises.
 
         The outbox pins derived cover metadata just as it pins the writing.
@@ -1806,14 +1822,24 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 if (envelope["kind"] != "message.post" or envelope["target"] != {"topic_id": self.options.topic}
                         or {key: value for key, value in previous.items() if key != "ask_wait"} != args):
                     self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names a different request; nothing was sent" % operation)
-                if "ask_wait" in previous:
-                    args["ask_wait"] = previous["ask_wait"]
+                wait = previous.get("ask_wait")
+                questions = wait.get("questions") if isinstance(wait, dict) else None
+                if ((choice_flags or wait is not None) and
+                        (not isinstance(questions, list) or not questions or
+                         any(not isinstance(row, dict) or
+                             (row.get("options"), row.get("default")) != (self.options.option, self.options.default)
+                             for row in questions))):
+                    self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names different Ask choices. Nothing was sent." % operation)
+                if wait is not None:
+                    args["ask_wait"] = wait
                 return
-        if self.view("capabilities", {})["actor_kind"] != "agent":
-            return
         named = set(args["addressees"]) - {self.actor}
-        people = [person["id"] for person in self.pages("actors", {"kind": "human"}) if person["id"] in named]
+        people = []
+        if self.view("capabilities", {})["actor_kind"] == "agent":
+            people = [person["id"] for person in self.pages("actors", {"kind": "human"}) if person["id"] in named]
         if not people:
+            if choice_flags:
+                self.refuse("INVALID_ARGUMENT", "--option and --default belong to an agent Ask to a person. Nothing was sent.")
             return
         root, revision = None, 0
         if args.get("reply_to"):
@@ -1831,9 +1857,16 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                     question = line
         text = question or first or "Please respond to this message."
         text = text if len(text) <= 300 else text[:299] + "…"
+        options, default = self.options.option, self.options.default
+        reason = None
+        if not options and default is None:
+            reason = "No choices or default were supplied; waiting for your response."
+        elif not options:
+            reason = "No choices were supplied; waiting for your response."
+        elif default is None:
+            reason = "No default was supplied."
         args["ask_wait"] = {"root_id": root, "cover_revision": revision, "questions": [
-            {"actor_id": person, "text": text, "options": [], "default": None,
-             "reason": "No choices or default were supplied; waiting for your response."}
+            {"actor_id": person, "text": text, "options": options, "default": default, "reason": reason}
             for person in people]}
 
     def namer_hint(self, message_id):
