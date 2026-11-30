@@ -10,8 +10,8 @@ const EMPTY_UPLOADS = { current: () => [] };
 const TEXT = 'input, textarea, select, [contenteditable]';
 
 export class OutcomePencil {
-  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules }) {
-    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules });
+  constructor({ api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live }) {
+    Object.assign(this, { api, bootstrap, workspace, search, button, sheet, recovery, actorName, displayRules, live });
     this.document = button.ownerDocument;
     button.setAttribute('data-outcome-pencil', '');
     sheet.setAttribute('data-outcome-pencil', '');
@@ -66,7 +66,7 @@ export class OutcomePencil {
       search: this.search,
       conversation: { api, bootstrap, workspaceId: workspace.id, sourceTopicId: topicId ?? workspace.id,
         title: () => this.workspace()?.title ?? workspace.title,
-        seen: (id, seq) => readThrough.seen(id, seq, seq), actorName: this.actorName, displayRules: this.displayRules,
+        live: this.live, seen: (id, seq) => readThrough.seen(id, seq, seq), actorName: this.actorName, displayRules: this.displayRules,
         ownsDraft: (p, editor) => matches() && registry(editor)?.ownsInlineDraft(p, editor),
         keepDraft: (p, editor) => matches() && registry(editor)?.keepInlineDraft(p, editor) },
       admits: (p, editor) => matches() && (p === fallback || this.registry?.isCurrent(p, editor)),
