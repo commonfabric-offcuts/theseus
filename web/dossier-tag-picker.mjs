@@ -1,0 +1,251 @@
+import { reach, WAYS } from './arrow-reach.mjs';
+import { placeMessageOverlay } from './message-menu.mjs';
+
+const visibleWords = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
+const focus = control => control.focus({ preventScroll: true, focusVisible: true });
+const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this place.',
+  Archive: 'Use Move below More for this place.', Archived: 'Use Move below More for this place.',
+  Trash: 'Use Move to Trash for this place.' };
+const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
+
+export function openDossierTagPicker({ anchor, loadTags, readNames, writeTag, isCurrent }) {
+  const doc = anchor.ownerDocument, win = doc.defaultView;
+  const root = doc.createElement('section');
+  root.className = 'message-menu-list dossier-tag-picker';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-label', 'Tags');
+  const field = doc.createElement('input');
+  field.type = 'text';
+  field.placeholder = 'Find or add a tag';
+  field.setAttribute('aria-label', field.placeholder);
+  field.autocomplete = 'off';
+  const chips = doc.createElement('div');
+  chips.className = 'dossier-tag-chips';
+  const add = doc.createElement('button');
+  add.type = 'button';
+  add.className = 'dossier-tag-add';
+  add.hidden = true;
+  const status = doc.createElement('div');
+  status.className = 'dossier-tag-status';
+  status.setAttribute('role', 'status');
+  root.append(field, chips, add, status);
+
+  const rows = new Map(), at = anchor.getBoundingClientRect();
+  let closed = false, ready = false, reading = 0, timer, initial = [], highlighted, typed, undo, busy = false;
+
+  function current() {
+    return !closed && anchor.isConnected && isCurrent();
+  }
+
+  function close(restore = false) {
+    if (closed) return;
+    closed = true;
+    win.clearTimeout(timer);
+    doc.removeEventListener('pointerdown', outside, true);
+    doc.removeEventListener('scroll', scrolled, true);
+    doc.removeEventListener('focusin', unfocused);
+    win.removeEventListener('resize', placed);
+    root.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    if (restore && anchor.isConnected && isCurrent()) focus(anchor);
+  }
+
+  function outside(event) {
+    if (!root.contains(event.target)) close();
+  }
+
+  function unfocused(event) {
+    if (!root.contains(event.target)) close();
+  }
+
+  function scrolled(event) {
+    if (root.contains(event.target)) return;
+    const next = anchor.getBoundingClientRect();
+    if (!current() || Math.abs(at.top - next.top) >= 1 || Math.abs(at.left - next.left) >= 1) close(root.contains(doc.activeElement));
+  }
+
+  function placed() {
+    if (!current()) return close();
+    root.classList.remove('menu-sheet');
+    Object.assign(root.style, { top: '', left: '', position: '' });
+    placeMessageOverlay(root, anchor.getBoundingClientRect(), { sheet: true, win });
+  }
+
+  function learn(tag) {
+    const known = rows.get(tag.key);
+    if (known && known.tag.tag_revision > tag.tag_revision) return known;
+    if (known) {
+      known.tag = tag;
+      known.button.textContent = tag.name;
+      known.button.setAttribute('aria-pressed', String(tag.applied));
+      return known;
+    }
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.textContent = tag.name;
+    button.setAttribute('aria-pressed', String(tag.applied));
+    const row = { tag, button };
+    rows.set(tag.key, row);
+    button.addEventListener('click', () => save(row.tag, !row.tag.applied));
+    chips.append(button);
+    return row;
+  }
+
+  function paint(matches, choice = null, light = false) {
+    const visible = new Set(matches.map(tag => learn(tag).tag.key));
+    highlighted = light ? matches[0]?.key : undefined;
+    for (const [key, { button }] of rows) {
+      button.hidden = !visible.has(key);
+      button.classList.toggle('tag-match', key === highlighted);
+    }
+    typed = choice;
+    add.hidden = choice === null;
+    add.textContent = choice ? `Add “${choice.name}”` : '';
+    placed();
+  }
+
+  function showInitial() {
+    paint(initial.map(key => rows.get(key).tag));
+  }
+
+  function prepared(name) {
+    return { name, tag_revision: 0, applied: false };
+  }
+
+  function change(delay = 140) {
+    if (!current() || !ready) return;
+    win.clearTimeout(timer);
+    const version = ++reading, prefix = visibleWords(field.value);
+    typed = null;
+    add.hidden = true;
+    status.textContent = '';
+    if (!prefix) return showInitial();
+    paint([]);
+    if ([...prefix].length > 40) {
+      status.textContent = 'A tag name is at most 40 characters.';
+      return;
+    }
+    if (reserved(prefix)) {
+      status.textContent = reserved(prefix);
+      return;
+    }
+    timer = win.setTimeout(async () => {
+      try {
+        const answer = await readNames(prefix);
+        if (!current() || version !== reading) return;
+        const candidates = answer.items;
+        if (answer.exact && !candidates.some(tag => tag.key === answer.exact.key)) candidates.unshift(answer.exact);
+        paint(candidates, answer.exact ? null : prepared(prefix), true);
+      } catch (error) {
+        if (current() && version === reading) status.textContent = error.message;
+      }
+    }, delay);
+  }
+
+  function save(tag, on, restoring = false) {
+    if (!current() || !ready || busy || !tag) return;
+    busy = true;
+    ++reading;
+    win.clearTimeout(timer);
+    root.setAttribute('aria-busy', 'true');
+    status.textContent = '';
+    const settle = () => {
+      busy = false;
+      root.removeAttribute('aria-busy');
+      return current();
+    };
+    writeTag(tag, on, {
+      pending: () => { if (current()) status.textContent = 'Waiting for Theseus to confirm the change.'; },
+      committed: result => {
+        if (!settle()) return;
+        const row = learn(result);
+        row.button.hidden = false;
+        if (!initial.includes(result.key)) initial.push(result.key);
+        if (result.changed) undo = restoring ? null : { key: result.key, applied: !on };
+        if (typed === tag) {
+          field.value = '';
+          ++reading;
+          focus(field);
+          showInitial();
+        }
+        status.textContent = restoring ? 'Tag change undone.' : result.applied ? 'Tag added.' : 'Tag removed.';
+      },
+      refused: error => {
+        if (!settle()) return;
+        const problem = error.receipt?.error ?? error.details?.error ?? error;
+        if (problem.code === 'REVISION_CONFLICT') {
+          // A new read is needed before retrying a fenced choice.
+          if (field.value) change(0);
+          else initialRead();
+        }
+        status.textContent = problem.code === 'TAG_IS_A_PLACE'
+          ? reserved(tag.name) ?? 'Use Star, Move below More or Move to Trash for those places.'
+          : problem.message;
+      },
+    });
+  }
+
+  add.addEventListener('click', () => save(typed, true));
+  field.addEventListener('input', event => { if (!event.isComposing) change(); });
+  field.addEventListener('compositionend', () => change());
+  root.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close(true);
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
+      if (!undo || event.target === field && field.value) return;
+      event.preventDefault();
+      save(rows.get(undo.key)?.tag, undo.applied, true);
+      return;
+    }
+    if (event.target === field) {
+      if (event.key === 'Enter' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        const first = rows.get(highlighted) ?? [...rows.values()].find(row => !row.button.hidden);
+        if (event.key === 'ArrowDown') {
+          if (first) focus(first.button);
+          else if (typed) focus(add);
+        } else if (typed) save(typed, true);
+        else if (field.value && first) save(first.tag, !first.tag.applied);
+      }
+      return;
+    }
+    const way = WAYS[event.key];
+    if (way && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      reach(event.target, way, { within: root });
+      if (root.contains(doc.activeElement)) focus(doc.activeElement);
+    }
+  });
+
+  async function initialRead() {
+    const version = ++reading;
+    ready = false;
+    try {
+      const [tags, names] = await Promise.all([loadTags(), readNames('')]);
+      if (!current() || version !== reading) return;
+      const applied = tags.map(tag => ({ ...tag, applied: true }));
+      initial = [...new Set([...applied, ...names.items].map(tag => learn(tag).tag.key))];
+      ready = true;
+      if (field.value) change(0);
+      else showInitial();
+    } catch (error) {
+      if (current() && version === reading) status.textContent = error.message;
+    }
+  }
+
+  (anchor.closest('dialog[open]') ?? doc.body).append(root);
+  anchor.setAttribute('aria-expanded', 'true');
+  placed();
+  focus(field);
+  doc.addEventListener('pointerdown', outside, true);
+  doc.addEventListener('focusin', unfocused);
+  doc.addEventListener('scroll', scrolled, true);
+  win.addEventListener('resize', placed);
+  initialRead();
+  return { close };
+}

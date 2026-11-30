@@ -628,6 +628,20 @@ let open = null;
 
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
+// Place a surface at the message's menu anchor or point. Use the bottom sheet
+// on a narrow window when the caller offers one.
+export function placeMessageOverlay(root, box, { at = null, sheet = false, win = globalThis } = {}) {
+  if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
+    root.classList.add('menu-sheet');
+    return;
+  }
+  const width = root.offsetWidth || 0, height = root.offsetHeight || 0;
+  const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
+  const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
+  const top = below + height + 8 <= H || above < 8 ? below : above;
+  Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
+}
+
 // anchor: a ⋯ button, or the card a right-click landed on; at: where the
 // pointer was for a right-click, else the menu sits under the anchor. items:
 // [{ label, glyph, act, keys }] in order; glyph, the name of the glyph shown
@@ -760,15 +774,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();
-  if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
-    root.classList.add('menu-sheet');
-  } else {
-    const width = root.offsetWidth || 0, height = root.offsetHeight || 0;
-    const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
-    const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
-    const top = below + height + 8 <= H || above < 8 ? below : above;
-    Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
-  }
+  placeMessageOverlay(root, box, { at, sheet, win });
   first?.focus({ preventScroll: true });
   return menu;
 }
