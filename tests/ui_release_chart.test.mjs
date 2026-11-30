@@ -90,8 +90,8 @@ test('the lead chart shows the highest audit round and excludes unknown releases
   assert.equal(lead.querySelector('.release-chart-audit-caption').text,
     'First pass: 9 of the last 10 releases · 10 of 11 shown');
   assert.equal(gap.querySelector('.release-chart-audit-caption'), null);
-  assert.equal(lead.querySelector('.release-chart-audit-legend').text,
-    'Held at audit; the ring counts its roundsSolid: passed first time');
+  assert.deepEqual(lead.querySelector('.release-chart-audit-legend').children.map(key => key.textContent),
+    ['Held at audit; the ring counts its rounds', 'Solid: passed first time', 'Outline: audit history unavailable']);
   assert.equal(svgPart(stop(lead, '10'), 'text', 'release-chart-round-count').textContent, '4');
   assert.equal(svgPart(stop(lead, '10'), 'circle', 'release-chart-round-ring').getAttribute('r'), '7');
   assert.match(svgPart(stop(lead, '10'), 'rect', 'release-chart-hatching').getAttribute('fill'), /^url\(#release-chart-hatch-\d+\)$/);
@@ -100,5 +100,25 @@ test('the lead chart shows the highest audit round and excludes unknown releases
   assert.equal(svgPart(stop(lead, '11'), 'circle', 'release-chart-round-ring'), undefined);
   assert.equal(svgPart(gap, 'rect', 'release-chart-hatching'), undefined);
   assert.equal(svgPart(stop(lead, '12'), 'circle', 'release-chart-round-ring'), undefined);
-  assert.doesNotMatch(stop(lead, '12').getAttribute('aria-label'), /Audit:/);
+  assert.match(stop(lead, '12').getAttribute('aria-label'), /Audit: history unavailable/);
+});
+
+test('a partial audit history uses the available sample and an outlined unknown lead-time bar', () => {
+  const doc = miniDocument();
+  const audited = rounds => [{ number: 42, title: 'Field notes', first_build_ms: deployed, review_rounds: rounds }];
+  const data = { ...snapshot([
+    row(1, { lead_minutes: 15, items: audited(1) }),
+    row(2, { lead_minutes: 20, items: audited(null) }),
+  ]), version: 2 };
+  const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: x => x });
+  const lead = cover.querySelectorAll('figure')[1];
+  const [first, unknown] = lead.querySelectorAll('g');
+  const bar = stop => stop.querySelectorAll('rect').find(rect => rect.getAttribute('data-value') !== null);
+  assert.equal(lead.querySelector('.release-chart-audit-caption').text,
+    'First pass: 1 of 1 recent release · 1 of 1 shown');
+  assert.equal(bar(first).getAttribute('class'), 'chart-mark s2');
+  assert.equal(bar(unknown).getAttribute('class'), 'chart-mark hollow release-chart-unknown');
+  assert.equal(bar(unknown).getAttribute('data-value'), '20');
+  assert.match(unknown.getAttribute('aria-label'), /Audit: history unavailable · #42/);
+  assert.match(lead.querySelector('.release-chart-audit-legend').text, /Outline: audit history unavailable/);
 });

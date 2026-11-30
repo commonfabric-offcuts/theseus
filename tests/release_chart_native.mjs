@@ -7,7 +7,7 @@ import { once } from 'node:events';
 
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
-  ['legacy', 'audit'].includes(chartMode));
+  ['legacy', 'audit', 'audit-partial'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -69,6 +69,16 @@ try {
         assert.equal(await gap.locator('.release-chart-round-count').count(), 0);
         assert.match(await held.getAttribute('aria-label'), /Audit: 3 rounds · #454/);
         assert.match(await first.getAttribute('aria-label'), /Audit: passed first time · #455/);
+      } else if (chartMode === 'audit-partial') {
+        const unknown = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
+        assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
+          'First pass: 1 of 2 recent releases · 1 of 2 shown');
+        assert.equal(await lead.locator('[data-release="152"] .release-chart-round-count').textContent(), '4');
+        assert.equal(await unknown.locator('.chart-mark.hollow').count(), 1);
+        assert.equal(await unknown.locator('.release-chart-round-count').count(), 0);
+        assert.equal(await first.locator('.chart-mark.hollow').count(), 0);
+        assert.match(await unknown.getAttribute('aria-label'), /Audit: history unavailable · #454/);
+        assert.match(await lead.locator('.release-chart-audit-legend').textContent(), /Outline: audit history unavailable/);
       }
       assert.equal(await gap.locator('[data-release="116"] .chart-value').textContent(), '88');
       assert.equal(await lead.locator('[data-release="116"] .chart-value').textContent(), '144');
@@ -158,11 +168,12 @@ try {
       await scrollTogether(lead, 0);
       if (phone) await newest.tap();
       else await newest.hover();
-      if (chartMode === 'audit') {
-        const held = lead.locator('[data-release="154"]');
-        if (phone) await held.tap();
-        else await held.hover();
-        await lead.locator('.chart-readout').filter({ hasText: 'Audit: 3 rounds' }).waitFor();
+      if (chartMode !== 'legacy') {
+        const reviewed = lead.locator('[data-release="154"]');
+        if (phone) await reviewed.tap();
+        else await reviewed.hover();
+        const audit = chartMode === 'audit' ? 'Audit: 3 rounds' : 'Audit: history unavailable';
+        await lead.locator('.chart-readout').filter({ hasText: audit }).waitFor();
         assert.deepEqual(await layout(), blankLayout);
       }
       assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));

@@ -881,6 +881,7 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 .release-chart-audit-caption{color:var(--muted);font-size:.82rem;font-weight:400}
 .release-chart-audit-caption strong{color:var(--ink);font-weight:650}
 .chart-mark.s2.release-chart-held{fill:var(--chart-held-fill)}
+.chart-mark.release-chart-unknown{stroke:var(--chart-ink)}
 .release-chart-hatching,.release-chart-round-ring,.release-chart-round-count{pointer-events:none}
 .release-chart-stripe{fill:none;stroke:var(--chart-2);stroke-width:1.5}
 .release-chart-round-ring{fill:var(--panel);stroke:var(--chart-ink);stroke-width:1.2}

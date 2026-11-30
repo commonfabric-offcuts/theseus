@@ -56,7 +56,10 @@ function releaseRounds(row) {
 
 function releaseLabel(row, rounds) {
   const items = row.items.map(item => `#${item.number} ${item.title}`).join(' · ');
-  const audit = rounds === null ? '' : rounds === 1 ? ' · Audit: passed first time' : ` · Audit: ${rounds} rounds`;
+  let audit = '';
+  if (rounds === null) audit = ' · Audit: history unavailable';
+  else if (rounds === 1) audit = ' · Audit: passed first time';
+  else if (rounds !== undefined) audit = ` · Audit: ${rounds} rounds`;
   return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}`;
 }
 
@@ -122,7 +125,8 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds) {
       point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM - 5, 'text-anchor': 'middle' }, '—'));
     } else {
       const bar = { x: x - 11, y: Math.min(BOTTOM - 1, y(value)), width: 22, height: Math.max(1, BOTTOM - y(value)) };
-      point.append(svg(doc, 'rect', { ...bar, class: `chart-mark ${rolling ? 's1' : 's2'}${held ? ' release-chart-held' : ''}`,
+      const style = rolling ? 's1' : rounds === null ? 'hollow release-chart-unknown' : 's2';
+      point.append(svg(doc, 'rect', { ...bar, class: `chart-mark ${style}${held ? ' release-chart-held' : ''}`,
         'data-value': value }));
       if (held) point.append(svg(doc, 'rect', { ...bar, class: 'release-chart-hatching', fill: hatch, 'aria-hidden': 'true' }));
       if (value > cap) point.append(svg(doc, 'text', { class: 'chart-value', x, y: TOP - 5, 'text-anchor': 'middle' },
@@ -153,19 +157,24 @@ function auditCaption(doc, rounds) {
   const caption = doc.createElement('span');
   caption.className = 'release-chart-audit-caption';
   const known = rounds.filter(round => round !== null);
+  const sample = known.slice(-10);
   const firstPass = values => values.filter(round => round === 1).length;
   const recent = doc.createElement('strong');
-  recent.textContent = `First pass: ${firstPass(known.slice(-10))} of the last 10 releases`;
+  const sampleLabel = sample.length === 10 ? 'the last 10 releases' :
+    `${sample.length} recent ${sample.length === 1 ? 'release' : 'releases'}`;
+  recent.textContent = `First pass: ${firstPass(sample)} of ${sampleLabel}`;
   caption.append(recent, ` · ${firstPass(known)} of ${known.length} shown`);
   return caption;
 }
 
-function auditLegend(doc) {
+function auditLegend(doc, hasUnknownBars) {
   const legend = doc.createElement('div');
   legend.className = 'chart-legend release-chart-audit-legend';
-  for (const [kind, words] of [['held', 'Held at audit; the ring counts its rounds'], ['first', 'Solid: passed first time']]) {
+  const keys = [['s2 held', 'Held at audit; the ring counts its rounds'], ['s2', 'Solid: passed first time']];
+  if (hasUnknownBars) keys.push(['hollow', 'Outline: audit history unavailable']);
+  for (const [kind, words] of keys) {
     const key = doc.createElement('span');
-    key.className = `chart-key s2 ${kind}`;
+    key.className = `chart-key ${kind}`;
     key.textContent = words;
     legend.append(key);
   }
@@ -182,8 +191,8 @@ export function releaseChart(source, doc) {
     wrapper.textContent = 'This Dev release chart has invalid data.';
     return wrapper;
   }
-  const rounds = data.releases.map(releaseRounds);
-  const labels = data.releases.map((row, index) => releaseLabel(row, rounds[index]));
+  const rounds = data.version === 2 ? data.releases.map(releaseRounds) : null;
+  const labels = data.releases.map((row, index) => releaseLabel(row, rounds?.[index]));
   const scrollers = [];
   for (const [title, field, cap, rolling] of [
     ['Minutes between releases', 'gap_minutes', data.gap_cap_minutes, true],
@@ -193,7 +202,7 @@ export function releaseChart(source, doc) {
     card.className = 'chart-card';
     const heading = doc.createElement('figcaption');
     heading.textContent = title;
-    const audit = !rolling && data.version === 2 ? rounds : null;
+    const audit = rolling ? null : rounds;
     if (audit) heading.append(auditCaption(doc, audit));
     const scroller = doc.createElement('div');
     scroller.className = 'release-chart-scroll';
@@ -221,7 +230,7 @@ export function releaseChart(source, doc) {
       legend.textContent = 'Rolling median, 10 releases';
       card.append(legend);
     }
-    if (audit) card.append(auditLegend(doc));
+    if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));
     card.append(readoutArea);
     wrapper.append(card);
   }

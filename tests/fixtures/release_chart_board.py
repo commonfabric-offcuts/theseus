@@ -46,13 +46,15 @@ for release in range(116, 156):
                                        {'number': release + 400, 'title': archive_title, 'first_build_ms': None}]})
 
 output, scale, *chart_modes = sys.argv[1:]
-if chart_modes == ['audit']:
+if chart_modes in (['audit'], ['audit-partial']):
     DATA['version'] = 2
     first_pass = set(range(116, 124)) | {146, 148, 150, 151, 153, 155}
     for row in DATA['releases']:
         release = row['release']
         row['items'][0]['review_rounds'] = 1
         row['items'][1]['review_rounds'] = 1 if release in first_pass else 2 + release % 3
+        if chart_modes == ['audit-partial']:
+            row['items'][1]['review_rounds'] = {152: 4, 155: 1}.get(release)
 count = 3000 if scale == 'large' else 2
 fixture = ChartBoard(output, dossiers=count)
 with served(fixture.root) as facts:
