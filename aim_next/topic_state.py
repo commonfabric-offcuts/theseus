@@ -23,6 +23,7 @@ from .delivery import _now_ms
 from .whispers import VISIBLE, redact_topic
 from .message_edit import mark, revision, words, withheld
 from .standing_conversation import excerpt
+from . import owner_signal
 
 
 STATES = ("active", "waiting", "review", "done")
@@ -224,6 +225,13 @@ class TopicState:
                 raise Refusal("INVALID_ARGUMENT", "Only a waiting topic waits on someone")
             waiting = self._waiting_on(db, topic, waiting)
             now = _now_ms()
+            if owner_signal.RECIPIENT in waiting and not args.get("archived", topic["archived"]):
+                already = not topic["archived"] and db.execute(
+                    "SELECT 1 FROM topic_waiting WHERE topic_id=? AND actor_id=? AND (said=1 OR ask_message_id IS NOT NULL)",
+                    (topic["id"], owner_signal.RECIPIENT),
+                ).fetchone()
+                if not already:
+                    owner_signal.record_wait(db, topic["id"], actor, note, now)
             db.execute("UPDATE topics SET state=?,state_note=?,state_by=?,state_ms=?,state_message_id=NULL,activity_ms=max(activity_ms,?) WHERE id=?",
                        (state, note, actor, now, now, topic["id"]))
             # Only what was said changes here: a row an open ask still holds stays, ordered by its ask.
