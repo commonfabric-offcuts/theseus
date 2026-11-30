@@ -74,7 +74,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   .sheet-dossier-reply>.compose-send>span{margin-inline-start:.2rem;font-size:.8em;opacity:.75}
   @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>.compose-send>span{display:none}}
   .sheet-dossier-reply>a{grid-column:2;grid-row:5;color:var(--accent);font-size:.78rem}
-  .sheet-dossier-reply>.image-strip{grid-row:3;padding-top:0}
+  .sheet-dossier-reply>.image-strip{grid-row:3;padding-left:.6rem}
   .sheet-dossier-reply>#inline-dossier-reply-state{grid-row:4}
   .sheet-dossier-reply>.plus-panel{position:static;grid-row:6;width:auto;max-width:none;padding:.45rem .6rem .5rem;gap:.3rem;
     border-color:var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));box-shadow:none}
