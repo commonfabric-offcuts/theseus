@@ -126,7 +126,7 @@ function text(doc, words, className = '') {
 }
 
 export function paintChoiceRows(host, rows, context, { showQuestion = true } = {}) {
-  const key = JSON.stringify([context.viewer, rows, showQuestion]);
+  const key = JSON.stringify([context.viewer, rows, showQuestion, context.readOnly]);
   if (host.dataset.key === key) return;
   host.dataset.key = key;
   const doc = host.ownerDocument;
@@ -149,9 +149,9 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
   host.hidden = panels.length === 0;
 }
 
-export function choiceControls(doc, row, { viewer, nameOf = id => id } = {}) {
+export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
-  const owner = runtime?.(), group = text(doc, '', 'ask-choice-group');
+  const owner = readOnly ? null : runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
   const actionable = !answer && row.can_choose === true && row.actor_id === viewer &&
     Number.isSafeInteger(row.revision) && row.revision > 0 && Boolean(owner);

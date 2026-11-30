@@ -125,7 +125,7 @@ export function paintThumbPending(button, pending = null) {
 
 // One owner of the decision words, eligibility and recorded answers. A card
 // needs spans inside its button; the Reader offers buttons of their own.
-function answerParts(doc, item, viewer, kind, { buttons = false, busy = false, answer = () => {}, prior = [] } = {}) {
+export function answerParts(doc, item, viewer, kind, { buttons = false, busy = false, answer = () => {}, prior = [] } = {}) {
   if (!item?.go_ahead || item.removal) return [];
   const value = reactionsOf(item), answerable = mayAnswer(item, viewer, kind), mine = answerOf(item, viewer), parts = [];
   if (answerable) for (const name of ['yes', 'no']) {

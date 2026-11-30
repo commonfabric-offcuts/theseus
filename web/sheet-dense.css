@@ -62,6 +62,18 @@ dialog.composer-home[open]:not(.notebook-mode){
   .sheet-dossier>p{margin:.35rem 0;color:var(--sheet-quiet);font-size:.78rem}
   .sheet-dossier>p:empty{display:none}
   .sheet-dossier>button{min-height:2.75rem}
+  .sheet-dossier :is(.dossier-cover,.sheet-dossier-ask){margin-top:.45rem}
+  .sheet-dossier .answer-in-conversation{display:inline-flex;align-items:center;color:var(--accent);margin-inline-start:.35rem}
+  .sheet-dossier-ask{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem}
+  .sheet-dossier-ask>p{margin:0}
+  .sheet-dossier-choices{flex-basis:100%}
+  .sheet-dossier-ask>.answer-in-conversation{margin-inline-start:0}
+  .sheet-dossier span:is(.cover-answer,.reaction-choice,.ask-choice-chip){
+    border:0;background:transparent;color:var(--sheet-quiet);padding:.15rem .2rem;
+    min-height:0;cursor:default
+  }
+  .sheet-dossier .topic-state.mine{border-color:var(--accent)}
+  @media(pointer:coarse){.sheet-dossier .answer-in-conversation{min-height:2.75rem}}
   #inline-composer[data-conversation-sent] :is(#inline-writing-body,#inline-taller-field,#inline-plus-button,#inline-attachments,#inline-send){display:none}
   #inline-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--sheet-hair))!important}
 

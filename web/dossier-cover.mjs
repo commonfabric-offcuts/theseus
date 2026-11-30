@@ -11,7 +11,7 @@ import { currentQuestionCover } from './question-state.mjs';
 //
 // Its look is web/stack-look.css's, from the page's semantic tokens.
 import { refreshControl, coverRequestLine } from './cover-refresh.mjs';
-import { coverAnswers } from './cover-answers.mjs';
+import { answerInConversation, coverAnswers } from './cover-answers.mjs';
 import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
@@ -219,7 +219,8 @@ function waitLink(doc, words, wait, context) {
 
 function waitsLabel(doc, owner, wait, context) {
   const mine = owner === context.viewer;
-  const label = waitLink(doc, mine ? 'Waits on you' : `Waits on ${context.nameOf(owner)}`, wait, context);
+  const words = mine ? 'Waits on you' : `Waits on ${context.nameOf(owner)}`;
+  const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
   label.className = mine ? 'topic-state mine asks-you' : 'topic-state';
   return label;
 }
@@ -357,7 +358,7 @@ function linkedItems(doc, items, context, previous) {
   return group;
 }
 export function coverSheet(doc, cover, context, previous = null) {
-  cover = currentQuestionCover(cover);
+  cover = currentQuestionCover(cover, context.topicId);
   const ctx = { ...context, rootId: cover.root_id ?? context.rootId, owner: cover.owner,
     ownerName: cover.owner_name, acceptedByName: cover.accepted_by_name };
   const sheet = element(doc, 'div', 'dossier-cover');
@@ -373,7 +374,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     return words;
   };
   sheet.setAttribute('role', 'note'); sheet.setAttribute('aria-label', 'Dossier cover');
-  const rows = new Map(), scope = JSON.stringify([ctx.viewer, ctx.topicId, ctx.rootId]);
+  const rows = new Map(), scope = JSON.stringify([ctx.viewer, ctx.topicId, ctx.rootId, ctx.readOnly]);
   const kept = sheetRows.get(previous), sameScope = kept?.scope === scope;
   const preferred = new Map();
   const remember = (node, key) => { rows.set(node, JSON.stringify(key)); return node; };
@@ -499,18 +500,25 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.append(note);
     }
     const answers = coverAnswers(doc, wait, ctx); if (answers) row.append(answers);
+    if (ctx.readOnly && (wait.actor_id ?? cover.owner) === ctx.viewer) {
+      const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
+      if (message) row.append(answerInConversation(doc, ctx.topicId, message));
+    }
   }
   for (const wait of cover.answered_choices ?? []) {
     const row = line('cover-wait', [wait]);
     const choices = choiceControls(doc, wait, ctx);
     if (choices) row.append(element(doc, 'span', 'cover-words', wait.text), choices);
   }
-  const request = coverRequestLine(doc, cover, ctx);
-  if (request) sheet.append(remember(request, ['request', coverKey(cover, context)]));
-  const footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
-  const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
-  sheet.append(remember(footerRow, ['footer']));
-  if (sameScope) preferred.set(footerRow, footer.row);
+  let footer = null;
+  if (!ctx.readOnly) {
+    const request = coverRequestLine(doc, cover, ctx);
+    if (request) sheet.append(remember(request, ['request', coverKey(cover, context)]));
+    footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
+    const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
+    sheet.append(remember(footerRow, ['footer']));
+    if (sameScope) preferred.set(footerRow, footer.row);
+  }
   sheet.dataset.done = String(Boolean(payload?.done) && !(cover.waiting ?? []).length);
   if (sameScope) {
     // A revision is not removal. Keep the reading sheet and unchanged rows,
@@ -586,10 +594,10 @@ export function coverPills(doc, cover, context) {
 }
 
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.
-export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover)) ? JSON.stringify([
+export const coverKey = (cover, context) => ((cover = currentQuestionCover(cover, context.topicId)) ? JSON.stringify([
   cover.stands, cover.waiting, cover.answered_choices, cover.quote_wait_indices, cover.payload, cover.items, cover.sections, cover.birth,
   cover.by, cover.at_ms, cover.owner, cover.owner_name, cover.accepted_by_name, cover.root_id, cover.revision,
-  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId,
+  cover.writer, cover.refresh, cover.refresh_revision, context.viewer, context.topicId, context.rootId, context.readOnly,
 ]) : '');
 
 const pillRows = new WeakMap();

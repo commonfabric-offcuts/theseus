@@ -2,7 +2,7 @@
 
 export const terminalQuestion = value => ['resolved', 'superseded', 'withdrawn'].includes(value?.state);
 export class QuestionStates {
-  constructor() { this.closed = new Map(); this.removed = new Set(); this.archived = false; }
+  constructor(topicId = null) { this.topicId = topicId; this.closed = new Map(); this.removed = new Set(); this.archived = false; }
   learn(id, value) {
     if (id && terminalQuestion(value) && !this.closed.has(id)) this.closed.set(id, value);
     const closed = this.closed.get(id);
@@ -16,9 +16,10 @@ export class QuestionStates {
     if (this.removed.has(id)) return null;
     return this.learn(id, item?.withdrawal ? { state: 'withdrawn', waiting_on: [], may_resolve: false, ...item.withdrawal } : item?.question);
   }
-  cover(cover) {
+  cover(cover, topicId = this.topicId) {
     const waits = cover?.waiting ?? [], answers = cover?.answered_choices ?? [];
-    const hidden = wait => this.archived || this.closed.has(wait.ask_id ?? wait.message_id) || this.removed.has(wait.ask_id ?? wait.message_id);
+    const archived = this.archived && (!this.topicId || topicId === this.topicId);
+    const hidden = wait => archived || this.closed.has(wait.ask_id ?? wait.message_id) || this.removed.has(wait.ask_id ?? wait.message_id);
     const removed = row => this.removed.has(row.ask_id) || this.removed.has(row.answer?.reply_id);
     if (!waits.some(hidden) && !answers.some(removed)) return cover;
     const kept = { ...cover, waiting: waits.filter(wait => !hidden(wait)) };
@@ -30,7 +31,7 @@ export class QuestionStates {
 let states = null;
 export const configureQuestionStates = value => { states = value; };
 export const questionOf = item => states ? states.of(item) : item?.removal ? null : item?.question;
-export const currentQuestionCover = cover => states?.cover(cover) ?? cover;
+export const currentQuestionCover = (cover, topicId) => states?.cover(cover, topicId) ?? cover;
 
 // Only current waiting/action presentation is drawn; terminal facts still
 // flow through questionOf for eligibility, stale-read and closure handling.

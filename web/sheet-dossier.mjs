@@ -3,6 +3,11 @@ import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
 import { timeNode } from './times.mjs';
 import { replyWords } from './reply-basis.mjs';
+import { coverSheet } from './dossier-cover.mjs';
+import { answerInConversation } from './cover-answers.mjs';
+import { paintChoiceRows } from './ask-choice-controls.mjs';
+import { questionOf } from './question-state.mjs';
+import { answerParts } from './reactions.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq) => {
@@ -108,6 +113,7 @@ export class SheetDossier {
           attachment.textContent = count === 1 ? 'Attachment in Conversation' : `${count} attachments in Conversation`;
           card.append(attachment);
         }
+        this.addDetails(card, item, rootId);
       }
       const mayRead = this.isReply(item, rootId);
       this.entries.set(item.id, { item, card, mayRead });
@@ -117,6 +123,46 @@ export class SheetDossier {
     const oldRoot = this.cards.firstElementChild;
     this.cards.replaceChildren(...sorted.map(entry => entry.card));
     if (oldRoot && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
+  }
+
+  addDetails(card, item, rootId) {
+    const doc = this.document, viewer = this.bootstrap.actor;
+    const context = { viewer, topicId: item.topic_id, rootId, readOnly: true, nameOf: this.actorName ?? (id => id) };
+    const cover = item.acts?.cover;
+    if (item.id === rootId && cover) card.append(coverSheet(doc, cover, context));
+    if (item.intent !== 'ask' || item.withdrawal) return;
+
+    const question = questionOf(item), choices = question?.choice_rows ?? [];
+    const waiting = !question?.archived && question?.state === 'waiting' && question.waiting_on?.includes(viewer);
+    const decision = item.go_ahead ? answerParts(doc, item, viewer, this.bootstrap.actor_kind) : [];
+    if (!choices.length && !decision.length && !waiting) return;
+    const panel = doc.createElement('section');
+    panel.className = 'sheet-dossier-ask';
+    panel.setAttribute('aria-label', 'Ask');
+    if (waiting) {
+      const label = doc.createElement('p');
+      label.className = 'topic-state mine asks-you';
+      label.textContent = 'Waiting on you';
+      panel.append(label);
+    }
+    if (choices.length) {
+      const host = doc.createElement('div');
+      host.className = 'sheet-dossier-choices';
+      const words = item.body.trim();
+      const asked = choices[0].text;
+      paintChoiceRows(host, choices, context, {
+        showQuestion: choices.length > 1 || item.preview || !(words === asked || words.endsWith('\n\n' + asked)),
+      });
+      panel.append(host);
+    }
+    if (decision.length) {
+      const row = doc.createElement('div');
+      row.className = 'cover-answers';
+      row.append(...decision);
+      panel.append(row);
+    }
+    if (waiting) panel.append(answerInConversation(doc, item.topic_id, item.id));
+    card.append(panel);
   }
 
   isReply(item, rootId) {
