@@ -34,29 +34,17 @@ try {
   for (const [width, colorScheme] of [[1280, 'light'], [1280, 'dark'], [390, 'light'], [390, 'dark']]) {
     const label = width + '-' + colorScheme;
     const context = await browser.newContext({ viewport: { width, height: 860 }, colorScheme, reducedMotion: 'reduce' });
-    const page = await context.newPage();
-    const pending = new Map();
-    page.on('request', request => {
-      if (!['/api/view', '/api/command'].includes(new URL(request.url()).pathname)) return;
-      let done;
-      const finished = new Promise(resolve => { done = resolve; });
-      pending.set(request, { finished, done });
-    });
-    const settle = request => {
-      pending.get(request)?.done();
-      pending.delete(request);
-    };
-    page.on('requestfinished', settle);
-    page.on('requestfailed', settle);
-    const sheet = page.locator('#new-message-sheet[open]');
-    const picker = sheet.locator('#inline-note-page');
+    let page, sheet, picker;
+    const errors = [];
     const open = async (topic, available, expected = null) => {
-      if (page.url() !== url(topic)) {
-        // Let the current document finish its reads before replacing it.
-        do {
-          await Promise.all([...pending.values()].map(request => request.finished));
-          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        } while (pending.size);
+      if (page?.url() !== url(topic)) {
+        // Open a fresh document with the same browser storage on each topic visit.
+        await page?.close();
+        page = await context.newPage();
+        page.setDefaultTimeout(8000);
+        page.on('pageerror', error => errors.push(error.message));
+        sheet = page.locator('#new-message-sheet[open]');
+        picker = sheet.locator('#inline-note-page');
         await page.goto(url(topic));
         await page.locator('body[data-ready=true]').waitFor();
       }
@@ -70,13 +58,80 @@ try {
       await page.locator('#new-message-close').click();
       await sheet.waitFor({ state: 'hidden' });
     };
-    page.setDefaultTimeout(8000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
     try {
       await open(first, bed, '');
       await picker.selectOption(seeds);
       await close();
+      if (label === '1280-light') {
+        const commandKinds = [];
+        const trackCommand = request => {
+          if (new URL(request.url()).pathname === '/api/command') commandKinds.push(request.postDataJSON()?.kind);
+        };
+        page.on('request', trackCommand);
+        await page.locator('#new-message').click();
+        const field = sheet.locator('#inline-writing-body');
+        const draft = 'Add this card to the seed orders.';
+        await field.fill(draft);
+
+        let release;
+        const isPageList = request => {
+          if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/view') return false;
+          const view = request.postDataJSON();
+          return view?.name === 'memory_items' && view.args.owner_scope?.id === first &&
+            request.headers()['x-aim-read-class'] === 'foreground';
+        };
+        const held = page.waitForRequest(isPageList);
+        const resume = new Promise(resolve => { release = resolve; });
+        const holdList = async route => {
+          if (isPageList(route.request())) await resume;
+          await route.continue();
+        };
+        await page.route('**/api/view', holdList);
+        await page.route('**/api/command', async route => {
+          if (route.request().postDataJSON()?.kind === 'memory.create') {
+            await route.fulfill({ status: 409, json: { error: { code: 'REVISION_CONFLICT', message: 'Unexpected page creation.' } } });
+          } else await route.continue();
+        });
+        try {
+          await page.keyboard.press('Alt+n');
+          await held;
+          await field.press('Meta+Enter');
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.deepEqual(commandKinds.filter(kind => kind?.startsWith('memory.')), [],
+            'Command+Return sends no Notebook command during the destination check');
+          assert.equal(await sheet.locator('#inline-send').isDisabled(), true);
+          assert.equal(await field.inputValue(), draft);
+        } finally {
+          release();
+          await page.unrouteAll({ behavior: 'wait' });
+          page.off('request', trackCommand);
+        }
+        await page.waitForFunction(value => document.querySelector('#inline-note-page')?.value === value &&
+          !document.querySelector('#inline-send')?.disabled, seeds);
+        assert.equal(await field.inputValue(), draft);
+        assert.equal(await sheet.getByRole('button', { name: 'Add card', exact: true }).isEnabled(), true);
+
+        await close();
+        await page.route('**/api/view', async route => {
+          if (isPageList(route.request())) {
+            await route.fulfill({ status: 400, json: { error: { code: 'INVALID_ARGUMENT', message: 'Fixture read refusal.' } } });
+          } else await route.continue();
+        });
+        const notice = sheet.locator('#inline-notice');
+        await page.keyboard.press('Alt+n');
+        await notice.getByText('Notebook pages could not be read. Choose Note to try again.', { exact: true }).waitFor();
+        assert.equal(await sheet.locator('#inline-send').isDisabled(), true);
+        assert.equal(await field.inputValue(), draft);
+        await page.unrouteAll({ behavior: 'wait' });
+        await sheet.getByRole('tab', { name: 'Note', exact: true }).click();
+        await page.waitForFunction(value => document.querySelector('#inline-note-page')?.value === value &&
+          !document.querySelector('#inline-send')?.disabled, seeds);
+        assert.equal(await notice.textContent(), '');
+        await field.fill('');
+        await close();
+        report.delayedKeyboardSend = true;
+        report.destinationReadRetry = true;
+      }
       await open(first, bed, seeds);
       await page.screenshot({ path: join(output, label + '-remembered.png'), animations: 'disabled' });
       await picker.selectOption('');
@@ -137,7 +192,7 @@ try {
         createdPageKeepsNew: label === '390-dark' });
       console.log('PASS', label);
     } catch (error) {
-      await page.screenshot({ path: join(output, label + '-failure.png') }).catch(() => {});
+      await page?.screenshot({ path: join(output, label + '-failure.png') }).catch(() => {});
       throw error;
     } finally {
       await context.close();

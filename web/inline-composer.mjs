@@ -48,6 +48,7 @@ export class InlineComposer {
         if (value) storage.setItem(key, value);
         else storage.removeItem(key);
       } catch {}
+      this.clearPageReadNotice();
       this.paintStatus();
     });
     this.kinds = outcome ? [] : ['message', 'note-card'];
@@ -242,7 +243,8 @@ export class InlineComposer {
     const state = writingState(this.editor, { active, writable, note, status: this.callbacks.status, sign: this.callbacks.sign });
     const barrier = note && imageBarrier(this.editor);
     if (barrier) { state.sendDisabled = true; state.message = barrier; state.sign = ''; }
-    state.sendDisabled ||= Boolean(busy || (note && (this.callbacks.notebook?.mayWrite !== true || state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
+    state.sendDisabled ||= Boolean(busy || (note && (this.noteDestinationUnconfirmed() || this.callbacks.notebook?.mayWrite !== true ||
+      state.readOnly || !this.editor.context.topicId || this.editor.submissions.some(s => s.status === 'preparing' && !s.detached))));
     state.readOnly ||= Boolean(busy); state.addDisabled ||= Boolean(busy);
     if (conversing) {
       const { destination, loading, pending, result } = this.conversation;
@@ -291,28 +293,48 @@ export class InlineComposer {
     if (this.cardReply || this.outcome || !instanceId || !actor || !topicId) return null;
     return 'aim-next.pencil-note-page.' + JSON.stringify([instanceId, actor, topicId]);
   }
+  savedNotePage() {
+    const key = this.notePageKey();
+    if (key) try { return this.root.ownerDocument.defaultView.localStorage.getItem(key) ?? ''; } catch {}
+    return '';
+  }
+  noteDestinationUnconfirmed() {
+    const reading = this.noteReading;
+    return Boolean(reading?.saved && reading.opening === this.opening && this.noteChoiceOpening !== this.opening);
+  }
+  clearPageReadNotice() {
+    const version = this.noteReading?.noticeVersion;
+    if (version !== undefined && this.noticeVersion === version) this.notice('');
+  }
   async loadNotePages() {
     if (!this.callbacks.notebook?.pages) return;
     const p = this.presentation, editor = this.editor, opening = this.opening;
-    if (this.noteReading && this.noteReading.opening === opening) return;
-    const reading = this.noteReading = { opening };
+    const previous = this.noteReading;
+    const retry = previous?.opening === opening;
+    if (retry && previous.pending) return;
+    // Snapshot the saved destination before yielding, so Send waits for its check.
+    const saved = this.noteChoiceOpening === opening ? '' : retry ? previous.saved : this.savedNotePage();
+    this.clearPageReadNotice();
+    const reading = this.noteReading = { opening, saved, pending: true };
+    const current = () => this.admits(p, editor) && this.opening === opening && this.noteReading === reading;
     try {
       const pages = await this.callbacks.notebook.pages();
-      if (!this.admits(p, editor) || this.opening !== opening || this.noteReading !== reading) return;
+      if (!current()) return;
       this.notePages = pages;
       // A page read may finish after someone used the picker in this opening.
       if (this.noteChoiceOpening !== opening) {
         this.noteChoiceOpening = opening;
-        const key = this.notePageKey();
-        if (key) try {
-          const saved = this.root.ownerDocument.defaultView.localStorage.getItem(key);
-          if (pages.some(page => page.id === saved)) this.noteTarget = saved;
-        } catch {}
+        if (saved && pages.some(page => page.id === saved)) this.noteTarget = saved;
       }
-      this.paintKind();
     } catch (error) {
-      if (this.admits(p, editor) && this.opening === opening && this.kind === 'note-card') this.notice(Error('Notebook pages could not be read.', { cause: error }), p, editor);
-    } finally { if (this.noteReading === reading) this.noteReading = null; }
+      if (current() && this.kind === 'note-card') {
+        this.notice(Error('Notebook pages could not be read. Choose Note to try again.', { cause: error }), p, editor);
+        reading.noticeVersion = this.noticeVersion;
+      }
+    } finally {
+      reading.pending = false;
+      if (current()) this.paintStatus();
+    }
   }
   paintKind() {
     const mode = this.mode ?? this.kind;

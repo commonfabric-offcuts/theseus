@@ -366,6 +366,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   The writing tabs share a field and keep its selection and Notebook destination.
   The topic pencil remembers the Notebook page you pick in this browser, for
   your account and that topic. Note restores it once the page list loads.
+  Send waits while the saved destination is being checked.
   Picking New page forgets the choice. Note starts on New page when the
   remembered page is unavailable.
   Search keeps its own query. Up and Down select a result and Return opens it.
