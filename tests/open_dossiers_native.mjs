@@ -12,9 +12,10 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { cases: [] };
 function pauseRead() {
-  let release;
+  let release, capture;
   const wait = new Promise(resolve => { release = resolve; });
-  return { wait, release };
+  const captured = new Promise(resolve => { capture = resolve; });
+  return { wait, release, captured, capture };
 }
 let browser;
 try {
@@ -81,7 +82,13 @@ try {
         if (!query.args.cursor && failHead) {
           return route.fulfill({ status: 200, json: { error: { code: 'FIXTURE', message: 'The fixture refused this read.' } } });
         }
-        await (query.args.cursor ? morePages : head)?.wait;
+        const gate = query.args.cursor ? morePages : head;
+        if (gate) {
+          const response = await route.fetch();
+          gate.capture();
+          await gate.wait;
+          return route.fulfill({ response });
+        }
       }
       await route.continue();
     });
@@ -167,12 +174,17 @@ try {
         head.release();
         head = null;
         await requestedMore;
+        await morePages.captured;
         await box.locator('.open-dossiers-list').evaluate(list => { list.scrollTop = list.scrollHeight; });
         await snap('loading-more');
         const update = await post('The gauge matches this morning’s reading.', {
           reply_to: fresh, reply_without_quote: 'A new observation for the existing dossier.',
         });
         await section(fresh).locator(`[data-id="${update}"]`).first().waitFor({ state: 'attached' });
+        const reaction = page.waitForRequest(request => new URL(request.url()).pathname === '/api/view' &&
+          request.postDataJSON().name === 'reactions' && request.postDataJSON().args.message_id === fresh);
+        await react(fresh);
+        await reaction;
         morePages.release();
         morePages = null;
         await row(box, roots[0]).waitFor();
@@ -242,7 +254,8 @@ try {
           const { x, y, width, height } = await target.boundingBox();
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
           await page.getByRole('menu', { name: 'This message' }).waitFor();
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          // Let the explicit Archive press select the menu item.
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
         } else await target.click({ button: 'right' });
         const menu = page.getByRole('menu', { name: 'This message' });
         await menu.waitFor();
