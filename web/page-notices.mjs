@@ -12,7 +12,7 @@ export function reportScriptFault(error) {
 }
 
 export function finishPageNotice(notice, onClose) {
-  if (notice?.parentElement?.id !== 'page-notices') return;
+  if (!['page-notices', 'reader-updates'].includes(notice?.parentElement?.id)) return;
   let state = notices.get(notice);
   if (!state) { state = { closed: false }; notices.set(notice, state); }
   if (onClose) state.onClose = onClose;
@@ -26,7 +26,8 @@ export function finishPageNotice(notice, onClose) {
     button.onclick = () => {
       const focused = doc.activeElement === button;
       state.closed = true; notice.hidden = true; state.onClose?.();
-      if (focused) doc.getElementById('main')?.focus({ preventScroll: true });
+      const destination = notice.parentElement?.id === 'reader-updates' ? 'source-body' : 'main';
+      if (focused) doc.getElementById(destination)?.focus({ preventScroll: true });
     };
     state.button = button;
   }

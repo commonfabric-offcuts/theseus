@@ -25,7 +25,7 @@ import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
-import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply } from './ask-choice-controls.mjs';
+import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdateActivity, messageUpdateHost } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
@@ -4175,6 +4175,12 @@ function revisionOffer(presentation) {
         !presentation.sourceUnavailable && !presentation.availabilityUnconfirmed) return openSource({ ...ref, revision }, presentation.opener);
   } };
 }
+function placeUpdateStatus(dialog) {
+  const notice = $('updates-status'), inReader = dialog.open && dialog.matches(':modal');
+  const home = inReader ? $('reader-updates') : $('page-notices');
+  if (notice.parentElement !== home) home.insertBefore(notice, inReader ? null : $('topic-navigation-status'));
+  repaintChoiceNotices(document);
+}
 function updateStatus(state) {
   if (state.kind === 'authority') { ++listAccessEpoch; dossierHeads?.invalidate(); views?.resetStars(); openDossiers?.clear(); }
   updateState = state;
@@ -4871,6 +4877,7 @@ async function initialize() {
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
     images: topicImages, imageBytes, pageImage, displayRules,
+    noticeSurface: placeUpdateStatus,
     messageChanges: () => messageChanges, toggleMessageChanges,
     sourceRedrawn: paintReaderThumb$,
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,

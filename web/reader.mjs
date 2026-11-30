@@ -420,6 +420,7 @@ export class Reader {
     this.paintPending();
     const opening = !this.dialog.open;
     if (opening) { if (this.card) this.dialog.show(); else this.dialog.showModal(); }
+    if (opening) this.callbacks.noticeSurface?.(this.dialog);
     // A message opens to be read: the reply is its one line until written in.
     if (!same) { this.kept = null; this.held = null; this.compose?.fold(); }
     if (left) this.notice(KEPT);
@@ -479,6 +480,7 @@ export class Reader {
     this.presentation.replyCard = null;
     this.placeReply(null);
     this.dialog.showModal(); this.applyLayout({ opening: true }); this.field.focus({ preventScroll: true });
+    this.callbacks.noticeSurface?.(this.dialog);
   }
 
   // Only expanding an inline reply uses its writing to choose temporary room.
@@ -1480,6 +1482,7 @@ export class Reader {
       if (document.activeElement === back) back.blur();
       back.focus({ preventScroll: true, focusVisible: true });
     } else back?.focus({ preventScroll: true });
+    this.callbacks.noticeSurface?.(this.dialog);
   }
 
   async step(direction) { this.rememberPlace(); await this.callbacks.step(direction); }
