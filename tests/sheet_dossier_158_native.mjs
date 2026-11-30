@@ -68,9 +68,10 @@ async function verify(context, facts, run) {
   const saved = Promise.withResolvers(), showDossier = Promise.withResolvers();
   const kind = run.goAhead ? 'message.answer' : 'message.choose';
   const lost = run.mode === 'lost-go-ahead';
+  const retry = run.mode === 'retry-go-ahead';
   let holdDossier = false;
   let askId, edit;
-  if (lost) await page.route('**/api/view', async route => {
+  if (lost || retry) await page.route('**/api/view', async route => {
     const request = route.request().postDataJSON();
     if (holdDossier && request.name === 'topic_messages' && request.args?.dossier_id)
       await showDossier.promise;
@@ -88,6 +89,10 @@ async function verify(context, facts, run) {
           const response = await route.fetch();
           saved.resolve(await response.json());
         } catch (error) { saved.reject(error); }
+        return route.abort('connectionreset');
+      }
+      if (retry && !holdDossier) {
+        holdDossier = true;
         return route.abort('connectionreset');
       }
       if (run.mode === 'stale' && !edit) {
@@ -222,16 +227,28 @@ async function verify(context, facts, run) {
   const request = await selection.promise;
   let receipt;
   try {
+    const coverStatus = cover.locator('.cover-answer-status');
+    const askStatus = panel.locator('.sheet-go-ahead [role=status]');
+    if (retry) {
+      const unknown = /whether that was saved is unknown/;
+      await coverStatus.filter({ hasText: unknown }).waitFor();
+      await askStatus.filter({ hasText: unknown }).waitFor();
+      const unsaved = await facts.api.view('reactions', { message_id: askId });
+      assert.deepEqual(unsaved.reactions.answers, []);
+      await messageChoice.press('Enter');
+    }
     receipt = await accepted;
-    if (lost) {
+    if (lost || retry) {
       await page.waitForFunction(() => document.querySelector('button.cover-answer')?.disabled === false);
-      assert.equal(await cover.locator('.cover-answer-status').textContent(), '');
-      assert.equal(await panel.locator('.sheet-go-ahead [role=status]').textContent(), '');
+      assert.equal(await coverStatus.textContent(), '');
+      assert.equal(await askStatus.textContent(), '');
     }
   } finally { showDossier.resolve(); }
   assert.deepEqual(request.target, { message_id: askId });
   assert.equal(run.goAhead ? request.expected.answer_revision : request.expected.message_revision, run.goAhead ? 0 : 1);
-  assert.equal(commands.filter(command => command.kind === kind).length, 1);
+  const answers = commands.filter(command => command.kind === kind);
+  assert.equal(answers.length, retry ? 2 : 1);
+  assert.ok(answers.every(command => command.target.message_id === askId));
   if (run.mode === 'stale') {
     assert.equal(receipt.status, 'rejected');
     assert.ok(['QUESTION_NOT_WAITING', 'REVISION_CONFLICT', 'CHOICE_REVISION_STALE'].includes(receipt.error.code), JSON.stringify(receipt));
@@ -265,6 +282,7 @@ try {
   const extra = ['ineligible', 'stale', 'other'].map(mode => ({ width: 1280, theme: 'light', route: 'topic=t1', mode }));
   extra.push({ width: 390, theme: 'dark', route: 'workspace=w1', mode: 'go-ahead', goAhead: true });
   extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'lost-go-ahead', goAhead: true });
+  extra.push({ width: 1280, theme: 'light', route: 'workspace=w1', mode: 'retry-go-ahead', goAhead: true });
   const cases = process.env.AIM_COVER_CASE === 'hover' ? variants.filter(run => run.width === 1280 && !run.goAhead) :
     process.env.AIM_COVER_CASE === 'choice' ? variants.filter(run => !run.goAhead).slice(0, 1) :
     process.env.AIM_COVER_CASE ? extra.filter(run => run.mode === process.env.AIM_COVER_CASE) : [...variants, ...extra];

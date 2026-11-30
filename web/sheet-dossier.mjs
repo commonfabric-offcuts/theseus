@@ -4,7 +4,7 @@ import { ReadThrough } from './read-through.mjs';
 import { timeNode } from './times.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
-import { answerInConversation } from './cover-answers.mjs';
+import { answerInConversation, paintCoverAnswerState } from './cover-answers.mjs';
 import { AskChoices, paintChoiceRows } from './ask-choice-controls.mjs';
 import { questionOf } from './question-state.mjs';
 import { answerOf, answerParts, mayAnswer, paintReaderReactions, Reactions } from './reactions.mjs';
@@ -366,7 +366,7 @@ export class SheetDossier {
         row.ask_id === wait.ask_id && row.actor_id === viewer && row.revision === wait.revision &&
         (goAhead ? row.go_ahead && row.answer_revision === wait.answer_revision : row.can_choose === true));
     return { readOnly: false, choices: this.askChoices, current,
-      answerBusy: this.goAheadAttempts.get(wait.ask_id)?.busy,
+      answerState: this.goAheadAttempts.get(wait.ask_id),
       answerWait: goAhead ? (row, answer) => this.answerGoAhead(row.ask_id, answer, { row, current }) : undefined,
     };
   }
@@ -433,7 +433,17 @@ export class SheetDossier {
     if (attempt?.answer == null || (item.reactions?.answer_revision ?? 0) < attempt.answerRevision ||
         answerOf(item, this.bootstrap.actor) !== attempt.answer) return;
     attempt.recorded = true;
-    if (attempt.connectionLost && !attempt.busy) this.goAheadAttempts.delete(id);
+    if (attempt.connectionLost && !attempt.busy) {
+      this.goAheadAttempts.delete(id);
+      this.paintCoverGoAhead(id);
+    }
+  }
+
+  paintCoverGoAhead(id) {
+    const state = this.goAheadAttempts.get(id);
+    for (const group of this.cards.querySelectorAll('[data-cover-answer]')) {
+      if (group.dataset.coverAnswer === id) paintCoverAnswerState(group, state);
+    }
   }
 
   async answerGoAhead(id, answer, cover = null) {
@@ -446,10 +456,7 @@ export class SheetDossier {
       const current = this.entries.get(id);
       const row = current?.card.querySelector('.sheet-go-ahead');
       if (row) this.paintGoAhead(row, current.item);
-      for (const group of this.cards.querySelectorAll('[data-cover-answer]')) {
-        if (group.dataset.coverAnswer !== id) continue;
-        for (const button of group.querySelectorAll('button')) button.disabled = attempt.busy;
-      }
+      this.paintCoverGoAhead(id);
     };
     this.goAheadAttempts.set(id, attempt);
     paint();
@@ -472,10 +479,7 @@ export class SheetDossier {
     } catch (error) {
       // An authoritative read can settle a lost receipt. Keep explicit Core refusals visible.
       attempt.connectionLost = Boolean(error.cause);
-      if (!attempt.connectionLost || !attempt.recorded) {
-        attempt.words = error.message;
-        if (cover) throw error;
-      }
+      if (!attempt.connectionLost || !attempt.recorded) attempt.words = error.message;
     }
     finally {
       if (this.goAheadAttempts.get(id) === attempt) {

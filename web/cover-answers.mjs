@@ -12,6 +12,13 @@ export function answerInConversation(doc, topicId, messageId) {
   return link;
 }
 
+export function paintCoverAnswerState(host, state) {
+  for (const button of host.querySelectorAll('button.cover-answer')) button.disabled = Boolean(state?.busy);
+  const status = host.querySelector('.cover-answer-status');
+  const words = state?.words ?? '';
+  if (status.textContent !== words) status.textContent = words;
+}
+
 export function coverAnswers(doc, wait, context) {
   const { answerWait } = context;
   if ((!runtime && !answerWait && !context.readOnly) || wait.actor_id !== context.viewer || wait.go_ahead !== true ||
@@ -26,17 +33,17 @@ export function coverAnswers(doc, wait, context) {
     button.textContent = ANSWER_WORDS[answer]; button.title = `${ANSWER_WORDS[answer]}: ${wait.text}`;
     if (context.readOnly) { host.append(button); continue; }
     button.type = 'button';
-    button.disabled = Boolean(context.answerBusy);
     button.onclick = async event => {
       event.stopPropagation();
-      const current = answerWait ? null : runtime?.();
-      if (context.current?.() === false || !answerWait && !current?.reactions) return;
+      if (context.current?.() === false) return;
+      if (answerWait) return answerWait(wait, answer);
+      const current = runtime?.();
+      if (!current?.reactions) return;
       const recorded = context.answering?.();
       for (const choice of buttons) choice.disabled = true;
       status.textContent = '';
       try {
-        const receipt = answerWait ? await answerWait(wait, answer) :
-          await current.reactions.answer({ id: wait.ask_id, reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision } }, answer);
+        const receipt = await current.reactions.answer({ id: wait.ask_id, reactions: { version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: wait.answer_revision } }, answer);
         await recorded?.(receipt);
       } catch (error) { status.textContent = error.message; }
       finally { for (const choice of buttons) choice.disabled = false; current?.changed(); }
@@ -45,6 +52,9 @@ export function coverAnswers(doc, wait, context) {
     button.onkeydown = event => event.stopPropagation();
     buttons.push(button); host.append(button);
   }
-  if (!context.readOnly) host.append(status);
+  if (!context.readOnly) {
+    host.append(status);
+    if (answerWait) paintCoverAnswerState(host, context.answerState);
+  }
   return host;
 }
