@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from aim_next.migrations import MigrationError, migrate
+from aim_next.store import Store
 from reader_fixture import ReaderCase
 
 
@@ -109,3 +111,19 @@ class DossierTagsTest(ReaderCase):
         self.assertEqual(full["error"]["message"], "Isolated test has 1,000 tags in use, the most it holds. "
                         "Use one of them, or take one you no longer use off its dossiers.")
         self.committed(self.tag(extra, "tag-0"))
+
+    def test_schema_75_rolls_back_empty_tables_and_preserves_existing_tags(self):
+        def schema():
+            return self.sql("SELECT name FROM sqlite_schema WHERE type='table' "
+                            "AND name IN ('tag_names','target_tags') ORDER BY name")
+
+        migrate(self.path, "test-instance", self.binding, "74")
+        self.assertEqual(schema(), [])
+        migrate(self.path, "test-instance", self.binding, "75")
+        self.assertEqual(schema(), [("tag_names",), ("target_tags",)])
+        self.store = Store(self.path, "test-instance", expected_binding=self.binding)
+        self.committed(self.tag(self.opening["id"], "Retain this tag"))
+        with self.assertRaises(MigrationError) as failure:
+            migrate(self.path, "test-instance", self.binding, "74")
+        self.assertEqual(failure.exception.code, "RECORDS_WOULD_BE_LOST")
+        self.assertEqual(self.tags()["items"][0]["name"], "Retain this tag")
