@@ -1116,7 +1116,8 @@ dialog.naming-sheet[open] input.name-filter{flex:none;width:100%;max-width:none;
 /* The title, a dossier's name or the topic's (item 561), keeps one line however long, cut off with an ellipsis, so the star, the archive button and ✕ keep their place. */
 .reader-title-row .reader-topic{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #reader-star{flex:none;min-width:2.5rem;min-height:2.5rem;margin:-.5rem 0;padding:0 .4rem;border-color:transparent;background:transparent;font-size:1.15rem;line-height:1;color:var(--muted)}
-#reader-star:hover{background:var(--soft);color:var(--ink)}#reader-star[aria-pressed=true]{color:var(--accent)}
+#reader-star[aria-pressed=true]{color:var(--stack-star)}
+#reader-star:hover{background:var(--soft);color:var(--ink)}
 /* The archive button beside the star (item 378): its glyph and the count of the messages that move below More with it. A quiet button like the star, in the star's type, its count small: in the count's small type alone, its rounded corners drew it as a pill with no fill of its own. */
 #reader-aside{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:.2rem;min-width:2.5rem;min-height:2.5rem;margin:-.5rem 0;padding:0 .35rem;border-color:transparent;background:transparent;font-size:1.15rem;line-height:1;color:var(--muted)}
 #reader-aside .aside-count{font-size:.8rem;font-weight:600}#reader-aside svg{flex:none}#reader-aside:hover{background:var(--soft);color:var(--ink)}#reader-aside[aria-pressed=true]{color:var(--accent)}
