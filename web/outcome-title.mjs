@@ -50,7 +50,9 @@ export class OutcomeTitle {
   }
 
   edit() {
-    if (!this.current() || !this.mayRename || this.editing || this.busy) return;
+    if (!this.current() || !this.mayRename) return false;
+    if (this.editing) { this.input.focus(); return true; }
+    if (this.busy) return false;
     this.editing = this.workspace;
     this.input.value = this.workspace.title;
     this.show('');
@@ -58,6 +60,7 @@ export class OutcomeTitle {
     this.host.hidden = false;
     this.input.focus();
     this.input.select();
+    return true;
   }
 
   close(restoreFocus) {

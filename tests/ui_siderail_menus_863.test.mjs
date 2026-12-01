@@ -10,7 +10,7 @@ import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
-import { routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
+import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
 import { consumeMenuRoute, dossierMenuRoute } from '../web/menu-route.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { unstarDossier } from '../web/dossier-unstar.mjs';
@@ -352,6 +352,29 @@ test('863 actual startup consumes Rename before landing and cannot open it after
   }
 });
 
+test('198 a delayed outcome cannot consume the next outcome’s Rename arrival', () => {
+  const origin = 'https://fixture.invalid/';
+  const first = parseRoute(new URL('?workspace=w-first#act=outcome-rename', origin));
+  const second = parseRoute(new URL('?workspace=w-second#act=outcome-rename', origin));
+  const url = new URL('?workspace=w-second#act=outcome-rename', origin), calls = [];
+  const win = { location: url, history: { replaceState(_state, _title, href) { url.href = href; calls.push('consume'); } } };
+  const start = app.indexOf("    if (route.act === 'outcome-rename'");
+  const end = app.indexOf("    if (route.act === 'onboarding'", start);
+  const arrive = new Function('route', 'current', 'shell', 'routeKey', 'consumeMenuRoute', 'permitted', 'outcomeTitle', 'status', app.slice(start, end));
+  const run = (route, active) => arrive(route, () => active, { route: () => parseRoute(url) }, routeKey,
+    value => consumeMenuRoute(value, win), true, { edit() { calls.push(route.id); return true; } }, words => calls.push(words));
+
+  run(first, false);
+  run(first, true);
+  run(second, false);
+  assert.deepEqual(calls, [], 'a retired run or mismatched destination leaves the next arrival in place');
+  assert.equal(url.hash, '#act=outcome-rename');
+  run(second, true);
+  run(second, true);
+  assert.deepEqual(calls, ['consume', 'w-second']);
+  assert.equal(url.hash, '');
+});
+
 test('863 actual outcome arrival consumes its address before rechecking onboarding ownership', () => {
   const at = app.indexOf("    if (route.act === 'onboarding' && consumeMenuRoute(route))"), end = app.indexOf('    if(shown)', at);
   for (const allowed of [true, false]) {
@@ -372,10 +395,12 @@ test('863 outcome title and rail list use existing owners, ownership eligibility
   await f.menus.open(f.row);
   const page = outcomeMenuItems(workspace, { actor: 'reader', act() {} });
   assert.deepEqual(f.shown[0].items.map(x => [x.key, x.label]), page.map(x => [x.key, x.label]));
-  assert.deepEqual(page.map(x => x.label), ['New topic', 'Copy Link', 'Move up', 'Move down', 'Complete…', 'Archive…', 'Onboarding prompt…']);
+  assert.deepEqual(page.map(x => x.label), ['New topic', 'Rename…', 'Copy Link', 'Move up', 'Move down', 'Complete…', 'Archive…', 'Onboarding prompt…']);
   for (const choice of page) assert.ok(GLYPH_NAMES.includes(choice.glyph), choice.glyph);
   assert.deepEqual(outcomeMenuItems(workspace, { actor: 'member', act() {} }).map(x => x.key), ['new-topic', 'copy', 'up', 'down']);
-  assert.deepEqual(outcomeMenuItems({ ...workspace, end: { state: 'archived' } }, { actor: 'reader', act() {} }).map(x => x.key), ['copy', 'open', 'onboarding']);
+  const coordinator = { ...workspace, coordinator_id: 'helper' };
+  assert.deepEqual(outcomeMenuItems(coordinator, { actor: 'helper', act() {} }).map(x => x.key), ['new-topic', 'rename', 'copy', 'up', 'down']);
+  assert.deepEqual(outcomeMenuItems({ ...workspace, end: { state: 'archived' } }, { actor: 'reader', act() {} }).map(x => x.key), ['rename', 'copy', 'open', 'onboarding']);
 });
 
 test('863 keyboard and phone hold doors preserve taps, scrolling, selection and ordinary keys', () => {

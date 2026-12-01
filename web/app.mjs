@@ -48,7 +48,7 @@ import { TopicViews, followEdits } from './topic-views.mjs';
 import { visitNewFor, paintVisitNew } from './visit-new.mjs';
 import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
-import { readTopicList, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, topicTarget, paintChanged, changedSince } from './topic-navigation.mjs';
+import { readTopicList, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -5845,6 +5845,10 @@ async function initializeOutcomePage(route) {
     $('outcomes-status').hidden = true; $('retry-workspaces').hidden = true;
     // Where it stands, read with the page and again on every commit.
     const outcomeChoices = workspace => outcomeMenuItems(workspace, { actor: bootstrap.actor, act: key => {
+      if (key === 'rename') {
+        if (shell.drawer?.isOpen()) shell.drawer.close();
+        return outcomeTitle.edit();
+      }
       if (key === 'new-topic') return $('new-topic').click();
       if (key === 'copy') return run(() => copyOutcomeLink(workspace.id));
       if (key === 'up' || key === 'down') return panes.outline?.moveOutcome(workspace.id, key === 'up' ? -1 : 1);
@@ -5939,11 +5943,17 @@ async function initializeOutcomePage(route) {
     if (retired) return;
     readyRails(route.id, { outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
       const choice = outcomeChoices(onboarding.workspace).find(choice => choice.key === key);
-      if (!choice) return false; choice.act(); return true;
+      return choice ? choice.act() !== false : false;
     } });
     await reload();
     if (route.person && permitted && !retired && !outcomePageLayout.focusPerson(route.person)) {
       status('No Team entry is available for this person.');
+    }
+    if (route.act === 'outcome-rename' && current()) {
+      const destination = shell.route();
+      if (destination && routeKey(destination) === routeKey(route) && consumeMenuRoute(route)) {
+        if (!permitted || !outcomeTitle.edit()) status('Renaming is unavailable for this outcome.');
+      }
     }
     if (route.act === 'onboarding' && consumeMenuRoute(route)) {
       if (permitted && onboarding.workspace?.owner_id === bootstrap.actor) onboarding.open();

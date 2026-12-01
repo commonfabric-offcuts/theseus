@@ -150,6 +150,7 @@ selects1. The rail menu uses the same choice writer.
   docs/topic-settings.md)
 - **Rename outcome.** The owner or coordinator opens the title line from the
   pencil beside an outcome’s title, or taps the title on a touch screen.
+  Rename… in the outcome page or outline menu opens the same editor.
   Return saves and Escape discards the edit.
   A refusal keeps the typed title in the line. If the outcome changed while
   editing, the rename is checked against the revision the line opened with.
