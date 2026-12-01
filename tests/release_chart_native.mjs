@@ -96,8 +96,21 @@ try {
         assert.equal(await gap.locator('.release-chart-forecast-median').count(), 1);
         assert.equal(await lead.locator('.release-chart-forecast-median').count(), 0);
         const stamp = (await gap.locator('.release-chart-forecast-stamp').textContent()).slice('Projected at '.length);
+        assert.match(stamp, /^(?:[1-9]|1[0-2]):[0-5][0-9]\s[AP]M$/, 'en-US shows a 12-hour projection timestamp');
+        for (const card of [gap, lead]) {
+          const times = await card.locator('.release-chart-stop').evaluateAll(stops => stops.map(stop => {
+            const label = [...stop.querySelectorAll('text')].filter(node => !node.hasAttribute('aria-hidden')).at(-1);
+            const hit = stop.querySelector('.release-chart-hit').getBBox();
+            const text = label.getBBox();
+            return { value: label.textContent, fits: text.x >= hit.x && text.x + text.width <= hit.x + hit.width };
+          }));
+          for (const { value, fits } of times) {
+            assert.match(value, /^~?(?:[1-9]|1[0-2]):[0-5][0-9]$/, 'en-US axis uses the local hour without a day period');
+            assert.ok(fits, value + ' fits in its column');
+          }
+        }
         const first = gap.locator('[data-projected="0"]');
-        assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp]);
+        assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp.replace(/\s[AP]M$/, '')]);
         assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
         const boundaries = await cover.locator('.release-chart-scroll').evaluateAll(scrolls =>
           scrolls.map(scroll => {
@@ -123,6 +136,7 @@ try {
         else await first.hover();
         assert.equal(await gapReadout.locator('strong').textContent(), 'Projected');
         assert.match(await gapReadout.textContent(), /#203 File the summary/);
+        assert.ok((await gapReadout.textContent()).includes('about ' + stamp), 'the readout shows the full local clock');
         assert.ok(await gapReadout.evaluate(node => node.getBoundingClientRect().height) === initialHeight);
         const leadFirst = lead.locator('[data-projected="0"]');
         await leadFirst.focus();
