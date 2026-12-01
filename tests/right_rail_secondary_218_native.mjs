@@ -302,7 +302,7 @@ try {
       assert.equal(await page.locator('#things [aria-selected]').count(), 0);
       assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), null);
     };
-    await open(first.message_id).waitFor();
+    for (const item of [first, second, third, unusedTag]) await open(item.message_id).waitFor();
     assert.equal(await page.locator('#things [aria-selected]').count(), 0);
     assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), null);
     await page.evaluate(() => { window.railTestSelector = '#things button[data-open-dossier]'; });
@@ -397,28 +397,30 @@ try {
     assert.equal(batches.at(-1).target.operation_id, batches.at(-2).operation_id);
     assert.equal(batches.at(-1).kind, 'stack.batch_undo');
     await expectSelection(3);
-    // Hold a read after Core has answered, change the set, then deliver the old answer.
-    let release, fetched;
-    const held = new Promise(resolve => { release = resolve; });
-    const reading = new Promise(resolve => { fetched = resolve; });
-    await page.route('**/api/view', async route => {
-      if (route.request().postDataJSON()?.name !== 'dossier_selection') return route.continue();
-      const answer = await route.fetch({ timeout: 4500 });
-      fetched();
-      await held;
-      await route.fulfill({ response: answer });
-    });
+    // Hold the selection response in the fixture after Core has read it.
+    const holdId = 'held-dossier-set';
+    const { next: after } = await control({ method: 'admission_events' });
+    await control({ method: 'read_hold', hold_id: holdId, name: 'dossier_selection', phase: 'close', read_class: 'foreground' });
+    const response = page.waitForResponse(reply => reply.request().postDataJSON()?.name === 'dossier_selection', { timeout: 5500 });
     try {
       await open(ids[1]).focus();
       await page.keyboard.press('Shift+F10');
-      await Promise.race([reading, delay(5000, null, { ref: false }).then(() => { throw Error('No held selection read arrived'); })]);
+      let held;
+      const deadline = performance.now() + 4500;
+      while (!held && performance.now() < deadline) {
+        const { events } = await control({ method: 'admission_events', after });
+        held = events.some(event => event.event === 'hold-enter' && event.hold_id === holdId);
+        if (!held) await delay(20);
+      }
+      assert.ok(held, 'Core held the old selection reply');
       assert.ok((await page.evaluate(() => window.menuListenerCount())).some(key => key.endsWith(':cancelPendingSet')));
       await open(ids[0]).click({ modifiers: ['Meta'] });
       await expectSelection(2);
     } finally {
-      release();
-      await page.unrouteAll({ behavior: 'wait' });
+      await control({ method: 'read_release', hold_id: holdId });
+      await response;
     }
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await menu.count(), 0, 'a stale selection read exposes no menu');
     await expectSelection(2);
     await open(ids[0]).click({ modifiers: ['Meta'] });
@@ -446,11 +448,13 @@ try {
     assert.equal(batches.length, past + 2, 'one new explicit batch');
     assert.notEqual(batches.at(-1).operation_id, batches.at(-2).operation_id);
     await page.unrouteAll({ behavior: 'wait' });
+    // Wait until the previous act has reached the rail, then remove a non-anchor.
+    await page.locator('#things button[data-open-dossier="' + ids[0] + '"][data-title-star]').waitFor();
     await openSet(open(ids[1]), 3);
     assert.equal(await menu.getByRole('menuitem', { name: 'Unstar 3' }).count(), 1);
     await act('stack.trash', { message_id: ids[0] }, { trashed: true });
-    await menu.waitFor({ state: 'hidden' });
     await open(ids[0]).waitFor({ state: 'detached' });
+    await menu.waitFor({ state: 'hidden' });
     await expectSelection(2);
     await act('stack.trash', { message_id: ids[0] }, { trashed: false });
     for (const id of ids) await act('message.star', { message_id: id }, { starred: false });
@@ -495,7 +499,8 @@ try {
     for (const item of [extra, onlyA, duplicate]) await act('stack.tag', item, { name: 'Anchor A', applied: true });
     for (const item of [onlyB, duplicate]) await act('stack.tag', item, { name: 'Anchor B', applied: true });
     const folds = page.locator('#things details[data-tag-fold="name:anchor a"], #things details[data-tag-fold="name:anchor b"]');
-    await folds.nth(1).waitFor();
+    await page.locator('#things details[data-tag-fold="name:anchor a"] .tag-fold-count').filter({ hasText: /^3$/ }).waitFor();
+    await page.locator('#things details[data-tag-fold="name:anchor b"] .tag-fold-count').filter({ hasText: /^2$/ }).waitFor();
     const keys = await folds.evaluateAll(nodes => nodes.map(node => node.dataset.tagFold));
     const anchorA = page.locator('#things details[data-tag-fold="' + keys[0] + '"]');
     const anchorB = page.locator('#things details[data-tag-fold="' + keys[1] + '"]');
@@ -504,8 +509,8 @@ try {
     const alternate = foldRow(anchorA, duplicate), pressed = foldRow(anchorB, duplicate);
     const target = foldRow(anchorB, followingOnly);
     await anchorA.locator(':scope > summary').click();
-    await anchorB.locator(':scope > summary').click();
     await alternate.waitFor();
+    await anchorB.locator(':scope > summary').click();
     await pressed.waitFor();
     await open(surviving.message_id).click();
     const expectIds = async (items, label) => {
