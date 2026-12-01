@@ -177,17 +177,20 @@ function paintLabel(doc, line, label, projected) {
   line.replaceChildren(prefix, label.slice(prefix.textContent.length));
 }
 
-function trackMark(doc, chart, readout, passages, button) {
+function trackMark(doc, chart, readout, { passages, button, times, time }) {
   const mark = node => node?.closest?.('[data-release], [data-projected]');
   let hovered = null, focused = null, chosen = null, shown = null;
-  if (button) for (const point of chart.querySelectorAll('[data-release]')) {
-    const span = passages.get(point.getAttribute('data-release'));
-    if (span) quoteSpans.set(point, { span, readout });
+  if (time) for (const point of chart.querySelectorAll('[data-release]')) {
+    const release = point.getAttribute('data-release');
+    if (times.has(release)) point.setAttribute('aria-description', times.get(release));
+    const span = passages.get(release);
+    if (button && span) quoteSpans.set(point, { span, readout });
   }
   const show = () => {
     const active = hovered ?? focused ?? chosen;
     if (active === shown) return;
     shown = active;
+    if (time) time.textContent = times.get(active?.getAttribute('data-release')) ?? '';
     const saved = quoteSpans.get(active);
     quoteSpans.delete(readout);
     if (button) {
@@ -432,6 +435,10 @@ export function releaseChart(source, doc, offset = null) {
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
   const passages = savedPassages(source, offset, rows);
   const labels = rows.map((row, index) => passages.get(String(row.release))?.text ?? releaseLabel(row, rounds?.[index]));
+  const times = new Map(rows.filter(row => passages.has(String(row.release))).map(row => [
+    String(row.release),
+    `Live ${liveTime.format(row.deployed_ms)}` + (row.prediction_ms === undefined ? '' : ` · Predicted ~${clock.format(row.prediction_ms)}`),
+  ]));
   let forecast = null;
   if (data.projected?.length) {
     const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms);
@@ -472,6 +479,11 @@ export function releaseChart(source, doc, offset = null) {
     const readout = doc.createElement('p');
     readout.className = 'chart-readout';
     readoutArea.append(labelSpace, readout);
+    const time = times.size ? doc.createElement('span') : null;
+    if (time) {
+      time.className = 'release-chart-local-time muted';
+      readoutArea.append(time);
+    }
     const button = quotable ? doc.createElement('button') : null;
     if (button) {
       button.type = 'button';
@@ -480,7 +492,7 @@ export function releaseChart(source, doc, offset = null) {
       button.hidden = true;
       readoutArea.append(button);
     }
-    trackMark(doc, chart, readout, passages, button);
+    trackMark(doc, chart, readout, { passages, button, times, time });
     card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast, rows.some(row => row.prediction_ms !== undefined)));
     if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));

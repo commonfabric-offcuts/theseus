@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import re
 from bisect import bisect_left, bisect_right
-from datetime import datetime, timezone
 from itertools import islice
 from math import floor
 from statistics import median
@@ -109,19 +108,12 @@ def _minutes(value):
     return 'unavailable' if value is None else f'{value:.2f}'.rstrip('0').rstrip('.') + ' min'
 
 
-def _time(ms):
-    try:
-        return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-    except (OverflowError, OSError, ValueError):
-        return f'{ms} ms since the Unix epoch'
-
-
 def _release_passage(row, predicted):
-    fields = [f"Release {row['release']}", f"Live {_time(row['deployed_ms'])}"]
+    fields = [f"Release {row['release']}"]
     if predicted is not None:
         difference = (row['deployed_ms'] - predicted) / MINUTE_MS
         result = 'on time' if difference == 0 else f'{_minutes(abs(difference))} {"late" if difference > 0 else "early"}'
-        fields.extend((f'Predicted {_time(predicted)}', result))
+        fields.append(f'Prediction: {result}')
     fields.extend((f"Since previous release {_minutes(row.get('gap_minutes'))}",
                    f"Lead time {_minutes(row.get('lead_minutes'))}"))
     rounds = [item.get('review_rounds') for item in row['items']]

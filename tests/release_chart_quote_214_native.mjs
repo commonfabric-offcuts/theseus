@@ -43,8 +43,10 @@ try {
     };
     const revision = await writeCover(stands, topic + '-cover');
     const passage = stands.split('\nRelease passages\n')[1].split('\n')[0];
+    assert.equal(passage, 'Release 191 · Since previous release 14.25 min · Lead time 22 min · Audit: 3 rounds · #200 Show tags 🧭');
+    const timeZone = phone ? 'America/New_York' : 'America/Los_Angeles';
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
-      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone });
+      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, timezoneId: timeZone });
     try {
       const page = await context.newPage(), faults = [], quoteReplies = [], reads = [];
       page.setDefaultTimeout(7000);
@@ -66,6 +68,32 @@ try {
       assert.equal(await point(gap).getAttribute('aria-label'), passage);
       assert.equal(await point(lead).getAttribute('aria-label'), passage);
       assert.equal(await point(gap).count(), 1);
+      const localTime = await page.evaluate(() => {
+        const options = { dateStyle: 'medium', timeStyle: 'short' };
+        const local = new Intl.DateTimeFormat(undefined, options).format(1800000000000);
+        const utc = new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' }).format(1800000000000);
+        return { zone: Intl.DateTimeFormat().resolvedOptions().timeZone, local: 'Live ' + local, utc: 'Live ' + utc };
+      });
+      assert.equal(localTime.zone, timeZone);
+      assert.notEqual(localTime.local, localTime.utc);
+      for (const figure of [gap, lead]) {
+        assert.equal(await point(figure).getAttribute('aria-description'), localTime.local);
+      }
+      const checkReadout = async figure => {
+        assert.equal(await figure.locator('.chart-readout').textContent(), passage);
+        const time = figure.locator('.release-chart-local-time.muted');
+        assert.equal(await time.textContent(), localTime.local);
+        const bounds = await time.evaluate(element => ({
+          selection: getComputedStyle(element).userSelect || getComputedStyle(element).webkitUserSelect,
+          passageBottom: element.previousElementSibling.getBoundingClientRect().bottom,
+          top: element.getBoundingClientRect().top,
+          bottom: element.getBoundingClientRect().bottom,
+          quoteTop: element.nextElementSibling.getBoundingClientRect().top,
+        }));
+        assert.equal(bounds.selection, 'none');
+        assert.ok(bounds.passageBottom <= bounds.top);
+        if (phone) assert.ok(bounds.bottom <= bounds.quoteTop);
+      };
 
       const sendQuote = async (excerpt, label) => {
         const opening = '> ' + excerpt + '\n\n';
@@ -117,12 +145,14 @@ try {
         await point(lead).tap();
         const quote = lead.getByRole('button', { name: 'Quote', exact: true });
         await quote.waitFor();
+        await checkReadout(lead);
         await page.screenshot({ path: join(output, label + '-touch-quote.png') });
         await quote.tap();
         await sendQuote(passage, 'Touch preserved this release.');
       } else {
         await point(gap).hover();
         await gap.locator('.chart-readout').filter({ hasText: passage }).waitFor();
+        await checkReadout(gap);
         await page.screenshot({ path: join(output, label + '-hover-release.png') });
         await page.keyboard.press('Enter');
         await sendQuote(passage, 'Hover preserved this release.');
@@ -150,10 +180,11 @@ try {
       await writeCover(oldFormat, topic + '-legacy');
       await words.filter({ hasText: 'Check the opening prose.' }).waitFor();
       assert.match(await point(gap).getAttribute('aria-label'), /Release 191.*Lead time 22 min/);
+      assert.equal(await words.locator('.release-chart-local-time').count(), 0);
       assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
       assert.equal(reads.includes('releases'), false);
       assert.deepEqual(faults, []);
-      report.cases.push({ width, colorScheme, quoteReplies });
+      report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, quoteReplies });
       console.log('PASS', engine, label);
     } finally {
       await context.close();

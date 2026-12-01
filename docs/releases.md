@@ -385,5 +385,5 @@ New chart covers keep one plain release passage per history row after the
 from the same snapshot and are trimmed together to fit the cover. Both plots
 use the same stored passage. Hover a release and press Return, select part of
 its readout, or tap the release and choose Quote. The reply keeps the saved
-cover revision and the exact selected source words. Earlier chart fences
-without saved passages still display.
+cover revision and the exact selected source words. Localized times appear
+below the passage. Earlier chart fences without saved passages still display.

@@ -187,7 +187,8 @@ class ReleaseChartTest(unittest.TestCase):
         passages = text.split('\nRelease passages\n')[1].splitlines()[:-1]
         self.assertEqual(len(data['releases']), 40)
         self.assertEqual(len(passages), 40)
-        self.assertTrue(passages[0].startswith('Release 1 · Live '))
+        self.assertTrue(passages[0].startswith('Release 1 · Since previous release '))
+        self.assertNotIn('UTC', passages[0])
         self.assertIn('Since previous release 1.5 min · Lead time 8 min · Audit: 2 rounds', passages[0])
         self.assertIn('#1 Read “field” notes with 🧭', passages[0])
         self.assertEqual(update_stands(text, chart), text)
