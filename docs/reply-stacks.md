@@ -575,7 +575,8 @@ On a message (its card focused, never in writing), these keys work:
 | ⌘↑ | move its stack up, for you alone |
 | ⌘↓ | move its stack down, for you alone |
 | ⌘→ | archive the selected dossier; a selected message archives its containing dossier, with the current selection |
-| → ← | show every message of its stack, or only its latest and unread; past either, move to the siderail at that end |
+| → | show every message in the stack, then go to the visible right rail |
+| ← | focus the current topic in the visible left rail and keep the dossier open. With the rail hidden, show latest and unread |
 | ⇧⌘↑ ⇧⌘↓ | open a named Join choice for the stack above or below; explicitly confirm to join for everyone |
 | Return | invoke the visibly outlined message or dossier’s current Reply; with nothing outlined, New message here. A ringed control and writing retain Return |
 | x | fold it to its row, for you alone, or unfold it, a dossier's first message as any other; a starred message stays open, and on a dossier as a whole (its chevron, or its title row at latest and unread) x does nothing yet |
@@ -674,7 +675,7 @@ The ⋯ menu offers:
 - Rename (on a head)
 - Show or Hide the full message
 - Split back out (on a joined stack's first message)
-- every move above, each naming its keys; of Fold its stack (←) and Open its
+- every move above, with its keys where applicable. Of Fold its stack and Open its
   stack (→), only the step there is from where the stack stands
 
 A join makes the two stacks one: after it every message of both reads as

@@ -146,11 +146,14 @@ export class KeyTree {
   }
   // Puts the keys on the pane: on the first row prefer(row) chooses, when
   // given and one does, else on the row it was last on.
-  focus(prefer = null) {
+  focus(prefer = null, { ring = false } = {}) {
     this.refresh();
     const rows = this.list(), row = (prefer && rows.find(prefer)) ?? rows.find(each => each.el === this.current) ?? rows.find(each => !each.aside) ?? rows[0];
     if (!row) return false;
-    this.visit(row); row.el.focus({ preventScroll: true }); revealSelection(row.el);
+    this.visit(row);
+    if (ring) this.ring(row.el);
+    else row.el.focus({ preventScroll: true });
+    revealSelection(row.el);
     return true;
   }
   // A press on a row: the main button, no modifier, made by the pointer or a

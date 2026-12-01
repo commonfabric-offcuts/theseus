@@ -787,7 +787,7 @@ export class OutlineRail {
         if (group) group.open = true;
       }
     }
-    return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null);
+    return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null, { ring: reading });
   }
   // The phone's drawer opens (rail-drawer.mjs): on the outline's own place, ringed while the person's choice stands.
   drawerOpened() { return this.tree.show(); }

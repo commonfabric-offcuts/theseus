@@ -16,7 +16,7 @@ export function stackMenuItems(s, act) {
   if (s.splitSources) items.push(choice('split-sources', 'Split back out…', 'split'));
   const moves = [choice('move-up', 'Move its stack up', 'up', ['up'], { keys: '⌘↑' }),
     choice('move-down', 'Move its stack down', 'down', ['down'], { keys: '⌘↓' }),
-    ...(s.hasReplies && s.foldable ? [choice('fold-stack', 'Fold its stack', 'chevron', ['fold'], { keys: '←' })] : []),
+    ...(s.hasReplies && s.foldable ? [choice('fold-stack', 'Fold its stack', 'chevron', ['fold'])] : []),
     ...(s.hasReplies && s.openable ? [choice('open-stack', 'Open its stack', 'chevdown', ['open'], { keys: '→' })] : []),
     choice('join-up', 'Join the stack above…', 'joinup', ['up'], { keys: '⇧⌘↑' }),
     choice('join-down', 'Join the stack below…', 'joindown', ['down'], { keys: '⇧⌘↓' }),
