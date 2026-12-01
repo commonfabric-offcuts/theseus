@@ -22,8 +22,8 @@ const WINDOW = 48 * 60 * 60 * 1000;
 const CATCH_MS = 600;
 
 function snapshotRevision(page) {
-  const { pipeline, release } = page.relevant_versions;
-  return `${pipeline}:${release}`;
+  const { pipeline, pipeline_facts } = page.relevant_versions;
+  return `${pipeline}:${pipeline_facts}`;
 }
 
 function layout(width, seats) {

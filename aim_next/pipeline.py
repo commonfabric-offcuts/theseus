@@ -1719,8 +1719,11 @@ class Pipeline(PieceFreezes):
                 "version": pipeline["version"]}
 
     def _pipeline_snapshot_versions(self, db, pipeline):
-        return {"pipeline": pipeline["version"] if pipeline else 0,
-                "release": self._next_release(db) - 1 if pipeline and pipeline["ships_in_releases"] else 0}
+        if pipeline is None:
+            return {"pipeline": 0, "pipeline_facts": 0}
+        last_fact = db.execute("SELECT coalesce(max(seq),0) FROM pipeline_facts WHERE workspace_id=?",
+                               (pipeline["workspace_id"],)).fetchone()[0]
+        return {"pipeline": pipeline["version"], "pipeline_facts": last_fact}
 
     def _view_pipeline(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
