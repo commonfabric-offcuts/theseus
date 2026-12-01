@@ -14,6 +14,7 @@ from .answer_delivery import ANSWER_UP, ANSWER_DOWN, ANSWER_OCCUPIED
 from .questions import QUESTION_SCHEMA, QUESTION_DOWN, QUESTION_OCCUPIED
 from .refresh_delivery import REQUEST_UP, REQUEST_DOWN, REQUEST_OCCUPIED
 from .removal import REMOVAL_UP, REMOVAL_DOWN, REMOVAL_OCCUPIED
+from . import media_removal
 from .authority import Authority, AuthorityError, GuardBusy
 from .contract import StoreError, _identifier
 from .openings import OPENING_SCHEMA
@@ -263,6 +264,7 @@ STEPS = (
     ("72", "73", SCHEDULE_UP, SCHEDULE_DOWN, SCHEDULE_OCCUPIED),
     ("73", "74", SEARCH_UP, SEARCH_DOWN, "SELECT 0"),
     ("74", "75", TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED),
+    ("75", "76", media_removal.REMOVAL_UP, media_removal.REMOVAL_DOWN, media_removal.REMOVAL_OCCUPIED),
 )
 
 

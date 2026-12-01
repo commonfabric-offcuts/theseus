@@ -610,12 +610,12 @@ class MediaHTTPTests(ReaderCase):
         original = anchor.read_bytes()
 
         # The event must follow Core's preflight, not merely method entry.
-        actual_publish_bytes = Store._publish_bytes
+        actual_stage_media_bytes = Store._stage_media_bytes
         def after_preflight(store, row, stream):
             entered.set()
-            return actual_publish_bytes(store, row, stream)
+            return actual_stage_media_bytes(store, row, stream)
 
-        with mock.patch.object(Store, '_publish_bytes', after_preflight):
+        with mock.patch.object(Store, '_stage_media_bytes', after_preflight):
             sock = self.raw_upload(envelope, len(data))
             self.assertTrue(entered.wait(1))
             changed = json.loads(original)

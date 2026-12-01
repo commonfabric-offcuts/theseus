@@ -15,7 +15,7 @@ import { NotebookEditHistory } from './notebook-edit-history.mjs';
 import { NotebookWriting, notebookStore, mergeCardContent } from './notebook-writing.mjs';
 import { NotebookImages } from './notebook-images.mjs';
 import { ImagePick, paintThumb, readInTurn } from './image-pick.mjs';
-import { openAttachment } from './attachment-open.mjs';
+import { openAttachment, removedAttachmentText } from './attachment-open.mjs';
 import { lineText } from './lines.mjs';
 import { DRAFT_TIP } from './topic-navigation.mjs';
 import { NotebookViews } from './notebook-view.mjs';
@@ -1033,14 +1033,16 @@ export class NotebookPage extends DeckPage {
     const named=this.namedImages(w.value.body);
     const attached=w.value.attachments.map(ref=>{
       const own=w.images.find(i=>i.ready?.media_id===ref.id),d=own?.ready;
-      const descriptor=d?{...d,id:d.media_id}:w.base?.source.attachments.find(a=>a.id===ref.id);
+      const saved=w.base?.source.attachments.find(a=>a.id===ref.id);
+      const descriptor=d&&!saved?.removal?{...d,id:d.media_id}:saved;
       return {id:own?.id??ref.id,mediaId:ref.id,name:descriptor?.name??'Image',descriptor,own};
     }).filter(item=>!named.has(item.mediaId)||item.descriptor?.inline===false);
+    const removed=attached.filter(item=>item.descriptor?.removal);
     const pending=w.images.filter(i=>!i.removed&&!i.associated&&(i.error||!named.has(i.media))).map(own=>({id:own.id,name:own.name,own}));
     const rows=[];
-    for(const item of [...attached,...pending]) {
+    for(const item of [...attached.filter(item=>!item.descriptor?.removal),...pending]) {
       let row=this.imageNodes.get(item.id);
-      if(!row){
+      if(!row?.words){
         row=this.node('div','notebook-image');this.imageNodes.set(item.id,row);
         row.words=this.node('span');row.removeButton=this.node('button','','Remove');row.retryButton=this.node('button','','Retry image');
         row.openButton=this.node('button','notebook-file-open');row.openButton.type='button';
@@ -1049,7 +1051,7 @@ export class NotebookPage extends DeckPage {
         row.retryButton.onclick=()=>this.images.run(row.item.own);
         row.openButton.onclick=()=>{
           const attachment=row.item.descriptor, ref=this.writing?.base?.source.source_ref, writing=this.writing;
-          if(!ref||attachment?.inline!==false)return;
+          if(!ref||attachment?.inline!==false||attachment.removal)return;
           const current=()=>row.isConnected&&!row.closest('[hidden]')&&this.writing===writing&&row.item.descriptor?.sha256===attachment.sha256&&
             writing.base?.source.source_ref.id===ref.id&&writing.base.source.source_ref.revision===ref.revision;
           const read=async()=>(await this.api.media(this.bootstrap.instance_id,attachment,ref)).blob;
@@ -1061,16 +1063,25 @@ export class NotebookPage extends DeckPage {
         row.append(row.words,row.openButton,row.removeButton,row.retryButton);
       }
       row.item=item;
+      const descriptor=item.descriptor;
       row.words.textContent=item.name+(item.own&&!item.own.ready?' · '+(item.own.error??'Uploading…'):'');
       row.removeButton.disabled=row.retryButton.disabled=w.readOnly;
       row.removeButton.hidden=w.reading;
       row.retryButton.hidden=!item.own?.error||w.reading;
-      const descriptor=item.descriptor;
       row.openButton.hidden=descriptor?.inline!==false;
       row.words.hidden=!row.openButton.hidden;
       row.openButton.textContent=`Open ${item.name}`;
       if(item.own?.bytes||descriptor?.inline)paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
       rows.push(row);
+    }
+    for(const {id,descriptor} of removed){
+      let caption=this.imageNodes.get(id);
+      if(!caption||caption.words){
+        caption=this.node('span','attachment-label attachment-removal');
+        this.imageNodes.set(id,caption);
+      }
+      caption.textContent=removedAttachmentText(descriptor);
+      rows.push(caption);
     }
     // Keep existing controls mounted while a press is in flight. Autosaves
     // and thumbnail completion must not swallow the corresponding click.
