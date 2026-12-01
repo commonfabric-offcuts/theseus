@@ -38,9 +38,17 @@ function layout(width, seats) {
     asks: pill('asks', .14, 34), design: pill('design', .14, 145), triage: pill('triage', .14, 253),
     dossiers: shelf(.108, 357), notebook: shelf(.184, 419), filing: pill('filing', .36, 202),
     later: tray(.35, 365), next: tray(.56, 365), build: pill('build', .57, 202),
-    preview: pill('preview', .70, 65), audit: pill('audit', .79, 202), wait: tray(.77, 378), live: tray(.888, 288),
+    preview: pill('preview', .70, 65), audit: pill('audit', .79, 202), wait: tray(.77, 378), live: tray(1, 240),
   };
-  return { boxes, compact, height: Math.ceil((compact ? 1094 : 485) * room) };
+  let height = Math.ceil((compact ? 1094 : 485) * room);
+  if (!compact) {
+    const { audit, wait, live } = boxes;
+    live.x = width - live.w - 8;
+    if (live.x < audit.x + audit.w + 8) live.y = Math.max(live.y, audit.y + audit.h + 12);
+    if (live.x < wait.x + wait.w + 24) wait.y = Math.max(wait.y, live.y + live.h + 24);
+    height = Math.max(height, Math.ceil(wait.y + wait.h + 25));
+  }
+  return { boxes, compact, height };
 }
 
 function colorFor(palette, color, fallback) {
