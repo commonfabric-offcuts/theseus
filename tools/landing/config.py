@@ -13,6 +13,9 @@ import pwd
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shipping_instance import select_instance  # noqa: E402
+
 KEYS = {
     'seat': 'the seat that lands, as the board names it (signs the posts)',
     'profile': "the seat's own profile file for the board's CLI",
@@ -53,6 +56,12 @@ def load():
         raise SystemExit('REFUSED: no landing config at %s; copy tools/landing/config.example.json there and fill it' % source)
     except ValueError as error:
         raise SystemExit('REFUSED: the landing config at %s is not JSON: %s' % (source, error))
+    if not isinstance(values, dict):
+        raise SystemExit('REFUSED: the landing config at %s is not a JSON object' % source)
+    try:
+        values['instance'] = str(select_instance(values.get('instance')))
+    except ValueError as error:
+        raise SystemExit('REFUSED: %s' % error) from error
     missing = [key for key in KEYS if not values.get(key)]
     if missing:
         raise SystemExit('REFUSED: the landing config at %s lacks %s' % (source, ', '.join(missing)))

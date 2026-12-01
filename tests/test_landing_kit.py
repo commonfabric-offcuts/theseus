@@ -45,6 +45,8 @@ class Seat(unittest.TestCase):
                      Path(self.settings['coordinator']) / 'guard.json', Path(self.settings['live']) / 'bin' / 'aim-next'):
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text('{}')
+        (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(
+            json.dumps({'instance': self.settings['instance']}))
         self.write_config()
 
     def tearDown(self):
@@ -54,6 +56,7 @@ class Seat(unittest.TestCase):
         path = self.root / 'landing.json'
         path.write_text(json.dumps(self.settings))
         self.env = dict(os.environ, THESEUS_LANDING_CONFIG=str(path), THESEUS_LOCK_DIR=str(self.root / 'locks'))
+        self.env.pop('THESEUS_INSTANCE', None)
 
     def run_kit(self, *argv):
         script = self.kit / argv[0]
@@ -83,6 +86,36 @@ class Config(Seat):
         out = self.run_kit('config.py', 'seat')
         self.assertNotEqual(out.returncode, 0)
         self.assertIn('config.example.json', out.stderr)
+
+    def test_shipping_instance_can_come_from_the_explicit_environment(self):
+        instance = self.settings.pop('instance')
+        self.write_config()
+        self.env['THESEUS_INSTANCE'] = instance
+        out = self.run_kit('config.py', 'instance')
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, instance), out.stderr)
+
+    def test_an_unset_instance_refuses_before_landing_reads(self):
+        del self.settings['instance']
+        self.write_config()
+        out = self.run_kit('land.py', self.root / 'missing-landing-folder', '--preflight')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('Select a shipping instance', out.stderr)
+        self.assertNotIn('Traceback', out.stderr)
+
+    def test_conflicting_instance_refuses_before_landing_reads(self):
+        self.env['THESEUS_INSTANCE'] = str(self.root / 'elsewhere')
+        out = self.run_kit('land.py', self.root / 'missing-landing-folder', '--preflight')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('Conflicting shipping instances', out.stderr)
+        self.assertNotIn('Traceback', out.stderr)
+
+    def test_conflicting_deploy_config_refuses_before_landing_reads(self):
+        deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        deploy.write_text(json.dumps({'instance': str(self.root / 'elsewhere')}))
+        out = self.run_kit('land.py', self.root / 'missing-landing-folder', '--preflight')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('Conflicting shipping instances', out.stderr)
+        self.assertNotIn('Traceback', out.stderr)
 
     def test_a_missing_key_refuses_naming_it(self):
         del self.settings['clone']
