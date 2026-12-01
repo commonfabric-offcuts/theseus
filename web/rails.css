@@ -404,3 +404,12 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
   html, #things{scrollbar-width:none}
   html::-webkit-scrollbar, #things::-webkit-scrollbar{display:none}
 }
+
+#things [data-dossier-selection-count]{font-size:0}
+#things [data-dossier-selection-count]::after{
+  content:attr(data-dossier-selection-count);color:var(--accent);font-size:.72rem;font-weight:700;text-transform:none
+}
+#things .open-dossier-row[aria-selected=true]{
+  background:color-mix(in srgb,var(--accent) 14%,transparent);
+  box-shadow:inset 2px 0 var(--accent)
+}

@@ -11,7 +11,8 @@ assert.ok(output && ['chromium', 'webkit'].includes(engine));
 await mkdir(output, { recursive: true });
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['menu-door.mjs', 'archive-shelf.mjs', 'archive-trash.mjs', 'dossier-tag-folds.mjs',
-  'outline-menus.mjs', 'open-dossiers.mjs', 'workspace-links.mjs', 'image-rail-menu.mjs']);
+  'outline-menus.mjs', 'open-dossiers.mjs', 'workspace-links.mjs', 'image-rail-menu.mjs',
+  'things-rail.mjs', 'dossier-selection.mjs']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, build, observations: [], cleanup: {} };
@@ -90,9 +91,9 @@ try {
     window.railObservation = { events: [], menus: [] };
     for (const kind of ['pointerdown', 'contextmenu', 'pointerup', 'click']) {
       document.addEventListener(kind, event => {
-        const { type, button, ctrlKey, metaKey, pointerId, detail, isTrusted, target } = event;
-        const note = { type, button, ctrlKey, metaKey, pointerId, detail, isTrusted,
-          target: target.localName + '.' + target.className, inRow: Boolean(target.closest(window.railTestSelector)),
+        const { type, button, ctrlKey, metaKey, shiftKey, pointerId, detail, isTrusted, target } = event;
+        const note = { type, button, ctrlKey, metaKey, shiftKey, pointerId, detail, isTrusted,
+          target: target.localName + '.' + target.className, inRow: Boolean(window.railTestSelector && target.closest(window.railTestSelector)),
           selection: String(document.getSelection()) };
         window.railObservation.events.push(note);
         setTimeout(() => { note.prevented = event.defaultPrevented; }, 0);
@@ -123,6 +124,7 @@ try {
     if (fold) {
       const section = page.locator(fold);
       await section.waitFor();
+      await section.scrollIntoViewIfNeeded();
       if (!await section.evaluate(node => node.open)) {
         await section.locator(':scope > summary').click();
       }
@@ -224,7 +226,216 @@ try {
     await (await prepare(cases.at(-1))).click();
     await page.locator(`#messages .reply-stack[data-stack="${archived.message_id}"]`).waitFor();
     report.observations.push({ surface: 'Archived', gesture: 'primary', restored: archived.message_id });
-    // An uncancelled contextmenu can leave the browser's native menu open.
+  }
+  {
+    const first = await post('Range first');
+    const second = await post('Range second');
+    const third = await post('Range third');
+    await act('stack.tag', first, { name: 'Trail', applied: true });
+    await act('stack.tag', first, { name: 'Path', applied: true });
+    await act('stack.tag', second, { name: 'Path', applied: true });
+    await act('stack.tag', second, { name: 'Trail', applied: true });
+    const archiveLeft = await post('Archived selection left');
+    const archiveRight = await post('Archived selection right');
+    const records = await view('topic_messages', { direction: 'before', limit: 30 });
+    for (const item of [archiveLeft, archiveRight]) {
+      await act('stack.aside', item, { through: records.items.find(row => row.id === item.message_id).seq });
+    }
+    const openFold = page.locator('#things details[data-key=dossiers]');
+    if (!await openFold.evaluate(node => node.open)) await openFold.locator(':scope > summary').click();
+    const open = id => page.locator('#things button[data-open-dossier="' + id + '"]');
+    const archive = id => page.locator('#things .shelf-dossier[data-id="' + id + '"]');
+    const tag = id => page.locator('#things [data-tag-dossier="' + id + '"]');
+    const selected = page.locator('#things [aria-selected=true]');
+    const counts = page.locator('#things [data-dossier-selection-count]');
+    const expectSelection = async (rows, count = rows) => {
+      try { await selected.nth(rows - 1).waitFor(); } catch (error) {
+        report.selectionFailure = await page.evaluate(() => ({
+          events: window.railObservation.events.slice(-12),
+          counts: [...document.querySelectorAll('[data-dossier-selection-count]')].map(row => row.dataset.dossierSelectionCount),
+        }));
+        throw error;
+      }
+      assert.equal(await selected.count(), rows);
+      assert.equal(await counts.getAttribute('data-dossier-selection-count'), count + ' selected');
+      assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), 'true');
+    };
+    const clear = async () => {
+      await page.keyboard.press('Escape');
+      await counts.waitFor({ state: 'detached' });
+      assert.equal(await page.locator('#things [aria-selected]').count(), 0);
+      assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), null);
+    };
+    await open(first.message_id).waitFor();
+    assert.equal(await page.locator('#things [aria-selected]').count(), 0);
+    assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), null);
+    await page.evaluate(() => { window.railTestSelector = '#things button[data-open-dossier]'; });
+    const openRows = openFold.locator('button[data-open-dossier]');
+    const labels = await openRows.evaluateAll(nodes => nodes.map(node => node.dataset.openDossier));
+    const ids = [first, second, third].map(row => row.message_id).sort((a, b) => labels.indexOf(a) - labels.indexOf(b));
+    await open(ids[0]).click();
+    const startedCommands = commands.length;
+    await open(ids[2]).click({ modifiers: ['Shift'] });
+    await expectSelection(3);
+    if (engine === 'chromium') {
+      await page.setViewportSize({ width: 1280, height: 990 });
+      await page.getByRole('button', { name: 'Paper', exact: true }).click();
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: output + '/1280-' + colorScheme + '.png' });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    assert.equal(await page.evaluate(() => String(document.getSelection())), '');
+    await open(ids[1]).click({ modifiers: ['Meta'] });
+    await expectSelection(2);
+    await page.keyboard.press('Space');
+    await expectSelection(3);
+    assert.equal(commands.length, startedCommands, 'row selection does not write to Core');
+    const contextRequest = menu.waitFor({ state: 'visible' });
+    await open(ids[1]).click({ button: 'right' });
+    await contextRequest;
+    await closeMenu();
+    await expectSelection(3);
+    await clear();
+
+    await open(ids[0]).focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await expectSelection(2);
+    await page.keyboard.press('Shift+ArrowDown');
+    await expectSelection(3);
+    await page.keyboard.press('Shift+ArrowUp');
+    await expectSelection(2);
+    await act('stack.trash', { message_id: ids[0] }, { trashed: true });
+    await open(ids[0]).waitFor({ state: 'detached' });
+    await expectSelection(1);
+    await clear();
+
+    const surviving = [first, second].find(row => row.message_id !== ids[0]);
+    for (const name of ['trail', 'path']) {
+      const fold = page.locator('#things details[data-tag-fold="name:' + name + '"]');
+      if (!await fold.evaluate(node => node.open)) await fold.locator(':scope > summary').click();
+    }
+    const twins = tag(surviving.message_id);
+    await twins.nth(1).waitFor();
+    await twins.first().click({ modifiers: ['Shift'] });
+    await expectSelection(2, 1);
+    if (engine === 'chromium') await page.screenshot({ path: output + '/1280-tags.png' });
+    await clear();
+
+    const extra = await post('Earlier row in anchor A');
+    const onlyA = await post('Anchor A only');
+    const onlyB = await post('Anchor B only');
+    const duplicate = await post('Both anchor folds');
+    for (const item of [extra, onlyA, duplicate]) await act('stack.tag', item, { name: 'Anchor A', applied: true });
+    for (const item of [onlyB, duplicate]) await act('stack.tag', item, { name: 'Anchor B', applied: true });
+    const folds = page.locator('#things details[data-tag-fold="name:anchor a"], #things details[data-tag-fold="name:anchor b"]');
+    await folds.nth(1).waitFor();
+    const keys = await folds.evaluateAll(nodes => nodes.map(node => node.dataset.tagFold));
+    const anchorA = page.locator('#things details[data-tag-fold="' + keys[0] + '"]');
+    const anchorB = page.locator('#things details[data-tag-fold="' + keys[1] + '"]');
+    const followingOnly = keys[1] === 'name:anchor a' ? onlyA : onlyB;
+    const foldRow = (fold, item) => fold.locator('[data-tag-dossier="' + item.message_id + '"]');
+    const alternate = foldRow(anchorA, duplicate), pressed = foldRow(anchorB, duplicate);
+    const target = foldRow(anchorB, followingOnly);
+    await anchorA.locator(':scope > summary').click();
+    await anchorB.locator(':scope > summary').click();
+    await alternate.waitFor();
+    await pressed.waitFor();
+    await open(surviving.message_id).click();
+    const expectIds = async (items, label) => {
+      const ids = await selected.evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.tagDossier))].sort());
+      assert.deepEqual(ids, items.map(item => item.message_id).sort(), label);
+    };
+    const redrawPressed = async () => {
+      const summary = anchorB.locator(':scope > summary');
+      const old = await pressed.elementHandle();
+      await summary.click();
+      await pressed.waitFor({ state: 'detached' });
+      assert.equal(await alternate.getAttribute('aria-selected'), 'true');
+      await summary.click();
+      await pressed.waitFor();
+      assert.equal(await old.evaluate(node => node.isConnected), false);
+      await old.dispose();
+    };
+    await pressed.click({ modifiers: ['Shift'] });
+    await redrawPressed();
+    await target.click({ modifiers: ['Shift'] });
+    await expectIds([duplicate, followingOnly], 'Shift-click keeps the exact fold-qualified anchor');
+    await clear();
+
+    await pressed.focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await expectIds([duplicate, followingOnly], 'Shift-arrow starts in the pressed fold');
+    await redrawPressed();
+    await target.focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    await expectIds([duplicate], 'Shift-arrow keeps its anchor after the fold redraw');
+    await clear();
+
+    await archive(archiveLeft.message_id).click({ modifiers: ['Shift'] });
+    await expectSelection(1);
+    await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });
+    await expectSelection(2);
+    if (engine === 'chromium') await page.screenshot({ path: output + '/1280-archived.png' });
+    await archive(archiveLeft.message_id).click();
+    await archive(archiveLeft.message_id).waitFor({ state: 'detached' });
+    assert.equal(await counts.count(), 0);
+    await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });
+    await archive(archiveRight.message_id).waitFor({ state: 'detached' });
+    assert.equal(await counts.count(), 0, 'idle Cmd-click keeps the restore behavior');
+    // A large set uses actual browser presses against test rows in the same rail.
+    await openFold.locator('ul.open-dossiers-rows').evaluate(list => {
+      for (let index = 0; index < 101; index++) {
+        const row = document.createElement('li'), button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.openDossier = 'limit-' + index;
+        button.textContent = 'Limit fixture ' + index;
+        row.append(button);
+        list.append(row);
+      }
+    });
+    const expectLimit = async () => {
+      assert.equal(await selected.count(), 100);
+      assert.equal(await counts.getAttribute('data-dossier-selection-count'), '100 selected · limit 100');
+    };
+    await open('limit-0').click();
+    await open('limit-99').click({ modifiers: ['Shift'] });
+    await expectLimit();
+    await open('limit-100').click({ modifiers: ['Meta'] });
+    await expectLimit();
+    assert.equal(await open('limit-100').getAttribute('aria-selected'), 'false');
+    await clear();
+    await open('limit-0').click();
+    await open('limit-100').click({ modifiers: ['Shift'] });
+    await expectLimit();
+    await clear();
+    await openFold.locator('button[data-open-dossier^=limit-]').evaluateAll(rows =>
+      rows.forEach(row => row.parentElement.remove()));
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const sheet = page.locator('html[data-things-open]');
+    await page.locator('#things-open').click();
+    if (!await openFold.evaluate(node => node.open)) await openFold.locator(':scope > summary').click();
+    const phone = openFold.locator('button[data-open-dossier]').nth(1);
+    await phone.focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await expectSelection(2);
+    if (engine === 'chromium') {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: output + '/390-' + colorScheme + '.png' });
+      }
+    }
+    await clear();
+    assert.equal(await sheet.count(), 1);
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
+    report.observations.push({ surface: 'Dossier selection', gesture: 'click, range keys, redraw, menu Escape, Archived restore' });
+  }
+  // Native context menus can capture subsequent pointer input. Run this case last.
+  if (!report.observations.some(entry => entry.error)) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
     const selectionRow = engine === 'webkit' ? cases[4] : cases[1];
     await observe(selectionRow, 'secondary', true);
   }

@@ -19,6 +19,7 @@
 // the page when there is room; it reads only while it shows. What it shows
 // is drawn for one topic: when it changes, what was shown goes at once, and a
 // read for a topic left behind draws nothing.
+import { DossierSelection } from './dossier-selection.mjs';
 import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
@@ -206,10 +207,22 @@ export class ThingsRail {
     // Thumbnail grids answer their plain arrows before the tree's linear step (1007).
     // The shelf is a sibling of the sections: the whole rail is one cursor
     // owner, including replicas that its own scroller currently hides.
-    this.host.addEventListener('keydown', event => this.gridKey(event), true);
+    this.dossierSelection = new DossierSelection(this.host, () => this.tree);
+    this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
+    this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
+    this.host.addEventListener('keydown', event => {
+      if (!this.dossierSelection.key(event)) this.gridKey(event);
+    }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(), fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
-    listen(doc, 'keydown', event => { if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && event.key === 'Escape' && this.isOpen()) { event.preventDefault(); this.close(true); } });
+    listen(doc, 'keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
+      if (this.dossierSelection.clear()) {
+        event.preventDefault();
+      } else if (this.isOpen()) {
+        event.preventDefault(); this.close(true);
+      }
+    });
     listen(backdrop, 'click', () => this.close(true));
     this.wide = win.matchMedia?.('(min-width: 1181px)') ?? null;
     if (this.wide) listen(this.wide, 'change', () => {
@@ -413,6 +426,7 @@ export class ThingsRail {
         }
       }
     }
+    this.dossierSelection?.sync(rows);
     return rows;
   }
   act(action, row, rows) {
@@ -445,6 +459,7 @@ export class ThingsRail {
     if (this.stale || !this.drawnOnce) this.reload();
   }
   close(focus) {
+    this.dossierSelection?.clear();
     if (!this.isOpen()) return;
     this.doc.documentElement.removeAttribute('data-things-open');
     this.backdrop.hidden = true;
@@ -528,6 +543,7 @@ export class ThingsRail {
   // Nothing of the topic before stays on screen: every section goes,
   // with its words, until this one's read lands.
   clear() {
+    this.dossierSelection?.clear(true);
     this.imageMenus?.reset(); this.imageReturn = null; this.links?.reset(); this.notebookMenus?.reset();
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
