@@ -16,6 +16,7 @@ try:
     INSTANCE = select_instance(SETTINGS['instance'], configured_instance(CO / 'deploy-trains.json'))
 except ValueError as error:
     raise SystemExit('REFUSED: %s' % error) from error
+CLI = config.cli(SETTINGS) + ['--json']
 os.environ['THESEUS_INSTANCE'] = str(INSTANCE)
 OUT = Path(sys.argv[1]).resolve()
 REMOTE = SETTINGS['remote']; REPO = SETTINGS['repo']; BRANCH = SETTINGS['release_branch']; WORKSPACE = SETTINGS['workspace']
@@ -23,7 +24,6 @@ SPEC = json.loads((OUT/'SPEC.json').read_text())
 WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC['tree']; PR = SPEC['pr']
 ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
-CLI = config.cli() + ['--json']
 PREFLIGHT = '--preflight' in sys.argv
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
