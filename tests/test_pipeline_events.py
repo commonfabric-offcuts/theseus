@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import sqlite3
 from unittest.mock import patch
 
 from aim_next.migrations import MigrationError, STEPS, migrate
@@ -198,6 +200,31 @@ class PipelineEventsCase(PipelineCase):
         last = (1 << 63) - 1
         end = dict(latest["cursor"], after=[[last, 0], [last, 1], [last, 0], [last, 1], [last, 0]])
         self.assertEqual(self.read(actor="agent-b", cursor=end)["items"], [])
+
+    def test_scoped_tool_snapshot_uses_only_the_last_finished_turn_tally(self):
+        with sqlite3.connect(str(self.path)) as db:
+            for seat, thread in (("agent-a", "hosted-a"), ("outsider", "hosted-outside")):
+                activity = json.dumps({"thread_id": thread, "status": "completed", "finished_ms": 90})
+                db.execute("INSERT INTO metadata VALUES (?,?)", ("hosted_activity.v1:" + seat, activity))
+                for mode, finished, tally in (
+                    ("start", 70, {"read": 4}),
+                    ("start", 90, {"shell": 3, "theseus": 1}),
+                    ("steer", 90, None),
+                ):
+                    key = f"{seat}-{mode}-{finished}"
+                    tools = None if tally is None else json.dumps({"kinds": tally, "theseus_verbs": {"reply": 1}})
+                    db.execute(
+                        "INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,"
+                        "announced_seq,handed_ms,finished_ms,tool_usage) VALUES (?,?,?,?,?,?,1,50,?,?)",
+                        (key, seat, thread, str(finished), mode, key, finished, tools),
+                    )
+        result = self.window(include_tool_usage=True)
+        self.assertEqual(len(result["tool_turns"]), 1)
+        turn, = result["tool_turns"]
+        self.assertEqual(turn, {"id": turn["id"], "by": "agent-a", "ms": 90, "kinds": {"shell": 3, "theseus": 1}})
+        self.assertEqual(self.read(cursor=result["cursor"], include_tool_usage=True)["tool_turns"], [turn])
+        self.assertNotIn("tool_turns", self.window())
+        self.assertEqual(self.window(include_tool_usage=1)["error"]["code"], "INVALID_ARGUMENT")
 
     def test_command_time_migration_keeps_old_receipts_and_protects_new_times(self):
         before, after = next(step[:2] for step in STEPS if step[2] is OPERATION_TIME_UP)

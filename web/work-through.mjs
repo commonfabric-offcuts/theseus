@@ -1,6 +1,7 @@
 import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
 import { readFailure } from './freshness.mjs';
 import { arcPoint, MESSAGE_PULSE_MS, SHELF_LIMIT, workDay, WorkRun } from './work-through-run.mjs';
+import { SPARK_MS, StationTools, TOOL_KINDS, TOOL_STATIONS } from './work-through-tools.mjs';
 
 const STATIONS = {
   asks: 'Asks', design: 'Design', triage: 'Triage', filing: 'Filing',
@@ -40,21 +41,21 @@ function layout(width, seats) {
   const tray = (x, y, h = 82) => box(x, y, compact ? 130 : 148, h);
   const shelf = (x, y) => box(x, y, 116, 70);
   const boxes = compact ? {
-    asks: pill('asks', .32, 24), design: pill('design', .27, 128), triage: pill('triage', .27, 228),
-    dossiers: shelf(.74, 152), notebook: shelf(.74, 252), filing: pill('filing', .38, 333),
-    later: tray(.27, 435), next: tray(.73, 465, 92), build: pill('build', .68, 570),
-    preview: pill('preview', .29, 670), audit: pill('audit', .68, 769), wait: tray(.53, 874), live: tray(.53, 987),
+    asks: pill('asks', .32, 24), design: pill('design', .27, 128), triage: pill('triage', .27, 245),
+    dossiers: shelf(.74, 152), notebook: shelf(.74, 252), filing: pill('filing', .38, 362),
+    later: tray(.27, 478), next: tray(.73, 501, 92), build: pill('build', .68, 606),
+    preview: pill('preview', .29, 709), audit: pill('audit', .68, 815), wait: tray(.53, 932), live: tray(.53, 1046),
   } : {
     asks: pill('asks', .14, 34), design: pill('design', .14, 145), triage: pill('triage', .14, 253),
     dossiers: shelf(.108, 357), notebook: shelf(.184, 444), filing: pill('filing', .36, 202),
     later: tray(.35, 365), next: tray(.56, 365, 92), build: pill('build', .57, 202),
     preview: pill('preview', .70, 65), audit: pill('audit', .79, 202), wait: tray(.77, 378), live: tray(1, 240),
   };
-  let height = Math.ceil((compact ? 1094 : 485) * room);
+  let height = Math.ceil((compact ? 1153 : 485) * room);
   if (!compact) {
     const { audit, wait, live } = boxes;
     live.x = width - live.w - 8;
-    if (live.x < audit.x + audit.w + 8) live.y = Math.max(live.y, audit.y + audit.h + 12);
+    if (live.x < audit.x + audit.w + 8) live.y = Math.max(live.y, audit.y + audit.h + 44);
     if (live.x < wait.x + wait.w + 24) wait.y = Math.max(wait.y, live.y + live.h + 24);
     height = Math.max(height, Math.ceil(wait.y + wait.h + 25), Math.ceil(boxes.notebook.y + boxes.notebook.h + 15));
   }
@@ -84,8 +85,8 @@ function dot(ctx, x, y, radius, color) {
   ctx.fill();
 }
 
-function label(ctx, value, x, y, maxWidth, color, bold = false) {
-  ctx.font = `${bold ? 'bold 11px' : '10px'} system-ui, sans-serif`;
+function label(ctx, value, x, y, maxWidth, color, bold = false, size = bold ? 11 : 10) {
+  ctx.font = `${bold ? 'bold ' : ''}${size}px system-ui, sans-serif`;
   ctx.fillStyle = color;
   let shown = value;
   if (ctx.measureText(shown).width > maxWidth) {
@@ -135,6 +136,54 @@ function station(ctx, box, name, seats, ring, theme) {
 
 function center(box) {
   return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+}
+
+function toolStrip(ctx, box, tally, theme) {
+  const left = box.x + 12;
+  const width = box.w - 24;
+  const y = box.y + box.h + 5;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(left, y, width, 5, 2.5);
+  ctx.clip();
+  ctx.fillStyle = theme.track;
+  ctx.fillRect(left, y, width, 5);
+  let x = left;
+  for (const [kind, share] of tally.segments) {
+    ctx.fillStyle = theme.tools[kind];
+    ctx.fillRect(x, y, share * width, 5);
+    x += share * width;
+  }
+  if (tally.unknown) {
+    ctx.fillStyle = theme.paper;
+    ctx.fillRect(x, y, left + width - x, 5);
+    ctx.strokeStyle = theme.edge;
+    ctx.setLineDash([3, 2]);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + .5, y + .5, left + width - x - 1, 4);
+  }
+  ctx.restore();
+  for (const [i, line] of tally.lines.entries()) label(ctx, line, left, y + 17 + i * 11, width, theme.muted, false, 9);
+}
+
+function toolSparks(ctx, sparks, now, boxes, stationFor, theme) {
+  for (const { by, kinds, started } of sparks) {
+    const box = boxes[stationFor(by)];
+    const t = (now - started) / SPARK_MS;
+    const x = box.x + box.w / 2;
+    const y = box.y + 12;
+    let index = 0;
+    ctx.globalAlpha = (1 - t) ** 1.4;
+    for (const [kind, count] of kinds) {
+      for (let n = 0; n < count; n++, index++) {
+        const direction = index % 2 ? -1 : 1;
+        const spread = 22 + (index * 19) % 73;
+        const rise = 18 + (index * 11) % 43;
+        dot(ctx, x + direction * spread * t, y - rise * 4 * t * (1 - t) + 31 * t * t, 2, theme.tools[kind]);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
 }
 
 function tray(ctx, box, name, count, live, theme, places) {
@@ -306,6 +355,7 @@ export class WorkThroughPage {
     this.message.className = 'work-through-status muted';
     this.message.setAttribute('role', 'status');
     this.run = new WorkRun(actor => this.stationFor(actor));
+    this.tools = new StationTools();
     const controls = this.doc.createElement('div');
     controls.className = 'work-through-controls';
     controls.setAttribute('role', 'group');
@@ -317,6 +367,7 @@ export class WorkThroughPage {
       button.textContent = title;
       button.addEventListener('click', () => {
         this.run.choose(mode);
+        if (this.run.paused || this.run.mode === 'replay') this.tools.stopSparks();
         if (this.run.paused) this.rings.clear();
         this.paint();
       });
@@ -347,6 +398,16 @@ export class WorkThroughPage {
     this.holdings = this.doc.createElement('ul');
     this.holdings.setAttribute('role', 'list');
     holdings.append(summary, this.holdings);
+    const toolKey = this.doc.createElement('ul');
+    toolKey.className = 'work-through-tool-key';
+    toolKey.setAttribute('role', 'list');
+    toolKey.setAttribute('aria-label', 'Tool key');
+    for (const [kind, title] of TOOL_KINDS) {
+      const entry = this.doc.createElement('li');
+      entry.style.setProperty('--dot', `var(--work-tool-${kind})`);
+      entry.textContent = title;
+      toolKey.append(entry);
+    }
 
     this.hits = [];
     this.pointerPoint = null;
@@ -378,7 +439,7 @@ export class WorkThroughPage {
       this.touchTap = false;
     });
 
-    host.append(controls, this.canvas, this.detail, this.message, counters, holdings);
+    host.append(controls, this.canvas, this.detail, this.message, counters, toolKey, holdings);
     this.counts = {};
     this.members = new Map();
     this.seats = new Map();
@@ -409,6 +470,7 @@ export class WorkThroughPage {
     this.win.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.rings.clear();
+    this.tools.stopSparks();
     this.run.messagePulses.clear();
     this.run.suspend();
     this.visibleSince = this.caughtAfter = null;
@@ -437,6 +499,8 @@ export class WorkThroughPage {
     this.snapshotRevision = null;
     this.latestRelease = null;
     this.run.resetDay();
+    this.tools.resetDay();
+    this.tools.turns.clear();
     this.seats.clear();
     this.pieceSeats.clear();
     this.topics.clear();
@@ -495,12 +559,13 @@ export class WorkThroughPage {
         this.cursor = null;
         this.lastSnapshot = this.snapshotRevision = this.caughtAfter = null;
         this.run.resetDay();
+        this.tools.resetDay();
         this.pieceSeats.clear();
         for (const piece of this.topics.values()) delete piece.readAt;
       }
       const events = await scoped('pipeline_events', {
-        limit: 60, ...(this.cursor ? { cursor: this.cursor } : {
-          window: { from_ms: today, until_ms: today + WINDOW }, include_writing: true,
+        limit: 100, include_tool_usage: true, ...(this.cursor ? { cursor: this.cursor } : {
+          window: { from_ms: today, until_ms: today + WINDOW }, include_writing: true, include_commands: true,
         }),
       });
       if (read.signal.aborted) return;
@@ -593,7 +658,12 @@ export class WorkThroughPage {
         this.run.setSnapshot(this.pieces, this.latestRelease, this.queues, eventRevision);
       }
       // Untimed pages animate only after a poll in the current visible interval.
-      this.run.receive(events.items, events.has_more, this.visibleSince, eventRevision, this.caughtAfter != null);
+      const commands = events.items.filter(event => event.kind === 'command');
+      const work = events.items.filter(event => event.kind !== 'command');
+      const catchUp = this.caughtAfter == null;
+      this.tools.receive(commands, events.tool_turns ?? [],
+        !catchUp && this.run.mode === 'live' && !this.run.paused && !this.motion.matches);
+      this.run.receive(work, events.has_more, this.visibleSince, eventRevision, !catchUp);
       this.cursor = events.cursor;
       const recent = [...this.topics].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4);
       this.topics = new Map(recent);
@@ -646,7 +716,9 @@ export class WorkThroughPage {
         closest = distance;
       }
     }
-    this.selectBall(best);
+    const toolStation = this.toolHits?.find(box =>
+      x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h + 32);
+    this.selectBall(best ?? (toolStation && { kind: 'tools', id: toolStation.station }));
   }
 
   selectBall(ball) {
@@ -690,6 +762,8 @@ export class WorkThroughPage {
       if (holds) fields.push(`held ${holds}×`);
     } else if (ball?.kind === 'release') {
       fields.push(ball.id === this.run.release ? `Live in release ${ball.id}` : `Release ${ball.id}`);
+    } else if (ball?.kind === 'tools') {
+      fields.push(STATIONS[ball.id], this.tools.tally(ball.id)?.detail);
     } else if (ball) {
       const record = this.run.records.get(ball.id);
       if (record?.kind === 'message') {
@@ -701,6 +775,8 @@ export class WorkThroughPage {
       }
     }
     const text = fields.filter(Boolean).join(' · ');
+    if (ball?.kind === 'tools' && this.canvas.title !== text) this.canvas.title = text;
+    else if (ball?.kind !== 'tools' && this.canvas.hasAttribute('title')) this.canvas.removeAttribute('title');
     if (this.detail.textContent !== text) this.detail.textContent = text;
   }
 
@@ -720,7 +796,7 @@ export class WorkThroughPage {
       .map(({ number }) => `item ${number}${this.itemTitles.has(number) ? ' ' + this.itemTitles.get(number) : ''}`);
     const lines = Object.entries(STATIONS).map(([key, title]) => {
       const seats = [...(this.seats.get(key)?.keys() ?? [])].slice(0, 3).map(actor => this.members.get(actor)?.name ?? actor);
-      return [title, [...seats, ...briefItems(key)].join(' · ') || 'Empty'];
+      return [title, [...seats, ...briefItems(key), this.stationTally(key)?.detail].filter(Boolean).join(' · ') || 'Empty'];
     });
     const quantity = (count, unit) => `${count} ${unit}${count === 1 ? '' : 's'}`;
     lines.push(['Dossiers', quantity(this.run.shelves.dossiers.length, 'dossier')],
@@ -762,6 +838,15 @@ export class WorkThroughPage {
     return at;
   }
 
+  toolStationFor(actor) {
+    return Object.keys(TOOL_STATIONS).find(station => TOOL_STATIONS[station].actor === actor) ?? this.stationFor(actor);
+  }
+
+  stationTally(station) {
+    const actor = TOOL_STATIONS[station]?.actor;
+    return this.members.has(actor) ? this.tools.tally(station) : null;
+  }
+
   paint() {
     if (this.doc.hidden) return;
     const width = this.host.clientWidth;
@@ -786,6 +871,7 @@ export class WorkThroughPage {
       ball: css('--work-ball'), human: css('--accent'), item: css('--work-item'),
       itemInk: css('--work-item-ink'), goldInk: css('--work-gold-ink'),
       red: css('--work-red'), green: css('--work-green'),
+      tools: Object.fromEntries(TOOL_KINDS.map(([kind]) => [kind, css(`--work-tool-${kind}`)])),
       palette: PALETTE[this.dark.matches ? 'dark' : 'light'],
     };
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -795,6 +881,8 @@ export class WorkThroughPage {
     track(ctx, boxes.audit, boxes.build, compact, true, theme);
     const now = this.win.performance.now();
     this.run.advance(now, this.motion.matches);
+    if (this.motion.matches) this.tools.stopSparks();
+    else if (!this.run.paused) this.tools.advance(now);
     for (const [mode, button] of this.buttons) {
       const active = mode === 'pause' ? this.run.paused : !this.run.paused && this.run.mode === mode;
       if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', active);
@@ -808,12 +896,18 @@ export class WorkThroughPage {
       ctx.globalAlpha = 1;
     }
     const descriptions = [];
+    this.toolHits = [];
     for (const [key, title] of Object.entries(STATIONS)) {
       const seated = [...(this.seats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
       const ring = (now - (this.rings.get(key) ?? -CATCH_MS)) / CATCH_MS;
       if (ring >= 1) this.rings.delete(key);
       const arrival = 1 - (this.run.messagePulses.get(key) ?? 0) / MESSAGE_PULSE_MS;
       station(ctx, boxes[key], title, seated, this.motion.matches ? -1 : Math.min(ring, arrival), theme);
+      const tally = this.stationTally(key);
+      if (tally) {
+        toolStrip(ctx, boxes[key], tally, theme);
+        this.toolHits.push({ ...boxes[key], station: key });
+      }
       descriptions.push(seated.length ? `${title} (${seated.map(seat => seat.name).join(', ')})` : title);
     }
     for (const [key, title] of [['dossiers', 'Dossiers'], ['notebook', 'Notebook']]) {
@@ -845,12 +939,15 @@ export class WorkThroughPage {
     const hit = (kind, id, point, radius) => this.hits.push({ kind, id, ...point, radius });
     runBalls(ctx, this.run, positions, boxes, tops, compact ? 7 : 8, this.counts, theme, hit, this.motion.matches);
     writingBalls(ctx, this.run, boxes, theme, hit);
+    if (!this.motion.matches && !this.run.paused) {
+      toolSparks(ctx, this.tools.sparks, now, boxes, actor => this.toolStationFor(actor), theme);
+    }
     if (this.pointerPoint && !this.pointerPoint.tap) this.pointAt(this.pointerPoint);
     this.showDetail();
     this.showReading(positions, trayCounts);
     const description = descriptions.join('. ');
     if (this.canvas.getAttribute('aria-label') !== description) this.canvas.setAttribute('aria-label', description);
-    if ((this.rings.size || this.run.animating) && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {
+    if ((this.rings.size || this.run.animating || !this.run.paused && this.tools.active) && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {
       this.frame = 0;
       this.paint();
     });

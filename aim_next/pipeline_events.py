@@ -112,6 +112,25 @@ COMMAND_ROWS = """
 """
 
 
+TOOL_TURNS = """
+    WITH seats(actor_id) AS (
+        SELECT owner_id FROM workspaces WHERE id=:workspace
+        UNION SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
+    )
+    SELECT s.actor_id, h.rowid, h.finished_ms, json_extract(h.tool_usage, '$.kinds') AS kinds
+    FROM seats s
+    JOIN metadata m ON m.key='hosted_activity.v1:' || s.actor_id
+    JOIN hosted_turns h ON h.rowid=(
+        SELECT latest.rowid FROM hosted_turns latest INDEXED BY hosted_turns_turn
+        WHERE latest.thread_id=json_extract(m.value, '$.thread_id')
+          AND latest.recipient_id=s.actor_id AND latest.finished_ms=json_extract(m.value, '$.finished_ms')
+          AND latest.tool_usage IS NOT NULL
+        ORDER BY latest.rowid DESC LIMIT 1
+    )
+    ORDER BY s.actor_id
+"""
+
+
 def _integer(value, minimum=0, maximum=MAX_MS):
     return type(value) is int and minimum <= value <= maximum
 
@@ -295,6 +314,14 @@ def read_pipeline_events(db, args, identity, ships, versions):
     workspace = identity["workspace_id"]
     params = dict(window, workspace=workspace, actor=identity["actor_id"], count=limit + 1)
     base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"], relevant_versions=versions)
+    include_tool_usage = args.get("include_tool_usage", False)
+    if type(include_tool_usage) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_tool_usage must be true or false")
+    if include_tool_usage:
+        base["tool_turns"] = [
+            dict(id="turn:%d" % row["rowid"], by=row["actor_id"], ms=row["finished_ms"], kinds=json.loads(row["kinds"]))
+            for row in db.execute(TOOL_TURNS, params)
+        ]
     cursor = dict(identity, window=window, v=version)
     placements = _source(db, PLACEMENT_ROWS, after[0], params)
     stages = merge(*(_source(db, select, after[1], params)

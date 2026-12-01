@@ -107,6 +107,13 @@ time. Commands page in journal insertion order. A command recorded after
 a backward clock change can arrive with an earlier `ms` than a command
 the cursor already returned.
 
+The optional `include_tool_usage: true` adds `tool_turns` to the
+response. Each row gives the last finished hosted turn's `id`, seat
+`by`, finish time `ms`, and recorded `kinds` counts. This snapshot
+looks up the owner and current team using their existing hosted activity
+records. It is independent of the cursor and time window. It omits turns
+without a recorded tally and includes no thread IDs or command details.
+
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
 window can still visit the selected outcome's older rows because those
