@@ -4,7 +4,7 @@ import { outcomeColors } from './outcome-colors.mjs';
 // The title's small, non-modal strip. The colors themselves come from Core's
 // personal projection; this control owns only disclosure, focus and feedback.
 export class OutcomeColorPicker {
-  constructor({ title, api, bootstrap, workspaceId, current = () => true }) {
+  constructor({ title, anchor = title, api, bootstrap, workspaceId, current = () => true }) {
     Object.assign(this, { api, bootstrap, workspaceId, current });
     this.doc = title.ownerDocument; this.disposed = false; this.busy = false;
     outcomeColors.bind({ api, bootstrap });
@@ -13,7 +13,7 @@ export class OutcomeColorPicker {
     this.trigger.setAttribute('aria-label', 'Color for this outcome'); this.trigger.title = 'Color for this outcome';
     this.trigger.setAttribute('aria-haspopup', 'dialog'); this.trigger.setAttribute('aria-expanded', 'false');
     this.trigger.onclick = () => this.strip ? this.close(true) : this.open();
-    this.root.append(this.trigger); title.after(this.root);
+    this.root.append(this.trigger); anchor.after(this.root);
     this.unlisten = outcomeColors.listen(id => { if (id === workspaceId) this.paintChoice(); });
   }
   paint(workspace) {
