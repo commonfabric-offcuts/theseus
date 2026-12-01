@@ -140,9 +140,9 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     return { name, tag_revision: 0, applied: false };
   }
 
-  function namesFor(prefix) {
-    if (lookup?.prefix === prefix) return lookup.answer;
-    const pending = { prefix, answer: readNames(prefix) };
+  function namesFor(prefix, submitted = false) {
+    if (lookup?.prefix === prefix && (!submitted || lookup.submitted)) return lookup.answer;
+    const pending = { prefix, submitted, answer: readNames(prefix) };
     lookup = pending;
     pending.answer.catch(() => { if (lookup === pending) lookup = null; });
     return pending.answer;
@@ -192,12 +192,17 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     }
     win.clearTimeout(timer);
     const version = reading;
+    const stillSubmitting = () => current() && !busy && version === reading && visibleWords(field.value) === name;
     try {
-      // Core owns exact matching. Reuse a known spelling or the current prefix read;
-      // a matching prefix alone does not supply the name the reader typed.
-      const known = [...rows.values()].find(row => row.tag.name === name)?.tag;
-      const exact = lookup?.prefix === name || !known ? (await namesFor(name)).exact : known;
-      if (!current() || busy || version !== reading || visibleWords(field.value) !== name) return;
+      const cached = lookup?.prefix === name ? lookup : null;
+      let exact = cached ? (await cached.answer).exact
+        : [...rows.values()].find(row => row.tag.name === name)?.tag;
+      if (!stillSubmitting()) return;
+      // A write checks the tag revision. Closing without writing needs a read from this submission.
+      if ((!cached && !exact) || (exact?.applied && !cached?.submitted)) {
+        exact = (await namesFor(name, true)).exact;
+        if (!stillSubmitting()) return;
+      }
       if (exact?.applied) return close(true);
       save(exact ?? prepared(name), true, { finishName: name });
     } catch (error) {
@@ -260,7 +265,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   }
 
   add.addEventListener('click', () => save(typed, true));
-  done.addEventListener('click', () => close(true));
+  done.addEventListener('click', finishTypedTag);
   field.addEventListener('input', event => { if (!event.isComposing) change(); });
   field.addEventListener('compositionend', () => change());
   root.addEventListener('keydown', event => {

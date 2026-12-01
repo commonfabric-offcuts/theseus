@@ -230,6 +230,22 @@ try {
           await desk.waitFor({ state: 'hidden' });
           assert.ok(await hasFocus(trigger), 'focus returns to the Tags opener');
         };
+        const setInSecondTab = async (name, applied) => {
+          const second = await context.newPage();
+          try {
+            await second.goto(origin + '/?topic=' + topic);
+            await second.locator('body[data-ready=true]').waitFor();
+            const dossier = second.locator(`#messages .reply-stack[data-stack="${id}"]`);
+            await dossier.locator('.stack-head').hover();
+            await dossier.locator('[data-tool=menu]').click();
+            await second.getByRole('menuitem', { name: 'Tags…', exact: true }).click();
+            const response = second.waitForResponse(response => command(response.request(), name));
+            await second.getByRole('button', { name, exact: true, pressed: !applied }).click();
+            assert.equal((await (await response).json()).status, 'committed');
+          } finally {
+            await second.close();
+          }
+        };
         const gate = () => {
           let release;
           const promise = new Promise(resolve => { release = resolve; });
@@ -299,6 +315,32 @@ try {
         assert.equal(writes.length, priorWrites, 'an already applied tag finishes without a write');
         assert.ok((await stored(id)).includes('Weekend plans'));
 
+        for (const warm of [false, true]) {
+          trigger = await openReady();
+          await desk.getByRole('button', { name: 'Weekend plans', exact: true, pressed: true }).waitFor();
+          if (warm) {
+            await field.fill('Weekend plans');
+            await desk.locator('.tag-match[aria-pressed=true]').waitFor();
+          }
+          await setInSecondTab('Weekend plans', false);
+          assert.ok(!(await stored(id)).includes('Weekend plans'));
+          const priorReads = reads.filter(prefix => prefix === 'Weekend plans').length;
+          const priorWrites = writes.length;
+          if (!warm) await field.fill('Weekend plans');
+          await metaEnter();
+          await finished(trigger);
+          assert.ok((await stored(id)).includes('Weekend plans'), 'a removal in another tab cannot produce a false success');
+          assert.equal(reads.filter(prefix => prefix === 'Weekend plans').length, priorReads + 1);
+          assert.deepEqual(writes.slice(priorWrites).map(write => write.args), [{ name: 'Weekend plans', applied: true }]);
+        }
+
+        trigger = await openReady();
+        await field.fill('Done applies this tag');
+        await done.click();
+        await finished(trigger);
+        assert.ok((await stored(id)).includes('Done applies this tag'));
+        assert.equal(writes.filter(write => write.args.name === 'Done applies this tag').length, 1);
+
         const applied = await stored(id);
         const [warmName, conflictName] = original.filter(name => !applied.includes(name));
         assert.ok(warmName && conflictName);
@@ -328,20 +370,7 @@ try {
         trigger = await openReady();
         await field.fill(conflictName);
         await desk.locator('.tag-match').waitFor();
-        const second = await context.newPage();
-        try {
-          await second.goto(origin + '/?topic=' + topic);
-          await second.locator('body[data-ready=true]').waitFor();
-          const dossier = second.locator(`#messages .reply-stack[data-stack="${id}"]`);
-          await dossier.locator('.stack-head').hover();
-          await dossier.locator('[data-tool=menu]').click();
-          await second.getByRole('menuitem', { name: 'Tags…', exact: true }).click();
-          const response = second.waitForResponse(response => command(response.request(), conflictName));
-          await second.getByRole('button', { name: conflictName, exact: true, pressed: false }).click();
-          assert.equal((await (await response).json()).status, 'committed');
-        } finally {
-          await second.close();
-        }
+        await setInSecondTab(conflictName, true);
         const stale = page.waitForResponse(response => command(response.request(), conflictName));
         await metaEnter();
         const rejected = await (await stale).json();
