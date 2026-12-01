@@ -8978,13 +8978,14 @@ for (const change of ['unchanged','writing','navigation','access','authority','r
 
 
 test('a consumed Reader swipe keeps its latch over the feed and leaves vertical scroll to the browser', () => {
-  const doc = {}, reader = { ownerDocument: doc }, feed = { ownerDocument: doc };
+  const doc = new EventTarget(), reader = { ownerDocument: doc }, feed = { ownerDocument: doc };
   const acts = [];
   const send = (surface, x, y, timeStamp) => {
-    let prevented = false;
-    wheelSwipe(surface, { deltaX: x, deltaY: y, timeStamp, deltaMode: 0,
-      preventDefault() { prevented = true; } }, () => across => acts.push([surface, across]));
-    return prevented;
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaX: x, deltaY: y, deltaMode: 0 });
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    doc.dispatchEvent(event);
+    wheelSwipe(surface, event, () => across => acts.push([surface, across]));
+    return event.defaultPrevented;
   };
   assert.equal(send(reader, -85, 0, 16), true);
   assert.equal(send(feed, 0, 12, 32), false);
