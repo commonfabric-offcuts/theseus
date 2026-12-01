@@ -862,19 +862,23 @@ class Health:
         """The commit this read's answer is true at: a view reads in one transaction."""
         return int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
 
-    def _release_gap(self, db, actor, elapsed_ms):
-        if elapsed_ms <= RELEASE_GAP_MS:
+    def _health_pipeline(self, db, actor):
+        row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
+        if row is None:
             return None
-        pipeline = db.execute("SELECT * FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
-        if pipeline is None:
-            return None
-        workspace_id = pipeline['workspace_id']
+        workspace_id = row["workspace_id"]
         try:
             self._workspace(db, actor, workspace_id)
         except Refusal as error:
             if error.code == 'FORBIDDEN':
                 return None
             raise
+        return workspace_id
+
+    def _release_gap(self, db, workspace_id, elapsed_ms):
+        if elapsed_ms <= RELEASE_GAP_MS or workspace_id is None:
+            return None
+        pipeline = self._pipeline_row(db, workspace_id)
         active, waiting = db.execute(
             "SELECT count(*), count(*) FILTER (WHERE e.stage_id='wait' AND p.kind='piece') "
             "FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
@@ -951,6 +955,7 @@ class Health:
             execution = self._hosted_status(db, row["id"], actor, runner["live"])
             if execution is not None: item["execution"] = execution
             agents.append(item)
+        workspace_id = self._health_pipeline(db, actor)
         latest = db.execute(_RELEASE_RECORDS + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
         release = None
         release_gap = None
@@ -963,10 +968,10 @@ class Health:
                        "items": json.loads(latest["items"]), "source": latest["source"],
                        "check": _release_check(measured), "train": _release_train(measured, attached),
                        "scoped": _release_scoped(measured, attached)}
-            release_gap = self._release_gap(db, actor, elapsed_ms)
+            release_gap = self._release_gap(db, workspace_id, elapsed_ms)
         schema = db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()[0]
         answer = {"instance_id": self.instance_id, "read_ms": now, "commit_seq": self._commit_seq(db), "red": sorted(reds), "runner": runner, "agents": agents,
-                "failing_after": FAILING_AFTER, "release": release, "machine": (self._machine or machine_load)(), "schema_version": schema,
+                "failing_after": FAILING_AFTER, "release": release, "work_pipeline_id": workspace_id, "machine": (self._machine or machine_load)(), "schema_version": schema,
                 "tab_performance": action_performance.health(db, actor, now),
                 "longest_database_write": longest_write(self.path)}
         if release_gap is not None:

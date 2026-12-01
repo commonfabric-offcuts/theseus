@@ -29,6 +29,12 @@ the foot of the side rail …", at 320, 375 and 390 and a laptop, light and
 dark, in Chrome's engine and Safari's). Agents read the same thing with
 `aim-next health` (docs/agent-cli.md).
 
+The header links to Work through Theseus at `?work-through`. The same
+`health` view supplies `work_pipeline_id` for the enabled release pipeline
+when the reader can read its outcome. It supplies null when no such outcome
+is available to that reader. The canvas reads its counts and events within
+that outcome and pauses while the tab is hidden.
+
 ### What the link shows
 
 Every answer the link has is tied to the commit it is true at, and what it

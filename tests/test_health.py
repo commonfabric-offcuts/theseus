@@ -1286,6 +1286,14 @@ class CommandLineCase(HealthCase):
 
 @own_cases
 class ReleaseGapCase(PipelineCase):
+    def test_health_locates_only_a_visible_enabled_release_pipeline(self):
+        self.assertIsNone(self.store.view('owner', 'health', {})['work_pipeline_id'])
+        self.committed(self.on())
+        self.assertIsNone(self.store.view('owner', 'health', {})['work_pipeline_id'])
+        self.committed(self.on(ships_in_releases=True))
+        self.assertEqual(self.store.view('owner', 'health', {})['work_pipeline_id'], 'w1')
+        self.assertIsNone(self.store.view('outsider', 'health', {})['work_pipeline_id'])
+
     def test_health_release_gap_uses_deployment_order_and_breaks_ties_by_number(self):
         self.committed(self.on(ships_in_releases=True))
         self.add('Next review', section='next')

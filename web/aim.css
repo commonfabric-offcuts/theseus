@@ -840,6 +840,23 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 /* Lit while something is red: in words and the alert colour, never an edge or a box of its own. */
 .health-link.red,.health-link.red[aria-current=page]{color:var(--alert);font-weight:650}
 .health-page{max-width:46rem}
+.work-through-link{display:inline-flex;align-items:center;min-height:44px;color:var(--accent);font-size:.88rem}
+.work-through-page{
+  --work-paper:#f4f6f1;--work-station:#fcfdfa;--work-tray:#eef2eb;--work-live:#f8f3e5;
+  --work-edge:#aab8ac;--work-track:#d9e2d9;--work-hold:#d3acad;--work-gold:#a47b27;--work-ball:#6d9a89;
+  max-width:72rem;margin:.6rem auto 0;
+}
+main:has(.work-through-page:not([hidden])){max-width:76rem}
+.work-through-page canvas{display:block;width:100%;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line)}
+.work-through-status{font-size:.9rem}
+.work-through-status:empty{display:none}
+@media(prefers-color-scheme:dark){
+  .work-through-page{
+    --work-paper:#131a19;--work-station:#1b2423;--work-tray:#1a2320;--work-live:#28251a;
+    --work-edge:#6b7c73;--work-track:#303f38;--work-hold:#744d52;--work-gold:#d3ae5b;--work-ball:#6a998a;
+  }
+}
+
 .health-top{display:grid;gap:.5rem;margin:0 0 1.6rem;width:fit-content;max-width:100%}.health-top p{overflow-wrap:anywhere}
 .health-top.health-bad p{font-weight:600;color:var(--alert)}
 .health-heading{font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:1.4rem 0 .3rem}

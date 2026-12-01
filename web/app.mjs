@@ -105,6 +105,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
+import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
 import { notebookTransferDrag } from './notebook-transfer-drag.mjs';
@@ -5763,6 +5764,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='opening')return initializeOpeningPage(route);
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
+  if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
   if(route.kind==='cards')return initializeDeckPage(route);
@@ -6029,6 +6031,11 @@ async function initializeHealthPage() {
   $('main').prepend($('outcomes-home'));placeBrand($('main'));
   $('health-link').setAttribute('aria-current','page');
   $('topic-title').textContent='Health';$('topic-description').textContent='Read live from Theseus; it follows every change.';
+  const work=document.createElement('a');
+  work.className='work-through-link';
+  work.href=routeHref({kind:'work-through'});
+  work.textContent='Work through Theseus';
+  $('topic-description').after(work);
   const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
@@ -6040,6 +6047,27 @@ async function initializeHealthPage() {
     if (document.visibilityState === 'visible') run(page.refresh);
   });
   await page.refresh();
+  document.body.dataset.ready='true';
+}
+async function initializeWorkThroughPage() {
+  status('');
+  drawFeed(false,'topic-pending','inline-composer','topic-navigation');
+  document.querySelector('.rail').hidden=true;
+  const back=document.createElement('a');
+  back.className='work-through-link';
+  back.href=routeHref({kind:'health'});
+  back.textContent='← Health';
+  $('main').prepend(back);
+  $('topic-title').textContent='Work through Theseus';
+  const host=$('work-through-page');
+  host.hidden=false;
+  let readClass='foreground';
+  const page=new WorkThroughPage({host,
+    view:async(name,args,signal)=>checkedView(await api.view(name,args,{readClass,signal}),bootstrap.instance_id)});
+  window.addEventListener('pagehide',event=>event.persisted ? page.pause() : page.dispose());
+  window.addEventListener('pageshow',event=>{if(event.persisted)void page.refresh();});
+  await page.refresh();
+  readClass='background';
   document.body.dataset.ready='true';
 }
 // A copied image address rechecks its source before showing verified bytes.
