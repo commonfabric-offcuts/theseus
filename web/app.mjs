@@ -5208,7 +5208,19 @@ async function initialize() {
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
     navigateTarget: (target, still) => { marks.leave(); if (!shell.go(target, still)) shell.leave(routeHref(target)); } });
-  await initializeInlineComposer();
+  const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread &&
+    !notebookReturning() ? $('messages') : null;
+  try {
+    if (earlyFeed) {
+      // Paint the admitted first window while the composer checks saved writing.
+      earlyFeed.inert = true;
+      admitDossierPage(messageAnswer, dossierPaging, true);
+    }
+    await initializeInlineComposer();
+  } finally {
+    if (earlyFeed) earlyFeed.inert = false;
+  }
+  if (retired) return;
   syncCardReplies();
   // Every ordinary topic row, including the conversation; Build topics stay
   // in the right rail (item 297).
@@ -5278,8 +5290,9 @@ async function initialize() {
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
   const place = dossierPaging ? dossierPlace() : null;
-  if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
-  else views.messagesPage(messageAnswer, { initial: true });
+  if (dossierPaging) {
+    if (!earlyFeed) admitDossierPage(messageAnswer, dossierPaging, true);
+  } else views.messagesPage(messageAnswer, { initial: true });
   views.memoryPage(memoryAnswer, { initial: true });
   // What is drawn above the messages after they paint, in their column: the
   // marks line ("1 marked unread · Read it") and, on a conversation page, its
