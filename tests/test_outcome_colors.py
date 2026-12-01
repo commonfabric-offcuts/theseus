@@ -13,6 +13,7 @@ import test_store as fixtures
 from aim_next.colors import AGENT_COLORS
 from aim_next.migrations import MigrationError, OUTCOME_COLOR_SCHEMA, STEPS, migrate
 from aim_next.store import Store, StoreOpenError
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class OutcomeColorsCase(fixtures.StoreCase):
@@ -39,8 +40,7 @@ class OutcomeColorsCase(fixtures.StoreCase):
 
     def test_choice_is_personal_in_each_authorized_projection(self):
         self.projected(None, 0)
-        before, after = next(step[:2] for step in STEPS if step[2] is OUTCOME_COLOR_SCHEMA)
-        workspaces = self.sql("SELECT * FROM workspaces")
+        before = self.sql("SELECT * FROM workspaces")
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Second", "team": ["agent-b"]}))
         wakes = {table: self.sql("SELECT * FROM " + table) for table in ("wake_attempts", "recipient_schedule")}
         self.assertEqual(self.committed(self.choose("indigo")),
@@ -147,7 +147,6 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from aim_next import initialize, Store
 from aim_next.store import SCHEMA_VERSION
-from tests.historical_fixture import untimed_operation_fixture
 root = Path(sys.argv[2]).resolve()
 r = initialize(root / 'old.sqlite3', 'old957', [{'id':'owner','kind':'human'}], authority_path=root / 'control' / 'authority.json')
 b = r['binding']; s = Store(root / 'old.sqlite3', 'old957', expected_binding=b)
@@ -156,7 +155,8 @@ assert s.command('owner', e)['status'] == 'committed'
 print(json.dumps({'binding':b,'schema':SCHEMA_VERSION}))
 '''
         result = subprocess.check_output([sys.executable, '-I', '-B', '-c', program, str(root), str(root)], text=True)
-        facts = json.loads(result); self.assertEqual(facts['schema'], '59')
+        before_color, after_color = next(step[:2] for step in STEPS if step[2] is OUTCOME_COLOR_SCHEMA)
+        facts = json.loads(result); self.assertEqual(facts['schema'], before_color)
         path, binding = root / 'old.sqlite3', facts['binding']
         def records():
             with sqlite3.connect(str(path)) as db:
@@ -165,8 +165,9 @@ print(json.dumps({'binding':b,'schema':SCHEMA_VERSION}))
         before, unchanged = records(), path.read_bytes()
         with self.assertRaises(StoreOpenError) as caught: Store(path, 'old957', expected_binding=binding)
         self.assertEqual(caught.exception.code, 'SCHEMA_MISMATCH'); self.assertEqual(path.read_bytes(), unchanged)
-        self.assertEqual(migrate(path, 'old957', binding)['schema_version'], '60')
+        self.assertEqual(migrate(path, 'old957', binding, after_color)['schema_version'], after_color)
         self.assertEqual(records(), before)
+        migrate(path, 'old957', binding)
         store = Store(path, 'old957', expected_binding=binding)
         projection = store.view('owner', 'workspace', {'workspace_id':'old'})['workspace']
         self.assertEqual((projection['color'], projection['color_revision']), (None, 0))
