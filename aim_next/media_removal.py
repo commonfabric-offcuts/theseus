@@ -77,7 +77,7 @@ DOCUMENT_TYPES = {
 
 @contextmanager
 def blob_lock(authority, *, exclusive=False):
-    """Fence backup snapshots and copies against unlink, without blocking board reads."""
+    """Fence removal against backup copies and final upload links."""
     path = str(authority.path) + ".blob-lifecycle.lock"
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
@@ -87,7 +87,7 @@ def blob_lock(authority, *, exclusive=False):
         try:
             fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise AuthorityError("MEDIA_BUSY", "A backup or removal is using the attachment storage", retryable=True) from error
+            raise AuthorityError("MEDIA_BUSY", "An attachment operation is using the storage", retryable=True) from error
         if not os.path.samestat(held, os.stat(path, follow_symlinks=False)):
             raise AuthorityError("MEDIA_UNAVAILABLE", "The attachment storage lock changed")
         yield

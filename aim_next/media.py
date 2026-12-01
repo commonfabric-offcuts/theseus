@@ -337,7 +337,8 @@ class Media:
         finally:
             os.close(fd)
 
-    def _publish_bytes(self, row, byte_stream):
+    @contextmanager
+    def _stage_media_bytes(self, row, byte_stream):
         with self._media_root(create=True) as (root, root_fd):
             stage = ".staging-" + uuid.uuid4().hex
             fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=root_fd)
@@ -370,21 +371,7 @@ class Media:
                 os.fsync(fd)
                 os.close(fd)
                 fd = None
-                # Publication, unlike streaming, is fenced against cutover. It
-                # holds no SQLite transaction and never overwrites a final file.
-                with self._authority.shared() as fence:
-                    self._verify_media_root(root, root_fd)
-                    try:
-                        os.link(stage, row["blob_key"], src_dir_fd=root_fd, dst_dir_fd=root_fd, follow_symlinks=False)
-                        final = os.stat(row["blob_key"], dir_fd=root_fd, follow_symlinks=False)
-                        if not stat.S_ISREG(final.st_mode) or _identity(final) != owned:
-                            raise Refusal("MEDIA_UNAVAILABLE", "The published file is not the verified staging inode", recorded=False)
-                    except FileExistsError:
-                        self._capture_media(root_fd, row, sync=True)
-                    os.unlink(stage, dir_fd=root_fd)
-                    os.fsync(root_fd)
-                    fence.verify()
-                return inline
+                yield root, root_fd, stage, owned, inline
             finally:
                 if fd is not None:
                     os.close(fd)
@@ -399,7 +386,26 @@ class Media:
         if "blob_key" not in prepared:
             return prepared
         try:
-            inline = self._publish_bytes(prepared, byte_stream)
+            with self._stage_media_bytes(prepared, byte_stream) as (root, root_fd, stage, owned, inline):
+                # A completed upload can already have been removed while this retry
+                # was streaming. Recheck its receipt under the removal fence before
+                # linking, and close the SQLite read before touching the filesystem.
+                with self._authority.shared() as fence, media_removal.blob_lock(self._authority):
+                    current = self._execute_command(actor, envelope, preflight=self._publication_intent)
+                    self._verify_media_root(root, root_fd)
+                    if "blob_key" in current:
+                        try:
+                            os.link(stage, current["blob_key"], src_dir_fd=root_fd, dst_dir_fd=root_fd, follow_symlinks=False)
+                            final = os.stat(current["blob_key"], dir_fd=root_fd, follow_symlinks=False)
+                            if not stat.S_ISREG(final.st_mode) or _identity(final) != owned:
+                                raise Refusal("MEDIA_UNAVAILABLE", "The published file is not the verified staging inode", recorded=False)
+                        except FileExistsError:
+                            self._capture_media(root_fd, current, sync=True)
+                    os.unlink(stage, dir_fd=root_fd)
+                    os.fsync(root_fd)
+                    fence.verify()
+            if "blob_key" not in current:
+                return current
         except AuthorityError as error:
             return self._receipt(envelope, "retryable" if error.retryable else "rejected", False,
                                  error={"code": error.code, "message": error.message, "retryable": error.retryable})

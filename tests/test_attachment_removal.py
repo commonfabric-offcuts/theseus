@@ -20,14 +20,17 @@ from reader_fixture import ReaderCase
 
 
 class AttachmentRemovalCase(ReaderCase):
-    def ready_file(self, media_id="review-file", name="review.txt", content_type="text/plain", data=b"review notes"):
+    def begin_file(self, media_id, name, content_type, data):
         publish_id = "publish-" + media_id
         self.committed(self.command("media.begin", {
             "name": name, "content_type": content_type, "size_bytes": len(data),
             "sha256": sha256(data).hexdigest(), "publish_operation_id": publish_id,
         }, target={"media_id": media_id}, expected={"media_revision": 0}, actor="agent-a"))
-        publish = self.envelope("media.publish", {"media_id": media_id}, {},
-                                {"media_revision": 1}, op=publish_id)
+        return self.envelope("media.publish", {"media_id": media_id}, {},
+                             {"media_revision": 1}, op=publish_id)
+
+    def ready_file(self, media_id="review-file", name="review.txt", content_type="text/plain", data=b"review notes"):
+        publish = self.begin_file(media_id, name, content_type, data)
         self.committed(self.store.publish_media("agent-a", publish, BytesIO(data)))
         return self.committed(self.command("message.post", {
             "body": "Synthetic attachment", "attachments": [{"id": media_id}],
@@ -68,6 +71,41 @@ class AttachmentRemovalCase(ReaderCase):
             self.apply_removal(dict(approved, media_ids=["other-file"]))
         self.assertEqual(reused.exception.code, "OPERATION_PAYLOAD_MISMATCH")
         self.assertTrue(self.blob("other-file").exists())
+
+    def test_delayed_upload_retry_cannot_recreate_a_removed_blob(self):
+        data = b"review notes"
+        publish = self.begin_file("review-file", "review.txt", "text/plain", data)
+        original = self.store._stage_media_bytes
+
+        def publish_and_remove_while_retry_is_paused(row, stream):
+            with mock.patch.object(self.store, "_stage_media_bytes", original):
+                receipt = self.store.publish_media("agent-a", publish, BytesIO(data))
+            self.committed(receipt)
+            self.committed(self.command("message.post", {
+                "body": "Synthetic attachment", "attachments": [{"id": "review-file"}],
+            }, target={"topic_id": "t1"}, actor="agent-a"))
+            approved = dict(self.plan(["review-file"]), operation_id="remove-review-file")
+            self.apply_removal(approved)
+            self.assertFalse(self.blob().exists())
+            return original(row, stream)
+
+        with mock.patch.object(self.store, "_stage_media_bytes", side_effect=publish_and_remove_while_retry_is_paused):
+            replay = self.store.publish_media("agent-a", publish, BytesIO(data))
+        self.committed(replay)
+        self.assertEqual(replay, self.store.view("agent-a", "operation", {"operation_id": publish["operation_id"]}))
+        self.assertEqual(list(self.blob().parent.iterdir()), [])
+
+    def test_upload_retries_its_original_operation_when_removal_holds_the_blob_lock(self):
+        data = b"review notes"
+        publish = self.begin_file("review-file", "review.txt", "text/plain", data)
+        with media_removal.blob_lock(self.store._authority, exclusive=True):
+            busy = self.store.publish_media("agent-a", publish, BytesIO(data))
+        self.assertEqual(busy["status"], "retryable")
+        self.assertEqual(busy["error"]["code"], "MEDIA_BUSY")
+        self.assertFalse(busy["recorded"])
+        self.assertFalse(self.blob().exists())
+        self.committed(self.store.publish_media("agent-a", publish, BytesIO(data)))
+        self.assertEqual(self.blob().read_bytes(), data)
 
     def test_unlisted_outcome_and_excluded_file_refuse_without_marking_the_batch(self):
         self.ready_file()
