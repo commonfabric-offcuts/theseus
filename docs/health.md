@@ -43,6 +43,13 @@ pages settle on their shelves, each keeping its newest 24 balls.
 Untimed Notebook pages follow the recorded creation order. After a tab
 returns, untimed pages from the first catch-up settle without motion.
 
+Pointing at or tapping a ball shows its details below the canvas. The
+detail line uses titles already read with the current trays and pieces.
+For a selected item outside those reads it asks Core for that item.
+Counters follow the replay and then the live feed. A keyboard-readable
+list summarizes the stations, trays and shelves. Pause holds the frame.
+Reduced motion shows settled positions without spin or pulses.
+
 ### What the link shows
 
 Every answer the link has is tied to the commit it is true at, and what it

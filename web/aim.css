@@ -853,6 +853,25 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .work-through-controls button{padding:.3rem .7rem;font-size:.82rem}
 .work-through-controls button[aria-pressed=true]{background:var(--soft);border-color:var(--accent);color:var(--accent)}
 .work-through-page canvas{display:block;width:100%;border-radius:16px;box-shadow:inset 0 0 0 1px var(--line)}
+.work-through-detail{font-size:.88rem;line-height:1.5;margin:.65rem 0;overflow-wrap:anywhere}
+.work-through-detail:empty{margin:0}
+.work-through-counters{display:flex;flex-wrap:wrap;gap:.35rem 1.05rem;list-style:none;margin:.7rem 0;padding:0;color:var(--muted);font-size:.84rem}
+.work-through-counters li{display:inline-flex;align-items:center;gap:.3rem;white-space:nowrap}
+.work-through-counters li::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:var(--dot);flex:none}
+.work-through-counters strong{color:var(--ink)}
+.work-through-counters [data-counter=message]{--dot:var(--work-message)}
+.work-through-counters [data-counter=dossier]{--dot:var(--work-dossier)}
+.work-through-counters [data-counter=page]{--dot:var(--work-page)}
+.work-through-counters [data-counter=page]::before{box-shadow:inset 0 0 0 1px var(--work-page-edge)}
+.work-through-counters [data-counter=items]{--dot:var(--work-item)}
+.work-through-counters [data-counter=release]{--dot:var(--work-gold)}
+.work-through-counters [data-counter=live]{--dot:var(--work-green)}
+.work-through-counters [data-counter=holds]{--dot:var(--work-red)}
+.work-through-holdings{border-block-start:1px solid var(--line);padding-block-start:.65rem;margin-block-start:.75rem;font-size:.87rem}
+.work-through-holdings summary{cursor:pointer;font-weight:600;color:var(--ink);width:fit-content}
+.work-through-holdings ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.45rem 1rem;list-style:none;padding:0;margin:.65rem 0;color:var(--muted)}
+.work-through-holdings li{overflow-wrap:anywhere}
+.work-through-holdings li strong{color:var(--ink)}
 .work-through-status{font-size:.9rem}
 .work-through-status:empty{display:none}
 @media(prefers-color-scheme:dark){

@@ -76,7 +76,8 @@ export class WorkRun {
 
   resetDay() {
     this.history = [];
-    this.seen = new Set();
+    this.records = new Map();
+    this.resetTotals();
     this.positions = new Map();
     this.shelves = { dossiers: [], notebook: [] };
     this.messagePulses = new Map();
@@ -94,6 +95,23 @@ export class WorkRun {
     this.suspend();
   }
 
+  resetTotals() {
+    this.totals = { message: 0, dossier: 0, page: 0, release: 0 };
+    this.itemNumbers = new Set();
+    this.holdCounts = new Map();
+  }
+
+  count(record) {
+    if (Object.hasOwn(this.totals, record.kind)) this.totals[record.kind]++;
+    if (record.kind === 'message' || record.kind === 'dossier' || record.kind === 'page') return;
+    for (const number of record.items) {
+      this.itemNumbers.add(number);
+      if (record.kind === 'review' && record.outcome === 'held') {
+        this.holdCounts.set(number, (this.holdCounts.get(number) ?? 0) + 1);
+      }
+    }
+  }
+
   suspend() {
     this.lastPaint = null;
   }
@@ -101,8 +119,8 @@ export class WorkRun {
   receive(items, more, visibleSince, revision, visibleUntimed = false) {
     this.eventRevision = revision;
     for (const record of items) {
-      if (this.seen.has(record.id) || (record.kind === 'message' && !record.addressees.length)) continue;
-      this.seen.add(record.id);
+      if (this.records.has(record.id)) continue;
+      this.records.set(record.id, record);
       const visible = record.ms == null ? visibleUntimed : record.ms >= visibleSince;
       this.history.push({ record, visible: this.ready && visible });
       this.alignPending = true;
@@ -141,6 +159,7 @@ export class WorkRun {
     this.suspend();
     if (mode === 'replay') {
       this.positions.clear();
+      this.resetTotals();
       this.shelves.dossiers.length = this.shelves.notebook.length = 0;
       this.messagePulses.clear();
       this.release = null;
@@ -249,6 +268,8 @@ export class WorkRun {
       }
       if (this.index < this.history.length) {
         const { record, visible } = this.history[this.index++];
+        this.count(record);
+        if (record.kind === 'message' && !record.addressees.length) continue;
         this.skip = this.mode === 'live' && !visible;
         this.idle = this.mode === 'replay' && record.ms != null && this.lastEvent != null
           ? Math.min(MAX_IDLE, Math.max(0, (record.ms - this.lastEvent) / SPEED)) : 0;
