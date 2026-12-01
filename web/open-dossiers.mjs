@@ -243,7 +243,7 @@ export class OpenDossiers {
       removed.delete(id);
       if (!rows.has(id)) rows.set(id, this.makeRow(id));
       const controls = rows.get(id);
-      paintDossierListRow(controls, row, this.current === row.root_id);
+      paintDossierListRow(controls, row, this.current === row.root_id, { starInTitle: true });
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }
