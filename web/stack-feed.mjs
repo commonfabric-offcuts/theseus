@@ -448,7 +448,7 @@ export class StackFeed {
     const shown = '👍' + suffix, ungiven = count === 0;
     if (button.textContent !== shown || ungiven !== (button.dataset.count === '0')) {
       if (ungiven) button.replaceChildren(ungivenThumb(this.doc), suffix);
-      else button.textContent = shown;
+      else button.replaceChildren(shown);
     }
     button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words); button.title = words;
     button.dataset.count = String(count);
