@@ -11,6 +11,7 @@ export class OutcomeTags {
     this.version = 0;
     this.cursor = null;
     this.loading = false;
+    this.morePending = false;
     const section = this.section = this.doc.createElement('section');
     section.id = 'outcome-tags';
     section.setAttribute('aria-labelledby', 'outcome-tags-heading');
@@ -38,6 +39,7 @@ export class OutcomeTags {
   clear() {
     this.version++;
     this.loading = false;
+    this.morePending = false;
     this.more.removeAttribute('aria-disabled');
     this.pages = 1;
     this.paint(new Map(), null);
@@ -45,11 +47,15 @@ export class OutcomeTags {
 
   async load(append = false) {
     if (!this.current() || (append && (!this.cursor || this.loading))) return true;
+    if (append) this.morePending = true;
     const version = ++this.version;
     const current = () => this.version === version && this.current();
     const items = append ? new Map(this.items) : new Map();
-    const wanted = append ? 1 : this.pages;
+    // A Live refresh replaces the cursor, while the reader's press is still owed.
+    const pending = this.morePending;
+    const wanted = append ? 1 : this.pages + Number(pending);
     let cursor = append ? this.cursor : null, pages = 0;
+    let added = [];
     this.loading = true;
     this.more.setAttribute('aria-disabled', 'true');
     this.status.hidden = true;
@@ -57,20 +63,23 @@ export class OutcomeTags {
       do {
         const page = await this.read(cursor, current);
         if (!current()) return true;
+        if (pending && pages === wanted - 1) added = page.items;
         for (const tag of page.items) items.set(tag.key, tag);
         cursor = page.next_cursor;
         pages++;
       } while (cursor && pages < wanted);
-      const firstAdded = append && this.doc.activeElement === this.more
-        ? [...items.keys()].find(key => !this.items.has(key)) : null;
+      const firstAdded = this.doc.activeElement === this.more
+        ? added.find(tag => !this.items.has(tag.key))?.key : null;
       this.pages = append ? this.pages + pages : pages;
+      this.morePending = false;
       this.paint(items, cursor);
       if (firstAdded) this.rows.get(firstAdded)?.button.focus();
       return true;
     } catch (error) {
       if (!current()) return true;
       if (readFailure(error).kind === 'forbidden') this.clear();
-      else if (append) {
+      else if (pending) {
+        this.morePending = false;
         this.status.textContent = 'Couldn’t load more tags. Try again.';
         this.status.hidden = false;
       }

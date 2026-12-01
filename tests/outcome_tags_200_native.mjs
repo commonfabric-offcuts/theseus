@@ -131,13 +131,62 @@ try {
       await sheet.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.textContent.includes('Seed orders'));
 
-      await activate(more);
-      await page.waitForFunction(() => document.querySelectorAll('#outcome-tags .outcome-tag').length === 34);
+      const expanded = () => page.waitForFunction(() => document.querySelectorAll('#outcome-tags .outcome-tag').length === 34);
+      const overlap = !phone && colorScheme === 'light';
+      if (overlap) {
+        let capture, release, finish, failure, delayed = false;
+        const held = new Promise(resolve => { capture = resolve; });
+        const wait = new Promise(resolve => { release = resolve; });
+        const completed = new Promise(resolve => { finish = resolve; });
+        const delay = async route => {
+          const { name, args } = route.request().postDataJSON();
+          if (delayed || name !== 'dossier_tag_names' || !args.cursor) return route.continue();
+          delayed = true;
+          try {
+            const response = await route.fetch();
+            capture(args.cursor);
+            await wait;
+            await route.fulfill({ response });
+          } catch (error) {
+            failure = error;
+            capture(null);
+          } finally {
+            finish();
+          }
+        };
+        await page.route('**/api/view', delay);
+        try {
+          await more.focus();
+          await more.press('Enter');
+          const oldCursor = await held;
+          if (failure) throw failure;
+          await tag('t1', second, 'Garden 36', '200-overlap-remove', false);
+          const freshPage = await view('dossier_tag_names', query);
+          assert.notDeepEqual(freshPage.next_cursor, oldCursor);
+          await expanded();
+          assert.equal(await section.getByRole('button', { name: /Garden 36/ }).count(), 0);
+          assert.deepEqual(calls.filter(call => call.name === 'dossier_tag_names' && call.args.cursor).at(-1).args.cursor,
+            freshPage.next_cursor);
+          assert.equal(await tags.nth(10).evaluate(node => node === document.activeElement), true);
+          report.overlap = { onePress: true, refreshedCursor: true, focus: true };
+        } finally {
+          release();
+          if (delayed) await completed;
+          await page.unroute('**/api/view', delay);
+        }
+        if (failure) throw failure;
+        await tag('t1', second, 'Garden 36', '200-overlap-restore');
+        await section.getByRole('button', { name: /Garden 36/ }).waitFor();
+        await expanded();
+      } else {
+        await activate(more);
+        await expanded();
+      }
       await activate(more);
       await more.waitFor({ state: 'hidden' });
       assert.equal(await tags.count(), 38);
       assert.equal(new Set(await tags.allTextContents()).size, 38);
-      assert.equal(calls.filter(call => call.name === 'dossier_tag_names' && call.args.cursor).length, 2);
+      if (!overlap) assert.equal(calls.filter(call => call.name === 'dossier_tag_names' && call.args.cursor).length, 2);
 
       await tag('t1', second, 'Seed orders', label + '-remove', false);
       await section.getByRole('button', { name: /Seed orders.*1/ }).waitFor();
@@ -163,5 +212,6 @@ try {
   await writeFile(join(output, 'outcome-tags-results.json'), JSON.stringify(report, null, 2) + '\n');
 }
 assert.equal(report.cases.length, 4);
+assert.deepEqual(report.overlap, { onePress: true, refreshedCursor: true, focus: true });
 assert.deepEqual(report.fixtureExit, { code: 0, signal: null });
 assert.equal(report.fixtureErrors, '');
