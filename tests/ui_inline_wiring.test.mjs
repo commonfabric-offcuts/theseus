@@ -5190,7 +5190,7 @@ async function starred655() {
   const source = { instance_id: 'fixture', source_ref: { kind: 'message', id: 'old-root' }, topic_id: 't1', seq: 1, body: 'The unnamed first line.\nMore words.', attachments: [] };
   const p = { token: 1, surface: 'reader', mode: 'reply', source, editors: { reply: { ...f.editor, offered: true } } };
   f.registry.current = p;
-  const feed = { dossierName: () => null, arrange() {}, actsOf: () => ({}), asideOffer: () => null };
+  const feed = { dossierName: () => null, arrange() {}, updateReading() {}, actsOf: () => ({}), asideOffer: () => null };
   f.inject({ ...f.owners(), api: f.api, bootstrap: f.bootstrap, reader: f.reader, topic: f.topic, views: f.views, stackFeed: feed });
   let position = { root_id: 'old-root', name: null, has_other_messages: true };
   const read = f.api.view;
