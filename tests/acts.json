@@ -32959,7 +32959,7 @@
   },
   {
    "item": 243,
-   "act": "Notebook rows leave Undo to the Notebook when a feed fold is waiting.",
+   "act": "Unselected Notebook rows leave Undo to the Notebook when a feed fold is waiting.",
    "break": [
     [
      "web/things-rail.mjs",
@@ -32969,6 +32969,20 @@
    ],
    "check": {
     "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 244,
+   "act": "Shift-click extends an active rail link set without opening the link.",
+   "break": [
+    [
+     "web/dossier-selection.mjs",
+     "if (!this.ids.size && LINK_NOUNS[target.section] && (event.shiftKey || event.metaKey)) return;",
+     "if (LINK_NOUNS[target.section] && (event.shiftKey || event.metaKey)) return;"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_links.test.mjs"
    }
   }
  ]

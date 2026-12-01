@@ -53,6 +53,8 @@ test('1037 writing, no selection, composition and non-Command modifiers keep the
     assert.equal(f.press('root1', 'ArrowRight', extra), false);
   assert.deepEqual(f.acts, []);
   assert.equal(keyAction({ key: 'ArrowRight', metaKey: true }), 'open', 'other panes keep the shared open action');
+  for (const key of ['ArrowUp', 'ArrowDown'])
+    assert.equal(keyAction({ key, shiftKey: true }), null, 'the right rail can own Shift+Arrow selection');
 });
 test('1037 visible message legend and menu name the restored defaults', () => {
   const legend = new Map(MESSAGE_KEY_WORDS);

@@ -161,6 +161,141 @@ try {
   await start();
   report.served = await verifyPencilBuild(page, build);
   const idleListeners = await page.evaluate(() => window.menuListenerCount());
+  {
+    const rail = page.locator('#things');
+    const notebookRows = rail.locator('a[data-page-id]');
+    const fileRows = rail.locator('.things-sec[data-key=images] a:is([data-rail-image],[data-rail-file])');
+    const linkRows = rail.locator('a[data-outcome-link]');
+    const selected = rail.locator('a[aria-selected=true]');
+    const count = key => rail.locator(`.things-sec[data-key=${key}] .sum`);
+    const observedClick = async (row, options) => {
+      const at = await page.evaluate(() => window.railObservation.events.length);
+      await row.click(options);
+      await page.waitForFunction(at => typeof window.railObservation.events.slice(at)
+        .find(event => event.type === 'click')?.prevented === 'boolean', at);
+      return page.evaluate(at => window.railObservation.events.slice(at).find(event => event.type === 'click')?.prevented, at);
+    };
+    const clear = async () => {
+      await page.keyboard.press('Escape');
+      assert.equal(await rail.getAttribute('aria-multiselectable'), null);
+    };
+    const startSet = async row => {
+      await row.focus();
+      await page.keyboard.press('Shift+ArrowDown');
+    };
+    const picture = index => ({ name: `selection-file-${index}.png`, image: 'screen.png' });
+    await post('Files for row selection', { attachments: Array.from({ length: 7 }, (_, i) => picture(i)) });
+    const setLink = async (url, title, revision = 0, removed = false) => {
+      const receipt = await api.command({ v: 1, instance_id, operation_id: '244-link-' + ++operation,
+        kind: 'workspace.link_set', target: { workspace_id: 'w1' },
+        expected: { authority: { authority_id: boot.authority.authority_id,
+          authority_epoch: boot.authority.authority_epoch }, link_revision: revision },
+        args: { url, title, removed } });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result.link.revision;
+    };
+    const linkURLs = Array.from({ length: 101 }, (_, i) => origin + '/?topic=t1&selection-link=' + i);
+    let lastRevision;
+    for (const [i, url] of linkURLs.entries()) lastRevision = await setLink(url, 'Selection link ' + i);
+    const links = rail.locator('a[data-outcome-link][href*="selection-link="]');
+    await links.nth(100).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners, 'idle redraw installs no document listener');
+    assert.equal(await rail.locator('[aria-selected]').count(), 0);
+    const idleSelectionReads = selections.length;
+    const narrowDown = { modifiers: ['Shift'] };
+    for (const row of [notebookRows.first(), fileRows.first(), links.first()]) {
+      assert.equal(await observedClick(row, narrowDown), false,
+        'idle Shift-click belongs to the browser for ' + await row.getAttribute('href'));
+      for (const tab of context.pages().filter(tab => tab !== page)) await tab.close();
+      const opened = context.waitForEvent('page', { timeout: 4500 });
+      await row.click({ modifiers: ['Meta'] });
+      const tab = await opened;
+      await tab.close();
+      assert.equal(await rail.getAttribute('aria-multiselectable'), null);
+    }
+    await startSet(notebookRows.first());
+    assert.equal(await count('notebook').getAttribute('data-dossier-selection-count'), '2 selected');
+    await notebookRows.nth(1).click({ modifiers: ['Meta'] });
+    assert.equal(await selected.count(), 1);
+    assert.equal(await page.locator('#notebook-sheet-dialog[open]').count(), 0);
+    await clear();
+
+    await fileRows.nth(6).waitFor();
+    const columns = await fileRows.evaluateAll(rows => rows.filter(row =>
+      Math.abs(row.getBoundingClientRect().top - rows[0].getBoundingClientRect().top) < .5).length);
+    assert.ok(columns > 1 && await fileRows.count() >= 2 * columns);
+    await startSet(fileRows.first());
+    assert.equal(await selected.count(), 2 * columns, 'Shift+Down selects two complete visual file rows');
+    assert.equal(await fileRows.nth(columns).evaluate(row => row === document.activeElement), true);
+    await page.keyboard.press('Shift+ArrowUp');
+    assert.equal(await selected.count(), columns, 'Shift+Up shrinks the selection by a full file row');
+    await clear();
+
+    const identity = await links.first().getAttribute('href');
+    assert.equal(identity, linkURLs.at(-1));
+    await startSet(links.first());
+    assert.equal(await count('previews').getAttribute('data-dossier-selection-count'), '2 selected');
+    const tabsBefore = context.pages().length, documentsBefore = documents.length;
+    assert.equal(await observedClick(links.nth(99), narrowDown), true);
+    assert.equal(await selected.count(), 100);
+    assert.equal(await count('previews').getAttribute('data-dossier-selection-count'), '100 selected · limit 100');
+    assert.equal(await observedClick(links.nth(100), { modifiers: ['Meta'] }), true);
+    assert.equal(await links.nth(100).getAttribute('aria-selected'), 'false', '101st distinct target is refused');
+    assert.equal(await selected.count(), 100);
+    assert.equal(context.pages().length, tabsBefore);
+    assert.equal(documents.length, documentsBefore);
+    const revision = await setLink(identity, 'Renamed selected link', lastRevision);
+    const renamed = page.getByRole('treeitem', { name: 'Renamed selected link' });
+    await renamed.waitFor();
+    assert.equal(await renamed.getAttribute('aria-selected'), 'true', 'a new DOM row keeps its URL selection');
+    await setLink(identity, 'Renamed selected link', revision, true);
+    await renamed.waitFor({ state: 'detached' });
+    assert.equal(await selected.count(), 99, 'a removed URL drops out of the set');
+    const selectedLink = links.first();
+    await selectedLink.focus();
+    await page.keyboard.press('Shift+F10');
+    await menu.getByRole('menuitem', { name: 'Open', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    assert.equal(await rail.getAttribute('aria-multiselectable'), 'true');
+    const middle = context.waitForEvent('page', { timeout: 4500 });
+    await selectedLink.click({ button: 'middle' });
+    await (await middle).close();
+    assert.equal(await rail.getAttribute('aria-multiselectable'), 'true');
+    await clear();
+    assert.equal(selections.length, idleSelectionReads, 'secondary selection and its ordinary menu do not query dossier capabilities');
+    assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners, 'selection and menu teardown release document listeners');
+    // WebKit can deliver the idle Shift windows after their click observer has
+    // fired. Close those owned pages before the ordinary menu checks below.
+    for (const tab of context.pages().filter(tab => tab !== page)) await tab.close();
+    await page.bringToFront();
+
+    if (engine === 'chromium') {
+      for (const width of [1280, 390]) {
+        for (const colorScheme of ['light', 'dark']) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme });
+          await page.evaluate(light => {
+            if (light) document.documentElement.dataset.look = 'paper';
+            else delete document.documentElement.dataset.look;
+          }, colorScheme === 'light');
+          if (width === 390 && !await page.locator('html[data-things-open]').count())
+            await page.locator('#things-open').click();
+          for (const [key, label, rows] of [['notebook', 'notebook', notebookRows],
+            ['images', 'files', fileRows], ['previews', 'links', links]]) {
+            await startSet(rows.first());
+            await count(key).scrollIntoViewIfNeeded();
+            await rail.screenshot({ path: `${output}/selection-${label}-${width}-${colorScheme}.png` });
+            await clear();
+          }
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    report.observations.push({ surface: 'Notebook, Files and Links selection',
+      gesture: 'idle modified clicks, active range and toggle, file-grid rows, redraw, 100 limit, secondary menu Escape and middle-click' });
+  }
   const prepare = async ({ selector, fold }) => {
     if (fold) {
       const section = page.locator(fold);
