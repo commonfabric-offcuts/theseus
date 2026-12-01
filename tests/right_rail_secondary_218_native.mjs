@@ -13,7 +13,7 @@ await mkdir(output, { recursive: true });
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['menu-door.mjs', 'archive-shelf.mjs', 'archive-trash.mjs', 'dossier-tag-folds.mjs',
   'outline-menus.mjs', 'open-dossiers.mjs', 'workspace-links.mjs', 'image-rail-menu.mjs',
-  'things-rail.mjs', 'dossier-selection.mjs', 'dossier-set-menu.mjs', 'dossier-tag-picker.mjs', 'message-menu.mjs', 'stack-feed.mjs',
+  'things-rail.mjs', 'dossier-selection.mjs', 'dossier-set-menu.mjs', 'dossier-tag-picker.mjs', 'message-menu.mjs', 'stack-feed.mjs', 'notebook-delete-ui.mjs',
   'aim.css', 'rails.css']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -44,7 +44,8 @@ async function titlePoint(locator, select = false) {
 
 try {
   const { origin, actor, instance_id, token } = await control({ method: 'ready' });
-  const topic = 't1', notebook = 'secondary-menu-notebook', link = origin + '/?topic=t1&link=secondary';
+  const topic = 't1', notebook = 'secondary-menu-notebook', notebookToDelete = 'notebook-undo-target';
+  const link = origin + '/?topic=t1&link=secondary';
   let operation = 0;
   const commit = async args => {
     const receipt = await control({ topic_id: topic, sender: actor, operation_id: '218-' + ++operation, ...args });
@@ -65,6 +66,7 @@ try {
   await act('stack.trash', trashed, { trashed: true });
   await post('Photo for the menus', { attachments: [{ name: 'rail-secondary.png', image: 'screen.png' }] });
   await commit({ method: 'agent_page', item_id: notebook, title: 'Route notebook', body: 'Notes for the trail.' });
+  await commit({ method: 'agent_page', item_id: notebookToDelete, title: 'Undo target notebook', body: 'These words return.' });
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init?.headers, Origin: origin } }));
   const boot = await api.bootstrap();
@@ -143,6 +145,15 @@ try {
   });
   const menu = page.locator('.message-menu-list[role=menu]');
   const ready = () => page.locator('body[data-ready=true]').waitFor();
+  const commandAfter = async (press, matches) => {
+    const waiting = page.waitForResponse(reply => reply.request().url().endsWith('/api/command') &&
+      matches(reply.request().postDataJSON()), { timeout: 4500 });
+    await press();
+    const reply = await waiting;
+    const receipt = await reply.json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return { request: reply.request().postDataJSON(), receipt };
+  };
   const start = async () => {
     await page.goto(origin + '/?topic=' + topic);
     await ready();
@@ -256,6 +267,40 @@ try {
     await (await prepare(cases.at(-1))).click();
     await page.locator(`#messages .reply-stack[data-stack="${archived.message_id}"]`).waitFor();
     report.observations.push({ surface: 'Archived', gesture: 'primary', restored: archived.message_id });
+  }
+  {
+    const foldCard = page.locator(`#messages .message-card[data-id="${inFeed.message_id}"]`);
+    const readFold = async () => (await view('topic_messages', { message_ids: [inFeed.message_id] })).items[0].acts.folded;
+    const readPage = () => control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: notebookToDelete } });
+    const deleteRow = page.locator(`#things a[data-page-id="${notebookToDelete}"]`);
+    const sheet = page.locator('#notebook-sheet-dialog[open]');
+    await foldCard.focus();
+    const fold = await commandAfter(() => page.keyboard.press('x'), request => request.kind === 'message.fold');
+    assert.equal(fold.receipt.result.message_id, inFeed.message_id);
+    assert.equal(await readFold(), true);
+    await deleteRow.focus();
+    await page.keyboard.press('Shift+F10');
+    const remove = await commandAfter(() => menu.getByRole('menuitem', { name: 'Delete page', exact: true }).click(),
+      request => request.kind === 'memory.delete');
+    assert.equal(remove.request.target.item_id, notebookToDelete);
+    assert.equal(remove.request.args.deleted, true);
+    await deleteRow.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#things [aria-selected=true]').count(), 0);
+    await page.locator(cases[1].selector).focus();
+    const restored = await commandAfter(() => page.keyboard.press('Meta+z'),
+      request => ['memory.delete', 'message.fold'].includes(request.kind));
+    assert.equal(restored.request.kind, 'memory.delete', 'the idle Notebook row dispatches to Notebook Undo');
+    assert.equal(restored.request.target.item_id, notebookToDelete);
+    assert.equal(restored.request.args.deleted, false);
+    assert.equal(await readFold(), true, 'Notebook Undo leaves the earlier feed fold alone');
+    assert.equal((await readPage()).body, 'These words return.');
+    await sheet.waitFor();
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+    await foldCard.focus();
+    await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
+    assert.equal(await readFold(), false, 'the feed can still undo its own fold');
+    report.observations.push({ surface: 'Idle Notebook Undo', gesture: 'native delete then rail Undo restores the page before the earlier feed fold' });
   }
   assert.deepEqual(selections, [], 'ordinary menus and navigation never read a selection');
   assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners,
@@ -399,14 +444,8 @@ try {
     await expectSelection(3);
 
     const ordinary = page.locator(`#messages .message-card[data-id="${unusedTag.message_id}"]`);
-    const confirmedCommand = async (kind, press) => {
-      const response = page.waitForResponse(reply => reply.request().url().endsWith('/api/command') &&
-        reply.request().postDataJSON()?.kind === kind, { timeout: 4500 });
-      await press();
-      const receipt = await (await response).json();
-      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-      return receipt;
-    };
+    const confirmedCommand = async (kind, press) =>
+      (await commandAfter(press, request => request.kind === kind)).receipt;
     const foldOrdinary = async () => {
       await ordinary.focus();
       const receipt = await confirmedCommand('message.fold', () => page.keyboard.press('x'));

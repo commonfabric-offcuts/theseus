@@ -28,6 +28,12 @@ export class DossierSelection {
 
   get limit() { return this.offeredLimit() ?? DOSSIER_SELECTION_LIMIT; }
 
+  has(el) {
+    if (!this.ids.size) return false;
+    const item = dossier(el);
+    return item?.section === this.section && this.ids.has(item.id);
+  }
+
   target(event) {
     const el = event.target.closest?.(ROW);
     return el && this.host.contains(el) ? el : null;

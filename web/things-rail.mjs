@@ -441,7 +441,10 @@ export class ThingsRail {
     return rows;
   }
   act(action, row, rows) {
-    if (action === 'undo') return this.handles?.undoFeed?.() ?? false;
+    if (action === 'undo') {
+      if (!this.dossierSelection?.has(row.el)) return false;
+      return this.handles?.undoFeed?.() ?? false;
+    }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
     if (action === 'left' && row.key?.startsWith('tag:') &&
         this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;

@@ -12,6 +12,8 @@ import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { DossierSelection } from '../web/dossier-selection.mjs';
+import { KeyTree } from '../web/key-tree.mjs';
 import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
 import { consumeMenuRoute, dossierMenuRoute } from '../web/menu-route.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
@@ -629,12 +631,24 @@ function dossierUndoFixture() {
     return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
       status: 'committed', recorded: true, result: { changed: true, changes: f.answer.items } };
   } };
-  return { ...f, actions, feed, fold: () => feed.setFold(item, true, { focus: false }),
+  const selection = new DossierSelection({}, () => null, {});
+  selection.section = 'open';
+  selection.ids = new Set(f.ids);
+  const dossierRow = { dataset: { openDossier: f.ids[0] }, matches: selector => selector === 'button[data-open-dossier]' };
+  const rail = { handles: f.handles, dossierSelection: selection };
+  return { ...f, actions, feed, selection, fold: () => feed.setFold(item, true, { focus: false }),
     star: async () => {
       await f.setMenu.open(f.row, null);
       await f.setMenu.batch(f.shown.at(-1).session, 'message.star', { starred: true }, f.answer.items, 'star');
     },
-    railUndo: () => ThingsRail.prototype.act.call({ handles: f.handles }, 'undo'),
+    railUndo(el = dossierRow) {
+      const row = { el };
+      const event = { target: el, key: 'z', metaKey: true, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; } };
+      KeyTree.prototype.key.call({ list: () => [row], rowOf: () => row,
+        act: (...args) => ThingsRail.prototype.act.call(rail, ...args) }, event);
+      return event;
+    },
   };
 }
 
@@ -662,4 +676,17 @@ test('863 a rail keyboard Undo takes a newer ordinary fold before an older dossi
   f.railUndo();
   assert.equal(f.actions.at(-1).kind, 'stack.batch_undo');
   assert.equal(f.actions.at(-1).target.operation_id, f.actions[0].operation_id);
+});
+
+
+test('863 a Notebook row keeps keyboard Undo available with an older feed fold', () => {
+  for (const selecting of [false, true]) {
+    const f = dossierUndoFixture();
+    if (!selecting) f.selection.ids.clear();
+    f.fold();
+    const event = f.railUndo({ dataset: { pageId: 'n-surviving-page' }, matches: () => false });
+    assert.equal(event.defaultPrevented, false, 'Notebook Undo still receives the event');
+    assert.deepEqual(f.actions.map(action => action.folded), [true], 'the feed fold is still in place');
+    assert.equal(f.feed.undos.length, 1, 'the earlier feed action is still available');
+  }
 });
