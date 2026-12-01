@@ -331,7 +331,8 @@ class DossierTags:
             raise refusal
 
         version = _act_version(db)
-        self._write_dossier_tag(db, actor, topic, message, name, key, applied, state, revision, version)
+        self._write_dossier_tag(db, actor, topic, message, name, key, "applied" if applied else "cleared",
+                                state, revision, version)
         self._change(db, "actor", actor, "acts", topic["id"], version)
         return dict(result, tag_revision=revision + 1, acts_version=version, changed=True), [
             {"kind": "acts", "id": topic["id"], "version": version}]
@@ -348,10 +349,19 @@ class DossierTags:
             return Refusal("OUTCOME_TAG_LIMIT", OUTCOME_LIMIT_WORDS.format(title=title))
         return None
 
-    def _preflight_dossier_tag(self, db, actor, root, key, applied, expected):
+    def _dossier_tag_state(self, db, actor, root, key):
         prior = db.execute("SELECT state,revision FROM target_tags WHERE target_kind='dossier' "
                            "AND target_id=? AND actor_id=? AND name_key=?", (root, actor, key)).fetchone()
-        state, revision = (prior[0], prior[1]) if prior else ("cleared", 0)
+        return (prior[0], prior[1]) if prior else ("cleared", 0)
+
+    def _dossier_tag_room(self, db, actor, root):
+        count = db.execute("SELECT count(*) FROM target_tags WHERE target_kind='dossier' AND target_id=? "
+                           "AND actor_id=? AND state!='cleared'", (root, actor)).fetchone()[0]
+        if count >= MAX_TAGS:
+            raise Refusal("DOSSIER_TAG_LIMIT", DOSSIER_LIMIT_WORDS)
+
+    def _preflight_dossier_tag(self, db, actor, root, key, applied, expected):
+        state, revision = self._dossier_tag_state(db, actor, root, key)
         _revision({"tag_revision": expected}, "tag_revision", revision)
         if applied and not self._tag_dossier_is_visible(db, actor, root):
             raise Refusal("DOSSIER_UNAVAILABLE", "Put the dossier back before tagging it")
@@ -359,24 +369,22 @@ class DossierTags:
             return state, revision, False
 
         if applied:
-            count = db.execute("SELECT count(*) FROM target_tags WHERE target_kind='dossier' AND target_id=? "
-                               "AND actor_id=? AND state!='cleared'", (root, actor)).fetchone()[0]
-            if count >= MAX_TAGS:
-                raise Refusal("DOSSIER_TAG_LIMIT", DOSSIER_LIMIT_WORDS)
+            self._dossier_tag_room(db, actor, root)
         return state, revision, True
 
-    def _write_dossier_tag(self, db, actor, topic, message, name, key, applied, state, revision, version):
+    def _write_dossier_tag(self, db, actor, topic, message, name, key, wanted, state, revision, version):
         now, root, workspace = _now_ms(), message["id"], topic["workspace_id"]
-        if applied:
+        if wanted != "cleared":
             db.execute("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
                        "VALUES (?,?,?,?,0,0,?) ON CONFLICT DO NOTHING", (actor, workspace, key, name, now))
         db.execute("UPDATE tag_names SET dossier_count=dossier_count+?,holding_count=holding_count+?,used_ms=? "
                    "WHERE actor_id=? AND workspace_id=? AND name_key=?",
-                   (int(applied) - int(state == "applied"), 1 if applied else -1, now, actor, workspace, key))
+                   (int(wanted == "applied") - int(state == "applied"), int(wanted != "cleared") - int(state != "cleared"),
+                    now, actor, workspace, key))
         db.execute("INSERT INTO target_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,target_seq,state,revision,changed_ms) "
                    "VALUES (?,?,?,'dossier',?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,"
                    "revision=excluded.revision,changed_ms=excluded.changed_ms",
-                   (actor, workspace, key, root, topic["id"], message["seq"], "applied" if applied else "cleared", revision + 1, now))
+                   (actor, workspace, key, root, topic["id"], message["seq"], wanted, revision + 1, now))
         _touch_dossier_tag_act(db, actor, root, version, first_key=key)
 
     def _view_dossier_tag_names(self, db, actor, args):

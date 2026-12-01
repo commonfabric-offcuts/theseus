@@ -32,9 +32,20 @@ def rank(db, actor, topic, root):
 
 def put(db, actor, topic, root, key, tie, entry=False):
     old = rank(db, actor, topic, root)
+    _save_rank(db, actor, topic, root, key, key if entry else old['entry_key'], tie)
+
+
+def _save_rank(db, actor, topic, root, key, entry_key, tie):
     db.execute("INSERT INTO dossier_order VALUES (?,?,?,?,?,?) ON CONFLICT(actor_id,topic_id,root_id) "
                "DO UPDATE SET key=excluded.key,entry_key=excluded.entry_key,tie=excluded.tie",
-               (actor, topic, root, key, key if entry else old['entry_key'], tie))
+               (actor, topic, root, key, entry_key, tie))
+
+
+def restore_rank(db, actor, topic, root, previous):
+    if previous is None:
+        db.execute("DELETE FROM dossier_order WHERE actor_id=? AND topic_id=? AND root_id=?", (actor, topic, root))
+    else:
+        _save_rank(db, actor, topic, root, previous["key"], previous["entry_key"], previous["tie"])
 
 
 def edge(db, actor, topic, top):
