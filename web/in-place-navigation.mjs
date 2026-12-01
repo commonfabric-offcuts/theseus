@@ -572,7 +572,7 @@ export class Shell {
   settleOwed() {
     const owed = this.owed;
     if (!owed || this.restoringHistory) return;
-    this.places.restore(owed.index ?? this.placeOfRun);
+    this.places?.restore(owed.index ?? this.placeOfRun);
     if (this.restoringHistory) return;
     this.owed = null;
     Promise.resolve().then(() => this.settle(owed));
