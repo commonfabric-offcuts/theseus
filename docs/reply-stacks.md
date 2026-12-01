@@ -114,6 +114,26 @@ these facts from the original receipt (item 248). A changed batch has one
 does not advance that version. The regular operation journal retains the
 whole result for a retry of the same request.
 
+`stack.batch_undo` (item 248) takes
+`target: {"topic_id": "t-…", "operation_id": "…"}`, empty args and the
+usual authority pair. The operation ID names the reader's committed
+`stack.batch` receipt for that topic. Core takes the affected roots,
+prior values and revision fences from that receipt.
+
+Undo checks every changed target before restoring any value. A newer act
+on a changed value, a change to a retained fold, or a change in dossier
+membership or placement that invalidates the restore refuses the batch.
+Refusals identify the affected roots as for `stack.batch`. A tag restore
+also checks that the prior tag state still fits the dossier and outcome.
+
+The restore writes new revisions for changed acts and publishes one
+`acts_version`. It restores exact per-message stars, folds, tag states
+and aside placement, including the saved order. A forward operation that
+only cleared New has an empty restore. The receipt returns `undo_of`,
+`changed` and the restored values with their new revisions in `changes`.
+An exact retry returns its recorded result. Another attempt after a
+successful restore encounters newer revisions on those acts.
+
 `message.fold_through` (item 472) folds a message and every message before it
 in its dossier, for the reader, as Option with a swipe right does. It names one
 message, takes no args, and is fenced on that message's `fold_revision`, as its
