@@ -3,7 +3,7 @@ import { revealSelection } from './reveal.mjs';
 import { CardTextProjection, cardTextValue } from './notebook-card-text.mjs';
 import { stripDetails } from './card-details.mjs';
 import { pageLink } from './links.mjs';
-import { copyText } from './message-menu.mjs';
+import { copyText, sayOn, unsay } from './message-menu.mjs';
 import { showGlyph } from './glyphs.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -564,17 +564,47 @@ export class NotebookPage extends DeckPage {
     };
     const copy=button('notebook-card-copy','Copy card text');
     showGlyph(copy,'copy',this.doc);
-    copy.onclick=async event=>{
-      event.preventDefault();event.stopPropagation();
-      if(copy.disabled)return;
-      copy.disabled=true;
+    const receipt = this.node('span', 'notebook-card-copy-receipt');
+    receipt.setAttribute('aria-hidden', 'true');
+    copy.append(receipt);
+    let copying = false;
+    copy.onclick = async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (copying) return;
+      copying = true;
+      const status = this.cardCopyLiveStatus();
+      const attempt = this.cardCopyAttempt = (this.cardCopyAttempt ?? 0) + 1;
+      let copied = false;
       try {
-        const copied=await this.copyCard(ref);
-        if(!copied||this.listening?.signal.aborted||!copy.isConnected||this.cardAt(ref)<0)return;
-        showGlyph(copy,'kept',this.doc);copy.dataset.copied='true';
-        copy.title='Card text copied';copy.setAttribute('aria-label',copy.title);
-      } catch(error) { this.cardNotice('Could not copy this card: '+(error.message??error)); }
-      finally { if(copy.isConnected&&!this.listening?.signal.aborted)copy.disabled=false; }
+        copied = await this.copyCard(ref);
+      } catch { /* A failed copy uses the same short receipt as a refused write. */ }
+      finally { copying = false; }
+      if (this.listening.signal.aborted || this.mode === 'text' || attempt !== this.cardCopyAttempt || this.cardAt(ref) < 0) return;
+      const words = copied ? 'Text copied' : 'Could not copy';
+      let onButton = copy.isConnected && this.cardCopyAnchorVisible(copy);
+      if (onButton) {
+        receipt.classList.remove('below');
+        sayOn(receipt, words, this.doc, { dismissOnResize: true });
+        const sheet = copy.closest('.notebook-sheet-page')?.getBoundingClientRect();
+        const win = this.doc.defaultView;
+        const viewport = win?.visualViewport;
+        const viewportTop = viewport?.offsetTop ?? 0;
+        const viewportLeft = viewport?.offsetLeft ?? 0;
+        const top = Math.max(viewportTop, sheet?.top ?? viewportTop);
+        const bottom = Math.min(viewport ? viewportTop + viewport.height : win?.innerHeight ?? Infinity, sheet?.bottom ?? Infinity);
+        const left = Math.max(viewportLeft, sheet?.left ?? viewportLeft);
+        const right = Math.min(viewport ? viewportLeft + viewport.width : win?.innerWidth ?? Infinity, sheet?.right ?? Infinity);
+        // Keep the label beside the button when the sheet clips the space above it.
+        if (receipt.getBoundingClientRect().top < top) receipt.classList.add('below');
+        const box = receipt.getBoundingClientRect();
+        if (box.top < top || box.bottom > bottom || box.left < left || box.right > right) {
+          unsay(receipt);
+          onButton = false;
+        }
+      }
+      status.classList.toggle('sr-only', onButton);
+      status.textContent = words + '.';
     };
     const add=button('notebook-card-add','Add child card');
     add.dataset.text='+';

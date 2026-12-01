@@ -104,6 +104,12 @@ Copy text uses overlapping-sheet ink and Set color a palette outline; Copy
 link and Delete reuse the shared chain and cross glyphs.
 Opening the menu and Copy text do not allocate an identity or rewrite a page.
 
+The two-sheet **Copy card text** button on the card copies its plain title
+and rendered words, including current writing in Edit. It briefly shows
+**Text copied** by the pressed button and announces it once. If the write
+fails, **Could not copy** appears there. Copy keeps focus, text selection,
+and the card's scroll position in place.
+
 The first Copy link or Set color allocates a random `c-` plus 32 lowercase
 hexadecimal digits, kept in the card’s Notebook words in one line:
 `<!-- theseus-card: {"id":"c-11111111111111111111111111111111","aliases":[],"color":"blue"} -->`.
