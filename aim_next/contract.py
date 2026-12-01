@@ -10,6 +10,7 @@ LIMITS = {
     "http_envelope_bytes": 2097152, "image_bytes": 16777216,
     "attachment_count": 8, "attachment_bytes": 67108864,
     "memory_references": 32,
+    "dossier_batch_targets": 100,
     "rail_dim_choices": 2048,
     "workspace_links": 500, "link_url_utf8_bytes": 4096, "link_title_utf8_bytes": 1024,
     "media_file_bytes": 67108864, "media_name_utf8_bytes": 1024,

@@ -67,6 +67,53 @@ and answers `changed: false`. An answer carries the value, the new revision,
 newest act in the topic its reader had heard of before this one (their own and
 the topic's, never another reader's own).
 
+`stack.batch` (item 240) takes `target: {"topic_id": "t-…"}` and names one
+reader-owned act in `args.act`. `args.targets` is an array of distinct
+canonical dossier roots in that topic with a maximum of 100
+(`capabilities.limits.dossier_batch_targets`). The envelope's `expected` contains
+the usual authority pair. Each target has `message_id` and `revision`, the
+root's revision for the named act. The other args and target fields are:
+
+| `args.act` | Other args | Other target fields |
+| --- | --- | --- |
+| `message.star` | `starred: true` | `stars` and `fold_revision` on the root |
+| `message.star` | `starred: false` | `stars` |
+| `stack.tag` | `name`, `applied` | none. `revision` is for this normalized tag, including a previously cleared assignment |
+| `stack.aside` | optional `clear_new: true` | `through`, the observed message sequence through which to move this dossier below More |
+
+`stars` maps every currently starred message ID in the dossier to its
+`star_revision` (empty when unstarred). A dossier with any starred message
+is already starred. Star writes the star on an unstarred dossier's root and
+unfolds it if needed. Unstar clears each current star and keeps the saved
+folds. Move below More uses the
+specified boundary, so messages after it can bring a dossier back above More.
+`clear_new` reads through that same boundary for every target after all
+targets pass preflight. This includes targets whose aside placement stays
+the same. The receipt's top-level `cleared_new` list gives each target's
+`message_id`, `through`, `deliveries` and `marks`. As in the single
+action, reading does not form part of positional Undo.
+These acts are personal, including in ended outcomes. Only people can tag.
+
+Core checks access, canonical roots, revisions and constraints in one
+snapshot. It refuses the entire batch with `BATCH_REFUSED` and
+`error.details.refusals` containing `{message_id, code, message}` for each
+refused target (with current revisions when available). The same generic
+`FORBIDDEN` covers missing, unsent, unreadable and out-of-topic targets.
+An otherwise valid target already at the requested value keeps its act and
+revision. An explicit Clear New can still settle that target's unread state.
+Malformed requests, duplicates and over-limit arrays are `INVALID_ARGUMENT`.
+
+The committed receipt records `changed`, `unchanged` root IDs and `changes`
+per changed root. Star and fold changes give each affected message's prior
+value and revision and its resulting revision. Clearing a star also records
+the affected message's retained fold state and revision. Tag changes keep
+the normalized tag identity and prior assignment state. Archive changes keep
+the prior aside value and previous and resulting order records. Undo uses
+these facts from the original receipt (item 248). A changed batch has one
+`acts_version` and publishes one actor-scoped `acts` change. A no-op batch
+does not advance that version. The regular operation journal retains the
+whole result for a retry of the same request.
+
 `message.fold_through` (item 472) folds a message and every message before it
 in its dossier, for the reader, as Option with a swipe right does. It names one
 message, takes no args, and is fenced on that message's `fold_revision`, as its
