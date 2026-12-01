@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from . import broker_routes, codex_host, hosted_notice, wake_adapter, wake_diagnostics
+from . import broker_routes, codex_host, hosted_notice, queue_wake, wake_adapter, wake_diagnostics
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -265,9 +265,10 @@ class EffectsLoop:
         return None
 
     def _read(self, hint):
-        signal_options = ({'signal_sender_revision': self.owner_signal.settings.revision}
-                          if self.owner_signal is not None else {})
-        value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **signal_options))
+        options = {'queue_hint': True} if queue_wake.ACTOR in self.hosted else {}
+        if self.owner_signal is not None:
+            options['signal_sender_revision'] = self.owner_signal.settings.revision
+        value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **options))
         if value is None: return
         if (value.get('state') not in ('idle','running','paused','stopped','exited')
                 or not _integer(value.get('version'))
@@ -374,6 +375,9 @@ class EffectsLoop:
             if getattr(error, 'code', None) == 'SEAT_ENDED':
                 return self._finish(claim, 'unavailable', reason='seat_ending')
             raise LoopFault(self._pin_reason(error)) from error
+        if "queue_item" in claim:
+            self.host.dispatch(claim, config, hosted_notice.queue_notice(claim["queue_item"], claim["captured_seq"]))
+            return
         self._observe_pending(claim, wake_diagnostics.observation('reading', 0))
         try:
             items, complete = self._pending(config)
@@ -493,9 +497,10 @@ class EffectsLoop:
         return 'storage_failure'
 
     def _claim(self):
+        options = {'queue_hint': True} if queue_wake.ACTOR in self.hosted else {}
         try:
             value = self._preclaim('claim',lambda:self.store.claim_wakes(
-                self.guard,self.token,self.routed,limit=1,lease_ms=20000))
+                self.guard,self.token,self.routed,limit=1,lease_ms=20000,**options))
         except ShortLease:
             self.short_at = self.clock.monotonic()+(1 if self.short_seen else 0)
             self.short_seen = True

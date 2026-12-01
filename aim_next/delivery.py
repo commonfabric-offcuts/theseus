@@ -109,6 +109,9 @@ def _position(cursor):
 
 
 class Delivery:
+    def _ensure_recipient_schedule(self, db, recipient):
+        db.execute("INSERT INTO recipient_schedule(recipient_id,enabled) SELECT id,enabled FROM actors WHERE id=? ON CONFLICT DO NOTHING", (recipient,))
+
     def _pending_head(self, db, actor):
         row = db.execute("SELECT first_pending_seq FROM delivery_groups INDEXED BY eligible_heads WHERE recipient_id=? AND active=1 AND pending_count>0 ORDER BY first_pending_seq LIMIT 1", (actor,)).fetchone()
         return row[0] if row else None
@@ -161,11 +164,11 @@ class Delivery:
         db.executemany("INSERT INTO delivery_reasons VALUES (?,?,?,?)", [(delivery_id, reason, topic_id, epoch) for reason, epoch in reasons.items()])
         if held:
             # Its release counts it and reads the recipient's schedule, so the schedule row exists from now (it counts nothing).
-            db.execute("INSERT INTO recipient_schedule(recipient_id,enabled) SELECT id,enabled FROM actors WHERE id=? ON CONFLICT DO NOTHING", (recipient,))
+            self._ensure_recipient_schedule(db, recipient)
         if settled or held:
             return delivery_id
         db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=COALESCE(first_pending_seq,?) WHERE id=?", (seq, group))
-        db.execute("INSERT INTO recipient_schedule(recipient_id,enabled) SELECT id,enabled FROM actors WHERE id=? ON CONFLICT DO NOTHING", (recipient,))
+        self._ensure_recipient_schedule(db, recipient)
         self._eligibility_changed(db, recipient, 1, seq)
         return delivery_id
 
