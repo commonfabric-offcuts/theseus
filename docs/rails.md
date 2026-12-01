@@ -352,8 +352,10 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
 2. The address changes with `pushState`. Each entry the page makes carries
    its place in the page's history (`aimPlace`).
    A build read that cannot reach the server keeps the current page visible
-   and shows Reconnecting. It retries the read with a growing delay. The
-   pending move goes through the writing guard again once the server answers.\n   Only a pending move probes, one request at a time, with delays up to\n   four seconds.
+   and names the destination in the Reconnecting notice when its title is
+   available. The read retries with a growing delay. The move goes through
+   the writing guard again once the server answers. Only a pending move probes, one
+   request at a time, with delays up to four seconds.
    A Back or Forward taken during the wait goes to the history entry chosen.
 3. The old run ends as an unload ends a page. Its `pagehide` listeners run,
    which stop its live feed, its saves and its recovery locks. Then every
@@ -549,10 +551,12 @@ move to another build is a load.
   module graph fails as a whole: none of it runs, so nothing is assembled from
   two builds, and the browser says so only by an error on the entry's script
   element. The boot hears that error and reads the served build. On another
-  build it loads afresh. During an outage, boot shows Reconnecting and
-  retries until the server answers, then reloads. If the build read answers promptly with the page's own stamp or
+  build it loads afresh. During an outage, boot says the page will finish
+  opening when the server is back. It retries until the server answers, then
+  reloads. If the build read answers promptly with the page's own stamp or
   without a stamp, boot offers Reload in the page's status line, which shows
-  on a phone too. Device drafts are offered by the next load as usual. The boot is inline, so it needs no
+  on a phone too. Device drafts are offered by the next load as usual. The
+  boot is inline, so it needs no
   request of its own however the server is, and it acts only on a module under
   a build: a page that loads reads no build.
 - Before a move, the shell reads the served build. Meanwhile the phone's

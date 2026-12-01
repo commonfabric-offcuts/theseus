@@ -391,11 +391,11 @@ export class Shell {
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
   // (TopicNavigation.openTarget), asked again where the move is made (decide).
-  go(target, still = () => true) {
+  go(target, still = () => true, title) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (!this.installed || !this.page || this.moving || !movesInPlace(from, target)) return false;
-    if (!this.handles) { this.owe({ go: target, still }); return true; }
+    if (!this.handles) { this.owe({ go: target, still, title }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -404,7 +404,7 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const way = { target, popped, still, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const way = { target, popped, still, title, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -426,21 +426,30 @@ export class Shell {
   }
   async checkMove(way) {
     let interrupted = false;
-    const build = await this.waitForBuild(() => { interrupted = true; });
+    const title = typeof way.title === 'string' ? way.title.trim() : '';
+    const named = !way.popped && title && title !== way.target.id && title !== way.target.kind;
+    const build = await this.waitForBuild(() => {
+      interrupted = true;
+      this.reconnecting(true, named && !this.owed?.pop ? title : 'The selected page');
+    });
     // Back or Forward may have chosen a different entry while the old page
     // was still visible. Take that entry through its own guard.
     if (interrupted && this.owed?.pop) { this.stay({ ready: way.ready }); return; }
     this.decide(way, build);
   }
-  reconnecting(waiting) {
+  reconnecting(waiting, title) {
     const status = this.doc?.getElementById?.('topic-reconnecting');
-    if (status) status.hidden = !waiting;
+    if (!status) return;
+    if (title) {
+      const words = 'Reconnecting… ' + title + ' opens when the server is back.';
+      if (status.textContent !== words) status.textContent = words;
+    }
+    status.hidden = !waiting;
   }
-  async waitForBuild(interrupted = () => {}) {
+  async waitForBuild(interrupted = () => this.reconnecting(true)) {
     let build = await this.served();
     for (let delay = 250; build === undefined; delay = Math.min(delay * 2, 4000)) {
       interrupted();
-      this.reconnecting(true);
       await this.pause(delay);
       build = await this.served();
     }
@@ -544,7 +553,7 @@ export class Shell {
   owe(ask) { this.owed?.resolve?.(false); this.owed = ask; }
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
-    if (owed.go) { this.go(owed.go, owed.still); return; }
+    if (owed.go) { this.go(owed.go, owed.still, owed.title); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();

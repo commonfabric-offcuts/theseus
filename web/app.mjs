@@ -5219,7 +5219,7 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    navigateTarget: (target, still) => { marks.leave(); if (!shell.go(target, still)) shell.leave(routeHref(target)); } });
+    navigateTarget: (target, still, title) => { marks.leave(); if (!shell.go(target, still, title)) shell.leave(routeHref(target)); } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread && !hasSavedPlace &&
@@ -5804,7 +5804,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
-    navigateTarget:(target,still)=>{if(!shell.go(target,still))shell.leave(routeHref(target));}});
+    navigateTarget:(target,still,title)=>{if(!shell.go(target,still,title))shell.leave(routeHref(target));}});
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
     // an outcome's own page says its questions once, in "Where it stands".

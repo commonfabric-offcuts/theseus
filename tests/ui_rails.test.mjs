@@ -279,9 +279,10 @@ test('270 an unreachable build retains the page and defers the move, then checks
   tab.shell.pause = () => new Promise(resolve => { resume = resolve; });
   tab.shell.guard(() => holds);
   tab.shell.page.refused = error => { refusal = error.message; };
-  assert.equal(tab.shell.go({ kind: 'topic', id: 't2' }), true);
+  assert.equal(tab.shell.go({ kind: 'topic', id: 't2' }, undefined, 'Retained topic B'), true);
   await read.answer(undefined);
   assert.equal(notice.hidden, false);
+  assert.equal(notice.textContent, 'Reconnecting… Retained topic B opens when the server is back.');
   assert.deepEqual([tab.moves, tab.h.entries, tab.win.order], [[], [], []]);
   holds = true;
   resume();
