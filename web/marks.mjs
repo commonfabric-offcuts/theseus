@@ -1,4 +1,4 @@
-import { detailChildren } from './card-detail-dom.mjs';
+import { detailChildren, headerSeparator } from './card-detail-dom.mjs';
 import { editChangeMark } from './message-changes.mjs';
 // The person's marks on messages, as this page knows them. A mark's revision
 // is its whole state (odd marked, even not, 0 never marked) and only grows, so
@@ -251,8 +251,9 @@ export function paintAuthor(author, name, sent, marked, edited = false, carries 
   if (sent !== null) {
     const at = document.createElement('span'), time = timeNode(sent, document);
     at.className = 'message-time';
-    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(' · ', together); }
-    else at.append(' · ', time);
+    at.append(...headerSeparator(document));
+    if (held) { const together = document.createElement('span'); together.className = 'together'; together.append(time, held); at.append(together); }
+    else at.append(time);
     content.append(at);
   } else if (held) content.append(held);
   const edit = editChangeMark(document, edited, changes, '·\u00a0');

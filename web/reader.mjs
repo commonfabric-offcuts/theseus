@@ -2,6 +2,7 @@ import { editChangeMark } from './message-changes.mjs';
 import { questionOf, questionPill } from './question-state.mjs';
 import { paintChoiceRows } from './ask-choice-controls.mjs';
 import { detailParts } from './card-details.mjs';
+import { headerSeparator } from './card-detail-dom.mjs';
 import { messageUpdateActivity, refreshLine } from './cover-refresh.mjs';
 import { messageFoldSwipe } from './message-fold-swipe.mjs';
 import { keyAction, holdsWriting, written } from './editor.mjs';
@@ -1248,19 +1249,23 @@ export class Reader {
   }
 
   paintOrigin(source) {
-    const provenance = source.source_ref.kind === 'memory' ? `Notebook · revision ${source.source_ref.revision}${source.draft === true ? ' · draft' : ''}`
-      : source.whisper ? `Whisper to ${source.private_to === this.callbacks.actor?.() ? 'you' : source.private_to}` : '';
+    const provenance = source.source_ref.kind === 'memory'
+      ? ['Notebook', `revision ${source.source_ref.revision}`, ...(source.draft === true ? ['draft'] : [])]
+      : source.whisper ? [`Whisper to ${source.private_to === this.callbacks.actor?.() ? 'you' : source.private_to}`] : [];
     this.sourceBody.classList.toggle('whispering', Boolean(source.whisper));
-    const sent = Number.isSafeInteger(source.sent_ms) ? [' · ', timeNode(source.sent_ms, document)] : [];
     // A message whose words were changed after it was sent says so (docs/message-edit.md).
     const message = source.source_ref.kind === 'message';
     const edit = editChangeMark(document, message && wasEdited(source), { struck: source.struck,
       shown: () => this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true,
       toggle: () => this.callbacks.toggleMessageChanges?.(source.source_ref.id, revisionOf(source)) });
-    const edited = edit ? ['\u00a0·', edit] : [];
     const author = this.callbacks?.actorName?.(source.author) ?? source.author;
     const originText = node('span', undefined, 'reader-origin-text');
-    originText.append([author, provenance].filter(Boolean).join(' · '), ...sent, ...edited);
+    [author, ...provenance].filter(Boolean).forEach((words, index) => {
+      if (index) originText.append(...headerSeparator(document));
+      originText.append(words);
+    });
+    if (Number.isSafeInteger(source.sent_ms)) originText.append(...headerSeparator(document), timeNode(source.sent_ms, document));
+    if (edit) originText.append(...headerSeparator(document, '\u00a0·'), edit);
     paintWithdrawal(originText, source, document, true);
     paintRemoval(originText, source, document, true);
     this.sourceBody.classList.toggle('retracted-message', source.removal?.kind === 'retracted');

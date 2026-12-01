@@ -1,6 +1,6 @@
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
-import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
+import { authorTimeAnchor, headerSeparator } from './card-detail-dom.mjs';
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they
@@ -233,10 +233,16 @@ export function paintWhisperAuthor(author, item, viewer, doc = document) {
   let label = author.querySelector('.whisper-label'), wait = author.querySelector('.whisper-wait');
   const words = whisperWords(item, viewer);
   if (!label) { label = doc.createElement('span'); label.className = 'whisper-label'; }
-  detailText(label, ` · ${words}`);
+  if (label.dataset.words !== words) {
+    label.replaceChildren(...headerSeparator(doc), words);
+    label.dataset.words = words;
+  }
   if (label.parentElement !== author) author.insertBefore(label, authorTimeAnchor(author));
   if (item.no_answer) {
-    if (!wait) { wait = doc.createElement('span'); wait.className = 'whisper-wait'; wait.textContent = ' · no answer yet'; author.append(wait); }
+    if (!wait) {
+      wait = doc.createElement('span'); wait.className = 'whisper-wait';
+      wait.append(...headerSeparator(doc), 'no answer yet'); author.append(wait);
+    }
   } else wait?.remove();
   const card = author.closest('.message-card'), time = author.querySelector('.message-time')?.textContent.replace(/^ · /, '');
   const carried = [...author.querySelectorAll('.carry')].map(mark => `, ${mark.getAttribute('aria-label')}`).join('');

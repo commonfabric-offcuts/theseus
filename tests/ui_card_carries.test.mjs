@@ -30,7 +30,8 @@ const parts = author => author.children.map(child => (typeof child === 'string' 
 // The time's own parts: the separator, then the time and the marks held together so a wrapping line keeps them side by side.
 const timeParts = author => {
   const at = author.querySelector(':scope > .message-time'), together = at?.querySelector(':scope > .together');
-  return at && [at.children[0], together ? together.children.map(child => child.tag === 'time' ? 'time' : child.className) : at.children[1].tag];
+  const separator = at?.querySelector(':scope > [aria-hidden=true]');
+  return at && [separator?.textContent, together ? together.children.map(child => child.tag === 'time' ? 'time' : child.className) : at.children.at(-1).tag];
 };
 
 test('a message carries its images, and the reader\'s own note and saved reply only when Core says they are theirs', () => {
@@ -50,16 +51,21 @@ test('the marks sit in the card\'s line just after its time, each a named, title
   const sent = Date.UTC(2026, 10, 14, 15, 4);
   paintAuthor(author, 'fable', sent, false, false, { images: 1, note: true, reply: true });
   assert.deepEqual(parts(author), ['author-name', 'message-time']);
-  assert.deepEqual(timeParts(author), [' · ', ['time', 'card-carries']], 'one group of marks, straight after the time and held to it');
+  assert.deepEqual(timeParts(author), ['·', ['time', 'card-carries']], 'a quiet separator before the time and its marks');
   assert.deepEqual(marksOf(author), [
     ['carry carry-image', 'Has an image', 'Has an image', 'img'],
     ['carry carry-note', carryWords.note, carryWords.note, 'img'],
     ['carry carry-reply', carryWords.reply, carryWords.reply, 'img']]);
   assert.equal([...author.descendants()].some(node => node.tag === 'button' || node.getAttribute('role') === 'button' || node.getAttribute('tabindex') !== null), false,
     'no new button: a mark takes no press and no Tab stop of its own');
-  paintAuthor(author, 'fable', sent, false, true, { images: 3, note: false, reply: false });
+  paintAuthor(author, 'fable', sent, false, true, { images: 3, note: false, reply: false },
+    { struck: true, shown: () => true, toggle: () => {} });
   assert.deepEqual(parts(author), ['author-name', 'message-time', 'message-edited'], 'Edited is still said last');
   assert.deepEqual(marksOf(author), [['carry carry-image', 'Has 3 images', 'Has 3 images', 'img']]);
+  const edit = author.querySelector('.message-edited');
+  assert.match(edit.text, /^·\u00a0Edited/);
+  assert.equal(edit.querySelector('[aria-hidden=true]').textContent, '·');
+  assert.equal(edit.querySelector('.message-changes-toggle').getAttribute('aria-label'), 'Accept changes');
   paintAuthor(author, 'fable', null, false, false, { images: 0, note: false, reply: true });
   assert.deepEqual(parts(author), ['author-name', 'card-carries'], 'a message from before times were kept still shows its marks');
 });
@@ -69,7 +75,7 @@ test('a card with nothing to carry shows no marks, and a change of what it carri
   const author = document.createElement('span');
   paintAuthor(author, 'fable', Date.UTC(2026, 10, 14, 15, 4), false, false, { images: 0, note: false, reply: false });
   assert.equal(author.querySelector('.card-carries'), null);
-  assert.deepEqual(timeParts(author), [' · ', 'time'], 'with no marks the time is drawn as it always was');
+  assert.deepEqual(timeParts(author), ['·', 'time'], 'with no marks the time still follows a quiet separator');
   const before = author.dataset.shows;
   paintAuthor(author, 'fable', null, false, false, { images: 0, note: true, reply: false });
   assert.notEqual(author.dataset.shows, before, 'what the line shows includes its marks');

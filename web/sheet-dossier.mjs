@@ -2,6 +2,7 @@ import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
 import { timeNode } from './times.mjs';
+import { headerSeparator } from './card-detail-dom.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
 import { answerInConversation, paintCoverAnswerState } from './cover-answers.mjs';
@@ -376,7 +377,7 @@ export class SheetDossier {
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
       author.textContent = this.actorName?.(item.author_id) ?? item.author_id;
-      if (Number.isSafeInteger(item.sent_ms)) author.append(' · ', timeNode(item.sent_ms, this.document));
+      if (Number.isSafeInteger(item.sent_ms)) author.append(...headerSeparator(this.document), timeNode(item.sent_ms, this.document));
       card.append(author);
       if (item.withheld || item.removal) {
         const notice = this.document.createElement('p');

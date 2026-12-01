@@ -1,3 +1,5 @@
+import { headerSeparator } from './card-detail-dom.mjs';
+
 // Item 891: one viewer's display rule, derived only from the existing fact.
 export function ownWithdrawnQuestion(item, viewer) {
   return Boolean(viewer && item?.intent === 'ask' && item.author_id === viewer && item.withdrawal);
@@ -11,7 +13,17 @@ export function withdrawalItem(item, rights, withdraw) {
 export function paintWithdrawal(line, item, doc = line.ownerDocument, first = false) {
   let mark = line.querySelector('.question-withdrawn');
   if (!item?.withdrawal) { mark?.remove(); return; }
-  if (!mark) { mark = doc.createElement('span'); mark.className = 'question-withdrawn'; mark.textContent = first ? 'Question withdrawn · ' : ' · Question withdrawn'; if (first) line.prepend(mark); else line.append(mark); }
+  if (mark) return;
+  mark = doc.createElement('span');
+  mark.className = 'question-withdrawn';
+  const separator = headerSeparator(doc);
+  if (first) {
+    mark.append('Question withdrawn', ...separator);
+    line.prepend(mark);
+  } else {
+    mark.append(...separator, 'Question withdrawn');
+    line.append(mark);
+  }
 }
 // Withdrawal is permanent: an earlier read never puts the ask back.
 export function learnWithdrawal(item, value) {

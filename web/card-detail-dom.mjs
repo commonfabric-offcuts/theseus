@@ -4,6 +4,14 @@ export function detailText(node, words) {
   return node;
 }
 
+export function headerSeparator(doc, spacing = ' · ') {
+  const dot = doc.createElement('span');
+  dot.setAttribute('aria-hidden', 'true');
+  dot.textContent = '·';
+  const [before, after] = spacing.split('·');
+  return [before, dot, after].filter(Boolean);
+}
+
 // Insert byline notices before the time, or before its star group if it ends the metadata.
 export function authorTimeAnchor(author) {
   const time = author.querySelector(':scope > .message-time');

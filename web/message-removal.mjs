@@ -1,4 +1,5 @@
 import { timeNode } from './times.mjs';
+import { headerSeparator } from './card-detail-dom.mjs';
 const paintedRemovals = new WeakMap();
 
 export async function readRemoval(read, id) {
@@ -28,7 +29,10 @@ export function paintRemoval(line, item, doc = line.ownerDocument, first = false
   const key = JSON.stringify([item.removal.at_ms, first]);
   if (paintedRemovals.get(label) === key && label.parentElement === line) return;
   paintedRemovals.set(label, key);
-  label.replaceChildren(first ? 'Retracted · ' : ' · Retracted · ', timeNode(item.removal.at_ms, doc), first ? ' · ' : '');
+  label.replaceChildren();
+  if (!first) label.append(...headerSeparator(doc));
+  label.append('Retracted', ...headerSeparator(doc), timeNode(item.removal.at_ms, doc));
+  if (first) label.append(...headerSeparator(doc));
   if (first) line.prepend(label); else line.append(label);
 }
 
