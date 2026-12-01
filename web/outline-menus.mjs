@@ -163,6 +163,12 @@ export class OutlineMenus {
     }
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
+    if (key === 'rename') {
+      if (handles.route?.kind === 'workspace' && handles.route.id === workspace.id && handles.outcomeMenuChoice) {
+        return handles.outcomeMenuChoice(key);
+      }
+      return this.outline.open({ kind: 'workspace', id: workspace.id, act: 'outcome-rename' }, workspace.title);
+    }
     if (key === 'onboarding') return this.outline.open({ kind: 'workspace', id: workspace.id, act: 'onboarding' }, workspace.title);
     await this.commands.end(handles, workspace, key);
     if (this.outline.handles === handles) { this.notice('Outcome updated.'); this.outline.reload(); }

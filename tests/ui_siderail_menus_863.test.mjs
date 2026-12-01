@@ -372,10 +372,12 @@ test('863 outcome title and rail list use existing owners, ownership eligibility
   await f.menus.open(f.row);
   const page = outcomeMenuItems(workspace, { actor: 'reader', act() {} });
   assert.deepEqual(f.shown[0].items.map(x => [x.key, x.label]), page.map(x => [x.key, x.label]));
-  assert.deepEqual(page.map(x => x.label), ['New topic', 'Copy Link', 'Move up', 'Move down', 'Complete…', 'Archive…', 'Onboarding prompt…']);
+  assert.deepEqual(page.map(x => x.label), ['New topic', 'Rename…', 'Copy Link', 'Move up', 'Move down', 'Complete…', 'Archive…', 'Onboarding prompt…']);
   for (const choice of page) assert.ok(GLYPH_NAMES.includes(choice.glyph), choice.glyph);
   assert.deepEqual(outcomeMenuItems(workspace, { actor: 'member', act() {} }).map(x => x.key), ['new-topic', 'copy', 'up', 'down']);
-  assert.deepEqual(outcomeMenuItems({ ...workspace, end: { state: 'archived' } }, { actor: 'reader', act() {} }).map(x => x.key), ['copy', 'open', 'onboarding']);
+  const coordinator = { ...workspace, coordinator_id: 'helper' };
+  assert.deepEqual(outcomeMenuItems(coordinator, { actor: 'helper', act() {} }).map(x => x.key), ['new-topic', 'rename', 'copy', 'up', 'down']);
+  assert.deepEqual(outcomeMenuItems({ ...workspace, end: { state: 'archived' } }, { actor: 'reader', act() {} }).map(x => x.key), ['rename', 'copy', 'open', 'onboarding']);
 });
 
 test('863 keyboard and phone hold doors preserve taps, scrolling, selection and ordinary keys', () => {
