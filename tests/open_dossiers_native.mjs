@@ -6,6 +6,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [out, ...options] = process.argv.slice(2);
 assert.ok(out);
+const starsOnly = options.includes('--stars');
 await mkdir(out, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -49,6 +50,12 @@ try {
   await commit({ method: 'stack_act', sender: actor, message_id: pending, kind: 'stack.cover',
     args: { waiting: [{ text: 'Pick a route across the creek', default: 'Take the upper trail' }] } });
   const fresh = await post('Rain gauge readings', { addressees: [actor], read: false });
+  const starredNew = await post('North gate inspection', { addressees: [actor], read: false });
+  await star(pending, true);
+  await star(starredNew, true);
+  const [marked] = await control({ method: 'mark', message_ids: [starredNew], marked: true,
+    operation_id: 'open-dossiers-mark-starred-new' });
+  assert.equal(marked.marked, true);
   const thumbs = new Map();
   const react = async message_id => {
     const thumbed = !thumbs.get(message_id);
@@ -57,7 +64,7 @@ try {
   };
   const view = (name, args) => control({ method: 'agent_view', actor, name, args: { topic_id: topic, ...args } });
   const total = (await view('topic_open_dossiers')).counts.open;
-  assert.equal(total, 53);
+  assert.equal(total, 54);
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   report.browser = browser.version();
   const cells = options.includes('--quick') ? [[1280, 'light', 'bookends'], [390, 'light', 'bookends']] :
@@ -123,8 +130,30 @@ try {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       return before;
     };
-    const readState = async (id, expected) => {
-      await page.waitForFunction(({ id, expected }) => document.querySelector(`#things button[data-open-dossier="${id}"] .open-dossier-mark`)?.dataset.state === expected, { id, expected });
+    const checkStars = async from => {
+      for (const [id, state] of [[starred, ''], [pending, 'waiting'], [starredNew, 'new']]) {
+        const target = row(from, id);
+        await target.waitFor();
+        const appearance = await target.evaluate(button => {
+          const mark = button.querySelector('.open-dossier-mark');
+          const title = button.querySelector('.open-dossier-title');
+          const color = document.createElement('span');
+          color.style.color = 'var(--stack-star, var(--warn))';
+          title.append(color);
+          const expectedColor = getComputedStyle(color).color;
+          color.remove();
+          const star = getComputedStyle(title, '::before');
+          return { mark: mark.dataset.state, markText: mark.textContent, star: star.content,
+            color: star.color, expectedColor };
+        });
+        assert.equal(appearance.mark, state, 'the left mark still describes waiting or new');
+        assert.equal(appearance.markText, '');
+        assert.match(appearance.star, /★/, 'the title shows the star next to any left mark');
+        assert.equal(appearance.color, appearance.expectedColor);
+        assert.match(await target.getAttribute('aria-label'), /\bstarred\b/);
+      }
+      const plain = row(from, roots.at(-1));
+      assert.equal(await plain.locator('.open-dossier-title').evaluate(title => getComputedStyle(title, '::before').content), 'none');
     };
     try {
       await page.goto(origin + '/?topic=' + topic);
@@ -146,13 +175,12 @@ try {
       assert.equal(await box.getAttribute('open'), '');
       assert.equal(await title.getAttribute('aria-expanded'), 'true');
       assert.equal(await box.evaluate(el => el.matches(':modal')), phone);
-      assert.equal(await row(box, starred).locator('.open-dossier-mark').getAttribute('data-state'), 'starred');
-      assert.equal(await row(box, pending).locator('.open-dossier-mark').getAttribute('data-state'), 'waiting');
+      await checkStars(box);
       assert.equal(await row(box, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       if (!phone) assert.ok((await title.boundingBox()).y < (await box.boundingBox()).y);
       await snap('title-list');
-      const popupDuringRefresh = await refresh(box, fresh, 'refresh-popup');
-      if (!phone && colorScheme === 'light' && look === 'bookends') {
+      const popupDuringRefresh = starsOnly ? null : await refresh(box, fresh, 'refresh-popup');
+      if (!starsOnly && !phone && colorScheme === 'light' && look === 'bookends') {
         const more = box.getByRole('button', { name: `Show ${total - 40} more` });
         failHead = true;
         await react(checked);
@@ -216,10 +244,14 @@ try {
       await row(rail, starred).waitFor();
       assert.equal(await rail.locator('summary .sum').textContent(), String(total));
       assert.equal(await rail.evaluate(part => part.parentElement.firstElementChild === part), true);
-      await readState(starred, 'starred');
-      await readState(pending, 'waiting');
+      await checkStars(rail);
       assert.equal(await row(rail, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       await snap('rail');
+      if (starsOnly) {
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, look, verifiedStarsIn: ['popup', 'rail'] });
+        continue;
+      }
       const railDuringRefresh = await refresh(rail, starred, 'refresh-rail');
       if (!phone) {
         const target = row(rail, pending);
