@@ -443,7 +443,7 @@ export class ThingsRail {
   }
   act(action, row, rows) {
     if (action === 'undo') {
-      if (!this.dossierSelection?.has(row.el)) return false;
+      if (!this.dossierSelection?.dossierSet || !this.dossierSelection.has(row.el)) return false;
       return this.handles?.undoFeed?.() ?? false;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
