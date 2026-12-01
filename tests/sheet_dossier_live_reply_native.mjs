@@ -75,17 +75,43 @@ async function verify(page, facts, key, scenario) {
   await waitForReplyFocus();
 
   if (scenario === 'open') {
+    const width = page.viewportSize().width;
+    const plus = composer.getByRole('button', { name: 'Add to this message', exact: true });
+    const add = await plus.boundingBox();
+    assert.ok(add && add.height >= 44 && add.width >= 44, 'Add image keeps its full touch target');
+    for (const control of [plus, open, sendReply]) {
+      assert.ok(await control.evaluate(node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }), `${await control.getAttribute('aria-label') ?? await control.innerText()} receives a tap at ${width} px`);
+    }
     const box = await open.boundingBox(), send = await sendReply.boundingBox();
     assert.ok(box && send && box.height >= 44 && box.height === send.height && box.y === send.y);
-    assert.ok(box.x >= 0 && box.x + box.width < send.x && send.x + send.width <= page.viewportSize().width);
+    assert.ok(add.x >= 0 && add.x + add.width < box.x && box.x + box.width < send.x && send.x + send.width <= width);
     assert.ok(Math.abs(send.x + send.width - rightEdge) <= 1, 'the single link stays aligned with the right edge');
     const link = new URL(await open.getAttribute('href'), facts.origin);
     assert.equal(link.searchParams.get('topic'), facts.topic);
     assert.equal(link.searchParams.get('message'), root);
     assert.equal(link.searchParams.get('land'), 'dossier');
     if (output) await page.screenshot({ path: output + '/' + key + '-writable.png', animations: 'disabled' });
-    await open.focus();
-    await Promise.all([page.waitForURL(url => url.searchParams.get('topic') === facts.topic), page.keyboard.press('Enter')]);
+    if (width === 320) {
+      await page.touchscreen.tap(add.x + add.width / 2, add.y + add.height / 2);
+      const panel = composer.getByRole('dialog', { name: 'Add to this message', exact: true });
+      await panel.getByRole('button', { name: 'Add image', exact: true }).waitFor();
+      if (output) await page.screenshot({ path: output + '/' + key + '-image-panel.png', animations: 'disabled' });
+      await panel.getByRole('button', { name: 'Close', exact: true }).tap();
+      const reply = 'I can confirm the readings.';
+      await replyField.fill(reply);
+      await sendReply.tap();
+      await scroll.getByText(reply, { exact: true }).waitFor();
+    }
+    const navigating = page.waitForURL(url => url.searchParams.get('topic') === facts.topic);
+    if (width === 320) await open.tap();
+    else {
+      await open.focus();
+      await page.keyboard.press('Enter');
+    }
+    await navigating;
     return;
   }
 
@@ -316,10 +342,12 @@ try {
   ]) {
     const browser = await engine.launch({ executablePath });
     try {
-      for (const width of [390, 1280]) {
-        const theme = (name === 'webkit') === (width === 390) ? 'light' : 'dark';
-        for (const scenario of regression ? [regression] : ['open', 'focus', 'normal', 'retry', 'split']) {
-          const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width === 390,
+      for (const width of [320, 390, 1280]) {
+        const phone = width <= 390;
+        const theme = (name === 'webkit') === phone ? 'light' : 'dark';
+        const scenarios = width === 320 ? ['open'] : ['open', 'focus', 'normal', 'retry', 'split'];
+        for (const scenario of scenarios.filter(scenario => !regression || scenario === regression)) {
+          const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: phone,
             colorScheme: theme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
           const key = name + '-' + width + '-' + theme + (scenario === 'normal' ? '' : '-' + scenario);
           try { await verify(await context.newPage(), facts, key, scenario); }

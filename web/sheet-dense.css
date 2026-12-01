@@ -87,8 +87,8 @@ dialog.composer-home[open]:not(.notebook-mode){
   @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>.compose-send>span{display:none}}
   .sheet-dossier-reply>[data-reply-open]{grid-column:1/-1;grid-row:5;color:var(--accent);font-size:.78rem}
   #inline-conversation-open{grid-column:2;grid-row:6;justify-self:end;display:inline-flex;align-items:center;
-    min-height:2.75rem;padding:0 .8rem;border:1px solid var(--sheet-hair);border-radius:.5rem;
-    color:var(--sheet-quiet);font-size:.85rem;text-decoration:none;white-space:nowrap}
+    max-width:100%;min-height:2.75rem;padding:0 .8rem;border:1px solid var(--sheet-hair);border-radius:.5rem;
+    color:var(--sheet-quiet);font-size:.85rem;text-align:center;text-decoration:none;overflow-wrap:anywhere}
   #inline-conversation-open:hover{background:var(--soft);color:var(--ink)}
   .sheet-dossier-reply:has(>.compose-send[hidden])>#inline-conversation-open{grid-column:3}
   .sheet-dossier-reply>.image-strip{grid-row:3;padding-left:.6rem}
