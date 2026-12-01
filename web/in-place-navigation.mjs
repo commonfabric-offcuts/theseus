@@ -199,7 +199,7 @@ export class Shell {
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
-    this.owed = null; this.begun = null; this.placeOfRun = 0; this.up = null;
+    this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
     this.queuedBeforeReady = false;
     // How the person last acted ('pointer' or 'keys'), what a press was last
     // on, and how the move under way lands: 'keys' leaves the focus in the
@@ -394,8 +394,8 @@ export class Shell {
   go(target, still = () => true, title) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
-    if (!this.installed || !this.page || this.moving || !movesInPlace(from, target)) return false;
-    if (!this.handles) { this.owe({ go: target, still, title }); return true; }
+    if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
+    if (this.checkingBuild || !this.handles) { this.owe({ go: target, still, title }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -425,17 +425,22 @@ export class Shell {
     return true;
   }
   async checkMove(way) {
-    let interrupted = false;
-    const title = typeof way.title === 'string' ? way.title.trim() : '';
-    const named = !way.popped && title && title !== way.target.id && title !== way.target.kind;
-    const build = await this.waitForBuild(() => {
-      interrupted = true;
-      this.reconnecting(true, named && !this.owed?.pop ? title : 'The selected page');
-    });
-    // Back or Forward may have chosen a different entry while the old page
-    // was still visible. Take that entry through its own guard.
-    if (interrupted && this.owed?.pop) { this.stay({ ready: way.ready }); return; }
+    this.checkingBuild = true;
+    const build = await this.waitForBuild(() => this.reconnectingTo(this.owed ?? way));
+    this.checkingBuild = false;
+    // The latest choice takes its own guard before any module or document
+    // load. A newer history entry already owns the address.
+    if (this.owed) {
+      this.stay({ ready: way.ready, popped: this.owed.pop ? null : way.popped });
+      return;
+    }
     this.decide(way, build);
+  }
+  reconnectingTo(way) {
+    const target = way.target ?? way.open ?? way.go;
+    const title = typeof way.title === 'string' ? way.title.trim() : '';
+    const named = target && !way.popped && title && title !== target.id && title !== target.kind;
+    this.reconnecting(true, named ? title : 'The selected page');
   }
   reconnecting(waiting, title) {
     const status = this.doc?.getElementById?.('topic-reconnecting');
@@ -550,7 +555,13 @@ export class Shell {
   // The page asked for a load and is still here: the person stayed, so it reads again.
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
-  owe(ask) { this.owed?.resolve?.(false); this.owed = ask; }
+  owe(ask) {
+    this.owed?.resolve?.(false);
+    this.owed = ask;
+    if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
+      this.reconnectingTo(ask);
+    }
+  }
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
     if (owed.go) { this.go(owed.go, owed.still, owed.title); return; }

@@ -151,7 +151,7 @@ function shellAt(href, { guard = () => true, build = null, served = undefined } 
   shell.installed = true; shell.places = new Places(h); shell.feed = true;
   const moves = [], opened = [];
   // Each run is a page of its own; its guard says whether the person may go.
-  const run = () => ({ open(target) { opened.push(target); const yes = guard(target); if (yes) shell.go(target); return yes; } });
+  const run = () => ({ open(target, title) { opened.push(target); const yes = guard(target); if (yes) shell.go(target, undefined, title); return yes; } });
   shell.move = () => { moves.push(win.location.href); shell.page = run(); };
   const page = { opened };
   shell.page = run(); shell.handles = {}; shell.at = JSON.stringify(['topic', 't1']);
@@ -294,6 +294,34 @@ test('270 an unreachable build retains the page and defers the move, then checks
   assert.deepEqual([tab.moves, tab.h.entries, tab.win.order], [[], [], []]);
 });
 
+for (const ingress of ['right rail', 'outline']) {
+  test('270 a second choice in the ' + ingress + ' replaces the waiting destination before a new build loads', async () => {
+    const read = answerable(), tab = shellAt('?topic=t1', { build: 'A', served: read.served });
+    const notice = { hidden: true };
+    tab.shell.doc = { body: { dataset: { ready: 'true' } }, getElementById: () => notice };
+    let resume, checks = 0;
+    tab.shell.pause = () => new Promise(resolve => { resume = resolve; });
+    tab.shell.guard(() => { checks++; return false; });
+    const first = { kind: 'topic', id: 't2' }, latest = { kind: 'topic', id: 't3' };
+    assert.equal(tab.shell.go(first, undefined, 'Topic B'), true);
+    await read.answer(undefined);
+    const pending = ingress === 'outline' ? tab.shell.open(latest, 'Topic C') : null;
+    if (!pending) assert.equal(tab.shell.go(latest, undefined, 'Topic C'), true);
+    assert.equal(notice.textContent, 'Reconnecting… Topic C opens when the server is back.');
+    assert.equal(read.asked.length, 0, 'the later choice shares the current wait');
+    assert.deepEqual(tab.win.order, []);
+    resume();
+    await Promise.resolve();
+    await read.answer('B');
+    assert.deepEqual(tab.win.order, [], 'the earlier topic never starts a full load');
+    assert.equal(read.asked.length, 1);
+    await read.answer('B');
+    if (pending) assert.equal(await pending, true);
+    assert.deepEqual(tab.win.assigned, ['?topic=t3']);
+    assert.ok(checks > 0, 'the latest choice passes through the writing guard');
+  });
+}
+
 test('270 a Back during an interrupted click takes the history entry before the older click', async () => {
   const read = answerable(), tab = shellAt('?topic=t2', { build: 'A', served: read.served });
   tab.shell.places.push('?topic=t2');
@@ -323,7 +351,6 @@ test('a move on this document\'s own build reads the served build first and move
   assert.deepEqual([same.asked.length, here.moves.length, here.h.entries], [1, 0, []], 'nothing moves while the read is out');
   assert.deepEqual(closed, [0], 'the phone\'s drawer closes as the move begins, before the read, so the page shows meanwhile');
   assert.equal(here.shell.between, true, 'the move is under way meanwhile');
-  assert.equal(here.shell.go({ kind: 'topic', id: 't3' }), false, 'and is not stacked');
   await same.answer('A');
   assert.deepEqual([here.moves, here.h.entries, here.win.order], [['http://aim.test/?topic=t1'], ['?topic=t2'], []], 'its own build: in place, with its entry, no load');
 
@@ -375,11 +402,11 @@ test('a move that finds another build while writing is not yet safe stays where 
   const chosen = held.shell.open({ kind: 'topic', id: 't9' }, 'Nine');
   await read.answer('B');
   assert.deepEqual([held.moves, held.h.entries, held.win.order, held.win.reloads], [[], [], [], 0], 'the page stays: no load, no move, no entry');
-  assert.equal(reloads.length, 1, 'and says Theseus updated, with Reload');
-  assert.deepEqual([held.page.opened.map(t => t.id), read.asked.length], [['t9'], 1], 'what was chosen meanwhile goes through the page as it stands, and reads the build again');
+  assert.equal(reloads.length, 0, 'the earlier choice leaves no notice');
+  assert.deepEqual([held.page.opened.map(t => t.id), read.asked.length], [['t9'], 1], 'the newest choice goes through its own guard and reads the build');
   await read.answer('B');
   assert.equal(await chosen, true);
-  assert.deepEqual([held.moves, held.win.order, reloads.length, held.shell.moving], [[], [], 2, false], 'it stays too, and says so again');
+  assert.deepEqual([held.moves, held.win.order, reloads.length, held.shell.moving], [[], [], 1, false], 'the newest choice stays and says Theseus updated, with Reload');
   assert.equal(held.shell.doc.body.dataset.ready, 'true', 'and the page is ready again where it stays');
   reloads[0]();
   assert.deepEqual(held.win.order, ['reload'], 'Reload loads with no departure while the guard holds: the browser asks the person first');

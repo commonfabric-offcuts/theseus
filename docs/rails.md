@@ -356,7 +356,10 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    available. The read retries with a growing delay. The move goes through
    the writing guard again once the server answers. Only a pending move probes, one
    request at a time, with delays up to four seconds.
-   A Back or Forward taken during the wait goes to the history entry chosen.
+   A newer in-app choice during the build check replaces the earlier destination.
+   The latest choice goes through its writing guard before a load, including
+   when the server returns with another build. A newer Back or Forward
+   takes the history entry chosen.
 3. The old run ends as an unload ends a page. Its `pagehide` listeners run,
    which stop its live feed, its saves and its recovery locks. Then every
    listener it added is removed. The shell keeps that record by wrapping
