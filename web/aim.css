@@ -641,6 +641,8 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first){min-height:0;fon
 button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background:var(--row-hover);box-shadow:0 0 0 1px var(--muted)}
 .reaction-count[data-thumb-names],.reaction-first{touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .reaction-first{display:none;border:1px dotted var(--muted);color:var(--muted);opacity:.72}
+.reaction-ungiven-emoji{display:inline-block;filter:grayscale(1) brightness(.6)}
+@media(prefers-color-scheme:dark){.reaction-ungiven-emoji{filter:grayscale(1)}}
 .reaction-first:focus-visible{opacity:1}
 .message-reactions:has(>.reaction-first:only-child){display:none}
 .message-card:is(.lit,:focus-within)>.message-reactions:has(>.reaction-first:only-child){display:flex}

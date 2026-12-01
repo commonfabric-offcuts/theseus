@@ -17,6 +17,9 @@ async function waitForPress(chip, value) {
   await chip.and(chip.page().locator(`[aria-pressed="${value}"]:not([aria-busy])`)).waitFor({ state: 'attached' });
 }
 
+const thumbFilter = button => button.evaluate(node => getComputedStyle(node.firstElementChild?.textContent === '👍'
+  ? node.firstElementChild : node).filter);
+
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -51,6 +54,10 @@ try {
     const first = await post('empty', agent, 'The seedlings are ready to move outside.');
     const others = await post('others', agent, 'Meet by the north gate at ten.');
     await thumb(other, others, 'thumb-other');
+    const folded = await post('folded', agent, 'The shed key is on the top shelf.');
+    const fold = await control({ method: 'stack_act', sender: actor, kind: 'message.fold', message_id: folded,
+      operation_id: topic + '-fold', args: { folded: true } });
+    assert.equal(fold.status, 'committed');
     const context = await browser.newContext({ viewport: { width, height: 880 }, isMobile: phone, hasTouch: phone,
       colorScheme: theme, reducedMotion: 'reduce' });
     let release = () => {};
@@ -89,6 +96,13 @@ try {
       // The first thumb uses the same write and keeps its pressed state truthful while held.
       await card(first).focus();
       await ghost.waitFor();
+      const expectedFilter = theme === 'light' ? 'grayscale(1) brightness(0.6)' : 'grayscale(1)';
+      assert.equal(await thumbFilter(ghost), expectedFilter, 'an ungiven invitation grays just its emoji');
+      assert.equal(await ghost.evaluate(node => getComputedStyle(node).filter), 'none');
+      assert.equal(await thumbFilter(hoverThumb), 'none', 'the message bar keeps its original thumb');
+      if (coherentLook && engine === 'chromium') {
+        await card(first).screenshot({ path: join(output, `${width}-${theme}-invitation.png`), animations: 'disabled' });
+      }
       assert.equal(await ghost.getAttribute('title'), 'Thumbs-up: none yet. Press to mark it read and understood.');
       assert.equal(await ghost.getAttribute('aria-label'), await ghost.getAttribute('title'));
       if (phone) {
@@ -104,6 +118,7 @@ try {
       assert.equal(writes.filter(write => write.target.message_id === first).length, 1);
       release();
       await waitForPress(count(first), true);
+      assert.equal(await thumbFilter(count(first)), 'none', 'a given thumb keeps its color');
       assert.equal(await hoverThumb.getAttribute('aria-pressed'), 'true');
       await page.locator('#stack-said').filter({ hasText: 'Thumbs-up added.' }).waitFor({ state: 'attached' });
       await press(hoverThumb);
@@ -163,14 +178,33 @@ try {
       await press(body);
       const reader = page.locator('#reader[open] #thumb-source');
       await waitForPress(reader, true);
+      assert.equal(await thumbFilter(reader), 'none', 'the Reader keeps its original thumb');
       await press(reader);
       await waitForPress(reader, false);
       await waitForPress(chip, false);
       assert.equal(await chip.locator('.reaction-number').textContent(), '1');
       assert.deepEqual(writes.map(write => [write.target.message_id, write.args.thumbed]),
         [[first, true], [first, false], [others, true], [others, false]]);
+
+      await page.keyboard.press('Escape');
+      await page.locator('#reader[open]').waitFor({ state: 'hidden' });
+      const foldedThumb = card(folded).locator('.folded-thumb');
+      await foldedThumb.waitFor();
+      assert.equal(await foldedThumb.getAttribute('data-count'), '0');
+      assert.equal(await thumbFilter(foldedThumb), expectedFilter, 'a folded row with zero thumbs uses the same gray');
+      if (coherentLook && engine === 'chromium') {
+        await card(folded).screenshot({ path: join(output, `${width}-${theme}-folded.png`), animations: 'disabled' });
+      }
+      await press(foldedThumb);
+      await waitForPress(foldedThumb, true);
+      assert.equal(await foldedThumb.textContent(), '👍 1');
+      assert.equal(await thumbFilter(foldedThumb), 'none');
+      assert.equal(await card(folded).getAttribute('data-folded'), 'true');
+      await press(foldedThumb);
+      await waitForPress(foldedThumb, false);
+      assert.equal(await thumbFilter(foldedThumb), expectedFilter, 'taking it back restores the gray');
       assert.deepEqual(errors, []);
-      cases.push({ key, engine, width, theme, look, first, others, writes: writes.length });
+      cases.push({ key, engine, width, theme, look, first, others, filter: expectedFilter, writes: writes.length });
     } finally {
       release();
       await context.close();
