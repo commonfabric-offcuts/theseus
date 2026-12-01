@@ -123,6 +123,10 @@ prior values and revision fences from that receipt.
 Undo checks every changed target before restoring any value. A newer act
 on a changed value, a change to a retained fold, or a change in dossier
 membership or placement that invalidates the restore refuses the batch.
+An archive restore checks the saved order and any explicit placement on
+the dossier's visible members after the forward receipt's acts version.
+Returning the order numbers to their former values leaves that newer
+placement in effect.
 Refusals identify the affected roots as for `stack.batch`. A tag restore
 also checks that the prior tag state still fits the dossier and outcome.
 

@@ -132,12 +132,14 @@ class DossierBatchUndoTest(StackCase):
         root = self.post()
         through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
         self.post(reply_to=root)
+        unrelated = self.post()
         def order():
             return self.sql("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id='owner' AND root_id=?", (root,))
         former = order()
         forward = self.forward("stack.aside", [{"message_id": root, "revision": 0, "through": through}], clear_new=True)
         self.assertEqual(self.committed(forward)["cleared_new"][0]["deliveries"], 1)
         self.assertNotEqual(order(), former)
+        self.committed(self.act("stack.place", unrelated, {"key": 23}))
         self.committed(self.undo(forward))
         self.assertEqual(order(), former)
         self.assertEqual((self.acts(root)["aside"], self.acts(root)["aside_revision"]), (None, 2))
@@ -152,6 +154,33 @@ class DossierBatchUndoTest(StackCase):
         self.committed(self.act("stack.place", root, {"key": 1.5}))
         self.assert_refusals(self.undo(forward), (root, "REVISION_CONFLICT"))
         self.assertEqual(self.acts(root)["aside_revision"], 1)
+
+    def test_later_place_revision_refuses_all_undo_even_if_the_rank_returns(self):
+        for place_on in ("root", "reply"):
+            with self.subTest(place_on=place_on):
+                other, root = self.post(), self.post()
+                through = self.sql("SELECT seq FROM messages WHERE id=?", (root,))[0][0]
+                reply = self.post(reply_to=root)
+                target = root if place_on == "root" else reply
+                self.committed(self.act("stack.place", target, {"key": 100}))
+                forward = self.forward("stack.aside", [
+                    {"message_id": other, "revision": 0, "through": through},
+                    {"message_id": root, "revision": 0, "through": through},
+                ])
+                delta = self.committed(forward)["changes"][1]["acts"][0]
+                prior, saved = delta["previous_order"], delta["order"]
+                self.assertEqual(prior["key"], 100)
+                self.assertNotEqual(prior, saved)
+                self.committed(self.act("stack.place", target, {"key": 50}, revision=1))
+                self.committed(self.act("stack.place", target, {"key": saved["key"]}, revision=2))
+                order = self.sql("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id='owner' AND root_id=?", (root,))
+                self.assertEqual(order, [(saved["key"], saved["entry_key"], saved["tie"])])
+                before = self.checkpoint()
+                self.assert_refusals(self.undo(forward), (root, "REVISION_CONFLICT"))
+                self.assertEqual(self.acts_since(before), [])
+                self.assertEqual(self.acts(other)["aside_revision"], 1)
+                self.assertEqual(self.acts(root)["aside_revision"], 1)
+                self.assertEqual(self.acts(target)["place_revision"], 3)
 
     def test_undo_uses_only_the_readers_committed_receipt_and_a_no_op_stays_empty(self):
         root = self.post()

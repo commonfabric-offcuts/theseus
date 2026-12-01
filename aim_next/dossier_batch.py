@@ -77,6 +77,16 @@ def _starred_members(db, actor, root):
         {"root": root, "actor": actor}).fetchall()
 
 
+def _placed_after(db, actor, root, version):
+    # Older placements could be written on replies. Check the latest act for
+    # each visible member, even when the new order matches the saved rank.
+    return db.execute(
+        MEMBERS + " SELECT 1 FROM members p WHERE ("
+        "SELECT a.id FROM message_acts a WHERE a.message_id=p.id AND a.kind='place' AND a.owner=:actor "
+        "ORDER BY a.revision DESC LIMIT 1)>:version LIMIT 1",
+        {"root": root, "actor": actor, "version": version}).fetchone() is not None
+
+
 def _star_plans(db, actor, message, target, starred):
     root = message["id"]
     prior, revision = _snapshot(db, actor, root, "star")
@@ -264,6 +274,8 @@ class DossierBatch:
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 if roots.root(root) != root:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
+                if forward["act"] == "stack.aside" and _placed_after(db, actor, root, forward["acts_version"]):
+                    raise Refusal("REVISION_CONFLICT", "The dossier was placed again after this batch")
                 plans.append((root, self._plan_batch_undo(db, actor, topic, message, change["acts"], roots, tag_limit)))
             except Refusal as error:
                 refused.append(_target_refusal(change, error))
