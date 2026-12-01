@@ -17,8 +17,10 @@ from sys import argv
 row = {'release': 191, 'deployed_ms': 1800000000000, 'gap_minutes': 14.25,
        'median_10_minutes': 11, 'lead_minutes': 22, 'items': [
            {'number': 200, 'title': argv[2], 'first_build_ms': None, 'review_rounds': 3}]}
+previous = dict(row, release=190, deployed_ms=1799999145000, gap_minutes=12, lead_minutes=18, items=[
+    {'number': 199, 'title': 'Fold the rail', 'first_build_ms': None, 'review_rounds': 1}])
 chart = dict(version=4, kind='dev_releases', gap_cap_minutes=60, lead_cap_minutes=120,
-             releases=[row], projected_at_ms=1800000000000, projected=[])
+             releases=[previous, row], projected_at_ms=1800000000000, projected=[])
 print(update_stands(argv[1], chart) + '\\n\\nKeep the closing prose.')
 `, prefix, title], { encoding: 'utf8' }).trimEnd();
 
@@ -42,7 +44,7 @@ try {
       return result.result.cover_revision;
     };
     const revision = await writeCover(stands, topic + '-cover');
-    const passage = stands.split('\nRelease passages\n')[1].split('\n')[0];
+    const [previousPassage, passage] = stands.split('\nRelease passages\n')[1].split('\n');
     assert.equal(passage, 'Release 191 · Since previous release 14.25 min · Lead time 22 min · Audit: 3 rounds · #200 Show tags 🧭');
     const timeZone = phone ? 'America/New_York' : 'America/Los_Angeles';
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
@@ -59,7 +61,7 @@ try {
       const dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
       const words = dossier.locator('.cover-stands');
       const [gap, lead] = [words.locator('figure').nth(0), words.locator('figure').nth(1)];
-      const point = plot => plot.locator('[data-release="191"]');
+      const point = (plot, release = 191) => plot.locator(`[data-release="${release}"]`);
       const composer = dossier.locator(`#reply-${root}-composer`);
       const field = composer.locator(`#reply-${root}-writing-body`);
       const send = composer.locator(`#reply-${root}-send`);
@@ -157,6 +159,22 @@ try {
         await page.keyboard.press('Enter');
         await sendQuote(passage, 'Hover preserved this release.');
 
+        for (const [index, figure] of [gap, lead].entries()) {
+          const earlier = point(figure, 190);
+          await earlier.click();
+          assert.equal(await figure.locator('.chart-readout').textContent(), previousPassage);
+          await point(figure).hover();
+          assert.equal(await earlier.evaluate(node => node === document.activeElement), true);
+          await checkReadout(figure);
+          await page.keyboard.press('Enter');
+          await sendQuote(passage, `Plot ${index + 1} quoted the hovered release over the focused release.`);
+        }
+
+        await point(gap, 190).focus();
+        assert.equal(await gap.locator('.chart-readout').textContent(), previousPassage);
+        await page.keyboard.press('Enter');
+        await sendQuote(previousPassage, 'Keyboard focus preserved this release.');
+
         await point(lead).click();
         const readout = lead.locator('.chart-readout');
         await readout.scrollIntoViewIfNeeded();
@@ -176,7 +194,7 @@ try {
         const historical = await view('source', { source_ref: { kind: 'message', id: reply.id } });
         assert.deepEqual(historical.quotes, reply.words);
       }
-      const oldFormat = stands.replace(/\nRelease passages\n[^\n]+/, '');
+      const oldFormat = stands.replace(/\nRelease passages(?:\nRelease [^\n]*)+/, '');
       await writeCover(oldFormat, topic + '-legacy');
       await words.filter({ hasText: 'Check the opening prose.' }).waitFor();
       assert.match(await point(gap).getAttribute('aria-label'), /Release 191.*Lead time 22 min/);

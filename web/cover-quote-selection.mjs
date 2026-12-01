@@ -84,6 +84,7 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     choose(words, { ...chart.span, section: fieldNames.stands });
     return true;
   };
+  const quoteChartReadout = stop => quoteChart(stop?.closest('.chart-card')?.querySelector('.chart-readout'));
   host.addEventListener('click', event => {
     const button = element(event.target)?.closest('.release-chart-quote');
     if (button && quoteChart(button)) event.stopPropagation();
@@ -187,7 +188,7 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     const target = element(event.target);
     if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat ||
         !available() || !uncovered()) return;
-    if (returning && target?.closest('.release-chart-stop') && quoteChart(target)) {
+    if (returning && quoteChartReadout(target?.closest('.release-chart-stop'))) {
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
     if (target?.closest(RETURN_CONTROL)) return;
@@ -200,7 +201,7 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     // The plot already indicates the pointed release. Return can use its
     // stored passage even when a browser cannot paint a text highlight.
     if (returning && !field && !hover && selection?.isCollapsed !== false && pointerLight(doc) &&
-        host.querySelector('.dev-release-charts') && quoteChart(host.querySelector('.release-chart-stop:hover'))) {
+        host.querySelector('.dev-release-charts') && quoteChartReadout(host.querySelector('.release-chart-stop:hover'))) {
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
     if (!field && !hover) return;
