@@ -825,8 +825,8 @@ export class OutlineRail {
   publishTopics() {
     if (this.handles?.route?.kind !== 'workspace') return;
     const outcome = this.outcomes.get(this.here);
-    const visible = outcome && !outcome.li.hidden && !outcome.topics.hidden && this.handles.readable?.() !== false;
-    this.handles.outcomeTopics?.(visible ? outcome.rail?.presentation() ?? null : null);
+    const readable = this.handles.readable?.() !== false;
+    this.handles.outcomeTopics?.(readable ? outcome?.rail?.presentation() ?? null : null);
   }
   // A topic page already requested this exact rail through OutcomeScope.
   // Other open outcomes (and outcome homes) refresh their own retained owner.
