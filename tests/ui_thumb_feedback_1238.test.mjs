@@ -123,12 +123,16 @@ test('1238 folded-row pending feedback preserves confirmed count and sends its o
   const feed = { doc, viewer: 'reader', thumb: (...args) => calls.push(args), thumbPending: () => pending, cardItem: () => shown };
   const paint = () => StackFeed.prototype.paintFoldedThumb.call(feed, card, shown);
   paint(); const button = row.querySelector('.folded-thumb');
-  assert.equal(button.textContent, '👍 …'); assert.equal(button.dataset.count, '0');
+  assert.equal(button.text, '👍 …'); assert.equal(button.dataset.count, '0');
+  assert.equal(button.querySelector('.reaction-ungiven-emoji')?.textContent, '👍');
   assert.equal(button.getAttribute('aria-pressed'), 'false'); assert.equal(button.getAttribute('aria-busy'), 'true');
   button.onclick({ stopPropagation() {} }); button.onkeydown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
   assert.deepEqual(calls, [[shown, true], [shown, true]]);
-  shown = item('m', true); pending = null; paint();
+  shown = item('m', true); paint();
+  assert.equal(button.text, '👍 …'); assert.equal(button.querySelector('.reaction-ungiven-emoji'), null);
+  pending = null; paint();
   assert.equal(row.querySelector('.folded-thumb'), button); assert.equal(button.dataset.count, '1');
+  assert.equal(button.text, '👍 1');
   assert.equal(button.getAttribute('aria-pressed'), 'true'); assert.equal(button.getAttribute('aria-busy'), null);
 });
 

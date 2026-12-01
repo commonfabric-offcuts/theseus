@@ -27,7 +27,7 @@ import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, plac
 import { keyAction, writing } from './pane-keys.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { revealSelection } from './reveal.mjs';
-import { mayThumb, thumbed, currentThumbs, paintThumbPending } from './reactions.mjs';
+import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } from './reactions.mjs';
 import { contact, heard, notTaken, NOT_TAKEN } from './api.mjs';
 import { CoordinationChoice } from './coordination-choice.mjs';
 import { firstCoverMenuItem } from './cover-refresh.mjs';
@@ -443,13 +443,16 @@ export class StackFeed {
       row.insertBefore(button, row.querySelector(':scope > .folded-cue'));
     }
     const on = thumbed(item, this.viewer), count = currentThumbs(item).length, words = on ? 'Remove thumbs up' : 'Thumbs up';
-    const shown = count ? `👍 ${count}` : '👍';
-    if (button.textContent !== shown) button.textContent = shown;
+    const pending = this.thumbPending?.(item.id) ?? null;
+    const suffix = pending !== null ? ' …' : count ? ` ${count}` : '';
+    const shown = '👍' + suffix, ungiven = count === 0;
+    if (button.textContent !== shown || ungiven !== (button.dataset.count === '0')) {
+      if (ungiven) button.replaceChildren(ungivenThumb(this.doc), suffix);
+      else button.replaceChildren(shown);
+    }
     button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words); button.title = words;
     button.dataset.count = String(count);
-    const pending = this.thumbPending?.(item.id) ?? null;
     paintThumbPending(button, pending);
-    if (pending !== null) button.textContent = '👍 …';
   }
   // Giving a thumb can only retire New marks. Refresh the affected dossier's
   // existing marks without gathering/arranging all loaded messages.
