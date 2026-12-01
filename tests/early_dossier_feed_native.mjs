@@ -78,7 +78,7 @@ async function observePaint(page) {
 }
 
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, instance_id } = await control({ method: 'ready' });
   const created = await control({ method: 'navigation_topics', topics: [
     { id: topic, title: 'Dossiers before the pencil' },
     { id: other, title: 'Another topic' },
@@ -229,6 +229,24 @@ try {
     assert.deepEqual(returnTraffic.errors, []);
     report.routes.push('Notebook return');
     await returning.close();
+
+    const reload = await context.newPage();
+    const reloadTraffic = record(reload);
+    await reload.goto(topicUrl(topic));
+    await ready(reload);
+    await reload.evaluate(({ key, root }) => sessionStorage.setItem(key, JSON.stringify({ root, offset: 16 })), {
+      key: JSON.stringify(['theseus.topicPlace', instance_id, actor, topic]), root,
+    });
+    const restore = await holdPencil('saved feed position', () => reload.reload({ waitUntil: 'domcontentloaded' }));
+    try {
+      assert.equal(await reload.locator('#messages .message-card').count(), 0);
+    } finally {
+      await restore();
+    }
+    await reload.locator(visible).filter({ hasText: words }).waitFor();
+    assert.deepEqual(reloadTraffic.errors, []);
+    report.routes.push('saved feed position');
+    await reload.close();
 
     const refused = await context.newPage();
     const refusedTraffic = record(refused);

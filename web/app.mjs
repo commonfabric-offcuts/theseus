@@ -5208,7 +5208,9 @@ async function initialize() {
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
     navigateTarget: (target, still) => { marks.leave(); if (!shell.go(target, still)) shell.leave(routeHref(target)); } });
-  const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread &&
+  const place = dossierPaging ? dossierPlace() : null;
+  const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
+  const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread && !hasSavedPlace &&
     !notebookReturning() ? $('messages') : null;
   try {
     if (earlyFeed) {
@@ -5289,7 +5291,6 @@ async function initialize() {
   shell.guard(() => registry.hasUnprotectedWriting);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
-  const place = dossierPaging ? dossierPlace() : null;
   if (dossierPaging) {
     if (!earlyFeed) admitDossierPage(messageAnswer, dossierPaging, true);
   } else views.messagesPage(messageAnswer, { initial: true });
@@ -5303,8 +5304,7 @@ async function initialize() {
   // card the page has already counted.
   const initialLanding = async () => {
     if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || notebookReturning()) return;
-    if (typeof place?.root === 'string' && Number.isFinite(place.offset) &&
-        await landAtDossierHeader(place.root, place.offset)) return;
+    if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset)) return;
     if (messageAnswer.oldest_unread)
       await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id);
   };
