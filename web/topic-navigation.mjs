@@ -488,17 +488,18 @@ export class TopicRail {
     const message = this.question(id, true);
     return message ? this.open(id, this.title(id), message, 'waiting') : this.open(id, this.title(id), null);
   }
-  // A second presentation reads the rows this rail actually drew, including
-  // order held under the pointer. Visibility comes from the outline's own
-  // CSS, not a second implementation of its New / Waiting filters. A phone
-  // drawer off screen does not change these rows' own display properties.
+  // Use the order this rail drew, including rows held under the pointer.
+  rows(list) {
+    return [...list.host.children].map(link => ({ link, item: this.rowItems.get(link) })).filter(row => row.item);
+  }
+  // The outline's own CSS visibility applies to unread navigation.
   shownLists() {
     if (this.denied) return [];
     return this.lists.filter(list => !list.details || displayed(list.details));
   }
   shownRows(list) {
     if (this.denied || list.details && (!list.details.open || !displayed(list.details))) return [];
-    return [...list.host.children].filter(displayed).map(link => ({ link, item: this.rowItems.get(link) })).filter(row => row.item);
+    return this.rows(list).filter(({ link }) => displayed(link));
   }
   unreadDestination() {
     for (const list of this.shownLists()) {
@@ -511,18 +512,18 @@ export class TopicRail {
     }
     return {};
   }
-  // Values and acts are the boundary to another presentation. Only this
-  // owner knows its DOM, CSS filter and held order; a card never reads them.
+  // The outcome page uses this list's rows and group folds independently of
+  // the outline's visibility. Cards receive values and actions only.
   presentation() {
     return {
       reader: this.reader, started: this.pages.started, busy: Boolean(this.loading),
       message: this.message.hidden ? '' : this.message.textContent,
       retry: this.retry.hidden ? null : () => this.load(this.failedMore, true),
-      groups: this.shownLists().map(list => ({
+      groups: this.denied ? [] : this.lists.filter(list => !list.details?.hidden).map(list => ({
         name: list.name, label: list.label?.textContent ?? '', opened: !list.details || list.details.open,
         toggle: list.details ? () => { list.details.open = !list.details.open; this.paint(true); } : null,
         more: list.more.hidden || list.details && !list.details.open ? null : () => this.load(list),
-        rows: this.shownRows(list).map(({ item, link }) => ({
+        rows: (list.details && !list.details.open ? [] : this.rows(list)).map(({ item, link }) => ({
           item: structuredClone(item), href: link.href, activate: event => this.activate(item.id, event),
         })),
       })),
