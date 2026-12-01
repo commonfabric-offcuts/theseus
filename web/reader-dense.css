@@ -28,6 +28,7 @@ dialog#reader[open]:not([data-card-reply]){
   .reader-title-row>button svg{width:.95rem;height:.95rem}
   .reader-title-row>button .aside-count{font-size:.7rem;font-weight:600}
   .reader-title-row>button[aria-pressed=true]{color:var(--ink)}
+  #reader-star[aria-pressed=true]:not(:hover){color:var(--stack-star)}
   #reader-origin{margin-top:.1rem;gap:.4rem;font-size:.75rem;color:var(--sheet-quiet)}
   /* Where the message stands: the sheet's small hairline chip, not a pill. */
   #reader-origin>.question-state{min-height:0;height:1.25rem;display:inline-flex;align-items:center;padding:0 .45rem;border:1px solid var(--sheet-hair);border-radius:.4rem;
