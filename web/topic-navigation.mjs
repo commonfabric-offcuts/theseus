@@ -147,11 +147,19 @@ function compare([doneA, positionA, idA], [doneB, positionB, idB]) {
 }
 const key = item => [doneFlag(item), Number.isSafeInteger(item.list_position) ? item.list_position : 0, item.id];
 
-// Core still lists the standing conversation separately. Carry its one topic
-// beside the first active page, never inside the server's cursor/extent.
+// The standing Conversation sits beside the first active page, outside its
+// cursor. Older Core supplies the row through separate reads.
 export async function readTopicList(read, args, conversationRead = () => {}) {
   const answer = await read('workspace_topics', args);
   if (args.cursor || args.archived || args.done || args.build === true) return answer;
+  if (Object.hasOwn(answer, 'conversation_topic')) {
+    const topic = answer.conversation_topic;
+    if (topic !== null && (topic?.kind !== 'conversation' || topic.workspace_id !== args.workspace_id ||
+        typeof topic.id !== 'string' || !topic.id))
+      throw Error('The conversation topic identity could not be confirmed. Retry topics.');
+    conversationRead(topic && { topic_id: topic.id });
+    return answer;
+  }
   const found = await read('conversation', { workspace_id: args.workspace_id });
   const conversation = found.conversation;
   if (found.instance_id !== answer.instance_id) throw Error('The conversation topic identity could not be confirmed. Retry topics.');

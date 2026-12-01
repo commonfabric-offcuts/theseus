@@ -91,6 +91,30 @@ class WhoIsInItCase(ConversationCase):
         light = self.store.view("owner", "outcome_light", {"workspace_id": "w2"})
         self.assertEqual((light["light"]["light"], light["lead"]), ("quiet", {"kind": "no_topics"}), "its conversation is not one of its topics")
 
+    def test_first_ordinary_page_carries_same_reader_conversation_beside_items(self):
+        self.posted("For the coordinator", intent="ask", addressees=["agent-a"])
+        code, _, error = self.run_cli("start", "w1", "--title", "Another ordinary topic", "Its first message")
+        self.assertEqual(code, 0, error)
+        args = {"workspace_id": "w1", "build": False, "limit": 1}
+        for actor in ("owner", "agent-a", "agent-b"):
+            page = self.store.view(actor, "workspace_topics", args)
+            row = page["conversation_topic"]
+            expected = self.found(actor)
+            self.assertEqual([item["title"] for item in page["items"]], ["Another ordinary topic"])
+            self.assertEqual((row["id"], row["kind"], row["workspace_id"]),
+                             (self.conversation, "conversation", "w1"))
+            self.assertEqual((row["unread"], row["addressed"]), (expected["unread"], expected["addressed"]))
+            second = self.store.view(actor, "workspace_topics", dict(args, cursor=page["next_cursor"]))
+            self.assertEqual([item["id"] for item in second["items"]], ["t1"])
+            self.assertIsNone(second["next_cursor"])
+            self.assertNotIn("conversation_topic", second)
+        denied = self.store.view("outsider", "workspace_topics", args)
+        self.assertEqual(denied["error"]["code"], "FORBIDDEN")
+        self.assertNotIn("conversation_topic", denied)
+        for extra in ({"build": True}, {"done": True}, {"archived": True}, {}):
+            answer = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", **extra})
+            self.assertNotIn("conversation_topic", answer)
+
     def test_the_outcome_says_whether_it_has_a_conversation_so_a_page_knows_before_reading_it(self):
         self.assertEqual(self.store.view("agent-b", "workspace", {"workspace_id": "w1"})["workspace"]["conversation_id"], self.conversation)
         # An outcome made before version 28 has none until the operator starts it.
@@ -99,6 +123,9 @@ class WhoIsInItCase(ConversationCase):
             db.execute("INSERT INTO workspace_members VALUES ('w-old','owner')")
         self.assertIsNone(self.store.view("owner", "workspace", {"workspace_id": "w-old"})["workspace"]["conversation_id"])
         self.assertIsNone(self.store.view("owner", "conversation", {"workspace_id": "w-old"})["conversation"])
+        empty = self.store.view("owner", "workspace_topics", {"workspace_id": "w-old", "build": False})
+        self.assertEqual(empty["items"], [])
+        self.assertIsNone(empty["conversation_topic"])
         self.store.start_conversation("w-old", None, [])
         self.assertEqual(self.store.view("owner", "workspace", {"workspace_id": "w-old"})["workspace"]["conversation_id"],
                          self.store.view("owner", "conversation", {"workspace_id": "w-old"})["conversation"]["topic_id"])

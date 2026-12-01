@@ -982,7 +982,15 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
                                + (limit + 1 - len(rows),)).fetchall()
             if len(rows) > limit:
                 break
-        items = self._topic_items(db, actor, rows[:limit], builds)
+        first_ordinary = build is False and after is None
+        conversation = db.execute(
+            "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
+            "WHERE t.workspace_id=? AND t.kind='conversation'", (workspace["id"],)).fetchone() if first_ordinary else None
+        page_rows = rows[:limit]
+        if conversation is not None:
+            page_rows.append(conversation)
+        items = self._topic_items(db, actor, page_rows, builds)
+        conversation_item = items.pop() if conversation is not None else None
         last = items[-1] if items else None
         # How many topics the folded lists hold, each counted in its own stretch of the index.
         groups = {"done": db.execute("SELECT count(*) FROM topics INDEXED BY workspace_topic_order WHERE workspace_id=? AND archived=0 AND (state='done')=1",
@@ -994,6 +1002,8 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
                   # The person's own order of this outcome's topics, on every page (outline_order.py).
                   "order": self._outline_order(db, actor, workspace["id"]),
                   "relevant_versions": {"workspace": workspace["version"]}}
+        if first_ordinary:
+            answer["conversation_topic"] = conversation_item
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
             open_builds = self._open_build_topics(db, workspace["id"])
