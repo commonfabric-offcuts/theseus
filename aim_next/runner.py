@@ -862,7 +862,10 @@ class Runner:
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
                     if owner_signal.matching_sender(self.path, self.instance_id, signal_sender_revision):
-                        due = owner_signal.next_due(db, delivery._now_ms())
+                        now = delivery._now_ms()
+                        # A gap in Dev releases is told by the claim that records it (claim_owner_signal).
+                        due = min((moment for moment in (owner_signal.next_due(db, now), self._owner_release_gap(db, now)[0])
+                                   if moment is not None), default=None)
                         if due is not None:
                             result["owner_signal_due_ms"] = due
                     return result
@@ -893,9 +896,14 @@ class Runner:
 
             def actionable(topic, message):
                 return self._owner_signal_actionable(db, topic, message)
+            # A release gap due by now is recorded first, once: the notice it
+            # records moves the next one OWNER_GAP_REPEAT_MS on (health.py).
+            gap = self._owner_release_gap(db, now)[1]
+            if gap is not None:
+                owner_signal.record_release_gap(db, *gap, now)
             cutoff = max(sender.activated_ms, now - owner_signal.MAX_NOTICE_AGE_MS)
             batch, changed = owner_signal.claim(db, now, sender, actionable, cutoff)
-            return {"status": "claimed" if batch else "idle", "batch": batch}, changed
+            return {"status": "claimed" if batch else "idle", "batch": batch}, changed or gap is not None
         return self._effect(guard, action)
 
     def authorize_owner_signal_start(self, batch_id, attempt, origin, script, sender_revision, take_fence):

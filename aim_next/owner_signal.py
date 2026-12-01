@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from .contract import READABLE, _json
 from .message_edit import words
 from .owner_signal_transport import sender_settings
+from .releases import DEPLOYMENT_ORDER
 from .whispers import VISIBLE
 
 
@@ -21,6 +22,8 @@ PENDING = "owner_signal.pending."
 ACTIVE = "owner_signal.active."
 SENT = "owner_signal.sent."
 WAIT_SOURCE = "owner_signal.wait_source."
+# The last notice of a gap in Dev releases: {"release", "queued_ms", "count"}.
+RELEASE_GAP = "owner_signal.release_gap"
 
 
 def _range(prefix):
@@ -41,6 +44,29 @@ def _record(db, notice_id, topic_id, message_id, author, now):
     if db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)",
                   (NOTICE + notice_id, _json(value))).rowcount:
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
+
+
+def release_gap_due(db, release, first_ms, repeat_ms):
+    """When the next notice of a gap after release is due: first_ms, or repeat_ms after the last one for it."""
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (RELEASE_GAP,)).fetchone()
+    last = json.loads(row[0]) if row else None
+    if last and last["release"] == release:
+        return max(first_ms, last["queued_ms"] + repeat_ms)
+    return first_ms
+
+
+def record_release_gap(db, release, deployed_ms, workspace_id, number, now):
+    """One notice that no Dev release followed release; Core's last notice makes a second check a no-op."""
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (RELEASE_GAP,)).fetchone()
+    last = json.loads(row[0]) if row else None
+    count = last["count"] + 1 if last and last["release"] == release else 1
+    notice_id = f"release_gap:{release}:{count}"
+    value = dict(id=notice_id, kind="release_gap", release=release, deployed_ms=deployed_ms,
+                 workspace_id=workspace_id, number=number, queued_ms=now)
+    if db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)",
+                  (NOTICE + notice_id, _json(value))).rowcount:
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
+    _write(db, RELEASE_GAP, {"release": release, "queued_ms": now, "count": count})
 
 
 def active_sender(db_path, instance_id):
@@ -91,14 +117,19 @@ def format_batch(notices, origin):
     entries, used = [], 0
     separator = " | "
     for notice in notices:
-        first = next(
-            (" ".join(line.split()) for line in (notice.get("body") or "").splitlines()
-             if line.strip() and not line.lstrip().startswith(">")),
-            "",
-        )
-        author = " ".join((notice.get("author_name") or notice["author_id"]).split())[:80]
-        prefix = f"{author} needs you: "
-        query = {"topic": notice["topic_id"], "message": notice["message_id"]}
+        if notice.get("kind") == "release_gap":
+            # Core's own notice: its words, then the item's record in the pipeline.
+            prefix, first = "", " ".join(notice["text"].split())
+            query = {"pipeline": notice["workspace_id"], "item": notice["number"]}
+        else:
+            first = next(
+                (" ".join(line.split()) for line in (notice.get("body") or "").splitlines()
+                 if line.strip() and not line.lstrip().startswith(">")),
+                "",
+            )
+            author = " ".join((notice.get("author_name") or notice["author_id"]).split())[:80]
+            prefix = f"{author} needs you: "
+            query = {"topic": notice["topic_id"], "message": notice["message_id"]}
         link = f"{origin.rstrip('/')}/?{urlencode(query)}"
         required = len(prefix) + len(link) + bool(first) + (len(separator) if entries else 0)
         if used + required > SIGNAL_LIMIT:
@@ -137,8 +168,53 @@ def next_due(db, now):
     return min(deadlines, default=None)
 
 
+def _release_gap_notices(db, ids, cutoff):
+    """{id: notice} for the release-gap notices among ids that still hold, with their words now.
+
+    One holds while it is the last one recorded (a newer one replaces it,
+    so a send refused for hours delivers only the newest), no newer release
+    has been recorded, and the owner is enabled and may read the item's
+    outcome. It names the item's stage while a stage holds it, else that it
+    is next."""
+    rows = db.execute(
+        "SELECT n.value FROM json_each(:ids) i JOIN metadata n ON n.key=:notice||i.value "
+        "WHERE json_extract(n.value,'$.kind')='release_gap' AND json_extract(n.value,'$.queued_ms')>=:cutoff",
+        {"ids": _json(ids), "notice": NOTICE, "cutoff": cutoff},
+    ).fetchall()
+    if not rows:
+        return {}
+    latest = db.execute("SELECT number FROM releases" + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
+    last = db.execute("SELECT value FROM metadata WHERE key=?", (RELEASE_GAP,)).fetchone()
+    last = json.loads(last[0]) if last else None
+    newest = last and f"release_gap:{last['release']}:{last['count']}"
+    found = {}
+    for (value,) in rows:
+        notice = json.loads(value)
+        if notice["id"] != newest or latest is None or latest[0] != notice["release"]:
+            continue
+        row = db.execute(
+            "SELECT i.title,(SELECT s.name FROM pipeline_piece_members m "
+            "JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id AND e.left_ms IS NULL "
+            "JOIN pipeline_stages s ON s.workspace_id=e.workspace_id AND s.stage_id=e.stage_id "
+            "WHERE m.workspace_id=i.workspace_id AND m.number=i.number AND m.left_ms IS NULL) AS stage "
+            "FROM pipeline_items i JOIN workspaces w ON w.id=i.workspace_id "
+            "WHERE i.workspace_id=:workspace AND i.number=:number "
+            "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND enabled=1) AND (w.owner_id=:actor "
+            "OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=:actor))",
+            {"workspace": notice["workspace_id"], "number": notice["number"], "actor": RECIPIENT},
+        ).fetchone()
+        if row is None:
+            continue
+        minutes = (notice["queued_ms"] - notice["deployed_ms"]) // 60_000
+        item = f"item {notice['number']} ({' '.join(row[0].split())})"
+        doing = f"In progress: {item}, {row[1]}." if row[1] else f"Nothing in progress; next: {item}."
+        found[notice["id"]] = dict(notice, text=f"No Dev release in {minutes} min. {doing}")
+    return found
+
+
 def _visible_notices(db, ids, is_actionable, cutoff):
     """Read the current, actionable sources in original batch order."""
+    gaps = _release_gap_notices(db, ids, cutoff)
     rows = db.execute(
         "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,"
         "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,"
@@ -151,12 +227,16 @@ def _visible_notices(db, ids, is_actionable, cutoff):
         + " AND " + VISIBLE + " AND json_extract(n.value,'$.queued_ms')>=:cutoff ORDER BY i.key",
         {"ids": _json(ids), "notice": NOTICE, "actor": RECIPIENT, "cutoff": cutoff},
     )
-    return [
+    asks = [
         dict(json.loads(row["notice"]), topic_id=row["topic_id"], author_id=row["author_id"],
              author_name=row["author_name"], body=row["current_body"])
         for row in rows if is_actionable(
             {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}, row)
     ]
+    if not gaps:
+        return asks
+    found = dict(gaps, **{notice["id"]: notice for notice in asks})
+    return [found[notice_id] for notice_id in ids if notice_id in found]
 
 
 def _current_body(db, batch, origin, is_actionable, cutoff):

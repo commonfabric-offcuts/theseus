@@ -333,3 +333,20 @@ sender's character limit. Each notice keeps its reply link. Core records a send 
 saves the script's receipt. Confirmed failures retry with backoff. Health shows
 queued notices, retries, and deliveries whose receipts could not be confirmed.
 An unconfirmed receipt stays visible for the operator to reconcile.
+
+Core also tells Tony when Dev releases stop: the gap Health flags ("No release
+in N min") becomes one notice once the latest release is more than 40 minutes
+old while Now or Next has work Tony may read. The runner's schedule read says
+when the next one is due; the runner's claim records it, in its own write, and
+then groups it like any other notice: "No Dev release in N min. In progress:
+item X (title), Stage." with a link to the item's record in the pipeline. It
+names the item furthest along in a stage, or, with none in a stage, says
+"Nothing in progress; next: item X (title)." for the first unshipped item in
+Now, then Next. Core keeps its last such notice (metadata
+`owner_signal.release_gap`), so a second check records nothing, and the next
+notice is due 20 minutes after the last while the gap lasts. Only the newest
+notice is sent: one not yet sent when the next is recorded is retired unsent,
+so sends refused for hours deliver one notice when they recover. A newer
+release starts over, and a notice queued before it is retired unsent. The check reads
+the latest release and the open stage entries; it reads what shipped only when
+no stage holds work, as Health does.

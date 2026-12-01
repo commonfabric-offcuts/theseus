@@ -17,9 +17,12 @@ from aim_next.health import report_lines
 from aim_next.owner_signal import MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
 from aim_next.owner_signal_transport import SenderSettings, SignalTransport, deliver
 from reader_fixture import ReaderCase
+from test_pipeline_steering import PipelineCase
 
 
-class OwnerSignalCase(ReaderCase):
+class SignalFixture(ReaderCase):
+    """Tony, a member of w1, and a configured fixture sender."""
+
     def setUp(self):
         super().setUp()
         with sqlite3.connect(self.path) as db:
@@ -63,6 +66,8 @@ class OwnerSignalCase(ReaderCase):
     def claim(self, guard, token):
         return self.store.claim_owner_signal(guard, token, self.settings().revision)
 
+
+class OwnerSignalCase(SignalFixture):
     def test_only_committed_asks_addressed_to_tony_create_notices(self):
         target = {"topic_id": "t1"}
         tell = {"body": "A status update", "intent": "tell", "addressees": ["tony"]}
@@ -443,6 +448,162 @@ class OwnerSignalCase(ReaderCase):
                 run_worker(argv)
                 self.assertEqual(transport.advance(retry, clock.return_value), "not_sent")
                 self.assertEqual(log.read_text().splitlines(), [valid["body"]])
+
+
+MINUTE = 60_000
+
+
+class ReleaseGapSignalCase(SignalFixture, PipelineCase):
+    """Item 235: a Dev release gap over 40 minutes is told to Tony by Signal, as Health's line is shown."""
+
+    origin = "https://example.ts.net"
+
+    def setUp(self):
+        super().setUp()
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "wait", "name": "Wait"})
+        self.deployed = self.release(1, "2026-11-07T08:00:00+00:00")
+        clock = patch("aim_next.delivery._now_ms", return_value=self.deployed)
+        self.clock = clock.start()
+        self.addCleanup(clock.stop)
+        held = self.store.runner_guard("release-gap-fixture")
+        self.guard = held.__enter__()
+        self.addCleanup(held.__exit__, None, None, None)
+
+    def release(self, number, deployed_at, items=()):
+        return self.store.record_release({"release": number, "commit": f"{number:040x}", "deployed_at": deployed_at,
+                                          "items": list(items), "source": "deploy"})["release"]["deployed_ms"]
+
+    def start(self, title, topic_id):
+        number = self.add(title, section="now", size="small")
+        self.build_topic(topic_id)
+        self.committed(self.command("pipeline.piece_start", {"numbers": [number], "topic_id": topic_id, "stage_id": "build"},
+                                    {"workspace_id": "w1"}))
+        return number
+
+    def at(self, ms):
+        """The clock at ms, with a runner holding the role then (a lease lasts at most two minutes)."""
+        self.clock.return_value = ms
+        acquired = self.store.acquire_runner(self.guard, lease_ms=120_000)
+        if acquired["status"] == "acquired":
+            self.token = acquired["runner_token"]
+        return self.token
+
+    def due(self):
+        return self.store.runner_schedule([], signal_sender_revision=self.settings().revision).get("owner_signal_due_ms")
+
+    def check(self):
+        result = self.claim(self.guard, self.token)
+        self.assertIn(result["status"], ("idle", "claimed"), result)
+        return result["batch"]
+
+    def gaps(self):
+        return [row[0] for row in self.sql("SELECT json_extract(value,'$.id') FROM metadata "
+                                           "WHERE key GLOB 'owner_signal.notice.release_gap:*' ORDER BY rowid")]
+
+    def test_the_gap_is_told_once_past_forty_minutes_and_again_only_after_twenty(self):
+        number = self.start("Field notes", "gap-piece")
+        self.at(self.deployed + 39 * MINUTE)
+        self.assertEqual(self.due(), self.deployed + 40 * MINUTE + 1)
+        self.assertIsNone(self.check())
+        self.assertEqual(self.gaps(), [])
+
+        now = self.deployed + 41 * MINUTE
+        self.at(now)
+        self.assertEqual(self.due(), now)
+        self.assertIsNone(self.check())
+        self.assertIsNone(self.check(), "a second check in the same window records nothing more")
+        self.assertEqual(self.gaps(), ["release_gap:1:1"])
+        self.assertEqual(self.due(), now + 60_000, "the notice waits out the grouping minute like any other")
+
+        self.at(now + 60_000)
+        batch = self.check()
+        self.assertEqual(batch["notice_ids"], ["release_gap:1:1"])
+        self.assertEqual(batch["body"], f"No Dev release in 41 min. In progress: item {number} (Field notes), Build. "
+                                        f"{self.origin}/?pipeline=w1&item={number}")
+        self.assertEqual(self.store.finish_owner_signal(self.guard, self.token, batch["id"], 1, "sent")["status"],
+                         "recorded")
+        self.assertEqual(self.due(), now + 20 * MINUTE)
+
+        self.at(self.deployed + 60 * MINUTE)
+        self.assertIsNone(self.check())
+        self.assertEqual(self.gaps(), ["release_gap:1:1"], "no second notice within twenty minutes")
+        self.at(now + 20 * MINUTE)
+        self.assertIsNone(self.check())
+        self.assertEqual(self.gaps(), ["release_gap:1:1", "release_gap:1:2"])
+        self.at(now + 21 * MINUTE)
+        self.assertIn("No Dev release in 61 min.", self.check()["body"])
+
+    def test_a_release_resets_the_gap(self):
+        number = self.start("Field notes", "gap-piece")
+        self.at(self.deployed + 41 * MINUTE)
+        self.check()
+        self.assertEqual(self.gaps(), ["release_gap:1:1"])
+        second = self.release(2, "2026-11-07T08:45:00+00:00")
+        self.assertEqual(self.due(), self.deployed + 42 * MINUTE, "the queued notice is still claimed, to retire it")
+        self.at(self.deployed + 42 * MINUTE)
+        self.assertIsNone(self.check(), "a notice queued before the release no longer holds")
+        self.assertEqual(self.store.view("tony", "health", {})["owner_signal"]["queued"], 0)
+        self.assertEqual(self.due(), second + 40 * MINUTE + 1, "the next notice is measured from the new release")
+
+        self.at(self.deployed + 61 * MINUTE)
+        self.assertIsNone(self.check())
+        self.at(second + 40 * MINUTE)
+        self.check()
+        self.assertEqual(self.gaps(), ["release_gap:1:1"])
+        self.at(second + 41 * MINUTE)
+        self.check()
+        self.assertEqual(self.gaps(), ["release_gap:1:1", "release_gap:2:1"])
+        self.at(second + 42 * MINUTE)
+        self.assertEqual(self.check()["body"], f"No Dev release in 41 min. In progress: item {number} (Field notes), Build. "
+                                               f"{self.origin}/?pipeline=w1&item={number}")
+
+    def test_refused_sends_deliver_only_the_newest_notice_once_sending_recovers(self):
+        """The runner's loop, by the moments Core says are due: Signal refuses every send for four
+        hours, then takes them. Only the newest notice is ever sent, at most one every 20 minutes."""
+        self.start("Field notes", "gap-piece")
+        recovered, end = self.deployed + 4 * 60 * MINUTE, self.deployed + 7 * 60 * MINUTE
+        refused, sent = 0, []
+        now = self.deployed + 41 * MINUTE
+        while now <= end:
+            self.at(now)
+            batch = self.check()
+            if batch is not None:
+                outcome = "sent" if now >= recovered else "not_sent"
+                self.assertEqual(self.store.finish_owner_signal(self.guard, self.token, batch["id"], batch["attempt"],
+                                                                outcome)["status"], "recorded")
+                if outcome == "sent":
+                    sent.append((now, batch["notice_ids"], self.gaps()[-1]))
+                else:
+                    refused += 1
+            due = self.due()
+            self.assertIsNotNone(due)
+            now = max(now + 1, due)
+        self.assertGreater(refused, 10)
+        self.assertGreater(len(self.gaps()), 10, "a notice is still recorded every 20 minutes while sends fail")
+        self.assertGreaterEqual(len(sent), 2)
+        self.assertLessEqual(sent[0][0], recovered + 20 * MINUTE)
+        for at, ids, newest in sent:
+            self.assertEqual(ids, [newest], "only the newest notice is sent")
+        for (before, _, _), (after, _, _) in zip(sent, sent[1:]):
+            self.assertGreaterEqual(after - before, 20 * MINUTE)
+
+    def test_nothing_is_told_while_now_and_next_are_empty(self):
+        shipped = self.add("Shipped work", section="now")
+        self.add("Later work", section="later")
+        deployed = self.release(2, "2026-11-07T09:00:00+00:00", items=[shipped])
+        self.at(deployed + 41 * MINUTE)
+        self.assertIsNone(self.due())
+        self.assertIsNone(self.check())
+        self.assertEqual(self.gaps(), [])
+
+        queued = self.add("Next work", section="next")
+        self.at(deployed + 42 * MINUTE)
+        self.assertEqual(self.due(), self.clock.return_value)
+        self.check()
+        self.at(deployed + 43 * MINUTE)
+        self.assertEqual(self.check()["body"], f"No Dev release in 42 min. Nothing in progress; next: item {queued} (Next work). "
+                                               f"{self.origin}/?pipeline=w1&item={queued}")
 
 
 class SignalMessageTest(unittest.TestCase):

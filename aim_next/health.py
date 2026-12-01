@@ -69,6 +69,8 @@ FAILING_AFTER = 3
 AGENT_LIMIT = 100
 MINUTE_MS = 60_000
 RELEASE_GAP_MS = 40 * MINUTE_MS
+# How often the owner is told again by Signal while the same gap lasts (`_owner_release_gap`).
+OWNER_GAP_REPEAT_MS = 20 * MINUTE_MS
 # The member who posts health notices: Theseus itself, never a person or agent
 # who did not write them (`_health_author`).
 HEALTH_ACTOR = "theseus"
@@ -862,31 +864,78 @@ class Health:
         """The commit this read's answer is true at: a view reads in one transaction."""
         return int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
 
-    def _release_gap(self, db, actor, elapsed_ms):
-        if elapsed_ms <= RELEASE_GAP_MS:
-            return None
+    def _release_pipeline(self, db, actor):
+        """The pipeline that ships in releases, when actor may read its outcome; else None."""
         pipeline = db.execute("SELECT * FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
         if pipeline is None:
             return None
-        workspace_id = pipeline['workspace_id']
         try:
-            self._workspace(db, actor, workspace_id)
+            self._workspace(db, actor, pipeline['workspace_id'])
         except Refusal as error:
             if error.code == 'FORBIDDEN':
                 return None
             raise
+        return pipeline
+
+    def _release_gap_queued(self, db, pipeline):
+        """The first item in Now, then Next, that no release has shipped, or None: work no stage holds yet."""
+        shipped = self._shipped_numbers(db)
+        for section in ('now', 'next'):
+            item = next(self._unshipped_section_items(db, pipeline, section, shipped), None)
+            if item is not None:
+                return item['number']
+        return None
+
+    def _release_gap(self, db, actor, elapsed_ms):
+        if elapsed_ms <= RELEASE_GAP_MS:
+            return None
+        pipeline = self._release_pipeline(db, actor)
+        if pipeline is None:
+            return None
         active, waiting = db.execute(
             "SELECT count(*), count(*) FILTER (WHERE e.stage_id='wait' AND p.kind='piece') "
             "FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
             "JOIN pipeline_piece_members m ON m.piece_id=e.piece_id AND m.left_ms IS NULL "
-            "WHERE e.workspace_id=? AND e.left_ms IS NULL", (workspace_id,)).fetchone()
-        if not active:
-            shipped = self._shipped_numbers(db)
-            if not any(next(self._unshipped_section_items(db, pipeline, section, shipped), None) is not None
-                       for section in ('next', 'now')):
-                return None
+            "WHERE e.workspace_id=? AND e.left_ms IS NULL", (pipeline['workspace_id'],)).fetchone()
+        if not active and self._release_gap_queued(db, pipeline) is None:
+            return None
         unit = 'item' if waiting == 1 else 'items'
         return f'No release in {elapsed_ms // MINUTE_MS} min; {waiting} approved {unit} waiting'
+
+    def _owner_release_gap(self, db, now):
+        """The same gap told to the owner by Signal (docs/effects-runner.md), as (due_ms, notice).
+
+        due_ms is when a notice is next due (now once one is due), or None
+        while none can be: no release yet, or Now and Next have no work the
+        owner may read. A notice is due once the latest release is more than
+        RELEASE_GAP_MS old, and again OWNER_GAP_REPEAT_MS after the last one
+        for that release; a newer release starts over. notice is what
+        owner_signal.record_release_gap records when one is due by now: the
+        release, when it was deployed, and the item to name, the one furthest
+        along in a stage, else the first unshipped in Now, then Next. Reads
+        the latest release, Core's last notice and the open stage entries;
+        the shipped items only when no stage holds work, as the page does."""
+        latest = db.execute("SELECT number,deployed_ms FROM releases" + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
+        if latest is None:
+            return None, None
+        due = owner_signal.release_gap_due(db, latest['number'], latest['deployed_ms'] + RELEASE_GAP_MS + 1,
+                                           OWNER_GAP_REPEAT_MS)
+        if due > now:
+            return due, None
+        pipeline = self._release_pipeline(db, owner_signal.RECIPIENT)
+        if pipeline is None:
+            return None, None
+        row = db.execute(
+            "SELECT m.number FROM pipeline_stage_entries e INDEXED BY open_entries "
+            "JOIN pipeline_piece_members m ON m.piece_id=e.piece_id AND m.left_ms IS NULL "
+            "LEFT JOIN pipeline_stages s ON s.workspace_id=e.workspace_id AND s.stage_id=e.stage_id "
+            "WHERE e.workspace_id=? AND e.left_ms IS NULL "
+            "ORDER BY s.position IS NULL, s.position DESC, e.entered_ms, m.number LIMIT 1",
+            (pipeline['workspace_id'],)).fetchone()
+        number = row[0] if row else self._release_gap_queued(db, pipeline)
+        if number is None:
+            return None, None
+        return now, (latest['number'], latest['deployed_ms'], pipeline['workspace_id'], number)
 
     def _view_health(self, db, actor, args):
         """The runner, each agent's waiting work and wakes, the Mac's load and the latest release, read together."""
