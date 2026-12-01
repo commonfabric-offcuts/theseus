@@ -60,19 +60,21 @@ try {
     assert.equal(fold.status, 'committed');
     const context = await browser.newContext({ viewport: { width, height: 880 }, isMobile: phone, hasTouch: phone,
       colorScheme: theme, reducedMotion: 'reduce' });
-    let release = () => {};
+    let page, release = () => {}, releaseFolded = () => {};
     try {
       if (look === 'paper') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
-      const page = await context.newPage();
+      page = await context.newPage();
       page.setDefaultTimeout(10000);
       const errors = [], writes = [];
       page.on('pageerror', error => errors.push(error.message));
       const gate = new Promise(resolve => { release = resolve; });
+      const foldedGate = new Promise(resolve => { releaseFolded = resolve; });
       await page.route('**/api/command', async route => {
         const command = route.request().postDataJSON();
         if (command?.kind === 'message.thumb') {
           writes.push(command);
           if (command.target.message_id === first && command.args.thumbed) await gate;
+          if (command.target.message_id === folded && command.args.thumbed) await foldedGate;
         }
         await route.continue();
       });
@@ -196,6 +198,16 @@ try {
         await card(folded).screenshot({ path: join(output, `${width}-${theme}-folded.png`), animations: 'disabled' });
       }
       await press(foldedThumb);
+      await foldedThumb.and(page.locator('[aria-busy="true"]')).waitFor();
+      assert.equal(await foldedThumb.getAttribute('aria-pressed'), 'false');
+      assert.equal(await foldedThumb.getAttribute('data-count'), '0');
+      assert.equal(await foldedThumb.getAttribute('aria-label'), 'Saving thumbs-up…');
+      assert.equal(await foldedThumb.textContent(), '👍 …');
+      assert.equal(await thumbFilter(foldedThumb), expectedFilter, 'a pending first thumb stays gray until confirmed');
+      if (coherentLook && engine === 'chromium') {
+        await card(folded).screenshot({ path: join(output, `${width}-${theme}-folded-pending.png`), animations: 'disabled' });
+      }
+      releaseFolded();
       await waitForPress(foldedThumb, true);
       assert.equal(await foldedThumb.textContent(), '👍 1');
       assert.equal(await thumbFilter(foldedThumb), 'none');
@@ -207,6 +219,8 @@ try {
       cases.push({ key, engine, width, theme, look, first, others, filter: expectedFilter, writes: writes.length });
     } finally {
       release();
+      releaseFolded();
+      await page?.unrouteAll({ behavior: 'wait' });
       await context.close();
     }
   }

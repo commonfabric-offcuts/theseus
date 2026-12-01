@@ -444,9 +444,10 @@ export class StackFeed {
     }
     const on = thumbed(item, this.viewer), count = currentThumbs(item).length, words = on ? 'Remove thumbs up' : 'Thumbs up';
     const pending = this.thumbPending?.(item.id) ?? null;
-    const shown = pending !== null ? '👍 …' : count ? `👍 ${count}` : '👍';
-    if (button.textContent !== shown) {
-      if (count === 0 && pending === null) button.replaceChildren(ungivenThumb(this.doc));
+    const suffix = pending !== null ? ' …' : count ? ` ${count}` : '';
+    const shown = '👍' + suffix, ungiven = count === 0;
+    if (button.textContent !== shown || ungiven !== (button.dataset.count === '0')) {
+      if (ungiven) button.replaceChildren(ungivenThumb(this.doc), suffix);
       else button.textContent = shown;
     }
     button.setAttribute('aria-pressed', String(on)); button.setAttribute('aria-label', count ? `${words} (${count})` : words); button.title = words;
