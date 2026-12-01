@@ -547,6 +547,7 @@ export class InlineComposer {
     const field = this.hostedReplyField ?? (this.mode === 'conversation' && this.conversation.result ? this.$('conversation-open')
       : kind === 'search' ? this.search.input : this.field);
     field.focus();
+    if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
   show(p, { keepOpen = false } = {}) {
@@ -782,6 +783,7 @@ export class InlineComposer {
     } catch (error) { this.notice(error, p, editor); }
   }
   async sendToConversation(p, editor) {
+    const doc = this.root.ownerDocument, opening = this.opening, focus = doc.activeElement;
     const cycle = editor.clientCycleId;
     const uploadVersion = editor.uploadState?.revision ?? 0;
     const readyImages = currentImages(editor).map(image => image.selection_id);
@@ -804,8 +806,9 @@ export class InlineComposer {
       }
       const reconciled = () => owns() && !this.conversation.holdsDraft(editor.draft);
       if (reconciled() && await keepDraft(p, editor) && reconciled()) this.conversation.remember(null);
-      if (this.admits(p, editor) && this.mode === 'conversation' && this.sheet?.open) {
-        this.$('conversation-open').focus({ preventScroll: true });
+      if (this.admits(p, editor) && this.mode === 'conversation' && this.sheet?.open && this.opening === opening &&
+          [focus, doc.body].includes(doc.activeElement)) {
+        this.dossier?.reply.focusWhenReady();
       }
     } catch (error) { this.notice(error, p, editor); }
     finally { if (this.admits(p, editor)) this.paintStatus(); }

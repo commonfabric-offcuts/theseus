@@ -10,6 +10,8 @@ import { questionOf } from './question-state.mjs';
 import { answerOf, answerParts, mayAnswer, paintReaderReactions, Reactions } from './reactions.mjs';
 import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
+import { AWAITING_WORDS } from './card-reading.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 
 export function conversationReadThrough(api, bootstrap) {
   return new ReadThrough({ send: (topicId, from, seq) => {
@@ -30,6 +32,7 @@ export class SheetDossier {
     this.coordinator = host.querySelector('[data-dossier-coordinator]');
     this.scroll = host.querySelector('[data-dossier-scroll]');
     this.cards = host.querySelector('[data-dossier-cards]');
+    this.waitingMark = waitingDots(this.document, AWAITING_WORDS);
     this.more = host.querySelector('[data-dossier-more]');
     this.newBelow = host.querySelector('[data-dossier-new]');
     this.newBelow.addEventListener('click', () => {
@@ -371,7 +374,11 @@ export class SheetDossier {
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
       const existing = this.entries.get(item.id);
-      if (existing?.signature === signature) continue;
+      const awaitingReply = item.awaiting_reply === true && !item.withheld;
+      if (existing?.signature === signature) {
+        existing.awaitingReply = awaitingReply;
+        continue;
+      }
       const card = this.document.createElement('article');
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
@@ -407,7 +414,7 @@ export class SheetDossier {
         this.half.unobserve(existing.card);
         existing.card.remove();
       }
-      this.entries.set(item.id, { item, card, mayRead, signature });
+      this.entries.set(item.id, { item, card, mayRead, signature, awaitingReply });
       if (mayRead) this.half.observe(card);
     }
     const sorted = [...this.entries.values()].sort((a, b) => a.item.seq - b.item.seq);
@@ -415,6 +422,10 @@ export class SheetDossier {
       const there = this.cards.children[index] ?? null;
       if (card !== there) this.cards.insertBefore(card, there);
     });
+    const latest = sorted.at(-1);
+    if (latest?.awaitingReply) {
+      if (this.waitingMark.parentNode !== latest.card) latest.card.append(this.waitingMark);
+    } else this.waitingMark.remove();
     if (earlier && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
     returnFocus?.focus({ preventScroll: true });
   }
