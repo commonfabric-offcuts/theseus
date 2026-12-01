@@ -51,7 +51,8 @@ export class WorkspaceLinks {
       if (this.busy) return;
       if (!this.form.hidden) this.close(true); else this.edit(null, this.pencil);
     };
-    this.cancelDoor = menuDoor(part.body, target => target.closest?.('a[data-outcome-link]'), (anchor, at) => this.menu(anchor, at));
+    this.cancelDoor = menuDoor(part.body, target => target.closest?.('a[data-outcome-link]'),
+      (anchor, at) => this.menu(anchor, at), { clearSecondarySelection: true });
     // A held finger can be over a newly opened sheet item on release.
     // Consume that release's click; the next deliberate press resets it.
     doc.addEventListener('pointerdown', event => {

@@ -79,7 +79,7 @@ export class OpenDossiers {
     };
     box.append(list, note, more);
     const cancelMenu = menuDoor(box, target => target.closest?.('button[data-open-dossier]'),
-      (row, at) => this.openMenu(row, at));
+      (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
     return { box, list, note, more, rows: new Map(), cancelMenu };
   }
 

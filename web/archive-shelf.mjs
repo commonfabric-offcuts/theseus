@@ -10,6 +10,7 @@ import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
 import { DossierTagFolds, tagFoldRows } from './dossier-tag-folds.mjs';
+import { menuDoor } from './menu-door.mjs';
 
 const VIEW_KEY = 'theseus-archive-view', AUTO_LIST = 18;
 // Grid: four replicas; List: three rows, each a dot and a line, as the rail's topics.
@@ -91,16 +92,14 @@ export class ArchiveShelf {
       this.trash = new ArchiveTrash({ doc, read: readTrash, readCounts: readTrashCounts, afterRead, act: trashAction, folded: () => this.trashFolded() });
       this.root.append(this.trash.root);
     }
-    const replicaOf = event => event.target.closest?.('.shelf-dossier') ?? null;
-    this.row.addEventListener('contextmenu', event => {
-      const replica = replicaOf(event); if (!replica) return;
-      event.preventDefault(); this.menu(replica, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null);
-    });
+    const replicaOf = target => target.closest?.('.shelf-dossier') ?? null;
+    this.cancelDoor = menuDoor(this.row, replicaOf, (replica, at) => this.menu(replica, at),
+      { touchHold: false, clearSecondarySelection: true });
     this.root.addEventListener('keydown', event => {
       // The undo that worked at More works at the replica the focus went to after Archive.
-      if (keyAction(event) === 'undo' && (replicaOf(event) || event.target.closest?.('.archive-trash'))) { event.preventDefault(); this.undo(); return; }
-      if (!(event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) || event.ctrlKey || event.altKey || event.metaKey) return;
-      const replica = replicaOf(event); if (replica) { event.preventDefault(); this.menu(replica, null); }
+      if (keyAction(event) === 'undo' && (replicaOf(event.target) || event.target.closest?.('.archive-trash'))) {
+        event.preventDefault(); this.undo();
+      }
     });
     // The right rail outlives a page moved to in place (in-place-navigation.mjs keeps #things), but this
     // shelf is its topic's: it leaves with the page, which hears pagehide as on an unload.
@@ -108,6 +107,7 @@ export class ArchiveShelf {
   }
   // Gone with its page: a feed left behind that still hears Core draws nothing in the rail.
   leave() {
+    this.cancelDoor();
     this.tags?.show(false);
     this.tagPanel?.remove();
     this.trash?.show(false); this.closeMenu?.(false);
