@@ -182,6 +182,46 @@ class DossierTagsTest(ReaderCase):
         self.committed(self.command("message.unsend", {}, {"message_id": roots[0]}))
         self.committed(self.tag(extra, "One name too many"))
 
+    def test_outcome_tag_pages_keep_recent_order_and_reader_counts(self):
+        self.member("other-reader")
+        roots = [self.opening["id"], self.post("Second dossier"), self.post("Third dossier")]
+        for index in reversed(range(57)):
+            with patch("aim_next.dossier_tags._now_ms", return_value=2000 - index // 30):
+                self.committed(self.tag(roots[index // 19], "Place %02d" % index))
+        with patch("aim_next.dossier_tags._now_ms", return_value=2000):
+            self.committed(self.tag(roots[1], "Place 00"))
+        self.committed(self.tag(roots[0], "Other reader only", actor="other-reader"))
+
+        first = self.tags()
+        self.assertEqual(first["next_cursor"], [2000, "place 09"])
+        second = self.tags(cursor=first["next_cursor"])
+        self.assertEqual(second["next_cursor"], [1999, "place 33"])
+        last = self.tags(cursor=second["next_cursor"])
+        self.assertEqual([len(page["items"]) for page in (first, second, last)], [10, 24, 23])
+        self.assertIsNone(last["next_cursor"])
+        names = [row["name"] for page in (first, second, last) for row in page["items"]]
+        self.assertEqual(names, ["Place %02d" % index for index in range(57)])
+        self.assertEqual(first["items"][0]["dossier_count"], 2)
+        self.assertEqual(len(self.tags(limit=24)["items"]), 24)
+        other = self.tags(actor="other-reader", limit=24)
+        self.assertEqual([row["name"] for row in other["items"]], ["Other reader only"])
+        self.assertIsNone(other["next_cursor"])
+
+    def test_picker_prefix_pages_keep_exact_and_applied_state(self):
+        root = self.opening["id"]
+        for name in ("Patrol", "Pat", "Patch", "Path"):
+            self.committed(self.tag(root, name))
+        first = self.tags(root, prefix="PAT", limit=2)
+        next_page = self.tags(root, prefix=" pat ", limit=2, cursor=first["next_cursor"])
+        self.assertEqual([row["name"] for row in first["items"]], ["Pat", "Patch"])
+        self.assertEqual([row["name"] for row in next_page["items"]], ["Path", "Patrol"])
+        self.assertEqual(next_page["exact"], first["exact"])
+        self.assertTrue(next_page["exact"]["applied"])
+        self.assertIsNone(next_page["next_cursor"])
+        for cursor in ([], [True, "pat"], [2**63, "pat"], [1, ""]):
+            self.assertEqual(self.tags(root, cursor=cursor)["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.tags(limit=25)["error"]["code"], "INVALID_ARGUMENT")
+
     def test_schema_75_rolls_back_empty_tables_and_preserves_existing_tags(self):
         def schema():
             return self.sql("SELECT name FROM sqlite_schema WHERE type='table' "

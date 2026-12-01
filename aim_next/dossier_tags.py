@@ -65,6 +65,7 @@ TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM target_tags) OR EXISTS (SELECT 1 FR
 MAX_TAGS = 20
 MAX_NAMES = 1000
 NAME_LENGTH = 40
+TAG_NAME_PAGE = 24
 TAG_FOLD_HEADS = 6
 TAG_FOLD_PAGE = 24
 TAG_FOLD_COUNT = 100
@@ -98,13 +99,13 @@ def _prefix_end(prefix):
     return None
 
 
-def _fold_cursor(value):
+def _tag_cursor(value, error):
     if value is None:
         return None, ""
     if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int
             or not 0 <= value[0] < 2**63 or not isinstance(value[1], str)
             or not 1 <= len(value[1]) <= 3 * NAME_LENGTH):
-        raise Refusal("INVALID_ARGUMENT", "Invalid tag fold cursor")
+        raise Refusal("INVALID_ARGUMENT", error)
     return value
 
 
@@ -155,7 +156,7 @@ class DossierTags:
             raise Refusal("FORBIDDEN", "Dossier tags belong to their reader")
 
     def _topic_tag_folds(self, db, actor, topic, cursor=None, limit=TAG_FOLD_HEADS):
-        last_used, last_key = _fold_cursor(cursor)
+        last_used, last_key = _tag_cursor(cursor, "Invalid tag fold cursor")
         params = {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"],
                   "last": last_used, "key": last_key, "limit": limit + TAG_FOLD_PAGE}
         # At most one ordered seek per name in use, irrespective of how many
@@ -364,9 +365,11 @@ class DossierTags:
         root = args.get("message_id")
         if root is not None and self._tag_root(db, actor, root)[1]["workspace_id"] != workspace["id"]:
             raise Refusal("INVALID_ARGUMENT", "The dossier is in another outcome")
-        limit = args.get("limit", 10)
-        if type(limit) is not int or not 1 <= limit <= 10:
-            raise Refusal("INVALID_ARGUMENT", "Read from 1 to 10 tag names")
+        cursor = args.get("cursor")
+        last_used, last_key = _tag_cursor(cursor, "Invalid tag name cursor")
+        limit = args.get("limit", 10 if cursor is None else TAG_NAME_PAGE)
+        if type(limit) is not int or not 1 <= limit <= TAG_NAME_PAGE:
+            raise Refusal("INVALID_ARGUMENT", "Read from 1 to 24 tag names")
         prefix = _normalize(args.get("prefix", ""))
         if len(prefix) > NAME_LENGTH:
             raise Refusal("INVALID_ARGUMENT", "A tag name is at most 40 characters")
@@ -374,18 +377,26 @@ class DossierTags:
                  "coalesce(g.state='applied',0) AS applied FROM tag_names n LEFT JOIN target_tags g "
                  "ON g.target_kind='dossier' AND g.target_id=:root AND g.actor_id=n.actor_id AND g.name_key=n.name_key "
                  "WHERE n.actor_id=:actor AND n.workspace_id=:workspace")
-        params = {"actor": actor, "workspace": workspace["id"], "root": root, "prefix": prefix.casefold(), "limit": limit}
+        params = {"actor": actor, "workspace": workspace["id"], "root": root, "prefix": prefix.casefold(),
+                  "last_used": last_used, "last_key": last_key, "limit": limit + 1}
         candidates = query + " AND n.dossier_count>0"
         if prefix:
             candidates += " AND n.name_key>=:prefix"
             params["upper"] = _prefix_end(params["prefix"])
             if params["upper"] is not None:
                 candidates += " AND n.name_key<:upper"
+            if cursor is not None:
+                candidates += " AND n.name_key>:last_key"
             order = "n.name_key"
         else:
+            if cursor is not None:
+                candidates += (" AND n.used_ms<=:last_used"
+                               " AND (n.used_ms<:last_used OR n.name_key>:last_key)")
             order = "n.used_ms DESC,n.name_key"
         rows = db.execute(candidates + " ORDER BY " + order + " LIMIT :limit", params).fetchall()
         exact = db.execute(query + " AND n.name_key=:prefix", params).fetchone() if prefix else None
+        items = [dict(row, applied=bool(row["applied"])) for row in rows[:limit]]
+        next_cursor = [items[-1]["used_ms"], items[-1]["key"]] if len(rows) > limit else None
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"],
-                "items": [dict(row, applied=bool(row["applied"])) for row in rows],
+                "items": items, "next_cursor": next_cursor,
                 "exact": dict(exact, applied=bool(exact["applied"])) if exact else None}
