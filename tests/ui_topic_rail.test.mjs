@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicRail, WorkspacePages, reread, topicPosition } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicRail, WorkspacePages, reread, revealTopicGroup, topicPosition } from '../web/topic-navigation.mjs';
 import { clock } from '../web/times.mjs';
 // Every time said out loud is read at noon on Friday 6 November 2026, whatever day the check runs.
 clock.now = () => new Date(2026, 10, 6, 12, 0).getTime();
@@ -128,6 +128,33 @@ test('rail coalesces repeated More and preserves native modified-link activation
   const a=f.host.children.find(x=>x.dataset.topicId==='a');let prevented=0;
   a.onclick({button:0,metaKey:true,preventDefault(){prevented++;}});assert.equal(prevented,0);assert.deepEqual(f.opened,[]);
   a.onclick({button:0,preventDefault(){prevented++;}});assert.equal(prevented,1);assert.deepEqual(f.opened,['a']);assert.equal(a.href,'?topic=a');
+});
+
+for (const group of ['done', 'archived']) test(`a locally revealed ${group} group offers More before its first read`, async t => {
+  const status = group === 'done' ? { state: 'done' } : { archived: true };
+  const f = fixture(t, { folds: true }), here = { ...f.item('a'), ...status }, next = { ...f.item('b'), ...status };
+  const parts = f[group], groups = { done: 0, archived: 0, [group]: 2 };
+  f.rail.updateCurrent(here);
+  f.queue.push({ ...f.page([]), groups });
+  await f.rail.load();
+  assert.equal(parts.more.hidden, true);
+  revealTopicGroup(parts.details);
+  parts.details.handlers.toggle();
+  assert.deepEqual(f.calls, [{ workspace_id: 'w1', limit: 20 }]);
+  assert.deepEqual(parts.host.children.map(link => link.dataset.topicId), ['a']);
+  assert.equal(parts.more.hidden, false, 'More is visible on the locally revealed group');
+
+  let release;
+  f.queue.push(() => new Promise(resolve => { release = resolve; }));
+  parts.more.focus();
+  const first = parts.more.onclick();
+  assert.equal(parts.more.onclick(), first, 'a repeated More shares the pending first read');
+  release({ ...f.page([]), items: [here, next], groups });
+  assert.equal(await first, true);
+  assert.deepEqual(f.calls, [{ workspace_id: 'w1', limit: 20 }, { workspace_id: 'w1', [group]: true, limit: 20 }]);
+  assert.deepEqual(parts.host.children.map(link => link.dataset.topicId), ['a', 'b']);
+  assert.equal(parts.more.hidden, true);
+  assert.equal(document.activeElement.dataset.topicId, 'b');
 });
 
  test('rail ignores a touch retargeted from the gap but retains a deliberate link tap', t => {

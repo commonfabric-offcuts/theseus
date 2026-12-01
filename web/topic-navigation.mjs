@@ -339,6 +339,16 @@ export class TopicNavigation {
   }
 }
 
+const localGroupReveals = new WeakSet();
+
+// Reveal the already drawn current topic when the outline displays it or
+// takes the keys. The queued toggle still lets the tree update its rows.
+export function revealTopicGroup(group) {
+  if (!group || group.open) return;
+  localGroupReveals.add(group);
+  group.open = true;
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
@@ -362,9 +372,10 @@ export class TopicRail {
       // list read before reads again with the others. The person asked for
       // it, so it shows at once, under the pointer that opened it too.
       list.details.addEventListener('toggle', () => {
-        this.keep(name, list.details.open);
+        const revealed = localGroupReveals.delete(list.details) && list.details.open;
+        if (!revealed) this.keep(name, list.details.open);
         this.paint(true);
-        if (list.details.open && !list.reading) this.load(list.pages.started ? false : list, true);
+        if (!revealed && list.details.open && !list.reading) this.load(list.pages.started ? false : list, true);
       });
     }
     if (reader) {
@@ -558,7 +569,7 @@ export class TopicRail {
       });
       for (const [id, link] of this.links) if (!owner.has(id) && link !== focused) { link.remove(); this.links.delete(id); }
     }
-    for (const list of this.lists) list.more.hidden = this.denied || list.pages.next === null;
+    this.more.hidden = this.denied || this.pages.next === null;
     const groups = this.groups;
     for (const list of this.lists.slice(1)) {
       // A closed line keeps the rows it read before, some since moved on; once
@@ -569,6 +580,10 @@ export class TopicRail {
       const count = Math.max(groups ? groups[list.name] : 0, held);
       list.details.hidden = this.denied || count === 0;
       list.label.textContent = `${list.name === 'done' ? 'Done' : 'Archived'} (${count})`;
+      // A local reveal can show the current topic before the first read.
+      // More starts that read when the group may hold additional topics.
+      const unstarted = list.details.open && !list.pages.started && (!groups || count > held);
+      list.more.hidden = this.denied || (list.pages.next === null && !unstarted);
     }
     this.host.hidden = this.denied;
     // The key shows while a row the person can see (in the topic list, or a line they opened) wears the ring.
@@ -586,7 +601,7 @@ export class TopicRail {
   load(more = false, asked = more !== false) {
     const target = more === true ? this.lists[0] : more || null, first = target !== null && !target.pages.started;
     if (this.loading) {
-      if (target && !first) return this.loading;
+      if (target && (!first || target.reading)) return this.loading;
       // The read made after it shows at once if any that wait on it was asked for.
       this.queuedAsked ||= asked;
       this.queued ??= this.loading.then(() => { const again = this.queuedAsked; this.queued = null; this.queuedAsked = false; return this.load(false, again); });

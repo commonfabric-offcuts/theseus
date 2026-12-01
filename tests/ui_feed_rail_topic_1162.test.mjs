@@ -88,6 +88,7 @@ for (const top of [60, 430, 930]) for (const state of ['folded', 'done', 'archiv
     assert.equal(f.rail.tree.currentKey, 'here|topic:current'); assert.equal(f.navigation(), 1);
     assert.equal(f.rail.isOpen('here'), true); assert.equal(f.rail.isOpen('other'), true);
     assert.equal(f.rail.filter, null); if (f.group) assert.equal(f.group.open, true);
+    assert.deepEqual(f.rail.reads, [], 'the crossing uses the current topic already drawn in the rail');
   });
 }
 

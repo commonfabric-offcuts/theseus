@@ -57,9 +57,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     ['last', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The latest reply remains fully readable.' }],
     ['single', { sender: other, addressees: [facts.actor], body: 'A single message stays a normal card.', read: readAll }],
   ]);
-  const dossierOpen = async (p, device, root) => {
+  const dossierToggle = async (p, device, root) => {
     const toggle = `#messages .reply-stack[data-stack="${root}"] > .stack-toggle`;
     await centre(p, toggle); await press(p, device, toggle);
+    return toggle;
+  };
+  const dossierOpen = async (p, device, root) => {
+    const toggle = await dossierToggle(p, device, root);
     await until(() => p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).dataset.state === 'open'`), 'the dossier opens through its native control');
     return toggle;
   };
@@ -1283,13 +1287,15 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       body: `[Reply](${facts.origin}/?topic=${topic}&message=${ids.reply}) and [Standalone](${facts.origin}/?topic=${topic}&message=${ids.single}).` })).result.message_id;
     const p = await open(topic, 'laptop', topic, ids.root);
     await keyTo(p, ids.root);
-    for (const [key, want] of [['ArrowRight', 'folded'], ['ArrowRight', 'open'], ['ArrowLeft', 'folded']]) {
+    for (const [key, want] of [['ArrowRight', 'folded'], ['ArrowRight', 'open']]) {
       await p.key(key); await becomes(async () => (await look(p, ids, 'root')).fold, want, key + ' chooses ' + want);
     }
-    // ← at latest plus unread leaves for the outline, and the dossier stays as it is.
+    // The first ← leaves for the outline with all of the dossier still shown.
     await p.key('ArrowLeft');
-    await until(() => p.evaluate("Boolean(document.activeElement.closest('#outline'))"), 'another ← moves into the outline');
-    assert.equal((await look(p, ids, 'root')).fold, 'folded', 'leaving the dossier at latest plus unread, not its header alone');
+    await until(() => p.evaluate("Boolean(document.activeElement.closest('#outline'))"), 'the first ← moves into the outline');
+    assert.equal((await look(p, ids, 'root')).fold, 'open', 'the dossier stays open when the outline takes the keys');
+    await dossierToggle(p, 'laptop', ids.root);
+    await becomes(async () => (await look(p, ids, 'root')).fold, 'folded', 'the chevron shows latest plus unread');
     await control({ method: 'stack_act', sender: facts.actor, kind: 'message.fold', message_id: ids.reply,
       operation_id: topic + '-saved-fold', args: { folded: true } });
     await until(async () => (await actsOf(topic, ids.reply))?.folded === true, 'the quiet reply has a saved personal fold');
@@ -3232,8 +3238,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await shot(p, 'stack-headers-away-' + name + '-' + device);
       }
       // Folding and reopening must retain a usable card and title, including a loaded root.
-      await keyTo(p, ids.root); await p.key('ArrowLeft');
+      await dossierToggle(p, device, ids.root);
       await becomes(async () => (await look(p, ids, 'root')).fold, 'folded', 'the loaded stack folds to latest plus unread');
+      await keyTo(p, ids.root);
       await p.key('ArrowRight');
       await becomes(async () => (await look(p, ids, 'root')).fold, 'open', 'the loaded stack reopens');
       assert.ok(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.root))}).clientHeight > 96`), 'the reopened root has its scrolling viewport');
@@ -3241,7 +3248,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  await check('reading stacks plain arrows change the stack before leaving for a siderail, and leave writing alone', async () => {
+  await check('reading stacks Left reaches the visible outline before folding, Right opens before crossing panes, and writing keeps its keys', async () => {
     for (const device of Object.keys(DEVICES)) {
       const topic = 'stack-plain-arrows-' + device;
       const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'A stack for the arrow keys.' }],
@@ -3270,19 +3277,26 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await p.evaluate("document.getElementById('new-message').focus()");
       await p.key('ArrowDown');
       assert.equal(await p.evaluate("document.activeElement.matches('.stack-toggle') ? document.activeElement.closest('.reply-stack').dataset.stack : null"), ids.root, 'Down from the page header starts at the first open dossier, not its original message or a remembered reply');
-      await keyTo(p, ids.two);
-      await p.key('ArrowLeft'); await state('folded');
-      assert.equal(await focusedOn(p), ids.two, 'a still-visible reply retains the keys');
-      await p.key('ArrowRight'); await state('open');
-      await keyTo(p, ids.kept);
-      await p.key('ArrowLeft'); await state('folded');
-      assert.deepEqual((await look(p, ids, 'root')).rows, ['kept', 'two'], 'latest plus unread keeps the starred read reply');
-      assert.equal(await focusedOn(p), ids.kept, 'a starred reply stays in view and retains the keys');
-      await p.key('ArrowRight'); await state('open');
-      await keyTo(p, ids.one);
-      await p.key('ArrowLeft'); await state('folded');
-      assert.equal(await focusedOn(p), ids.root, 'folding away a read reply returns the keys to its header');
-      // The chevron itself has the same arrows as a message, with no second pane move.
+      if (device === 'laptop') {
+        for (const reply of [ids.two, ids.kept, ids.one]) {
+          await keyTo(p, reply);
+          await p.key('ArrowLeft');
+          assert.equal(await inPane('#outline'), true, 'the first Left moves from the reply to the outline');
+          await state('open');
+          await p.key('ArrowRight');
+          assert.equal(await focusedOn(p), reply, 'Right returns to the same reply');
+        }
+        await dossierToggle(p, device, ids.root); await state('folded');
+      } else {
+        for (const [reply, after] of [[ids.two, ids.two], [ids.kept, ids.kept], [ids.one, ids.root]]) {
+          await keyTo(p, reply);
+          await p.key('ArrowLeft'); await state('folded');
+          assert.deepEqual((await look(p, ids, 'root')).rows, ['kept', 'two'], 'latest plus unread keeps the starred read reply');
+          assert.equal(await focusedOn(p), after, 'folding keeps the visible reply or returns to its header');
+          if (reply !== ids.one) { await p.key('ArrowRight'); await state('open'); }
+        }
+      }
+      // Right on the chevron still opens in place.
       for (let step = 0; step < 12 && !await p.evaluate("document.activeElement.matches('.stack-toggle')"); step++) await p.key('Tab');
       assert.equal(await p.evaluate("document.activeElement.matches('.stack-toggle')"), true, 'Tab reaches the chevron');
       await p.key('ArrowRight'); await state('open');
@@ -3370,23 +3384,24 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await assertState('open',all,true);
         assert.equal(await said(p),'Original message and every reply shown');
         assert.equal(await readerOn(p),null,'choosing Open its stack opens no Reader');
-        assert.deepEqual(await stackItems(),['Fold its stack←'],'at all messages, ⋯ offers Fold its stack and no Open');
+        assert.deepEqual(await stackItems(),['Fold its stack'],'at all messages, ⋯ offers Fold its stack without a Left shortcut');
         await choose(p,device,'Fold its stack');
         await assertState('folded',['two','five','six'],false);
         assert.equal(await said(p),'Latest and unread replies shown');
         assert.equal(await readerOn(p),null,'choosing Fold its stack opens no Reader');
-        // → and ← step between the two; ← at latest plus unread leaves for the outline, the dossier as it was.
+        // → opens the whole dossier. The first ← goes to the outline with it still open.
         await keyTo(p,ids.root);
         await p.key('ArrowRight');
         await assertState('open',all,true);
         await p.key('ArrowLeft');
-        await assertState('folded',['two','five','six'],false);
-        await p.key('ArrowLeft');
-        await until(() => p.evaluate("Boolean(document.activeElement.closest('#outline'))"),'← at latest plus unread moves into the outline');
-        await assertState('folded',['two','five','six'],false);
+        await until(() => p.evaluate("Boolean(document.activeElement.closest('#outline'))"),'the first ← moves into the outline');
+        await assertState('open',all,true);
         await p.key('ArrowRight');
         assert.equal(await focusedOn(p),ids.root,'→ from the outline comes back to the same dossier');
+        await dossierToggle(p, device, ids.root);
+        await assertState('folded',['two','five','six'],false);
         // ⌘Z puts back each step, and only those two states.
+        await keyTo(p, ids.root);
         await p.key('ArrowRight'); await assertState('open',all,true);
         await p.key('z',4); await assertState('folded',['two','five','six'],false);
       }
@@ -3595,8 +3610,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.deepEqual(await starsOf(other), [], 'and lists none');
     assert.ok((await starsOf(facts.actor)).includes(ids.one), 'the reader\'s stars list it');
     // Latest plus unread retains a read star, alongside the latest reply.
-    await keyTo(p, ids.root);
-    await p.key('ArrowLeft');
+    await dossierToggle(p, 'laptop', ids.root);
     await becomes(async () => (await look(p, ids, 'root')).rows, ['one','three'], 'latest plus unread keeps the starred read reply visible');
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.one) + ' > .message-author > .card-star')})?.textContent`), '★', 'the starred reply shows its filled star after its author');
     // The rail's Starred: this topic's star, and a press lands on it.
@@ -5556,7 +5570,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.equal((await look(p, ids, 'root')).full, false, 'retaining my reply does not expand the original');
     await keyTo(p, ids.root); await p.key('ArrowRight');
     await becomes(async () => (await look(p, ids, 'root')).fold, 'open', 'I explicitly open the whole stack');
-    await p.key('ArrowLeft');
+    await dossierToggle(p, 'laptop', ids.root);
     await becomes(async () => (await look(p, ids, 'root')).rows, ['answer'], 'folding to latest/unread again clears the temporary retention');
     assert.deepEqual(p.errors, []);
     await p.close();

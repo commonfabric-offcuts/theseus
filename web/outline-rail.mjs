@@ -42,7 +42,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, arrange, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, arrange, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -630,12 +630,12 @@ export class OutlineRail {
     } finally { outcome.asking = false; }
   }
   // Opens or folds one outcome, from its disclosure or the existing keys.
-  setOpen(outcome, open) {
+  setOpen(outcome, open, { load = true } = {}) {
     if (this.isOpen(outcome.id) === open && !this.filter) return;
     const run = this.run;
     this.opened.set(outcome.id, open); this.filter = null;
     this.paint();
-    if (open) Promise.resolve(this.loadTopics(outcome)).then(() => { if (run === this.run) this.paint(); });
+    if (open && load) Promise.resolve(this.loadTopics(outcome)).then(() => { if (run === this.run) this.paint(); });
   }
   // Opens or folds every outcome (⇧⌘→ ⇧⌘←), including those loaded later.
   // Folded, the keys that were on a topic go to its outcome.
@@ -781,13 +781,12 @@ export class OutlineRail {
       if (outcome) {
         // Coming from the feed chooses its Topic, even after folding this
         // outcome or filtering it away. Keep the other outcomes as they are.
-        if (!this.isOpen(outcome.id) || outcome.li.hidden) this.setOpen(outcome, true);
+        if (!this.isOpen(outcome.id) || outcome.li.hidden) this.setOpen(outcome, true, { load: false });
         const row = [...outcome.topics.querySelectorAll('a[data-topic-id]')].find(el => el.dataset.topicId === topic.id);
-        const group = row?.closest('details.topic-group');
-        if (group) group.open = true;
+        revealTopicGroup(row?.closest('details.topic-group'));
       }
     }
-    return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null);
+    return this.tree.focus(reading ? row => row.el.getAttribute('aria-current') === 'page' : null, { ring: reading });
   }
   // The phone's drawer opens (rail-drawer.mjs): on the outline's own place, ringed while the person's choice stands.
   drawerOpened() { return this.tree.show(); }

@@ -60,8 +60,8 @@ shell.extend((doc, win) => {
   // the feed, and in the messages (and from the page itself, while there are
   // messages to light and no sheet over them, under which the page is inert
   // and the arrows go to the sheet). The messages' arrows are theirs alone (↑
-  // and ↓ move between them, ← and → switch a stack and leave only for a rail
-  // on screen; on a dossier's title bar glyphs ← and → go along the title bar,
+  // and ↓ move between them, ← goes to the outline when shown, and → opens a
+  // stack before going to the right rail; on a dossier's title bar glyphs ← and → go along the title bar,
   // panes.mjs, messagesSideways), and so are ↑ and ↓ from the page itself, which light one; any
   // other arrow the panes' keys leave unused (↑ from the header's top row, ←
   // or → from nothing or past a row's end with no pane on screen that way)

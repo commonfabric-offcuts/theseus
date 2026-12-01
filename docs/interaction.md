@@ -315,10 +315,12 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
 - **Between the panes.** → on a topic, on a pencil, or on a row that
   opens nothing moves into the messages, onto the message last lit there, else the oldest one not read (just above the New
   line), else the first in view; ↑ and ↓ then move the light, and Return
-  opens the Reader. On a stack, → opens it to every message and ← folds it
-  to latest plus unread first. Another → when fully open goes to the right
-  rail; another ← at latest plus unread goes to the outline. On a message without replies they go
-  straight to those rails. The outline lands on the row of the place being read. In the right rail ↑ and ↓
+  opens the Reader. On a stack, → opens it to every message. Another → goes to
+  the right rail when it is visible. The first ← goes straight to the visible
+  outline and keeps the dossier open. With the outline hidden, ← folds to
+  latest plus unread. The chevron folds the dossier in either layout. On a
+  message without replies the arrows go straight to the visible rails. The
+  outline lands on the row of the place being read. In the right rail ↑ and ↓
   move between its sections and their rows, and → and ← open and fold as in
   the outline: → opens a folded section or goes to its first row, ← folds an
   open one and goes from a row to its section, and ← on a folded section

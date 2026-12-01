@@ -25,6 +25,7 @@ import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, renameInput, shownSelected, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, dossierOf } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
+import { feedKey } from './panes.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { revealSelection } from './reveal.mjs';
 import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } from './reactions.mjs';
@@ -1006,8 +1007,7 @@ export class StackFeed {
         this.split(source, { anchorId: item.id });
       } });
   }
-  // → and ← on a message: a step of its stack's fold. False at either end
-  // lets the pane navigation take the same key to the adjacent siderail.
+  // Step its stack's fold. False at either end leaves the key to the panes.
   fold(entry, way) {
     const found = stackOf(this.list, entry);
     if (!found?.section || !found.stack.replies.length) return false;
@@ -1489,8 +1489,8 @@ export class StackFeed {
       return act;
     });
   }
-  // Stack keys on a message or its chevron, never in writing. Plain arrows
-  // open/fold first; the pane's document listener handles the boundary.
+  // Stack keys on a message or its chevron, never in writing. Left takes the
+  // visible outline first; Right opens the stack before it crosses panes.
   key(event) {
     const at = this.doc.activeElement;
     if (writing(at) || at?.closest?.('input, textarea, select, [contenteditable]') ||
@@ -1508,6 +1508,8 @@ export class StackFeed {
     // These commands change records or their fold, not the reading destination.
     // At a fold boundary the pane owner confirms any navigation separately.
     if (action === 'right' || action === 'left') {
+      if (action === 'left' && this.doc.documentElement?.hasAttribute('data-rails') &&
+          feedKey(event, this.doc, this.navigate)) return;
       if (this.fold(entry, action === 'right' ? 'open' : 'fold')) event.preventDefault();
       return;
     }
