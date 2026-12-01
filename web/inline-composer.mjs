@@ -132,20 +132,21 @@ export class InlineComposer {
     const putBack = () => { if (this.sheet?.classList.contains('notebook-mode')) return; this.bar.fold(); this.sheet?.close(); };
     if (!cardReply) document.querySelector('#new-message-close')?.addEventListener('click', putBack);
     this.sheet?.addEventListener('cancel', event => { if (!event.defaultPrevented) this.bar.fold(); });
-    // Every close of the sheet folds the composer back to its line. The focus
-    // goes to New message only when the sheet closing is the one New message
-    // popped up: a Notebook page in the sheet (notebook-sheet.mjs) gave the
-    // focus back to what opened it as it closed, and this event, a frame
-    // later, leaves it there, or wherever a key pressed since has moved it.
+    // A pencil opening restores focus to its trigger, usually New message.
+    // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.sheet.open) return; // A newer opening owns a delayed close event.
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
+      const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
-      if (popped && !sending) document.querySelector('#new-message')?.focus({ preventScroll: true });
+      if (popped && !sending) {
+        const opener = returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus : document.querySelector('#new-message');
+        opener?.focus({ preventScroll: true });
+      }
     });
     // Only a press that starts and ends on the sheet's backdrop puts it back.
     let outside = false;
@@ -531,11 +532,12 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
-  pop(kind) {
+  pop(kind, { returnFocus = null } = {}) {
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
+    this.popReturnFocus = returnFocus;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     this.noteTarget = '';
     this.chooseKind?.(kind ?? this.defaultKind());

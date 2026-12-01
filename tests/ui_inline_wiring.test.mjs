@@ -245,6 +245,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       problems: null, releases: [], relevant_versions: { checks: 0, workspace: 1 } };
     // An outcome that homes and uses no skill or tool, as Core answers for one (docs/skills-and-tools.md).
     if (name === 'tools') return { instance_id: 'fixture', workspace_id: args.workspace_id, own: [], used: [], offer: [], reader_may_use: false };
+    if (name === 'dossier_tag_names') return { instance_id: 'fixture', workspace_id: args.workspace_id, items: [], next_cursor: null };
     return { instance_id: 'fixture', items: [], next_cursor: null };
   }, command: async envelope => { calls.push({ kind: envelope.kind, envelope }); return { recorded: true }; } };
   const editor = { key: 'inline', dirty: true, submissions: [], draft: { body: 'kept', addressees: [], attachments: [], caret: { start: 0, end: 0 } }, context: { kind: 'reply', topicId: 't1', sourceRef: { kind: 'topic', id: 't1' } } };
@@ -5416,7 +5417,8 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
   await f.initialize();await drain();
   assertOutcomeTeamHeader(f);
   const ids=f.get('outcome-page').children.map(node=>node.id);
-  assert.deepEqual(ids,['outcomes-status','retry-workspaces','team-invite','outcome-references','page-here','topic-navigation','outcome-tools','outcome-standing','outcome-purpose','target-panel','pipeline-line','also-waiting','loop-panel','problems-panel']);
+  assert.deepEqual(ids,['outcomes-status','retry-workspaces','team-invite','outcome-references','page-here','topic-navigation','outcome-aside','outcome-standing','outcome-purpose','target-panel','pipeline-line','also-waiting','loop-panel','problems-panel']);
+  assert.ok(f.get('outcome-page').children.find(node=>node.id==='outcome-aside').children.includes(f.get('outcome-tools')));
   assert.equal(f.get('new-topic').children[0]?.id,pencil.id);
   assert.notEqual(f.get('new-topic').children[0],pencil);
   assert.equal(f.get('new-topic').getAttribute('aria-label'),'New topic');
@@ -8157,7 +8159,7 @@ test('923 actual commit refresh leaves unrelated private work alone and refreshe
   const { f, calls, changes, add } = scopedOutcome923(), live = stream(); f.useLive(live);
   await f.initialize(); await drain(); calls.length = changes.length = 0;
   add('actor', 'draft', 'private-draft'); await commit(live, 10);
-  const lists = new Set(['workspaces', 'workspace', 'workspace_topics', 'conversation', 'workspace_members', 'outcome_checks', 'outcome_light', 'tools', 'memory_items', 'pipeline_row', 'stars', 'memory_stars']);
+  const lists = new Set(['workspaces', 'workspace', 'workspace_topics', 'conversation', 'workspace_members', 'outcome_checks', 'outcome_light', 'tools', 'memory_items', 'pipeline_row', 'stars', 'memory_stars', 'dossier_tag_names']);
   assert.deepEqual(calls.filter(call => lists.has(call.name)), [], 'a private writing key changes none of these lists');
   assert.equal(changes.length, 2, 'both exact scopes are checked');
   calls.length = 0;
@@ -8165,7 +8167,8 @@ test('923 actual commit refresh leaves unrelated private work alone and refreshe
   assert.deepEqual(calls.filter(call => lists.has(call.name)).map(call => call.name).sort(), ['outcome_checks', 'outcome_light']);
   calls.length = 0;
   add('actor', 'acts', 't1'); await commit(live, 12);
-  assert.deepEqual(calls.filter(call => lists.has(call.name)).map(call => call.name), ['stars'], 'personal dossier changes refresh their actual star owner, once');
+  assert.deepEqual(calls.filter(call => lists.has(call.name)).map(call => call.name).sort(), ['dossier_tag_names', 'stars'],
+    'personal dossier changes refresh the tag list and the actual star owner, once each');
 });
 
 test('923 scoped access refusal hides the outcome and its cards, and a later permitted change recovers', async () => {
