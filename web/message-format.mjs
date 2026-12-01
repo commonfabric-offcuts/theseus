@@ -1009,6 +1009,10 @@ export const drawnText = host => DRAWN.get(host);
 const REVISIONS = new WeakMap();
 export const drawnRevision = host => REVISIONS.get(host);
 
+export function literalTextAt(doc, text, offset) {
+  return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
+}
+
 // Literal labels keep their marks and links. Notebook display titles opt in
 // only to code/fences, using the same readers and source map as message words.
 export function literalWords(host, text, revision, { fences = false } = {}) {

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet } from '../web/dossier-cover.mjs';
-import { parseReleaseChart } from '../web/release-chart.mjs';
+import { parseReleaseChart, releaseChartQuoteSpan } from '../web/release-chart.mjs';
+import { sourcePosition } from '../web/message-format.mjs';
 
 const deployed = Date.UTC(2026, 10, 30, 15, 30);
 const row = (release, extra = {}) => ({ release, deployed_ms: deployed + release * 60000,
@@ -28,6 +29,35 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
     snapshot([row(1, { items: [{ number: 5, title: 'Thing', first_build_ms: deployed + 999999 }] })]),
   ]) assert.equal(parseReleaseChart(JSON.stringify(value)), null);
   assert.equal(parseReleaseChart('{"version":1'), null);
+});
+
+test('both release plots and the surrounding prose point into the saved cover', () => {
+  const doc = miniDocument();
+  doc.getSelection = () => null;
+  const svg = doc.createElementNS;
+  doc.createElementNS = (namespace, tag) => {
+    const node = svg(namespace, tag), set = node.setAttribute.bind(node);
+    node.setAttribute = (name, value) => {
+      set(name, value);
+      if (name === 'class') node.className = value;
+      if (name === 'data-release') node.dataset.release = value;
+    };
+    return node;
+  };
+  const passage = 'Release 1 · Live at noon · #1 Read the chart 🧭';
+  const data = JSON.stringify(snapshot());
+  const stands = 'Before 🧭\n\n```theseus-chart\n' + data + '\nRelease passages\n' + passage + '\n```\n\nAfter.';
+  const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, { nameOf: id => id });
+  const words = cover.querySelector('.cover-stands');
+  const points = cover.querySelectorAll('.release-chart-stop');
+  assert.equal(points.length, 2);
+  const [gap, lead] = points.map(releaseChartQuoteSpan);
+  assert.equal(gap.span, lead.span);
+  assert.equal(stands.slice(lead.span.start, lead.span.end), passage);
+  assert.equal(points[0].getAttribute('aria-label'), passage);
+  const leading = words.children[0], trailing = words.children.at(-1);
+  assert.equal(sourcePosition(leading, 0), 0);
+  assert.equal(sourcePosition(trailing, 2), stands.indexOf('After.'));
 });
 
 test('a cover draws capped values and a median from one inert release snapshot', () => {

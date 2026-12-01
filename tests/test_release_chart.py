@@ -175,6 +175,26 @@ class ReleaseChartTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Keep one'):
             update_stands(updated + '\n\n```theseus-chart\n{}\n```', data)
 
+    def test_saved_release_passages_share_the_chart_snapshot_and_budget(self):
+        releases = [{'release': i, 'deployed_ms': i * MINUTE_MS, 'gap_minutes': 1.5,
+                     'median_10_minutes': 2, 'lead_minutes': 8, 'items': [
+                         {'number': i, 'title': 'Read  “field” notes\nwith 🧭', 'review_rounds': 2,
+                          'first_build_ms': 0}]} for i in range(1, 41)]
+        chart = {'version': 4, 'kind': 'dev_releases', 'gap_cap_minutes': 60, 'lead_cap_minutes': 120,
+                 'releases': releases, 'projected_at_ms': 41 * MINUTE_MS, 'projected': []}
+        text = update_stands('Intro 🧭.', chart)
+        data = json.loads(text.splitlines()[3])
+        passages = text.split('\nRelease passages\n')[1].splitlines()[:-1]
+        self.assertEqual(len(data['releases']), 40)
+        self.assertEqual(len(passages), 40)
+        self.assertTrue(passages[0].startswith('Release 1 · Since previous release '))
+        self.assertNotIn('UTC', passages[0])
+        self.assertIn('Since previous release 1.5 min · Lead time 8 min · Audit: 2 rounds', passages[0])
+        self.assertIn('#1 Read “field” notes with 🧭', passages[0])
+        self.assertEqual(update_stands(text, chart), text)
+        newest = update_stands('Intro 🧭.', dict(chart, releases=releases[-1:]))
+        self.assertEqual(update_stands(text, chart, limit=len(newest)), newest)
+
     def test_a_timestamp_only_refresh_preserves_a_trimmed_forecast_and_its_prose(self):
         releases = [{'release': number, 'title': 'From the field'} for number in range(1, 4)]
         chart = {'version': 3, 'releases': releases, 'projected_at_ms': 100,

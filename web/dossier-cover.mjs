@@ -16,7 +16,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inlineNodes, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverSectionNodes, coverDisclosure } from './cover-sections.mjs';
@@ -428,7 +428,9 @@ export function coverSheet(doc, cover, context, previous = null) {
   }
   if (cover.stands) {
     const words = element(doc, 'span', 'cover-words cover-stands');
-    const nodes = literalHTMLNodes(cover.stands, doc, releaseChart);
+    const nodes = literalHTMLNodes(cover.stands, doc,
+      (source, doc, offset) => releaseChart(source, doc, quote && !ctx.readOnly ? offset : null),
+      quote ? literalTextAt : undefined);
     // Cover fences retain their literal surrounding text, including LF.
     // Without a rendered fence, ordinary cover prose uses the existing formatting.
     if (!nodes.some(node => ['html-block', 'html-source', 'dev-release-charts'].some(name => node.classList?.contains(name)))) {
