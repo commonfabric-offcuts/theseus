@@ -75,6 +75,13 @@ def _delta(message, kind, prior, revision):
             "before_revision": revision, "after_revision": revision + 1}
 
 
+def _trash_placement(db, actor, message):
+    root = message["id"]
+    aside, revision = _snapshot(db, actor, root, "aside")
+    return {"aside": aside, "aside_revision": revision,
+            "order": dossier_order.stored_rank(db, actor, message["topic_id"], root)}
+
+
 def _starred_members(db, actor, root):
     # Walk only the selected dossier's visible descendants, including joins.
     return db.execute(
@@ -236,7 +243,9 @@ class DossierBatch:
             _revision({"trash_revision": target["revision"]}, "trash_revision", revision)
             if prior["trashed"]:
                 return []
-            return [(message, _delta(message, act, prior, revision), {"trashed": True})]
+            delta = _delta(message, act, prior, revision)
+            delta["previous_placement"] = _trash_placement(db, actor, message)
+            return [(message, delta, {"trashed": True})]
 
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
@@ -334,7 +343,7 @@ class DossierBatch:
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 if roots.root(root) != root:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
-                if forward["act"] == "stack.aside" and _placed_after(db, actor, root, forward["acts_version"]):
+                if forward["act"] in ("stack.aside", "stack.trash") and _placed_after(db, actor, root, forward["acts_version"]):
                     raise Refusal("REVISION_CONFLICT", "The dossier was placed again after this batch")
                 plans.append((root, self._plan_batch_undo(db, actor, topic, message, change["acts"], roots, tag_limit)))
             except Refusal as error:
@@ -385,6 +394,8 @@ class DossierBatch:
                 _revision({"fold_revision": retained["revision"]}, "fold_revision", revision)
             if kind == "aside" and dossier_order.stored_rank(db, actor, topic["id"], mid) != change["order"]:
                 raise Refusal("REVISION_CONFLICT", "The dossier order changed after this batch")
+            if kind == "trash" and _trash_placement(db, actor, message) != change["previous_placement"]:
+                raise Refusal("REVISION_CONFLICT", "The dossier placement changed while it was in Trash")
             plan.append((message, change, None))
         return plan
 

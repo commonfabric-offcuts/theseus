@@ -66,6 +66,13 @@ class DossierBatchTrashTest(StackCase):
             self.assertEqual(len(settle.call_args.args[2]), 4)
         result = self.committed(forward)
         self.assertLess(result["acts_before"], result["acts_version"])
+        for change, prior in zip(result["changes"], placements):
+            saved = change["acts"][0]["previous_placement"]
+            self.assertEqual(saved, {
+                "aside": {"through": prior["through"]},
+                "aside_revision": prior["aside_revision"],
+                "order": {"key": prior["order_key"], "tie": prior["order_tie"], "entry_key": prior["order_entry_key"]},
+            })
         self.assertEqual(result["cleared_new"], [
             {"message_id": first, "through": through_first, "deliveries": 2, "marks": 1},
             {"message_id": second, "through": through_second, "deliveries": 2, "marks": 0},
@@ -126,6 +133,46 @@ class DossierBatchTrashTest(StackCase):
         self.assertEqual(self.pending(root), [])
         self.assertEqual(self.position(root)["trash_revision"], 1)
         self.assertNotIn("acts_version", result)
+
+    def test_reply_that_changes_an_archived_place_in_trash_refuses_all_undo(self):
+        other, archived = self.post(), self.post()
+        self.committed(self.act("stack.place", archived, {"key": 100}))
+        through = self.target(archived)["through"]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": archived},
+                                    {"aside_revision": 0}))
+        prior = self.position(archived)
+        self.assertEqual((prior["below"], prior["order_key"]), (True, 100))
+        forward = self.trash([self.target(other, through), self.target(archived, through)])
+        self.committed(forward)
+        later = self.post(reply_to=archived)
+        moved = self.position(archived)
+        self.assertTrue(moved["trashed"])
+        self.assertNotEqual(moved["order_key"], prior["order_key"])
+        self.assertTrue(self.pending(later))
+        before = self.reading_state()
+
+        receipt = self.command("stack.batch_undo", {}, {"topic_id": "t1", "operation_id": forward["operation_id"]})
+        self.rejected(receipt, "BATCH_REFUSED")
+        self.assertEqual([(each["message_id"], each["code"]) for each in receipt["error"]["details"]["refusals"]],
+                         [(archived, "REVISION_CONFLICT")])
+        self.assertEqual(self.reading_state(), before)
+        self.assertTrue(self.pending(later))
+        self.assertTrue(self.position(other)["trashed"])
+        self.assertEqual(self.position(archived)["order_key"], moved["order_key"])
+
+    def test_undo_trash_checks_the_aside_revision_even_when_rank_is_unchanged(self):
+        root = self.post()
+        target = self.target(root)
+        forward = self.trash([target])
+        self.committed(forward)
+        prior = self.position(root)
+        self.committed(self.command("stack.aside", {"through": target["through"]}, {"message_id": root},
+                                    {"aside_revision": 0}))
+        self.assertEqual(self.position(root)["order_key"], prior["order_key"])
+        receipt = self.command("stack.batch_undo", {}, {"topic_id": "t1", "operation_id": forward["operation_id"]})
+        self.rejected(receipt, "BATCH_REFUSED")
+        self.assertEqual(receipt["error"]["details"]["refusals"][0]["code"], "REVISION_CONFLICT")
+        self.assertTrue(self.position(root)["trashed"])
 
     def test_failure_after_settlement_rolls_back_deliveries_marks_and_places(self):
         first, second = self.post(), self.post()
