@@ -157,7 +157,7 @@ class HTTPContractTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw), {"instance_id": "new-test", "actor": "test-owner", "actor_kind": "human",
                                          "limits": {"body_utf8_bytes": 1048576, "recipients": 32},
-                                         "authority": self.store.authority})
+                                         "authority": self.store.authority, "build": self.server.build.stamp})
 
     def test_bootstrap_says_whether_the_reader_is_a_person_or_an_agent_and_refuses_anything_else(self):
         # The page folds a message between others only for a person (docs/attention.md).

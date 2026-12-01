@@ -171,9 +171,9 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   // A topic with an agent's message and the person's own message after it; answered: and an agent's reply to
   // the person's, which makes theirs the head of a stack, shown as one row (docs/reply-stacks.md).
   const edited = async (topic, answered = false) => seed(topic, [
-    ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'An agent says where the work stands.' }],
-    ['mine', { sender: 'person', body: 'My own words, as I sent them.' }],
-    ...(answered ? [['reply', { sender: 'aim-core', reply_to: 'mine', addressees: [facts.actor], body: 'The agent answers my words.' }]] : []),
+    ['theirs', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'An agent says where the work stands.', divergence_reason: 'Separate source for the agent’s message menu.' }],
+    ['mine', { sender: 'person', body: 'My own words, as I sent them.', divergence_reason: 'Separate source for the person’s edit.' }],
+    ...(answered ? [['reply', { sender: 'aim-core', reply_to: 'mine', addressees: [facts.actor], body: 'The agent answers my words.', reply_without_quote: 'The fixture needs an answer in the person’s dossier.' }]] : []),
   ]);
   // The Reader's ⋯, and Edit in it.
   const readerMenu = async p => {
@@ -1266,7 +1266,12 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await press(p, device, '#rail-open');
       await until(() => railOpen(p), 'phone: the drawer opens').catch(error => explained(p, error));
     }
-    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(outlineRow(id))}))`), `the outline names ${id}`);
+    const disclosure = '#outline [data-workspace-id="w1"] .ol-disclosure[aria-expanded="false"]';
+    if (await p.evaluate(`Boolean(document.querySelector(${JSON.stringify(disclosure)}))`)) {
+      await centre(p, disclosure);
+      await press(p, device, disclosure);
+    }
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(outlineRow(id))})?.getClientRects().length)`), `the outline shows ${id}`);
     await centre(p, outlineRow(id));
     await press(p, device, outlineRow(id));
   };
@@ -1324,10 +1329,13 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   const restartOn = async (web = null, p = null) => {
     if (p) await watchRestart(p);
     await control({ method: 'server_stop' });
-    if (p) await until(async () => (await contactOf(p))?.live === false, 'the page hears the server go');
-    const restarted = await control({ method: 'server_start', ...(web ? { web } : {}) });
-    assert.equal(restarted.origin, facts.origin, 'the server is back at the same address');
-    facts.token = restarted.token;
+    try {
+      if (p) await until(async () => (await contactOf(p))?.live === false, 'the page hears the server go');
+    } finally {
+      const restarted = await control({ method: 'server_start', ...(web ? { web } : {}) });
+      assert.equal(restarted.origin, facts.origin, 'the server is back at the same address');
+      facts.token = restarted.token;
+    }
     if (p) {
       let last = null;
       await until(async () => { last = await contactOf(p); return last?.live === true && !last.unreached && last.notices.length === 0; }, 'the page reaches the server again', 15000)
@@ -1343,16 +1351,27 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   };
   const twoTopics = async (name) => {
     const ids = await edited(name);
-    const there = await seed(name + '-away', [['note', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Another topic, open first.' }]]);
+    const there = await seed(name + '-away', [['note', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Another topic, open first.', divergence_reason: 'Separate source for the starting page.' }]]);
     return { topic: name, away: name + '-away', ids, there };
   };
-  // Each run of app.mjs the page asks the server for from here on (a move in place imports app.mjs?place=N), by its
-  // address: what the browser sent, so a run the server then refuses is listed too.
-  const runsAsked = p => {
-    const run = url => /\/app\.mjs\?place=/.test(url);
-    if (engine === 'webkit') { const asked = []; p.pw.on('request', request => { if (run(request.url())) asked.push(new URL(request.url()).pathname); }); return () => asked; }
-    const from = p.network.length;
-    return () => p.network.slice(from).filter(e => e.method === 'Network.requestWillBeSent' && run(e.params.request.url)).map(e => new URL(e.params.request.url).pathname);
+  // Observe the loader itself: a warm run can use cached bytes and emit no request.
+  // Keep the observations across a document reload so a failed old run cannot go unnoticed.
+  const runsAsked = async p => {
+    const from = await p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => {
+      const key = 'native-observed-app-runs';
+      if (!window.observingAppRuns) {
+        const load = shell.load;
+        shell.load = function (place, cached) {
+          const runs = JSON.parse(sessionStorage.getItem(key) ?? '[]');
+          runs.push([this.build, cached]);
+          sessionStorage.setItem(key, JSON.stringify(runs));
+          return load.call(this, place, cached);
+        };
+        window.observingAppRuns = true;
+      }
+      return JSON.parse(sessionStorage.getItem(key) ?? '[]').length;
+    })`);
+    return () => p.evaluate(`JSON.parse(sessionStorage.getItem('native-observed-app-runs') ?? '[]').slice(${from})`);
   };
   const PHONES = [320, 375, 390];
   const sized = async (p, device, width) => { if (device === 'phone' && width !== 390) await p.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true }); };
@@ -1392,11 +1411,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         await sized(p, device, width);
         const first = await pageBuild(p);
         await p.evaluate('(window.sameDocument = true)');
-        const inPlace = runsAsked(p);
+        const inPlace = await runsAsked(p);
         await moveTo(p, device, topic);
         await arrived(p, topic, ids.mine);
         assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width}: on one build the move is made in place, with no load`);
-        assert.deepEqual(inPlace(), [`/b/${first}/app.mjs`], `${width}: by one run of app.mjs, under the page's own build`);
+        assert.deepEqual(await inPlace(), [[first, true]], `${width}: by one cacheable run of app.mjs on the page's own build`);
         assert.equal(await moveNotice(p), '', `${width}: and nothing is said`);
         // Writing in the composer, saved, before the deploy.
         const words = `Written before the deploy (${width}).`;
@@ -1406,11 +1425,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         await p.evaluate('document.activeElement?.blur()');
         // Each width's page opened on the build the server served; the deploy is to the other one.
         onNext = !onNext; await restartOn(onNext ? next : null, p);
-        const across = runsAsked(p);
+        const across = await runsAsked(p);
         await moveTo(p, device, away);
         await arrived(p, away, there.note);
         const served = await servedBuild();
-        assert.deepEqual(across(), [], `${width}: the move read the build and loaded, asking the server for no run of the page's old build`);
+        assert.deepEqual(await across(), [], `${width}: the move read the build and loaded, starting no run of the page's old build`);
         assert.equal(await p.evaluate('window.sameDocument === true'), false, `${width}: across builds the move loads the place afresh, never running another build's code in this document`);
         assert.ok(served && first && served !== first, `${width}: the server serves another build than the page first had`);
         assert.equal(await pageBuild(p), served, `${width}: the page loaded runs the server's build`);
@@ -1431,6 +1450,57 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         assert.deepEqual(p.errors, []);
         await p.close();
       }
+    } finally {
+      await restartOn(null);
+      rmSync(path.dirname(next), { recursive: true, force: true });
+    }
+  });
+
+  await check('reading edit build a restart between the move’s build check and bootstrap loads the new build, keeps the draft, and Back and Forward work', async () => {
+    const next = anotherBuild();
+    try {
+      const { topic, away, ids, there } = await twoTopics('edit-build-bootstrap-race');
+      const p = await open('edit-build-bootstrap-race', 'laptop', away, there.note, EDIT_FAULTS);
+      const first = await pageBuild(p);
+      const words = 'Writing saved before the restart during a topic switch.';
+      await into(p, 'laptop', '#inline-writing-body');
+      await p.send('Input.insertText', { text: words });
+      await until(() => p.evaluate(`document.querySelector('#inline-save-state').textContent.startsWith('Saved to Theseus')`), 'the draft is saved');
+      await p.evaluate('document.activeElement?.blur()');
+      const runs = await runsAsked(p);
+      // Let the real server answer. Hold only the delivery of that answer to
+      // the shell until the fixture has restarted at the same address.
+      await p.evaluate(`import('/in-place-navigation.mjs').then(({ shell }) => {
+        window.sameDocument = true;
+        const served = shell.served;
+        shell.served = async () => {
+          const build = await served();
+          return new Promise(resolve => {
+            window.checkedBuild = build;
+            window.resumeMove = () => resolve(build);
+          });
+        };
+        return true;
+      })`);
+      await moveTo(p, 'laptop', topic);
+      await until(() => p.evaluate('typeof window.resumeMove === "function"'), 'the build answer is held');
+      assert.equal(await p.evaluate('window.checkedBuild'), first, 'the move has the old build answer');
+      await restartOn(next);
+      const nextStamp = await servedBuild();
+      assert.notEqual(nextStamp, first);
+      await p.evaluate('(window.resumeMove(), true)');
+      await arrived(p, topic, ids.mine);
+      assert.deepEqual(await runs(), [[first, true]], 'one cached run began with the old build answer');
+      assert.equal(await p.evaluate('window.sameDocument === true'), false, 'bootstrap replaced the old document');
+      assert.equal(await pageBuild(p), nextStamp);
+      assert.equal(await moveNotice(p), '');
+      await p.evaluate('(history.back(), true)');
+      await arrived(p, away, there.note);
+      await until(async () => await valueOf(p, '#inline-writing-body') === words, 'Back restores the saved draft');
+      await p.evaluate('(history.forward(), true)');
+      await arrived(p, topic, ids.mine);
+      assert.deepEqual(p.errors, []);
+      await p.close();
     } finally {
       await restartOn(null);
       rmSync(path.dirname(next), { recursive: true, force: true });
@@ -1607,7 +1677,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       // One move held at its read of the build while the person writes on. held: the device's copy of the words is
       // still being written as the read is answered; otherwise the device has kept them first.
       const typedWhileRead = async (how, held, words, place, look) => {
-        const runs = runsAsked(p), read = await holdBuildRead(p);
+        const runs = await runsAsked(p), read = await holdBuildRead(p);
         if (how === 'row') await moveTo(p, device, topic);
         else { await into(p, device, '#inline-writing-body'); await p.evaluate('history.back()'); }
         await read.out();
@@ -1622,7 +1692,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           .catch(error => explained(p, error));
         await until(() => p.evaluate(`location.search === ${JSON.stringify('?topic=' + place)}`), `${width} ${how}: the address names the page that stayed`);
         assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width} ${how}: nothing loaded`);
-        assert.deepEqual(runs(), [], `${width} ${how}: and no run of the page was asked for`);
+        assert.deepEqual(await runs(), [], `${width} ${how}: and no run of the page was asked for`);
         assert.equal(await valueOf(p, '#inline-writing-body'), before + words, `${width} ${how}: the words are in their box`);
         // Said where the person is looking: in the New message sheet when it is open over the page, else by the topic line,
         // brought into the window (within a pixel's rounding). A back is put back by a traversal, after which the browser
@@ -1642,11 +1712,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       await typedWhileRead('row', false, `Typed as the row's move read the build (${width}).`, away, false);
       const awayWords = await typedWhileRead('row', true, ` And while the device was still writing (${width}).`, away, true);
       // Chosen again with the words safe, the move is made in place, on the page's own build.
-      const again = runsAsked(p);
+      const again = await runsAsked(p);
       await moveTo(p, device, topic);
       await arrived(p, topic, ids.mine);
       assert.equal(await p.evaluate('window.sameDocument === true'), true, `${width}: chosen again, the move is made in place`);
-      assert.deepEqual(again(), [`/b/${first}/app.mjs`], `${width}: by one run of app.mjs, under the page's own build`);
+      assert.deepEqual(await again(), [[first, true]], `${width}: by one cacheable run of app.mjs on the page's own build`);
       await typedWhileRead('back', false, `Typed as the back read the build (${width}).`, topic, false);
       await typedWhileRead('back', true, ` And while the device was still writing (${width}).`, topic, true);
       // A back with the words safe goes, in place, and the first topic's words are in its box.

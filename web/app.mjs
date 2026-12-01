@@ -31,7 +31,7 @@ import { configureCoverRefresh, firstCoverMenuItem, updateMenuItem, messageUpdat
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
-import { Api, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN } from './api.mjs';
+import { Api, repeatBusyRead, isPictureAttachment, notAnswering, unreached, answeredSince, heard, follow, notTaken, NOT_TAKEN, sessionRefused } from './api.mjs';
 import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
@@ -4606,7 +4606,14 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
-  bootstrap = await api.bootstrap();
+  const cachedRun = shell.cachedRun;
+  try { bootstrap = await api.bootstrap(); }
+  catch (error) {
+    if (!cachedRun || !sessionRefused(error)) throw error;
+    shell.leave();
+    return;
+  }
+  if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
   if (!actionTimings) {
     try {
