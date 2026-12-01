@@ -56,7 +56,7 @@ try {
   const addPage = await control({ method: 'agent_page', operation_id: 'copy-page', item_id: notebook, topic_id: 't1',
     title: 'Sample notebook', body });
   assert.equal(addPage.status, 'committed', JSON.stringify(addPage));
-  const refusalTitle = 'Long card with a title that reaches the edge of the space beside its controls';
+  const refusalTitle = 'W'.repeat(100);
   const refusalBody = 'Clipboard refusal sample line.\n\n'.repeat(300).trimEnd();
   const refusalPage = await control({ method: 'agent_page', operation_id: 'copy-refusal-page', item_id: 'copy-refusal', topic_id: 't1',
     title: 'Clipboard refusal', body: '## ' + refusalTitle + '\n\n' + refusalBody });
@@ -250,7 +250,7 @@ try {
       overflow: geometry(overflow), cards: [...title.closest('.deck-cards').querySelectorAll('.deck-card')]
         .filter(visible).map(node => [node.dataset.index, geometry(node)]) };
   });
-  const checkCardCopy = async (row, focus, take, plain, html) => {
+  const checkCardCopy = async (row, focus, take, plain, html, lines = 1) => {
     assert.equal(await cardCopy.textContent(), 'Copy text');
     const before = await cardView(row);
     assert.equal(before.titleVisible, true);
@@ -259,11 +259,15 @@ try {
     const receipt = await row.locator('.deck-copy-receipt').evaluate(label => {
       const range = document.createRange();
       range.selectNodeContents(label);
+      const titleRange = document.createRange();
+      titleRange.selectNodeContents(label.closest('.deck-card').querySelector('.deck-title'));
       const button = label.parentElement.getBoundingClientRect(), rect = label.getBoundingClientRect();
+      const titleClear = [...titleRange.getClientRects()].every(words =>
+        words.right <= rect.left || words.left >= rect.right || words.bottom <= rect.top || words.top >= rect.bottom);
       return { lines: range.getClientRects().length, extendsLeft: rect.left < button.left,
-        staysRight: Math.abs(rect.right - button.right) <= 1 };
+        staysRight: Math.abs(rect.right - button.right) <= 1, titleClear };
     });
-    assert.deepEqual(receipt, { lines: 1, extendsLeft: true, staysRight: true });
+    assert.deepEqual(receipt, { lines, extendsLeft: lines === 1, staysRight: true, titleClear: true });
     assert.equal(await row.locator('.deck-menu').evaluate(button => getComputedStyle(button).opacity), '1');
     assert.equal(await focus.evaluate(node => document.activeElement === node), true);
     assert.equal(await deck.locator('.deck-menu.said').count(), 1);
@@ -286,6 +290,12 @@ try {
     await cardCopy.waitFor();
     assert.equal(await overflow.textContent(), '⋯');
     await page.keyboard.press('Escape');
+    await pressCard(overflow);
+    await pressCard(cardCopy);
+    await receipt.waitFor();
+    await page.setViewportSize({ width: width - 1, height: 960 });
+    await receipt.waitFor({ state: 'detached' });
+    await page.setViewportSize({ width, height: 960 });
   });
   await check('another Notebook card gets its own confirmation', async () => {
     const row = deck.locator('.deck-card').nth(1);
@@ -341,6 +351,13 @@ try {
     }
     assert.deepEqual(await plainAndHTML(), clipboard);
   });
+  await check('Notebook long title stays readable during a successful copy', async () => {
+    const row = deck.locator('.deck-card').first();
+    const overflow = row.locator('.deck-menu');
+    await pressCard(overflow);
+    await checkCardCopy(row, overflow, () => pressCard(cardCopy), refusalTitle + '\n\n' + refusalBody, /<h2>W{100}<\/h2>/, 2);
+    await screenshot('notebook-long-title-copy-feedback');
+  });
   if (!phone) await check('Notebook right-click uses a visible status when the card heading is offscreen', async () => {
     const row = deck.locator('.deck-card').first();
     await pressCard(row.locator('.deck-disclosure'));
@@ -353,7 +370,7 @@ try {
     assert.equal(await deckCopyStatus.evaluate(node => getComputedStyle(node).position), 'fixed');
     assert.equal(await deck.locator('.deck-menu.said').count(), 0);
     assert.deepEqual(await cardView(row), before);
-    await expectClip(refusalTitle + '\n\n' + refusalBody, /<h2>Long card with a title/);
+    await expectClip(refusalTitle + '\n\n' + refusalBody, /<h2>W{100}<\/h2>/);
   });
   await openTopic();
   await check('feed whole source, both formats, standard feedback', async () => {

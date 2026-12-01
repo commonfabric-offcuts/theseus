@@ -878,8 +878,18 @@ export class DeckPage {
     const onButton = box?.width > 0 && box.height > 0 &&
       say.contains(this.doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     if (onButton) {
-      sayOn(say, 'Text copied', this.doc);
-      say.replaceChildren(this.node('span', 'deck-copy-receipt', say.textContent));
+      sayOn(say, 'Text copied', this.doc, { dismissOnResize: true });
+      const receipt = this.node('span', 'deck-copy-receipt', say.textContent);
+      say.replaceChildren(receipt);
+      const title = say.closest('.deck-card')?.querySelector(':scope > .deck-title:not(.deck-chevron)');
+      if (title) {
+        const range = this.doc.createRange();
+        range.selectNodeContents(title);
+        const label = receipt.getBoundingClientRect();
+        const coversTitle = [...range.getClientRects()].some(words => words.left < label.right && words.right > label.left &&
+          words.top < label.bottom && words.bottom > label.top);
+        receipt.classList.toggle('deck-copy-receipt-wrap', coversTitle);
+      }
     }
     status.classList.toggle('sr-only', Boolean(onButton));
     status.textContent = copied ? 'Text copied.' : COPY_REFUSED;

@@ -807,15 +807,18 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
 // or key anywhere, when it shows ⋯ again. A press changes it back once it has
 // landed (its click), not as it starts: the words are wider than ⋯, so a
 // press on the button itself would otherwise end beside it and open nothing.
-export function sayOn(button, words, doc = globalThis.document) {
+export function sayOn(button, words, doc = globalThis.document, { dismissOnResize = false } = {}) {
   const before = button.dataset.said ?? button.textContent;
   button.dataset.said = before; button.textContent = words; button.classList.add('said');
+  const win = dismissOnResize ? doc.defaultView : null;
   const back = () => {
     doc.removeEventListener('click', back, true); doc.removeEventListener('keydown', back, true);
+    win?.removeEventListener('resize', back);
     if (button.textContent === words) { button.textContent = before; button.classList.remove('said'); }
     delete button.dataset.said;
   };
   doc.addEventListener('click', back, true); doc.addEventListener('keydown', back, true);
+  win?.addEventListener('resize', back);
 }
 
 // Takes back what sayOn said, at once: the ⋯ it was said on now stands for
