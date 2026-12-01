@@ -165,11 +165,11 @@ def _event(db, row, rank):
     return event
 
 
-def read_pipeline_events(db, args, identity, ships):
+def read_pipeline_events(db, args, identity, ships, versions):
     limit = _page_size(args)
     window, after = _position(args, identity)
     params = dict(window, workspace=identity["workspace_id"], count=limit + 1)
-    base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"])
+    base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"], relevant_versions=versions)
     cursor = dict(identity, window=window)
     placements = _source(db, PLACEMENT_ROWS, after[0], params)
     stages = merge(*(_source(db, select, after[1], params)

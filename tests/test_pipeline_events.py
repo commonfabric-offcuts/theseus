@@ -31,6 +31,41 @@ class PipelineEventsCase(PipelineCase):
             "stage_id": stage, "left_outcome": outcome, "round": round_number,
         }, {"piece_id": piece}, actor=actor))
 
+    def test_event_and_tray_versions_cover_build_and_out_of_order_release_records(self):
+        def trays(section):
+            return self.store.view("owner", "pipeline", {"workspace_id": "w1", "section": section})
+
+        def tray_versions(section):
+            versions = trays(section)["relevant_versions"]
+            return {key: versions[key] for key in ("pipeline", "pipeline_facts")}
+
+        with patch("aim_next.pipeline._now_ms", return_value=100):
+            number = self.add("Queued at the refresh", section="next")
+        before = self.window()
+        self.assertEqual(before["relevant_versions"], tray_versions("next"))
+        with patch("aim_next.pipeline._now_ms", return_value=200):
+            self.committed(self.move(number, section="now"))
+            self.start(number)
+            waiting = self.add("Shipped directly from Next", section="next")
+            another = self.add("Shipped in an earlier release", section="next")
+        current = self.read(cursor=before["cursor"])
+        self.assertGreater(current["relevant_versions"]["pipeline"], before["relevant_versions"]["pipeline"])
+        self.assertCountEqual([item["kind"] for item in current["items"]], ["filed", "filed", "build"])
+        self.assertEqual(current["relevant_versions"], tray_versions("now"))
+
+        for release, item in ((9, waiting), (2, another)):
+            with patch("aim_next.store._now_ms", return_value=250):
+                self.store.record_release({"release": release, "commit": str(release) * 40,
+                                           "deployed_at": "2026-12-01T00:00:00+00:00", "items": [item], "source": "deploy"})
+            shipped = self.read(cursor=current["cursor"])
+            self.assertEqual(shipped["relevant_versions"]["pipeline"], current["relevant_versions"]["pipeline"])
+            self.assertGreater(shipped["relevant_versions"]["pipeline_facts"], current["relevant_versions"]["pipeline_facts"])
+            for section in ("now", "next", "later"):
+                self.assertEqual(tray_versions(section), shipped["relevant_versions"])
+            self.assertEqual([(item["kind"], item["release"]) for item in shipped["items"]], [("release", release)])
+            current = shipped
+        self.assertEqual(trays("next")["items"], [])
+
     def test_window_and_cursor_merge_placements_stage_rounds_and_release_members(self):
         with patch("aim_next.pipeline._now_ms", return_value=100):
             first = self.add("Earlier item", section="later")

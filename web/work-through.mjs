@@ -1,5 +1,6 @@
 import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
 import { readFailure } from './freshness.mjs';
+import { arcPoint, workDay, WorkRun } from './work-through-run.mjs';
 
 const STATIONS = {
   asks: 'Asks', design: 'Design', triage: 'Triage', filing: 'Filing',
@@ -17,9 +18,13 @@ const PALETTE = {
   dark: ['#70b690', '#81b4e4', '#a6a2e0', '#c19bd7', '#e68eac', '#e1a074', '#78c0c3', '#a8b974'],
 };
 const PAUSE = 8000;
-const LOOKBACK = 6 * 60 * 60 * 1000;
-const WINDOW = 24 * 60 * 60 * 1000;
+const WINDOW = 48 * 60 * 60 * 1000;
 const CATCH_MS = 600;
+
+function snapshotRevision(page) {
+  const { pipeline, pipeline_facts } = page.relevant_versions;
+  return `${pipeline}:${pipeline_facts}`;
+}
 
 function layout(width, seats) {
   const compact = width < 700;
@@ -27,17 +32,17 @@ function layout(width, seats) {
   const room = 1 + (rows - 3) * .16;
   const box = (x, y, w, h) => ({ x: x * width - w / 2, y: y * room, w, h });
   const pill = (key, x, y) => box(x, y, compact ? 128 : 132, Math.max(68, (seats.get(key)?.size ?? 0) * 14 + 40));
-  const tray = (x, y) => box(x, y, compact ? 130 : 148, 82);
+  const tray = (x, y, h = 82) => box(x, y, compact ? 130 : 148, h);
   const shelf = (x, y) => box(x, y, 116, 38);
   const boxes = compact ? {
     asks: pill('asks', .32, 24), design: pill('design', .27, 128), triage: pill('triage', .27, 228),
     dossiers: shelf(.74, 152), notebook: shelf(.74, 252), filing: pill('filing', .38, 333),
-    later: tray(.27, 435), next: tray(.73, 465), build: pill('build', .68, 570),
+    later: tray(.27, 435), next: tray(.73, 465, 92), build: pill('build', .68, 570),
     preview: pill('preview', .29, 670), audit: pill('audit', .68, 769), wait: tray(.53, 874), live: tray(.53, 987),
   } : {
     asks: pill('asks', .14, 34), design: pill('design', .14, 145), triage: pill('triage', .14, 253),
     dossiers: shelf(.108, 357), notebook: shelf(.184, 419), filing: pill('filing', .36, 202),
-    later: tray(.35, 365), next: tray(.56, 365), build: pill('build', .57, 202),
+    later: tray(.35, 365), next: tray(.56, 365, 92), build: pill('build', .57, 202),
     preview: pill('preview', .70, 65), audit: pill('audit', .79, 202), wait: tray(.77, 378), live: tray(1, 240),
   };
   let height = Math.ceil((compact ? 1094 : 485) * room);
@@ -123,7 +128,11 @@ function station(ctx, box, name, seats, ring, theme) {
   }
 }
 
-function tray(ctx, box, name, count, across, live, theme, places) {
+function center(box) {
+  return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+}
+
+function tray(ctx, box, name, count, live, theme, places) {
   const { x, y, w } = box;
   rounded(ctx, box, 10, live ? theme.live : theme.tray, live ? theme.gold : theme.edge, live ? 2 : 1);
   const full = `${name}${places ? ' · ' + places : ''} · ${count}`;
@@ -131,13 +140,88 @@ function tray(ctx, box, name, count, across, live, theme, places) {
   const wrapped = places && ctx.measureText(full).width > w - 22;
   label(ctx, wrapped ? `${name} · ${count}` : full, x + 11, y + 21, w - 22, theme.ink, true);
   if (wrapped) label(ctx, places, x + 11, y + 34, w - 22, theme.muted);
-  const ballTop = wrapped ? 48 : 37;
-  const ballRow = wrapped ? 13 : 15;
-  const shown = Math.min(count, across * 3);
-  for (let index = 0; index < shown; index++) {
-    const cx = x + 16 + index % across * 15;
-    const cy = y + ballTop + Math.floor(index / across) * ballRow;
-    dot(ctx, cx, cy, 4, live ? theme.gold : theme.ball);
+  return wrapped ? 49 : 35;
+}
+
+function itemBall(ctx, point, number, theme, { gold = false, held = false, spin = null } = {}) {
+  const { x, y } = point;
+  dot(ctx, x, y, gold ? 11 : 8.5, gold ? theme.gold : theme.item);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 7.5px system-ui, sans-serif';
+  ctx.fillStyle = gold ? theme.goldInk : theme.itemInk;
+  ctx.fillText(String(number), x, y, gold ? 18 : 15);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+  if (held || spin != null) {
+    ctx.lineWidth = 2;
+    if (held) {
+      ctx.beginPath();
+      ctx.strokeStyle = theme.red;
+      ctx.arc(x, y, 10.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (spin != null) {
+      ctx.beginPath();
+      ctx.strokeStyle = theme.green;
+      ctx.arc(x, y, held ? 13.5 : 11, spin, spin + 2.1);
+      ctx.stroke();
+    }
+  }
+}
+
+function trayPoint(box, top, across, index) {
+  return { x: box.x + 13 + index % across * 17.5, y: box.y + top + Math.floor(index / across) * 18 };
+}
+
+function runBalls(ctx, run, boxes, tops, across, counts, theme) {
+  const leg = run.active;
+  const moving = new Set(leg?.items);
+  const places = new Map();
+  for (const [number, value] of run.positions) {
+    if (!places.has(value.at)) places.set(value.at, []);
+    places.get(value.at).push({ number, held: value.held });
+  }
+  const point = (at, index) => {
+    const box = boxes[at];
+    if (at === 'live') return { x: box.x + 18, y: box.y + 39 };
+    if (Object.hasOwn(tops, at)) return trayPoint(box, tops[at], across, Math.min(index, across * 3 - 1));
+    return { x: box.x + box.w - 15 - Math.min(index, 2) * 20, y: box.y + 15 };
+  };
+  const release = run.release;
+  if (release != null) itemBall(ctx, point('live', 0), release, theme, { gold: true });
+  for (const at of ['later', 'next', 'wait', 'build', 'preview', 'audit']) {
+    const parked = places.get(at) ?? [];
+    const slots = Object.hasOwn(tops, at) ? across * 3 : 3;
+    for (const [index, { number, held }] of parked.slice(0, slots).entries()) {
+      if (!moving.has(number)) {
+        itemBall(ctx, point(at, index), number, theme, { held, spin: at === 'build' ? run.phase / 230 : null });
+      }
+    }
+    if (run.mode === 'live' && Object.hasOwn(tops, at)) {
+      const incoming = leg?.to === at && leg.from !== at ? leg.items.length : 0;
+      for (let i = parked.length; i < Math.min(slots, (counts[at] ?? 0) - incoming); i++) {
+        const atSlot = point(at, i);
+        dot(ctx, atSlot.x, atSlot.y, 3.5, theme.ball);
+      }
+    }
+  }
+  if (!leg) return;
+  const progress = leg.elapsed / leg.duration;
+  if (leg.release != null && !leg.gather) {
+    const at = arcPoint(center(boxes.wait), point('live', 0), progress);
+    itemBall(ctx, at, leg.release, theme, { gold: true });
+    return;
+  }
+  if (leg.gather) itemBall(ctx, center(boxes.wait), leg.release, theme, { gold: true });
+  const arrivals = (places.get(leg.to) ?? []).filter(item => !moving.has(item.number)).length;
+  for (const [index, number] of leg.items.slice(0, across * 3).entries()) {
+    const prior = run.positions.get(number);
+    const from = prior?.at ?? leg.from;
+    const slot = (places.get(from) ?? []).findIndex(item => item.number === number);
+    const first = point(from, slot < 0 ? index : slot);
+    const last = leg.gather ? center(boxes.wait) : point(leg.to, arrivals + index);
+    itemBall(ctx, arcPoint(first, last, progress), number, theme, { held: leg.held || prior?.held });
   }
 }
 
@@ -171,7 +255,25 @@ export class WorkThroughPage {
     this.message = this.doc.createElement('p');
     this.message.className = 'work-through-status muted';
     this.message.setAttribute('role', 'status');
-    host.append(this.canvas, this.message);
+    this.run = new WorkRun();
+    const controls = this.doc.createElement('div');
+    controls.className = 'work-through-controls';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', 'Playback');
+    this.buttons = new Map();
+    for (const [mode, title] of [['live', 'Live'], ['replay', 'Replay ×4'], ['pause', 'Pause']]) {
+      const button = this.doc.createElement('button');
+      button.type = 'button';
+      button.textContent = title;
+      button.addEventListener('click', () => {
+        this.run.choose(mode);
+        if (this.run.paused) this.rings.clear();
+        this.paint();
+      });
+      this.buttons.set(mode, button);
+      controls.append(button);
+    }
+    host.append(controls, this.canvas, this.message);
     this.counts = {};
     this.members = new Map();
     this.seats = new Map();
@@ -199,6 +301,7 @@ export class WorkThroughPage {
     this.win.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.rings.clear();
+    this.run.suspend();
     this.visibleSince = this.caughtAfter = null;
   }
 
@@ -216,6 +319,11 @@ export class WorkThroughPage {
     this.members.clear();
     this.choices = null;
     this.counts = {};
+    this.pieces = [];
+    this.queues = null;
+    this.snapshotRevision = null;
+    this.latestRelease = null;
+    this.run.resetDay();
     this.seats.clear();
     this.topics.clear();
     this.rings.clear();
@@ -228,7 +336,7 @@ export class WorkThroughPage {
       seats.set(actor, ms);
       this.seats.set(station, seats);
     }
-    if (caught && !this.motion.matches) {
+    if (caught && !this.motion.matches && !this.run.paused) {
       this.rings.set(station, this.win.performance.now());
     }
   }
@@ -250,6 +358,7 @@ export class WorkThroughPage {
         this.scope = health.work_pipeline_id;
         this.counts.live = this.scope ? health.release?.items?.length ?? 0 : 0;
         this.liveAt = health.release?.deployed_ms ?? 0;
+        this.latestRelease = health.release?.release ?? null;
       }
       if (!this.scope) {
         this.message.textContent = 'No release pipeline is available here.';
@@ -257,32 +366,47 @@ export class WorkThroughPage {
         return;
       }
       const scoped = (name, args) => get(name, { ...args, workspace_id: this.scope });
-      const expired = this.cursor && now >= this.cursor.window.until_ms;
+      const today = workDay(now);
+      const expired = this.cursor && this.cursor.window.from_ms !== today;
       if (expired) {
         this.cursor = null;
-        this.caughtAfter = null;
+        this.lastSnapshot = this.snapshotRevision = this.caughtAfter = null;
+        this.run.resetDay();
       }
       const events = await scoped('pipeline_events', {
-        limit: 60, ...(this.cursor ? { cursor: this.cursor } : { window: { from_ms: now - LOOKBACK, until_ms: now + WINDOW } }),
+        limit: 60, ...(this.cursor ? { cursor: this.cursor } : { window: { from_ms: today, until_ms: today + WINDOW } }),
       });
       if (read.signal.aborted) return;
-      if (!this.lastSnapshot || events.items.length || now - this.lastSnapshot >= 30000) {
-        const pipeline = await scoped('pipeline', { section: 'now', limit: 1 });
+      const eventRevision = snapshotRevision(events);
+      if (this.snapshotRevision !== eventRevision || now - this.lastSnapshot >= 30000) {
+        const [pipeline, later, next] = await Promise.all([
+          scoped('pipeline', { section: 'now', limit: 1 }),
+          scoped('pipeline', { section: 'later', limit: 24 }),
+          scoped('pipeline', { section: 'next', limit: 24 }),
+        ]);
         if (read.signal.aborted) return;
         if (!pipeline.pipeline?.enabled || !pipeline.pipeline.ships_in_releases) {
           this.clearScope();
           return;
         }
-        this.owner = pipeline.pipeline.owner;
-        this.counts.later = pipeline.counts.later ?? 0;
-        this.counts.next = pipeline.counts.next ?? 0;
-        this.counts.wait = pipeline.facts.approved_waiting.length;
-        this.lastSnapshot = now;
-        for (const piece of pipeline.pieces) {
-          if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
-            this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
+        // A tray read can see a commit the event cursor has yet to return.
+        if ([pipeline, later, next].every(page => snapshotRevision(page) === eventRevision)) {
+          this.snapshotRevision = eventRevision;
+          this.owner = pipeline.pipeline.owner;
+          this.counts.later = pipeline.counts.later ?? 0;
+          this.counts.next = pipeline.counts.next ?? 0;
+          this.counts.wait = pipeline.facts.approved_waiting.length;
+          this.lastSnapshot = now;
+          this.pieces = pipeline.pieces;
+          this.queues = { later: later.items.map(item => item.number), next: next.items.map(item => item.number) };
+          for (const piece of pipeline.pieces) {
+            if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
+              this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
+            }
+            if (piece.started) this.record('build', piece.started.by, piece.started.ms);
           }
-          if (piece.started) this.record('build', piece.started.by, piece.started.ms);
+        } else {
+          delay = 250;
         }
       }
       if (!this.choices) {
@@ -312,6 +436,7 @@ export class WorkThroughPage {
         if (event.kind === 'build') this.record('build', event.by, event.ms);
         if (event.kind === 'release' && event.deployed_ms >= this.liveAt) {
           this.liveAt = event.deployed_ms;
+          this.latestRelease = event.release;
           this.counts.live = event.items.length;
         }
         if (event.topic_id) {
@@ -322,6 +447,10 @@ export class WorkThroughPage {
           }
         }
       }
+      if (this.snapshotRevision === eventRevision) {
+        this.run.setSnapshot(this.pieces, this.latestRelease, this.queues, eventRevision);
+      }
+      this.run.receive(events.items, events.has_more, this.visibleSince, eventRevision);
       this.cursor = events.cursor;
       const recent = [...this.topics].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4);
       this.topics = new Map(recent);
@@ -385,7 +514,9 @@ export class WorkThroughPage {
       paper: css('--work-paper'), station: css('--work-station'), tray: css('--work-tray'),
       live: css('--work-live'), ink: css('--ink'), muted: css('--muted'), edge: css('--work-edge'),
       track: css('--work-track'), hold: css('--work-hold'), gold: css('--work-gold'),
-      ball: css('--work-ball'), human: css('--accent'),
+      ball: css('--work-ball'), human: css('--accent'), item: css('--work-item'),
+      itemInk: css('--work-item-ink'), goldInk: css('--work-gold-ink'),
+      red: css('--work-red'), green: css('--work-green'),
       palette: PALETTE[this.dark.matches ? 'dark' : 'light'],
     };
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -394,6 +525,19 @@ export class WorkThroughPage {
     for (const [a, b] of TRACKS) track(ctx, boxes[a], boxes[b], compact, false, theme);
     track(ctx, boxes.audit, boxes.build, compact, true, theme);
     const now = this.win.performance.now();
+    this.run.advance(now, this.motion.matches);
+    for (const [mode, button] of this.buttons) {
+      const active = mode === 'pause' ? this.run.paused : !this.run.paused && this.run.mode === mode;
+      if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', active);
+    }
+    if (this.run.flash) {
+      const { at, remaining } = this.run.flash;
+      const { x, y, w, h } = boxes[at];
+      ctx.globalAlpha = Math.min(1, remaining / 400);
+      rounded(ctx, { x: x - 4, y: y - 4, w: w + 8, h: h + 8 }, at === 'audit' ? 26 : 14, null,
+        at === 'audit' ? theme.red : theme.gold, 3);
+      ctx.globalAlpha = 1;
+    }
     const descriptions = [];
     for (const [key, title] of Object.entries(STATIONS)) {
       const seated = [...(this.seats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
@@ -410,16 +554,21 @@ export class WorkThroughPage {
     }
     const owner = this.members.get(this.owner)?.name;
     const names = { later: 'Later', next: 'Next', wait: 'Wait', live: 'Live' };
+    const tops = {};
+    const replay = this.run.mode === 'replay';
     for (const key of TRAYS) {
-      const count = this.counts[key] ?? 0;
+      const count = replay
+        ? key === 'live' ? this.run.releaseDepth : [...this.run.positions.values()].filter(place => place.at === key).length
+        : this.counts[key] ?? 0;
       const places = key === 'next' && owner ? `${owner} places` : null;
       const title = `${names[key]}${places ? ' · ' + places : ''} · ${count}`;
-      tray(ctx, boxes[key], names[key], count, compact ? 7 : 8, key === 'live', theme, places);
+      tops[key] = tray(ctx, boxes[key], names[key], count, key === 'live', theme, places);
       descriptions.push(title);
     }
+    runBalls(ctx, this.run, boxes, tops, compact ? 7 : 8, this.counts, theme);
     const description = descriptions.join('. ');
     if (this.canvas.getAttribute('aria-label') !== description) this.canvas.setAttribute('aria-label', description);
-    if (this.rings.size && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {
+    if ((this.rings.size || this.run.animating) && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {
       this.frame = 0;
       this.paint();
     });

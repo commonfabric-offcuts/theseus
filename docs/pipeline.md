@@ -52,6 +52,12 @@ want to see. A window can span up to 48 hours. The view also accepts the
 normal `limit` and returns `items`, `cursor`, and `has_more`. Use the
 returned cursor to finish paging or to check for newly recorded events in
 the same window. Start a fresh window to read a different day.
+The event page and the `pipeline` sections return
+`relevant_versions.pipeline` and `relevant_versions.pipeline_facts` from
+their read transactions. The fact version is the sequence of the outcome's
+latest pipeline fact, including release records, or zero before the first
+fact. The work canvas aligns the trays after it consumes the events and
+both versions match across reads.
 
 Events have a stable `id`, a time `ms`, a `kind`, and item numbers in
 `items`. The kinds are `filed`, `moved` for Later to Next, `build`,

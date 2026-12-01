@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { arcPoint, WorkRun } from '../web/work-through-run.mjs';
+
+const event = (id, kind, ms, details = {}) => ({ id, kind, ms, items: [225], ...details });
+
+test('replay follows recorded moves at four times speed and gathers the approved item once', () => {
+  const run = new WorkRun();
+  const events = [
+    event('file', 'filed', 0, { section: 'later' }),
+    event('place', 'moved', 3600000),
+    event('build', 'build', 3600010),
+    event('hold', 'review', 3600020, { outcome: 'held' }),
+    event('again', 'build', 3600020),
+    event('approve', 'review', 3600060, { outcome: 'approved' }),
+    event('wait', 'wait', 3600060),
+    event('release', 'release', 3600070, { release: 202 }),
+  ];
+  run.setSnapshot([], 202);
+  run.receive(events.slice(0, 4), true, 0);
+  run.advance(0, false);
+  assert.equal(run.active, null);
+  run.receive(events.slice(4), false, 0);
+  run.receive([events.at(-1)], false, 0);
+
+  const paths = [];
+  let heldWhileBuilding = false;
+  let waitContainedItem = false;
+  let last;
+  let time = 0;
+  for (; time < 5000 && run.mode === 'replay'; time += 10) {
+    run.advance(time, false);
+    if (run.active && run.active !== last) {
+      last = run.active;
+      paths.push([last.from, last.to, last.duration]);
+    }
+    const item = run.positions.get(225);
+    heldWhileBuilding ||= item?.at === 'build' && item.held;
+    waitContainedItem ||= item?.at === 'wait';
+  }
+  assert.deepEqual(paths, [
+    ['filing', 'later', 180], ['later', 'next', 180], ['next', 'build', 180],
+    ['build', 'preview', 180], ['preview', 'audit', 180], ['audit', 'build', 180],
+    ['build', 'preview', 180], ['preview', 'audit', 180], ['audit', 'wait', 180],
+    ['wait', 'wait', 120], ['wait', 'live', 180],
+  ]);
+  assert.equal(run.mode, 'live');
+  assert.ok(time < 2600, 'the hour of idle time contributes less than 300 ms');
+  assert.ok(heldWhileBuilding && waitContainedItem);
+  assert.equal(run.positions.has(225), false);
+  assert.equal(run.release, 202);
+  assert.equal(run.flash?.at, 'live');
+});
+
+test('Pause and document suspension hold the animation clock', () => {
+  const run = new WorkRun();
+  run.receive([event('first', 'filed', 10, { section: 'later' })], false, 0);
+  run.advance(0, false);
+  run.advance(40, false);
+  assert.equal(run.active.elapsed, 40);
+  run.choose('pause');
+  run.advance(8000, false);
+  assert.equal(run.active.elapsed, 40);
+  run.choose('pause');
+  run.advance(9000, false);
+  assert.equal(run.active.elapsed, 40);
+  run.suspend();
+  run.advance(50000, false);
+  assert.equal(run.active.elapsed, 40);
+  run.advance(50020, false);
+  assert.equal(run.active.elapsed, 60);
+  run.choose('live');
+  run.advance(50040, false);
+  assert.equal(run.mode, 'live');
+  assert.equal(run.active, null);
+  assert.equal(run.positions.get(225).at, 'later');
+  run.receive([event('while-hidden', 'moved', 50)], false, 75);
+  run.advance(50060, false);
+  assert.equal(run.active, null);
+  assert.equal(run.positions.get(225).at, 'next');
+  run.receive([event('visible', 'build', 100)], false, 75);
+  run.advance(50080, false);
+  assert.equal(run.active.duration, 720);
+  assert.deepEqual([run.active.from, run.active.to], ['next', 'build']);
+});
+
+test('the ease reaches both ends and lifts the midpoint by 40 to 90 pixels', () => {
+  const from = { x: 0, y: 100 };
+  const to = { x: 600, y: 100 };
+  assert.deepEqual(arcPoint(from, to, 0), from);
+  assert.deepEqual(arcPoint(from, to, 1), to);
+  assert.deepEqual(arcPoint(from, to, .5), { x: 300, y: 10 });
+  assert.deepEqual(arcPoint(from, { x: 20, y: 100 }, .5), { x: 10, y: 60 });
+});
+
+test('Live uses the queue order and numbers already present before the replay window', () => {
+  const run = new WorkRun();
+  run.setSnapshot([], 202, { later: [22], next: [19, 17] });
+  run.receive([event('file', 'filed', 0, { section: 'later' })], false, 0);
+  run.choose('live');
+  run.advance(0, false);
+  assert.deepEqual([...run.positions].map(([n, place]) => [n, place.at]), [
+    [22, 'later'], [19, 'next'], [17, 'next'],
+  ]);
+});
+
+test('a snapshot waits for the event page that includes its Build start', () => {
+  const run = new WorkRun();
+  const queued = { later: [], next: [225] };
+  const building = [{ items: [225], stage: { stage_id: 'build' } }];
+  run.setSnapshot([], 202, queued, '41:99');
+  run.receive([], false, 0, '41:99');
+  run.choose('live');
+  run.advance(0, false);
+
+  run.setSnapshot(building, 202, { later: [], next: [] }, '42:100');
+  run.receive([], false, 0, '41:99');
+  run.advance(8, false);
+  assert.equal(run.positions.get(225).at, 'next');
+
+  run.receive([event('build', 'build', 100)], false, 0, '42:100');
+  run.advance(16, false);
+  assert.deepEqual([run.active.from, run.active.to, run.active.duration], ['next', 'build', 720]);
+
+  run.setSnapshot([], 202, queued, '41:99');
+  for (let now = 32; now <= 752; now += 16) run.advance(now, false);
+  assert.equal(run.active, null);
+  assert.equal(run.positions.get(225).at, 'build');
+});
