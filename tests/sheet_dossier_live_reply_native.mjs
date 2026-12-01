@@ -6,9 +6,9 @@ import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
-const build = pencilBuild(['inline-composer.mjs', 'sheet-dossier.mjs', 'sheet-dossier-reply.mjs', 'sheet-dense.css']);
+const build = pencilBuild(['inline-composer.mjs', 'sheet-dossier.mjs', 'sheet-dossier-reply.mjs', 'sheet-dense.css', 'reactions.mjs']);
 const output = process.argv[2];
 const png = await readFile(new URL('fixtures/media/one.png', import.meta.url));
 const question = 'Could you check the weather station notes?';
@@ -26,7 +26,8 @@ function geometry(node) {
 
 async function verify(page, facts, key, scenario) {
   page.setDefaultTimeout(10000);
-  await page.goto(facts.origin + '/?workspace=w1');
+  const fromTopic = scenario === 'thumbs-topic';
+  await page.goto(facts.origin + (fromTopic ? '/?topic=t1' : '/?workspace=w1'));
   await page.locator('body[data-ready=true]').waitFor();
   await verifyPencilBuild(page, build);
   const sheet = page.locator('#new-message-sheet');
@@ -129,6 +130,111 @@ async function verify(page, facts, key, scenario) {
       sender: 'person', whole_topic: true, body, post_args: {} });
     assert.equal(result.status, 'committed', JSON.stringify(result));
     return result.result.message_id;
+  }
+
+  if (scenario === 'thumbs' || fromTopic) {
+    const words = 'The coordinator confirmed the readings.';
+    const id = await reply('thumb-source', words);
+    const card = scroll.locator('article').filter({ hasText: words });
+    const chip = card.locator('button[data-react=thumb]');
+    const phone = page.viewportSize().width <= 390;
+    await card.waitFor();
+    assert.equal(await scroll.locator('article').filter({ hasText: question }).locator('[data-thumb-chip]').count(), 0);
+    if (!phone) {
+      await sheet.getByRole('tab', { name: 'Conversation', exact: true }).hover();
+      await chip.waitFor({ state: 'attached' });
+      assert.equal(await chip.evaluate(node => getComputedStyle(node).opacity), '0');
+      const restingHeight = (await card.boundingBox()).height;
+      await card.hover();
+      assert.ok(await chip.evaluate(node => Number(getComputedStyle(node).opacity) > 0));
+      assert.equal((await card.boundingBox()).height, restingHeight, 'revealing the invite does not resize its card');
+      await sheet.getByRole('tab', { name: 'Conversation', exact: true }).hover();
+      await card.focus();
+      await page.keyboard.press(key.startsWith('webkit-') ? 'Alt+Tab' : 'Tab');
+      assert.equal(await chip.evaluate(node => node === document.activeElement), true);
+    }
+    await chip.waitFor();
+    assert.ok(await chip.evaluate(node => node.classList.contains('reaction-first') &&
+      getComputedStyle(node).borderTopStyle === 'dotted' &&
+      getComputedStyle(node.firstElementChild).filter.includes('grayscale(1)')));
+    if (phone) assert.ok((await chip.boundingBox()).height >= 44);
+    if (output) await page.screenshot({ path: output + '/' + key + '-thumb-invite.png', animations: 'disabled' });
+    const press = async expected => {
+      const request = page.waitForRequest(req => req.url().endsWith('/api/command') && req.postDataJSON()?.kind === 'message.thumb');
+      if (phone) await chip.tap();
+      else await chip.press('Enter');
+      const sent = (await request).postDataJSON();
+      assert.deepEqual(sent.target, { message_id: id });
+      assert.equal(sent.args.thumbed, expected);
+      await card.locator(`[data-react=thumb][aria-pressed=${JSON.stringify(String(expected))}]:not([aria-busy])`).waitFor();
+    };
+    await press(true);
+    assert.equal(await chip.locator('.reaction-number').textContent(), '1');
+    assert.match(await chip.getAttribute('aria-label'), /Thumbs-up: you/);
+
+    const external = async (suffix, thumbed) => {
+      const result = await control({ method: 'agent_thumb', sender: 'fixture-other-person', operation_id: key + '-' + suffix,
+        message_id: id, thumbed });
+      assert.equal(result.status, 'committed', JSON.stringify(result));
+    };
+    await external('their-thumb', true);
+    await chip.locator('.reaction-number').getByText('2', { exact: true }).waitFor();
+    assert.match(await chip.getAttribute('title'), /fixture-other-person/);
+    assert.equal(await chip.getAttribute('title'), await chip.getAttribute('aria-label'));
+    if (!phone) assert.equal(await chip.evaluate(node => node === document.activeElement), true);
+    if (output) await page.screenshot({ path: output + '/' + key + '-thumb-count.png', animations: 'disabled' });
+
+    if (phone && key.startsWith('chromium-')) {
+      assert.equal(await chip.evaluate(node => Boolean(node.closest('#messages'))), fromTopic);
+      await chip.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await chip.boundingBox();
+      const point = { x: x + width / 2, y: y + height / 2 };
+      const touch = await page.context().newCDPSession(page);
+      const readReactions = () => facts.api.view('reactions', { message_id: id });
+      const before = await readReactions();
+      const writes = [];
+      const track = req => { if (req.url().endsWith('/api/command') && req.postDataJSON()?.kind === 'message.thumb') writes.push(req); };
+      const names = sheet.locator('.reaction-names-popover');
+      page.on('request', track);
+      try {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        try {
+          await names.waitFor({ timeout: 2500 });
+          assert.match(await names.innerText(), /Thumbs-up:.*you/);
+          assert.match(await names.innerText(), /fixture-other-person/);
+          if (output) await page.screenshot({ path: output + '/' + key + '-thumb-hold.png', animations: 'disabled' });
+        } finally {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        }
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.deepEqual((await readReactions()).reactions, before.reactions);
+        assert.equal(writes.length, 0, 'a hold and release sends no thumbs-up command');
+        assert.equal(await chip.getAttribute('aria-pressed'), 'true');
+      } finally {
+        page.off('request', track);
+        await touch.detach();
+      }
+    }
+
+    await press(false);
+    await sheet.locator('.reaction-names-popover').waitFor({ state: 'detached' });
+    assert.equal(await chip.locator('.reaction-number').textContent(), '1');
+    assert.match(await chip.getAttribute('title'), /^Thumbs-up: fixture-other-person\./);
+    await external('their-unthumb', false);
+    await card.locator('button.reaction-first').waitFor({ state: 'attached' });
+    if (key.startsWith('chromium-1280-')) {
+      for (let n = 1; n <= 14; n++) await reply('thumb-later-' + n, 'Later station report ' + n);
+      await scroll.getByText('Later station report 14', { exact: true }).waitFor();
+      const latest = await facts.api.view('topic_messages', { topic_id: facts.topic, dossier_id: root, limit: 12 });
+      assert.ok(!latest.items.some(item => item.id === id), 'the target is outside the newest page');
+      if (!await card.count()) await composer.getByRole('button', { name: 'Earlier replies', exact: true }).click();
+      await card.scrollIntoViewIfNeeded();
+      const earlierCard = await card.elementHandle();
+      await external('earlier-thumb', true);
+      await chip.locator('.reaction-number').getByText('1', { exact: true }).waitFor();
+      assert.equal(await card.evaluate((node, earlier) => node === earlier, earlierCard), true);
+    }
+    return;
   }
 
   if (scenario === 'focus') {
@@ -335,6 +441,9 @@ try {
   const coordinator = await command('workspace.coordinator_set', '169-coordinator', member.result.version,
     { actor_id: facts.agent });
   assert.equal(coordinator.status, 'committed');
+  const other = await command('workspace.member_set', '203-other-person', coordinator.result.version,
+    { actor_id: 'fixture-other-person', present: true });
+  assert.equal(other.status, 'committed');
   facts.topic = workspace.conversation_id;
   facts.api = api;
   for (const [name, engine, executablePath] of [
@@ -345,11 +454,14 @@ try {
       for (const width of [320, 390, 1280]) {
         const phone = width <= 390;
         const theme = (name === 'webkit') === phone ? 'light' : 'dark';
-        const scenarios = width === 320 ? ['open'] : ['open', 'focus', 'normal', 'retry', 'split'];
-        for (const scenario of scenarios.filter(scenario => !regression || scenario === regression)) {
+        const scenarios = width === 320 ? ['open'] : ['open', 'thumbs', 'focus', 'normal', 'retry', 'split'];
+        if (width === 390 && name === 'chromium') scenarios.push('thumbs-topic');
+        for (const scenario of scenarios.filter(scenario => !regression || scenario === regression ||
+          regression === 'thumbs' && scenario === 'thumbs-topic')) {
+          const colorScheme = scenario === 'thumbs-topic' ? 'light' : theme;
           const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: phone,
-            colorScheme: theme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
-          const key = name + '-' + width + '-' + theme + (scenario === 'normal' ? '' : '-' + scenario);
+            colorScheme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
+          const key = name + '-' + width + '-' + colorScheme + (scenario === 'normal' ? '' : '-' + scenario);
           try { await verify(await context.newPage(), facts, key, scenario); }
           finally { await context.close(); }
           console.log(name + ' ' + width + ' ' + scenario + ' passed');

@@ -67,16 +67,19 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
 // The card's own line: a current thumbs-up switch and any earlier thumbs,
 // along with the answers and choices for a go-ahead ask. MessageMenu shares
 // the switch's action with the bar over the lit card.
-export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null) {
-  const value = reactionsOf(item), answerable = mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
-  const key = JSON.stringify([value.version, item.edited_ms, item.go_ahead === true, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => t.actor_id), pending]);
+export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false } = {}) {
+  const value = reactionsOf(item), goAhead = !thumbsOnly && item.go_ahead === true;
+  const answerable = goAhead && mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
+  const key = JSON.stringify([value.version, item.edited_ms, goAhead, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => t.actor_id), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const first = allowed && !item.removal && !value.thumbs.length;
-  const empty = !first && !value.thumbs.length && !item.go_ahead && pending === null;
+  const empty = !first && !value.thumbs.length && !goAhead && pending === null;
   if (empty) { line?.remove(); return; }
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
-  const focus = doc.activeElement?.dataset?.react === 'thumb' && line.contains(doc.activeElement);
+  const active = doc.activeElement;
+  const react = active?.dataset?.react;
+  const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key; line.replaceChildren();
   const current = currentThumbs(item), earlier = earlierThumbs(item);
   let count;
@@ -105,14 +108,15 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
     count.classList.toggle('mine', mine);
     line.append(count);
   }
-  if (earlier.length) line.append(earlierThumbChip(doc, item, earlier, viewer));
-  line.append(...answerParts(doc, item, viewer, kind));
+  const earlierChip = earlier.length ? earlierThumbChip(doc, item, earlier, viewer) : null;
+  if (earlierChip) line.append(earlierChip);
+  if (goAhead) line.append(...answerParts(doc, item, viewer, kind));
   if (pending !== null) {
     const saving = node(doc, 'span', pending ? '👍 Saving…' : '👍 Removing…', 'reaction-pending');
     saving.setAttribute('aria-label', thumbPendingWords(pending));
     saving.setAttribute('role', 'status'); line.append(saving);
   }
-  if (focus) (count ?? card).focus({ preventScroll: true });
+  if (focus) (count ?? (earlierChip?.dataset.react ? earlierChip : card)).focus({ preventScroll: true });
 }
 
 export const thumbPendingWords = on => on ? 'Saving thumbs-up…' : 'Removing thumbs-up…';

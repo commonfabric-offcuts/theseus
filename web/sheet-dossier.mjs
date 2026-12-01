@@ -7,7 +7,7 @@ import { coverOf, coverSheet } from './dossier-cover.mjs';
 import { answerInConversation, paintCoverAnswerState } from './cover-answers.mjs';
 import { AskChoices, paintChoiceRows } from './ask-choice-controls.mjs';
 import { questionOf } from './question-state.mjs';
-import { answerOf, answerParts, mayAnswer, paintReaderReactions, Reactions } from './reactions.mjs';
+import { answerOf, answerParts, mayAnswer, mayThumb, paintReactions, paintReaderReactions, Reactions, thumbed } from './reactions.mjs';
 import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 import { AWAITING_WORDS } from './card-reading.mjs';
@@ -50,7 +50,11 @@ export class SheetDossier {
       removed: id => Boolean(this.entries.get(id)?.item.removal),
       other: row => this.openOther(row) });
     this.reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority,
-      current: answerable, learned: item => { this.observeGoAhead(item); refresh(); }, recorded: refresh });
+      current: answerable, learned: (item, kind) => {
+        if (kind === 'message.thumb') this.learnThumb(item);
+        this.observeGoAhead(item);
+        refresh();
+      }, changed: id => this.paintThumbs(this.entries.get(id)), recorded: refresh });
     this.goAheadAttempts = new Map();
     this.observe = () => this.noteRead();
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
@@ -169,16 +173,16 @@ export class SheetDossier {
       if (!Array.isArray(page.items) || cursor === null && !page.items.some(item => item.id === rootId) ||
           page.items.some(item => item.topic_id !== topicId || item.stack_position?.root_id !== rootId))
         throw Error('The dossier identity could not be confirmed.');
-      let reading = null, keep = false;
+      let reading = null, earlier = null;
       if (cursor === null) {
         const ids = new Set(page.items.map(item => item.id));
         const arrivals = page.items.filter(item => item.seq > this.newestSeq).length;
         const protect = this.entries.size && !this.nearBottom();
         const retaining = this.paged || protect;
-        keep = retaining && await this.earlierIsCurrent(page, ids, flight, protect ? arrivals : 0);
+        if (retaining) earlier = await this.readRetained(page, ids, flight, protect ? arrivals : 0);
         if (this.flight !== flight || !this.current()) return;
         if (this.entries.size) reading = this.captureArrivalPosition();
-        if (!keep) {
+        if (!earlier) {
           const lost = this.forgetEarlier(ids);
           if (lost && retaining) this.earlierCheckpoint = null;
         }
@@ -189,11 +193,11 @@ export class SheetDossier {
         this.paintCoordinator(page.items.find(item => item.id === rootId));
       }
       this.earlierCheckpoint ??= baseline;
-      this.add(page.items, rootId, cursor !== null);
+      this.add(earlier?.length ? [...page.items, ...earlier] : page.items, rootId, cursor !== null);
       if (reading) this.settleArrivals(reading);
       await this.reply.checkSource(this.entries, { signal: flight.signal, readClass: quiet ? 'background' : 'foreground' });
       if (this.flight !== flight || !this.current()) return;
-      if (cursor !== null || !keep) {
+      if (cursor !== null || !earlier) {
         this.paged ||= cursor !== null;
         this.cursor = page.next_cursor ?? null;
       }
@@ -246,33 +250,59 @@ export class SheetDossier {
 
   // Keep the older range across an unchanged check, or while the reader is
   // above the bottom and the topic version advanced once for each arrival
-  // in an overlapping page. Changes to older cards still invalidate it.
-  async earlierIsCurrent(page, ids, flight, arrivals) {
+  // in an overlapping page. Refresh just the earlier cards whose reactions
+  // changed. Other changes still invalidate the older range.
+  async readRetained(page, ids, flight, arrivals) {
     const versionChanged = this.latestVersion !== page.relevant_versions?.topic;
     if (page.next_cursor === null || !this.earlierCheckpoint ||
         (versionChanged && page.relevant_versions?.topic - this.latestVersion !== arrivals) ||
         this.latestMembership !== page.membership_revision ||
-        !page.items.some(item => item.id !== this.posted.rootId && this.latestIds.has(item.id))) return false;
-    const retained = [], older = new Set();
+        !page.items.some(item => item.id !== this.posted.rootId && this.latestIds.has(item.id))) return null;
+    const retained = new Set(), older = new Set();
     for (const [id, { item }] of this.entries) {
       if (ids.has(id)) continue;
-      retained.push(id);
+      retained.add(id);
       older.add(id);
       if (item.reply_to) older.add(item.reply_to);
     }
-    if (!older.size) return false;
+    if (!older.size) return null;
     const changes = await this.readChanges(flight, this.earlierCheckpoint);
-    if (this.flight !== flight || !this.current() || !changes || changes.has_more) return false;
+    if (this.flight !== flight || !this.current() || !changes || changes.has_more) return null;
     const changed = changes.items.some(({ resource_id: id, resource_kind: kind }) =>
       older.has(id) &&
-      ['edit', 'edit_session', 'removal', 'withdrawal', 'question', 'reaction'].includes(kind));
-    if (changed) return false;
+      (['edit', 'edit_session', 'removal', 'withdrawal', 'question'].includes(kind) ||
+        kind === 'reaction' && !retained.has(id)));
+    if (changed) return null;
     // A join or split can change canonical roots without moving a message
     // between topics or advancing the topic version.
     if (changes.items.some(change => change.resource_kind === 'acts' && change.resource_id === this.posted.topicId) &&
-        !await this.retainedMembers(retained, flight)) return false;
+        !await this.retainedMembers([...retained], flight)) return null;
+    const reactions = new Set(changes.items.filter(change => change.resource_kind === 'reaction' &&
+      retained.has(change.resource_id)).map(change => change.resource_id));
+    const updated = await this.readRetainedReactions([...reactions], flight);
+    if (!updated || this.flight !== flight || !this.current()) return null;
     this.earlierCheckpoint = changes.checkpoint;
-    return true;
+    return updated;
+  }
+
+  async readRetainedReactions(ids, flight) {
+    const { topicId, rootId } = this.posted, updated = [];
+    const size = 24;
+    try {
+      for (let start = 0; start < ids.length; start += size) {
+        const batch = ids.slice(start, start + size);
+        const page = checkedView(await this.api.view('topic_messages', { topic_id: topicId, message_ids: batch },
+          { signal: flight.signal, readClass: 'background' }), this.bootstrap.instance_id);
+        if (this.flight !== flight || !this.current() || !Array.isArray(page.items)) return null;
+        const missing = new Set(batch);
+        for (const item of page.items) {
+          if (item.topic_id !== topicId || item.stack_position?.root_id !== rootId || !missing.delete(item.id)) return null;
+          updated.push(item);
+        }
+        if (missing.size) return null;
+      }
+    } catch { return null; }
+    return updated;
   }
 
   async retainedMembers(ids, flight) {
@@ -368,15 +398,21 @@ export class SheetDossier {
   add(items, rootId, earlier) {
     const height = this.scroll.scrollHeight, top = this.scroll.scrollTop;
     let returnFocus = null;
-    for (const item of items) {
+    for (let item of items) {
+      const existing = this.entries.get(item.id);
+      const learned = existing?.item.reactions;
+      if (!item.removal && !item.withheld && (learned?.version ?? 0) > (item.reactions?.version ?? 0)) {
+        item = { ...item, reactions: learned };
+      }
       const signature = JSON.stringify([item.author_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
         item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.acts?.answered_choices,
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
-      const existing = this.entries.get(item.id);
       const awaitingReply = item.awaiting_reply === true && !item.withheld;
       if (existing?.signature === signature) {
         existing.awaitingReply = awaitingReply;
+        existing.item.reactions = item.reactions;
+        this.paintThumbs(existing);
         continue;
       }
       const card = this.document.createElement('article');
@@ -400,22 +436,33 @@ export class SheetDossier {
         }
         this.addDetails(card, item, rootId);
       }
-      const mayRead = this.isReply(item, rootId);
+      const entry = { item, card, mayRead: this.isReply(item, rootId), signature, awaitingReply };
+      if (this.canThumb(item)) {
+        card.tabIndex = 0;
+        card.addEventListener('click', event => {
+          const control = event.target.closest?.('[data-react="thumb"], [data-react="thumb-again"]');
+          if (control?.closest('.message-reactions')?.parentElement === card) this.thumb(entry, control.dataset.react);
+        });
+        this.paintThumbs(entry);
+      }
       if (existing) {
         const active = this.document.activeElement;
         if (existing.card.contains(active)) {
           if (active.href) returnFocus = [...card.querySelectorAll('a')].find(link => link.href === active.href && !link.hidden);
-          else if (active.closest('.sheet-dossier-ask')) {
+          else if (active.closest('.sheet-dossier-ask, .message-reactions')) {
             const react = active.dataset.react;
-            returnFocus = react ? [...card.querySelectorAll('button[data-react]')].find(button => button.dataset.react === react && !button.disabled) : null;
-            if (!returnFocus) { card.tabIndex = -1; returnFocus = card; }
-          }
+            returnFocus = react ? [...card.querySelectorAll('[data-react]')].find(button => button.dataset.react === react && !button.disabled) : null;
+            if (!returnFocus) {
+              if (card.tabIndex < 0) card.tabIndex = -1;
+              returnFocus = card;
+            }
+          } else if (active === existing.card && card.tabIndex === 0) returnFocus = card;
         }
         this.half.unobserve(existing.card);
         existing.card.remove();
       }
-      this.entries.set(item.id, { item, card, mayRead, signature, awaitingReply });
-      if (mayRead) this.half.observe(card);
+      this.entries.set(item.id, entry);
+      if (entry.mayRead) this.half.observe(card);
     }
     const sorted = [...this.entries.values()].sort((a, b) => a.item.seq - b.item.seq);
     sorted.forEach(({ card }, index) => {
@@ -428,6 +475,36 @@ export class SheetDossier {
     } else this.waitingMark.remove();
     if (earlier && top > 0) this.scroll.scrollTop = top + this.scroll.scrollHeight - height;
     returnFocus?.focus({ preventScroll: true });
+  }
+
+  canThumb(item) {
+    return !item.withheld && !item.removal && mayThumb(item, this.bootstrap.actor);
+  }
+
+  paintThumbs(entry) {
+    if (!entry || !this.canThumb(entry.item)) return;
+    const { item, card } = entry;
+    paintReactions(card, item, this.bootstrap.actor, this.bootstrap.actor_kind, this.document,
+      this.reactions.pending.get(item.id) ?? null, { thumbsOnly: true });
+  }
+
+  learnThumb(answer) {
+    const entry = this.entries.get(answer.message_id);
+    if (!entry || !this.canThumb(entry.item) || (entry.item.reactions?.version ?? 0) > answer.reactions.version) return;
+    entry.item.reactions = answer.reactions;
+    this.paintThumbs(entry);
+  }
+
+  async thumb(entry, action) {
+    const { item } = entry;
+    if (this.entries.get(item.id) !== entry || !this.reactions.current() || !this.canThumb(item) ||
+        this.reactions.busy.has(item.id)) return;
+    this.status.textContent = '';
+    try {
+      await this.reactions.thumb(item, action === 'thumb-again' || !thumbed(item, this.bootstrap.actor));
+    } catch (error) {
+      if (this.reactions.current() && this.entries.get(item.id)?.card === entry.card) this.status.textContent = error.message;
+    }
   }
 
   addDetails(card, item, rootId) {
