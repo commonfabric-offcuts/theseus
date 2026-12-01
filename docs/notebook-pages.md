@@ -55,6 +55,30 @@ page look changed again.
   `0 < read_revision < revision`. A page never read is not marked: the light
   is for what changed under someone, not for everything they have not read.
 
+### Selected pages
+
+The right rail reads `memory_selection` when a selected page's menu opens.
+The view takes `{topic_id, item_ids}` and returns the named pages' revisions,
+the reader's star revisions and whether they may delete each page. Deleted,
+moved and unreadable pages appear in `unavailable`. The view reads up to 100
+distinct pages from the named topic's Notebook.
+
+`memory.batch` takes target `{topic_id}` and
+args `{act, value, targets: [{item_id, revision}]}`. For `memory.star`, each
+target's revision is the reader's star revision and value is the desired
+mark. For `memory.delete`, each revision is a page revision and value is
+true. The client sends exactly the permitted deletion targets it offered in
+the menu. Core checks every target before writing. It refuses the entire set
+if a target leaves the Notebook, becomes unreadable or ineligible, or has a
+newer revision. After its permission check, a page already deleted counts
+as unchanged for Delete. Star refuses deleted pages.
+
+`memory.batch_undo` takes `{topic_id, operation_id}` and empty args. It
+restores only the changes from that reader's committed batch. A changed
+target must still match its recorded resulting revision and permissions.
+The forward and inverse commands use the regular operation receipt and
+the same authority expectation as other batch acts.
+
 ## On the right rail
 
 The side rail lists no Notebook (item 464): its outline holds the outcomes and

@@ -147,19 +147,23 @@ class Memory(MemoryTransfers):
         if set(target) != {"item_id"} or set(args) != {"deleted"} or type(args["deleted"]) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Name a page and whether it is deleted")
         item = self._memory_identity(db, actor, target["item_id"])
-        current = db.execute("SELECT * FROM memory_revisions WHERE item_id=? AND revision=?",
+        current = db.execute("SELECT draft,deleted FROM memory_revisions WHERE item_id=? AND revision=?",
                              (item["id"], item["current_revision"])).fetchone()
         if not self._memory_may_delete(db, actor, item, bool(current["draft"])):
             raise Refusal("FORBIDDEN", "Only this page's writer or its outcome's owner can delete or restore it in an open outcome")
         _revision(envelope["expected"], "item_revision", item["current_revision"])
         if bool(current["deleted"]) == args["deleted"]:
             raise Refusal("REVISION_CONFLICT", "This page's deletion state changed; nothing was changed")
+        return self._write_memory_delete(db, actor, envelope["operation_id"], item, args["deleted"])
+
+    def _write_memory_delete(self, db, actor, operation_id, item, deleted):
         revision = item["current_revision"] + 1
-        db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs,draft,deleted) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                   (item["id"], revision, actor, envelope["operation_id"], current["title"], current["body"], current["attachments"], current["refs"], current["draft"], int(args["deleted"])))
+        db.execute("INSERT INTO memory_revisions(item_id,revision,author_id,operation_id,title,body,attachments,refs,draft,deleted) "
+                   "SELECT item_id,?,?,?,title,body,attachments,refs,draft,? FROM memory_revisions WHERE item_id=? AND revision=?",
+                   (revision, actor, operation_id, int(deleted), item["id"], item["current_revision"]))
         db.execute("UPDATE memory_items SET current_revision=? WHERE id=?", (revision, item["id"]))
         result, affected = self._memory_changed(db, item["id"], {"kind": item["scope_kind"], "id": item["scope_id"]}, revision)
-        return dict(result, deleted=args["deleted"]), affected
+        return dict(result, deleted=deleted), affected
 
     def _memory_star(self, db, actor, item_id):
         row = db.execute("SELECT id,starred FROM memory_star_acts WHERE actor_id=? AND item_id=? ORDER BY id DESC LIMIT 1",
@@ -175,12 +179,131 @@ class Memory(MemoryTransfers):
             raise Refusal("PAGE_DELETED", "This Notebook page was deleted; nothing was changed")
         state = self._memory_star(db, actor, item["id"])
         _revision(envelope["expected"], "star_revision", state["star_revision"])
+        return self._write_memory_star(db, actor, item, args["starred"])
+
+    def _write_memory_star(self, db, actor, item, starred):
         cursor = db.execute("INSERT INTO memory_star_acts(actor_id,item_id,scope_kind,scope_id,starred) VALUES (?,?,?,?,?)",
-                            (actor, item["id"], item["scope_kind"], item["scope_id"], int(args["starred"])))
+                            (actor, item["id"], item["scope_kind"], item["scope_id"], int(starred)))
         revision = cursor.lastrowid
         self._change(db, "actor", actor, "memory_star", item["id"], revision)
-        return {"item_id": item["id"], "starred": args["starred"], "star_revision": revision}, [
+        return {"item_id": item["id"], "starred": starred, "star_revision": revision}, [
             {"kind": "memory_star", "id": item["id"], "version": revision}]
+
+    @staticmethod
+    def _memory_selection_ids(ids):
+        limit = LIMITS["dossier_batch_targets"]
+        if not isinstance(ids, list) or not 1 <= len(ids) <= limit:
+            raise Refusal("INVALID_ARGUMENT", "Choose 1 to %d pages in one Notebook" % limit)
+        if len({_identifier(item_id, "item_id") for item_id in ids}) != len(ids):
+            raise Refusal("INVALID_ARGUMENT", "Choose each page only once")
+
+    def _memory_selection_page(self, db, topic_id, item_id, agent):
+        page = db.execute(
+            "SELECT i.*,r.draft,r.deleted FROM memory_items i JOIN memory_revisions r "
+            "ON i.id=r.item_id AND i.current_revision=r.revision WHERE i.id=? AND i.scope_kind='topic' AND i.scope_id=?",
+            (item_id, topic_id)).fetchone()
+        if page is None or (page["draft"] and agent):
+            raise Refusal("FORBIDDEN", "No available page in this Notebook")
+        return page
+
+    def _view_memory_selection(self, db, actor, args):
+        ids = args.get("item_ids")
+        self._memory_selection_ids(ids)
+        topic_id = self._topic(db, actor, args.get("topic_id"))["id"]
+        agent = actor_kind(db, actor) == "agent"
+        items, unavailable = [], []
+        for item_id in ids:
+            try:
+                page = self._memory_selection_page(db, topic_id, item_id, agent)
+            except Refusal:
+                unavailable.append(item_id)
+                continue
+            if page["deleted"]:
+                unavailable.append(item_id)
+                continue
+            items.append({"item_id": item_id, "revision": page["current_revision"],
+                          **self._memory_star(db, actor, item_id),
+                          "reader_may_delete": self._memory_may_delete(db, actor, page, bool(page["draft"]))})
+        return {"instance_id": self.instance_id, "topic_id": topic_id, "items": items, "unavailable": unavailable}
+
+    def _command_memory_batch(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        act, value, targets = args.get("act"), args.get("value"), args.get("targets")
+        if (set(target) != {"topic_id"} or set(args) != {"act", "value", "targets"}
+                or act not in ("memory.star", "memory.delete") or type(value) is not bool
+                or (act == "memory.delete" and not value) or not isinstance(targets, list)):
+            raise Refusal("INVALID_ARGUMENT", "Choose Star, Unstar or Delete for pages in one Notebook")
+        if not 1 <= len(targets) <= LIMITS["dossier_batch_targets"]:
+            raise Refusal("INVALID_ARGUMENT", "Too many or too few Notebook pages")
+        for each in targets:
+            if not isinstance(each, dict) or set(each) != {"item_id", "revision"}:
+                raise Refusal("INVALID_ARGUMENT", "Supply each page id and its read revision")
+            revision = each["revision"]
+            minimum = 1 if act == "memory.delete" else 0
+            if type(revision) is not int or not minimum <= revision < 2**63:
+                raise Refusal("INVALID_ARGUMENT", "Invalid Notebook page revision")
+        self._memory_selection_ids([each["item_id"] for each in targets])
+        topic_id = self._topic(db, actor, target["topic_id"])["id"]
+        return self._apply_memory_batch(db, actor, topic_id, envelope["operation_id"], act, targets, value)
+
+    def _command_memory_batch_undo(self, db, actor, envelope):
+        target = envelope["target"]
+        if set(target) != {"topic_id", "operation_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Name one topic and the Notebook batch to undo")
+        topic_id = self._topic(db, actor, target["topic_id"])["id"]
+        forward_id = _identifier(target["operation_id"], "operation_id")
+        row = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='memory.batch'",
+                         (actor, forward_id)).fetchone()
+        receipt = json.loads(row["outcome"]) if row else {}
+        forward = receipt.get("result") or {}
+        if receipt.get("status") != "committed" or forward.get("topic_id") != topic_id:
+            raise Refusal("FORBIDDEN", "No committed Notebook batch of yours in this topic")
+        result, affected = self._apply_memory_batch(
+            db, actor, topic_id, envelope["operation_id"], forward["act"], forward["changes"], None)
+        return dict(result, undo_of=forward_id), affected
+
+    def _apply_memory_batch(self, db, actor, topic_id, operation_id, act, targets, value):
+        agent = actor_kind(db, actor) == "agent"
+        plans, unchanged, refused = [], [], []
+        for target in targets:
+            item_id = target["item_id"]
+            desired = target["previous"] if value is None else value
+            try:
+                page = self._memory_selection_page(db, topic_id, item_id, agent)
+                if act == "memory.delete":
+                    if not self._memory_may_delete(db, actor, page, bool(page["draft"])):
+                        raise Refusal("FORBIDDEN", "Only the page's writer or outcome owner can delete or restore it in an open outcome")
+                    existing = bool(page["deleted"])
+                    if value is None or not existing:
+                        _revision(target, "revision", page["current_revision"])
+                else:
+                    if page["deleted"]:
+                        raise Refusal("PAGE_DELETED", "This Notebook page was deleted")
+                    star = self._memory_star(db, actor, item_id)
+                    _revision(target, "revision", star["star_revision"])
+                    existing = star["starred"]
+                if existing == desired:
+                    unchanged.append(item_id)
+                else:
+                    plans.append((page, existing, desired))
+            except Refusal as error:
+                refused.append({"item_id": item_id, "code": error.code, "message": error.message})
+        if refused:
+            raise Refusal("BATCH_REFUSED", "Some Notebook pages changed or were unavailable. Nothing was changed.",
+                          details={"refusals": refused})
+
+        changes, affected = [], []
+        for page, previous, desired in plans:
+            if act == "memory.delete":
+                result, entries = self._write_memory_delete(db, actor, operation_id, page, desired)
+                revision = result["revision"]
+            else:
+                result, entries = self._write_memory_star(db, actor, page, desired)
+                revision = result["star_revision"]
+            changes.append({"item_id": page["id"], "previous": previous, "revision": revision})
+            affected.extend(entries)
+        return {"topic_id": topic_id, "act": act, "changed": len(changes),
+                "changes": changes, "unchanged": unchanged}, affected
 
     def _view_memory_stars(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))

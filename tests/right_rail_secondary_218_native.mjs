@@ -127,7 +127,7 @@ try {
       }
     }).observe(document, { subtree: true, childList: true });
   });
-  const page = await context.newPage(), pageErrors = [], commands = [], documents = [], selections = [], batches = [];
+  const page = await context.newPage(), pageErrors = [], commands = [], documents = [], selections = [], batches = [], pageSelections = [];
   page.setDefaultTimeout(4500);
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => {
@@ -141,6 +141,7 @@ try {
     if (path === '/api/view') {
       const body = request.postDataJSON();
       if (body?.name === 'dossier_selection') selections.push(body.args);
+      if (body?.name === 'memory_selection') pageSelections.push(body.args);
     }
   });
   const menu = page.locator('.message-menu-list[role=menu]');
@@ -403,7 +404,7 @@ try {
     await page.locator(`#messages .reply-stack[data-stack="${archived.message_id}"]`).waitFor();
     report.observations.push({ surface: 'Archived', gesture: 'primary', restored: archived.message_id });
   }
-  for (const selectingNotebook of [false, true]) {
+  {
     const foldCard = page.locator(`#messages .message-card[data-id="${inFeed.message_id}"]`);
     const readFold = async () => (await view('topic_messages', { message_ids: [inFeed.message_id] })).items[0].acts.folded;
     const readPage = () => control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: notebookToDelete } });
@@ -422,40 +423,132 @@ try {
     assert.equal(remove.request.args.deleted, true);
     await deleteRow.waitFor({ state: 'detached' });
     assert.equal(await rail.locator('[aria-selected=true]').count(), 0);
-    if (selectingNotebook) {
-      await rail.locator('a[data-page-id]').first().focus();
-      await page.keyboard.press('Shift+ArrowDown');
-      assert.equal(await rail.locator('a[data-page-id][aria-selected=true]').count(), 2);
-      assert.equal(await rail.locator('a[data-page-id][aria-selected=true]:focus').count(), 1);
-    } else {
-      await page.locator(cases[1].selector).focus();
-    }
+    await page.locator(cases[1].selector).focus();
     const restored = await commandAfter(() => page.keyboard.press('Meta+z'),
       request => ['memory.delete', 'message.fold'].includes(request.kind));
-    const kind = selectingNotebook ? 'selected' : 'idle';
-    assert.equal(restored.request.kind, 'memory.delete', `the ${kind} Notebook row dispatches to Notebook Undo`);
+    assert.equal(restored.request.kind, 'memory.delete', 'an unselected Notebook row dispatches to Notebook Undo');
     assert.equal(restored.request.target.item_id, notebookToDelete);
     assert.equal(restored.request.args.deleted, false);
     assert.equal(await readFold(), true, 'Notebook Undo leaves the earlier feed fold alone');
     assert.equal((await readPage()).body, 'These words return.');
     await sheet.waitFor();
-    if (selectingNotebook) await sheet.getByRole('button', { name: 'Close, keeping your writing' }).click();
-    else await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await sheet.waitFor({ state: 'hidden' });
-    if (await rail.getAttribute('aria-multiselectable') === 'true') {
-      await rail.locator('a[data-page-id][aria-selected=true]').first().focus();
-      await page.keyboard.press('Escape');
-      assert.equal(await rail.getAttribute('aria-multiselectable'), null);
-    }
     await foldCard.focus();
     await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
     assert.equal(await readFold(), false, 'the feed can still undo its own fold');
-    report.observations.push({ surface: selectingNotebook ? 'Selected Notebook Undo' : 'Idle Notebook Undo',
+    report.observations.push({ surface: 'Idle Notebook Undo',
       gesture: 'native delete then rail Undo restores the page before the earlier feed fold' });
   }
   assert.deepEqual(selections, [], 'ordinary menus and navigation never read a selection');
+  assert.deepEqual(pageSelections, [], 'ordinary menus and navigation never read a page selection');
   assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners,
     'ordinary menus leave no extra document listeners');
+  {
+    const rail = page.locator('#things'), ownPages = ['245-first-page', '245-second-page'];
+    const notebookAgent = 'fixture-notebook-agent';
+    const row = id => rail.locator(`a[data-page-id="${id}"]`);
+    const status = item_id => control({ method: 'agent_view', actor, name: 'memory_status', args: { item_id } });
+    const foldCard = page.locator(`#messages .message-card[data-id="${inFeed.message_id}"]`);
+    const readFold = async () => (await view('topic_messages', { message_ids: [inFeed.message_id] })).items[0].acts.folded;
+    const selected = rail.locator('a[data-page-id][aria-selected=true]');
+    const notice = rail.locator('.dossier-set-notice');
+    for (const [index, item_id] of ownPages.entries()) {
+      const receipt = await api.command({ v: 1, instance_id, operation_id: '245-own-' + index, kind: 'memory.create',
+        target: { item_id, owner_scope: { kind: 'topic', id: topic } },
+        expected: { authority: { authority_id: boot.authority.authority_id, authority_epoch: boot.authority.authority_epoch },
+          item_revision: 0 },
+        args: { title: ['Walk notes', 'Route checklist'][index], body: 'A page to keep or remove.', attachments: [], references: [] } });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      await row(item_id).waitFor();
+    }
+    await commit({ method: 'outcome_change', workspace_id: 'w1', member: notebookAgent, present: true });
+    await commit({ method: 'outcome_change', workspace_id: 'w1', owner: notebookAgent });
+    assert.equal((await status(notebookToDelete)).reader_may_delete, false);
+    assert.equal((await status(ownPages[0])).reader_may_delete, true);
+
+    const openPageSet = async () => {
+      const pages = rail.locator('a[data-page-id]');
+      if (await selected.count()) {
+        await selected.first().focus();
+        await page.keyboard.press('Escape');
+      }
+      await pages.last().focus();
+      await page.keyboard.press('Shift+ArrowUp');
+      await page.keyboard.press('Shift+ArrowUp');
+      const ids = await selected.evaluateAll(nodes => nodes.map(node => node.dataset.pageId));
+      assert.equal(ids.length, 3);
+      assert.ok(ownPages.every(id => ids.includes(id)), JSON.stringify(ids));
+      await page.keyboard.press('Shift+F10');
+      await menu.getByText('3 pages selected', { exact: true }).waitFor();
+      await menu.getByRole('menuitem', { name: 'Delete 2 of 3', exact: true }).waitFor();
+      assert.deepEqual(new Set(pageSelections.at(-1).item_ids), new Set(ids));
+      return ids;
+    };
+    const ids = await openPageSet();
+    await menu.getByRole('menuitem', { name: 'Copy links', exact: true }).click();
+    const copied = await page.evaluate(() => window.copiedDossierLinks);
+    assert.deepEqual(new Set(copied.split('\n').map(link => new URL(link).searchParams.get('page'))), new Set(ids));
+    await openPageSet();
+    await commandAfter(() => menu.getByRole('menuitem', { name: 'Star 3', exact: true }).click(),
+      request => request.kind === 'memory.batch' && request.args.act === 'memory.star');
+    for (const id of ids) assert.equal((await status(id)).starred, true);
+    await openPageSet();
+    await menu.getByRole('menuitem', { name: 'Unstar 3', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await commandAfter(() => notice.getByRole('button', { name: 'Undo', exact: true }).click(),
+      request => request.kind === 'memory.batch_undo');
+    for (const id of ids) assert.equal((await status(id)).starred, false);
+
+    for (const keyboard of [true, false]) {
+      await foldCard.focus();
+      await commandAfter(() => page.keyboard.press('x'), request => request.kind === 'message.fold');
+      const set = await openPageSet();
+      const survivor = set.find(id => !ownPages.includes(id));
+      const removed = await commandAfter(() => menu.getByRole('menuitem', { name: 'Delete 2 of 3', exact: true }).click(),
+        request => request.kind === 'memory.batch' && request.args.act === 'memory.delete');
+      assert.deepEqual(new Set(removed.request.args.targets.map(each => each.item_id)), new Set(ownPages));
+      for (const id of ownPages) await row(id).waitFor({ state: 'detached' });
+      assert.equal(await row(survivor).getAttribute('aria-selected'), 'true');
+      if (keyboard) await row(survivor).focus();
+      const restored = await commandAfter(() => keyboard ? page.keyboard.press('Meta+z')
+        : notice.getByRole('button', { name: 'Undo', exact: true }).click(),
+      request => ['memory.batch_undo', 'message.fold'].includes(request.kind));
+      assert.equal(restored.request.kind, 'memory.batch_undo');
+      assert.equal(restored.request.target.operation_id, removed.request.operation_id);
+      assert.equal(await readFold(), true);
+      for (const id of ownPages) await row(id).waitFor();
+      await foldCard.focus();
+      await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
+      assert.equal(await readFold(), false);
+      report.observations.push({ surface: 'Selected Notebook pages', gesture: keyboard ? 'Command-Z' : 'Undo button',
+        restored: ownPages, nextFeedUndo: 'earlier fold' });
+    }
+    if (engine === 'chromium') {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        if (width === 390) await page.locator('#things-open').click();
+        await openPageSet();
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          await page.evaluate(light => {
+            if (light) document.documentElement.dataset.look = 'paper';
+            else delete document.documentElement.dataset.look;
+          }, colorScheme === 'light');
+          await page.screenshot({ path: `${output}/notebook-menu-${width}-${colorScheme}.png` });
+        }
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await rail.locator('a[data-page-id]').first().focus();
+    await page.keyboard.press('Escape');
+    await commit({ method: 'outcome_change', workspace_id: 'w1', sender: notebookAgent, owner: actor });
+    await commit({ method: 'outcome_change', workspace_id: 'w1', member: notebookAgent, present: false });
+    assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners);
+  }
   {
     const first = await post('Range first');
     const second = await post('Range second');
