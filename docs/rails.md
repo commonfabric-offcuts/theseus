@@ -358,8 +358,9 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    request at a time, with delays up to four seconds.
    A newer in-app choice during the build check replaces the earlier destination.
    The latest choice goes through its writing guard before a load, including
-   when the server returns with another build. A newer Back or Forward
-   takes the history entry chosen.
+   when the server returns with another build. If a history traversal moved
+   away from the displayed entry, the shell waits for its return before
+   opening the newer click. A newer Back or Forward takes its own entry.
 3. The old run ends as an unload ends a page. Its `pagehide` listeners run,
    which stop its live feed, its saves and its recovery locks. Then every
    listener it added is removed. The shell keeps that record by wrapping

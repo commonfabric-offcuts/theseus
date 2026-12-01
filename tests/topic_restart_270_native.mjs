@@ -13,11 +13,12 @@ const temp = await mkdtemp(path.join(tmpdir(), 'theseus-topic-restart-'));
 const alternate = path.join(temp, 'web');
 await cp('web', alternate, { recursive: true });
 await appendFile(path.join(alternate, 'rails.css'), '\n/* A distinct build in the restart fixture. */\n');
-const topicIds = ['a', 'b', 'c'].map(letter => 't-' + letter.repeat(32));
-const names = ['Retained topic A', 'Retained topic B', 'Retained topic C'];
+const topicIds = ['a', 'b', 'c', 'd'].map(letter => 't-' + letter.repeat(32));
+const names = ['Retained topic A', 'Retained topic B', 'Retained topic C', 'Retained topic D'];
 const cases = [
   'switch on the same build', 'switch across a build', 'Back and Forward',
   'second choice in the right rail', 'second outline choice across a build',
+  'Back, Forward, then a click across a build', 'Back then a click waits for history correction',
   'idle tab', 'failed app import', 'unreachable bootstrap', 'lost document modules',
 ];
 const evidence = { engine, cases: [] };
@@ -127,6 +128,44 @@ try {
         assert.deepEqual(row.navigationDuringOutage, []);
         assert.ok(row.requests.every(request => new URL(request.path, origin).searchParams.get('topic') !== topics[1]),
           'the earlier destination never asks for a full document');
+      } else if (scenario.startsWith('Back, Forward, then') || scenario.startsWith('Back then a click')) {
+        const forwarded = scenario.startsWith('Back, Forward, then');
+        await at(1).click();
+        await arrived(1);
+        await at(3).click();
+        await arrived(3);
+        await page.evaluate(() => history.back());
+        await arrived(1);
+        assert.equal(await page.evaluate(() => performance.timeOrigin), previous);
+
+        row.corrections = [];
+        page.on('console', event => {
+          const match = /^history correction (-?\d+)$/.exec(event.text());
+          if (match) row.corrections.push(Number(match[1]));
+        });
+        await page.evaluate(() => {
+          const go = history.go.bind(history);
+          history.go = distance => { console.info('history correction ' + distance); go(distance); };
+        });
+        await stop();
+        await page.evaluate(() => history.back());
+        await page.waitForURL(url => url.searchParams.get('topic') === topics[0]);
+        await notice.waitFor({ state: 'visible' });
+        if (forwarded) {
+          await page.evaluate(() => history.forward());
+          await page.waitForURL(url => url.searchParams.get('topic') === topics[1]);
+        }
+        await at(2).click({ noWaitAfter: true });
+        await notice.filter({ hasText: names[2] }).waitFor();
+        assert.equal(await title.textContent(), names[1]);
+        assert.equal(await page.evaluate(() => performance.timeOrigin), previous);
+        await start(true);
+        await arrived(2);
+        assert.notEqual(await stamp(), initial);
+        assert.deepEqual(row.corrections, forwarded ? [] : [1]);
+        const destinations = row.requests.filter(request => new URL(request.path, origin).searchParams.has('topic'));
+        assert.deepEqual(destinations.map(request => new URL(request.path, origin).searchParams.get('topic')),
+          [topics[0], topics[2]], 'only the newest choice requests a new document');
       } else if (scenario === 'Back and Forward') {
         await at(1).click();
         await arrived(1);

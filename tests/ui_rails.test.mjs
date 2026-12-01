@@ -101,8 +101,9 @@ test('each move is a history entry that knows its place; a refused back goes for
   assert.deepEqual([h.entries, places.index], [['?topic=t2', '?topic=t3'], 2]);
   const moved = places.popped({ aimPlace: 0 });
   assert.deepEqual(moved, { from: 2, to: 0 });
-  places.refuse(moved);
+  places.restore(moved.from);
   assert.deepEqual(h.went, [2], 'back two refused: forward two');
+  assert.equal(places.index, 0, 'the browser has not reported the correction yet');
   assert.deepEqual(places.popped({ aimPlace: 2 }), { ignore: true }, 'the way back is not a move');
   assert.deepEqual(places.popped({ aimPlace: 1 }), { from: 2, to: 1 });
   assert.deepEqual(places.popped(null), { load: true }, 'an entry the page did not make loads');
@@ -341,6 +342,72 @@ test('270 a Back during an interrupted click takes the history entry before the 
   await read.answer('A');
   assert.deepEqual(tab.h.entries, ['?topic=t2']);
   assert.deepEqual(tab.moves, ['http://aim.test/?topic=t1']);
+});
+
+for (const forwarded of [true, false]) {
+  test('270 a queued click after Back ' + (forwarded ? 'and Forward skips a stale history correction' : 'waits for the history correction'), async () => {
+    const read = answerable(), tab = shellAt('?topic=t2', { build: 'A', served: read.served });
+    const notice = { hidden: true };
+    tab.shell.doc = { body: { dataset: { ready: 'true' } }, getElementById: () => notice };
+    tab.shell.places.push('?topic=t2');
+    tab.shell.places.push('?topic=t4');
+    tab.shell.places.popped({ aimPlace: 1 });
+    tab.shell.at = JSON.stringify(['topic', 't2']);
+    tab.shell.placeOfRun = 1;
+    let resume;
+    tab.shell.pause = () => new Promise(resolve => { resume = resolve; });
+    const pop = async index => {
+      tab.goTo('?topic=t' + (index + 1));
+      await tab.shell.popstate({ state: { aimPlace: index } });
+    };
+
+    await pop(0);
+    await read.answer(undefined);
+    if (forwarded) await pop(1);
+    const chosen = tab.shell.open({ kind: 'topic', id: 't3' }, 'Topic C');
+    assert.equal(notice.textContent, 'Reconnecting… Topic C opens when the server is back.');
+    resume();
+    await Promise.resolve();
+    await read.answer('B');
+    assert.deepEqual(tab.h.went, forwarded ? [] : [1],
+      'history moves only if the displayed entry has not been reached');
+    assert.equal(read.asked.length, forwarded ? 1 : 0,
+      'the click starts its build check only from the displayed entry');
+    assert.deepEqual(tab.win.order, []);
+    if (!forwarded) await pop(1);
+    await read.answer('B');
+    assert.equal(await chosen, true);
+    assert.deepEqual(tab.win.assigned, ['?topic=t3']);
+    assert.equal(tab.win.reloads, 0);
+  });
+}
+
+test('270 a history traversal during a correction still supersedes the queued click', async () => {
+  const read = answerable(), tab = shellAt('?topic=t2', { build: 'A', served: read.served });
+  tab.shell.places.push('?topic=t2');
+  tab.shell.places.push('?topic=t4');
+  tab.shell.places.popped({ aimPlace: 1 });
+  tab.shell.at = JSON.stringify(['topic', 't2']);
+  tab.shell.placeOfRun = 1;
+  const pop = async (index, topic) => {
+    tab.goTo('?topic=' + topic);
+    await tab.shell.popstate({ state: { aimPlace: index } });
+  };
+
+  await pop(0, 't1');
+  const click = tab.shell.open({ kind: 'topic', id: 't3' }, 'Topic C');
+  await read.answer('B');
+  assert.deepEqual(tab.h.went, [1], 'the browser is returning to the displayed topic');
+  await pop(2, 't4');
+  assert.equal(await click, false, 'the newer traversal replaces the click');
+  await pop(1, 't2');
+  assert.deepEqual([tab.h.went, read.asked.length], [[1, 1], 0],
+    'the shell restores the newer traversal after the first correction arrives');
+  await pop(2, 't4');
+  await read.answer('B');
+  assert.deepEqual(tab.page.opened.map(target => target.id), ['t1', 't4']);
+  assert.deepEqual(tab.win.order, ['depart', 'reload']);
+  assert.equal(new URL(tab.win.location.href).searchParams.get('topic'), 't4');
 });
 
 test('a move on this document\'s own build reads the served build first and moves in place; on another it loads the place afresh, with no entry of its own', async () => {

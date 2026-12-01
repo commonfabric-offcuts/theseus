@@ -51,13 +51,19 @@ export class Places {
   // { load } for an entry the page did not make, else how far it moved.
   popped(state) {
     const to = state?.aimPlace;
-    if (this.restoring !== null && to === this.restoring) { this.restoring = null; return { ignore: true }; }
     if (!Number.isSafeInteger(to)) return { load: true };
     const from = this.index; this.index = to;
+    if (to === this.restoring) { this.restoring = null; return { ignore: true }; }
     return { from, to };
   }
-  // Leaving was refused: go back to the entry the person was on.
-  refuse({ from, to }) { this.restoring = from; this.index = from; this.history.go(from - to); }
+  // Move back to the displayed entry from the latest position the browser
+  // reported. The index changes only when the browser delivers its popstate.
+  restore(index) {
+    const distance = index - this.index;
+    if (!distance || this.restoring !== null) return;
+    this.restoring = index;
+    this.history.go(distance);
+  }
 }
 
 // Every listener a page's run adds while it is the page, so the move can take
@@ -305,8 +311,7 @@ export class Shell {
     this.writing = false;
     const waiting = this.up; this.up = null; waiting?.resolve();
     // What was asked meanwhile, once the run has finished starting.
-    const owed = this.owed; this.owed = null;
-    if (owed) Promise.resolve().then(() => this.settle(owed));
+    this.settleOwed();
   }
   // A read for what the shell keeps for itself (the outline's own topic
   // lists, an outcome's Conversation): asked while no run is up, it waits for
@@ -385,8 +390,10 @@ export class Shell {
   // mounted it. Standalone pages may have no outline at all.
   get outline() { return [...this.listeners].find(owner => typeof owner.topicsFor === 'function') ?? null; }
   route() { try { return parseRoute(new URL(this.win.location.href)); } catch { return null; } }
-  // Whether a feed's run is on its way: a move under way, or a run not up yet.
-  get between() { return this.installed && this.feed && (this.moving || (!this.handles && Boolean(this.page))); }
+  get restoringHistory() { return this.places?.restoring != null; }
+  // While a move or a history correction is under way, choices wait on the
+  // current run, as they do while a new run is starting.
+  get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || (!this.handles && Boolean(this.page))); }
   // The page's guard said the person may go: true when the move is made in
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
@@ -395,7 +402,7 @@ export class Shell {
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
-    if (this.checkingBuild || !this.handles) { this.owe({ go: target, still, title }); return true; }
+    if (this.checkingBuild || this.restoringHistory || !this.handles) { this.owe({ go: target, still, title }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -431,7 +438,7 @@ export class Shell {
     // The latest choice takes its own guard before any module or document
     // load. A newer history entry already owns the address.
     if (this.owed) {
-      this.stay({ ready: way.ready, popped: this.owed.pop ? null : way.popped });
+      this.stay({ ready: way.ready });
       return;
     }
     this.decide(way, build);
@@ -513,14 +520,13 @@ export class Shell {
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
-    const owed = this.owed; this.owed = null;
-    if (owed) Promise.resolve().then(() => this.settle(owed));
+    this.settleOwed();
   }
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
   open(target, title) {
-    if (this.page && this.handles && !this.moving) return Promise.resolve(this.page.open(target, title));
+    if (this.page && this.handles && !this.moving && !this.restoringHistory) return Promise.resolve(this.page.open(target, title));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
@@ -562,13 +568,23 @@ export class Shell {
       this.reconnectingTo(ask);
     }
   }
+  // Wait for the browser's own history correction before taking the queue.
+  settleOwed() {
+    const owed = this.owed;
+    if (!owed || this.restoringHistory) return;
+    this.places.restore(owed.index ?? this.placeOfRun);
+    if (this.restoringHistory) return;
+    this.owed = null;
+    Promise.resolve().then(() => this.settle(owed));
+  }
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
     if (owed.go) { this.go(owed.go, owed.still, owed.title); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();
-    if (!to || routeKey(to) === this.at) return;
+    if (!to) return;
+    if (routeKey(to) === this.at) { this.placeOfRun = this.places.index; return; }
     if (!isPlace(to)) { this.leave(); return; }
     await this.arrive(to, { from: this.placeOfRun, to: this.places.index });
   }
@@ -579,14 +595,14 @@ export class Shell {
   async popstate(event) {
     this.cameBack();
     const said = this.places.popped(event.state), to = this.route();
-    if (said.ignore) return;
+    if (said.ignore) { this.settleOwed(); return; }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
-    if (this.between) { this.owe({ pop: true }); return; }
-    if (to && this.at === routeKey(to)) return;
+    if (this.between) { this.owe({ pop: true, index: said.to }); return; }
+    if (this.at === routeKey(to)) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
   }
   // A back or forward the page did not take: the address goes back, once.
-  refuse(said) { if (said.refused) return; said.refused = true; this.places.refuse(said); }
+  refuse(said) { if (said.refused) return; said.refused = true; this.places.restore(said.from); }
   async arrive(to, said) {
     const page = this.page;
     this.popping = said;
