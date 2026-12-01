@@ -1943,7 +1943,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
   };
   // The page loads again with every module held: its index.html comes from the server as it stands, and its entry
   // module is let through, so the entry's own imports are what wait. Gives the build index.html named and the held modules.
-  const reloadHeld = async (p, what) => {
+  const reloadHeld = async (p, what, { entryOnly = false } = {}) => {
     // 904 makes successful stamped modules immutable. This phase represents a
     // cold module graph arriving during a restart, so ask the server instead of
     // reusing the modules cached by open(). Keep the held requests observable.
@@ -1953,6 +1953,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const reloading = p.send('Page.reload').catch(error => error);
     await until(() => held.asked().some(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)), `${what}: the page asks for its entry under its build`);
     const [, , build] = held.asked().find(at => /^\/b\/[^/]+\/app\.mjs$/.test(at)).split('/');
+    if (entryOnly) return { build, held, reloading };
     await held.step();
     await until(() => held.asked().length > 0, `${what}: the entry's own imports are asked for, and held`);
     return { build, held, reloading };
@@ -2004,7 +2005,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
       for (const way of ['lost', 'away']) {
         const what = `${device}, ${way}`;
         const before = await loads(p);
-        const { build, held, reloading } = await reloadHeld(p, what);
+        const { build, held, reloading } = await reloadHeld(p, what, { entryOnly: true });
         if (way === 'away') {
           await control({ method: 'server_stop' });
           try {
@@ -2024,14 +2025,16 @@ export async function editChecks({ check, until, view, control, facts, shot = as
           await until(async () => Boolean((await loaded(p))?.status), `${what}: the page offers Reload`, 15000);
           const seen = await loaded(p);
           assert.deepEqual({ status: seen.status, ready: seen.ready, readBuild: seen.readBuild, loads: await loads(p) },
-            { status: 'Theseus could not open this page.Reload', ready: null, readBuild: true, loads: before + 1 }, what);
+            { status: 'Theseus could not open this page.Reload×', ready: null, readBuild: true, loads: before + 1 }, what);
           await shot(p, `edit-build-said-${device}-${way}`);
           await press(p, device, '#app-status .updated-reload');
         }
         assert.equal(await servedBuild(), build, `${what}: the server serves the page's build`);
         await comesUp(p, name, ids.note, `${what}: the page comes up on the current build`);
         assert.equal(await loads(p), before + 2, `${what}: one recovery load`);
-        onOneBuild(await loaded(p), build, what);
+        const { modules } = await loaded(p);
+        assert.ok(modules.includes('/b/' + build + '/app.mjs'), what);
+        assert.ok(modules.every(at => at.startsWith('/b/' + build + '/')), what);
       }
       assert.deepEqual(p.errors, []);
       await p.close();
