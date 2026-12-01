@@ -754,12 +754,13 @@ class Stacks:
         message = db.execute("SELECT id,topic_id,seq,author_id,private_to,reply_to,addressees FROM messages WHERE id=?", (message_id,)).fetchone()
         # A whisper someone is not in is refused as an unknown message.
         from .removal import unsent
-        if (message is None or (topic is not None and message["topic_id"] != topic["id"])
-                or not visible(message, actor) or unsent(db, message_id)):
+        if message is None or not visible(message, actor) or unsent(db, message_id):
             raise Refusal("FORBIDDEN", "No permission for this message")
         # Acts live in a topic the person reads; a message read only because it was sent to them by name has none.
         if topic is None:
             topic = self._topic(db, actor, message["topic_id"])
+        elif message["topic_id"] != topic["id"]:
+            raise Refusal("FORBIDDEN", "No permission for this message")
         return message, topic
 
     def _act_revision(self, db, message_id, kind, owner):
