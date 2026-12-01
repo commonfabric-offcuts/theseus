@@ -17,35 +17,41 @@ def cli_verbs():
     return verb_names()
 
 
-def _argv(command):
-    if not isinstance(command, str):
-        return []
-    try:
-        return shlex.split(command)
-    except ValueError:
-        return []
+def _words(command):
+    words = shlex.shlex(command, posix=True)
+    words.whitespace_split = True
+    words.commenters = ""
+    return words
 
 
 def _verb(command, cli):
     if not isinstance(command, str) or ("aim-next" not in command and cli not in command):
         return None
-    args = _argv(command)
-    if len(args) >= 3 and PurePath(args[0]).name in ("bash", "sh", "zsh") and args[1] in ("-c", "-lc", "-cl"):
-        args = _argv(args[2])
-    if args and PurePath(args[0]).name in ("python", "python3"):
-        args = args[1:]
-        while args and args[0] in ("-I", "-B", "-E", "-s"):
-            args = args[1:]
-    if not args or args[0] not in (cli, "aim-next"):
+    # Only read through the verb. The rest can include a literal stdin body
+    # whose apostrophes and quoting are not shell syntax.
+    try:
+        words = _words(command)
+        executable = next(words, "")
+        if PurePath(executable).name in ("bash", "sh", "zsh"):
+            if next(words, "") not in ("-c", "-lc", "-cl"):
+                return None
+            words = _words(next(words, ""))
+            executable = next(words, "")
+        if PurePath(executable).name in ("python", "python3"):
+            executable = next(words, "")
+            while executable in ("-I", "-B", "-E", "-s"):
+                executable = next(words, "")
+        if executable not in (cli, "aim-next"):
+            return None
+        for word in words:
+            option, equals, _ = word.partition("=")
+            if option in CLI_OPTIONS:
+                if not equals:
+                    next(words, None)
+            elif word != "--json":
+                return word if word in cli_verbs() else None
+    except ValueError:
         return None
-    args = iter(args[1:])
-    for word in args:
-        option, equals, _ = word.partition("=")
-        if option in CLI_OPTIONS:
-            if not equals:
-                next(args, None)
-        elif word != "--json":
-            return word if word in cli_verbs() else None
     return None
 
 

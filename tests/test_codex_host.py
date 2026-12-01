@@ -396,6 +396,25 @@ class ToolUseClassificationCase(unittest.TestCase):
         })
 
 
+    def test_here_document_payload_is_not_parsed_as_shell_words(self):
+        import shlex
+
+        from aim_next.hosted_tool_usage import ToolUsage
+
+        cli = "/fixed path/bin/aim-next"
+        script = f'''/usr/bin/python3 -I "{cli}" --profile="private path" reply m1 - <<'EOF'
+I'll review the result.
+aim-next ack d-in-the-body
+EOF
+'''
+        wrapped = shlex.join(["/bin/zsh", "-lc", script])
+        tally = ToolUsage()
+        tally.add({"id": "raw", "type": "commandExecution", "command": script}, cli)
+        tally.add({"id": "labelled", "type": "commandExecution",
+                   "commandActions": [{"type": "unknown", "command": wrapped}]}, cli)
+        self.assertEqual(tally.counts(), {"kinds": {"theseus": 2}, "theseus_verbs": {"reply": 2}})
+
+
 class HostedToolUsageCase(HostCase):
     turns = [{"commands": 1, "tally_tools": True, "cli_activity_only": True, "no_cli": True, "hold": "steer"}]
 
@@ -414,6 +433,23 @@ class HostedToolUsageCase(HostCase):
             "theseus_verbs": {"binding": 1},
         })
         self.assertIsNone(rows[1]["tool_usage"])
+        self.stopped_cleanly(runner)
+
+
+class HostedHereDocumentUsageCase(HostCase):
+    turns = [{"reply_to_delivery": True, "reply_here_document": True, "reply": "I'll review the result."}]
+
+    def test_the_completed_reply_is_recorded_from_a_quoted_here_document(self):
+        runner = self.runner()
+        runner.event("host_resume", thread=self.thread)
+        self.open_topic("Reply via a quoted here-document.")
+        runner.event("host_dispatch", outcome="handed", mode="start")
+        runner.event("host_turn_end", status="completed")
+        self.assertEqual([body.splitlines()[-1] for body in self.replies()], ["I'll review the result."])
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(json.loads(self.turns_rows()[0]["tool_usage"]), {
+            "kinds": {"theseus": 2}, "theseus_verbs": {"reply": 1, "ack": 1},
+        })
         self.stopped_cleanly(runner)
 
 

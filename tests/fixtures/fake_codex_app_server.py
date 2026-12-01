@@ -37,6 +37,7 @@ A turn behaviour (consumed in order across restarts) may hold:
   reply      text posted in each topic ("{history}" is this thread's previous reply)
   reply_to_delivery  reply to the named delivery message through the current
              quoted-reply CLI contract instead of starting a new dossier
+  reply_here_document  deliver the reply via a real shell with a quoted stdin delimiter
   commands   how many non-CLI commandExecution items to report first
   hold       "steer": stay active until one steer arrives; "die": SIGKILL itself
              once the turn's input is seen; "interrupt": stay active until interrupted;
@@ -73,6 +74,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -464,12 +466,17 @@ class Fake:
         for event in events + events[:1]:
             self.notify("item/completed", event)
 
-    def cli(self, thread_id, turn, args, text=None):
+    def cli(self, thread_id, turn, args, text=None, here_document=False):
         argv = self.loaded[thread_id] + args
+        command = " ".join(argv)
+        if here_document:
+            delimiter = "REPLY_" + uuid.uuid4().hex
+            command = f"{shlex.join(argv)} <<'{delimiter}'\n{text}\n{delimiter}\n"
+            argv, text = ["/bin/sh", "-c", command], None
         done = subprocess.run(argv, input=text, capture_output=True, text=True,
                               env={"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/")})
         self.wire({"cli": args[0], "code": done.returncode})
-        self.command(thread_id, turn, " ".join(argv))
+        self.command(thread_id, turn, command)
 
     def finish(self, thread_id, status):
         turn = self.active.pop(thread_id)
@@ -493,7 +500,8 @@ class Fake:
                 if behaviour.get('reply_to_delivery'):
                     message = next(item['message'] for item in turn['deliveries'] if item['topic'] == topic)
                     self.cli(thread_id, turn, ['reply', message, '--tells', 'lead', '--without-quote',
-                                              'Scripted scratch deploy fixture tests execution.', '-'], reply)
+                                              'Scripted scratch deploy fixture tests execution.', '-'], reply,
+                             here_document=behaviour.get('reply_here_document', False))
                 else:
                     self.cli(thread_id, turn, ["post", topic, "-"], reply)
             if turn["deliveries"] and not behaviour.get('no_cli'):
