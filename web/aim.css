@@ -1408,7 +1408,7 @@ dialog.notebook-sheet-dialog:not([open]){display:none}
 .fence-copy:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 @media(hover:none),(pointer:coarse){.md-fence{padding-top:2.75rem}.fence-copy{opacity:1;pointer-events:auto;min-width:2.75rem;min-height:2.75rem}.fence-copy-unavailable{padding-top:.6rem}}
 
-.fence-copy-announcement:not(.sr-only){position:fixed;z-index:1000;inset-inline:1rem;bottom:max(1rem,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;padding:.45rem .75rem;border-radius:.4rem;background:var(--tip-bg);color:var(--tip-ink);font:500 .875rem/1.4 ui-sans-serif,system-ui,sans-serif;overflow-wrap:anywhere;pointer-events:none;user-select:none;-webkit-user-select:none}
+:is(.fence-copy-announcement,.deck-copy-status):not(.sr-only){position:fixed;z-index:1000;inset-inline:1rem;bottom:max(1rem,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - 2rem);margin-inline:auto;padding:.45rem .75rem;border-radius:.4rem;background:var(--tip-bg);color:var(--tip-ink);font:500 .875rem/1.4 ui-sans-serif,system-ui,sans-serif;overflow-wrap:anywhere;pointer-events:none;user-select:none;-webkit-user-select:none}
 
 .reading-pane>.fence-copy-announcement:not(.sr-only){position:static;display:block;flex:none;max-width:100%;align-self:center;margin:.25rem 0}
 .md-fence:has(>.fence-copy-announcement){display:flex;flex-direction:column}
@@ -1783,7 +1783,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .notebook-card-actions>.deck-menu{position:absolute;inset-block-start:.75rem;inset-inline-end:.95rem}
   .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1/-1}
   .deck-writing>.notebook-card-actions>.deck-menu{position:static}
-  .deck-card:not([aria-current=true]):not(:focus-within) .notebook-card-action{display:none}
+  .deck-card:not([aria-current=true]):is(:not(:focus-within),:has(.deck-menu:focus)) .notebook-card-action{display:none}
   .deck-card:focus-within .notebook-card-action{opacity:1;pointer-events:auto}
 }
 
@@ -1797,6 +1797,11 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 
 /* The existing overflow receipt needs the width of its words. */
 .notebook-menu.said,.deck-menu.said,.stack-tool.said,.notebook-sheet-head .sheet-glyph.said{width:max-content;padding-inline:.45rem;white-space:nowrap;font-size:.78rem;font-weight:650;color:var(--accent)}
+/* Let the receipt extend left from the same overflow slot without reflowing the card. */
+.deck-menu.said{width:44px;padding-inline:0;opacity:1;pointer-events:auto}
+.deck-menu:where(.said){position:relative}
+.deck-copy-receipt{position:absolute;z-index:1;inset-block:0;inset-inline-end:0;display:flex;align-items:center;width:max-content;padding-inline:.45rem;border-radius:inherit;background:var(--panel)}
+.deck-copy-receipt-wrap{width:100%;padding-inline:0;white-space:normal;line-height:1.1;text-align:center}
 
 .topic-window-gaps:has(.topic-dossier-count){display:flex;justify-content:center;align-items:center;gap:.65rem;margin-block:.4rem .8rem}
 .topic-window-gaps[hidden]{display:none}
