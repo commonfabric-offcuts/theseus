@@ -127,3 +127,49 @@ test('a snapshot waits for the event page that includes its Build start', () => 
   assert.equal(run.active, null);
   assert.equal(run.positions.get(225).at, 'build');
 });
+
+test('addressed messages arrive as pulses and untimed live pages use the visible interval', () => {
+  const run = new WorkRun();
+  run.receive([], false, 0);
+  run.choose('live');
+  run.advance(0, false);
+
+  const message = { id: 'letter', kind: 'message', ms: 10, addressees: ['builder', 'auditor'], items: [] };
+  run.receive([message, { ...message, id: 'unaddressed', addressees: [] }], false, 0);
+  run.advance(10, false);
+  assert.equal(run.active?.writing, message);
+  const end = 10 + run.active.duration;
+  for (let now = 20; now <= end && run.active; now += 10) run.advance(now, false);
+  assert.equal(run.active, null);
+  assert.deepEqual([...run.messagePulses.keys()], ['builder', 'auditor']);
+
+  const page = { id: 'page', kind: 'page', ms: null, items: [] };
+  run.receive([page], false, 100, undefined, false);
+  run.advance(1000, false);
+  assert.equal(run.active, null, 'the first poll after being hidden settles untimed pages without animation');
+  assert.deepEqual(run.shelves.notebook, ['page']);
+  const newer = { ...page, id: 'newer' };
+  run.receive([newer], false, 100, undefined, true);
+  run.advance(1010, false);
+  assert.equal(run.active.writing, newer);
+});
+
+test('each shelf keeps its newest 24 records through catch-up and replay', () => {
+  const run = new WorkRun();
+  const records = [];
+  for (let index = 0; index < 26; ++index) {
+    records.push({ id: 'dossier' + index, kind: 'dossier', by: 'builder', ms: index, items: [] });
+    records.push({ id: 'page' + index, kind: 'page', ms: null, items: [] });
+  }
+  run.receive(records, false, 0);
+  run.choose('live');
+  run.advance(0, false);
+  assert.equal(run.shelves.dossiers.length, 24);
+  assert.equal(run.shelves.notebook.length, 24);
+  assert.deepEqual([run.shelves.dossiers[0], run.shelves.notebook[0]], ['dossier2', 'page2']);
+  assert.deepEqual([run.shelves.dossiers.at(-1), run.shelves.notebook.at(-1)], ['dossier25', 'page25']);
+  run.choose('replay');
+  assert.deepEqual(run.shelves, { dossiers: [], notebook: [] });
+  run.advance(80, true);
+  assert.deepEqual([run.shelves.dossiers.at(-1), run.shelves.notebook.at(-1)], ['dossier25', 'page25']);
+});

@@ -33,7 +33,13 @@ The header links to Work through Theseus at `?work-through`. The same
 `health` view supplies `work_pipeline_id` for the enabled release pipeline
 when the reader can read its outcome. It supplies null when no such outcome
 is available to that reader. The canvas reads its counts and events within
-that outcome and pauses while the tab is hidden.
+that outcome and pauses while the tab is hidden. Addressed messages fall
+into the recipients' last recorded stations, with Asks as the fallback
+for an actor without a recorded seat. A dossier drops from the station
+of the actor who wrote its first public reply. Dossiers and Notebook
+pages settle on their shelves, each keeping its newest 24 balls.
+Untimed Notebook pages follow the recorded creation order. After a tab
+returns, untimed pages from the first catch-up settle without motion.
 
 ### What the link shows
 
