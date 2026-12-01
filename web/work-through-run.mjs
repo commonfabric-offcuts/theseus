@@ -70,6 +70,7 @@ export class WorkRun {
     this.seen = new Set();
     this.positions = new Map();
     this.snapshot = new Map();
+    this.snapshotRevision = this.eventRevision = undefined;
     this.release = this.latestRelease = null;
     this.index = 0;
     this.legs = [];
@@ -86,7 +87,8 @@ export class WorkRun {
     this.lastPaint = null;
   }
 
-  receive(items, more, visibleSince) {
+  receive(items, more, visibleSince, revision) {
+    this.eventRevision = revision;
     for (const record of items) {
       if (this.seen.has(record.id)) continue;
       this.seen.add(record.id);
@@ -97,7 +99,7 @@ export class WorkRun {
     this.ready ||= this.drained;
   }
 
-  setSnapshot(pieces, latestRelease, queues) {
+  setSnapshot(pieces, latestRelease, queues, revision) {
     const positions = new Map();
     for (const at of QUEUES) for (const number of queues?.[at] ?? []) {
       positions.set(number, { at, held: false });
@@ -111,6 +113,7 @@ export class WorkRun {
       for (const number of piece.items) positions.set(number, { at, held });
     }
     this.snapshot = positions;
+    this.snapshotRevision = revision;
     this.latestRelease = latestRelease;
     this.queuesKnown = Boolean(queues);
     this.alignPending = true;
@@ -226,7 +229,7 @@ export class WorkRun {
       this.mode = 'live';
       this.catchUp = false;
       this.skip = false;
-      if (this.alignPending) {
+      if (this.alignPending && this.snapshotRevision === this.eventRevision) {
         this.alignPending = false;
         this.align(!reduced);
       }

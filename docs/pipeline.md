@@ -52,6 +52,11 @@ want to see. A window can span up to 48 hours. The view also accepts the
 normal `limit` and returns `items`, `cursor`, and `has_more`. Use the
 returned cursor to finish paging or to check for newly recorded events in
 the same window. Start a fresh window to read a different day.
+The event page and the `pipeline` sections return
+`relevant_versions.pipeline` and `relevant_versions.release` from their read
+transactions. The release version is the latest recorded release number in
+a shipping pipeline, or zero before any release. The work canvas aligns
+the trays after it consumes the events and both versions match across reads.
 
 Events have a stable `id`, a time `ms`, a `kind`, and item numbers in
 `items`. The kinds are `filed`, `moved` for Later to Next, `build`,

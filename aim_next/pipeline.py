@@ -1718,15 +1718,18 @@ class Pipeline(PieceFreezes):
                             "you_leave_it": bool(stage["gate"].get("owner")) and actor == workspace["owner_id"]} for stage in stages],
                 "version": pipeline["version"]}
 
+    def _pipeline_snapshot_versions(self, db, pipeline):
+        return {"pipeline": pipeline["version"] if pipeline else 0,
+                "release": self._next_release(db) - 1 if pipeline and pipeline["ships_in_releases"] else 0}
+
     def _view_pipeline(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         pipeline, stages, releases, asks, pieces, by_item, cache = self._pipeline_context(db, actor, workspace)
         answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "workspace_title": workspace["title"]}
+        answer["relevant_versions"] = dict(self._pipeline_snapshot_versions(db, pipeline), workspace=workspace["version"])
         if pipeline is None:
-            return dict(answer, pipeline=None, you_own=actor == workspace["owner_id"], you_steer=self._steers(workspace, actor), items=[], next_cursor=None,
-                        relevant_versions={"pipeline": 0, "workspace": workspace["version"]})
+            return dict(answer, pipeline=None, you_own=actor == workspace["owner_id"], you_steer=self._steers(workspace, actor), items=[], next_cursor=None)
         answer["pipeline"] = self._pipeline_shape(workspace, pipeline, stages, actor)
-        answer["relevant_versions"] = {"pipeline": pipeline["version"], "workspace": workspace["version"]}
         section = args.get("section", "now")
         if section not in SECTIONS + ("dropped", "shipped"):
             raise Refusal("INVALID_ARGUMENT", "section is now, next, later, candidates, dropped or shipped")
@@ -1789,7 +1792,8 @@ class Pipeline(PieceFreezes):
         pipeline = self._pipeline_row(db, workspace["id"])
         identity = dict(v=1, instance_id=self.instance_id, workspace_id=workspace["id"], actor_id=actor,
                         authority_id=self.binding["authority_id"], authority_epoch=self.binding["authority_epoch"])
-        return read_pipeline_events(db, args, identity, pipeline and pipeline["ships_in_releases"])
+        return read_pipeline_events(db, args, identity, pipeline and pipeline["ships_in_releases"],
+                                    self._pipeline_snapshot_versions(db, pipeline))
 
     def _view_pipeline_item(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))

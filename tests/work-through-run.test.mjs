@@ -103,3 +103,27 @@ test('Live uses the queue order and numbers already present before the replay wi
     [22, 'later'], [19, 'next'], [17, 'next'],
   ]);
 });
+
+test('a snapshot waits for the event page that includes its Build start', () => {
+  const run = new WorkRun();
+  const queued = { later: [], next: [225] };
+  const building = [{ items: [225], stage: { stage_id: 'build' } }];
+  run.setSnapshot([], 202, queued, '41:202');
+  run.receive([], false, 0, '41:202');
+  run.choose('live');
+  run.advance(0, false);
+
+  run.setSnapshot(building, 202, { later: [], next: [] }, '42:202');
+  run.receive([], false, 0, '41:202');
+  run.advance(8, false);
+  assert.equal(run.positions.get(225).at, 'next');
+
+  run.receive([event('build', 'build', 100)], false, 0, '42:202');
+  run.advance(16, false);
+  assert.deepEqual([run.active.from, run.active.to, run.active.duration], ['next', 'build', 720]);
+
+  run.setSnapshot([], 202, queued, '41:202');
+  for (let now = 32; now <= 752; now += 16) run.advance(now, false);
+  assert.equal(run.active, null);
+  assert.equal(run.positions.get(225).at, 'build');
+});

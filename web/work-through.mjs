@@ -21,6 +21,11 @@ const PAUSE = 8000;
 const WINDOW = 48 * 60 * 60 * 1000;
 const CATCH_MS = 600;
 
+function snapshotRevision(page) {
+  const { pipeline, release } = page.relevant_versions;
+  return `${pipeline}:${release}`;
+}
+
 function layout(width, seats) {
   const compact = width < 700;
   const rows = Math.max(3, ...[...seats.values()].map(list => list.size));
@@ -316,6 +321,7 @@ export class WorkThroughPage {
     this.counts = {};
     this.pieces = [];
     this.queues = null;
+    this.snapshotRevision = null;
     this.latestRelease = null;
     this.run.resetDay();
     this.seats.clear();
@@ -364,14 +370,15 @@ export class WorkThroughPage {
       const expired = this.cursor && this.cursor.window.from_ms !== today;
       if (expired) {
         this.cursor = null;
-        this.lastSnapshot = this.caughtAfter = null;
+        this.lastSnapshot = this.snapshotRevision = this.caughtAfter = null;
         this.run.resetDay();
       }
       const events = await scoped('pipeline_events', {
         limit: 60, ...(this.cursor ? { cursor: this.cursor } : { window: { from_ms: today, until_ms: today + WINDOW } }),
       });
       if (read.signal.aborted) return;
-      if (!this.lastSnapshot || events.items.length || now - this.lastSnapshot >= 30000) {
+      const eventRevision = snapshotRevision(events);
+      if (this.snapshotRevision !== eventRevision || now - this.lastSnapshot >= 30000) {
         const [pipeline, later, next] = await Promise.all([
           scoped('pipeline', { section: 'now', limit: 1 }),
           scoped('pipeline', { section: 'later', limit: 24 }),
@@ -382,18 +389,24 @@ export class WorkThroughPage {
           this.clearScope();
           return;
         }
-        this.owner = pipeline.pipeline.owner;
-        this.counts.later = pipeline.counts.later ?? 0;
-        this.counts.next = pipeline.counts.next ?? 0;
-        this.counts.wait = pipeline.facts.approved_waiting.length;
-        this.lastSnapshot = now;
-        this.pieces = pipeline.pieces;
-        this.queues = { later: later.items.map(item => item.number), next: next.items.map(item => item.number) };
-        for (const piece of pipeline.pieces) {
-          if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
-            this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
+        // A tray read can see a commit the event cursor has yet to return.
+        if ([pipeline, later, next].every(page => snapshotRevision(page) === eventRevision)) {
+          this.snapshotRevision = eventRevision;
+          this.owner = pipeline.pipeline.owner;
+          this.counts.later = pipeline.counts.later ?? 0;
+          this.counts.next = pipeline.counts.next ?? 0;
+          this.counts.wait = pipeline.facts.approved_waiting.length;
+          this.lastSnapshot = now;
+          this.pieces = pipeline.pieces;
+          this.queues = { later: later.items.map(item => item.number), next: next.items.map(item => item.number) };
+          for (const piece of pipeline.pieces) {
+            if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
+              this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
+            }
+            if (piece.started) this.record('build', piece.started.by, piece.started.ms);
           }
-          if (piece.started) this.record('build', piece.started.by, piece.started.ms);
+        } else {
+          delay = 250;
         }
       }
       if (!this.choices) {
@@ -434,8 +447,10 @@ export class WorkThroughPage {
           }
         }
       }
-      this.run.setSnapshot(this.pieces ?? [], this.latestRelease, this.queues);
-      this.run.receive(events.items, events.has_more, this.visibleSince);
+      if (this.snapshotRevision === eventRevision) {
+        this.run.setSnapshot(this.pieces, this.latestRelease, this.queues, eventRevision);
+      }
+      this.run.receive(events.items, events.has_more, this.visibleSince, eventRevision);
       this.cursor = events.cursor;
       const recent = [...this.topics].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4);
       this.topics = new Map(recent);
