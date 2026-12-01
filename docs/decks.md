@@ -92,9 +92,14 @@ color. Chat opens the card's existing chat composer; it replaces the standalone
 chat glyph (927). Context Menu or Shift+F10 opens the focused card's menu;
 Up/Down selects a row, Return runs it and Escape returns to the card. Copy text
 copies the card’s literal title and rendered words as plain text, without
-children, image/reply bookkeeping or the hidden line. Delete takes that card
-and its children, and one Undo brings them back. Set color uses the agents’
-eight-color palette plus No color; the tint appears in Cards and in the dock.
+children, image/reply bookkeeping or the hidden line. Rich paste retains
+the card's formatting. Copy text from the overflow, secondary click or
+keyboard menu briefly shows **Text copied** at the card's overflow button
+and announces it once. If the button is unavailable or the clipboard refuses
+the copy, a short status leaves the card and scroll position in place.
+Delete takes that card and its children, and one Undo brings them back.
+Set color uses the agents’ eight-color palette plus No color. The tint
+appears in Cards and in the dock.
 Copy text uses overlapping-sheet ink and Set color a palette outline; Copy
 link and Delete reuse the shared chain and cross glyphs.
 Opening the menu and Copy text do not allocate an identity or rewrite a page.
