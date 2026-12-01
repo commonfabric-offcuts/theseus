@@ -148,6 +148,8 @@ class DossierBatch:
 
         roots = StackRoots(db, actor)
         refused, unchanged, plans = [], [], []
+        clear_new = act == "stack.aside" and options.get("clear_new", False)
+        reads = []
         for each in targets:
             root = each["message_id"]
             try:
@@ -159,18 +161,25 @@ class DossierBatch:
                     plans.append((root, changes))
                 else:
                     unchanged.append(root)
+                if clear_new:
+                    reads.append((message, each["through"]))
             except Refusal as error:
                 refused.append(_target_refusal(each, error))
         if refused:
             _batch_refusal(refused)
 
         result = {"topic_id": topic_id, "act": act, "changed": bool(plans), "unchanged": unchanged, "changes": []}
+        if clear_new:
+            result["cleared_new"] = [
+                dict(self._clear_archive_new(db, actor, message, through), message_id=message["id"])
+                for message, through in reads
+            ]
         if not plans:
             return result, []
         version = _act_version(db) if act == "stack.tag" else None
         for root, changes in plans:
             for message, delta, value in changes:
-                version = self._write_batch_act(db, actor, topic, message, delta, value, options, version)
+                version = self._write_batch_act(db, actor, topic, message, delta, value, version)
             result["changes"].append({"message_id": root, "acts": [delta for _, delta, _ in changes]})
         changed_roots = [root for root, _ in plans]
         self._refresh_dossier_tags(db, changed_roots, actor=actor, version=version, tell=False)
@@ -207,14 +216,12 @@ class DossierBatch:
         delta["previous_order"] = dossier_order.stored_rank(db, actor, message["topic_id"], root)
         return [(message, delta, {"through": through})]
 
-    def _write_batch_act(self, db, actor, topic, message, delta, value, options, version):
+    def _write_batch_act(self, db, actor, topic, message, delta, value, version):
         kind = delta["kind"]
         if kind == "stack.tag":
             self._write_dossier_tag(db, actor, topic, message, delta["name"], delta["key"], value,
                                     delta["previous"]["state"], delta["before_revision"], version)
             return version
-        if kind == "stack.aside" and options.get("clear_new"):
-            delta["cleared_new"] = self._clear_archive_new(db, actor, message, value["through"])
         version = self._record_act(db, kind.split(".")[1], message, actor, actor, value, delta["after_revision"], tell=False)
         if kind == "stack.aside":
             delta["order"] = dossier_order.stored_rank(db, actor, topic["id"], message["id"])

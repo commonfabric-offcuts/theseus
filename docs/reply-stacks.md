@@ -87,8 +87,11 @@ is already starred. Star writes the star on an unstarred dossier's root and
 unfolds it if needed. Unstar clears each current star and keeps the saved
 folds. Move below More uses the
 specified boundary, so messages after it can bring a dossier back above More.
-`clear_new` explicitly reads through that same boundary, as on `stack.aside`.
-As in the single action, reading does not form part of positional Undo.
+`clear_new` reads through that same boundary for every target after all
+targets pass preflight. This includes targets whose aside placement stays
+the same. The receipt's top-level `cleared_new` list gives each target's
+`message_id`, `through`, `deliveries` and `marks`. As in the single
+action, reading does not form part of positional Undo.
 These acts are personal, including in ended outcomes. Only people can tag.
 
 Core checks access, canonical roots, revisions and constraints in one
@@ -96,7 +99,8 @@ snapshot. It refuses the entire batch with `BATCH_REFUSED` and
 `error.details.refusals` containing `{message_id, code, message}` for each
 refused target (with current revisions when available). The same generic
 `FORBIDDEN` covers missing, unsent, unreadable and out-of-topic targets.
-An otherwise valid target already at the requested value writes nothing.
+An otherwise valid target already at the requested value keeps its act and
+revision. An explicit Clear New can still settle that target's unread state.
 Malformed requests, duplicates and over-limit arrays are `INVALID_ARGUMENT`.
 
 The committed receipt records `changed`, `unchanged` root IDs and `changes`

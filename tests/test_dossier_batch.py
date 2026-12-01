@@ -186,6 +186,57 @@ class DossierBatchTest(StackCase):
         self.assertEqual(second_move["unchanged"], [first])
         self.assertTrue(read(second)["below"])
 
+    def test_clear_new_applies_even_when_archive_placement_is_unchanged(self):
+        first, second = self.post(), self.post()
+        old_reply = self.post("Unread in an archived dossier", reply_to=first)
+        new_reply = self.post("Unread in an open dossier", reply_to=second)
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (new_reply,))[0][0]
+        first_through = self.sql("SELECT seq FROM messages WHERE id=?", (old_reply,))[0][0]
+        self.committed(self.command("stack.aside", {"through": first_through}, {"message_id": first},
+                                    {"aside_revision": 0}))
+        self.committed(self.command("message.mark", {"marked": True}, {"message_id": old_reply},
+                                    {"mark_revision": 0}))
+        pending = lambda: {row[0] for row in self.sql("SELECT message_id FROM deliveries WHERE recipient_id='owner' "
+                                                     "AND state='pending' AND message_id IN (?,?)", (old_reply, new_reply))}
+        stored_order = lambda: self.sql("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id='owner' "
+                                        "AND root_id=?", (first,))
+        previous_order = stored_order()
+        self.assertEqual(pending(), {old_reply, new_reply})
+        before = self.checkpoint()
+
+        targets = [self.target(first, 1, through=first_through), self.target(second, 1, through=through)]
+        self.refusals(self.batch("stack.aside", targets, clear_new=True), [(second, "REVISION_CONFLICT")])
+        self.assertEqual(pending(), {old_reply, new_reply})
+        self.assertEqual(self.changes_since(before), [])
+
+        targets[1]["revision"] = 0
+        result = self.committed(self.batch("stack.aside", targets, clear_new=True))
+        self.assertEqual(pending(), set())
+        self.assertEqual(result["unchanged"], [first])
+        self.assertEqual([entry["message_id"] for entry in result["changes"]], [second])
+        self.assertEqual(result["cleared_new"], [
+            {"message_id": first, "through": first_through, "deliveries": 2, "marks": 1},
+            {"message_id": second, "through": through, "deliveries": 2, "marks": 0},
+        ])
+        self.assertEqual(self.acts(first)["aside_revision"], 1)
+        self.assertEqual(stored_order(), previous_order)
+        self.assertEqual(self.changes_since(before), [("actor", "owner", "t1", result["acts_version"])])
+
+        self.committed(self.command("message.mark", {"marked": True}, {"message_id": old_reply},
+                                    {"mark_revision": 2}))
+        before = self.checkpoint()
+        reading = self.batch("stack.aside", targets[:1], clear_new=True)
+        result = self.committed(reading)
+        self.assertEqual(result["cleared_new"], [{"message_id": first, "through": first_through,
+                                                 "deliveries": 0, "marks": 1}])
+        self.assertFalse(result["changed"])
+        self.assertEqual(result["unchanged"], [first])
+        self.assertEqual(reading["affected"], [])
+        self.assertNotIn("acts_version", result)
+        self.assertEqual(self.changes_since(before), [])
+        self.assertEqual(self.acts(first)["aside_revision"], 1)
+        self.assertEqual(stored_order(), previous_order)
+
     def test_limit_shape_and_closed_outcome(self):
         roots = [self.post() for _ in range(101)]
         targets = [self.star_target(root) for root in roots]
