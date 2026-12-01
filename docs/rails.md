@@ -366,7 +366,7 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    carried past where it was.
    The retired run keeps finding its own elements by id, so work it still had
    under way lands there and never on the new page.
-5. A fresh run of `app.mjs` (`app.mjs?place=N`) reads and draws the new place
+5. A fresh run of `app.mjs` reads and draws the new place
    as a full load would: its live feed, its read tracking and its New line are
    a new page's.
 
@@ -516,8 +516,8 @@ move to another build is a load.
   digest with the carry's modules. The server reads the archive with Python's
   standard library.
 - Every module is served under its build, `/b/<stamp>/<name>`. `index.html`
-  names its entry that way, so each relative import, the run's
-  `./app.mjs?place=N` included, carries the build. An import map before the
+  names its entry that way, so each relative import, including each run of
+  `app.mjs`, carries the build. An import map before the
   entry sends an absolute address (`/api.mjs`, as a check imports it) to the
   same build. Before them, and before the page's stylesheets, where
   `index.html` names it, comes the page's boot (`web/boot.js`), written in
@@ -528,13 +528,15 @@ move to another build is a load.
   for with a query outside a build: the run of a page opened before builds
   were stamped. A module asked for plainly outside a build is still the file
   as it stands, for a document that is not a page.
-- The page has one dynamic import, the run's `import('./app.mjs?place=N')`
-  (`in-place-navigation.mjs`); every other module is a static import, loaded
-  with the entry as the document opens. Under a build that import names the
-  document's own build, so another server refuses it and the move loads
-  instead (`shell.leave`). A page opened before builds were stamped imports
-  `/app.mjs?place=N`, which is refused too, so its next move loads the new
-  build.
+- The page has one dynamic import for a fresh run of `app.mjs`
+  (`in-place-navigation.mjs`). On a confirmed build the import uses
+  `./app.mjs#place=N`. The fragment makes a distinct module for each run
+  while the browser can reuse its immutable response. The run's existing
+  bootstrap confirms the build before setting up the page. A different
+  stamp or a refused session at this point loads the destination afresh,
+  including when a deploy arrived just after the first build check.
+  If the build check returns no stamp, the run keeps the
+  `./app.mjs?place=N` fetch and its existing fallback on refusal.
 - A page whose `index.html` came from one server and whose modules are asked
   for once the next one has started (a deploy between the two) gets refusals,
   and one asked for while the server restarts gets no answer. Either way the

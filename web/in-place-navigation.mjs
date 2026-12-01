@@ -20,9 +20,9 @@
 // beside them, so it shares the modules the document already holds. Before a
 // move the shell reads the build the server serves now; when a deploy has
 // changed it, the place loads afresh, as a link would, rather than run the new
-// build's app.mjs beside the old build's modules. The server refuses another
-// build's addresses as well, so a deploy between the read and the import
-// still ends in a load, never in a page assembled from two builds.
+// build's app.mjs beside the old build's modules. An in-place run on a
+// confirmed build can reuse the immutable code; its bootstrap checks the
+// build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
 import { repeatBusyRead, depart, stay } from './api.mjs';
@@ -179,7 +179,7 @@ export class Shell {
   // every module it loads shares (aim_next/web_build.py refuses another);
   // served(): the build the server serves now (servedBuild). With no build (a
   // check's own document), a move reads nothing first.
-  constructor({ doc = globalThis.document, win = globalThis.window, load = place => import(`./app.mjs?place=${place}`), reads = { depart, stay },
+  constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served });
     // The run's guards on leaving (guard), and whether the page holds its
@@ -429,15 +429,15 @@ export class Shell {
       if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
     } catch (error) { why = error; }
     if (build !== null && build !== this.build) { this.updated(way, why); return; }
-    if (!why) { this.proceed(way); return; }
+    if (!why) { this.proceed(way, build !== null); return; }
     this.stay(way);
     this.page?.refused?.(why);
   }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing }) {
+  proceed({ target, popped, landing, writing }, cached) {
     if (!popped) this.places.push(routeHref(target));
     this.landing = landing; this.writing = writing;
-    this.move();
+    this.move(cached);
   }
   // The server serves another build than this document's: the place loads
   // afresh, as a link loads it, through the browser's own guard. While writing
@@ -534,7 +534,7 @@ export class Shell {
   }
   // The run that was the page goes as an unload ends it; the page's parts
   // are put back as index.html drew them; a fresh run reads the new place.
-  move() {
+  move(cached) {
     this.moving = true;
     const page = this.page, scope = this.scope;
     this.page = null; this.handles = null;
@@ -554,7 +554,8 @@ export class Shell {
     restore(body, this.pristine);
     this.drawer.close();
     this.win.scrollTo(0, 0);
-    this.load(++this.runs).then(() => { this.moving = false; }, () => this.leave());
+    this.cachedRun = cached;
+    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.leave());
   }
 }
 
