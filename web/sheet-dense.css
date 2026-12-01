@@ -63,7 +63,6 @@ dialog.composer-home[open]:not(.notebook-mode){
   .pencil-conversation-feedback:not([hidden]){display:flex}
   .pencil-conversation-feedback>p:empty{display:none}
   .pencil-conversation-feedback>p:first-child{flex-basis:100%}
-  .pencil-conversation-feedback>a{color:var(--accent)}
   .pencil-conversation-feedback>button{padding:.15rem .45rem;border-radius:.4rem}
   .sheet-dossier{margin:.4rem 0 0;border-top:1px solid var(--sheet-hair);min-width:0}
   .sheet-dossier>[data-dossier-scroll]{max-height:min(38dvh,19rem);overflow:auto;overscroll-behavior:contain}
@@ -76,20 +75,25 @@ dialog.composer-home[open]:not(.notebook-mode){
   .sheet-dossier>p:empty{display:none}
   .sheet-dossier>button{min-height:2.75rem}
   .sheet-dossier>[data-dossier-new]{color:var(--sheet-quiet);font-size:.78rem}
-  .sheet-dossier-reply:not([hidden]){display:grid;grid-template-columns:auto 1fr auto;gap:.4rem .6rem;align-items:center;margin:.45rem 0 .15rem}
+  .sheet-dossier-reply{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:.4rem .6rem;align-items:center;margin:.45rem 0 .15rem}
   .sheet-dossier-reply>:is(p,textarea,.image-strip,.plus-panel){grid-column:1/-1;min-width:0}
   .sheet-dossier-reply>p{margin:0;font-size:.78rem;color:var(--sheet-quiet);overflow-wrap:anywhere}
   .sheet-dossier-reply>p:empty{display:none}
   #inline-composer .sheet-dossier-reply>textarea{--fit:none;width:100%;box-sizing:border-box;resize:vertical;padding:.45rem .6rem;border:1px solid var(--sheet-hair);border-radius:.45rem}
   #inline-composer .sheet-dossier-reply>textarea:focus-visible{border-color:var(--accent)}
-  .sheet-dossier-reply>.plus-button{grid-column:1;grid-row:5;min-width:2.75rem;min-height:2.75rem;border-radius:.4rem;color:var(--sheet-quiet)}
-  .sheet-dossier-reply>.compose-send{grid-column:3;grid-row:5;min-height:2.75rem}
+  .sheet-dossier-reply>.plus-button{grid-column:1;grid-row:6;min-width:2.75rem;min-height:2.75rem;border-radius:.4rem;color:var(--sheet-quiet)}
+  .sheet-dossier-reply>.compose-send{grid-column:3;grid-row:6;min-height:2.75rem;margin:0}
   .sheet-dossier-reply>.compose-send>span{margin-inline-start:.2rem;font-size:.8em;opacity:.75}
   @media(max-width:760px),(pointer:coarse){.sheet-dossier-reply>.compose-send>span{display:none}}
-  .sheet-dossier-reply>a{grid-column:2;grid-row:5;color:var(--accent);font-size:.78rem}
+  .sheet-dossier-reply>[data-reply-open]{grid-column:1/-1;grid-row:5;color:var(--accent);font-size:.78rem}
+  #inline-conversation-open{grid-column:2;grid-row:6;justify-self:end;display:inline-flex;align-items:center;
+    min-height:2.75rem;padding:0 .8rem;border:1px solid var(--sheet-hair);border-radius:.5rem;
+    color:var(--sheet-quiet);font-size:.85rem;text-decoration:none;white-space:nowrap}
+  #inline-conversation-open:hover{background:var(--soft);color:var(--ink)}
+  .sheet-dossier-reply:has(>.compose-send[hidden])>#inline-conversation-open{grid-column:3}
   .sheet-dossier-reply>.image-strip{grid-row:3;padding-left:.6rem}
   .sheet-dossier-reply>#inline-dossier-reply-state{grid-row:4}
-  .sheet-dossier-reply>.plus-panel{position:static;grid-row:6;width:auto;max-width:none;padding:.45rem .6rem .5rem;gap:.3rem;
+  .sheet-dossier-reply>.plus-panel{position:static;grid-row:7;width:auto;max-width:none;padding:.45rem .6rem .5rem;gap:.3rem;
     border-color:var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));box-shadow:none}
   .sheet-dossier-reply .plus-panel .tiles{display:flex;flex-wrap:wrap;gap:.4rem;padding-right:2.2rem}
   .sheet-dossier-reply .plus-panel .tile{min-height:2.75rem;padding:0 .9rem;border-radius:.5rem;font-size:.85rem}

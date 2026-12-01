@@ -157,7 +157,6 @@
           <div id="inline-conversation-feedback" class="pencil-conversation-feedback" hidden>
             <p id="inline-conversation-to" class="muted"></p>
             <p id="inline-conversation-status" role="status"></p>
-            <a id="inline-conversation-open" hidden>Open in Conversation</a>
             <button id="inline-conversation-new" type="button" hidden>New question</button>
           </div>
           <section id="inline-sheet-dossier" class="sheet-dossier" aria-label="Posted dossier" hidden>
@@ -166,15 +165,16 @@
             <button data-dossier-new type="button" hidden>New below</button>
             <p data-dossier-status role="status"></p>
             <button data-dossier-more type="button" hidden>Earlier replies</button>
-            <form class="sheet-dossier-reply" hidden>
+            <form class="sheet-dossier-reply">
               <p id="inline-dossier-reply-target"></p>
-              <textarea rows="3" aria-label="Reply" aria-describedby="inline-dossier-reply-target inline-dossier-reply-state"></textarea>
+              <textarea rows="3" aria-label="Reply" aria-describedby="inline-dossier-reply-target inline-dossier-reply-state" hidden></textarea>
               <div class="attachments image-strip" data-reply-images></div>
               <p id="inline-dossier-reply-state" role="status"></p>
               <input type="file" accept="image/*" hidden>
-              <button type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image"><span aria-hidden="true">+</span></button>
-              <button type="submit" class="primary compose-send" aria-keyshortcuts="Meta+Enter">Send reply <span aria-hidden="true">⌘↵</span></button>
-              <a hidden>Open reply in Conversation</a>
+              <a data-reply-open hidden>Open reply in Conversation</a>
+              <button type="button" class="plus-button" aria-haspopup="dialog" aria-label="Add to this message" title="Add an image" hidden><span aria-hidden="true">+</span></button>
+              <a id="inline-conversation-open" hidden>Open in Conversation</a>
+              <button type="submit" class="primary compose-send" aria-keyshortcuts="Meta+Enter" hidden>Send reply <span aria-hidden="true">⌘↵</span></button>
               <div id="inline-dossier-reply-plus" class="compose-panel plus-panel" role="dialog" aria-label="Add to this message" hidden>
                 <button type="button" class="panel-done" data-done aria-label="Close">✕</button>
                 <div class="tiles">

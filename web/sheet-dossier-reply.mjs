@@ -32,7 +32,7 @@ export class SheetDossierReply {
     this.status = this.form.querySelector('[role=status]');
     this.field = this.form.querySelector('textarea');
     this.sendButton = this.form.querySelector('[type=submit]');
-    this.link = this.form.querySelector('a');
+    this.link = this.form.querySelector('[data-reply-open]');
     this.images = this.form.querySelector('[data-reply-images]');
     this.file = this.form.querySelector('[type=file]');
     this.plus = this.form.querySelector('.plus-button');
@@ -91,7 +91,7 @@ export class SheetDossierReply {
     });
   }
 
-  get editingField() { return !this.form.hidden && !this.host.hidden ? this.field : null; }
+  get editingField() { return !this.field.hidden && !this.host.hidden ? this.field : null; }
   get needsSourceCheck() { return ['checking', 'unconfirmed'].includes(this.choice?.sourceState); }
 
   focusWhenReady() {
@@ -187,11 +187,13 @@ export class SheetDossierReply {
     const blocked = !available || !editor || !registry.isCurrent(presentation, editor) || editor.unavailable ||
       editor.authorityRecovery || editor.conflict || editor.adopting || hasOtherWriting(editor) ||
       !samePin(presentation.sourceAuthority, registry.runtime.current);
-    const active = current && !blocked && !pending && !busy && !error;
+    const writable = current && !blocked && !error;
+    const active = writable && !pending && !busy;
     const state = editor && writingState(editor, { active });
     const related = item ?? this.latest;
-    this.form.hidden = !related;
+    this.field.hidden = !related;
     this.field.readOnly = !active;
+    this.sendButton.hidden = this.plus.hidden = !writable || Boolean(pending && !busy);
     this.sendButton.disabled = !active || state.sendDisabled;
     this.plus.disabled = !active || state.addDisabled;
     this.addImage.hidden = Boolean(editor?.imageReservation);

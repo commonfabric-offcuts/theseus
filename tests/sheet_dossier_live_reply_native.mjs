@@ -30,6 +30,11 @@ async function verify(page, facts, key, scenario) {
   await page.locator('body[data-ready=true]').waitFor();
   await verifyPencilBuild(page, build);
   const sheet = page.locator('#new-message-sheet');
+  const destination = Promise.withResolvers();
+  if (scenario === 'open') await page.route('**/api/view', async route => {
+    if (route.request().postDataJSON()?.name === 'reply_destination') await destination.promise;
+    await route.continue();
+  });
   await page.getByRole('button', { name: 'New message', exact: true }).click();
   await sheet.getByRole('tab', { name: 'Conversation', exact: true }).click();
   const field = sheet.locator('#inline-writing-body');
@@ -46,6 +51,20 @@ async function verify(page, facts, key, scenario) {
   const composer = sheet.getByRole('region', { name: 'Posted dossier' });
   const replyField = composer.getByRole('textbox', { name: 'Reply', exact: true });
   const target = composer.locator('#inline-dossier-reply-target');
+  const open = sheet.getByRole('link', { name: 'Open in Conversation', exact: true });
+  const sendReply = composer.getByRole('button', { name: 'Send reply', exact: true });
+  let rightEdge;
+  if (scenario === 'open') {
+    try {
+      await open.waitFor();
+      assert.equal(await open.evaluate(node => node.closest('form')?.className), 'sheet-dossier-reply');
+      assert.equal(await sendReply.isVisible(), false);
+      assert.equal(await sheet.getByText('Sent', { exact: true }).isVisible(), true);
+      assert.equal(await sheet.getByRole('button', { name: 'New question', exact: true }).isVisible(), true);
+      rightEdge = await open.evaluate(node => node.getBoundingClientRect().right);
+      if (output) await page.screenshot({ path: output + '/' + key + '-unavailable.png', animations: 'disabled' });
+    } finally { destination.resolve(); }
+  }
   await replyField.waitFor();
   await target.filter({ hasText: question }).waitFor();
   assert.equal(await composer.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
@@ -54,6 +73,21 @@ async function verify(page, facts, key, scenario) {
     return field && field === document.activeElement && !field.readOnly && field.value === '';
   });
   await waitForReplyFocus();
+
+  if (scenario === 'open') {
+    const box = await open.boundingBox(), send = await sendReply.boundingBox();
+    assert.ok(box && send && box.height >= 44 && box.height === send.height && box.y === send.y);
+    assert.ok(box.x >= 0 && box.x + box.width < send.x && send.x + send.width <= page.viewportSize().width);
+    assert.ok(Math.abs(send.x + send.width - rightEdge) <= 1, 'the single link stays aligned with the right edge');
+    const link = new URL(await open.getAttribute('href'), facts.origin);
+    assert.equal(link.searchParams.get('topic'), facts.topic);
+    assert.equal(link.searchParams.get('message'), root);
+    assert.equal(link.searchParams.get('land'), 'dossier');
+    if (output) await page.screenshot({ path: output + '/' + key + '-writable.png', animations: 'disabled' });
+    await open.focus();
+    await Promise.all([page.waitForURL(url => url.searchParams.get('topic') === facts.topic), page.keyboard.press('Enter')]);
+    return;
+  }
 
   async function reply(name, body) {
     const result = await control({ method: 'agent_message', operation_id: key + '-' + name, topic_id: facts.topic,
@@ -284,7 +318,7 @@ try {
     try {
       for (const width of [390, 1280]) {
         const theme = (name === 'webkit') === (width === 390) ? 'light' : 'dark';
-        for (const scenario of regression ? [regression] : ['focus', 'normal', 'retry', 'split']) {
+        for (const scenario of regression ? [regression] : ['open', 'focus', 'normal', 'retry', 'split']) {
           const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width === 390,
             colorScheme: theme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
           const key = name + '-' + width + '-' + theme + (scenario === 'normal' ? '' : '-' + scenario);
