@@ -214,6 +214,7 @@ VIEWS = {
     "releases": {"cursor", "limit", "order"},
     "conversation": {"workspace_id"},
     "pipeline": {"workspace_id", "section", "cursor", "limit"},
+    "pipeline_events": {"workspace_id", "window", "cursor", "limit"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
     "pipeline_freeze": {"piece_id"},
@@ -320,6 +321,9 @@ def _view_arguments(name, args):
         if name == "changes":
             from .changes import _cursor
             _cursor(cursor)
+        elif name == "pipeline_events":
+            if not isinstance(cursor, dict):
+                raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "deliveries":
             from .delivery import _position
             if cursor is None:
