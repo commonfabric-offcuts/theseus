@@ -142,6 +142,60 @@ class PipelineEventsCase(PipelineCase):
                                  [("review", expected), ("wait", expected)])
                 self.assertEqual(events, [event for event in before["items"] if event["piece_id"] == piece])
 
+    def test_opt_in_writing_pages_without_repeating_a_dossier_or_exposing_a_whisper(self):
+        with patch("aim_next.pipeline._now_ms", return_value=100):
+            number = self.add("About the run")
+        with patch("aim_next.conversation._now_ms", return_value=120):
+            root = self.post("Public root", actor="owner", intent="tell", addressees=["agent-a"],
+                             subjects=[{"kind": "item", "ref": number}])
+        with patch("aim_next.conversation._now_ms", return_value=150):
+            secret = self.post("Private passage", actor="owner", whisper=True, addressees=["agent-a"], reply_to=root)
+            first = self.post("Public first reply", actor="owner", reply_to=root)
+            self.post("Another public reply", actor="owner", reply_to=root)
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Separate outcome", "team": []}))
+        self.committed(self.memory("separate-page", actor="owner", scope={"kind": "workspace", "id": "w2"}))
+        self.committed(self.memory("workspace-page", scope={"kind": "workspace", "id": "w1"}))
+        self.committed(self.memory("topic-page"))
+        self.committed(self.memory("deleted-page"))
+        self.committed(self.command("memory.delete", {"deleted": True}, {"item_id": "deleted-page"},
+                                    {"item_revision": 1}, actor="agent-a"))
+
+        page = self.window(actor="agent-b", include_writing=True, limit=1)
+        self.assertNotIn("error", page, page)
+        rows = list(page["items"])
+        while page["has_more"]:
+            page = self.read(actor="agent-b", cursor=page["cursor"], limit=1)
+            self.assertEqual(len(page["items"]), 1)
+            rows.extend(page["items"])
+        self.assertEqual([row["kind"] for row in rows], [
+            "filed", "message", "message", "dossier", "message", "page", "page",
+        ])
+        self.assertEqual(len(set(row["id"] for row in rows)), len(rows))
+        self.assertEqual((rows[1]["message_id"], rows[1]["by"], rows[1]["addressees"], rows[1]["items"]),
+                         (root, "owner", ["agent-a"], [number]))
+        self.assertEqual((rows[3]["root_id"], rows[3]["message_id"], rows[3]["ms"]), (root, first, 150))
+        self.assertEqual([(row["item_id"], row["ms"]) for row in rows[-2:]],
+                         [("workspace-page", None), ("topic-page", None)])
+        self.assertNotIn(secret, str(rows))
+        self.assertNotIn("Public root", str(rows))
+        self.assertNotIn("separate-page", str(self.window(include_writing=True)))
+        owner = self.window(include_writing=True)
+        self.assertIn(secret, [row.get("message_id") for row in owner["items"] if row["kind"] == "message"])
+        self.assertEqual([row["message_id"] for row in owner["items"] if row["kind"] == "dossier"], [first])
+
+        self.committed(self.memory("second-poll"))
+        latest = self.read(actor="agent-b", cursor=page["cursor"], limit=1)
+        self.assertEqual([row["item_id"] for row in latest["items"]], ["second-poll"])
+        legacy = self.window(actor="agent-b")
+        self.assertEqual([row["kind"] for row in legacy["items"]], ["filed"])
+        self.assertEqual(self.read(actor="agent-b", cursor=legacy["cursor"], include_writing=True)["error"]["code"],
+                         "INVALID_ARGUMENT")
+        self.assertEqual(self.read(cursor=latest["cursor"])["error"]["code"], "RESYNC_REQUIRED")
+        self.assertEqual(self.window(include_writing=1)["error"]["code"], "INVALID_ARGUMENT")
+        last = (1 << 63) - 1
+        end = dict(latest["cursor"], after=[[last, 0], [last, 1], [last, 0], [last, 1], [last, 0]])
+        self.assertEqual(self.read(actor="agent-b", cursor=end)["items"], [])
+
     def test_visibility_scope_and_input_bounds(self):
         source = self.post("Private fixture passage", actor="owner", whisper=True, addressees=["agent-b"])
         with patch("aim_next.pipeline._now_ms", return_value=100):

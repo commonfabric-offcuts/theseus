@@ -943,6 +943,7 @@ VIEW_PATHS = {
     "opening": "the reader's own opening", "openings": "the reader's own openings", "workspace_members": "no message",
     "actors": "no message", "colors": "no message", "releases": "no message",
     "conversation": "counts items and lists asks, and a whisper is never an item or an ask; unread from the reader's own deliveries",
+    "pipeline_events": "writer metadata under outcome reach and VISIBLE; only a public reply to a public root opens a dossier",
     "pipeline": "items, stages and asks about items, and a whisper is never an ask or an item's source",
     "pipeline_item": "each source and what it is still gathering through _message_access; a whisper is refused as either",
     "pipeline_row": "asks about items and work in Now pieces' topics, which a whisper never writes",
@@ -1040,6 +1041,8 @@ MESSAGE_READS = {
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624)", 2),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
+    "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the dossier probe "
+                                    "admits only public surviving roots and replies in the same topic", 3),
     "aim_next/pipeline.py": ("an owner's gate needs an ask, and asks about items, which a whisper never is; a source found by its "
                              "number then read through _message_access; sources and gathering shown through _message_access; "
                              "the operator's import of the hand-kept page, which refuses an agent's whisper and a person's outside it; "
