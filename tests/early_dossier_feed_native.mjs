@@ -234,6 +234,9 @@ try {
     const reloadTraffic = record(reload);
     await reload.goto(topicUrl(topic));
     await ready(reload);
+    // Let initial HTTP reads finish so WebKit doesn't report their cancellation
+    // when this test reloads the document.
+    await reload.waitForLoadState('networkidle');
     await reload.evaluate(({ key, root }) => sessionStorage.setItem(key, JSON.stringify({ root, offset: 16 })), {
       key: JSON.stringify(['theseus.topicPlace', instance_id, actor, topic]), root,
     });
