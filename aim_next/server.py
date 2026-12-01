@@ -407,12 +407,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(DeadlineInput(self.connection, 0.0))
+
+    def _begin_request(self):
         self.request_started = time.monotonic()
         self.deadline = self.request_started + self.server.request_timeout
+        self.rfile.raw.deadline = self.deadline
+        self.connection.settimeout(self.server.request_timeout)
         self.body_consumed = 0
         self.binary_headers_started = False
-        self.rfile.close()
-        self.rfile = io.BufferedReader(DeadlineInput(self.connection, self.deadline))
 
     def log_message(self, format, *args):
         # Request paths, bodies and authentication never enter an access log.
@@ -420,14 +424,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle(self):
         self.close_connection = True
-        self.handle_one_request()
-        while not self.close_connection:
-            if not self._kept_request_ready():
+        while True:
+            self._begin_request()
+            self.handle_one_request()
+            if self.close_connection or not self._kept_request_ready():
                 self.close_connection = True
                 return
-            self.body_consumed = 0
-            self.binary_headers_started = False
-            self.handle_one_request()
 
     def _kept_request_ready(self):
         idle = self.server.idle_connection_slots
@@ -437,20 +439,13 @@ class Handler(BaseHTTPRequestHandler):
             self.server.release_connection_slot()
             # peek also sees requests already buffered by the previous read.
             # Only waiting for the next byte gets the shorter idle cutoff.
-            raw = self.rfile.raw
-            raw.deadline = min(self.deadline, time.monotonic() + self.server.keep_alive_timeout)
-            try:
-                ready = bool(self.rfile.peek(1))
-            finally:
-                raw.deadline = self.deadline
-            remaining = self.deadline - time.monotonic()
-            if not ready or remaining <= 0:
+            self.rfile.raw.deadline = time.monotonic() + self.server.keep_alive_timeout
+            if not self.rfile.peek(1):
                 return False
             if not self.server.connection_slots.acquire(blocking=False):
                 self.server.refuse_connection(self.connection)
                 return False
             self.server.connection_owner.held = True
-            self.connection.settimeout(remaining)
             return True
         except (OSError, ValueError):
             return False
@@ -458,11 +453,22 @@ class Handler(BaseHTTPRequestHandler):
             idle.release()
 
     def _send(self, status: int, body: bytes, content_type: str, *, static=False, immutable=False, gzip_variant=False, encoded=False):
-        self._headers(status, content_type, len(body), static=static, immutable=immutable, gzip_variant=gzip_variant, encoded=encoded)
         try:
+            if static:
+                self._set_static_write_timeout()
+            self._headers(status, content_type, len(body), static=static, immutable=immutable, gzip_variant=gzip_variant, encoded=encoded)
+            if static:
+                self._set_static_write_timeout()
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+        except OSError:
+            # A partial body must never absorb another response's bytes.
+            self.close_connection = True
+
+    def _set_static_write_timeout(self):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout("Static response deadline expired")
+        self.connection.settimeout(remaining)
 
     def _headers(self, status: int, content_type: str, length=None, *, static=False, immutable=False, gzip_variant=False, encoded=False):
         # Only unambiguously empty requests to public assets reuse a connection.

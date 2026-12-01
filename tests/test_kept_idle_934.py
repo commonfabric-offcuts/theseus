@@ -5,8 +5,10 @@ import socket
 import threading
 import time
 import unittest
+from unittest import mock
 
 import test_web_build as fixtures
+from aim_next.server import Handler
 
 
 class KeptIdleCase(unittest.TestCase):
@@ -83,7 +85,7 @@ class KeptIdleCase(unittest.TestCase):
                 sock.settimeout(.5)
                 self.assertEqual(sock.recv(1), b'')
 
-    def test_an_arrived_request_uses_the_original_deadline_not_the_idle_cutoff(self):
+    def test_an_arrived_request_can_take_longer_than_the_idle_cutoff(self):
         self.server.request_timeout = 1.0
         self.server.keep_alive_timeout = .12
         conn = self.connection()
@@ -93,6 +95,54 @@ class KeptIdleCase(unittest.TestCase):
         time.sleep(.22)
         sock.sendall(self.request_bytes(b'Connection: close\r\n', b'/api/build')[1:])
         self.assertEqual(self.answer(sock).status, 200)
+
+    def test_a_kept_connection_outlives_its_first_deadline_and_serves_a_whole_asset(self):
+        conn = self.connection()
+        started = time.monotonic()
+        self.static(conn)
+        sock = conn.sock
+        while time.monotonic() - started <= self.server.request_timeout:
+            time.sleep(self.server.keep_alive_timeout / 2)
+            self.static(conn)
+            self.assertIs(conn.sock, sock)
+
+        conn.request('GET', '/b/%s/large.mjs' % self.server.build.stamp)
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader('Content-Length'), str(len(self.compressible)))
+        self.assertIn('immutable', response.getheader('Cache-Control'))
+        self.assertEqual(response.read(), self.compressible)
+        self.assertIs(conn.sock, sock)
+
+    def test_a_failed_asset_write_closes_before_the_next_response(self):
+        for failure in (BrokenPipeError, socket.timeout, OSError):
+            with self.subTest(failure=failure.__name__):
+                path = ('/b/%s/large.mjs' % self.server.build.stamp).encode()
+                sock = self.raw()
+                prefix = self.compressible[:29]
+                write_headers = Handler._headers
+
+                def interrupt_body(handler, *args, **kwargs):
+                    write_headers(handler, *args, **kwargs)
+                    if kwargs.get('immutable'):
+                        write = handler.wfile.write
+
+                        def cut_off(body):
+                            handler.wfile.write = write
+                            write(prefix)
+                            raise failure('injected after response headers and a partial body')
+
+                        handler.wfile.write = cut_off
+
+                with mock.patch.object(Handler, '_headers', interrupt_body):
+                    sock.sendall(self.request_bytes(path=path) + self.request_bytes(path=b'/api/build'))
+                    response = http.client.HTTPResponse(sock)
+                    response.begin()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.getheader('Content-Length'), str(len(self.compressible)))
+                    with self.assertRaises(http.client.IncompleteRead) as truncated:
+                        response.read()
+                    self.assertEqual(truncated.exception.partial, prefix)
 
     def test_dripping_reused_request_does_not_renew_its_absolute_deadline(self):
         self.server.request_timeout = .30
