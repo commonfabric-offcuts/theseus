@@ -80,6 +80,7 @@ root's revision for the named act. The other args and target fields are:
 | `message.star` | `starred: false` | `stars` |
 | `stack.tag` | `name`, `applied` | none. `revision` is for this normalized tag, including a previously cleared assignment |
 | `stack.aside` | optional `clear_new: true` | `through`, the observed message sequence through which to move this dossier below More |
+| `stack.trash` | `trashed: true` | `through`, the observed message sequence through which to clear New |
 
 `stars` maps every currently starred message ID in the dossier to its
 `star_revision` (empty when unstarred). A dossier with any starred message
@@ -92,6 +93,10 @@ targets pass preflight. This includes targets whose aside placement stays
 the same. The receipt's top-level `cleared_new` list gives each target's
 `message_id`, `through`, `deliveries` and `marks`. As in the single
 action, reading does not form part of positional Undo.
+Batch Move to Trash always clears New through each supplied boundary.
+Core selects eligible deliveries and marks for the set after preflight,
+then settles the deliveries and their group counts together. Replies past
+each boundary remain New. A changed Trash batch also returns `acts_before`.
 These acts are personal, including in ended outcomes. Only people can tag.
 
 Core checks access, canonical roots, revisions and constraints in one
@@ -108,7 +113,8 @@ per changed root. Star and fold changes give each affected message's prior
 value and revision and its resulting revision. Clearing a star also records
 the affected message's retained fold state and revision. Tag changes keep
 the normalized tag identity and prior assignment state. Archive changes keep
-the prior aside value and previous and resulting order records. Undo uses
+the prior aside value and previous and resulting order records. Trash
+changes keep the saved aside value, revision and order. Undo uses
 these facts from the original receipt (item 248). A changed batch has one
 `acts_version` and publishes one actor-scoped `acts` change. A no-op batch
 does not advance that version. The regular operation journal retains the
@@ -123,8 +129,11 @@ prior values and revision fences from that receipt.
 Undo checks every changed target before restoring any value. A newer act
 on a changed value, a change to a retained fold, or a change in dossier
 membership or placement that invalidates the restore refuses the batch.
-An archive restore checks the saved order and any explicit placement on
-the dossier's visible members after the forward receipt's acts version.
+An archive or Trash restore checks the saved order and any explicit
+placement on the dossier's visible members after the forward receipt's
+acts version. A Trash restore also checks its saved aside revision and
+value. A later reply can change the saved placement while a dossier is
+in Trash and make its Undo stale.
 Returning the order numbers to their former values leaves that newer
 placement in effect.
 Refusals identify the affected roots as for `stack.batch`. A tag restore
@@ -132,7 +141,9 @@ also checks that the prior tag state still fits the dossier and outcome.
 
 The restore writes new revisions for changed acts and publishes one
 `acts_version`. It restores exact per-message stars, folds, tag states
-and aside placement, including the saved order. A forward operation that
+and aside placement, including the saved order. Undo of Move to Trash
+restores the previous Trash value when the saved personal placement
+still holds. It retains the resulting read state. A forward operation that
 only cleared New has an empty restore. The receipt returns `undo_of`,
 `changed` and the restored values with their new revisions in `changes`.
 An exact retry returns its recorded result. Another attempt after a

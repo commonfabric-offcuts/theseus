@@ -458,18 +458,20 @@ class StackRoots:
 # replies under it that no join took elsewhere, and the stacks joined into it, and theirs in turn. Both recursive arms
 # seek indexed children of the current member. The join arm accepts only the latest act; a nonempty join overrides
 # reply ancestry. The unary + drops the CTE column's affinity so SQLite can seek the JSON expression index.
-def dossier_members(seed):
-    return """
-        WITH RECURSIVE members(id) AS (
+def dossier_members(seed, *, carried=()):
+    columns = "".join("," + field for field in carried)
+    inherited = "".join(",p." + field for field in carried)
+    return f"""
+        WITH RECURSIVE members(id{columns}) AS (
           """ + seed + """
           UNION
-          SELECT m.id FROM members p JOIN messages m ON m.reply_to=p.id
+          SELECT m.id""" + inherited + """ FROM members p JOIN messages m ON m.reply_to=p.id
           JOIN messages parent ON parent.id=p.id AND parent.topic_id=m.topic_id
           WHERE """ + VISIBLE + """
             AND coalesce((SELECT json_extract(a.value,'$.into') FROM message_acts a
               WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY revision DESC LIMIT 1),'')=''
           UNION
-          SELECT m.id FROM members p CROSS JOIN message_acts a INDEXED BY stack_joins
+          SELECT m.id""" + inherited + """ FROM members p CROSS JOIN message_acts a INDEXED BY stack_joins
             ON json_extract(a.value,'$.into')=+p.id AND a.kind='join'
           JOIN messages m ON m.id=a.message_id JOIN messages parent ON parent.id=p.id AND parent.topic_id=m.topic_id
           WHERE a.owner='' AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='join' AND b.owner='')
