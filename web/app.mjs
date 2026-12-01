@@ -58,6 +58,7 @@ import { paintKeptLine, sendEnd } from './outcome-end.mjs';
 import { OutcomeReferences } from './outcome-references.mjs';
 import { OutcomeTopicCards } from './outcome-topic-cards.mjs';
 import { OutcomePageLayout } from './outcome-page-layout.mjs';
+import { OutcomeTags } from './outcome-tags.mjs';
 import { NotebookViews } from './notebook-view.mjs';
 import { openIntentJournal } from './intent-journal.mjs';
 import { OpeningDraft } from './opening.mjs';
@@ -5800,6 +5801,10 @@ async function initializeOutcomePage(route) {
     // The title, Team and menu share the topic header. Notes, topics and
     // tools come before outcome setup; secondary context follows (item 842).
     $('outcome-page').append($('outcomes-status'),$('retry-workspaces'),$('team-invite'),$('outcome-references'),$('page-here'),$('topic-navigation'),$('outcome-tools'),$('outcome-standing'),$('outcome-purpose'),$('target-panel'),$('pipeline-line'),$('also-waiting'),$('loop-panel'),$('problems-panel'));
+    const side = document.createElement('div');
+    side.id = 'outcome-aside';
+    $('outcome-tools').before(side);
+    side.append($('outcome-tools'));
     const pencil = $('topic-title-rename'), current = () => !retired && shell.page === thisRun;
     outcomeColorPicker = new OutcomeColorPicker({ title: $('topic-title'), anchor: pencil, api, bootstrap, workspaceId: route.id, current });
     outcomeTitle = new OutcomeTitle({ host: $('topic-title-edit'), title: $('topic-title'), pencil, current,
@@ -5810,7 +5815,7 @@ async function initializeOutcomePage(route) {
     for(const child of [...$('topic-navigation').children])if(!child.classList.contains('rail-heading'))child.hidden=true;
     $('topic-navigation').append(cardsHost);
     const topicCards=new OutcomeTopicCards({host:cardsHost,color:agentShown,named:displayActor,painted:values=>outcomePageLayout?.topics(values)});
-    outcomePageLayout=new OutcomePageLayout({host:$('outcome-page'),team:$('outcome-team'),cards:topicCards,reader:bootstrap.actor,color:agentShown,scope:route.id});
+    outcomePageLayout=new OutcomePageLayout({host:$('outcome-page'),side,team:$('outcome-team'),cards:topicCards,reader:bootstrap.actor,color:agentShown,scope:route.id});
     colors??=new AgentColors({api,instanceId:bootstrap.instance_id,authority:()=>bootstrap.authority});
     outcomePageLayout.unlisten=colors.listen(()=>{if(!retired){topicCards.repaint();outcomePageLayout.paint();}});
     run(()=>colors.load('foreground'));
@@ -5871,6 +5876,15 @@ async function initializeOutcomePage(route) {
     };
     // permitted: the latest read of the outcome let the reader see it.
     let refreshSerial=0,permitted=false;
+    const outcomeTags = bootstrap.actor_kind === 'human' ? new OutcomeTags({ anchor: $('outcome-tools'), current: () => permitted && current(),
+      read: async (cursor, whileBusy) => {
+        const answer = checkedView(await api.view('dossier_tag_names', { workspace_id: route.id, ...(cursor ? { cursor } : {}) },
+          { readClass: 'background', whileBusy }), bootstrap.instance_id);
+        if (answer.workspace_id !== route.id || !Array.isArray(answer.items)) throw Error('The outcome tags could not be read.');
+        return answer;
+      },
+      open: (name, opener) => outcomePencil.openTag(name, opener),
+    }) : null;
     outcomePencil = new OutcomePencil({ api, bootstrap, live: () => live, actorName: displayActor, displayRules, workspace: () => permitted && !retired ? onboarding.workspace : null,
       button: $('new-message'), sheet: $('new-message-sheet'),
       recovery: { state: reviewState, changed: invalidateComparison, open: (...args) => run(() => showVersions(...args)) },
@@ -5901,6 +5915,7 @@ async function initializeOutcomePage(route) {
           $('topic-navigation').hidden=true;$('new-topic').disabled=true;
           // Its Notebook pages, and any open in place, go with it; a recovered read lists them again.
           $('outcome-references').hidden=true;$('page-here').hidden=true;$('outcome-standing').hidden=true;$('also-waiting').hidden=true;$('outcome-tools').hidden=true;
+          outcomeTags?.clear();
           outcomePageLayout.members([]);
           shell.topicChanged();
         }
@@ -5924,7 +5939,7 @@ async function initializeOutcomePage(route) {
       }
       if(!outcomeReferences)outcomeReferences=outcomePages(route.id,()=>run(reload));
       const jobs = [['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',()=>targets.load()],
-        ['tools',()=>outcomeTools.load()], ['references',()=>outcomeReferences.load()],
+        ['tools',()=>outcomeTools.load()], ['tags',()=>outcomeTags?.load()], ['references',()=>outcomeReferences.load()],
         ['pipeline',()=>paintPipelineLine($('pipeline-line'),{workspace:route.id,read:pipelineView})]];
       return (await Promise.all([rails,...jobs.filter(([key])=>dirty.has(key)).map(([,read])=>read())])).every(read=>read!==false);
     };

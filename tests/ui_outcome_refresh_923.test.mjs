@@ -32,7 +32,7 @@ test('923 scoped change keys map to the existing list owners, leaving private wr
   assert.deepEqual([...outcomeInvalidation([key('memory')], [])], ['references']);
   assert.deepEqual([...outcomeInvalidation([key('tool_use')], [])], ['tools']);
   assert.deepEqual([...outcomeInvalidation([], [key('memory_star')])], ['pages']);
-  assert.deepEqual([...outcomeInvalidation([], [key('acts')])], ['stars', 'counts']);
+  assert.deepEqual([...outcomeInvalidation([], [key('acts')])], ['stars', 'counts', 'tags']);
   assert.equal(outcomeInvalidation([key('new-public-key')], []).has('workspace'), true);
 });
 

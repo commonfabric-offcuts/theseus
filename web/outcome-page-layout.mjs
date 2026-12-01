@@ -12,8 +12,8 @@ import { markSeatEnded } from './people.mjs';
 const chosenTabs = new Map();
 const TABS = [['topics', 'Topics', 'topic-navigation'], ['agents', 'Agents', 'outcome-agents'], ['notes', 'Notebook', 'outcome-references']];
 export class OutcomePageLayout {
-  constructor({ host, team, cards, reader, color, scope = null, doc = host.ownerDocument, media = globalThis.matchMedia?.('all') }) {
-    Object.assign(this, { host, team, cards, reader, color, scope, doc, media });
+  constructor({ host, side = host, team, cards, reader, color, scope = null, doc = host.ownerDocument, media = globalThis.matchMedia?.('all') }) {
+    Object.assign(this, { host, side, team, cards, reader, color, scope, doc, media });
     this.counts = { topics: '', agents: '', notes: '' }; this.notesShown = true;
     this.tabs = doc.createElement('div'); this.tabs.className = 'outcome-tabs'; this.tabs.setAttribute('role', 'tablist'); this.tabs.setAttribute('aria-label', 'This outcome');
     this.tabButtons = new Map(TABS.map(([key, word, panel]) => {
@@ -45,7 +45,8 @@ export class OutcomePageLayout {
     if (wide) this.host.setAttribute('data-outcome-wide', ''); else this.host.removeAttribute('data-outcome-wide');
     if (wide) {
       // A workspace repaint must not detach the Team while someone is typing.
-      if (this.tabs.parentNode !== this.host || this.section.parentNode !== this.host) this.host.append(this.tabs, this.section);
+      if (this.tabs.parentNode !== this.host) this.host.append(this.tabs);
+      if (this.section.parentNode !== this.side) this.side.prepend(this.section);
       if (this.team.parentNode !== this.section) this.section.append(this.team);
       this.paintTabs();
     }

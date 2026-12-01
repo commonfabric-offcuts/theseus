@@ -46,11 +46,19 @@ export class OutcomePencil {
     if (!available && this.sheet.open) this.sheet.close();
   }
 
-  open(mode) {
+  open(mode, options) {
     const workspace = this.workspace();
-    if (this.disposed || !workspace) return;
+    if (this.disposed || !workspace || this.sheet.open) return;
     this.composer ??= this.mount(workspace);
-    this.composer.pop(mode);
+    this.composer.pop(mode, options);
+    return this.composer;
+  }
+
+  openTag(name, opener) {
+    const search = this.open('search', { returnFocus: opener })?.search;
+    if (!search) return;
+    search.setEverywhere(false);
+    search.chooseTag(name);
   }
 
   mount(workspace) {

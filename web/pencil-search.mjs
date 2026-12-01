@@ -377,14 +377,17 @@ export class PencilSearch {
     }
     if (row.suggestion) {
       const { name, place } = row.suggestion;
-      const value = place ? name.toLowerCase() : /[\s"]/.test(name) ? JSON.stringify(name) : name;
-      this.input.value = 'tag:' + value;
-      this.input.focus();
-      this.changed(0);
-      return;
+      return this.chooseTag(name, place);
     }
     if (!newTab) this.setActive(false);
     this.open(row, { newTab });
+  }
+
+  chooseTag(name, place = false) {
+    const value = place ? name.toLowerCase() : /[\s"]/.test(name) ? JSON.stringify(name) : name;
+    this.input.value = 'tag:' + value;
+    this.input.focus();
+    this.changed(0);
   }
 
   setEverywhere(everywhere) {
