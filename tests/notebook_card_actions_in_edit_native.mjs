@@ -20,7 +20,10 @@ try {
     const viewport = { width: phone ? 390 : 1280, height: phone ? 844 : 900 };
     const name = `${device}-${colorScheme}`;
     const item = 'edit-actions-' + name;
-    const body = '## North trail\n\nRecord the high-water marks.\n\n### Existing child\n\nKeep these notes.\n\n## Estuary\n\nPhotograph the rock pools.\n';
+    const longWords = 'Record the high-water marks.\n\n' + 'Describe the latest measurements.\n\n'.repeat(260).trimEnd();
+    const stops = Array.from({ length: 6 }, (_, index) => 'Survey stop ' + (index + 1));
+    const body = '## North trail\n\n' + longWords + '\n\n### Existing child\n\nKeep these notes.\n\n## Estuary\n\nPhotograph the rock pools.\n'
+      + stops.map(title => '\n## ' + title + '\n\nCheck the route.\n').join('');
     const created = await control({ method: 'agent_page', operation_id: 'create-' + item, item_id: item,
       topic_id: 't1', title: 'Coastal survey notes', body });
     assert.equal(created.status, 'committed');
@@ -42,6 +45,97 @@ try {
         dark: matchMedia('(prefers-color-scheme: dark)').matches,
       })), { look: colorScheme === 'light' ? 'paper' : 'bookends', dark: colorScheme === 'dark' });
       const deck = page.locator(phone ? '#notebook-sheet-dialog[open] .notebook-sheet-page' : '#deck-page');
+      const press = button => phone ? button.tap() : button.click();
+      const readClipboard = () => page.evaluate(() => navigator.clipboard.readText());
+      const layoutAt = button => button.evaluate(node => {
+        const card = node.closest('.deck-card');
+        const { x, y, width, height } = card.getBoundingClientRect();
+        const scroll = [];
+        for (let parent = card; parent; parent = parent.parentElement) scroll.push(parent.scrollTop);
+        return { url: location.href, x, y, width, height, scroll };
+      });
+      const receipt = button => button.locator('.notebook-card-copy-receipt.said');
+      const notice = deck.locator('.notebook-page-notice');
+      const feedback = async (button, words, before) => {
+        await deck.locator('.deck-copy-status, .notebook-page-notice').filter({ hasText: words }).first().waitFor();
+        const noticeSize = (await notice.textContent()).length;
+        const after = await layoutAt(button);
+        assert.equal(noticeSize, 0, `${name} page notice inserted ${noticeSize} characters and moved the card ${after.y - before.y}px`);
+        const label = receipt(button);
+        await label.waitFor();
+        assert.equal(await label.textContent(), words);
+        assert.deepEqual(after, before);
+        const bounds = await label.boundingBox(), anchor = await button.boundingBox();
+        assert.ok(bounds && anchor && bounds.x < anchor.x + anchor.width &&
+          bounds.x + bounds.width > anchor.x && (Math.abs(bounds.y + bounds.height - anchor.y) < 12 ||
+          Math.abs(bounds.y - anchor.y - anchor.height) < 12));
+        assert.equal(await deck.locator('.deck-copy-status[role=status]').textContent(), words + '.');
+      };
+      const refuse = async (button, before, take = () => press(button)) => {
+        const previous = await readClipboard();
+        await page.evaluate(() => {
+          window.refusedCardCopies = 0;
+          Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: () => {
+            window.refusedCardCopies++;
+            return Promise.reject(new DOMException('Refused native clipboard write', 'NotAllowedError'));
+          } });
+        });
+        try {
+          await take();
+          await feedback(button, 'Could not copy', before);
+          assert.equal(await page.evaluate(() => window.refusedCardCopies), 1);
+          assert.equal(await readClipboard(), previous);
+        } finally {
+          await page.evaluate(() => {
+            delete navigator.clipboard.writeText;
+            delete window.refusedCardCopies;
+          });
+        }
+      };
+      const displayed = deck.locator('.deck-card[data-index="0"]');
+      const displayedCopy = displayed.getByRole('button', { name: 'Copy card text' });
+      await displayedCopy.click({ trial: true });
+      const selectedWords = await displayed.locator('.deck-words .md-p').first().evaluate(words => {
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection.toString();
+      });
+      assert.equal(selectedWords, 'Record the high-water marks.');
+      const readSelection = () => page.evaluate(() => document.getSelection().toString());
+      const displayedLayout = await layoutAt(displayedCopy);
+      await page.evaluate(() => navigator.clipboard.writeText('The previous clipboard words.'));
+      await refuse(displayedCopy, displayedLayout);
+      assert.equal(await readSelection(), selectedWords);
+      await page.screenshot({ path: join(output, name + '-copy-refused.png') });
+      await press(displayedCopy);
+      await feedback(displayedCopy, 'Text copied', displayedLayout);
+      assert.equal(await readClipboard(), 'North trail\n\n' + longWords);
+      assert.equal(await readSelection(), selectedWords);
+      await page.screenshot({ path: join(output, name + '-copy-confirmed.png') });
+      await page.keyboard.press('Shift');
+      await receipt(displayedCopy).waitFor({ state: 'hidden' });
+      assert.equal(await displayedCopy.getAttribute('aria-label'), 'Copy card text');
+      if (phone && colorScheme === 'light') {
+        const originalScroll = await displayedCopy.evaluate(button => {
+          const sheet = button.closest('.notebook-sheet-page'), original = sheet.scrollTop;
+          sheet.scrollTop += button.getBoundingClientRect().top - sheet.getBoundingClientRect().top - 3;
+          return original;
+        });
+        const pane = await deck.boundingBox(), anchor = await displayedCopy.boundingBox();
+        assert.ok(anchor.y - pane.y >= 0 && anchor.y - pane.y < 6);
+        // Playwright's locator tap brings the button inside scroll-padding.
+        // Tap the exposed button at this position to exercise the clipped edge.
+        await refuse(displayedCopy, await layoutAt(displayedCopy),
+          () => page.touchscreen.tap(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2));
+        const label = await receipt(displayedCopy).boundingBox();
+        assert.ok(label.y >= anchor.y + anchor.height);
+        assert.ok(label.y + label.height <= pane.y + pane.height);
+        await deck.evaluate((sheet, scroll) => { sheet.scrollTop = scroll; }, originalScroll);
+      }
+
       const title = deck.locator('.notebook-title-words').getByText('North trail', { exact: true });
       if (phone) await title.tap();
       else await title.click();
@@ -81,12 +175,18 @@ try {
 
       await editor.fill('North trail revision\n\nRecord the **new** high-water marks.');
       const retainedEditor = await editor.evaluateHandle(field => field);
-      const selection = await editor.evaluate(field => [field.selectionStart, field.selectionEnd]);
-      if (phone) await copy.tap();
-      else await copy.click();
-      await row.getByRole('button', { name: 'Card text copied' }).waitFor();
-      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      const selection = await editor.evaluate(field => {
+        field.setSelectionRange(24, 35);
+        return [field.selectionStart, field.selectionEnd];
+      });
+      const editingLayout = await layoutAt(copy);
+      await press(copy);
+      await feedback(copy, 'Text copied', editingLayout);
+      const copied = await readClipboard();
       assert.equal(copied, 'North trail revision\n\nRecord the new high-water marks.');
+      assert.equal(await retainedEditor.evaluate(field => field === document.activeElement), true);
+      assert.deepEqual(await editor.evaluate(field => [field.selectionStart, field.selectionEnd]), selection);
+      await refuse(copy, editingLayout);
       assert.equal(await retainedEditor.evaluate(field => field === document.activeElement), true);
       assert.deepEqual(await editor.evaluate(field => [field.selectionStart, field.selectionEnd]), selection);
       await retainedEditor.dispose();
@@ -101,7 +201,8 @@ try {
       await child.fill('New child\n\nPreserve the new card.');
       await page.keyboard.press('Escape');
       await deck.getByText('New child', { exact: true }).waitFor();
-      const expected = [['North trail revision', 0], ['Existing child', 1], ['New child', 1], ['Estuary', 0]];
+      const expected = [['North trail revision', 0], ['Existing child', 1], ['New child', 1], ['Estuary', 0],
+        ...stops.map(title => [title, 0])];
       let final = [];
       for (let attempt = 0; attempt < 20; attempt++) {
         final = parseDeck((await current()).body).cards.map(({ title, depth }) => [title, depth]);

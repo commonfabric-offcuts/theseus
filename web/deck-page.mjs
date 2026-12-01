@@ -803,6 +803,12 @@ export class DeckPage {
     }
     return status;
   }
+  cardCopyAnchorVisible(button) {
+    const box = button?.getBoundingClientRect();
+    // An anchor can be outside the viewport or clipped by the Notebook sheet.
+    return box?.width > 0 && box.height > 0 &&
+      button.contains(this.doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }
   ensureCardId(ref) {
     const at=this.cardAt(ref);if(at<0)return null;
     const card=this.deck.cards[at],details=cardDetails(card.words);
@@ -851,11 +857,7 @@ export class DeckPage {
     const card = this.isEditingCard(at) ? textCard(this.boxText(this.editing)) : this.deck.cards[at];
     const written = this.written(card);
     const words=plainCardText(card.title,written.words,this.doc);
-    if (!menu) {
-      const copied = await copyText(words);
-      this.cardNotice(copied ? 'Card text copied.' : `Could not copy. Select this text and use Copy: ${words}`);
-      return copied;
-    }
+    if (!menu) return copyText(words);
     const html=()=>{
       const heading=this.doc.createElement('h2');
       heading.textContent=card.title;
@@ -872,11 +874,7 @@ export class DeckPage {
     } catch { /* A refused clipboard write is reported below. */ }
     if (!current()) return copied;
     const { say } = menu;
-    const box = copied && say?.getBoundingClientRect();
-    // A tall card can be right-clicked while its header is outside the
-    // viewport or clipped by the Notebook sheet.
-    const onButton = box?.width > 0 && box.height > 0 &&
-      say.contains(this.doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    const onButton = copied && this.cardCopyAnchorVisible(say);
     if (onButton) {
       sayOn(say, 'Text copied', this.doc, { dismissOnResize: true });
       const receipt = this.node('span', 'deck-copy-receipt', say.textContent);

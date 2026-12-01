@@ -1782,6 +1782,10 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .notebook-card-actions{position:static;grid-column:2;grid-row:1;align-self:start;justify-content:flex-end;flex-wrap:wrap;max-width:10rem}
 .deck-writing:has(>.notebook-card-actions)>.deck-editor{grid-column:1;grid-row:1;min-width:0;padding-inline-end:0}
 .notebook-card-copy,.notebook-card-add{min-width:32px;padding:0 .3rem}
+.notebook-card-copy{position:relative}
+.notebook-card-copy-receipt{display:none}
+.notebook-card-copy-receipt.said{position:absolute;z-index:1;inset-inline-end:0;inset-block-end:calc(100% + .2rem);display:block;padding:.15rem .45rem;border-radius:.35rem;background:var(--tip-bg);color:var(--tip-ink);font-size:.78rem;font-weight:650;white-space:nowrap;pointer-events:none;user-select:none}
+.notebook-card-copy-receipt.below{inset-block:calc(100% + .2rem) auto}
 .notebook-card-add::before{content:attr(data-text);font-size:1.2rem;line-height:1}
 @media(pointer:coarse){.notebook-card-copy,.notebook-card-add{min-width:44px;min-height:44px}}
 

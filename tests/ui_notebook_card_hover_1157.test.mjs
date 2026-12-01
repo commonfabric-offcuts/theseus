@@ -11,6 +11,11 @@ async function fixture(t, raw=card('Parent','**Visible** words',null)) {
 }
 const control=(p,name,at=0)=>p.list.children[at].querySelector('.notebook-card-'+name);
 const copying=t=>clipboard(t);
+const receipt = button => button.querySelector('.notebook-card-copy-receipt');
+function visibleCopyButton(p, button) {
+  button.getBoundingClientRect = () => ({ x: 0, y: 0, width: 32, height: 32 });
+  p.doc.elementFromPoint = () => button;
+}
 
 test('1157 controls appear on displayed Notebook cards',async t=>{
   const {p}=await fixture(t);
@@ -21,24 +26,33 @@ test('1157 controls appear on displayed Notebook cards',async t=>{
   assert.equal(p.list.children[0].querySelector('.deck-menu').getAttribute('aria-label'),'This card','existing card menu stays');
 });
 
-test('1157 Copy uses the card text owner and shows a check only after success',async t=>{
+test('1157 Copy uses the card text owner and confirms at the pressed control',async t=>{
   const saved=copying(t),raw=card('Parent','**Visible** words',null)+'### Child\n\nPrivate child words\n';
   const {p,w,calls}=await fixture(t,raw),before=w.value.body,button=control(p,'copy');
+  const glyph = button.querySelector('svg');
+  visibleCopyButton(p, button);
   await button.onclick(event());
   assert.deepEqual(saved,['Parent\n\nVisible words']);
-  assert.equal(button.dataset.copied,'true');
-  assert.equal(button.getAttribute('aria-label'),'Card text copied');
+  assert.equal(receipt(button).textContent,'Text copied');
+  assert.equal(receipt(button).getAttribute('aria-hidden'),'true');
+  assert.equal(button.querySelector('svg'),glyph);
+  assert.equal(button.getAttribute('aria-label'),'Copy card text');
   assert.equal(button.disabled,false);
-  assert.equal(button.textContent,'','controls add no author text to selection');
+  assert.equal(p.cardCopyStatus.textContent,'Text copied.');
+  assert.equal(p.cardCopyStatus.classList.contains('sr-only'),true);
   assert.equal(w.value.body,before);assert.equal(calls.length,0,'Copy creates no Core edit or card ID');
 });
 
-test('1157 refused Copy keeps its glyph and the existing useful error',async t=>{
+test('1157 refused Copy shows a short local error',async t=>{
   copying(t);navigator.clipboard.writeText=async()=>{throw Error('denied');};
   const {p,calls}=await fixture(t),button=control(p,'copy');
+  const previousNotice = p.notice;
+  visibleCopyButton(p, button);
   await button.onclick(event());
-  assert.notEqual(button.dataset.copied,'true');assert.equal(button.getAttribute('aria-label'),'Copy card text');
-  assert.match(p.notice,/Could not copy/);assert.match(p.notice,/Parent/);
+  assert.equal(receipt(button).textContent,'Could not copy');
+  assert.equal(button.getAttribute('aria-label'),'Copy card text');
+  assert.equal(p.cardCopyStatus.textContent,'Could not copy.');
+  assert.equal(p.notice,previousNotice);
   assert.equal(button.disabled,false);assert.equal(calls.length,0);
 });
 
@@ -47,19 +61,54 @@ test('1157 a pending Copy is single and a closed page ignores its late success',
   navigator.clipboard.writeText=()=>{copies++;return new Promise(done=>{resolve=done;});};
   const {p}=await fixture(t),button=control(p,'copy');
   const first=button.onclick(event());await button.onclick(event());
-  assert.equal(copies,1);assert.equal(button.disabled,true);
+  assert.equal(copies,1);assert.equal(button.disabled,false);
   p.listening.abort();resolve();await first;
-  assert.notEqual(button.dataset.copied,'true');
+  assert.equal(receipt(button).textContent,'');
+  assert.equal(p.cardCopyStatus.textContent,'');
 });
 
-test('1157 a replaced row does not receive a late Copy check',async t=>{
+test('1157 a replaced row receives a short status instead of a receipt on a different button',async t=>{
   copying(t);let resolve;
   navigator.clipboard.writeText=()=>new Promise(done=>{resolve=done;});
   const {p}=await fixture(t),old=control(p,'copy'),pending=old.onclick(event());
   p.paint();const current=control(p,'copy');assert.notEqual(current,old);
   resolve();await pending;
-  assert.notEqual(old.dataset.copied,'true');assert.notEqual(current.dataset.copied,'true');
+  assert.equal(receipt(old).textContent,'');assert.equal(receipt(current).textContent,'');
   assert.equal(current.getAttribute('aria-label'),'Copy card text');
+  assert.equal(p.cardCopyStatus.textContent,'Text copied.');
+  assert.equal(p.cardCopyStatus.classList.contains('sr-only'),false);
+});
+
+test('1157 a late result from another card leaves the newest receipt in place',async t=>{
+  copying(t);
+  const writes = new Map();
+  navigator.clipboard.writeText = words => new Promise(resolve => writes.set(words, resolve));
+  const {p} = await fixture(t, card('First', 'One', null) + card('Second', 'Two', null));
+  const first = control(p, 'copy'), second = control(p, 'copy', 1);
+  visibleCopyButton(p, second);
+  const older = first.onclick(event()), newer = second.onclick(event());
+  writes.get('Second\n\nTwo')();
+  await newer;
+  writes.get('First\n\nOne')();
+  await older;
+  assert.equal(receipt(first).textContent, '');
+  assert.equal(receipt(second).textContent, 'Text copied');
+  assert.equal(p.cardCopyStatus.textContent, 'Text copied.');
+});
+
+test('1157 a receipt clipped by the visual viewport uses the visible short status',async t=>{
+  copying(t);
+  const {p} = await fixture(t), button = control(p, 'copy');
+  visibleCopyButton(p, button);
+  p.doc.defaultView = {
+    visualViewport: { offsetTop: 0, offsetLeft: 80, height: 200, width: 100 },
+    addEventListener(){}, removeEventListener(){},
+  };
+  receipt(button).getBoundingClientRect = () => ({ top: 20, bottom: 45, left: 40, right: 117 });
+  await button.onclick(event());
+  assert.equal(receipt(button).textContent, '');
+  assert.equal(p.cardCopyStatus.textContent, 'Text copied.');
+  assert.equal(p.cardCopyStatus.classList.contains('sr-only'), false);
 });
 
 test('1157 Add child opens after descendants and saves through the existing add act',async t=>{
@@ -104,7 +153,7 @@ test('1157 deepest and read-only cards cannot add while read-only Copy remains a
   let opens=0;p.open=()=>{opens++;};assert.equal(p.addChildCard(p.cardRef(0)),false);
   p.readOnly=true;p.paint();assert.equal(control(p,'add').disabled,true);
   const copy=control(p,'copy');assert.notEqual(copy.disabled,true);await copy.onclick(event());
-  assert.equal(copy.dataset.copied,'true');assert.equal(opens,0);
+  assert.equal(p.cardCopyStatus.textContent,'Text copied.');assert.equal(opens,0);
 });
 
 test('1157 controls keep their activation keys and mouse press out of card editing',async t=>{
