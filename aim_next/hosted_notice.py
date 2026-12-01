@@ -23,6 +23,13 @@ SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 UNNAMED = "(not shown: run inbox)"
 
 
+def queue_notice(number, announced_seq):
+    text = (f"Theseus queue wake for first-steps. Next is item {number}. "
+            "Read your bound inbox and pipeline, then continue the current queue order.")
+    return {"input": [{"type": "text", "text": text, "text_elements": []}],
+            "additionalContext": None, "announced_seq": announced_seq}
+
+
 def cli_command(cli, profile_path, broker=None):
     return "/usr/bin/python3 -I %s --%s %s" % (shlex.quote(str(cli)), 'broker' if broker else 'profile',
                                              shlex.quote(str(broker or profile_path)))

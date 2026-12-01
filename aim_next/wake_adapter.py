@@ -13,6 +13,7 @@ import stat
 import subprocess
 import time
 
+from . import queue_wake
 from .authority import AuthorityError, RunnerGuard
 from .contract import StoreError
 from .profile import ProfileError, load_profile
@@ -633,7 +634,10 @@ def _executable(value):
 
 def _claim(value):
     # Core's claims also carry handed_seq, which only a hosted route reads.
-    if not isinstance(value, dict) or set(value) - {"handed_seq"} != CLAIM_FIELDS:
+    if not isinstance(value, dict) or set(value) - {"handed_seq", "queue_item"} != CLAIM_FIELDS:
+        raise RouteUnavailable("invalid_claim")
+    if "queue_item" in value and (value["recipient_id"] != queue_wake.ACTOR
+                                  or type(value["queue_item"]) is not int or not 1 <= value["queue_item"] <= 99999):
         raise RouteUnavailable("invalid_claim")
     handed = value.get("handed_seq")
     if handed is not None and (type(handed) is not int or not 0 <= handed <= 9223372036854775807):

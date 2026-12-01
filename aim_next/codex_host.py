@@ -835,6 +835,8 @@ class Host:
         if work.thread.control_stopped:
             return self._settle(work, 'busy', None, 'operator_stopped')
         thread, config, notice = work.thread, work.thread.config, work.notice
+        if "queue_item" in work.claim and thread.status == "active":
+            return self._settle(work, "busy", None, "queue_turn_active")
         if (config.permission_mode != thread.applied_mode or
                 config.permission_mode == 'workspace' and (thread.bridge is None or not thread.proxy_verified)):
             return self._settle(work, 'unavailable', None, 'workspace_policy_not_attached')
