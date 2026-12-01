@@ -222,7 +222,7 @@ class ServedBuildTests(unittest.TestCase):
         (self.web / "index.html").write_text(INDEX)
         (self.web / "app.mjs").write_text("export const ready = true;\n")
         (self.web / "boot.js").write_text(BOOT)
-        self.compressible = b"export const repetitions = '" + b"Workshop " * 80 + b"';\n"
+        self.compressible = b"export const repetitions = '" + b"Workshop " * 80000 + b"';\n"
         (self.web / "large.mjs").write_bytes(self.compressible)
         self.server = create_server(lambda: None, "new-test", "test-owner", self.web, token="test-session")
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
