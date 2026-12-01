@@ -123,6 +123,13 @@ error_code=None, usage=None)` finishes every open row of that turn:
   `reasoning_output_tokens`, `cli_calls`, each a non-negative integer. It is
   written once, on the turn's first handed row (the `start` row when there is
   one).
+- `usage.tool_usage` carries counts of observed completed tool items. Each
+  item ID counts once for a turn. Codex-labelled reads are counted as reads,
+  recognised Theseus invocations are counted as Theseus, and other command
+  executions are counted as shell. File changes, web searches and MCP calls
+  have their own counts. `theseus_verbs` counts recognised CLI verbs. The
+  tally contains only category names, CLI verbs and counts. It shares the
+  existing write-once turn end. Earlier records keep a NULL tally.
 - Re-arm: if `status` is not `completed`, or a `steer` row of the turn was never
   seen, and the recipient still has a pending delivery at or below
   `handed_seq`, then `handed_seq` becomes NULL, `retry_count` grows by one and

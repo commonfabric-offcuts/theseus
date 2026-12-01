@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from pathlib import Path
 import sqlite3
 import unittest
@@ -373,12 +375,17 @@ class HostedCase(runner_tests.RunnerCase):
         self.hand(steer, mode="steer")
         self.store.hosted_turn_seen(self.hosting, self.runner, "theseus:" + steer["attempt_id"])
         usage = {"input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 20, "reasoning_output_tokens": 5, "cli_calls": 3}
+        usage["tool_usage"] = {"kinds": {"shell": 2, "theseus": 1}, "theseus_verbs": {"reply": 1}}
         self.assertEqual(self.end("completed", usage=usage)["rows"], 2)
         self.assertEqual(self.sql("SELECT mode,final_status,finished_ms,input_tokens,cached_input_tokens,output_tokens,reasoning_output_tokens,cli_calls "
                                   "FROM hosted_turns ORDER BY handed_ms"),
                          [("start", "completed", self.now, 100, 60, 20, 5, 3), ("steer", "completed", self.now, None, None, None, None, None)])
+        tallies = self.sql("SELECT tool_usage FROM hosted_turns ORDER BY handed_ms")
+        self.assertEqual([json.loads(tallies[0][0]), tallies[1][0]], [usage["tool_usage"], None])
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "write-once hosted tool usage"):
+            self.sql("UPDATE hosted_turns SET tool_usage=NULL WHERE tool_usage IS NOT NULL")
         before = self.unchanged()
-        self.assertEqual(self.end("failed")["status"], "unknown")
+        self.assertEqual(self.end("failed", usage=usage)["status"], "unknown")
         self.assertEqual(self.end("completed", turn_id="never-handed")["status"], "unknown")
         self.assertEqual(self.store.end_hosted_turn(self.hosting, self.runner, OTHER_THREAD, "turn-1", "completed")["status"], "unknown")
         self.assertEqual(self.unchanged(), before)
@@ -401,7 +408,9 @@ class HostedCase(runner_tests.RunnerCase):
         for args in (dict(status="done"), dict(status="completed", error_code="usageLimitExceeded"),
                      dict(status="failed", error_code="bad code"), dict(status="failed", error_code="x" * 65),
                      dict(status="failed", usage={"tokens": 1}), dict(status="failed", usage={"input_tokens": -1}),
-                     dict(status="failed", usage={"cli_calls": 1.5})):
+                     dict(status="failed", usage={"cli_calls": 1.5}),
+                     dict(status="failed", usage={"tool_usage": {"kinds": {"shell": True}, "theseus_verbs": {}}}),
+                     dict(status="failed", usage={"tool_usage": {"kinds": {}, "theseus_verbs": {"private string": 1}}})):
             with self.subTest(args=args), self.assertRaises(RunnerError):
                 self.end(**args)
         with self.assertRaises(RunnerError):

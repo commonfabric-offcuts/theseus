@@ -58,6 +58,16 @@ HOSTED_SCHEMA = [
     "CREATE INDEX hosted_turns_turn ON hosted_turns(thread_id,turn_id,final_status)",
     "CREATE TABLE hosted_children (id TEXT PRIMARY KEY, runner_token TEXT NOT NULL, codex_home TEXT NOT NULL, pid INTEGER NOT NULL, started_at TEXT NOT NULL, user_agent TEXT, spawned_ms INTEGER NOT NULL, exited_ms INTEGER, exit_status INTEGER, cleanup TEXT CHECK(cleanup IN ('confirmed','unconfirmed')))",
 ] + _write_once("hosted_turns", HOSTED_TURN_COLUMNS) + _write_once("hosted_children", HOSTED_CHILD_COLUMNS)
+# Keep the schema-10 table and its trigger fixed for migration from old versions.
+TOOL_USAGE_UP = [
+    "ALTER TABLE hosted_turns ADD COLUMN tool_usage TEXT",
+    "CREATE TRIGGER write_once_hosted_tool_usage BEFORE UPDATE OF tool_usage ON hosted_turns "
+    "WHEN OLD.tool_usage IS NOT NULL AND NEW.tool_usage IS NOT OLD.tool_usage "
+    "BEGIN SELECT RAISE(ABORT,'write-once hosted tool usage'); END",
+]
+TOOL_USAGE_DOWN = ("DROP TRIGGER write_once_hosted_tool_usage", "ALTER TABLE hosted_turns DROP COLUMN tool_usage")
+TOOL_USAGE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM hosted_turns WHERE tool_usage IS NOT NULL)"
+
 # The step back, and the query that is true while it would drop hosted records
 # or leave a hosted route pin that version 9 reads as malformed.
 HOSTED_DOWN = ("DROP TABLE hosted_children", "DROP TABLE hosted_turns", "ALTER TABLE wake_attempts DROP COLUMN handed_seq",
@@ -140,9 +150,22 @@ def _turn(value):
 def _usage(value):
     if value is None:
         return {}
-    if type(value) is not dict or not set(value) <= set(USAGE_FIELDS):
-        raise RunnerError("INVALID_ARGUMENT", "Usage names only token counts and CLI calls")
-    return {key: _bounded(count, 0, MAX_SEQ, key) for key, count in value.items()}
+    if type(value) is not dict or not set(value) <= {*USAGE_FIELDS, "tool_usage"}:
+        raise RunnerError("INVALID_ARGUMENT", "Usage names only token counts, CLI calls and tool tallies")
+    counts = {key: _bounded(value[key], 0, MAX_SEQ, key) for key in USAGE_FIELDS if key in value}
+    if "tool_usage" in value:
+        from .hosted_tool_usage import TOOL_KINDS, cli_verbs
+        tally = value["tool_usage"]
+        if type(tally) is not dict or set(tally) != {"kinds", "theseus_verbs"}:
+            raise RunnerError("INVALID_ARGUMENT", "A tool tally names kinds and Theseus verbs")
+        for key, names in (("kinds", TOOL_KINDS), ("theseus_verbs", cli_verbs())):
+            group = tally[key]
+            if type(group) is not dict or not set(group) <= set(names):
+                raise RunnerError("INVALID_ARGUMENT", "A tool tally names only supported kinds and Theseus verbs")
+            for name, count in group.items():
+                _bounded(count, 0, MAX_SEQ, name)
+        counts["tool_usage"] = json.dumps(tally, sort_keys=True, separators=(",", ":"))
+    return counts
 
 
 class Runner:
