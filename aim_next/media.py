@@ -14,6 +14,7 @@ import zlib
 
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, _identifier, _revision
+from . import media_removal
 from .message_edit import held_refusal
 
 
@@ -438,7 +439,11 @@ class Media:
 
     def _view_media(self, db, actor, args):
         row = self._media_access(db, actor, args)
-        return dict(self._media_descriptor(row), state=row["state"], media_revision=row["revision"])
+        result = dict(self._media_descriptor(row), state=row["state"], media_revision=row["revision"])
+        removed = media_removal.details(db, row["id"])
+        if removed is not None:
+            result.update(state="removed", removal=removed)
+        return result
 
     def open_media(self, actor, args):
         from .store import _connect
@@ -453,6 +458,8 @@ class Media:
                 kind = self._actor(db, actor)['kind']
                 def projected(connection, reader, arguments):
                     record = dict(self._media_access(connection, reader, arguments))
+                    if media_removal.details(connection, record["id"]) is not None:
+                        raise Refusal("MEDIA_REMOVED", "This attachment was removed", recorded=False)
                     if record['state'] != 'ready':
                         raise Refusal("ATTACHMENT_NOT_READY", "Media is still pending", recorded=False)
                     return dict(self._media_descriptor(record), _record=record)
@@ -477,10 +484,15 @@ class Media:
             row = db.execute("SELECT * FROM media_intents WHERE id=?", (media_id,)).fetchone()
             if row is None or (row["actor_id"] != actor and media_id not in retained):
                 raise Refusal("FORBIDDEN", "No accessible attachment")
+            removed = media_removal.details(db, media_id)
+            if removed is not None and media_id not in retained:
+                raise Refusal("MEDIA_REMOVED", "A removed attachment cannot be added")
             descriptor = self._media_descriptor(row)
             descriptor = {key: value for key, value in descriptor.items() if key not in ("instance_id", "media_id")}
             descriptor["id"] = media_id
-            if ref != {"id": media_id} and ref != descriptor:
+            if ref != {"id": media_id} and ref != descriptor and (
+                removed is None or ref != dict(descriptor, removal=removed)
+            ):
                 raise Refusal("INVALID_ARGUMENT", "Attachment metadata cannot override its intent")
             if ready and row["state"] != "ready":
                 raise Refusal("ATTACHMENT_NOT_READY", "Every attachment must be ready before preparing or publishing")

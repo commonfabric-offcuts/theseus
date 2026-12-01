@@ -9,6 +9,7 @@ import sys
 
 from .authority import AuthorityError
 from .contract import Refusal, StoreError
+from . import media_removal
 from .migrations import migrate
 from .profile import ProfileError, load_profile, read_binding
 from .store import StoreOpenError
@@ -56,6 +57,10 @@ def _parser():
     run.add_argument("--profile", required=True)
     run.add_argument("--run", dest="seed", required=True)
     run.add_argument("--as", dest="actor", required=True)
+    remove = verbs.add_parser("remove-attachments", add_help=False)
+    remove.add_argument("--profile", required=True)
+    remove.add_argument("--record", required=True)
+    remove.add_argument("--plan", action="store_true")
     return parser
 
 
@@ -87,6 +92,11 @@ def _run(options):
         return profile.store().import_checks(_record(options.seed), options.actor)
     if options.verb == "record-checks":
         return profile.store().record_checks(_record(options.seed), options.actor)
+    if options.verb == "remove-attachments":
+        record = _record(options.record)
+        if options.plan:
+            return {"approval_record": media_removal.plan(profile.store(), profile.actor_id, record)}
+        return media_removal.remove(profile.store(), profile.actor_id, record)
     return profile.store().register_actor(options.id, options.kind, options.name)
 
 
@@ -107,7 +117,8 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin conversation-start --profile /abs/profile.json --outcome W [--coordinator NAME] [--replaces T1,T2]\n"
                      "       aim-next-admin pipeline-import --profile /abs/profile.json --seed /abs/seed.json --as ACTOR\n"
                      "       aim-next-admin checks-import --profile /abs/profile.json --seed /abs/checks.json --as ACTOR\n"
-                     "       aim-next-admin record-checks --profile /abs/profile.json --run /abs/run.json --as ACTOR\n")
+                     "       aim-next-admin record-checks --profile /abs/profile.json --run /abs/run.json --as ACTOR\n"
+                     "       aim-next-admin remove-attachments --profile /abs/profile.json --record /abs/list.json [--plan]\n")
         return 2
     try:
         result, code = dict(_run(options), ok=True), 0

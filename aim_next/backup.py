@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 from .authority import Authority
+from .media_removal import blob_lock
 from . import recovery_io as io
 from .recovery_io import RecoveryError, require
 
@@ -16,7 +17,10 @@ MANIFEST_LIMIT = 16 * 1024 * 1024
 
 def media_rows(db):
     rows = []
-    for name, size, digest in db.execute("SELECT blob_key,size_bytes,sha256 FROM media_intents WHERE state='ready' ORDER BY blob_key"):
+    for name, size, digest in db.execute(
+        "SELECT m.blob_key,m.size_bytes,m.sha256 FROM media_intents m WHERE m.state='ready' "
+        "AND NOT EXISTS (SELECT 1 FROM attachment_removals r WHERE r.media_id=m.id) ORDER BY m.blob_key"
+    ):
         require(isinstance(name, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,200}', name) is not None
                 and type(size) is int and 0 <= size <= 67108864
                 and isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest) is not None,
@@ -72,7 +76,7 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
         target = root/'data.sqlite3'
         fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(fd)
-        with authority.shared() as fence:
+        with authority.shared() as fence, blob_lock(authority):
             with io.connection(path, code='ORIGINAL_UNAVAILABLE', policy='live') as source:
                 snapshot = sqlite3.connect(str(target), isolation_level=None)
                 try:

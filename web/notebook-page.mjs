@@ -15,7 +15,7 @@ import { NotebookEditHistory } from './notebook-edit-history.mjs';
 import { NotebookWriting, notebookStore, mergeCardContent } from './notebook-writing.mjs';
 import { NotebookImages } from './notebook-images.mjs';
 import { ImagePick, paintThumb, readInTurn } from './image-pick.mjs';
-import { openAttachment } from './attachment-open.mjs';
+import { openAttachment, removedAttachmentText } from './attachment-open.mjs';
 import { lineText } from './lines.mjs';
 import { DRAFT_TIP } from './topic-navigation.mjs';
 import { NotebookViews } from './notebook-view.mjs';
@@ -1049,7 +1049,7 @@ export class NotebookPage extends DeckPage {
         row.retryButton.onclick=()=>this.images.run(row.item.own);
         row.openButton.onclick=()=>{
           const attachment=row.item.descriptor, ref=this.writing?.base?.source.source_ref, writing=this.writing;
-          if(!ref||attachment?.inline!==false)return;
+          if(!ref||attachment?.inline!==false||attachment.removal)return;
           const current=()=>row.isConnected&&!row.closest('[hidden]')&&this.writing===writing&&row.item.descriptor?.sha256===attachment.sha256&&
             writing.base?.source.source_ref.id===ref.id&&writing.base.source.source_ref.revision===ref.revision;
           const read=async()=>(await this.api.media(this.bootstrap.instance_id,attachment,ref)).blob;
@@ -1061,15 +1061,15 @@ export class NotebookPage extends DeckPage {
         row.append(row.words,row.openButton,row.removeButton,row.retryButton);
       }
       row.item=item;
-      row.words.textContent=item.name+(item.own&&!item.own.ready?' · '+(item.own.error??'Uploading…'):'');
+      const descriptor=item.descriptor, removed=Boolean(descriptor?.removal);
+      row.words.textContent=removed?removedAttachmentText(descriptor):item.name+(item.own&&!item.own.ready?' · '+(item.own.error??'Uploading…'):'');
       row.removeButton.disabled=row.retryButton.disabled=w.readOnly;
-      row.removeButton.hidden=w.reading;
+      row.removeButton.hidden=w.reading||removed;
       row.retryButton.hidden=!item.own?.error||w.reading;
-      const descriptor=item.descriptor;
-      row.openButton.hidden=descriptor?.inline!==false;
+      row.openButton.hidden=removed||descriptor?.inline!==false;
       row.words.hidden=!row.openButton.hidden;
       row.openButton.textContent=`Open ${item.name}`;
-      if(item.own?.bytes||descriptor?.inline)paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
+      if(!removed&&(item.own?.bytes||descriptor?.inline))paintThumb(row,item.id,async()=>(item.own?.bytes?new Blob([item.own.bytes],{type:item.own.type}):null)??(await this.api.media(this.bootstrap.instance_id,descriptor,item.own?undefined:w.base.source.source_ref)).blob);
       rows.push(row);
     }
     // Keep existing controls mounted while a press is in flight. Autosaves

@@ -1,3 +1,7 @@
+export function removedAttachmentText(attachment) {
+  return `Removed: ${attachment.name} (${attachment.content_type}, ${attachment.size_bytes} bytes)`;
+}
+
 // Media reads verify the bytes and their association with this exact source.
 // Use the verified bytes as a download, including for file types a browser
 // could otherwise run as an active document.

@@ -1,4 +1,5 @@
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
+import { removedAttachmentText } from './attachment-open.mjs';
 let actionTimings = null;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
@@ -1020,6 +1021,7 @@ function rechecked(session, ids, page) {
 // Focus pressed onto Open moves to Download, or back to Open on a refusal,
 // unless the person has put it somewhere else meanwhile.
 function attachmentControl(attachment, sourceRef, current, notice, keepURL = url => mediaURLs.add(url)) {
+  if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label');
   const host = node('span', undefined, 'attachment-label');
   const available = () => host.isConnected && current();
   const unplaced = () => !document.activeElement || document.activeElement === document.body;
@@ -1094,7 +1096,7 @@ function readerPicture(attachment, sourceRef, current, notice) {
 function sourceAttachments(presentation) {
   const { source_ref: ref, attachments = [] } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
-  const files = (attachments ?? []).filter(attachment => !picture(attachment));
+  const files = (attachments ?? []).filter(attachment => !attachment.removal && !picture(attachment));
   const pictures = reader.sourcePictures;
   pictures?.replaceChildren();
   const host = $('source-attachments');

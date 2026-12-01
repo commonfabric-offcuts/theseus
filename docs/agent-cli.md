@@ -676,6 +676,27 @@ runs them, over invented records.
 Schema upgrades and actor registration are operator acts in
 `bin/aim-next-admin`, not agent commands.
 
+Named attachment removal keeps an immutable removal record alongside the
+original media record. Messages and Notebook revisions retain the name,
+content type and size, and expose who removed the attachment and when.
+The recorded attachment cannot be opened. Backups include the recorded
+removal and omit its blob. The schema can step back while the removal table
+is empty.
+
+The local operator command `aim-next-admin remove-attachments --profile
+/abs/owner.json --record /abs/list.json --plan` reads an object containing
+only `media_ids`, a nonempty list of unique attachment IDs. It returns an
+`approval_record` with the exact IDs, affected outcome IDs, instance and captured
+authority. Add a stable `operation_id` to that object, save it, then rerun without
+`--plan`. The bound human must own every affected outcome. Core compares the
+approved outcome list with the current references on messages and all Notebook
+revisions. An ID without a published source or outside the supported document
+and archive types is refused. Photos, audio, video and PDFs are excluded.
+
+The command records all removals before unlinking any blobs. If cleanup stops,
+retry the exact record and operation ID. The same operation finishes only its
+recorded file list. No deletion is sent through the browser or agent CLI.
+
 Item 774: the shared command `stack.move` moves an entire dossier within its
 outcome. Read `dossier_move_targets` with any message id for the root, current
 source, move_revision and a paged list of other topics. Send target

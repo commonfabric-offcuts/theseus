@@ -1091,6 +1091,31 @@ def main():
                         answer = tools_seed(request)
                     elif freshness and request["method"] == "agent_message":
                         answer = agent_message(request)
+                    elif freshness and request["method"] == "attachment_removal_preview":
+                        from aim_next import media_removal
+                        sender = "fixture-notebook-agent"
+                        sent = agent_message({
+                            "operation_id": "attachment-removal-preview-message",
+                            "sender": sender, "source": "topic", "topic_id": "t1", "join": True,
+                            "body": "The review notes are recorded here and on the Notebook page.",
+                            "divergence_reason": "Isolated attachment removal preview",
+                            "attachments": [
+                                {"name": "Review-notes.txt", "text": "Saved notes from the review."},
+                                {"name": "Agenda.txt", "text": "The agenda stays available."},
+                            ],
+                        })
+                        message = sent["result"]["message_id"]
+                        fixture = store()
+                        source = fixture.view(actor, "source", {"source_ref": {"kind": "message", "id": message}})
+                        attachments = [{"id": record["id"]} for record in source["attachments"]]
+                        page = command("memory.create", "attachment-removal-preview-page", {
+                            "title": "Workshop notes", "body": "The workshop’s review and agenda.",
+                            "attachments": attachments, "references": [],
+                        }, {"item_id": "attachment-removal-page", "owner_scope": {"kind": "topic", "id": "t1"}},
+                            {"item_revision": 0}, sender=sender)["result"]["item_id"]
+                        record = media_removal.plan(fixture, actor, {"media_ids": [attachments[0]["id"]]})
+                        media_removal.remove(fixture, actor, dict(record, operation_id="attachment-removal-preview-removal"))
+                        answer = {"message_id": message, "page_id": page}
                     elif freshness and request["method"] == "agent_ask_options":
                         from aim_next import cli
                         from aim_next.profile import write_profile

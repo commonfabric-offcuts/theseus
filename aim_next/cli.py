@@ -588,6 +588,9 @@ def _size(size_bytes):
 
 def _attachment_line(attachment):
     """One line per attachment under a message, with the whole id to save it by."""
+    if attachment.get("removal"):
+        return "  [removed: %s (%s, %s)]" % (attachment["name"], attachment["content_type"],
+                                            _size(attachment["size_bytes"]))
     kind = "image" if attachment["content_type"].startswith("image/") else "file"
     return "  [%s: %s, %s, %s, id %s]" % (kind, attachment["name"], attachment["content_type"],
                                          _size(attachment["size_bytes"]), attachment["id"])
