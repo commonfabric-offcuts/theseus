@@ -15,8 +15,14 @@ ORDER_DOWN = ("DROP TABLE dossier_order",)
 ORDER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM dossier_order)"
 
 
+def stored_rank(db, actor, topic, root):
+    row = db.execute("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id=? AND topic_id=? AND root_id=?",
+                     (actor, topic, root)).fetchone()
+    return dict(row) if row is not None else None
+
+
 def rank(db, actor, topic, root):
-    row = db.execute("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id=? AND topic_id=? AND root_id=?", (actor, topic, root)).fetchone()
+    row = stored_rank(db, actor, topic, root)
     if row is not None:
         return row
     # A reader newly admitted to old history has no old ordering to preserve.

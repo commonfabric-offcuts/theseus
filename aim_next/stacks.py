@@ -746,7 +746,7 @@ def stack_positions(db, actor, items, *, context=None):
 
 
 class Stacks:
-    def _acted_message(self, db, actor, target):
+    def _acted_message(self, db, actor, target, *, topic=None):
         """The message an act names, read only by someone who reads its topic; refused as unknown otherwise."""
         if set(target) != {"message_id"}:
             raise Refusal("INVALID_ARGUMENT", "Name one message")
@@ -754,10 +754,12 @@ class Stacks:
         message = db.execute("SELECT id,topic_id,seq,author_id,private_to,reply_to,addressees FROM messages WHERE id=?", (message_id,)).fetchone()
         # A whisper someone is not in is refused as an unknown message.
         from .removal import unsent
-        if message is None or not visible(message, actor) or unsent(db, message_id):
+        if (message is None or (topic is not None and message["topic_id"] != topic["id"])
+                or not visible(message, actor) or unsent(db, message_id)):
             raise Refusal("FORBIDDEN", "No permission for this message")
         # Acts live in a topic the person reads; a message read only because it was sent to them by name has none.
-        topic = self._topic(db, actor, message["topic_id"])
+        if topic is None:
+            topic = self._topic(db, actor, message["topic_id"])
         return message, topic
 
     def _act_revision(self, db, message_id, kind, owner):
