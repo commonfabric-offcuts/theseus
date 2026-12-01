@@ -5800,11 +5800,10 @@ async function initializeOutcomePage(route) {
   } else {
     // The title, Team and menu share the topic header. Notes, topics and
     // tools come before outcome setup; secondary context follows (item 842).
-    $('outcome-page').append($('outcomes-status'),$('retry-workspaces'),$('team-invite'),$('outcome-references'),$('page-here'),$('topic-navigation'),$('outcome-tools'),$('outcome-standing'),$('outcome-purpose'),$('target-panel'),$('pipeline-line'),$('also-waiting'),$('loop-panel'),$('problems-panel'));
     const side = document.createElement('div');
     side.id = 'outcome-aside';
-    $('outcome-tools').before(side);
     side.append($('outcome-tools'));
+    $('outcome-page').append($('outcomes-status'),$('retry-workspaces'),$('team-invite'),$('outcome-references'),$('page-here'),$('topic-navigation'),side,$('outcome-standing'),$('outcome-purpose'),$('target-panel'),$('pipeline-line'),$('also-waiting'),$('loop-panel'),$('problems-panel'));
     const pencil = $('topic-title-rename'), current = () => !retired && shell.page === thisRun;
     outcomeColorPicker = new OutcomeColorPicker({ title: $('topic-title'), anchor: pencil, api, bootstrap, workspaceId: route.id, current });
     outcomeTitle = new OutcomeTitle({ host: $('topic-title-edit'), title: $('topic-title'), pencil, current,
@@ -5876,7 +5875,7 @@ async function initializeOutcomePage(route) {
     };
     // permitted: the latest read of the outcome let the reader see it.
     let refreshSerial=0,permitted=false;
-    const outcomeTags = bootstrap.actor_kind === 'human' ? new OutcomeTags({ anchor: $('outcome-tools'), current: () => permitted && current(),
+    const outcomeTags = bootstrap.actor_kind === 'human' ? new OutcomeTags({ host: side, anchor: $('outcome-tools'), current: () => permitted && current(),
       read: async (cursor, whileBusy) => {
         const answer = checkedView(await api.view('dossier_tag_names', { workspace_id: route.id, ...(cursor ? { cursor } : {}) },
           { readClass: 'background', whileBusy }), bootstrap.instance_id);

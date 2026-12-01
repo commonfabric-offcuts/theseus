@@ -2,9 +2,9 @@ import { readFailure } from './freshness.mjs';
 import { arrange } from './topic-navigation.mjs';
 
 export class OutcomeTags {
-  constructor({ anchor, read, open, current }) {
+  constructor({ host, anchor, read, open, current }) {
     Object.assign(this, { read, open, current });
-    this.doc = anchor.ownerDocument;
+    this.doc = host.ownerDocument;
     this.rows = new Map();
     this.items = new Map();
     this.pages = 1;
@@ -32,7 +32,7 @@ export class OutcomeTags {
     this.status.hidden = true;
     section.append(header, this.list, this.more, this.status);
     section.hidden = true;
-    anchor.before(section);
+    host.insertBefore(section, anchor);
   }
 
   clear() {
