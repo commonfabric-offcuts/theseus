@@ -7,7 +7,7 @@ from itertools import islice, repeat
 import json
 
 from .contract import LIMITS, Refusal, _json, _page_size
-from .stacks import StackRoots
+from .stacks import MEMBERS, StackRoots
 from .whispers import VISIBLE
 
 
@@ -135,37 +135,40 @@ def _key(row):
     return row["position"], row["step"]
 
 
-def _first_dossier_reply(db, roots, row):
-    root = row["reply_to"]
-    if root is None or row["private_to"] is not None:
-        return False
-    # A dossier event is public. A whisper does not open a dossier on the record.
-    args = {"actor": "", "root": root, "topic": row["topic_id"]}
-    parent = db.execute("SELECT 1 FROM messages m WHERE m.id=:root AND m.topic_id=:topic AND "
-                        "m.private_to IS NULL AND " + VISIBLE, args).fetchone()
-    if not parent:
-        return False
+def _first_reply_root(db, roots, first_by_root, row):
+    if row["reply_to"] is None or row["private_to"] is not None:
+        return None
     try:
-        if roots.root(root) != root or roots.root(row["id"]) != root:
-            return False
+        root = roots.root(row["id"])
     except Refusal as error:
         if error.code != "STACK_CHANGED":
             raise
-        return False
-    first = db.execute("SELECT m.id FROM messages m INDEXED BY message_reply_links WHERE m.reply_to=:root "
-                       "AND m.topic_id=:topic AND m.private_to IS NULL AND " + VISIBLE +
-                       " ORDER BY m.seq LIMIT 1", args).fetchone()
-    return first is not None and first["id"] == row["id"]
+        return None
+    if root == row["id"]:
+        return None
+    if root not in first_by_root:
+        # The canonical dossier can contain joined roots. A root that joined
+        # is a member but does not count as a reply just for having joined.
+        first_by_root[root] = db.execute(
+            MEMBERS + " SELECT min(m.seq) FROM members p CROSS JOIN messages m ON m.id=p.id"
+            " WHERE m.id<>:root AND m.reply_to IS NOT NULL",
+            {"actor": "", "root": root}).fetchone()[0]
+    return root if row["seq"] == first_by_root[root] else None
 
 
 def _writing_rows(db, after, params):
     roots = StackRoots(db, "")
+    first_by_root = {}
     last, step = after
-    for row in db.execute(MESSAGE_ROWS, dict(params, seq=last, step=step)):
+    # The last message may still owe a dossier event. Rereading it must
+    # leave room for the usual lookahead over the following messages.
+    count = params["count"] + int(last > 0 and step == 0)
+    for row in db.execute(MESSAGE_ROWS, dict(params, seq=last, step=step, count=count)):
         if row["seq"] > last:
             yield dict(row, step=0)
-        if _first_dossier_reply(db, roots, row):
-            yield dict(row, step=1)
+        root = _first_reply_root(db, roots, first_by_root, row)
+        if root is not None:
+            yield dict(row, step=1, root_id=root)
 
 
 def _subjects(db, message, workspace):
@@ -228,7 +231,7 @@ def _event(db, row, rank, workspace):
     if rank == 3:
         event.update(by=row["by"], topic_id=row["topic_id"], message_id=row["id"])
         if row["step"] == 1:
-            root = row["reply_to"]
+            root = row["root_id"]
             return dict(event, id="dossier:" + root, kind="dossier", root_id=root,
                         items=_subjects(db, root, workspace))
         return dict(event, kind="message", addressees=json.loads(row["addressees"]),

@@ -86,8 +86,9 @@ For writing as well, start the window with `include_writing: true`. The
 cursor keeps that choice. A `message` event names the recorded `by`,
 `addressees`, `message_id`, `topic_id` and any item subjects in this
 outcome. Only the people who can read a whisper see its event. A
-`dossier` event names the `root_id` and its first public reply, using the
-reply's send time. The reply and dossier can span two pages. A
+`dossier` event names the canonical `root_id` and the first public reply
+among its current members, including replies to joined roots. It uses
+the reply's send time. The reply and dossier can span two pages. A
 `page` event names the Notebook `item_id`, its creator and its
 `owner_scope`. Page records have no recorded time. They use `ms: null`
 and follow the timed events in Notebook creation order. They resume from
@@ -97,8 +98,9 @@ Notebook words or attachments are included.
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
 window can still visit the selected outcome's older rows because those
-indexes do not lead with the event timestamp. A tied drop can also
-visit older receipts by the actors who entered the stage or moved the
+indexes do not lead with the event timestamp. Resolving the first
+public reply walks the members of each dossier encountered on the page
+once. A tied drop can also visit older receipts by the actors who entered the stage or moved the
 item. The read adds no index, table or per-act write.
 
 ## Adding an item

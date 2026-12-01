@@ -1041,8 +1041,8 @@ MESSAGE_READS = {
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
                                  "VISIBLE to (item 624)", 2),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
-    "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the dossier probe "
-                                    "admits only public surviving roots and replies in the same topic", 3),
+    "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
+                                    "uses StackRoots and MEMBERS with public visibility in the same topic", 2),
     "aim_next/pipeline.py": ("an owner's gate needs an ask, and asks about items, which a whisper never is; a source found by its "
                              "number then read through _message_access; sources and gathering shown through _message_access; "
                              "the operator's import of the hand-kept page, which refuses an agent's whisper and a person's outside it; "

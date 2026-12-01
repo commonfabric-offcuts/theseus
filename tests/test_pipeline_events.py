@@ -196,6 +196,42 @@ class PipelineEventsCase(PipelineCase):
         end = dict(latest["cursor"], after=[[last, 0], [last, 1], [last, 0], [last, 1], [last, 0]])
         self.assertEqual(self.read(actor="agent-b", cursor=end)["items"], [])
 
+    def test_cursor_opens_the_canonical_dossier_for_a_reply_to_a_joined_root(self):
+        with patch("aim_next.pipeline._now_ms", return_value=100):
+            number = self.add("Canonical dossier subject")
+        with patch("aim_next.conversation._now_ms", return_value=120):
+            joined = self.post("The earlier root", actor="owner")
+            root = self.post("The destination root", actor="owner",
+                             subjects=[{"kind": "item", "ref": number}])
+        self.committed(self.command("stack.join", {"into": root}, {"message_id": joined}, {"join_revision": 0}))
+        with patch("aim_next.conversation._now_ms", return_value=135):
+            whisper = self.post("A whisper in this dossier", actor="owner", reply_to=joined,
+                                whisper=True, addressees=["agent-a"])
+        page = self.window(start=130, include_writing=True, limit=1)
+        self.assertEqual([(row["kind"], row["message_id"]) for row in page["items"]], [("message", whisper)])
+        self.assertFalse(page["has_more"])
+
+        with patch("aim_next.conversation._now_ms", return_value=140):
+            first = self.post("First public reply to the joined root", actor="owner", reply_to=joined)
+            later = [
+                self.post("Later public reply to the destination", actor="owner", reply_to=root)
+                for _ in range(3)
+            ]
+        page = self.read(cursor=page["cursor"], limit=1)
+        self.assertEqual([(row["kind"], row["message_id"]) for row in page["items"]], [("message", first)])
+        self.assertTrue(page["has_more"])
+        page = self.read(cursor=page["cursor"], limit=1)
+        self.assertEqual(page["items"], [{
+            "id": "dossier:" + root, "kind": "dossier", "by": "owner", "topic_id": "t1",
+            "message_id": first, "root_id": root, "ms": 140, "items": [number],
+        }])
+        self.assertTrue(page["has_more"])
+        for index, reply in enumerate(later):
+            page = self.read(cursor=page["cursor"], limit=1)
+            self.assertEqual([(row["kind"], row["message_id"]) for row in page["items"]], [("message", reply)])
+            self.assertEqual(page["has_more"], index < len(later) - 1)
+        self.assertEqual(self.read(cursor=page["cursor"], limit=1)["items"], [])
+
     def test_visibility_scope_and_input_bounds(self):
         source = self.post("Private fixture passage", actor="owner", whisper=True, addressees=["agent-b"])
         with patch("aim_next.pipeline._now_ms", return_value=100):
