@@ -12,7 +12,7 @@ from aim_next.rail_dimming import DIM_SCHEMA
 from aim_next.store import StoreOpenError, SCHEMA_VERSION
 import test_store as fixtures
 import test_outline_order as order_fixtures
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import DIM_SCHEMA_VERSIONS, untimed_operation_fixture
 
 
 def value(selected=0):
@@ -112,6 +112,7 @@ class RailDimmingCase(unittest.TestCase):
     def dim_step(self):
         step = next((step for step in STEPS if step[2] is DIM_SCHEMA), None)
         self.assertIsNotNone(step, "The shipping schema chain includes the Dim layout")
+        self.assertEqual(step[:2], DIM_SCHEMA_VERSIONS, "The shipped Dim migration keeps its schema boundary")
         return step
 
     def test_empty_migration_roundtrip_preserves_ordinary_records_and_does_not_auto_upgrade(self):

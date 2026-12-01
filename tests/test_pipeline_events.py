@@ -262,6 +262,22 @@ class PipelineEventsCase(PipelineCase):
         self.assertEqual(self.window(actor="outsider", include_commands=True)["error"]["code"], "FORBIDDEN")
         self.assertEqual(self.window(include_commands=1)["error"]["code"], "INVALID_ARGUMENT")
 
+    def test_command_cursor_keeps_late_inserts_after_the_clock_moves_backward(self):
+        with patch("aim_next.delivery._now_ms", return_value=200):
+            self.committed(self.memory("before-clock-change", actor="agent-a"))
+        first = self.window(start=100, end=300, include_commands=True, limit=1)
+        self.assertEqual([row["ms"] for row in first["items"]], [200])
+        self.assertFalse(first["has_more"])
+
+        with patch("aim_next.delivery._now_ms", return_value=190):
+            self.committed(self.memory("after-clock-change", actor="agent-a"))
+        resumed = self.read(cursor=first["cursor"], limit=1)
+        self.assertEqual([row["ms"] for row in resumed["items"]], [190])
+        self.assertFalse(resumed["has_more"])
+        self.assertEqual(self.read(cursor=resumed["cursor"])["items"], [])
+        self.assertEqual(self.window(start=100, end=300, include_commands=True)["items"],
+                         first["items"] + resumed["items"])
+
     def test_commands_and_writing_can_share_a_cursor(self):
         with patch("aim_next.delivery._now_ms", return_value=220):
             with patch("aim_next.conversation._now_ms", return_value=220):

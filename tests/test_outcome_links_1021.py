@@ -11,7 +11,7 @@ from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import StoreOpenError
 from aim_next.workspace_links import LINK_SCHEMA, canonical_url
 import test_store as fixtures
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import LINK_SCHEMA_VERSIONS, untimed_operation_fixture
 
 
 class OutcomeLinksCase(unittest.TestCase):
@@ -243,6 +243,7 @@ console.log(JSON.stringify([...new Set(inputs.map(raw=>new URL(raw).href))]));
     def test_migration_roundtrip_is_explicit_and_occupied_downgrade_keeps_rows(self):
         self.workspace()
         step = next(step for step in STEPS if step[2] is LINK_SCHEMA)
+        self.assertEqual(step[:2], LINK_SCHEMA_VERSIONS, "The shipped Links migration keeps its schema boundary")
         before_links, _ = step[:2]
         untimed_operation_fixture(self.path)
         self.assertTrue(migrate(self.path, "test-instance", self.binding, target=before_links)["migrated"])

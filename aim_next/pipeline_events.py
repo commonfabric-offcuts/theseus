@@ -20,8 +20,8 @@ OTHER_COMMAND_KINDS = frozenset(("media.remove", "schedule.deliver", "schedule.c
 STEPS_BY_VERSION = {
     1: (0, 1, 0),
     2: (0, 1, 0, 1, 0),
-    3: (0, 1, 0, 0, 0, MAX_MS),
-    4: (0, 1, 0, 1, 0, MAX_MS),
+    3: (0, 1, 0, 0, 0, 0),
+    4: (0, 1, 0, 1, 0, 0),
 }
 
 PLACEMENT_ROWS = """
@@ -94,16 +94,21 @@ PAGE_ROWS = """
 """
 
 
+# The time index finds the first possible row on a fresh window. From then
+# on, seek through the journal by insertion order even if wall time goes back.
 COMMAND_ROWS = """
-    SELECT o.rowid AS seq, o.recorded_ms AS position, o.rowid AS step,
+    SELECT o.rowid AS seq, o.rowid AS position, 0 AS step,
            o.recorded_ms AS ms, o.actor_id AS by, o.kind AS command_kind
-    FROM operations o INDEXED BY operations_recorded
-    WHERE o.recorded_ms >= max(:from_ms, :at_ms) AND o.recorded_ms < :until_ms
-      AND (o.recorded_ms, o.rowid) > (:at_ms, :rowid)
+    FROM operations o NOT INDEXED
+    WHERE o.rowid > CASE WHEN :seq = 0 THEN (
+          SELECT min(first.rowid) - 1 FROM operations first INDEXED BY operations_recorded
+          WHERE first.recorded_ms >= :from_ms AND first.recorded_ms < :until_ms
+        ) ELSE :seq END
+      AND o.recorded_ms >= :from_ms AND o.recorded_ms < :until_ms
       AND (o.actor_id = (SELECT owner_id FROM workspaces WHERE id=:workspace)
            OR EXISTS (SELECT 1 FROM workspace_members
                       WHERE workspace_id=:workspace AND actor_id=o.actor_id))
-    ORDER BY o.recorded_ms, o.rowid LIMIT :count
+    ORDER BY o.rowid LIMIT :count
 """
 
 
@@ -305,7 +310,7 @@ def read_pipeline_events(db, args, identity, ships, versions):
     elif version in COMMAND_VERSIONS:
         sources.extend(((), ()))
     if version in COMMAND_VERSIONS:
-        sources.append(db.execute(COMMAND_ROWS, dict(params, at_ms=after[5][0], rowid=after[5][1])))
+        sources.append(db.execute(COMMAND_ROWS, dict(params, seq=after[5][0])))
     streams = [zip(repeat(rank), rows) for rank, rows in enumerate(sources)]
     ordered = merge(*streams, key=lambda item: (item[1]["ms"] is None, item[1]["ms"], item[0], _key(item[1])))
     rows = list(islice(ordered, limit + 1))
