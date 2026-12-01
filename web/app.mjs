@@ -1021,7 +1021,7 @@ function rechecked(session, ids, page) {
 // Focus pressed onto Open moves to Download, or back to Open on a refusal,
 // unless the person has put it somewhere else meanwhile.
 function attachmentControl(attachment, sourceRef, current, notice, keepURL = url => mediaURLs.add(url)) {
-  if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label');
+  if (attachment.removal) return node('span', removedAttachmentText(attachment), 'attachment-label attachment-removal');
   const host = node('span', undefined, 'attachment-label');
   const available = () => host.isConnected && current();
   const unplaced = () => !document.activeElement || document.activeElement === document.body;
@@ -1096,25 +1096,35 @@ function readerPicture(attachment, sourceRef, current, notice) {
 function sourceAttachments(presentation) {
   const { source_ref: ref, attachments = [] } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
-  const files = (attachments ?? []).filter(attachment => !attachment.removal && !picture(attachment));
   const pictures = reader.sourcePictures;
   pictures?.replaceChildren();
   const host = $('source-attachments');
-  reader.drawAttachments(host, files);
+  host.replaceChildren();
+  const removed = [];
   const current = () => registry.isSourceCurrent(presentation) && !registry.current.sourceUnavailable && !registry.current.availabilityUnconfirmed;
   // A refusal names its attachment. An open clears the notice only if this
   // attachment wrote it last and it still says that, so it never wipes another
   // attachment's refusal or anything said since.
   let last = null;
   for (const attachment of attachments ?? []) {
+    if (attachment.removal) {
+      removed.push(attachmentControl(attachment, ref));
+      continue;
+    }
     const mine = {};
     const notice = failure => {
       if (failure) { mine.said = [`${attachment.name ?? 'attachment'}:`, failure]; last = mine; reader.notice(mine.said); }
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
     if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice));
-    else host.append(attachmentControl(attachment, ref, current, notice));
+    else {
+      const file = node('span', undefined, 'source-attachment');
+      file.append(node('span', attachment.name ?? attachment.id ?? 'Attached image', 'attachment-label'),
+        attachmentControl(attachment, ref, current, notice));
+      host.append(file);
+    }
   }
+  host.append(...removed);
   reader.placeEnd?.();
 }
 
