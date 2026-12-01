@@ -209,6 +209,152 @@ try {
       assert.equal(await tag('Weekend work').getAttribute('aria-pressed'), 'true');
       await page.keyboard.press('Meta+Enter');
       await desk.waitFor({ state: 'hidden' });
+      if (key === '1280-light') {
+        const reads = [], writes = [];
+        page.on('request', request => {
+          const body = request.method() === 'POST' ? request.postDataJSON() : null;
+          if (body?.name === 'dossier_tag_names') reads.push(body.args.prefix);
+          if (body?.kind === 'stack.tag') writes.push(body);
+        });
+        const metaEnter = () => field.press('Meta+Enter');
+        const command = (request, name) => {
+          const body = request.method() === 'POST' ? request.postDataJSON() : null;
+          return body?.kind === 'stack.tag' && body.args.name === name;
+        };
+        const openReady = async () => {
+          const trigger = await open();
+          await tag('Perennials').waitFor();
+          return trigger;
+        };
+        const finished = async trigger => {
+          await desk.waitFor({ state: 'hidden' });
+          assert.ok(await hasFocus(trigger), 'focus returns to the Tags opener');
+        };
+        const gate = () => {
+          let release;
+          const promise = new Promise(resolve => { release = resolve; });
+          return { promise, release };
+        };
+        const prefixGate = gate(), prefixStarted = gate();
+        const holdPrefix = async route => {
+          if (route.request().postDataJSON()?.args?.prefix === 'Peren') {
+            prefixStarted.release();
+            await prefixGate.promise;
+          }
+          await route.continue();
+        };
+        let trigger = await openReady();
+        await page.route('**/api/view', holdPrefix);
+        try {
+          const requested = page.waitForRequest(request => request.method() === 'POST' &&
+            request.postDataJSON()?.args?.prefix === 'Peren');
+          await field.fill('Peren');
+          await metaEnter();
+          await requested;
+          await prefixStarted.promise;
+          await metaEnter();
+          assert.equal(await field.inputValue(), 'Peren');
+          assert.equal(writes.length, 0, 'the current prefix read is still pending');
+        } finally {
+          prefixGate.release();
+          await page.unrouteAll({ behavior: 'wait' });
+        }
+        await finished(trigger);
+        assert.equal(reads.filter(prefix => prefix === 'Peren').length, 1);
+        assert.deepEqual(writes.map(write => write.args), [{ name: 'Peren', applied: true }]);
+        assert.ok((await stored(id)).includes('Peren'), 'a prefix suggestion is not the submitted name');
+
+        trigger = await openReady();
+        await field.fill('  Weekend   plans  ');
+        await tag('Add “Weekend plans”').waitFor();
+        const writeGate = gate(), writeRecorded = gate();
+        const holdConfirmation = async route => {
+          if (!command(route.request(), 'Weekend plans')) return route.continue();
+          const response = await route.fetch();
+          writeRecorded.release();
+          await writeGate.promise;
+          await route.fulfill({ response });
+        };
+        await page.route('**/api/command', holdConfirmation);
+        try {
+          const requested = page.waitForRequest(request => command(request, 'Weekend plans'));
+          await metaEnter();
+          await requested;
+          await writeRecorded.promise;
+          assert.equal(await field.inputValue(), '  Weekend   plans  ');
+          assert.ok((await stored(id)).includes('Weekend plans'));
+        } finally {
+          writeGate.release();
+          await page.unrouteAll({ behavior: 'wait' });
+        }
+        await finished(trigger);
+        assert.equal(reads.filter(prefix => prefix === 'Weekend plans').length, 1);
+        assert.equal(writes.filter(write => write.args.name === 'Weekend plans').length, 1);
+
+        trigger = await openReady();
+        await field.fill('Weekend plans');
+        const priorWrites = writes.length;
+        await metaEnter();
+        await finished(trigger);
+        assert.equal(writes.length, priorWrites, 'an already applied tag finishes without a write');
+        assert.ok((await stored(id)).includes('Weekend plans'));
+
+        const applied = await stored(id);
+        const [warmName, conflictName] = original.filter(name => !applied.includes(name));
+        assert.ok(warmName && conflictName);
+        trigger = await openReady();
+        await field.fill(warmName);
+        await metaEnter();
+        await finished(trigger);
+        assert.ok((await stored(id)).includes(warmName));
+        assert.equal(reads.filter(prefix => prefix === warmName).length, 0, 'a known exact name needs no lookup');
+
+        trigger = await openReady();
+        for (const [name, problem] of [['Trash', 'Use Move to Trash for this place.'],
+          ['x'.repeat(41), 'A tag name is at most 40 characters.']]) {
+          const before = writes.length;
+          await field.fill(name);
+          await metaEnter();
+          assert.equal(await field.inputValue(), name);
+          assert.equal(await desk.getByRole('status').textContent(), problem);
+          assert.equal(writes.length, before);
+        }
+        await field.fill('Escape keeps tags unchanged');
+        const beforeEscape = writes.length;
+        await field.press('Escape');
+        await finished(trigger);
+        assert.equal(writes.length, beforeEscape);
+
+        trigger = await openReady();
+        await field.fill(conflictName);
+        await desk.locator('.tag-match').waitFor();
+        const second = await context.newPage();
+        try {
+          await second.goto(origin + '/?topic=' + topic);
+          await second.locator('body[data-ready=true]').waitFor();
+          const dossier = second.locator(`#messages .reply-stack[data-stack="${id}"]`);
+          await dossier.locator('.stack-head').hover();
+          await dossier.locator('[data-tool=menu]').click();
+          await second.getByRole('menuitem', { name: 'Tags…', exact: true }).click();
+          const response = second.waitForResponse(response => command(response.request(), conflictName));
+          await second.getByRole('button', { name: conflictName, exact: true, pressed: false }).click();
+          assert.equal((await (await response).json()).status, 'committed');
+        } finally {
+          await second.close();
+        }
+        const stale = page.waitForResponse(response => command(response.request(), conflictName));
+        await metaEnter();
+        const rejected = await (await stale).json();
+        assert.equal(rejected.error.code, 'REVISION_CONFLICT');
+        await desk.getByRole('status').getByText(rejected.error.message, { exact: true }).waitFor();
+        assert.equal(await field.inputValue(), conflictName);
+        await desk.getByRole('button', { name: conflictName, exact: true, pressed: true }).waitFor();
+        const conflicts = writes.filter(write => write.args.name === conflictName).length;
+        await metaEnter();
+        await finished(trigger);
+        assert.equal(writes.filter(write => write.args.name === conflictName).length, conflicts);
+        report.cmdReturn = { reads, writes: writes.map(write => write.args), revisionConflict: rejected.error.code };
+      }
       assert.deepEqual(errors, []);
       report.cases.push({ key, geometry, initial: original, stored: await stored(id), keyboardRing: true });
       console.log('PASS', key);

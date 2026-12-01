@@ -7,6 +7,7 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
   Archive: 'Use Move below More for this place.', Archived: 'Use Move below More for this place.',
   Trash: 'Use Move to Trash for this place.' };
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
+const nameProblem = name => [...name].length > 40 ? 'A tag name is at most 40 characters.' : reserved(name);
 
 export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
@@ -55,6 +56,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
 
   const rows = new Map(), at = anchor.getBoundingClientRect();
   let closed = false, ready = false, reading = 0, timer, initial = [], highlighted, typed, undo, busy = false;
+  let lookup, initialLoad;
 
   function current() {
     return !closed && anchor.isConnected && isCurrent();
@@ -138,26 +140,32 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     return { name, tag_revision: 0, applied: false };
   }
 
+  function namesFor(prefix) {
+    if (lookup?.prefix === prefix) return lookup.answer;
+    const pending = { prefix, answer: readNames(prefix) };
+    lookup = pending;
+    pending.answer.catch(() => { if (lookup === pending) lookup = null; });
+    return pending.answer;
+  }
+
   function change(delay = 140) {
     if (!current() || !ready) return;
     win.clearTimeout(timer);
     const version = ++reading, prefix = visibleWords(field.value);
+    lookup = null;
     typed = null;
     add.hidden = true;
     status.textContent = '';
     if (!prefix) return showInitial();
     paint([]);
-    if ([...prefix].length > 40) {
-      status.textContent = 'A tag name is at most 40 characters.';
-      return;
-    }
-    if (reserved(prefix)) {
-      status.textContent = reserved(prefix);
+    const problem = nameProblem(prefix);
+    if (problem) {
+      status.textContent = problem;
       return;
     }
     timer = win.setTimeout(async () => {
       try {
-        const answer = await readNames(prefix);
+        const answer = await namesFor(prefix);
         if (!current() || version !== reading) return;
         const candidates = answer.items;
         if (answer.exact && !candidates.some(tag => tag.key === answer.exact.key)) candidates.unshift(answer.exact);
@@ -168,7 +176,38 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     }, delay);
   }
 
-  function save(tag, on, restoring = false) {
+  async function finishTypedTag() {
+    const name = visibleWords(field.value);
+    if (!name) return close(true);
+    if (!current() || busy) return;
+    const problem = nameProblem(name);
+    if (problem) {
+      status.textContent = problem;
+      focus(field);
+      return;
+    }
+    if (!ready) {
+      await initialLoad;
+      if (!current() || !ready || busy || visibleWords(field.value) !== name) return;
+    }
+    win.clearTimeout(timer);
+    const version = reading;
+    try {
+      // Core owns exact matching. Reuse a known spelling or the current prefix read;
+      // a matching prefix alone does not supply the name the reader typed.
+      const known = [...rows.values()].find(row => row.tag.name === name)?.tag;
+      const exact = lookup?.prefix === name || !known ? (await namesFor(name)).exact : known;
+      if (!current() || busy || version !== reading || visibleWords(field.value) !== name) return;
+      if (exact?.applied) return close(true);
+      save(exact ?? prepared(name), true, { finishName: name });
+    } catch (error) {
+      if (!current() || version !== reading) return;
+      status.textContent = error.message;
+      focus(field);
+    }
+  }
+
+  function save(tag, on, { restoring = false, finishName } = {}) {
     if (!current() || !ready || busy || !tag) return;
     busy = true;
     ++reading;
@@ -184,6 +223,8 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
       pending: () => { if (current()) status.textContent = 'Waiting for Theseus to confirm the change.'; },
       committed: result => {
         if (!settle()) return;
+        lookup = null;
+        if (finishName && visibleWords(field.value) === finishName) return close(true);
         const row = learn(result);
         row.button.hidden = false;
         if (!initial.includes(result.key)) initial.push(result.key);
@@ -208,11 +249,12 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
           if (restoring) undo = null;
           // A new read is needed before retrying a fenced choice.
           if (field.value) change(0);
-          else initialRead();
+          else initialLoad = initialRead();
         }
         status.textContent = problem.code === 'TAG_IS_A_PLACE'
           ? reserved(tag.name) ?? 'Use Star, Move below More or Move to Trash for those places.'
           : problem.message;
+        if (finishName) focus(field);
       },
     });
   }
@@ -224,9 +266,14 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   root.addEventListener('keydown', event => {
     event.stopPropagation();
     if (event.isComposing) return;
-    if (event.key === 'Escape' || event.key === 'Enter' && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+    if (event.key === 'Escape') {
       event.preventDefault();
       close(true);
+      return;
+    }
+    if (event.key === 'Enter' && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      finishTypedTag();
       return;
     }
     if (event.key === 'Tab') {
@@ -239,7 +286,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
       if (!undo || event.target === field && field.value) return;
       event.preventDefault();
-      save(undo.tag, undo.applied, true);
+      save(undo.tag, undo.applied, { restoring: true });
       return;
     }
     if (event.target === field) {
@@ -287,6 +334,6 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   doc.addEventListener('focusin', unfocused);
   doc.addEventListener('scroll', scrolled, true);
   win.addEventListener('resize', placed);
-  initialRead();
+  initialLoad = initialRead();
   return { close };
 }
