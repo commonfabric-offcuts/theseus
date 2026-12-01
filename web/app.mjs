@@ -5291,9 +5291,9 @@ async function initialize() {
   shell.guard(() => registry.hasUnprotectedWriting);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
-  if (dossierPaging) {
-    if (!earlyFeed) admitDossierPage(messageAnswer, dossierPaging, true);
-  } else views.messagesPage(messageAnswer, { initial: true });
+  if (earlyFeed) stackFeed?.arrange(); // Mount the feed's rail shelf at the usual point.
+  else if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
+  else views.messagesPage(messageAnswer, { initial: true });
   views.memoryPage(memoryAnswer, { initial: true });
   // What is drawn above the messages after they paint, in their column: the
   // marks line ("1 marked unread · Read it") and, on a conversation page, its

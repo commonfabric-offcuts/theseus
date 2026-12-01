@@ -292,6 +292,65 @@ try {
     report.accessChange = true;
     await access.close();
 
+    const archiveTopic = 'early-dossiers-archive';
+    const [archiveOpening] = await control({ method: 'navigation_topics', topics: [
+      { id: archiveTopic, title: 'Field notes and their archive' },
+    ] });
+    assert.equal(archiveOpening.status, 'committed');
+    const archived = archiveOpening.result.message_id;
+    const recent = await control({ method: 'agent_view', actor, name: 'topic_messages',
+      args: { topic_id: archiveTopic, direction: 'before', limit: 12 } });
+    const archiveReceipt = await control({ method: 'stack_act', kind: 'stack.aside', sender: actor,
+      message_id: archived, operation_id: 'early-dossier-put-away',
+      args: { through: recent.items.find(item => item.id === archived).seq } });
+    assert.equal(archiveReceipt.status, 'committed');
+    const activeWords = 'Notes for the next field visit.';
+    const active = await control({ method: 'agent_message', sender: 'person', source: 'topic', topic_id: archiveTopic,
+      operation_id: 'early-dossier-current', body: activeWords, divergence_reason: 'Current field notes.' });
+    assert.equal(active.status, 'committed');
+
+    const replica = p => p.locator(`#things .shelf-dossier[data-id="${archived}"]`);
+    const reference = await context.newPage();
+    await reference.goto(topicUrl(archiveTopic));
+    await replica(reference).waitFor();
+    const normalPosition = await replica(reference).boundingBox();
+    assert.ok(normalPosition);
+    await reference.close();
+
+    const archive = await context.newPage();
+    const archiveTraffic = record(archive);
+    const archiveReads = () => archiveTraffic.reads.filter(read => read.name === 'dossier_archive').length;
+    const bringBack = () => archiveTraffic.commands.filter(command => command.kind === 'stack.aside' &&
+      command.target.message_id === archived && command.args.through === null);
+    const startArchive = await holdPencil('desktop archive', () =>
+      archive.goto(topicUrl(archiveTopic), { waitUntil: 'domcontentloaded' }));
+    try {
+      await archive.locator('#messages[inert] .message-card').filter({ hasText: activeWords }).waitFor();
+      if (archiveReads()) await replica(archive).waitFor();
+      const earlyPosition = await replica(archive).count() ? await replica(archive).boundingBox() : null;
+      const { x, y, width, height } = earlyPosition ?? normalPosition;
+      await archive.mouse.click(x + width / 2, y + height / 2);
+      // Allow the real click's handlers and the browser request observers to run.
+      await archive.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      report.archive = { width: 1440, earlyReplica: Boolean(earlyPosition), earlyReads: archiveReads(),
+        earlyCommands: bringBack().map(command => command.args) };
+      assert.deepEqual(report.archive.earlyCommands, [], 'the desktop shelf cannot send Bring back while the pencil is held');
+      assert.equal(report.archive.earlyReads, 0, 'the archive read starts after editor setup');
+      assert.equal(report.archive.earlyReplica, false);
+    } finally {
+      await startArchive();
+    }
+    await ready(archive);
+    await replica(archive).click();
+    await archive.locator(`#messages .reply-stack[data-stack="${archived}"]`).waitFor();
+    assert.equal(bringBack().length, 1);
+    const restored = await control({ method: 'agent_view', actor, name: 'operation',
+      args: { operation_id: bringBack()[0].operation_id } });
+    assert.equal(restored.status, 'committed');
+    report.archive.restored = true;
+    assert.deepEqual(archiveTraffic.errors, []);
+    await archive.close();
+
     for (const [width, colorScheme] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']]) {
       const preview = await browser.newPage({ viewport: { width, height: 844 }, colorScheme, reducedMotion: 'reduce' });
       const answer = await holdPencil(`preview-${width}-${colorScheme}`, () =>

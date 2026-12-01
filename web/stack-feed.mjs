@@ -1347,6 +1347,9 @@ export class StackFeed {
     } }).catch(() => { if (!this.gone) this.shelf?.trash?.reload(); });
   }
   archiveShelf() {
+    // The startup paint can stage an inert feed. Its rail controls open with
+    // the rest of the feed once the composer has checked saved writing.
+    if (this.list.inert) return null;
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
