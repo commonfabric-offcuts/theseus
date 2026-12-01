@@ -3280,13 +3280,13 @@ test('847 the outline republishes failed topic reads, reconnect recovery and Ret
   const f = fixture('https://fixture/?workspace=w1'), live = stream(), outline = mountOutcomeOutline(f);
   f.inject({ api: f.api, bootstrap: f.bootstrap }); f.useLive(live);
   const view = f.api.view, opened = [];
-  let failure = null, title = 'Before disconnection';
+  let failure = null, title = 'Before disconnection', unreadCount = 2;
   outline.open = (target, label) => opened.push({ target, label });
   f.api.view = async (name, args, options) => {
     if (name === 'workspace') { f.calls.push({ name, args }); return { instance_id: 'fixture', workspace: { id: 'w1', title: 'Outcome', owner_id: 'fixture-person', version: 1 } }; }
     if (name === 'workspace_topics') {
       f.calls.push({ name, args }); if (failure) throw failure;
-      return { instance_id: 'fixture', items: [{ ...f.topic, title, unread: 2,
+      return { instance_id: 'fixture', items: [{ ...f.topic, title, unread: unreadCount,
         asks: [{ actor_id: 'fixture-person', message_id: 'q1' }], list_position: 1, activity_ms: 1 }], next_cursor: null };
     }
     return view(name, args, options);
@@ -3317,8 +3317,14 @@ test('847 the outline republishes failed topic reads, reconnect recovery and Ret
   assert.equal(unread.dataset.lands, 'unread');
   card.onclick({ button: 0, target: card, preventDefault() {} });
   card.onclick({ button: 0, target: unread, preventDefault() {} });
-  assert.deepEqual(JSON.parse(JSON.stringify(opened.map(row => row.target))),
-    [{ kind: 'topic', id: 't1', message: 'q1' }, { kind: 'topic', id: 't1', at: 'unread' }], 'question and unread navigation use the outline activation');
+  unreadCount = 0; await commit(live, 22);
+  const readCard = outcomeCards(f)[0];
+  readCard.onclick({ button: 0, target: readCard, preventDefault() {} });
+  assert.deepEqual(JSON.parse(JSON.stringify(opened.map(row => row.target))), [
+    { kind: 'topic', id: 't1', at: 'unread' },
+    { kind: 'topic', id: 't1', at: 'unread' },
+    { kind: 'topic', id: 't1', message: 'q1', land: 'waiting' },
+  ], 'the card and badge open at oldest unread, then the card opens the question once read');
 });
 
 test('a New line read that failed after a commit is read again when the stream returns, and only then', async () => {
