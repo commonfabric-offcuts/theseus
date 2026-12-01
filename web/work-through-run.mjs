@@ -1,0 +1,242 @@
+// Pipeline records determine the order and the item numbers. The extra legs
+// through Preview and Audit are the canvas path for a recorded Review.
+const SPEED = 4;
+const MOVE_MS = 720;
+const GATHER_MS = 480;
+const MAX_IDLE = 280;
+const WORK = new Set(['build', 'preview', 'audit', 'wait']);
+const QUEUES = ['later', 'next'];
+
+export function workDay(ms) {
+  const day = new Date(ms);
+  return day.setHours(0, 0, 0, 0);
+}
+
+export function arcPoint(from, to, progress) {
+  const t = progress * progress * (3 - 2 * progress);
+  const rest = 1 - t;
+  const lift = Math.max(40, Math.min(90, Math.hypot(to.x - from.x, to.y - from.y) * .35));
+  return {
+    x: rest * from.x + t * to.x,
+    y: rest * from.y + t * to.y - 4 * rest * t * lift,
+  };
+}
+
+function steps(event, positions) {
+  const items = event.items;
+  const move = (from, to, flags = {}) => ({ from, to, items, ms: MOVE_MS, ...flags });
+  switch (event.kind) {
+    case 'filed': {
+      if (event.section === 'later' || event.section === 'next') return [move('filing', event.section)];
+      return [];
+    }
+    case 'moved':
+      return [move('later', 'next')];
+    case 'build':
+      return [move('next', 'build', { items: items.filter(number => positions.get(number)?.at !== 'build') })];
+    case 'review':
+    case 'reviewing': {
+      const toPreview = items.filter(number => !['preview', 'audit'].includes(positions.get(number)?.at));
+      const toAudit = items.filter(number => positions.get(number)?.at !== 'audit');
+      const review = [
+        move('build', 'preview', { items: toPreview }),
+        move('preview', 'audit', { items: toAudit }),
+      ];
+      if (event.kind === 'reviewing') return review;
+      if (event.outcome === 'held') return [...review, move('audit', 'build', { held: true, flash: 'audit' })];
+      return [...review, move('audit', 'wait')];
+    }
+    case 'wait':
+      return [move('audit', 'wait', { items: items.filter(number => positions.get(number)?.at !== 'wait') })];
+    case 'release':
+      return [
+        move('wait', 'wait', { gather: true, release: event.release, ms: GATHER_MS }),
+        move('wait', 'live', { items: [], release: event.release, depth: items.length, flash: 'live' }),
+      ];
+    default:
+      return [];
+  }
+}
+
+export class WorkRun {
+  constructor() {
+    this.mode = 'replay';
+    this.paused = false;
+    this.resetDay();
+  }
+
+  resetDay() {
+    this.history = [];
+    this.seen = new Set();
+    this.positions = new Map();
+    this.snapshot = new Map();
+    this.release = this.latestRelease = null;
+    this.index = 0;
+    this.legs = [];
+    this.active = null;
+    this.flash = null;
+    this.lastEvent = null;
+    this.idle = 0;
+    this.phase = this.releaseDepth = 0;
+    this.ready = this.drained = this.catchUp = this.alignPending = false;
+    this.suspend();
+  }
+
+  suspend() {
+    this.lastPaint = null;
+  }
+
+  receive(items, more, visibleSince) {
+    for (const record of items) {
+      if (this.seen.has(record.id)) continue;
+      this.seen.add(record.id);
+      this.history.push({ record, visible: this.ready && record.ms >= visibleSince });
+      this.alignPending = true;
+    }
+    this.drained = !more;
+    this.ready ||= this.drained;
+  }
+
+  setSnapshot(pieces, latestRelease, queues) {
+    const positions = new Map();
+    for (const at of QUEUES) for (const number of queues?.[at] ?? []) {
+      positions.set(number, { at, held: false });
+    }
+    for (const piece of pieces) {
+      const stage = piece.stage?.stage_id;
+      const at = stage === 'review' ? 'audit' : stage;
+      if (!WORK.has(at)) continue;
+      const held = piece.stages_so_far?.some(entry =>
+        entry.stage_id === 'review' && ['held', 'sent back'].includes(entry.left_outcome)) ?? false;
+      for (const number of piece.items) positions.set(number, { at, held });
+    }
+    this.snapshot = positions;
+    this.latestRelease = latestRelease;
+    this.queuesKnown = Boolean(queues);
+    this.alignPending = true;
+  }
+
+  choose(mode) {
+    if (mode === 'pause') {
+      this.paused = !this.paused;
+      this.suspend();
+      return;
+    }
+    this.paused = false;
+    this.suspend();
+    if (mode === 'replay') {
+      this.positions.clear();
+      this.release = null;
+      this.releaseDepth = this.index = 0;
+      this.legs = [];
+      this.active = this.flash = this.lastEvent = null;
+      this.idle = 0;
+      this.catchUp = false;
+    } else if (this.mode === 'replay') {
+      // Live catches up to the end of the recorded stream immediately.
+      this.catchUp = true;
+      this.idle = 0;
+    }
+    this.mode = mode;
+    this.alignPending = true;
+  }
+
+  apply(leg, animate = false) {
+    if (leg.gather) {
+      for (const number of leg.items) this.positions.delete(number);
+    } else if (leg.release != null) {
+      this.release = leg.release;
+      this.releaseDepth = leg.depth;
+      if (animate) this.flash = { at: 'live', remaining: 560 };
+    } else {
+      for (const number of leg.items) {
+        const held = leg.held || this.positions.get(number)?.held || false;
+        this.positions.set(number, { at: leg.to, held });
+      }
+    }
+  }
+
+  align(animate) {
+    const previous = this.positions;
+    const positions = new Map();
+    for (const [number, place] of previous) {
+      if (!this.snapshot.has(number) && !WORK.has(place.at) && !this.queuesKnown) {
+        positions.set(number, place);
+      }
+    }
+    const reviewing = [];
+    for (const [number, { at, held }] of this.snapshot) {
+      const place = previous.get(number);
+      if (animate && at === 'audit' && place?.at === 'build') {
+        reviewing.push(number);
+        positions.set(number, place);
+      } else positions.set(number, { at, held: held || place?.held || false });
+    }
+    this.positions = positions;
+    if (reviewing.length) this.legs = steps({ kind: 'reviewing', items: reviewing }, this.positions);
+    this.release = this.latestRelease ?? this.release;
+  }
+
+  advance(now, reduced) {
+    const elapsed = this.lastPaint == null ? 0 : Math.min(80, Math.max(0, now - this.lastPaint));
+    this.lastPaint = now;
+    if (this.paused || !this.ready) return;
+    this.phase += elapsed;
+    if (this.flash) {
+      this.flash.remaining -= elapsed;
+      if (this.flash.remaining <= 0 || reduced || this.catchUp) this.flash = null;
+    }
+    let budget = elapsed;
+    // Unanimated records can settle in one paint. Each animated leg gets
+    // its own time, even when a read leaves a batch ready together.
+    for (;;) {
+      if (this.active) {
+        this.active.elapsed += budget;
+        if (!reduced && !this.catchUp && this.active.elapsed < this.active.duration) return;
+        budget = Math.max(0, this.active.elapsed - this.active.duration);
+        this.apply(this.active, !reduced && !this.catchUp);
+        this.active = null;
+      }
+      if (this.idle > 0 && !reduced && !this.catchUp) {
+        this.idle -= budget;
+        if (this.idle > 0) return;
+        budget = -this.idle;
+      }
+      if (this.legs.length) {
+        const leg = this.legs.shift();
+        if (!leg.items.length && leg.release == null) continue;
+        if (reduced || this.catchUp || this.skip) {
+          this.apply(leg);
+          continue;
+        }
+        if (leg.flash === 'audit') this.flash = { at: 'audit', remaining: 560 };
+        this.active = { ...leg, elapsed: 0, duration: leg.ms / (this.mode === 'replay' ? SPEED : 1) };
+        continue;
+      }
+      if (this.index < this.history.length) {
+        const { record, visible } = this.history[this.index++];
+        this.skip = this.mode === 'live' && !visible;
+        this.idle = this.mode === 'replay' && this.lastEvent != null
+          ? Math.min(MAX_IDLE, Math.max(0, (record.ms - this.lastEvent) / SPEED)) : 0;
+        this.lastEvent = record.ms;
+        this.legs = steps(record, this.positions);
+        continue;
+      }
+      if (!this.drained) return;
+      this.mode = 'live';
+      this.catchUp = false;
+      this.skip = false;
+      if (this.alignPending) {
+        this.alignPending = false;
+        this.align(!reduced);
+      }
+      if (!this.legs.length) return;
+    }
+  }
+
+  get animating() {
+    if (this.paused || !this.ready) return false;
+    return Boolean(this.active || this.flash || this.legs.length || this.index < this.history.length ||
+      [...this.positions.values()].some(place => place.at === 'build'));
+  }
+}
