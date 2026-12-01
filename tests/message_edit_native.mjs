@@ -1919,6 +1919,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     window.buildReads=0;const f=window.fetch;window.fetch=function(input,init){if(new URL(String(input instanceof Request?input.url:input),location.href).pathname==='/api/build')window.buildReads++;return f.call(this,input,init)}})()`;
   const loads = p => p.evaluate('Number(sessionStorage.loads)');
   // What the document loaded: its modules' addresses, whether it read the build, and what its status line says.
+  const reconnecting = p => p.evaluate("document.querySelector('#topic-reconnecting')?.hidden === false").catch(() => false);
   const loaded = p => p.evaluate(`({ modules: performance.getEntriesByType('resource').map(e => new URL(e.name)).filter(u => /\\.m?js$/.test(u.pathname)).map(u => u.pathname),
     readBuild: window.buildReads > 0,
     status: document.querySelector('#app-status').hidden ? '' : document.querySelector('#app-status').textContent, ready: document.body?.dataset.ready ?? null })`).catch(() => null);

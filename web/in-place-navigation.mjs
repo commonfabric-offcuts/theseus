@@ -450,8 +450,10 @@ export class Shell {
   // The previous module or its bootstrap could not finish. Confirm contact
   // again before handing this address to the browser.
   async recoverLoad() {
-    this.reconnecting(true);
-    await this.waitForBuild();
+    if (this.build) {
+      this.reconnecting(true);
+      await this.waitForBuild();
+    }
     this.leave();
   }
   // The server has said which build it serves (null: unread, or a document
