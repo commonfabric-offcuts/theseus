@@ -16,6 +16,7 @@ from aim_next.contract import Refusal
 from aim_next.migrations import MigrationError, migrate
 from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class AttachmentRemovalCase(ReaderCase):
@@ -207,6 +208,7 @@ class AttachmentRemovalCase(ReaderCase):
         message = self.ready_file()
         original_messages = self.sql("SELECT id,attachments FROM messages ORDER BY seq")
         original_media = self.sql("SELECT * FROM media_intents")
+        untimed_operation_fixture(self.path)
         self.migrate_to("76")
         down = self.migrate_to("75")
         self.assertEqual((down["from_version"], down["schema_version"]), ("76", "75"))
@@ -251,6 +253,7 @@ class AttachmentRemovalCase(ReaderCase):
         self.assertEqual(inspect(str(after), expected_digest=result["bundle_digest"])["media"], [])
         with sqlite3.connect(str(after / "data.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT media_id FROM attachment_removals").fetchall(), [("review-file",)])
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as occupied:
             self.migrate_to("75")
         self.assertEqual(occupied.exception.code, "RECORDS_WOULD_BE_LOST")

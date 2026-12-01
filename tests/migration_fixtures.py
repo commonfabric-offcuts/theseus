@@ -242,7 +242,8 @@ class HistoricalMigrationCase(fixtures.StoreCase):
                        "topic_summaries": "topic_id,message_count,latest_message_id",
                        "deliveries": "seq,id,message_id,recipient_id,group_id,state",
                        "topic_participants": "topic_id,actor_id,active,epoch,responsibility",
-                       "messages": "seq,id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id"}
+                       "messages": "seq,id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id",
+                       "operations": "actor_id,id,fingerprint,kind,outcome"}
             return {table: db.execute("SELECT " + columns.get(table, "*") + " FROM " + table + " ORDER BY rowid").fetchall()
                     for table in TABLES}
 
@@ -703,7 +704,8 @@ def everything(path):
         for table in tables:
             if table == "metadata" or table in derived:
                 continue
-            columns = [row[1] for row in db.execute("PRAGMA table_info(" + table + ")") if row[1] != "list_position"]
+            columns = [row[1] for row in db.execute("PRAGMA table_info(" + table + ")")
+                       if row[1] != "list_position" and (table, row[1]) != ("operations", "recorded_ms")]
             rows[table] = sorted(db.execute("SELECT " + ",".join(columns) + " FROM " + table).fetchall(), key=repr)
         return rows
 

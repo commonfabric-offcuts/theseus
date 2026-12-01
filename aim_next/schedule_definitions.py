@@ -7,6 +7,7 @@ import json
 import re
 import uuid
 
+from .operation_records import record_operation
 from . import message_edit, removal
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _revision
@@ -219,8 +220,7 @@ class ScheduleDefinitions:
                 raise StoreError("The scheduled notice did not queue its addressed delivery")
             receipt = self._receipt(envelope, "committed", True,
                                     {"run_id": run_id, "message_id": message_id, "delivery_id": delivery["id"]}, affected)
-            db.execute("INSERT INTO operations (actor_id,id,fingerprint,kind,outcome) VALUES (?,?,?,?,?)",
-                       (HEALTH_ACTOR, operation, fingerprint, envelope["kind"], _json(receipt)))
+            record_operation(db, HEALTH_ACTOR, operation, fingerprint, envelope["kind"], receipt, _now_ms())
             return True
 
         self._operator_write(write, "delivered", "scheduled delivery")
@@ -302,8 +302,7 @@ class ScheduleDefinitions:
             result = dict(args, run_id=run_id, run_revision=2, schedule_id=run["schedule_id"],
                           schedule_revision=run["schedule_revision"], agent_id=actor, completed_ms=now)
             receipt = self._receipt(envelope, "committed", True, result)
-            db.execute("INSERT INTO operations (actor_id,id,fingerprint,kind,outcome) VALUES (?,?,?,?,?)",
-                       (HEALTH_ACTOR, operation, fingerprint, envelope["kind"], _json(receipt)))
+            record_operation(db, HEALTH_ACTOR, operation, fingerprint, envelope["kind"], receipt, now)
             return True
 
         self._operator_write(write, "completed", "schedule completion")
@@ -345,8 +344,7 @@ class ScheduleDefinitions:
             if not self._health_author(db):
                 raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
             receipt = self._receipt(envelope, "committed", True, dict(plan, recurrence_id=recurrence_id, actor_id=actor))
-            db.execute("INSERT INTO operations (actor_id,id,fingerprint,kind,outcome) VALUES (?,?,?,?,?)",
-                       (HEALTH_ACTOR, journal_id, fingerprint, envelope["kind"], _json(receipt)))
+            record_operation(db, HEALTH_ACTOR, journal_id, fingerprint, envelope["kind"], receipt, _now_ms())
             return True
 
         self._operator_write(write, "recorded", "recurrence audit")

@@ -95,13 +95,25 @@ and follow the timed events in Notebook creation order. They resume from
 their own position, independently of the time window. No message or
 Notebook words or attachments are included.
 
+For command activity, start the window with `include_commands: true`.
+It can be used with or without writing. A command event exposes the
+recorded `command_kind`, actor `by`, and Core's operation time `ms`.
+The selected outcome scopes the actors to its owner and current team.
+The event carries no command arguments, content, receipts, or operation
+keys. An unsupported command kind is reported as `unknown`. Reads do
+not write a command record. Historic operations with no recorded time
+stay out of the stream. Retrying the same operation keeps its original
+time. Commands page by the indexed time and the operation row's order
+within that millisecond.
+
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
 window can still visit the selected outcome's older rows because those
 indexes do not lead with the event timestamp. Resolving the first
 public reply walks the members of each dossier encountered on the page
 once. A tied drop can also visit older receipts by the actors who entered the stage or moved the
-item. The read adds no index, table or per-act write.
+item. The command stream ranges over the operation time index and reads at most one
+page plus a lookahead. Core adds the time to the existing operation insert.
 
 ## Adding an item
 

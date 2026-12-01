@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import stat
 
+from .operation_records import record_operation
 from .authority import AuthorityError
 from .contract import Refusal, _identifier, _json
 from .delivery import _now_ms
@@ -274,8 +275,7 @@ def remove(store, actor, record):
                            [(media_id, actor, removed_at, operation) for media_id in ids])
             result = {"media_ids": ids, "affected_outcomes": affected, "removed_by": actor, "removed_at_ms": removed_at}
             receipt = store._receipt(dict(record, kind="media.remove"), "committed", True, result)
-            db.execute("INSERT INTO operations VALUES (?,?,?,?,?)",
-                       (actor, operation, fingerprint, "media.remove", _json(receipt)))
+            record_operation(db, actor, operation, fingerprint, "media.remove", receipt, removed_at)
             cleanup = rows
             return True
 

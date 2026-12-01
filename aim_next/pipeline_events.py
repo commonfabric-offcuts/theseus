@@ -8,12 +8,21 @@ import json
 
 from .contract import LIMITS, Refusal, _json, _page_size
 from .stacks import MEMBERS, StackRoots
+from .validation import COMMANDS
 from .whispers import VISIBLE
 
 
 MAX_MS = 2 ** 63 - 1
 MAX_WINDOW = 48 * 60 * 60 * 1000
-STEPS_BY_VERSION = {1: (0, 1, 0), 2: (0, 1, 0, 1, 0)}
+WRITING_VERSIONS = (2, 4)
+COMMAND_VERSIONS = (3, 4)
+OTHER_COMMAND_KINDS = frozenset(("media.remove", "schedule.deliver", "schedule.complete", "schedule.plan"))
+STEPS_BY_VERSION = {
+    1: (0, 1, 0),
+    2: (0, 1, 0, 1, 0),
+    3: (0, 1, 0, 0, 0, MAX_MS),
+    4: (0, 1, 0, 1, 0, MAX_MS),
+}
 
 PLACEMENT_ROWS = """
     SELECT e.seq, e.seq AS position, 0 AS step, e.ms, e.by, e.number, e.kind, e.payload
@@ -85,6 +94,19 @@ PAGE_ROWS = """
 """
 
 
+COMMAND_ROWS = """
+    SELECT o.rowid AS seq, o.recorded_ms AS position, o.rowid AS step,
+           o.recorded_ms AS ms, o.actor_id AS by, o.kind AS command_kind
+    FROM operations o INDEXED BY operations_recorded
+    WHERE o.recorded_ms >= max(:from_ms, :at_ms) AND o.recorded_ms < :until_ms
+      AND (o.recorded_ms, o.rowid) > (:at_ms, :rowid)
+      AND (o.actor_id = (SELECT owner_id FROM workspaces WHERE id=:workspace)
+           OR EXISTS (SELECT 1 FROM workspace_members
+                      WHERE workspace_id=:workspace AND actor_id=o.actor_id))
+    ORDER BY o.recorded_ms, o.rowid LIMIT :count
+"""
+
+
 def _integer(value, minimum=0, maximum=MAX_MS):
     return type(value) is int and minimum <= value <= maximum
 
@@ -98,11 +120,12 @@ def _window(window):
 
 
 def _position(args, identity):
-    writing = args.get("include_writing")
-    if "include_writing" in args and type(writing) is not bool:
-        raise Refusal("INVALID_ARGUMENT", "include_writing must be true or false")
+    options = (("include_writing", WRITING_VERSIONS), ("include_commands", COMMAND_VERSIONS))
+    for option, _ in options:
+        if option in args and type(args[option]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", option + " must be true or false")
     if "cursor" not in args:
-        version = 2 if writing else 1
+        version = 1 + int(args.get("include_writing", False)) + 2 * int(args.get("include_commands", False))
         return _window(args.get("window")), [(0, 0)] * len(STEPS_BY_VERSION[version]), version
     cursor = args["cursor"]
     if ("window" in args or not isinstance(cursor, dict)
@@ -112,8 +135,9 @@ def _position(args, identity):
     version = cursor["v"]
     if version not in STEPS_BY_VERSION or any(cursor[key] != value for key, value in identity.items() if key != "v"):
         raise Refusal("RESYNC_REQUIRED", "Pipeline event cursor belongs to another reader, outcome or authority")
-    if writing is not None and writing != (version == 2):
-        raise Refusal("INVALID_ARGUMENT", "The pipeline event cursor keeps its include_writing choice")
+    for option, versions in options:
+        if option in args and args[option] != (version in versions):
+            raise Refusal("INVALID_ARGUMENT", "The pipeline event cursor keeps its " + option + " choice")
     window = _window(cursor["window"])
     positions = cursor["after"]
     steps = STEPS_BY_VERSION[version]
@@ -239,6 +263,12 @@ def _event(db, row, rank, workspace):
     if rank == 4:
         return dict(event, kind="page", item_id=row["id"], by=row["creator_id"], items=[],
                     owner_scope={"kind": row["scope_kind"], "id": row["scope_id"]})
+    if rank == 5:
+        kind = row["command_kind"]
+        # An unsupported command can have a recorded refusal. Its caller
+        # supplied the kind, so only recognized names are public event data.
+        known = kind in COMMANDS or kind in OTHER_COMMAND_KINDS
+        return dict(event, kind="command", by=row["by"], command_kind=kind if known else "unknown", items=[])
     if rank == 0:
         payload = json.loads(row["payload"])
         section = payload.get("section") if row["kind"] == "added" else "next"
@@ -269,15 +299,19 @@ def read_pipeline_events(db, args, identity, ships, versions):
     # event is returned. A concurrent commit in another source can share a
     # timestamp with the last event without disappearing behind the cursor.
     sources = [placements, stages, releases]
-    if version == 2:
+    if version in WRITING_VERSIONS:
         sources.extend((_writing_rows(db, after[3], params),
                         db.execute(PAGE_ROWS, dict(params, seq=after[4][0]))))
+    elif version in COMMAND_VERSIONS:
+        sources.extend(((), ()))
+    if version in COMMAND_VERSIONS:
+        sources.append(db.execute(COMMAND_ROWS, dict(params, at_ms=after[5][0], rowid=after[5][1])))
     streams = [zip(repeat(rank), rows) for rank, rows in enumerate(sources)]
     ordered = merge(*streams, key=lambda item: (item[1]["ms"] is None, item[1]["ms"], item[0], _key(item[1])))
     rows = list(islice(ordered, limit + 1))
     items = []
     size = len(_json(dict(base, items=[], has_more=False,
-                         cursor=dict(cursor, after=[[MAX_MS, 1]] * len(sources)))).encode("utf-8"))
+                         cursor=dict(cursor, after=[[MAX_MS, step] for step in STEPS_BY_VERSION[version]]))).encode("utf-8"))
     for rank, row in rows[:limit]:
         item = _event(db, row, rank, workspace)
         item_size = len(_json(item).encode("utf-8")) + 1
