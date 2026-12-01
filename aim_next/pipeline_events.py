@@ -112,26 +112,32 @@ COMMAND_ROWS = """
 """
 
 
-# A tally includes all hands of a turn. Topic provenance omits private and
-# non-message deliveries. Check the enclosing recorded delivery range too:
-# Core keeps the bounds, but cannot recover exactly which rows were pending
-# at notice time. Uncertain scope withholds the aggregate.
-TOOL_TURNS = """
+TOOL_TURN_CANDIDATES = """
     WITH seats(actor_id) AS (
         SELECT owner_id FROM workspaces WHERE id=:workspace
         UNION SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
     )
-    SELECT s.actor_id, h.rowid, h.finished_ms, json_extract(h.tool_usage, '$.kinds') AS kinds
-    FROM seats s
-    JOIN metadata m ON m.key='hosted_activity.v1:' || s.actor_id
-    JOIN hosted_turns h ON h.rowid=(
-        SELECT latest.rowid FROM hosted_turns latest INDEXED BY hosted_turns_turn
-        WHERE latest.thread_id=json_extract(m.value, '$.thread_id')
-          AND latest.recipient_id=s.actor_id AND latest.finished_ms=json_extract(m.value, '$.finished_ms')
-          AND latest.tool_usage IS NOT NULL
-        ORDER BY latest.rowid DESC LIMIT 1
-    )
-    WHERE h.mode='start' AND NOT EXISTS (
+    SELECT h.recipient_id, h.rowid, h.finished_ms
+    FROM hosted_turns h
+    JOIN seats s ON s.actor_id=h.recipient_id
+    WHERE h.mode='start' AND h.finished_ms IS NOT NULL AND h.tool_usage IS NOT NULL
+      AND EXISTS (
+          SELECT 1 FROM hosted_turn_topics origin
+          JOIN topics t ON t.id=origin.topic_id
+          WHERE origin.attempt_id=h.attempt_id AND t.workspace_id=:workspace
+      )
+    ORDER BY h.recipient_id, h.finished_ms DESC, h.rowid DESC
+"""
+
+
+# A tally includes all hands of a turn. Topic provenance omits private and
+# non-message deliveries. Check the enclosing recorded delivery range too:
+# Core keeps the bounds, but cannot recover exactly which rows were pending
+# at notice time. Uncertain scope withholds the aggregate.
+TOOL_TURN_TALLY = """
+    SELECT json_extract(h.tool_usage, '$.kinds') AS kinds
+    FROM hosted_turns h
+    WHERE h.rowid=:rowid AND NOT EXISTS (
         SELECT 1 FROM hosted_turns hand INDEXED BY hosted_turns_turn
         LEFT JOIN wake_attempts claim ON claim.id=hand.attempt_id
         WHERE hand.thread_id=h.thread_id AND hand.turn_id=h.turn_id
@@ -156,8 +162,23 @@ TOOL_TURNS = """
             )
           )
     )
-    ORDER BY s.actor_id
 """
+
+
+def _tool_turn_snapshot(db, workspace, actor):
+    scope = dict(workspace=workspace, actor=actor)
+    latest = {}
+    # Choose in reader scope. A later unreadable candidate cannot displace
+    # the tally the reader already sees.
+    for row in db.execute(TOOL_TURN_CANDIDATES, scope):
+        seat = row["recipient_id"]
+        if seat in latest:
+            continue
+        tally = db.execute(TOOL_TURN_TALLY, dict(scope, rowid=row["rowid"])).fetchone()
+        if tally is not None:
+            latest[seat] = dict(id="turn:%d" % row["rowid"], by=seat, ms=row["finished_ms"],
+                                kinds=json.loads(tally["kinds"]))
+    return list(latest.values())
 
 
 def _integer(value, minimum=0, maximum=MAX_MS):
@@ -347,10 +368,7 @@ def read_pipeline_events(db, args, identity, ships, versions):
     if type(include_tool_usage) is not bool:
         raise Refusal("INVALID_ARGUMENT", "include_tool_usage must be true or false")
     if include_tool_usage:
-        base["tool_turns"] = [
-            dict(id="turn:%d" % row["rowid"], by=row["actor_id"], ms=row["finished_ms"], kinds=json.loads(row["kinds"]))
-            for row in db.execute(TOOL_TURNS, params)
-        ]
+        base["tool_turns"] = _tool_turn_snapshot(db, workspace, identity["actor_id"])
     cursor = dict(identity, window=window, v=version)
     placements = _source(db, PLACEMENT_ROWS, after[0], params)
     stages = merge(*(_source(db, select, after[1], params)

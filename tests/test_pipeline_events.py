@@ -242,20 +242,28 @@ class PipelineEventsCase(PipelineCase):
         with sqlite3.connect(str(self.path)) as db:
             db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','Other','other-reader',1)")
         self.assertEqual(self.store.view("owner", "topic", {"topic_id": "t2"})["error"]["code"], "FORBIDDEN")
+        self.record_tool_turn("agent-a", 70, (["t1"], 1, None))
+        before = self.window(include_tool_usage=True)
+        self.assertEqual([turn["ms"] for turn in before["tool_turns"]], [70])
+
         self.record_tool_turn("agent-a", 90, (["t2"], 1, None))
-        self.assertEqual(self.tool_turns(), [])
+        page = self.read(cursor=before["cursor"], include_tool_usage=True)
+        self.assertEqual(page["tool_turns"], before["tool_turns"])
         self.record_tool_turn("agent-a", 95, (["t1"], 1, None), (["t2"], 2, 1))
-        self.assertEqual(self.tool_turns(), [])
+        self.assertEqual(self.tool_turns(), before["tool_turns"])
         self.record_tool_turn("agent-a", 100, (["t1"], 1, None), ([], 2, 1))
-        self.assertEqual(self.tool_turns(), [])
+        self.assertEqual(self.tool_turns(), before["tool_turns"])
         self.record_tool_turn("agent-a", 105, (["t1"], 1, None))
         self.assertEqual([turn["ms"] for turn in self.tool_turns()], [105])
 
     def test_tool_tally_withholds_a_hand_with_a_whisper_hidden_from_the_reader(self):
+        self.record_tool_turn("agent-a", 70, (["t1"], 1, None))
+        before = self.tool_turns(actor="agent-b")
+        self.assertEqual([turn["ms"] for turn in before], [70])
         hidden = self.post("Private fixture words", actor="owner", whisper=True, addressees=["agent-a"])
         seq, = self.sql("SELECT seq FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (hidden,))[0]
         self.record_tool_turn("agent-a", 90, (["t1"], seq, None))
-        self.assertEqual(self.tool_turns(actor="agent-b"), [])
+        self.assertEqual(self.tool_turns(actor="agent-b"), before)
         self.assertEqual([turn["ms"] for turn in self.tool_turns()], [90])
 
     def test_command_time_migration_keeps_old_receipts_and_protects_new_times(self):

@@ -108,15 +108,21 @@ a backward clock change can arrive with an earlier `ms` than a command
 the cursor already returned.
 
 The optional `include_tool_usage: true` adds `tool_turns` to the
-response. Each row gives the last finished hosted turn's `id`, seat
-`by`, finish time `ms`, and recorded `kinds` counts. This snapshot
-looks up the owner and current team using their existing hosted activity
-records. It is independent of the cursor and time window. The whole-turn
-tally is shown only when every hand has recorded topic provenance in the
-selected outcome and its delivery range carries no inaccessible or
-unattributed input. These ranges can include deliveries settled before the
-hand, so Core withholds the tally when that history leaves its scope uncertain.
-The response includes no thread IDs or command details.
+response. Each row gives the latest visible finished hosted turn's
+`id`, seat `by`, finish time `ms`, and recorded `kinds` counts. The
+snapshot considers starts with recorded topic provenance in the selected
+outcome, for its owner and current team. Tally visibility requires each
+hand to have topic provenance there and a delivery range clear of
+inaccessible or unattributed input. A more recent inaccessible turn leaves
+the visible tally in place. The delivery ranges can include previously
+settled deliveries, so Core skips a candidate when its scope remains uncertain.
+The response includes no thread IDs or individual command details.
+
+The snapshot is independent of the event cursor and time window. For
+an opt-in read, Core scans recorded hosted turns once and orders the
+candidate starts by seat and finish time. For each seat it checks the
+indexed hands and delivery ranges until it finds a visible tally or
+runs out of candidates. The read adds no writes.
 
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
