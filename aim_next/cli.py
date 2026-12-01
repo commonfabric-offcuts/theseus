@@ -259,7 +259,7 @@ def self_quote_options(parser):
     parser.add_argument("--without-quote")
 
 
-def _parser():
+def _parser(verbs_out=None):
     parser = Parser(prog="aim-next", add_help=False)
     transport = parser.add_mutually_exclusive_group(required=True)
     transport.add_argument("--profile")
@@ -269,9 +269,11 @@ def _parser():
     verbs = parser.add_subparsers(dest="verb", parser_class=Parser)
     verbs.required = True
 
-    def verb(name):
+    def verb(name, *, trailing_options=True):
+        if verbs_out is not None:
+            verbs_out.add(name)
         sub = verbs.add_parser(name, add_help=False)
-        if name not in LEGACY_VERBS:
+        if trailing_options and name not in LEGACY_VERBS:
             # The same options are also accepted after the verb.
             sub.add_argument("--json", dest="json_after", action="store_true")
             sub.add_argument("--outbox", dest="outbox_after")
@@ -453,7 +455,7 @@ def _parser():
     notes = verb("notes")
     notes.add_argument("scope")
     notes.add_argument("--topic", action="store_true")
-    note = verbs.add_parser("note", add_help=False)
+    note = verb("note", trailing_options=False)
     pages = note.add_subparsers(dest="note_verb", parser_class=Parser)
     pages.required = True
 
@@ -489,6 +491,13 @@ def _parser():
     register_covers(verb)
     register_links(verb)
     return parser
+
+
+def verb_names():
+    """Names accepted by this CLI's parser, for tool-use tallies."""
+    names = set()
+    _parser(names)
+    return frozenset(names)
 
 
 def _names(value):

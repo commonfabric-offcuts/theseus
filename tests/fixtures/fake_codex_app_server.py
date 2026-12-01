@@ -451,6 +451,19 @@ class Fake:
             "type": "commandExecution", "id": "item-" + uuid.uuid4().hex, "command": command, "commandActions": [],
             "cwd": self.state["threads"][thread_id]["cwd"], "status": "completed", "exitCode": 0}})
 
+    def tally_tools(self, thread_id, turn):
+        events = []
+        for index, item in enumerate((
+            {"type": "commandExecution", "command": "cat private-path", "aggregatedOutput": "private output",
+             "commandActions": [{"type": "read", "command": "cat private-path"}]},
+            {"type": "fileChange", "changes": [{"path": "private file"}]},
+            {"type": "webSearch", "query": "private query"},
+            {"type": "mcpToolCall", "server": "test server", "arguments": {"path": "private argument"}},
+        )):
+            events.append({"threadId": thread_id, "turnId": turn["id"], "item": dict(item, id="tally-" + str(index))})
+        for event in events + events[:1]:
+            self.notify("item/completed", event)
+
     def cli(self, thread_id, turn, args, text=None):
         argv = self.loaded[thread_id] + args
         done = subprocess.run(argv, input=text, capture_output=True, text=True,
@@ -465,6 +478,8 @@ class Fake:
         if status == "completed":
             for index in range(behaviour.get("commands", 0)):
                 self.command(thread_id, turn, "grep -rl read_through tests")
+            if behaviour.get("tally_tools"):
+                self.tally_tools(thread_id, turn)
             if behaviour.get('cli_path_mention'):
                 self.command(thread_id, turn, 'echo ' + self.loaded[thread_id][0])
             if behaviour.get('cli_activity_only'):

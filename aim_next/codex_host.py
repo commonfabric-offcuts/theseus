@@ -27,6 +27,7 @@ from dataclasses import replace
 
 from . import broker_routes, hosted_notice
 from .hosted_cli import HostedCLI
+from .hosted_tool_usage import ToolUsage
 from .hosted_recovery import REASON as RECOVERY_REASON
 from .hosted_permissions import (permission_profile, validate_workspace, startup_overrides,
                                  proxy_configuration, proxy_probe, proxy_result)
@@ -527,7 +528,7 @@ class HostedThread:
         self.status = None
         self.active_turn = None
         self.uncertain = False
-        self.usage, self.cli_calls = {}, {}
+        self.usage, self.cli_calls, self.tool_usage = {}, {}, {}
         self.interrupted = set()
         # (turn_id, status, error_code) of the last turn/completed, for an answer that arrives after it.
         self.last_end = None
@@ -1277,6 +1278,9 @@ class Host:
         self._lifecycle_changed()
         usage = thread.usage.pop(turn_id, {})
         calls = thread.cli_calls.pop(turn_id, None)
+        tools = thread.tool_usage.pop(turn_id, None)
+        if tools is not None:
+            usage = dict(usage, tool_usage=tools.counts())
         if calls is not None:
             usage = dict(usage, cli_calls=calls)
         thread.interrupted.discard(turn_id)
@@ -1284,7 +1288,7 @@ class Host:
         if result.get("status") == "unknown":
             thread.early_ends[turn_id] = (status, code, usage or None)
         self.log.write("turn_end", thread=thread.id, turn=turn_id, status=status, error_code=code,
-                       tokens={key: value for key, value in usage.items() if key != "cli_calls"} or None,
+                       tokens={key: value for key, value in usage.items() if key not in ("cli_calls", "tool_usage")} or None,
                        cli_calls=calls, rearmed=result.get("rearmed"))
 
     # Events from the loop's kqueue -----------------------------------------
@@ -1423,6 +1427,7 @@ class Host:
             thread.status = _thread_status(params.get("status"))
         elif method == "turn/started" and type(params.get("turn")) is dict:
             thread.active_turn, thread.status = _string(params["turn"].get("id")), "active"
+            thread.tool_usage.setdefault(thread.active_turn, ToolUsage())
         elif method == "turn/completed" and type(params.get("turn")) is dict:
             turn = params["turn"]
             turn_id = _string(turn.get("id"))
@@ -1448,9 +1453,11 @@ class Host:
                 if seen.get("status") == "unknown":
                     thread.early_seen.add(item["clientId"])
                 self.log.write("seen", thread=thread.id, status=seen.get("status"))
-            elif item.get("type") == "commandExecution" and isinstance(params.get("turnId"), str):
-                if isinstance(item.get("command"), str) and thread.config.cli in item["command"]:
-                    thread.cli_calls[params["turnId"]] = thread.cli_calls.get(params["turnId"], 0) + 1
+            elif isinstance(turn_id := params.get("turnId"), str) and (thread.last_end is None or thread.last_end[0] != turn_id):
+                if turn_id == thread.active_turn:
+                    thread.tool_usage.setdefault(turn_id, ToolUsage()).add(item, thread.config.cli)
+                if item.get("type") == "commandExecution" and isinstance(item.get("command"), str) and thread.config.cli in item["command"]:
+                    thread.cli_calls[turn_id] = thread.cli_calls.get(turn_id, 0) + 1
         elif method == "thread/tokenUsage/updated" and isinstance(params.get("turnId"), str):
             usage = params.get("tokenUsage")
             last = usage.get("last") if type(usage) is dict else None

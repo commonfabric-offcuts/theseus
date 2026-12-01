@@ -15,7 +15,6 @@ from aim_next.authority import AuthorityError
 from aim_next.contract import Refusal
 from aim_next.migrations import MigrationError, migrate
 from aim_next.profile import write_profile
-from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 
 
@@ -208,9 +207,10 @@ class AttachmentRemovalCase(ReaderCase):
         message = self.ready_file()
         original_messages = self.sql("SELECT id,attachments FROM messages ORDER BY seq")
         original_media = self.sql("SELECT * FROM media_intents")
+        self.migrate_to("76")
         down = self.migrate_to("75")
         self.assertEqual((down["from_version"], down["schema_version"]), ("76", "75"))
-        up = self.migrate_to(SCHEMA_VERSION)
+        up = self.migrate_to("76")
         self.assertEqual((up["from_version"], up["schema_version"]), ("75", "76"))
         self.assertEqual(self.sql("SELECT id,attachments FROM messages ORDER BY seq"), original_messages)
         self.assertEqual(self.sql("SELECT * FROM media_intents"), original_media)
