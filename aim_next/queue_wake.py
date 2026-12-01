@@ -7,6 +7,7 @@ ACTOR = "build-master"
 WORKSPACE = "first-steps"
 QUIET_MS = 5 * 60 * 1000
 CLAIM_KEY = "build_queue_wake.v1"
+PLACEMENT_PREFIX = "build_queue_wake_placement.v1:"
 TURN_KEY = "build_queue_wake_last_turn.v1"
 
 
@@ -30,20 +31,31 @@ def _shipped(store, db):
     return cached[1]
 
 
-def _candidate(store, db):
-    pipeline = db.execute(
-        "SELECT p.*,w.owner_id FROM pipelines p JOIN workspaces w ON w.id=p.workspace_id "
-        "WHERE p.workspace_id=? AND p.enabled=1 AND w.coordinator_id=?", (WORKSPACE, ACTOR),
-    ).fetchone()
-    if pipeline is None or store._closed(db, WORKSPACE) is not None:
-        return None
+def _waiting_for_reply(db, owner):
+    recipients = (owner, "auditor", "designer")
     if db.execute(
         "SELECT 1 FROM topic_waiting q INDEXED BY reader_waiting JOIN topics t ON t.id=q.topic_id "
         "LEFT JOIN messages m ON m.id=q.ask_message_id "
         "WHERE q.actor_id IN (?,?,?) AND q.archived=0 AND t.workspace_id=? "
         "AND (m.author_id=? OR (q.ask_message_id IS NULL AND t.creator_id=?)) LIMIT 1",
-        (pipeline["owner_id"], "auditor", "designer", WORKSPACE, ACTOR, ACTOR),
+        (*recipients, WORKSPACE, ACTOR, ACTOR),
     ).fetchone():
+        return True
+    # The conversation's topic_waiting row shows only the oldest Ask for each recipient.
+    return db.execute(
+        "SELECT 1 FROM conversation_waits q JOIN messages m ON m.id=q.ask_id "
+        "JOIN topics t ON t.id=m.topic_id "
+        "WHERE q.actor_id IN (?,?,?) AND t.workspace_id=? AND t.archived=0 AND m.author_id=? LIMIT 1",
+        (*recipients, WORKSPACE, ACTOR),
+    ).fetchone() is not None
+
+
+def _candidate(store, db):
+    pipeline = db.execute(
+        "SELECT p.*,w.owner_id FROM pipelines p JOIN workspaces w ON w.id=p.workspace_id "
+        "WHERE p.workspace_id=? AND p.enabled=1 AND w.coordinator_id=?", (WORKSPACE, ACTOR),
+    ).fetchone()
+    if pipeline is None or store._closed(db, WORKSPACE) is not None or _waiting_for_reply(db, pipeline["owner_id"]):
         return None
     releases = _shipped(store, db) if pipeline["ships_in_releases"] else {}
     item = next(store._unshipped_section_items(db, pipeline, "next", releases), None)
@@ -81,9 +93,9 @@ def offer(store, db, started_ms):
     if candidate is None:
         return None
     number, placement, placed_ms = candidate
-    previous = _record(db, CLAIM_KEY)
+    previous = _record(db, PLACEMENT_PREFIX + str(placement))
     last_attempt_ms = 0
-    if previous is not None and previous["placement"] == placement:
+    if previous is not None:
         turn = db.execute("SELECT final_status FROM hosted_turns WHERE attempt_id=?", (previous["attempt"],)).fetchone()
         if turn is not None and turn[0] in (None, "completed"):
             return None
@@ -94,7 +106,8 @@ def offer(store, db, started_ms):
 
 
 def record_claim(db, number, placement, attempt, token, now):
-    _save(db, CLAIM_KEY, dict(number=number, placement=placement, attempt=attempt, token=token, at_ms=now))
+    _save(db, CLAIM_KEY, dict(number=number, placement=placement, token=token))
+    _save(db, PLACEMENT_PREFIX + str(placement), dict(attempt=attempt, at_ms=now))
 
 
 def still_current(store, db, token):

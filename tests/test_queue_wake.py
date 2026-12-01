@@ -24,9 +24,10 @@ class QueueWakeCase(unittest.TestCase):
             self.addCleanup(clock.stop)
         self.store.register_actor(queue_wake.ACTOR, "agent", "Build master")
         self.store.register_actor("auditor", "agent", "Auditor")
+        self.store.register_actor("designer", "agent", "Designer")
         self.workspace = {"workspace_id": queue_wake.WORKSPACE}
         self.committed(self.command("workspace.create", {
-            "id": queue_wake.WORKSPACE, "title": "Isolated queue", "team": [queue_wake.ACTOR, "auditor"],
+            "id": queue_wake.WORKSPACE, "title": "Isolated queue", "team": [queue_wake.ACTOR, "auditor", "designer"],
         }))
         revision = self.store.view("owner", "workspace", self.workspace)["workspace"]["version"]
         self.committed(self.command("workspace.coordinator_set", {"actor_id": queue_wake.ACTOR},
@@ -48,6 +49,11 @@ class QueueWakeCase(unittest.TestCase):
         return self.committed(self.command("pipeline.item_add", {
             "title": title, "section": "next", "sources": [{"note": "Test"}],
         }, self.workspace))["number"]
+
+    def move_item(self, number, **placement):
+        target = dict(self.workspace, number=number)
+        revision = self.store.view("owner", "pipeline_item", target)["item"]["version"]
+        self.committed(self.command("pipeline.item_move", placement, target, {"item_revision": revision}))
 
     def start_runner(self):
         result = self.store.acquire_runner(self.guard, lease_ms=30000)
@@ -132,9 +138,56 @@ class QueueWakeCase(unittest.TestCase):
             self.claims(20000)
         claim, = self.claims(20000)
         self.add_next("Replacement first item")
-        target = dict(self.workspace, number=self.next)
-        revision = self.store.view("owner", "pipeline_item", target)["item"]["version"]
-        self.committed(self.command("pipeline.item_move", {"section": "later"}, target, {"item_revision": revision}))
+        self.move_item(self.next, section="later")
         result = self.store.begin_hosted_observation(self.guard, self.token, queue_wake.ACTOR,
                                                      self.destination, claim["claim_token"], False)
         self.assertEqual(result["status"], "stale")
+
+    def test_a_newer_build_ask_blocks_a_wake_even_when_an_older_ask_is_displayed(self):
+        conversation = self.store.view("owner", "conversation", self.workspace)["conversation"]["topic_id"]
+
+        def ask_owner(actor, body):
+            return self.committed(self.command("message.post", {
+                "body": body, "intent": "ask", "addressees": ["owner"],
+                "ask_wait": {
+                    "root_id": None, "cover_revision": 0,
+                    "questions": [{"actor_id": "owner", "text": body, "options": [], "default": None,
+                                   "reason": "This fixture requests a factual answer."}],
+                },
+            }, {"topic_id": conversation}, actor=actor))["message_id"]
+
+        older = ask_owner("designer", "Which layout should we use?")
+        self.clear_deliveries()
+        for _ in range(14):
+            self.claims(20000)
+        claim, = self.claims(20000)
+        newer = ask_owner(queue_wake.ACTOR, "Which build should we use?")
+        self.clear_deliveries()
+        waits = self.store.view("owner", "conversation", self.workspace)["conversation"]["waits"]
+        self.assertEqual([wait["ask_message_id"] for wait in waits], [older, newer])
+        result = self.store.begin_hosted_observation(self.guard, self.token, queue_wake.ACTOR,
+                                                     self.destination, claim["claim_token"], False)
+        with self.subTest("host start"):
+            self.assertEqual(result["status"], "stale")
+        with self.subTest("runner schedule"):
+            self.assertIsNone(self.store.runner_schedule([queue_wake.ACTOR], queue_hint=True)["next_due_ms"])
+
+    def test_a_completed_placement_stays_deduplicated_after_another_item_wakes(self):
+        for _ in range(14):
+            self.claims(20000)
+        first, = self.claims(20000)
+        self.assertEqual(first["queue_item"], self.next)
+        self.hand(first, "first-queue-turn")
+        self.end("first-queue-turn")
+
+        second = self.add_next("Temporary first item")
+        self.move_item(second, above=self.next)
+        for _ in range(14):
+            self.claims(20000)
+        next_claim, = self.claims(20000)
+        self.assertEqual(next_claim["queue_item"], second)
+        self.hand(next_claim, "second-queue-turn")
+        self.end("second-queue-turn")
+
+        self.move_item(second, section="later")
+        self.assertIsNone(self.store.runner_schedule([queue_wake.ACTOR], queue_hint=True)["next_due_ms"])
