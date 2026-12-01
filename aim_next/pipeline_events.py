@@ -112,6 +112,7 @@ COMMAND_ROWS = """
 """
 
 
+# Hosted starts are recorded in seat order. The finish clock is display data.
 TOOL_TURN_CANDIDATES = """
     WITH seats(actor_id) AS (
         SELECT owner_id FROM workspaces WHERE id=:workspace
@@ -126,7 +127,7 @@ TOOL_TURN_CANDIDATES = """
           JOIN topics t ON t.id=origin.topic_id
           WHERE origin.attempt_id=h.attempt_id AND t.workspace_id=:workspace
       )
-    ORDER BY h.recipient_id, h.finished_ms DESC, h.rowid DESC
+    ORDER BY h.recipient_id, h.rowid DESC
 """
 
 

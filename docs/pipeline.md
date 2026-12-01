@@ -120,9 +120,10 @@ The response includes no thread IDs or individual command details.
 
 The snapshot is independent of the event cursor and time window. For
 an opt-in read, Core scans recorded hosted turns once and orders the
-candidate starts by seat and finish time. For each seat it checks the
-indexed hands and delivery ranges until it finds a visible tally or
-runs out of candidates. The read adds no writes.
+candidate starts by seat and recorded turn order. Wall-clock corrections
+can change the displayed finish time without changing this order. For each
+seat Core checks the indexed hands and delivery ranges until it finds a
+visible tally or runs out of candidates. The read adds no writes.
 
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
