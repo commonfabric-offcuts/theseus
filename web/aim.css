@@ -846,6 +846,8 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
   --work-edge:#aab8ac;--work-track:#d9e2d9;--work-hold:#d3acad;--work-gold:#a47b27;--work-ball:#6d9a89;
   --work-message:#697171;--work-dossier:#2f847e;--work-page:#fff0c9;--work-page-edge:#92846c;
   --work-item:#3368b2;--work-item-ink:#fff;--work-gold-ink:#181302;--work-green:#268258;--work-red:#b43c40;
+  --work-tool-shell:#506889;--work-tool-edit:#b14d6a;--work-tool-read:#377d55;
+  --work-tool-web:#a56626;--work-tool-mcp:#7854a1;--work-tool-theseus:#207d9d;
   max-width:72rem;margin:.6rem auto 0;
 }
 main:has(.work-through-page:not([hidden])){max-width:76rem}
@@ -867,6 +869,9 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .work-through-counters [data-counter=release]{--dot:var(--work-gold)}
 .work-through-counters [data-counter=live]{--dot:var(--work-green)}
 .work-through-counters [data-counter=holds]{--dot:var(--work-red)}
+.work-through-tool-key{display:flex;flex-wrap:wrap;gap:.3rem .8rem;list-style:none;margin:.65rem 0 .85rem;padding:0;color:var(--muted);font-size:.76rem}
+.work-through-tool-key li{display:inline-flex;align-items:center;gap:.3rem}
+.work-through-tool-key li::before{content:"";width:.45rem;height:.45rem;border-radius:50%;background:var(--dot)}
 .work-through-holdings{border-block-start:1px solid var(--line);padding-block-start:.65rem;margin-block-start:.75rem;font-size:.87rem}
 .work-through-holdings summary{cursor:pointer;font-weight:600;color:var(--ink);width:fit-content}
 .work-through-holdings ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.45rem 1rem;list-style:none;padding:0;margin:.65rem 0;color:var(--muted)}
@@ -880,6 +885,8 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
     --work-edge:#6b7c73;--work-track:#303f38;--work-hold:#744d52;--work-gold:#d3ae5b;--work-ball:#6a998a;
     --work-message:#a5aeae;--work-dossier:#71c4b9;--work-page:#eddfbf;--work-page-edge:#c0aa7e;
     --work-item:#79aff0;--work-item-ink:#112844;--work-green:#7ed6a2;--work-red:#fa9492;
+    --work-tool-shell:#9cb9e4;--work-tool-edit:#ed9ab1;--work-tool-read:#7ed6a2;
+    --work-tool-web:#ebaf68;--work-tool-mcp:#bea0ec;--work-tool-theseus:#66d3ed;
   }
 }
 

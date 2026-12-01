@@ -214,7 +214,7 @@ VIEWS = {
     "releases": {"cursor", "limit", "order"},
     "conversation": {"workspace_id"},
     "pipeline": {"workspace_id", "section", "cursor", "limit"},
-    "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands"},
+    "pipeline_events": {"workspace_id", "window", "cursor", "limit", "include_writing", "include_commands", "include_tool_usage"},
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
     "pipeline_freeze": {"piece_id"},

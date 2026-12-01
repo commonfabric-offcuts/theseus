@@ -112,6 +112,76 @@ COMMAND_ROWS = """
 """
 
 
+# Hosted starts are recorded in seat order. The finish clock is display data.
+TOOL_TURN_CANDIDATES = """
+    WITH seats(actor_id) AS (
+        SELECT owner_id FROM workspaces WHERE id=:workspace
+        UNION SELECT actor_id FROM workspace_members WHERE workspace_id=:workspace
+    )
+    SELECT h.recipient_id, h.rowid, h.finished_ms
+    FROM hosted_turns h
+    JOIN seats s ON s.actor_id=h.recipient_id
+    WHERE h.mode='start' AND h.finished_ms IS NOT NULL AND h.tool_usage IS NOT NULL
+      AND EXISTS (
+          SELECT 1 FROM hosted_turn_topics origin
+          JOIN topics t ON t.id=origin.topic_id
+          WHERE origin.attempt_id=h.attempt_id AND t.workspace_id=:workspace
+      )
+    ORDER BY h.recipient_id, h.rowid DESC
+"""
+
+
+# A tally includes all hands of a turn. Topic provenance omits private and
+# non-message deliveries. Check the enclosing recorded delivery range too:
+# Core keeps the bounds, but cannot recover exactly which rows were pending
+# at notice time. Uncertain scope withholds the aggregate.
+TOOL_TURN_TALLY = """
+    SELECT json_extract(h.tool_usage, '$.kinds') AS kinds
+    FROM hosted_turns h
+    WHERE h.rowid=:rowid AND NOT EXISTS (
+        SELECT 1 FROM hosted_turns hand INDEXED BY hosted_turns_turn
+        LEFT JOIN wake_attempts claim ON claim.id=hand.attempt_id
+        WHERE hand.thread_id=h.thread_id AND hand.turn_id=h.turn_id
+          AND (hand.recipient_id IS NOT h.recipient_id OR claim.id IS NULL
+            OR NOT EXISTS (
+                SELECT 1 FROM hosted_turn_topics origin WHERE origin.attempt_id=hand.attempt_id
+            )
+            OR EXISTS (
+                SELECT 1 FROM hosted_turn_topics origin
+                LEFT JOIN topics t ON t.id=origin.topic_id
+                WHERE origin.attempt_id=hand.attempt_id AND t.workspace_id IS NOT :workspace
+            )
+            OR EXISTS (
+                SELECT 1 FROM deliveries d INDEXED BY recipient_deliveries
+                LEFT JOIN messages m ON m.id=d.message_id
+                LEFT JOIN topics t ON t.id=m.topic_id
+                WHERE d.recipient_id=hand.recipient_id
+                  AND d.state IN ('pending','acknowledged','held','cancelled')
+                  AND d.seq>coalesce(claim.handed_seq,0)
+                  AND d.seq<=max(claim.captured_seq,hand.announced_seq)
+                  AND (t.workspace_id IS NOT :workspace OR d.answer_id IS NOT NULL OR NOT (""" + VISIBLE + """))
+            )
+          )
+    )
+"""
+
+
+def _tool_turn_snapshot(db, workspace, actor):
+    scope = dict(workspace=workspace, actor=actor)
+    latest = {}
+    # Choose in reader scope. A later unreadable candidate cannot displace
+    # the tally the reader already sees.
+    for row in db.execute(TOOL_TURN_CANDIDATES, scope):
+        seat = row["recipient_id"]
+        if seat in latest:
+            continue
+        tally = db.execute(TOOL_TURN_TALLY, dict(scope, rowid=row["rowid"])).fetchone()
+        if tally is not None:
+            latest[seat] = dict(id="turn:%d" % row["rowid"], by=seat, ms=row["finished_ms"],
+                                kinds=json.loads(tally["kinds"]))
+    return list(latest.values())
+
+
 def _integer(value, minimum=0, maximum=MAX_MS):
     return type(value) is int and minimum <= value <= maximum
 
@@ -295,6 +365,11 @@ def read_pipeline_events(db, args, identity, ships, versions):
     workspace = identity["workspace_id"]
     params = dict(window, workspace=workspace, actor=identity["actor_id"], count=limit + 1)
     base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"], relevant_versions=versions)
+    include_tool_usage = args.get("include_tool_usage", False)
+    if type(include_tool_usage) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_tool_usage must be true or false")
+    if include_tool_usage:
+        base["tool_turns"] = _tool_turn_snapshot(db, workspace, identity["actor_id"])
     cursor = dict(identity, window=window, v=version)
     placements = _source(db, PLACEMENT_ROWS, after[0], params)
     stages = merge(*(_source(db, select, after[1], params)

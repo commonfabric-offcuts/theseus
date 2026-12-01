@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import sqlite3
 from unittest.mock import patch
 
 from aim_next.migrations import MigrationError, STEPS, migrate
@@ -198,6 +200,77 @@ class PipelineEventsCase(PipelineCase):
         last = (1 << 63) - 1
         end = dict(latest["cursor"], after=[[last, 0], [last, 1], [last, 0], [last, 1], [last, 0]])
         self.assertEqual(self.read(actor="agent-b", cursor=end)["items"], [])
+
+    def record_tool_turn(self, seat, finished, *hands, kinds=None):
+        thread = f"hosted-{seat}"
+        kinds = {"shell": 3, "theseus": 1} if kinds is None else kinds
+        activity = json.dumps({"thread_id": thread, "status": "completed", "finished_ms": finished})
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT OR REPLACE INTO metadata VALUES (?,?)", ("hosted_activity.v1:" + seat, activity))
+            for index, (topics, through, after) in enumerate(hands):
+                attempt = f"{seat}-{finished}-{index}"
+                tally = None if index else json.dumps({
+                    "kinds": kinds, "theseus_verbs": {"reply": 1},
+                })
+                db.execute("INSERT INTO wake_attempts(id,claim_token,runner_token,recipient_id,wake_generation,"
+                           "captured_seq,started_ms,lease_until_ms,handed_seq) VALUES (?,?,?,?,1,?,40,70,?)",
+                           (attempt, attempt, "runner", seat, through, after))
+                db.execute(
+                    "INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,"
+                    "announced_seq,handed_ms,final_status,finished_ms,tool_usage) VALUES (?,?,?,?,?,?,?,50,'completed',?,?)",
+                    (attempt, seat, thread, str(finished), "steer" if index else "start", attempt, through, finished, tally),
+                )
+                db.executemany("INSERT INTO hosted_turn_topics VALUES (?,?)", [(attempt, topic) for topic in topics])
+
+    def tool_turns(self, actor="owner"):
+        return self.window(actor=actor, include_tool_usage=True)["tool_turns"]
+
+    def test_scoped_tool_snapshot_uses_only_the_last_finished_turn_tally(self):
+        self.record_tool_turn("agent-a", 70, (["t1"], 1, None))
+        self.record_tool_turn("agent-a", 90, (["t1"], 1, None), (["build-one"], 2, 1))
+        self.record_tool_turn("outsider", 90, (["t1"], 1, None))
+        result = self.window(include_tool_usage=True)
+        turn, = result["tool_turns"]
+        self.assertEqual(turn, {"id": turn["id"], "by": "agent-a", "ms": 90, "kinds": {"shell": 3, "theseus": 1}})
+        self.assertEqual(self.read(cursor=result["cursor"], include_tool_usage=True)["tool_turns"], [turn])
+        self.assertNotIn("tool_turns", self.window())
+        self.assertEqual(self.window(include_tool_usage=1)["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_tool_tally_withholds_work_for_a_shared_seat_in_another_outcome(self):
+        self.committed(self.command("workspace.create", {
+            "id": "w2", "title": "Other outcome", "team": ["agent-a"],
+        }, actor="other-reader"))
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','Other','other-reader',1)")
+        self.assertEqual(self.store.view("owner", "topic", {"topic_id": "t2"})["error"]["code"], "FORBIDDEN")
+        self.record_tool_turn("agent-a", 70, (["t1"], 1, None))
+        before = self.window(include_tool_usage=True)
+        self.assertEqual([turn["ms"] for turn in before["tool_turns"]], [70])
+
+        self.record_tool_turn("agent-a", 75, (["t2"], 1, None))
+        page = self.read(cursor=before["cursor"], include_tool_usage=True)
+        self.assertEqual(page["tool_turns"], before["tool_turns"])
+        self.record_tool_turn("agent-a", 80, (["t1"], 1, None), (["t2"], 2, 1))
+        self.assertEqual(self.tool_turns(), before["tool_turns"])
+        self.record_tool_turn("agent-a", 85, (["t1"], 1, None), ([], 2, 1))
+        self.assertEqual(self.tool_turns(), before["tool_turns"])
+        self.record_tool_turn("agent-a", 100, (["t1"], 1, None), kinds={"read": 3})
+        before_clock_change, = self.tool_turns()
+        self.assertEqual((before_clock_change["ms"], before_clock_change["kinds"]), (100, {"read": 3}))
+        self.record_tool_turn("agent-a", 90, (["t1"], 1, None), kinds={"shell": 7})
+        after_clock_change, = self.tool_turns()
+        self.assertNotEqual(after_clock_change["id"], before_clock_change["id"])
+        self.assertEqual((after_clock_change["ms"], after_clock_change["kinds"]), (90, {"shell": 7}))
+
+    def test_tool_tally_withholds_a_hand_with_a_whisper_hidden_from_the_reader(self):
+        self.record_tool_turn("agent-a", 70, (["t1"], 1, None))
+        before = self.tool_turns(actor="agent-b")
+        self.assertEqual([turn["ms"] for turn in before], [70])
+        hidden = self.post("Private fixture words", actor="owner", whisper=True, addressees=["agent-a"])
+        seq, = self.sql("SELECT seq FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (hidden,))[0]
+        self.record_tool_turn("agent-a", 90, (["t1"], seq, None))
+        self.assertEqual(self.tool_turns(actor="agent-b"), before)
+        self.assertEqual([turn["ms"] for turn in self.tool_turns()], [90])
 
     def test_command_time_migration_keeps_old_receipts_and_protects_new_times(self):
         before, after = next(step[:2] for step in STEPS if step[2] is OPERATION_TIME_UP)
