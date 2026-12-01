@@ -3395,8 +3395,8 @@ async function copyOutcomeLink(id) {
   await copyLinkOnPage(link);
 }
 function copyLinkOnPage(link) {
-  const line = $('app-status');
-  return copyLinkWithNotice(link, { line, notice: status, current: () => !retired && $('app-status') === line });
+  const copyStatus = $('app-status');
+  return copyLinkWithNotice(link, { line: copyStatus, notice: status, current: () => !retired && $('app-status') === copyStatus });
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
 async function copyLink(topicId, messageId, say) {
