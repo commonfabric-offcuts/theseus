@@ -1254,6 +1254,7 @@ export class Reader {
     const sent = Number.isSafeInteger(source.sent_ms) ? [' · ', timeNode(source.sent_ms, document)] : [];
     // A message whose words were changed after it was sent says so (docs/message-edit.md).
     const message = source.source_ref.kind === 'message';
+    this.sourceBody.classList.toggle('message-source', message);
     const edit = editChangeMark(document, message && wasEdited(source), { struck: source.struck,
       shown: () => this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true,
       toggle: () => this.callbacks.toggleMessageChanges?.(source.source_ref.id, revisionOf(source)) });

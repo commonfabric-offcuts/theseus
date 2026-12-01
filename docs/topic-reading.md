@@ -374,9 +374,11 @@ punctuation shows it as written, and before anything else stays.
   cells a row, two or more rows of one width, at most one blank line between
   them; a row of another width ends it. A table drawn in box lines, as a
   terminal prints one, is kept as drawn, in a monospace block. A wide table
-  scrolls inside its own box, never the card or the page, under a finger as
-  under a trackpad; each cell keeps its words on one line up to a measure, so
-  a table wider than a phone scrolls rather than crushing to a word a line.
+  scrolls inside its own box under a finger or trackpad. At 760 px and wider,
+  message tables in the feed and Reader fill the available width, with a
+  compact label column and room for the other cells to wrap. Tables with many
+  columns keep a minimum width per column so they can scroll inside their box.
+  At smaller widths the columns fit the reading area and the words wrap.
   While more of it is off to one side, that edge fades, repainted as it
   scrolls or changes size. A row draws the cells it was written with; a row
   shorter than the widest ends in one empty cell across the rest. An
