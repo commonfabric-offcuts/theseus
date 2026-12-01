@@ -120,6 +120,24 @@ these facts from the original receipt (item 248). A changed batch has one
 does not advance that version. The regular operation journal retains the
 whole result for a retry of the same request.
 
+`dossier_selection` reads the state for the dossier set menu in one
+snapshot. Its arguments are `topic_id`, `message_ids` (1–100 distinct
+canonical roots), and an optional `tag_name` for a named tag action. Items
+are in request order. Each gives `message_id`, the latest visible member
+sequence as `through`, `starred`, the `stars` revision map, and its root's
+`star_revision`, `fold_revision`, `aside_revision` and `trash_revision`.
+With a requested tag, each also gives `tag_revision`, including the
+retained revision of a cleared assignment or zero for a new one.
+
+`unavailable` lists IDs Core could not admit as canonical roots in that
+topic. Unreadable, unknown, unsent and out-of-topic IDs have the same shape
+and give no metadata. Only the returned items count toward the tag summary.
+For a person, `tags` gives the reader's held tag names in the outcome with
+`key`, `name`, `applied_count` and a `state` of `all`, `some` or `none`.
+`at_tag_limit` counts admitted dossiers already holding 20 tags.
+`requested_tag` gives the normalized key and display name when requested.
+Tags are personal to human readers. The view records no change.
+
 `stack.batch_undo` (item 248) takes
 `target: {"topic_id": "t-…", "operation_id": "…"}`, empty args and the
 usual authority pair. The operation ID names the reader's committed
