@@ -160,6 +160,68 @@ try {
   } finally {
     await roles.close();
   }
+
+  const overlap = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const held = new Map();
+  try {
+    const first = 'menu198-delayed', second = 'menu198-next';
+    for (const [id, words] of [[first, 'First survey'], [second, 'Second survey']]) {
+      await control({ method: 'light_outcome', outcome: id, title: words });
+      let capture, finish, release;
+      const captured = new Promise(resolve => { capture = resolve; });
+      const finished = new Promise(resolve => { finish = resolve; });
+      const wait = new Promise(resolve => { release = resolve; });
+      held.set(id, { capture, captured, finish, finished, release, wait, used: false });
+    }
+    const page = await overlap.newPage();
+    page.setDefaultTimeout(10000);
+    await page.route('**/api/view', async route => {
+      const query = route.request().postDataJSON();
+      const id = query.args?.workspace_id, gate = held.get(id);
+      if (!gate || gate.used || query.name !== 'workspace_members' ||
+          new URL(page.url()).searchParams.get('workspace') !== id) return route.continue();
+      gate.used = true;
+      try {
+        const response = await route.fetch();
+        gate.capture();
+        await gate.wait;
+        await route.fulfill({ response });
+      } finally { gate.finish(); }
+    });
+    await page.goto(origin + '/?topic=t1');
+    await ready(page);
+    await openOutline(page, overlap, 1280, first);
+    const firstTeam = page.waitForRequest(request => {
+      if (!request.url().endsWith('/api/view')) return false;
+      const query = request.postDataJSON();
+      return query.name === 'workspace_members' && query.args.workspace_id === first;
+    });
+    await chooseRename(page, 1280);
+    await page.waitForURL(url => url.searchParams.get('workspace') === first);
+    await firstTeam;
+    await held.get(first).captured;
+    await openOutline(page, overlap, 1280, second);
+    const secondTeam = page.waitForRequest(request => {
+      if (!request.url().endsWith('/api/view')) return false;
+      const query = request.postDataJSON();
+      return query.name === 'workspace_members' && query.args.workspace_id === second;
+    });
+    await chooseRename(page, 1280);
+    await page.waitForURL(url => url.searchParams.get('workspace') === second && url.hash === '#act=outcome-rename');
+    await secondTeam;
+    await held.get(second).captured;
+
+    held.get(first).release();
+    await held.get(first).finished;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(new URL(page.url()).hash, '#act=outcome-rename', 'the retired first outcome leaves the second action in place');
+    held.get(second).release();
+    await checkEditor(page, 'Second survey');
+    report.overlap = { secondActionSurvived: true, secondEditorFocused: true };
+  } finally {
+    for (const gate of held.values()) gate.release();
+    await overlap.close();
+  }
 } finally {
   await browser?.close();
   fixture.stdin.end();

@@ -10,7 +10,7 @@ import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
-import { routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
+import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
 import { consumeMenuRoute, dossierMenuRoute } from '../web/menu-route.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { unstarDossier } from '../web/dossier-unstar.mjs';
@@ -350,6 +350,29 @@ test('863 actual startup consumes Rename before landing and cannot open it after
     assert.deepEqual(calls, lands ? ['consume', 'land', ['m-one', 'rename']] : ['consume', 'land']);
     assert.equal(parseRoute(url).act, undefined);
   }
+});
+
+test('198 a delayed outcome cannot consume the next outcome’s Rename arrival', () => {
+  const origin = 'https://fixture.invalid/';
+  const first = parseRoute(new URL('?workspace=w-first#act=outcome-rename', origin));
+  const second = parseRoute(new URL('?workspace=w-second#act=outcome-rename', origin));
+  const url = new URL('?workspace=w-second#act=outcome-rename', origin), calls = [];
+  const win = { location: url, history: { replaceState(_state, _title, href) { url.href = href; calls.push('consume'); } } };
+  const start = app.indexOf("    if (route.act === 'outcome-rename'");
+  const end = app.indexOf("    if (route.act === 'onboarding'", start);
+  const arrive = new Function('route', 'current', 'shell', 'routeKey', 'consumeMenuRoute', 'permitted', 'outcomeTitle', 'status', app.slice(start, end));
+  const run = (route, active) => arrive(route, () => active, { route: () => parseRoute(url) }, routeKey,
+    value => consumeMenuRoute(value, win), true, { edit() { calls.push(route.id); return true; } }, words => calls.push(words));
+
+  run(first, false);
+  run(first, true);
+  run(second, false);
+  assert.deepEqual(calls, [], 'a retired run or mismatched destination leaves the next arrival in place');
+  assert.equal(url.hash, '#act=outcome-rename');
+  run(second, true);
+  run(second, true);
+  assert.deepEqual(calls, ['consume', 'w-second']);
+  assert.equal(url.hash, '');
 });
 
 test('863 actual outcome arrival consumes its address before rechecking onboarding ownership', () => {
