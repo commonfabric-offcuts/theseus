@@ -5208,7 +5208,21 @@ async function initialize() {
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
     navigateTarget: (target, still) => { marks.leave(); if (!shell.go(target, still)) shell.leave(routeHref(target)); } });
-  await initializeInlineComposer();
+  const place = dossierPaging ? dossierPlace() : null;
+  const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
+  const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread && !hasSavedPlace &&
+    !notebookReturning() ? $('messages') : null;
+  try {
+    if (earlyFeed) {
+      // Paint the admitted first window while the composer checks saved writing.
+      earlyFeed.inert = true;
+      admitDossierPage(messageAnswer, dossierPaging, true);
+    }
+    await initializeInlineComposer();
+  } finally {
+    if (earlyFeed) earlyFeed.inert = false;
+  }
+  if (retired) return;
   syncCardReplies();
   // Every ordinary topic row, including the conversation; Build topics stay
   // in the right rail (item 297).
@@ -5277,8 +5291,8 @@ async function initialize() {
   shell.guard(() => registry.hasUnprotectedWriting);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
-  const place = dossierPaging ? dossierPlace() : null;
-  if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
+  if (earlyFeed) stackFeed?.arrange(); // Mount the feed's rail shelf at the usual point.
+  else if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   views.memoryPage(memoryAnswer, { initial: true });
   // What is drawn above the messages after they paint, in their column: the
@@ -5290,8 +5304,7 @@ async function initialize() {
   // card the page has already counted.
   const initialLanding = async () => {
     if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || notebookReturning()) return;
-    if (typeof place?.root === 'string' && Number.isFinite(place.offset) &&
-        await landAtDossierHeader(place.root, place.offset)) return;
+    if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset)) return;
     if (messageAnswer.oldest_unread)
       await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id);
   };
