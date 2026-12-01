@@ -136,15 +136,15 @@ async function verify(context, facts, run) {
   await reply.focus();
   const status = dossier.locator('#inline-dossier-reply-state');
   const target = dossier.locator('#inline-dossier-reply-target');
-  const send = dossier.getByRole('button', { name: 'Send reply', exact: true });
-  const shortcut = send.locator('span[aria-hidden=true]');
-  assert.equal(await shortcut.textContent(), '⌘↵');
-  assert.equal(await shortcut.isVisible(), run.width === 1280);
-  if (run.width === 390) assert.ok((await send.boundingBox()).height >= 44);
+  const send = dossier.locator('.sheet-dossier-reply button[type=submit]');
   await page.waitForFunction(() => {
     const field = document.querySelector('.sheet-dossier-reply textarea');
     return field && !field.readOnly;
   });
+  const shortcut = send.locator('span[aria-hidden=true]');
+  assert.equal(await shortcut.textContent(), '⌘↵');
+  assert.equal(await shortcut.isVisible(), run.width === 1280);
+  if (run.width === 390) assert.ok((await send.boundingBox()).height >= 44);
   await target.filter({ hasText: /north gate was shut early/ }).waitFor();
   assert.equal(await reply.evaluate(field => field.ownerDocument.activeElement === field), true);
   await reply.fill('Thanks, I’ll check');
@@ -216,7 +216,14 @@ async function verify(context, facts, run) {
     }
     await status.getByText('The reply’s message is unavailable. Saved writing is kept.', { exact: true }).waitFor();
     assert.equal(await reply.inputValue(), words);
-    assert.equal(await dossier.getByRole('button', { name: 'Send reply' }).isDisabled(), true);
+    assert.equal(await send.isDisabled(), true);
+    assert.equal(await send.isVisible(), false);
+    const open = dossier.getByRole('link', { name: 'Open in Conversation', exact: true });
+    await open.waitFor();
+    assert.ok(await open.evaluate(link => {
+      const edge = link.getBoundingClientRect().right;
+      return Math.abs(edge - link.closest('form').getBoundingClientRect().right) <= 1;
+    }), 'the Conversation link occupies the right edge when the reply is unavailable');
     assert.ok(writes.every(request => request.kind !== 'submission.prepare' && request.kind !== 'message.send'));
     assert.deepEqual(run.errors, []);
     return;
