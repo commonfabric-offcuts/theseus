@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, engine = 'chromium'] = process.argv.slice(2);
+assert.ok(output && ['chromium', 'webkit'].includes(engine));
+await mkdir(output, { recursive: true });
+const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
+const makeStands = (prefix, title = 'Show tags 🧭') => execFileSync('/usr/bin/python3', ['-B', '-c', `
+from aim_next.release_chart import update_stands
+from sys import argv
+row = {'release': 191, 'deployed_ms': 1800000000000, 'gap_minutes': 14.25,
+       'median_10_minutes': 11, 'lead_minutes': 22, 'items': [
+           {'number': 200, 'title': argv[2], 'first_build_ms': None, 'review_rounds': 3}]}
+chart = dict(version=4, kind='dev_releases', gap_cap_minutes=60, lead_cap_minutes=120,
+             releases=[row], projected_at_ms=1800000000000, projected=[])
+print(update_stands(argv[1], chart) + '\\n\\nKeep the closing prose.')
+`, prefix, title], { encoding: 'utf8' }).trimEnd();
+
+let browser;
+try {
+  const { origin, actor } = await control({ method: 'ready' });
+  const view = (name, args) => control({ method: 'agent_view', actor, name, args });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
+    const phone = width === 390, label = width + '-' + colorScheme, topic = 'chart-quote-' + label;
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Release chart quote' }] });
+    const source = await control({ method: 'agent_message', source: 'topic', sender: 'aim-core', join: true,
+      operation_id: topic + '-root', topic_id: topic, body: 'A dossier with a release chart.', addressees: [actor], intent: 'tell',
+      divergence_reason: 'Independent release chart quote fixture.' });
+    assert.equal(source.status, 'committed', JSON.stringify(source));
+    const root = source.result.message_id, stands = makeStands('🧭 Check the opening prose.');
+    const writeCover = async (body, operation_id) => {
+      const result = await control({ method: 'stack_act', kind: 'stack.cover', sender: 'aim-core', message_id: root,
+        operation_id, args: { stands: body } });
+      assert.equal(result.status, 'committed', JSON.stringify(result));
+      return result.result.cover_revision;
+    };
+    const revision = await writeCover(stands, topic + '-cover');
+    const passage = stands.split('\nRelease passages\n')[1].split('\n')[0];
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
+      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone });
+    try {
+      const page = await context.newPage(), faults = [], quoteReplies = [], reads = [];
+      page.setDefaultTimeout(7000);
+      page.on('pageerror', error => faults.push(error.message));
+      page.on('request', request => {
+        if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON()?.name);
+      });
+      await page.goto(origin + '/?topic=' + topic);
+      const general = page.locator('#new-message-sheet[open]');
+      const dossier = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
+      const words = dossier.locator('.cover-stands');
+      const [gap, lead] = [words.locator('figure').nth(0), words.locator('figure').nth(1)];
+      const point = plot => plot.locator('[data-release="191"]');
+      const composer = dossier.locator(`#reply-${root}-composer`);
+      const field = composer.locator(`#reply-${root}-writing-body`);
+      const send = composer.locator(`#reply-${root}-send`);
+      await page.locator('body[data-ready=true]').waitFor();
+      await point(gap).waitFor();
+      assert.equal(await point(gap).getAttribute('aria-label'), passage);
+      assert.equal(await point(lead).getAttribute('aria-label'), passage);
+      assert.equal(await point(gap).count(), 1);
+
+      const sendQuote = async (excerpt, label) => {
+        const opening = '> ' + excerpt + '\n\n';
+        await field.waitFor();
+        assert.equal(await field.inputValue(), opening);
+        assert.equal(await general.count(), 0);
+        await field.press('End');
+        await field.pressSequentially(label);
+        if (phone) await send.tap();
+        else await send.click();
+        const card = dossier.locator('.message-card').filter({ hasText: label });
+        await card.waitFor();
+        let id;
+        for (let attempt = 0; attempt < 60 && !id; attempt++) {
+          const result = await view('topic_messages', { topic_id: topic, direction: 'before', limit: 50 });
+          id = result.items.find(item => item.body?.endsWith(label))?.id;
+          if (!id) await page.waitForTimeout(100);
+        }
+        assert.ok(id, 'the inline reply is committed');
+        const saved = await view('source', { source_ref: { kind: 'message', id } });
+        const offset = Array.from(stands.slice(0, stands.indexOf(excerpt))).length;
+        assert.equal(saved.reply_to, root);
+        assert.equal(saved.body, opening + label);
+        assert.deepEqual(saved.quotes, [{ source: { kind: 'cover', id: root, revision, part: 'stands' },
+          excerpt, start: offset, end: offset + Array.from(excerpt).length, section: 'Where it stands' }]);
+        quoteReplies.push({ id, words: saved.quotes });
+      };
+      const drag = async (host, text) => {
+        const edges = await host.evaluate((element, text) => {
+          const node = [...element.childNodes].find(child => child.nodeType === 3 && child.data.includes(text));
+          if (!node) throw Error('Missing literal passage');
+          const index = node.data.indexOf(text);
+          return [index, index + text.length].map(offset => {
+            const range = document.createRange();
+            range.setStart(node, offset); range.collapse(true);
+            const box = range.getBoundingClientRect();
+            return { x: box.left, y: box.top + box.height / 2 };
+          });
+        }, text);
+        await page.mouse.move(edges[0].x + 1, edges[0].y);
+        await page.mouse.down();
+        await page.mouse.move(edges[1].x - 1, edges[1].y, { steps: 15 });
+        await page.mouse.up();
+        assert.equal(await page.evaluate(() => getSelection().toString()), text);
+        await page.keyboard.press('Enter');
+      };
+
+      if (phone) {
+        await point(lead).tap();
+        const quote = lead.getByRole('button', { name: 'Quote', exact: true });
+        await quote.waitFor();
+        await page.screenshot({ path: join(output, label + '-touch-quote.png') });
+        await quote.tap();
+        await sendQuote(passage, 'Touch preserved this release.');
+      } else {
+        await point(gap).hover();
+        await gap.locator('.chart-readout').filter({ hasText: passage }).waitFor();
+        await page.screenshot({ path: join(output, label + '-hover-release.png') });
+        await page.keyboard.press('Enter');
+        await sendQuote(passage, 'Hover preserved this release.');
+
+        await point(lead).click();
+        const readout = lead.locator('.chart-readout');
+        await readout.scrollIntoViewIfNeeded();
+        await drag(readout, 'Lead time 22 min');
+        await sendQuote('Lead time 22 min', 'Selection preserved release detail.');
+
+        await words.scrollIntoViewIfNeeded();
+        await drag(words, 'closing prose');
+        await sendQuote('closing prose', 'Selection preserved the surrounding prose.');
+      }
+
+      const next = await writeCover(makeStands('The chart was refreshed.', 'Updated item wording'), topic + '-refresh');
+      assert.equal(next, revision + 1);
+      await words.filter({ hasText: 'The chart was refreshed.' }).waitFor();
+      assert.match(await point(gap).getAttribute('aria-label'), /Updated item wording/);
+      for (const reply of quoteReplies) {
+        const historical = await view('source', { source_ref: { kind: 'message', id: reply.id } });
+        assert.deepEqual(historical.quotes, reply.words);
+      }
+      const oldFormat = stands.replace(/\nRelease passages\n[^\n]+/, '');
+      await writeCover(oldFormat, topic + '-legacy');
+      await words.filter({ hasText: 'Check the opening prose.' }).waitFor();
+      assert.match(await point(gap).getAttribute('aria-label'), /Release 191.*Lead time 22 min/);
+      assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
+      assert.equal(reads.includes('releases'), false);
+      assert.deepEqual(faults, []);
+      report.cases.push({ width, colorScheme, quoteReplies });
+      console.log('PASS', engine, label);
+    } finally {
+      await context.close();
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  report.fixtureExit = await exit;
+  report.fixtureErrors = errors();
+  await writeFile(join(output, 'chart-quotes.json'), JSON.stringify(report, null, 2) + '\n');
+}
+assert.equal(report.cases.length, 4);
+assert.deepEqual(report.fixtureExit, { code: 0, signal: null });
+assert.equal(report.fixtureErrors, '');

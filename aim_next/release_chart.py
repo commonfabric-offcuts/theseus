@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from bisect import bisect_left, bisect_right
+from datetime import datetime, timezone
 from itertools import islice
 from math import floor
 from statistics import median
@@ -23,6 +24,7 @@ MAX_DATE_MS = 8_640_000_000_000_000
 MAX_SAFE_ID = (1 << 53) - 1
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
+PASSAGES = '\nRelease passages\n'
 
 
 def _recent_releases(view):
@@ -103,8 +105,44 @@ def _chart_json(value):
     return words.replace('  ', r'\u0020\u0020')
 
 
+def _minutes(value):
+    return 'unavailable' if value is None else f'{value:.2f}'.rstrip('0').rstrip('.') + ' min'
+
+
+def _time(ms):
+    try:
+        return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+    except (OverflowError, OSError, ValueError):
+        return f'{ms} ms since the Unix epoch'
+
+
+def _release_passage(row, predicted):
+    fields = [f"Release {row['release']}", f"Live {_time(row['deployed_ms'])}"]
+    if predicted is not None:
+        difference = (row['deployed_ms'] - predicted) / MINUTE_MS
+        result = 'on time' if difference == 0 else f'{_minutes(abs(difference))} {"late" if difference > 0 else "early"}'
+        fields.extend((f'Predicted {_time(predicted)}', result))
+    fields.extend((f"Since previous release {_minutes(row.get('gap_minutes'))}",
+                   f"Lead time {_minutes(row.get('lead_minutes'))}"))
+    rounds = [item.get('review_rounds') for item in row['items']]
+    if not rounds or None in rounds:
+        fields.append('Audit: history unavailable')
+    elif max(rounds) == 1:
+        fields.append('Audit: passed first time')
+    else:
+        fields.append(f'Audit: {max(rounds)} rounds')
+    items = ' · '.join(f"#{item['number']} {item.get('title', '')}".strip() for item in row['items'])
+    items = ' '.join(items.split())
+    fields.append((items[:149].rstrip() + '…' if len(items) > 150 else items) or 'No pipeline items')
+    return ' · '.join(fields)
+
+
 def _chart_fence(data):
-    return '```theseus-chart\n' + _chart_json(data) + '\n```'
+    words = _chart_json(data)
+    if data['version'] == 4:
+        predictions = data['release_predictions']
+        words += PASSAGES + '\n'.join(_release_passage(row, predictions.get(str(row['release']))) for row in data['releases'])
+    return '```theseus-chart\n' + words + '\n```'
 
 
 def _compact_item_numbers(items):
@@ -227,7 +265,8 @@ def _parts(stands):
 
 def _previous_chart(fence):
     try:
-        chart = json.loads('\n'.join(fence.splitlines()[1:-1]))
+        payload = '\n'.join(fence.splitlines()[1:-1])
+        chart = json.loads(payload.partition(PASSAGES)[0])
     except (ValueError, RecursionError):
         return {}
     return chart if isinstance(chart, dict) and chart.get('version') in (3, 4) else {}

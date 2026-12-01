@@ -5,6 +5,7 @@ import { passageAt } from './feed-passages.mjs';
 import { drawnText, sourcePosition } from './message-format.mjs';
 import { LightTableRows } from './light-table-rows.mjs';
 import { observePointerLight, pointerLight } from './pointer-light.mjs';
+import { releaseChartQuoteSpan } from './release-chart.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 
 const FIELD = '[data-cover-quote-part]';
@@ -26,6 +27,12 @@ function selectionSection(words, range) {
 }
 
 function pointed(words, target, doc, x, y) {
+  const chart = releaseChartQuoteSpan(target);
+  if (chart && !target.closest('.release-chart-quote')) {
+    const range = doc.createRange();
+    range.selectNodeContents(chart.readout);
+    return { span: chart.span, range };
+  }
   if (target.closest(CONTROL + ',a[href]')) return null;
   const span = coverPeekSpan(words);
   if (span) {
@@ -43,6 +50,9 @@ function selected(words, doc) {
   const selection = doc.getSelection();
   if (selection?.rangeCount !== 1 || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
+  const startReadout = element(range.startContainer)?.closest('.chart-readout');
+  const endReadout = element(range.endContainer)?.closest('.chart-readout');
+  if (startReadout !== endReadout) return null;
   if (!words.contains(range.startContainer) || !words.contains(range.endContainer) ||
       [...words.querySelectorAll(CONTROL)].some(control => range.intersectsNode(control))) return null;
   const body = drawnText(words), start = sourcePosition(range.startContainer, range.startOffset);
@@ -67,6 +77,17 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     doc.getSelection()?.removeAllRanges();
     return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section });
   };
+  const quoteChart = target => {
+    const chart = releaseChartQuoteSpan(target), words = entryOf(target);
+    const source = words && coverQuoteSource(words);
+    if (!chart || !source || !host.contains(words) || !available(source)) return false;
+    choose(words, { ...chart.span, section: fieldNames.stands });
+    return true;
+  };
+  host.addEventListener('click', event => {
+    const button = element(event.target)?.closest('.release-chart-quote');
+    if (button && quoteChart(button)) event.stopPropagation();
+  });
 
   new DossierSelectionQuote({ host, template, entryOf, selected: words => selected(words, doc),
     eligible: (_id, words) => {
@@ -163,14 +184,25 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
   doc.addEventListener('keydown', event => {
     const returning = event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     const copying = copyKey(event, mac);
+    const target = element(event.target);
     if ((!returning && !copying) || event.defaultPrevented || event.isComposing || event.repeat ||
-        !available() || !uncovered() || element(event.target)?.closest(RETURN_CONTROL)) return;
+        !available() || !uncovered()) return;
+    if (returning && target?.closest('.release-chart-stop') && quoteChart(target)) {
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
+    if (target?.closest(RETURN_CONTROL)) return;
     const selection = doc.getSelection(), words = entryOf(selection?.anchorNode);
     const field = returning && words && host.contains(words) && coverQuoteSource(words);
     const picked = field && selected(words, doc);
     const source = lit && coverQuoteSource(lit.words);
     const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
       available(source) && host.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
+    // The plot already indicates the pointed release. Return can use its
+    // stored passage even when a browser cannot paint a text highlight.
+    if (returning && !field && !hover && selection?.isCollapsed !== false && pointerLight(doc) &&
+        host.querySelector('.dev-release-charts') && quoteChart(host.querySelector('.release-chart-stop:hover'))) {
+      event.preventDefault(); event.stopImmediatePropagation(); return;
+    }
     if (!field && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (picked) choose(words, picked);

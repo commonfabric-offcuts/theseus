@@ -1,7 +1,12 @@
+import { literalTextAt } from './message-format.mjs';
+
 const NS = 'http://www.w3.org/2000/svg';
 const MAX_RELEASES = 40;
 const MAX_PROJECTED = 10;
 const MAX_SOURCE = 32000;
+const PASSAGES = /\r?\nRelease passages\r?\n/;
+const quoteSpans = new WeakMap();
+export const releaseChartQuoteSpan = target => quoteSpans.get(target?.closest?.('.release-chart-stop,.chart-readout,.release-chart-quote'));
 const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
 const BAR_WIDTH = 22, PREDICTION_WIDTH = BAR_WIDTH + 8;
 let hatchNumber = 0;
@@ -66,9 +71,9 @@ function validPredictions(data) {
 }
 
 export function parseReleaseChart(source) {
-  if (source.length > MAX_SOURCE) return null;
+  if (source.length > MAX_SOURCE && [...source].length > MAX_SOURCE) return null;
   let data;
-  try { data = JSON.parse(source); } catch { return null; }
+  try { data = JSON.parse(source.split(PASSAGES, 1)[0]); } catch { return null; }
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
   if (data?.version >= 3) fields.push('projected_at_ms', 'projected');
   if (data?.version === 4) fields.push('first_predictions', 'release_predictions');
@@ -99,6 +104,19 @@ export function parseReleaseChart(source) {
   }
   if (data.version === 4 && !validPredictions(data)) return null;
   return data;
+}
+
+function savedPassages(source, offset, rows) {
+  const marker = PASSAGES.exec(source);
+  if (!marker) return new Map();
+  const start = marker.index + marker[0].length;
+  const lines = [...source.slice(start).matchAll(/[^\r\n]+/g)];
+  if (lines.length !== rows.length ||
+      lines.some(([text], i) => !text.startsWith(`Release ${rows[i].release} · `) || [...text].length > 400)) return new Map();
+  return new Map(lines.map((line, i) => {
+    const text = line[0], at = (offset ?? 0) + start + line.index;
+    return [String(rows[i].release), { start: at, end: at + text.length, text }];
+  }));
 }
 
 function svg(doc, name, attrs, text) {
@@ -159,11 +177,29 @@ function paintLabel(doc, line, label, projected) {
   line.replaceChildren(prefix, label.slice(prefix.textContent.length));
 }
 
-function trackMark(doc, chart, readout) {
+function trackMark(doc, chart, readout, passages, button) {
   const mark = node => node?.closest?.('[data-release], [data-projected]');
-  let hovered = null, focused = null, chosen = null;
+  let hovered = null, focused = null, chosen = null, shown = null;
+  if (button) for (const point of chart.querySelectorAll('[data-release]')) {
+    const span = passages.get(point.getAttribute('data-release'));
+    if (span) quoteSpans.set(point, { span, readout });
+  }
   const show = () => {
     const active = hovered ?? focused ?? chosen;
+    if (active === shown) return;
+    shown = active;
+    const saved = quoteSpans.get(active);
+    quoteSpans.delete(readout);
+    if (button) {
+      button.hidden = !saved;
+      quoteSpans.delete(button);
+    }
+    if (saved) {
+      quoteSpans.set(readout, saved);
+      quoteSpans.set(button, saved);
+      readout.replaceChildren(literalTextAt(doc, saved.span.text, saved.span.start));
+      return;
+    }
     const label = active?.getAttribute('aria-label') ?? '';
     paintLabel(doc, readout, label, active && active.getAttribute('data-projected') !== null);
   };
@@ -382,7 +418,7 @@ function gapLegend(doc, forecast, hasPredictions) {
   return legend;
 }
 
-export function releaseChart(source, doc) {
+export function releaseChart(source, doc, offset = null) {
   const data = parseReleaseChart(source);
   const wrapper = doc.createElement('span');
   wrapper.className = 'dev-release-charts';
@@ -394,7 +430,8 @@ export function releaseChart(source, doc) {
   }
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
-  const labels = rows.map((row, index) => releaseLabel(row, rounds?.[index]));
+  const passages = savedPassages(source, offset, rows);
+  const labels = rows.map((row, index) => passages.get(String(row.release))?.text ?? releaseLabel(row, rounds?.[index]));
   let forecast = null;
   if (data.projected?.length) {
     const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms);
@@ -423,7 +460,8 @@ export function releaseChart(source, doc) {
     frames.push(plotBox);
     const readoutArea = doc.createElement('div');
     readoutArea.className = 'release-chart-readout';
-    readoutArea.setAttribute('aria-hidden', 'true');
+    const quotable = offset !== null && passages.size > 0;
+    if (!quotable) readoutArea.setAttribute('aria-hidden', 'true');
     const labelSpace = doc.createElement('div');
     labelSpace.className = 'release-chart-label-space';
     for (const [index, label] of [...labels, ...(forecast?.labels ?? [])].entries()) {
@@ -434,7 +472,15 @@ export function releaseChart(source, doc) {
     const readout = doc.createElement('p');
     readout.className = 'chart-readout';
     readoutArea.append(labelSpace, readout);
-    trackMark(doc, chart, readout);
+    const button = quotable ? doc.createElement('button') : null;
+    if (button) {
+      button.type = 'button';
+      button.className = 'release-chart-quote';
+      button.textContent = 'Quote';
+      button.hidden = true;
+      readoutArea.append(button);
+    }
+    trackMark(doc, chart, readout, passages, button);
     card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast, rows.some(row => row.prediction_ms !== undefined)));
     if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));

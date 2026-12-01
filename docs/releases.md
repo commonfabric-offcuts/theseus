@@ -379,3 +379,11 @@ lists its item numbers and inclusive ranges. Once a release ships,
 its history row uses the latest of its members’ first predictions, when
 available. Refreshes that only advance the forecast timestamp skip the write.
 Charts still display fences in versions 1 to 3.
+
+New chart covers keep one plain release passage per history row after the
+`Release passages` line in the same fence. The chart and its passages come
+from the same snapshot and are trimmed together to fit the cover. Both plots
+use the same stored passage. Hover a release and press Return, select part of
+its readout, or tap the release and choose Quote. The reply keeps the saved
+cover revision and the exact selected source words. Earlier chart fences
+without saved passages still display.
