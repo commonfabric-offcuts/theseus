@@ -26,7 +26,8 @@ function geometry(node) {
 
 async function verify(page, facts, key, scenario) {
   page.setDefaultTimeout(10000);
-  await page.goto(facts.origin + '/?workspace=w1');
+  const fromTopic = scenario === 'thumbs-topic';
+  await page.goto(facts.origin + (fromTopic ? '/?topic=t1' : '/?workspace=w1'));
   await page.locator('body[data-ready=true]').waitFor();
   await verifyPencilBuild(page, build);
   const sheet = page.locator('#new-message-sheet');
@@ -131,7 +132,7 @@ async function verify(page, facts, key, scenario) {
     return result.result.message_id;
   }
 
-  if (scenario === 'thumbs') {
+  if (scenario === 'thumbs' || fromTopic) {
     const words = 'The coordinator confirmed the readings.';
     const id = await reply('thumb-source', words);
     const card = scroll.locator('article').filter({ hasText: words });
@@ -182,7 +183,41 @@ async function verify(page, facts, key, scenario) {
     assert.equal(await chip.getAttribute('title'), await chip.getAttribute('aria-label'));
     if (!phone) assert.equal(await chip.evaluate(node => node === document.activeElement), true);
     if (output) await page.screenshot({ path: output + '/' + key + '-thumb-count.png', animations: 'disabled' });
+
+    if (phone && key.startsWith('chromium-')) {
+      assert.equal(await chip.evaluate(node => Boolean(node.closest('#messages'))), fromTopic);
+      await chip.scrollIntoViewIfNeeded();
+      const { x, y, width, height } = await chip.boundingBox();
+      const point = { x: x + width / 2, y: y + height / 2 };
+      const touch = await page.context().newCDPSession(page);
+      const readReactions = () => facts.api.view('reactions', { message_id: id });
+      const before = await readReactions();
+      const writes = [];
+      const track = req => { if (req.url().endsWith('/api/command') && req.postDataJSON()?.kind === 'message.thumb') writes.push(req); };
+      const names = sheet.locator('.reaction-names-popover');
+      page.on('request', track);
+      try {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        try {
+          await names.waitFor({ timeout: 2500 });
+          assert.match(await names.innerText(), /Thumbs-up:.*you/);
+          assert.match(await names.innerText(), /fixture-other-person/);
+          if (output) await page.screenshot({ path: output + '/' + key + '-thumb-hold.png', animations: 'disabled' });
+        } finally {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        }
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.deepEqual((await readReactions()).reactions, before.reactions);
+        assert.equal(writes.length, 0, 'a hold and release sends no thumbs-up command');
+        assert.equal(await chip.getAttribute('aria-pressed'), 'true');
+      } finally {
+        page.off('request', track);
+        await touch.detach();
+      }
+    }
+
     await press(false);
+    await sheet.locator('.reaction-names-popover').waitFor({ state: 'detached' });
     assert.equal(await chip.locator('.reaction-number').textContent(), '1');
     assert.match(await chip.getAttribute('title'), /^Thumbs-up: fixture-other-person\./);
     await external('their-unthumb', false);
@@ -420,10 +455,13 @@ try {
         const phone = width <= 390;
         const theme = (name === 'webkit') === phone ? 'light' : 'dark';
         const scenarios = width === 320 ? ['open'] : ['open', 'thumbs', 'focus', 'normal', 'retry', 'split'];
-        for (const scenario of scenarios.filter(scenario => !regression || scenario === regression)) {
+        if (width === 390 && name === 'chromium') scenarios.push('thumbs-topic');
+        for (const scenario of scenarios.filter(scenario => !regression || scenario === regression ||
+          regression === 'thumbs' && scenario === 'thumbs-topic')) {
+          const colorScheme = scenario === 'thumbs-topic' ? 'light' : theme;
           const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: phone,
-            colorScheme: theme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
-          const key = name + '-' + width + '-' + theme + (scenario === 'normal' ? '' : '-' + scenario);
+            colorScheme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
+          const key = name + '-' + width + '-' + colorScheme + (scenario === 'normal' ? '' : '-' + scenario);
           try { await verify(await context.newPage(), facts, key, scenario); }
           finally { await context.close(); }
           console.log(name + ' ' + width + ' ' + scenario + ' passed');

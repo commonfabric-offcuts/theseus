@@ -5101,11 +5101,6 @@ async function initialize() {
     eligible: (id, entry) => !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed &&
       !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
-  // The hold consumes its touch click before MessageMenu handles a tap.
-  const cancelThumbHold = menuDoor($('messages'), target => target.closest('[data-thumb-chip]'), chip => {
-    if (chip.dataset.thumbNames) noteAt(chip, 'Thumbs-up: ' + chip.dataset.thumbNames, document, 'reaction-names-popover');
-  }, { context: false });
-  window.addEventListener('pagehide', cancelThumbHold);
   menu = new MessageMenu({ host: $('messages'), acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
     editChoice: (item, card) => messageMenuItems(item, null, card).find(choice => choice.label === 'Edit'),
@@ -6423,6 +6418,12 @@ async function initializeCreationPage(route) {
   await reload();document.body.dataset.ready='true';
 }
 window.addEventListener('pageshow', event => { if (event.persisted) shell.leave(); });
+// The feed and the pencil sheet share one hold, even when the sheet moves out
+// of the feed. Its capture handler consumes the hold's click before either tap.
+const cancelThumbHold = menuDoor($('main'), target => target.closest('[data-thumb-chip]'), chip => {
+  if (chip.dataset.thumbNames) noteAt(chip, 'Thumbs-up: ' + chip.dataset.thumbNames, document, 'reaction-names-popover');
+}, { context: false });
+window.addEventListener('pagehide', cancelThumbHold);
 // Every shown time follows the viewer's day: at midnight today's "4:40 AM"
 // becomes "Yesterday 4:40 AM", with a topic's list held where the reader was.
 const stopDays = watchDays({ doc: document, win: window, repaint: () => registry ? keepListAnchor(() => repaintTimes(document)) : repaintTimes(document) });
