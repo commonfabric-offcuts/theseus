@@ -8,7 +8,7 @@ import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const build = pencilBuild(['sheet-dossier.mjs', 'sheet-dossier-reply.mjs', 'sheet-dense.css']);
+const build = pencilBuild(['inline-composer.mjs', 'sheet-dossier.mjs', 'sheet-dossier-reply.mjs', 'sheet-dense.css']);
 const output = process.argv[2];
 const png = await readFile(new URL('fixtures/media/one.png', import.meta.url));
 const question = 'Could you check the weather station notes?';
@@ -49,7 +49,11 @@ async function verify(page, facts, key, scenario) {
   await replyField.waitFor();
   await target.filter({ hasText: question }).waitFor();
   assert.equal(await composer.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
-  assert.equal(await replyField.evaluate(field => field === document.activeElement), false, 'opening the reply does not steal focus');
+  const waitForReplyFocus = () => page.waitForFunction(() => {
+    const field = document.querySelector('.sheet-dossier-reply textarea');
+    return field && field === document.activeElement && !field.readOnly && field.value === '';
+  });
+  await waitForReplyFocus();
 
   async function reply(name, body) {
     const result = await control({ method: 'agent_message', operation_id: key + '-' + name, topic_id: facts.topic,
@@ -65,6 +69,38 @@ async function verify(page, facts, key, scenario) {
       sender: 'person', whole_topic: true, body, post_args: {} });
     assert.equal(result.status, 'committed', JSON.stringify(result));
     return result.result.message_id;
+  }
+
+  if (scenario === 'focus') {
+    const dots = scroll.getByRole('img', { name: 'Waiting for a reply', exact: true });
+    const rootCard = scroll.locator('article').filter({ hasText: question });
+    await rootCard.getByRole('img', { name: 'Waiting for a reply', exact: true }).waitFor();
+    assert.equal(await dots.count(), 1);
+    assert.equal(await dots.locator('span').count(), 3);
+    const animation = await dots.locator('span').first().evaluate(dot => getComputedStyle(dot).animationName);
+    assert.equal(animation, key.includes('-390-') ? 'none' : 'item-waiting');
+    if (output) await page.screenshot({ path: output + '/' + key + '-waiting.png', animations: 'disabled' });
+
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'New message', exact: true }).click();
+    await sheet.getByRole('tab', { name: 'Conversation', exact: true }).waitFor();
+    await waitForReplyFocus();
+
+    const later = 'The morning readings are ready for review.';
+    await replyField.fill(later);
+    await composer.getByRole('button', { name: 'Send reply', exact: true }).click();
+    await composer.getByText('Reply sent', { exact: true }).waitFor();
+    await waitForReplyFocus();
+    await scroll.locator('article').filter({ hasText: later }).getByRole('img', { name: 'Waiting for a reply', exact: true }).waitFor();
+    assert.equal(await dots.count(), 1);
+
+    const words = 'I’ll check the readings this morning.';
+    await reply('focus-arrival', words);
+    await scroll.getByText(words, { exact: true }).waitFor();
+    await dots.waitFor({ state: 'detached' });
+    await waitForReplyFocus();
+    return;
   }
 
   if (scenario === 'retry') {
@@ -248,9 +284,9 @@ try {
     try {
       for (const width of [390, 1280]) {
         const theme = (name === 'webkit') === (width === 390) ? 'light' : 'dark';
-        for (const scenario of regression ? [regression] : ['normal', 'retry', 'split']) {
+        for (const scenario of regression ? [regression] : ['focus', 'normal', 'retry', 'split']) {
           const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width === 390,
-            colorScheme: theme, reducedMotion: 'reduce' });
+            colorScheme: theme, reducedMotion: scenario === 'focus' && width === 1280 ? 'no-preference' : 'reduce' });
           const key = name + '-' + width + '-' + theme + (scenario === 'normal' ? '' : '-' + scenario);
           try { await verify(await context.newPage(), facts, key, scenario); }
           finally { await context.close(); }

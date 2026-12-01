@@ -94,8 +94,24 @@ export class SheetDossierReply {
   get editingField() { return !this.form.hidden && !this.host.hidden ? this.field : null; }
   get needsSourceCheck() { return ['checking', 'unconfirmed'].includes(this.choice?.sourceState); }
 
+  focusWhenReady() {
+    this.focusOrigin = this.field.ownerDocument.activeElement;
+    this.paintFocus();
+  }
+
+  paintFocus() {
+    if (!this.focusOrigin) return;
+    if (!this.current() || this.field.ownerDocument.activeElement !== this.focusOrigin) {
+      this.focusOrigin = null;
+    } else if (this.editingField && !this.field.readOnly) {
+      this.focusOrigin = null;
+      this.field.focus({ preventScroll: true });
+    }
+  }
+
   reset(posted) {
     this.posted = posted;
+    this.focusOrigin = null;
     this.choice = this.follower = this.followFailure = this.retargeting = null;
     this.sentWords = '';
     this.composing = false;
@@ -207,6 +223,7 @@ export class SheetDossierReply {
       (written(editor.draft) ? registry.status(editor) : this.sentWords));
     if (this.status.textContent !== words) this.status.textContent = words;
     this.paintImages(choice, active);
+    this.paintFocus();
     if (current) this.followLatest();
   }
 
