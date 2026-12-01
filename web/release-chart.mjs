@@ -6,9 +6,12 @@ const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
 const BAR_WIDTH = 22, PREDICTION_WIDTH = BAR_WIDTH + 8;
 let hatchNumber = 0;
 const minutes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const approximateTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const liveTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// The chart's 44-pixel columns leave room for local hours and minutes.
+// The projection stamp and each stop's readout use the full local time.
+const axisTime = time => clock.formatToParts(time).filter(part => part.type !== 'dayPeriod')
+  .map(part => part.value).join('').trim();
 
 const objectWith = (value, keys) => value !== null && typeof value === 'object' &&
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -118,7 +121,7 @@ function releaseLabel(row, rounds) {
     const difference = (row.deployed_ms - row.prediction_ms) / 60000;
     const result = difference === 0 ? 'on time' :
       `${inMinutes(Math.abs(difference))} ${difference > 0 ? 'late' : 'early'}`;
-    prediction = ` · Predicted ~${approximateTime.format(row.prediction_ms)} · ${result}`;
+    prediction = ` · Predicted ~${clock.format(row.prediction_ms)} · ${result}`;
   }
   let audit = '';
   if (rounds === null) audit = ' · Audit: history unavailable';
@@ -131,7 +134,7 @@ function projectedLabel(row, time) {
   const items = row.item_numbers ? row.item_numbers.map(value => Array.isArray(value) ?
     `#${value[0]}–#${value[1]}` : `#${value}`).join(', ') :
     row.items.map(item => `#${item.number} ${item.title} · ${item.size ?? 'unsized'}`).join(' · ');
-  return `Projected · ${items} · about ${approximateTime.format(time)} · projected gap ${inMinutes(row.gap_minutes)}`;
+  return `Projected · ${items} · about ${clock.format(time)} · projected gap ${inMinutes(row.gap_minutes)}`;
 }
 
 function holdPattern(doc, chart) {
@@ -226,7 +229,7 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
         y: y(Math.max(0, gap)) - 2, width: PREDICTION_WIDTH, height: 4, 'aria-hidden': 'true' }));
     }
     point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' }, String(row.release)),
-      svg(doc, 'text', { class: 'chart-label muted', x, y: BOTTOM + 26, 'text-anchor': 'middle' }, clock.format(row.deployed_ms)));
+      svg(doc, 'text', { class: 'chart-label muted', x, y: BOTTOM + 26, 'text-anchor': 'middle' }, axisTime(row.deployed_ms)));
     if (held) {
       const center = BOTTOM + 38;
       point.append(svg(doc, 'circle', { class: 'release-chart-round-ring', cx: x, cy: center, r: 7, 'aria-hidden': 'true' }),
@@ -253,7 +256,7 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
       point.append(svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' },
         `#${number}`),
       svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 26, 'text-anchor': 'middle' },
-        `~${clock.format(forecast.times[index])}`));
+        `~${axisTime(forecast.times[index])}`));
       chart.append(point);
     });
     chart.append(svg(doc, 'line', { class: 'release-chart-forecast-boundary', x1: boundary, x2: boundary, y1: 0, y2: height,

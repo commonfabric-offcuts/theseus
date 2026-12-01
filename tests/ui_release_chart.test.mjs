@@ -223,20 +223,20 @@ test('projected columns share the release axis and use the clamped forecast time
   const [gap, lead] = plots(cover);
   const forecasts = chart => chart.querySelectorAll('g').filter(node => node.getAttribute('data-projected') !== null);
   const svgPart = (group, tag, style) => group.querySelectorAll(tag).find(node => node.getAttribute('class') === style);
-  const labelTime = time => new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(time);
+  const labelTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const axisTime = time => labelTime.formatToParts(time).filter(part => part.type !== 'dayPeriod')
+    .map(part => part.value).join('').trim();
   assert.equal(cover.querySelector('.release-chart-projection-summary').textContent,
     'Dev delivery across the last 2 releases, and the next 2 projected.');
   assert.equal(gap.getAttribute('width'), lead.getAttribute('width'));
   for (const chart of [gap, lead]) {
     const [first, second] = forecasts(chart);
     assert.equal(forecasts(chart).length, 2);
-    assert.deepEqual(first.querySelectorAll('text').map(node => node.textContent), ['#192', '~' + labelTime(forecastAt)]);
-    assert.equal(second.querySelectorAll('text').at(-1).textContent, '~' + labelTime(forecastAt + 70 * 60000));
+    assert.deepEqual(first.querySelectorAll('text').map(node => node.textContent), ['#192', '~' + axisTime(forecastAt)]);
+    assert.equal(second.querySelectorAll('text').at(-1).textContent, '~' + axisTime(forecastAt + 70 * 60000));
     assert.match(first.getAttribute('aria-label'), /Projected · #192 Check the records · medium · #193 File the summary · unsized · about .* · projected gap 10 min/);
     assert.equal(svgPart(chart, 'text', 'release-chart-forecast-stamp').textContent,
-      'Projected at ' + labelTime(forecastAt));
+      'Projected at ' + labelTime.format(forecastAt));
     assert.equal(svgPart(chart, 'line', 'release-chart-forecast-boundary').getAttribute('x1'), '88');
   }
   const mark = stop => svgPart(stop, 'rect', 'release-chart-forecast-mark');
