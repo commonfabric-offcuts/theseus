@@ -351,6 +351,10 @@ between topics, Conversations, outcomes and Outcomes home goes like this:
    this move, including Notebook device writes on pages without an editor registry.
 2. The address changes with `pushState`. Each entry the page makes carries
    its place in the page's history (`aimPlace`).
+   A build read that cannot reach the server keeps the current page visible
+   and shows Reconnecting. It retries the read with a growing delay. The
+   pending move goes through the writing guard again once the server answers.\n   Only a pending move probes, one request at a time, with delays up to\n   four seconds.
+   A Back or Forward taken during the wait goes to the history entry chosen.
 3. The old run ends as an unload ends a page. Its `pagehide` listeners run,
    which stop its live feed, its saves and its recovery locks. Then every
    listener it added is removed. The shell keeps that record by wrapping
@@ -535,22 +539,20 @@ move to another build is a load.
   bootstrap confirms the build before setting up the page. A different
   stamp or a refused session at this point loads the destination afresh,
   including when a deploy arrived just after the first build check.
-  If the build check returns no stamp, the run keeps the
+  If the server answers the build check without a stamp, the run keeps the
   `./app.mjs?place=N` fetch and its existing fallback on refusal.
+  If that import or the destination's bootstrap fails during an outage, the
+  shell waits for a reachable server before loading the destination.
 - A page whose `index.html` came from one server and whose modules are asked
   for once the next one has started (a deploy between the two) gets refusals,
   and one asked for while the server restarts gets no answer. Either way the
   module graph fails as a whole: none of it runs, so nothing is assembled from
   two builds, and the browser says so only by an error on the entry's script
   element. The boot hears that error and reads the served build. On another
-  build it loads the page afresh, which then comes up on that build alone. A
-  load gets the build the server serves as it answers, so another load comes
-  only from another deploy, never in a loop. On the page's own build, or with
-  the server unread, it loads nothing by itself and says "Theseus could not
-  open this page." with Reload, in the page's status line, which shows on a
-  phone too. Nothing of the page has run, so no writing is in the document to
-  lose; words this device kept from before stay in its stores and are offered
-  by the next load, as after any load. The boot is inline, so it needs no
+  build it loads afresh. During an outage, boot shows Reconnecting and
+  retries until the server answers, then reloads. If the build read answers promptly with the page's own stamp or
+  without a stamp, boot offers Reload in the page's status line, which shows
+  on a phone too. Device drafts are offered by the next load as usual. The boot is inline, so it needs no
   request of its own however the server is, and it acts only on a module under
   a build: a page that loads reads no build.
 - Before a move, the shell reads the served build. Meanwhile the phone's

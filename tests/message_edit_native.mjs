@@ -1996,7 +1996,7 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     }
   });
 
-  await check('reading edit build a page whose modules the server could not give says Theseus could not open this page, with Reload, and loads nothing by itself: a module lost on its own build, and the server away mid-deploy; Reload brings it up: on a laptop and at 390 by touch', async () => {
+  await check('reading edit build a page with missing modules offers Reload on its own build and recovers automatically during a restart: on a laptop and at 390 by touch', async () => {
     for (const device of ['laptop', 'phone']) {
       const name = `edit-build-said-${device}`;
       const ids = await seed(name, [['note', { sender: 'person', whole_topic: true, body: 'A page whose modules were lost.' }]]);
@@ -2005,26 +2005,32 @@ export async function editChecks({ check, until, view, control, facts, shot = as
         const what = `${device}, ${way}`;
         const before = await loads(p);
         const { build, held, reloading } = await reloadHeld(p, what);
-        if (way === 'away') await control({ method: 'server_stop' });
-        // Lost: the server serves the page's own build, so loading again would meet the same; away: nothing answers.
-        await held.let(way === 'lost');
-        await reloading;
-        await until(async () => (await loaded(p))?.status !== '', `${what}: the page says it could not open, rather than stay blank`, 15000)
-          .catch(async error => { throw Object.assign(error, { message: error.message + ' ' + JSON.stringify({ loads: await loads(p).catch(() => null), loaded: await loaded(p) }) }); });
-        const seen = await loaded(p);
-        assert.deepEqual({ status: seen.status, ready: seen.ready, readBuild: seen.readBuild, loads: await loads(p) },
-          { status: 'Theseus could not open this page.Reload', ready: null, readBuild: true, loads: before + 1 }, `${what}: in plain words with Reload, having read the build and loaded nothing by itself`);
-        assert.equal(await p.evaluate(`Boolean(document.querySelector('#app-status').getClientRects().length && document.querySelector('#app-status .updated-reload').getClientRects().length)`), true, `${what}: where the person sees it`);
-        await shot(p, `edit-build-said-${device}-${way}`);
         if (way === 'away') {
-          const restarted = await control({ method: 'server_start' });
-          assert.equal(restarted.origin, facts.origin, 'the server is back at the same address');
-          facts.token = restarted.token;
+          await control({ method: 'server_stop' });
+          try {
+            await held.let();
+            await reloading;
+            await until(() => reconnecting(p), `${what}: the page shows Reconnecting during downtime`);
+            assert.equal(await loads(p), before + 1, 'the page waits for the server before requesting a load');
+            await shot(p, `edit-build-said-${device}-${way}`);
+          } finally {
+            const restarted = await control({ method: 'server_start' });
+            assert.equal(restarted.origin, facts.origin, 'the server is back at the same address');
+            facts.token = restarted.token;
+          }
+        } else {
+          await held.let(true);
+          await reloading;
+          await until(async () => Boolean((await loaded(p))?.status), `${what}: the page offers Reload`, 15000);
+          const seen = await loaded(p);
+          assert.deepEqual({ status: seen.status, ready: seen.ready, readBuild: seen.readBuild, loads: await loads(p) },
+            { status: 'Theseus could not open this page.Reload', ready: null, readBuild: true, loads: before + 1 }, what);
+          await shot(p, `edit-build-said-${device}-${way}`);
+          await press(p, device, '#app-status .updated-reload');
         }
         assert.equal(await servedBuild(), build, `${what}: the server serves the page's build`);
-        await press(p, device, '#app-status .updated-reload');
-        await comesUp(p, name, ids.note, `${what}: Reload brings the page up`);
-        assert.equal(await loads(p), before + 2, `${what}: by the one load Reload asked for`);
+        await comesUp(p, name, ids.note, `${what}: the page comes up on the current build`);
+        assert.equal(await loads(p), before + 2, `${what}: one recovery load`);
         onOneBuild(await loaded(p), build, what);
       }
       assert.deepEqual(p.errors, []);

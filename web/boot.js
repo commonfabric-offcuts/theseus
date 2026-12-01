@@ -13,15 +13,17 @@
 // writing stays in its stores, for the next load to offer as any load does.
 //
 // When the server serves another build, the page loads afresh on it. A load
-// gets the build the server serves as it answers, so another one comes only
-// from a deploy after it, never in a loop. Otherwise (its own build, or the
-// server unread) the page says so in plain words, with Reload.
+// gets the build the server serves as it answers. During a transport outage,
+// the document stays visible with Reconnecting until the server can answer.
+// An asset failure while its own build is answering still offers Reload.
 let bootNoticeClosed = false;
-addEventListener('error', event => {
+let bootChecking = false;
+addEventListener('error', async event => {
   const script = event.target;
   const own = script instanceof HTMLScriptElement && script.type === 'module' && script.src
     ? /^\/b\/([^/]+)\//.exec(new URL(script.src).pathname)?.[1] : null;
-  if (!own) return;
+  if (!own || bootChecking) return;
+  bootChecking = true;
   const say = () => {
     const status = document.getElementById('app-status');
     if (bootNoticeClosed) { status.hidden = true; return; }
@@ -39,8 +41,29 @@ addEventListener('error', event => {
     status.replaceChildren('Theseus could not open this page.', again, close);
     status.hidden = false;
   };
-  fetch('/api/build', { cache: 'no-store', credentials: 'same-origin' })
-    .then(response => response.ok ? response.json() : null)
-    .then(served => { if (typeof served?.build === 'string' && served.build && served.build !== own) location.reload(); else say(); })
-    .catch(say);
+  const read = async () => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch('/api/build', { cache: 'no-store', credentials: 'same-origin', signal: controller.signal });
+      if (response.status >= 500) return undefined;
+      if (!response.ok) return null;
+      return await response.json().catch(error => {
+        if (error.name === 'SyntaxError') return null;
+        throw error;
+      });
+    } catch { return undefined; }
+    finally { clearTimeout(timeout); }
+  };
+  const notice = document.getElementById('topic-reconnecting');
+  let served = await read(), interrupted = false;
+  for (let delay = 250; served === undefined; delay = Math.min(delay * 2, 4000)) {
+    interrupted = true;
+    notice.hidden = false;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    served = await read();
+  }
+  notice.hidden = true;
+  if (interrupted || typeof served?.build === 'string' && served.build && served.build !== own) location.reload();
+  else { say(); bootChecking = false; }
 }, true);

@@ -4609,8 +4609,9 @@ async function initialize() {
   const cachedRun = shell.cachedRun;
   try { bootstrap = await api.bootstrap(); }
   catch (error) {
-    if (!cachedRun || !sessionRefused(error)) throw error;
-    shell.leave();
+    const recover = sessionRefused(error) ? shell.inPlaceRun : shell.build && unreached(error);
+    if (!recover) throw error;
+    await shell.recoverLoad();
     return;
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }

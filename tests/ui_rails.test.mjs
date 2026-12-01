@@ -261,11 +261,57 @@ test('a module served under a build names it; the build the server serves is rea
   const asked = [];
   const answer = body => async (...args) => { asked.push(args); return body; };
   assert.equal(await servedBuild(answer({ ok: true, json: async () => ({ build: 'B1' }) })), 'B1');
-  assert.deepEqual(asked[0], ['/api/build', { cache: 'no-store', credentials: 'same-origin' }]);
+  const [url, { signal, ...options }] = asked[0];
+  assert.deepEqual([url, options], ['/api/build', { cache: 'no-store', credentials: 'same-origin' }]);
+  assert.ok(signal instanceof AbortSignal);
   assert.equal(await servedBuild(answer({ ok: false, json: async () => ({ build: 'B1' }) })), null, 'a refusal is no build');
   assert.equal(await servedBuild(answer({ ok: true, json: async () => ({}) })), null, 'an answer with no build is none');
   assert.equal(await servedBuild(answer({ ok: true, json: async () => ({ build: '' }) })), null);
-  assert.equal(await servedBuild(async () => { throw new TypeError('Failed to fetch'); }), null, 'an unreached server is no build');
+  assert.equal(await servedBuild(async () => { throw new TypeError('Failed to fetch'); }), undefined, 'an unreachable server can be retried');
+  assert.equal(await servedBuild(answer({ ok: false, status: 503 })), undefined, 'an unavailable server can be retried');
+});
+
+test('270 an unreachable build retains the page and defers the move, then checks the writing guard again', async () => {
+  const read = answerable(), tab = shellAt('?topic=t1', { build: 'A', served: read.served });
+  const notice = { hidden: true };
+  tab.shell.doc = { body: { dataset: { ready: 'true' } }, getElementById: () => notice };
+  let resume, holds = false, refusal;
+  tab.shell.pause = () => new Promise(resolve => { resume = resolve; });
+  tab.shell.guard(() => holds);
+  tab.shell.page.refused = error => { refusal = error.message; };
+  assert.equal(tab.shell.go({ kind: 'topic', id: 't2' }), true);
+  await read.answer(undefined);
+  assert.equal(notice.hidden, false);
+  assert.deepEqual([tab.moves, tab.h.entries, tab.win.order], [[], [], []]);
+  holds = true;
+  resume();
+  await Promise.resolve();
+  await read.answer('A');
+  assert.equal(notice.hidden, true);
+  assert.equal(tab.shell.doc.body.dataset.ready, 'true');
+  assert.match(refusal, /safely saved/);
+  assert.deepEqual([tab.moves, tab.h.entries, tab.win.order], [[], [], []]);
+});
+
+test('270 a Back during an interrupted click takes the history entry before the older click', async () => {
+  const read = answerable(), tab = shellAt('?topic=t2', { build: 'A', served: read.served });
+  tab.shell.places.push('?topic=t2');
+  tab.shell.at = JSON.stringify(['topic', 't2']);
+  tab.shell.placeOfRun = 1;
+  let resume;
+  tab.shell.pause = () => new Promise(resolve => { resume = resolve; });
+  tab.shell.go({ kind: 'topic', id: 't3' });
+  await read.answer(undefined);
+  tab.goTo('?topic=t1');
+  await tab.shell.popstate({ state: { aimPlace: 0 } });
+  resume();
+  await Promise.resolve();
+  await read.answer('A');
+  assert.deepEqual(tab.page.opened, [{ kind: 'topic', id: 't1' }]);
+  assert.equal(tab.moves.length, 0);
+  await read.answer('A');
+  assert.deepEqual(tab.h.entries, ['?topic=t2']);
+  assert.deepEqual(tab.moves, ['http://aim.test/?topic=t1']);
 });
 
 test('a move on this document\'s own build reads the served build first and moves in place; on another it loads the place afresh, with no entry of its own', async () => {

@@ -25,7 +25,7 @@
 // build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { repeatBusyRead, depart, stay } from './api.mjs';
+import { Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -160,16 +160,25 @@ export class Superseded extends Error {
 
 // The build a module's address names (/b/<build>/name), or null for one served outside a build.
 export const buildOf = url => { try { return /^\/b\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ?? null; } catch { return null; } };
-// The build the server serves now, or null when it could not be read: then the
-// move goes on, and the import's own address, which names this document's
-// build, is what the server refuses if the build has changed.
+// A reached server can answer without a build (null); the import then checks
+// its build by address. An unavailable server (undefined) keeps the page
+// where it is until another read answers.
 export async function servedBuild(fetcher = (...args) => globalThis.fetch(...args)) {
+  const deadline = new Deadline(5000, 'The build check did not answer.');
   try {
-    const response = await fetcher('/api/build', { cache: 'no-store', credentials: 'same-origin' });
-    if (!response.ok) return null;
-    const { build } = await response.json();
-    return typeof build === 'string' && build ? build : null;
-  } catch { return null; }
+    return await deadline.bound((async () => {
+      const response = await fetcher('/api/build', {
+        cache: 'no-store', credentials: 'same-origin', signal: deadline.signal
+      });
+      if (response.status >= 500) return undefined;
+      if (!response.ok) return null;
+      const body = await response.json().catch(error => {
+        if (error.name === 'SyntaxError') return null;
+        throw error;
+      });
+      return typeof body?.build === 'string' && body.build ? body.build : null;
+    })());
+  } catch { return undefined; }
 }
 
 export class Shell {
@@ -180,8 +189,9 @@ export class Shell {
   // served(): the build the server serves now (servedBuild). With no build (a
   // check's own document), a move reads nothing first.
   constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
-    build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild } = {}) {
-    Object.assign(this, { doc, win, load, reads, build, served });
+    build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
+    pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+    Object.assign(this, { doc, win, load, reads, build, served, pause });
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
     this.guards = []; this.leaving = false;
@@ -411,8 +421,38 @@ export class Shell {
     const body = this.doc?.body;
     way.ready = body?.dataset.ready;
     if (body) delete body.dataset.ready;
-    this.served().then(build => this.decide(way, build));
+    this.checkMove(way);
     return true;
+  }
+  async checkMove(way) {
+    let interrupted = false;
+    const build = await this.waitForBuild(() => { interrupted = true; });
+    // Back or Forward may have chosen a different entry while the old page
+    // was still visible. Take that entry through its own guard.
+    if (interrupted && this.owed?.pop) { this.stay({ ready: way.ready }); return; }
+    this.decide(way, build);
+  }
+  reconnecting(waiting) {
+    const status = this.doc?.getElementById?.('topic-reconnecting');
+    if (status) status.hidden = !waiting;
+  }
+  async waitForBuild(interrupted = () => {}) {
+    let build = await this.served();
+    for (let delay = 250; build === undefined; delay = Math.min(delay * 2, 4000)) {
+      interrupted();
+      this.reconnecting(true);
+      await this.pause(delay);
+      build = await this.served();
+    }
+    this.reconnecting(false);
+    return build;
+  }
+  // The previous module or its bootstrap could not finish. Confirm contact
+  // again before handing this address to the browser.
+  async recoverLoad() {
+    this.reconnecting(true);
+    await this.waitForBuild();
+    this.leave();
   }
   // The server has said which build it serves (null: unread, or a document
   // with no build). The person may have written on while it was read, so the
@@ -555,7 +595,8 @@ export class Shell {
     this.drawer.close();
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
-    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.leave());
+    this.inPlaceRun = true;
+    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
   }
 }
 

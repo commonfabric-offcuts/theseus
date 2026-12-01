@@ -23,18 +23,20 @@ class HTMLScriptElement extends Element {
 
 // A page with the boot run in it. answer: what /api/build gives, a function of the request (throw: the read fails).
 function page(answer) {
-  const listeners = [], asked = [], status = new Element('div'), reloads = [];
+  const listeners = [], asked = [], status = new Element('div'), reconnecting = new Element('div'), reloads = [];
+  const retries = [];
   const window = {
-    HTMLScriptElement, URL,
+    HTMLScriptElement, URL, AbortController,
+    setTimeout: (fn, ms) => ms === 5000 ? null : retries.push(fn), clearTimeout: () => {},
     addEventListener: (type, listener, capture) => listeners.push({ type, listener, capture }),
-    document: { getElementById: id => id === 'app-status' ? status : null, createElement: tag => new Element(tag) },
+    document: { getElementById: id => id === 'app-status' ? status : reconnecting, createElement: tag => new Element(tag) },
     location: { href: 'http://127.0.0.1:9/?topic=t1', reload: () => reloads.push(true) },
     fetch: async (url, init) => { asked.push([url, init]); return answer(); },
   };
   vm.runInNewContext(SOURCE, window);
   // An error dispatched at target, as the browser fires it, and every promise it began settled.
   const fail = async target => { for (const { type, listener } of listeners) if (type === 'error') listener({ target }); for (let i = 0; i < 10; i++) await null; await new Promise(r => setImmediate(r)); };
-  return { listeners, asked, status, reloads, fail };
+  return { listeners, asked, status, reconnecting, retries, reloads, fail };
 }
 const entry = build => new HTMLScriptElement('module', `http://127.0.0.1:9/b/${build}/app.mjs`);
 const serves = build => () => ({ ok: true, json: async () => ({ build }) });
@@ -48,7 +50,10 @@ test('an entry under a build the server no longer serves loads the page afresh, 
   const p = page(serves('B'));
   await p.fail(entry('A'));
   // Asked in the page's own realm: compared as JSON.
-  assert.equal(JSON.stringify(p.asked), JSON.stringify([['/api/build', { cache: 'no-store', credentials: 'same-origin' }]]));
+  assert.equal(p.asked.length, 1);
+  const [url, { signal, ...options }] = p.asked[0];
+  assert.equal(JSON.stringify([url, options]), JSON.stringify(['/api/build', { cache: 'no-store', credentials: 'same-origin' }]));
+  assert.ok(signal instanceof AbortSignal);
   assert.deepEqual(p.reloads, [true]);
   assert.equal(p.status.hidden, true);
 });
@@ -65,13 +70,30 @@ test('an entry the server could not give on its own build says so with Reload, a
   assert.deepEqual(p.reloads, [true], 'Reload reloads');
 });
 
-test('with the build unread (no server, a refusal, an answer naming none) the page says so, and loads nothing by itself', async () => {
-  for (const [what, answer] of [['no server', () => { throw new TypeError('Failed to fetch'); }], ['a refusal', () => ({ ok: false, json: async () => ({ build: 'B' }) })],
+test('with a build response naming no build the page offers Reload', async () => {
+  for (const [what, answer] of [['a refusal', () => ({ ok: false, json: async () => ({ build: 'B' }) })],
     ['no build', () => ({ ok: true, json: async () => ({}) })], ['an empty build', serves('')], ['not JSON', () => ({ ok: true, json: async () => { throw new SyntaxError('bad'); } })]]) {
     const p = page(answer);
     await p.fail(entry('A'));
     assert.deepEqual([p.reloads, p.status.hidden, p.status.textContent], [[], false, 'Theseus could not open this page.Reload×'], what);
   }
+});
+
+test('270 an entry lost during downtime waits, then reloads on the same build', async () => {
+  let online = false;
+  const p = page(() => {
+    if (!online) throw new TypeError('Failed to fetch');
+    return serves('A')();
+  });
+  await p.fail(entry('A'));
+  assert.equal(p.reconnecting.hidden, false);
+  assert.deepEqual(p.reloads, []);
+  assert.equal(p.retries.length, 1);
+  online = true;
+  p.retries.shift()();
+  await p.fail(entry('A'));
+  assert.equal(p.reconnecting.hidden, true);
+  assert.deepEqual(p.reloads, [true]);
 });
 
 test('only the failure of a module under a build reads the build: an image, a classic script, a module outside a build, an inline one', async () => {
