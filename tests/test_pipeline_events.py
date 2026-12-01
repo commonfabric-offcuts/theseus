@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from aim_next.migrations import MigrationError, STEPS, migrate
+from aim_next.operation_records import OPERATION_TIME_UP
 from test_pipeline_steering import PipelineCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class PipelineEventsCase(PipelineCase):
@@ -195,6 +198,97 @@ class PipelineEventsCase(PipelineCase):
         last = (1 << 63) - 1
         end = dict(latest["cursor"], after=[[last, 0], [last, 1], [last, 0], [last, 1], [last, 0]])
         self.assertEqual(self.read(actor="agent-b", cursor=end)["items"], [])
+
+    def test_command_time_migration_keeps_old_receipts_and_protects_new_times(self):
+        before, after = next(step[:2] for step in STEPS if step[2] is OPERATION_TIME_UP)
+        untimed_operation_fixture(self.path)
+        migrate(self.path, "test-instance", self.binding, before)
+        old_receipts = self.sql("SELECT * FROM operations ORDER BY rowid")
+        self.assertTrue(old_receipts)
+        migrate(self.path, "test-instance", self.binding, after)
+        self.assertEqual(self.sql("SELECT * FROM operations ORDER BY rowid"),
+                         [(*receipt, None) for receipt in old_receipts])
+        self.assertEqual(self.window(include_commands=True)["items"], [])
+
+        with patch("aim_next.delivery._now_ms", return_value=200):
+            self.add("Command after migration", section="next")
+        self.assertEqual(self.sql("SELECT recorded_ms FROM operations WHERE recorded_ms IS NOT NULL"), [(200,)])
+        with self.assertRaises(MigrationError) as occupied:
+            migrate(self.path, "test-instance", self.binding, before)
+        self.assertEqual(occupied.exception.code, "RECORDS_WOULD_BE_LOST")
+        self.assertEqual(self.sql("SELECT recorded_ms FROM operations WHERE recorded_ms IS NOT NULL"), [(200,)])
+
+    def test_command_cursor_keeps_same_time_records_and_seat_scope_through_retries(self):
+        create = {"id": "other-work", "title": "Added by owner", "team": []}
+        with patch("aim_next.delivery._now_ms", return_value=220):
+            first = self.command("workspace.create", create, op="owner-private-operation")
+            self.committed(first)
+            self.committed(self.command("workspace.create", {**create, "id": "outside-work"},
+                                        actor="other-reader"))
+        page = self.window(start=220, end=221, include_commands=True, limit=1)
+        self.assertFalse(page["has_more"])
+        self.assertEqual([{key: row[key] for key in ("kind", "by", "command_kind", "ms", "items")}
+                          for row in page["items"]], [{
+            "kind": "command", "by": "owner", "command_kind": "workspace.create", "ms": 220, "items": [],
+        }])
+        self.assertNotIn("owner-private-operation", str(page))
+        self.assertNotIn("Added by owner", str(page))
+        self.assertEqual(self.window(start=220, end=221)["items"], [])
+
+        with patch("aim_next.delivery._now_ms", return_value=221):
+            self.assertEqual(self.command("workspace.create", create, op="owner-private-operation"), first)
+        self.assertEqual(self.sql("SELECT recorded_ms FROM operations WHERE id='owner-private-operation'"), [(220,)])
+        before = self.sql("SELECT count(*) FROM operations")
+        self.store.view("agent-a", "topic", {"topic_id": "t1"})
+        self.store.view("agent-a", "deliveries", {})
+        self.assertEqual(self.read(cursor=page["cursor"])["items"], [])
+        self.assertEqual(self.sql("SELECT count(*) FROM operations"), before)
+
+        with patch("aim_next.delivery._now_ms", return_value=220):
+            self.committed(self.memory("later-at-the-same-time", actor="agent-a"))
+            rejected = self.command("arbitrary confidential words", actor="agent-a")
+            self.rejected(rejected, "UNKNOWN_COMMAND")
+            self.assertTrue(rejected["recorded"])
+        next_page = self.read(cursor=page["cursor"], limit=1)
+        self.assertTrue(next_page["has_more"])
+        self.assertEqual([(row["by"], row["command_kind"]) for row in next_page["items"]],
+                         [("agent-a", "memory.create")])
+        last = self.read(cursor=next_page["cursor"], limit=1)
+        self.assertFalse(last["has_more"])
+        self.assertEqual([row["command_kind"] for row in last["items"]], ["unknown"])
+        self.assertNotIn("arbitrary confidential words", str(last))
+        self.assertEqual(self.read(cursor=last["cursor"])["items"], [])
+        self.assertEqual(self.read(cursor=last["cursor"], include_commands=False)["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.window(actor="outsider", include_commands=True)["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.window(include_commands=1)["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_command_cursor_keeps_late_inserts_after_the_clock_moves_backward(self):
+        with patch("aim_next.delivery._now_ms", return_value=200):
+            self.committed(self.memory("before-clock-change", actor="agent-a"))
+        first = self.window(start=100, end=300, include_commands=True, limit=1)
+        self.assertEqual([row["ms"] for row in first["items"]], [200])
+        self.assertFalse(first["has_more"])
+
+        with patch("aim_next.delivery._now_ms", return_value=190):
+            self.committed(self.memory("after-clock-change", actor="agent-a"))
+        resumed = self.read(cursor=first["cursor"], limit=1)
+        self.assertEqual([row["ms"] for row in resumed["items"]], [190])
+        self.assertFalse(resumed["has_more"])
+        self.assertEqual(self.read(cursor=resumed["cursor"])["items"], [])
+        self.assertEqual(self.window(start=100, end=300, include_commands=True)["items"],
+                         first["items"] + resumed["items"])
+
+    def test_commands_and_writing_can_share_a_cursor(self):
+        with patch("aim_next.delivery._now_ms", return_value=220):
+            with patch("aim_next.conversation._now_ms", return_value=220):
+                message = self.post("Event fixture", actor="owner")
+        page = self.window(start=220, end=221, include_commands=True, include_writing=True, limit=1)
+        self.assertEqual([(row["kind"], row["message_id"]) for row in page["items"]], [("message", message)])
+        self.assertTrue(page["has_more"])
+        next_page = self.read(cursor=page["cursor"], limit=1)
+        self.assertEqual([(row["kind"], row["command_kind"], row["ms"]) for row in next_page["items"]],
+                         [("command", "message.post", 220)])
+        self.assertFalse(next_page["has_more"])
 
     def test_cursor_opens_the_canonical_dossier_for_a_reply_to_a_joined_root(self):
         with patch("aim_next.pipeline._now_ms", return_value=100):

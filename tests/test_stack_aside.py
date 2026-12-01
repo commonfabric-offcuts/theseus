@@ -3,6 +3,7 @@ from __future__ import annotations
 from test_stacks import StackCase
 from test_agent_cli import AgentCLIBase
 from aim_next.store import Store
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class AsideCase(StackCase):
@@ -405,6 +406,7 @@ class AsideMigrationCase(StackCase):
             # later 731 positions explicitly; test_dossier_order checks the
             # real schema-48 preservation and downgrade refusal separately.
             db.execute("DELETE FROM dossier_order")
+        untimed_operation_fixture(self.path)
         migrate(self.path, 'test-instance', self.binding, before_aside)
         self.assertEqual(self.sql('SELECT * FROM message_acts ORDER BY id'), rows)
         migrate(self.path, 'test-instance', self.binding)
@@ -416,6 +418,7 @@ class AsideMigrationCase(StackCase):
         self.assertEqual(self.committed(receipt)['acts_version'], 18)
         self.committed(self.command('stack.aside', {'through': None}, target={'message_id': moved}, expected={'aside_revision': 1}))
         before = self.sql('SELECT * FROM message_acts ORDER BY id')
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as caught:
             migrate(self.path, 'test-instance', self.binding, before_aside)
         self.assertEqual(caught.exception.code, 'RECORDS_WOULD_BE_LOST')

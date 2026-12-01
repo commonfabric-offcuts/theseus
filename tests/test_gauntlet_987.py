@@ -5,6 +5,7 @@ import unittest
 import sqlite3
 
 import test_pipeline_steering as fixture
+from tests.historical_fixture import untimed_operation_fixture
 
 BASE = 'a' * 40
 HEAD = 'b' * 40
@@ -154,16 +155,19 @@ class Freeze987(fixture.PipelineCase):
             'piece_revision':self.version(piece),'authority':{'authority_id':'foreign','authority_epoch':'foreign'}})), 'AUTHORITY_CHANGED')
 
     def test_987_schema_upgrade_downgrade_preserves_rows_and_holds_frozen_proof(self):
-        from aim_next.migrations import migrate, MigrationError
+        from aim_next.migrations import FREEZE_SCHEMA, MigrationError, STEPS, migrate
+        before_freeze = next(step[0] for step in STEPS if step[2] is FREEZE_SCHEMA)
         from aim_next import Store
         from aim_next.store import SCHEMA_VERSION
         before = self.sql('SELECT id, title FROM workspaces')
-        self.assertEqual(migrate(self.path,'test-instance',self.binding,'60')['schema_version'],'60')
+        untimed_operation_fixture(self.path)
+        self.assertEqual(migrate(self.path,'test-instance',self.binding,before_freeze)['schema_version'],before_freeze)
         self.assertEqual(migrate(self.path,'test-instance',self.binding)['schema_version'],SCHEMA_VERSION)
         self.store=Store(self.path,'test-instance',expected_binding=self.binding)
         self.assertEqual(self.sql('SELECT id, title FROM workspaces'),before)
         piece=self.piece([1]);self.committed(self.freeze(piece))
-        with self.assertRaises(MigrationError):migrate(self.path,'test-instance',self.binding,'60')
+        untimed_operation_fixture(self.path)
+        with self.assertRaises(MigrationError):migrate(self.path,'test-instance',self.binding,before_freeze)
         self.assertTrue(self.shown(piece)['freeze']['judged'])
 
     def test_987_unclassified_lone_legacy_item_keeps_existing_combine_behavior(self):

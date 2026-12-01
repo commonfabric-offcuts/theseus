@@ -18,6 +18,7 @@ from . import media_removal
 from .authority import Authority, AuthorityError, GuardBusy
 from .contract import StoreError, _identifier
 from .openings import OPENING_SCHEMA
+from .operation_records import OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED
 from .runner import HOSTED_DOWN, HOSTED_OCCUPIED, HOSTED_SCHEMA, TOOL_USAGE_DOWN, TOOL_USAGE_OCCUPIED, TOOL_USAGE_UP
 from .topic_state import (ACTIVITY_DOWN, ACTIVITY_OCCUPIED, ACTIVITY_SCHEMA, ASK_WAIT_DOWN, ASK_WAIT_OCCUPIED, ASK_WAIT_SCHEMA,
                           TOPIC_STATE_DOWN, TOPIC_STATE_OCCUPIED, TOPIC_STATE_SCHEMA,
@@ -266,6 +267,7 @@ STEPS = (
     ("74", "75", TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED),
     ("75", "76", media_removal.REMOVAL_UP, media_removal.REMOVAL_DOWN, media_removal.REMOVAL_OCCUPIED),
     ("76", "77", TOOL_USAGE_UP, TOOL_USAGE_DOWN, TOOL_USAGE_OCCUPIED),
+    ("77", "78", OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED),
 )
 
 

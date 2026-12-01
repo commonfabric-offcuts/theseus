@@ -11,9 +11,10 @@ import sqlite3
 
 from aim_next import Store
 from aim_next.contract import StoreError
-from aim_next.migrations import migrate, MigrationError
+from aim_next.migrations import MigrationError, STEPS, WRITER_SCHEMA, migrate
 from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class CoverRefreshCase(ReaderCase):
@@ -229,6 +230,7 @@ class CoverRefreshCase(ReaderCase):
         self.assertEqual(self.counts(), before)
 
     def test_explicit_47_to_48_migration_preserves_history_and_actual_writer(self):
+        before, after = next(step[:2] for step in STEPS if WRITER_SCHEMA[0] in step[2])
         self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": self.answer}, expected={"thumb_revision": 0}))
         acts = self.sql("SELECT * FROM message_acts ORDER BY id")
         messages = self.sql("SELECT * FROM messages ORDER BY seq")
@@ -236,11 +238,12 @@ class CoverRefreshCase(ReaderCase):
         # have their own preservation/refusal proof in test_dossier_order.py.
         with sqlite3.connect(str(self.path)) as db:
             db.execute("DELETE FROM dossier_order")
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "47")["schema_version"], "47")
+        untimed_operation_fixture(self.path)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, before)["schema_version"], before)
         with self.assertRaises(StoreError):
             Store(self.path, "test-instance", expected_binding=self.binding)
-        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("47",)])
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "48")["schema_version"], "48")
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(before,)])
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, after)["schema_version"], after)
         self.assertEqual(self.sql("SELECT * FROM message_acts ORDER BY id"), acts)
         self.assertEqual(self.sql("SELECT * FROM messages ORDER BY seq"), messages)
         self.assertEqual(self.sql("SELECT actor_id,revision FROM cover_writers WHERE message_id=?", (self.root,)), [("agent-b", 1)])
@@ -252,9 +255,9 @@ class CoverRefreshCase(ReaderCase):
                        "SELECT 'cover_refresh',id,topic_id,seq,'','owner',?,1,1 FROM messages WHERE id=?",
                        (json.dumps({"state": "pending", "recipient": "agent-b", "observed_revision": 1}), self.root))
         with self.assertRaises(MigrationError) as refused:
-            migrate(self.path, "test-instance", self.binding, "47")
+            migrate(self.path, "test-instance", self.binding, before)
         self.assertEqual(refused.exception.code, "RECORDS_WOULD_BE_LOST")
-        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("48",)])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(after,)])
         self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], SCHEMA_VERSION)
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         self.pending()

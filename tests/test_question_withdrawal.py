@@ -8,6 +8,7 @@ from unittest import mock
 from aim_next import store as store_module
 
 import reader_fixture as fixtures
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class WithdrawalCase(fixtures.ReaderCase):
@@ -222,8 +223,10 @@ class WithdrawalCase(fixtures.ReaderCase):
         self.assertEqual(self.sql("SELECT id FROM operations WHERE kind='message.withdraw'"), [("synthetic-withdraw",)])
 
     def test_explicit_migration_and_immutable_history_and_closed_outcome(self):
-        from aim_next.migrations import migrate
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "54")["schema_version"], "54")
+        from aim_next.migrations import STEPS, WITHDRAWAL_SCHEMA, migrate
+        before = next(step[0] for step in STEPS if step[2] is WITHDRAWAL_SCHEMA)
+        untimed_operation_fixture(self.path)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, before)["schema_version"], before)
         self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], store_module.SCHEMA_VERSION)
         ask = self.ask()
         self.committed(self.withdraw(ask))
@@ -231,8 +234,9 @@ class WithdrawalCase(fixtures.ReaderCase):
             for statement in ("UPDATE message_withdrawals SET at_ms=0", "DELETE FROM message_withdrawals"):
                 with self.assertRaises(sqlite3.IntegrityError):
                     db.execute(statement)
+        untimed_operation_fixture(self.path)
         with self.assertRaises(Exception) as refused:
-            migrate(self.path, "test-instance", self.binding, "54")
+            migrate(self.path, "test-instance", self.binding, before)
         self.assertIn("record", str(refused.exception).lower())
         later = self.ask()
         revision = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]

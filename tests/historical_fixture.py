@@ -6,6 +6,11 @@ import re
 import sqlite3
 
 
+# Shipped migration boundaries recorded in the archived Core source.
+DIM_SCHEMA_VERSIONS = ("62", "63")  # Release 300, 571fdf8956b2
+LINK_SCHEMA_VERSIONS = ("65", "66")  # Release 348, 8bf0d830feeb
+
+
 _OBJECT = re.compile(r'^CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+("[^"]+"|`[^`]+`|\[[^]]+\]|\w+)', re.I)
 
 
@@ -55,6 +60,17 @@ def _historical_rows(db, version):
             db.executemany('DELETE FROM ' + _quoted(table) + ' WHERE topic_id=?', [(topic,) for topic in conversations])
         db.executemany("DELETE FROM changes WHERE resource_id=? OR scope_id=?", [(topic, topic) for topic in conversations])
         db.executemany("DELETE FROM topics WHERE id=?", [(topic,) for topic in conversations])
+
+
+def untimed_operation_fixture(path):
+    """Project synthetic operation receipts back to their pre-78 values."""
+    with sqlite3.connect(str(path)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        trigger, = db.execute(
+            "SELECT sql FROM sqlite_master WHERE name='immutable_operations_update'").fetchone()
+        db.execute("DROP TRIGGER immutable_operations_update")
+        db.execute("UPDATE operations SET recorded_ms=NULL")
+        db.execute(trigger)
 
 
 def _rebuild_table(db, name, sql, version):

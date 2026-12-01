@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from test_pipeline_steering import PipelineCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 WAIT = [{"text": "Choose the cabin", "default": "Keep the current booking"}]
@@ -447,14 +448,16 @@ class IntegrationCase(Fixture):
         self.assertTrue(any("SEARCH" in row[3] and "source_cover_items" in row[3] for row in plan), "reverse source lookup must seek its index")
 
     def test_index_migration_backfills_existing_release_links_and_reverses(self):
-        from aim_next.migrations import migrate
+        from aim_next.migrations import SOURCE_COVER_SCHEMA, STEPS, migrate
+        before, after = next(step[:2] for step in STEPS if step[2] is SOURCE_COVER_SCHEMA)
         record = {"release": 1, "commit": "6" * 40, "deployed_at": "2026-11-06T05:28:35-08:00", "items": [777], "source": "backfill"}
         self.store.record_release(record)
-        self.assertTrue(migrate(self.path, "test-instance", target="61", binding=self.binding)["migrated"])
+        untimed_operation_fixture(self.path)
+        self.assertTrue(migrate(self.path, "test-instance", target=before, binding=self.binding)["migrated"])
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='source_cover_releases'"), [])
-        self.assertTrue(migrate(self.path, "test-instance", target="62", binding=self.binding)["migrated"])
+        self.assertTrue(migrate(self.path, "test-instance", target=after, binding=self.binding)["migrated"])
         self.assertEqual(self.sql("SELECT item,release FROM source_cover_releases"), [(777, 1)])
-        self.assertFalse(migrate(self.path, "test-instance", target="62", binding=self.binding)["migrated"])
+        self.assertFalse(migrate(self.path, "test-instance", target=after, binding=self.binding)["migrated"])
 
     def test_private_source_membership_and_same_number_in_different_outcomes(self):
         source = self.post("Shared dossier")

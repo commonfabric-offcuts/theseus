@@ -9,6 +9,7 @@ from aim_next import conversation, message_edit, store as store_module
 from aim_next.topic_state import REOPENED_NOTE
 import reader_fixture as fixtures
 import test_message_removal_151 as removal_fixtures
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class CorrectionFixture(fixtures.ReaderCase):
@@ -135,7 +136,8 @@ class ExposureCorrectionCase(CorrectionFixture):
 
 class HistoricalFreezeCase(CorrectionFixture):
     def test_real48_freeze_keeps_whispers_join_ancestry_and_personal_places(self):
-        from aim_next.migrations import migrate, MigrationError
+        from aim_next.migrations import MigrationError, STEPS, WRITER_SCHEMA, migrate
+        after_refresh = next(step[1] for step in STEPS if WRITER_SCHEMA[0] in step[2])
         first = self.post("Public first dossier")
         joined = self.post("Public joined dossier", actor="agent-a", addressees=["owner"])
         self.post("Another public dossier")
@@ -151,13 +153,14 @@ class HistoricalFreezeCase(CorrectionFixture):
         # Only the derived ordering index is cleared, in this temporary store,
         # as in the existing47→48 fixture. The real DOWN reaches exact48.
         self.sql("DELETE FROM dossier_order")
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "48")["schema_version"], "48")
+        untimed_operation_fixture(self.path)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, after_refresh)["schema_version"], after_refresh)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name IN ('dossier_order','message_removals')"), [])
         try:
             upgraded = migrate(self.path, "test-instance", self.binding)
         except MigrationError as error:
             self.fail("the historical48 freeze must work before removal tables exist: " + str(error))
-        self.assertEqual(upgraded["schema_version"], "59")
+        self.assertEqual(upgraded["schema_version"], STEPS[-1][1])
         self.assertEqual(self.sql("SELECT key FROM dossier_order WHERE topic_id='t1' AND actor_id='owner' AND root_id=?", (first,)), [(9000,)])
         self.assertEqual(self.sql("SELECT key FROM dossier_order WHERE topic_id='t1' AND actor_id='agent-b' AND root_id=?", (first,)), [(reply_seq,)])
         self.assertEqual(self.sql("SELECT root_id FROM dossier_order WHERE topic_id='t1' AND root_id=?", (joined,)), [])

@@ -11,8 +11,9 @@ from pathlib import Path
 from unittest import mock
 import test_store as fixtures
 from aim_next.colors import AGENT_COLORS
-from aim_next.migrations import migrate, MigrationError
+from aim_next.migrations import MigrationError, OUTCOME_COLOR_SCHEMA, STEPS, migrate
 from aim_next.store import Store, StoreOpenError
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class OutcomeColorsCase(fixtures.StoreCase):
@@ -110,22 +111,26 @@ class OutcomeColorsCase(fixtures.StoreCase):
         self.assertEqual(self.store.view("owner", "workspaces", {"ended": True})["items"][0]["color"], "blue")
 
     def test_migration_round_trip_preserves_shared_records_and_reset_rows_prevent_downgrade(self):
-        before = self.sql("SELECT * FROM workspaces")
+        before, after = next(step[:2] for step in STEPS if step[2] is OUTCOME_COLOR_SCHEMA)
+        workspaces = self.sql("SELECT * FROM workspaces")
         fresh = self.sql("SELECT name,sql FROM sqlite_master WHERE name='outcome_color_choices'")
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "59")["schema_version"], "59")
+        untimed_operation_fixture(self.path)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, before)["schema_version"], before)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='outcome_color_choices'"), [])
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "60")["schema_version"], "60")
-        self.assertEqual(self.sql("SELECT * FROM workspaces"), before)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, after)["schema_version"], after)
+        self.assertEqual(self.sql("SELECT * FROM workspaces"), workspaces)
         self.assertEqual(self.sql("SELECT name,sql FROM sqlite_master WHERE name='outcome_color_choices'"), fresh)
+        migrate(self.path, "test-instance", self.binding)
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         for color, revision in (("blue", 0), (None, 1)):
             self.committed(self.choose(color, revision))
             rows = self.sql("SELECT * FROM outcome_color_choices")
+            untimed_operation_fixture(self.path)
             with self.assertRaises(MigrationError) as caught:
-                migrate(self.path, "test-instance", self.binding, "59")
+                migrate(self.path, "test-instance", self.binding, before)
             self.assertEqual(caught.exception.code, "RECORDS_WOULD_BE_LOST")
             self.assertEqual(self.sql("SELECT * FROM outcome_color_choices"), rows)
-            self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("60",)])
+            self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(STEPS[-1][1],)])
 
     def test_actual_release242_records_upgrade_without_any_read_migration(self):
         # Seed with the archived release's own code, not a downgrade of our
@@ -150,7 +155,8 @@ assert s.command('owner', e)['status'] == 'committed'
 print(json.dumps({'binding':b,'schema':SCHEMA_VERSION}))
 '''
         result = subprocess.check_output([sys.executable, '-I', '-B', '-c', program, str(root), str(root)], text=True)
-        facts = json.loads(result); self.assertEqual(facts['schema'], '59')
+        before_color, after_color = next(step[:2] for step in STEPS if step[2] is OUTCOME_COLOR_SCHEMA)
+        facts = json.loads(result); self.assertEqual(facts['schema'], before_color)
         path, binding = root / 'old.sqlite3', facts['binding']
         def records():
             with sqlite3.connect(str(path)) as db:
@@ -159,8 +165,9 @@ print(json.dumps({'binding':b,'schema':SCHEMA_VERSION}))
         before, unchanged = records(), path.read_bytes()
         with self.assertRaises(StoreOpenError) as caught: Store(path, 'old957', expected_binding=binding)
         self.assertEqual(caught.exception.code, 'SCHEMA_MISMATCH'); self.assertEqual(path.read_bytes(), unchanged)
-        self.assertEqual(migrate(path, 'old957', binding)['schema_version'], '60')
+        self.assertEqual(migrate(path, 'old957', binding, after_color)['schema_version'], after_color)
         self.assertEqual(records(), before)
+        migrate(path, 'old957', binding)
         store = Store(path, 'old957', expected_binding=binding)
         projection = store.view('owner', 'workspace', {'workspace_id':'old'})['workspace']
         self.assertEqual((projection['color'], projection['color_revision']), (None, 0))

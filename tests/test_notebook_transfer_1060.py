@@ -12,6 +12,7 @@ from aim_next.profile import write_profile
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.memory_transfer import MEMORY_TRANSFER_SCHEMA
 import test_media
+from tests.historical_fixture import untimed_operation_fixture
 
 TOPIC = {"kind": "topic", "id": "t1"}
 OUTCOME = {"kind": "workspace", "id": "w1"}
@@ -254,6 +255,7 @@ class TransferCase(ReaderCase):
     def test_upgrade_preserves_legacy_page_and_occupied_downgrade_refuses_transfer_history(self):
         self.committed(self.memory(body=WORDS))
         identity = self.sql("SELECT seq,id,creator_id,current_revision FROM memory_items")
+        untimed_operation_fixture(self.path)
         migrate(self.path, "test-instance", self.binding, TRANSFER_STEP[0])
         with sqlite3.connect(str(self.path)) as db:
             with self.assertRaises(sqlite3.IntegrityError):
@@ -263,6 +265,7 @@ class TransferCase(ReaderCase):
         self.assertEqual(self.page()["body"], WORDS)
         self.committed(self.transfer(op="after-upgrade"))
         before = self.effects()
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError):
             migrate(self.path, "test-instance", self.binding, TRANSFER_STEP[0])
         self.assertEqual(self.effects(), before)
@@ -313,6 +316,7 @@ class TransferCase(ReaderCase):
     def test_empty_downgrade_restores_exact_revision_layout_and_all_legacy_values(self):
         self.committed(self.memory(body=WORDS))
         before = self.effects()
+        untimed_operation_fixture(self.path)
         migrate(self.path, "test-instance", self.binding, TRANSFER_STEP[0])
         def unique_columns():
             return sorted(tuple(row[2] for row in self.sql('PRAGMA index_info(' + index[1] + ')'))

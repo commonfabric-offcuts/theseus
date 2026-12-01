@@ -8,6 +8,7 @@ import unittest
 
 import test_store as fixture
 from aim_next.seat_host import SeatHost
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class TemplateCatalogue(unittest.TestCase):
@@ -107,8 +108,9 @@ class TemplateCatalogue(unittest.TestCase):
         self.command('workspace.hosted_seat_add', {'name': 'Legacy', 'role': 'Keep this role.'},
                      {'workspace_id': 'w1'}, {'workspace_revision': self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]})
         kept = self.sql('SELECT agent_id,role,template_id FROM hosted_seats')
+        untimed_operation_fixture(self.path)
         self.assertEqual(migrate(self.path, 'test-instance', self.binding, target=before)['schema_version'], before)
-        self.assertEqual(migrate(self.path, 'test-instance', self.binding)['schema_version'], after)
+        self.assertEqual(migrate(self.path, 'test-instance', self.binding, target=after)['schema_version'], after)
         self.assertEqual(self.sql('SELECT agent_id,role,template_id FROM hosted_seats'), kept)
         self.assertEqual(self.sql('SELECT model,reasoning_effort FROM hosted_seats'), [(None, None)])
         self.sql("UPDATE hosted_seats SET model='gpt-6.1-terra',reasoning_effort='high'")
@@ -159,6 +161,7 @@ class TemplateCatalogue(unittest.TestCase):
         self.assertEqual(str(int(step[0]) + 1), step[1])
         self.workspace()
         self.sql("INSERT INTO hosted_seats(id,workspace_id,agent_id,inviter_id,owner_id,role,state,stage,version,created_ms,template_id) VALUES ('seat-kept','w1','agent-a','owner','owner','Kept','pending','profile',1,1,?)", ('template-' + '1' * 64,))
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as caught:
             migrate(self.path, 'test-instance', self.binding, target=step[0])
         self.assertEqual(caught.exception.code, 'RECORDS_WOULD_BE_LOST')
@@ -171,6 +174,7 @@ class TemplateCatalogue(unittest.TestCase):
         self.command('workspace.hosted_seat_add', {'name': 'Legacy', 'role': 'Kept exact role.'},
                      {'workspace_id': 'w1'}, {'workspace_revision': self.sql("SELECT version FROM workspaces WHERE id='w1'")[0][0]})
         kept = self.sql('SELECT id,agent_id,role,state,version FROM hosted_seats')
+        untimed_operation_fixture(self.path)
         self.assertEqual(migrate(self.path, 'test-instance', self.binding, target=before)['schema_version'], before)
         self.assertNotIn('template_id', [row[1] for row in self.sql('PRAGMA table_info(hosted_seats)')])
         self.assertEqual(migrate(self.path, 'test-instance', self.binding, target=after)['schema_version'], after)

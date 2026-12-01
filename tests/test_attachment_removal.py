@@ -13,9 +13,10 @@ from aim_next.backup import backup, inspect
 from aim_next import media_removal
 from aim_next.authority import AuthorityError
 from aim_next.contract import Refusal
-from aim_next.migrations import MigrationError, migrate
+from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.profile import write_profile
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class AttachmentRemovalCase(ReaderCase):
@@ -34,6 +35,9 @@ class AttachmentRemovalCase(ReaderCase):
         return self.committed(self.command("message.post", {
             "body": "Synthetic attachment", "attachments": [{"id": media_id}],
         }, target={"topic_id": "t1"}, actor="agent-a"))["message_id"]
+
+    def removal_step(self):
+        return next(step[:2] for step in STEPS if step[2] is media_removal.REMOVAL_UP)
 
     def migrate_to(self, schema):
         return migrate(self.path, "test-instance", self.binding, schema)
@@ -207,11 +211,13 @@ class AttachmentRemovalCase(ReaderCase):
         message = self.ready_file()
         original_messages = self.sql("SELECT id,attachments FROM messages ORDER BY seq")
         original_media = self.sql("SELECT * FROM media_intents")
-        self.migrate_to("76")
-        down = self.migrate_to("75")
-        self.assertEqual((down["from_version"], down["schema_version"]), ("76", "75"))
-        up = self.migrate_to("76")
-        self.assertEqual((up["from_version"], up["schema_version"]), ("75", "76"))
+        untimed_operation_fixture(self.path)
+        before, after = self.removal_step()
+        self.migrate_to(after)
+        down = self.migrate_to(before)
+        self.assertEqual((down["from_version"], down["schema_version"]), (after, before))
+        up = self.migrate_to(after)
+        self.assertEqual((up["from_version"], up["schema_version"]), (before, after))
         self.assertEqual(self.sql("SELECT id,attachments FROM messages ORDER BY seq"), original_messages)
         self.assertEqual(self.sql("SELECT * FROM media_intents"), original_media)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
@@ -251,8 +257,9 @@ class AttachmentRemovalCase(ReaderCase):
         self.assertEqual(inspect(str(after), expected_digest=result["bundle_digest"])["media"], [])
         with sqlite3.connect(str(after / "data.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT media_id FROM attachment_removals").fetchall(), [("review-file",)])
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as occupied:
-            self.migrate_to("75")
+            self.migrate_to(self.removal_step()[0])
         self.assertEqual(occupied.exception.code, "RECORDS_WOULD_BE_LOST")
 
     def test_one_blob_can_be_attached_in_outcomes_owned_by_different_people(self):

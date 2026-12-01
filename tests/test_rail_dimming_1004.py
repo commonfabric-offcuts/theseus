@@ -12,6 +12,7 @@ from aim_next.rail_dimming import DIM_SCHEMA
 from aim_next.store import StoreOpenError, SCHEMA_VERSION
 import test_store as fixtures
 import test_outline_order as order_fixtures
+from tests.historical_fixture import DIM_SCHEMA_VERSIONS, untimed_operation_fixture
 
 
 def value(selected=0):
@@ -111,7 +112,7 @@ class RailDimmingCase(unittest.TestCase):
     def dim_step(self):
         step = next((step for step in STEPS if step[2] is DIM_SCHEMA), None)
         self.assertIsNotNone(step, "The shipping schema chain includes the Dim layout")
-        self.assertEqual(step[:2], ("62", "63"), "The approved Dim step keeps its predecessor and number")
+        self.assertEqual(step[:2], DIM_SCHEMA_VERSIONS, "The shipped Dim migration keeps its schema boundary")
         return step
 
     def test_empty_migration_roundtrip_preserves_ordinary_records_and_does_not_auto_upgrade(self):
@@ -119,6 +120,7 @@ class RailDimmingCase(unittest.TestCase):
         self.world()
         ordinary = self.sql("SELECT id,title FROM workspaces ORDER BY id")
         sequence = int(self.sql("SELECT value FROM metadata WHERE key='commit_seq'")[0][0])
+        untimed_operation_fixture(self.path)
         self.assertTrue(migrate(self.path, "test-instance", self.binding, target=before)["migrated"])
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='rail_dimming'"), [])
         with self.assertRaises(StoreOpenError):
@@ -138,6 +140,7 @@ class RailDimmingCase(unittest.TestCase):
         before = self.dim_step()[0]
         self.committed(self.write(value()))
         original = self.sql("SELECT * FROM metadata ORDER BY key"), self.sql("SELECT * FROM rail_dimming")
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as failure:
             migrate(self.path, "test-instance", self.binding, target=before)
         self.assertEqual(failure.exception.code, "RECORDS_WOULD_BE_LOST")

@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 import reader_fixture as fixtures
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class QuestionResolution932(fixtures.ReaderCase):
@@ -150,15 +151,18 @@ class QuestionResolution932(fixtures.ReaderCase):
         self.assertEqual(self.sql('SELECT * FROM cover_waiting WHERE message_id=?', (ask,)), [])
 
     def test_migration_keeps_old_waits_and_refuses_losing_closure(self):
-        from aim_next.migrations import migrate
+        from aim_next.migrations import QUESTION_SCHEMA, STEPS, migrate
         from aim_next.store import SCHEMA_VERSION
+        before = next(step[0] for step in STEPS if step[2] is QUESTION_SCHEMA)
         ask = self.ask(asked=['owner'])
-        migrate(self.path, 'test-instance', self.binding, '56')
+        untimed_operation_fixture(self.path)
+        migrate(self.path, 'test-instance', self.binding, before)
         self.assertEqual(migrate(self.path, 'test-instance', self.binding)['schema_version'], SCHEMA_VERSION)
         self.assertEqual(self.question(ask)['state'], 'waiting')
         self.committed(self.resolve(ask))
+        untimed_operation_fixture(self.path)
         with self.assertRaises(Exception) as refused:
-            migrate(self.path, 'test-instance', self.binding, '56')
+            migrate(self.path, 'test-instance', self.binding, before)
         self.assertIn('record', str(refused.exception).lower())
 
     def archive(self, archived):
