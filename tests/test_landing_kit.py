@@ -45,6 +45,16 @@ class Seat(unittest.TestCase):
                      Path(self.settings['coordinator']) / 'guard.json', Path(self.settings['live']) / 'bin' / 'aim-next'):
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text('{}')
+        (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(
+            json.dumps({'instance': self.settings['instance']}))
+        profile = Path(self.settings['profile'])
+        instance = Path(self.settings['instance'])
+        profile.write_text(json.dumps({
+            'v': 2, 'instance_id': 'landing-fixture', 'actor_id': 'tester',
+            'db_path': str(instance / 'data.sqlite3'), 'authority_path': str(instance / 'authority.json'),
+            'authority_id': 'fixture-authority', 'authority_epoch': 'fixture-epoch',
+        }))
+        profile.chmod(0o600)
         self.write_config()
 
     def tearDown(self):
@@ -54,6 +64,7 @@ class Seat(unittest.TestCase):
         path = self.root / 'landing.json'
         path.write_text(json.dumps(self.settings))
         self.env = dict(os.environ, THESEUS_LANDING_CONFIG=str(path), THESEUS_LOCK_DIR=str(self.root / 'locks'))
+        self.env.pop('THESEUS_INSTANCE', None)
 
     def run_kit(self, *argv):
         script = self.kit / argv[0]
@@ -83,6 +94,36 @@ class Config(Seat):
         out = self.run_kit('config.py', 'seat')
         self.assertNotEqual(out.returncode, 0)
         self.assertIn('config.example.json', out.stderr)
+
+    def test_shipping_instance_can_come_from_the_explicit_environment(self):
+        instance = self.settings.pop('instance')
+        self.write_config()
+        self.env['THESEUS_INSTANCE'] = instance
+        out = self.run_kit('config.py', 'instance')
+        self.assertEqual((out.returncode, out.stdout.strip()), (0, instance), out.stderr)
+
+    def test_an_unset_instance_refuses_before_landing_reads(self):
+        del self.settings['instance']
+        self.write_config()
+        out = self.run_kit('land.py', self.root / 'missing-landing-folder', '--preflight')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('Select a shipping instance', out.stderr)
+        self.assertNotIn('Traceback', out.stderr)
+
+    def test_conflicting_instance_refuses_before_landing_reads(self):
+        self.env['THESEUS_INSTANCE'] = str(self.root / 'elsewhere')
+        out = self.run_kit('land.py', self.root / 'missing-landing-folder', '--preflight')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('Conflicting shipping instances', out.stderr)
+        self.assertNotIn('Traceback', out.stderr)
+
+    def test_conflicting_deploy_config_refuses_before_landing_reads(self):
+        deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        deploy.write_text(json.dumps({'instance': str(self.root / 'elsewhere')}))
+        out = self.run_kit('land.py', self.root / 'missing-landing-folder', '--preflight')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('Conflicting shipping instances', out.stderr)
+        self.assertNotIn('Traceback', out.stderr)
 
     def test_a_missing_key_refuses_naming_it(self):
         del self.settings['clone']
@@ -250,6 +291,7 @@ class Landing(Seat):
             "import json, os, sys\n"
             "from pathlib import Path\n"
             "combined = Path(os.environ['FIXTURE_FOLDER']) / 'fixture-combined'\n"
+            "(combined.parent / 'board-command-ran').touch()\n"
             "if 'releases' in sys.argv:\n"
             "    print(json.dumps({'items': [{'release': 1, 'commit': os.environ['FIXTURE_BASE']}]}))\n"
             "elif 'item' in sys.argv:\n"
@@ -350,6 +392,27 @@ class Landing(Seat):
                          'core_cohort': {'path': str(cohort), 'sha256': hashlib.sha256(cohort.read_bytes()).hexdigest()}},
         }))
         (folder / 'MERGE-BODY.txt').write_text('Fixture\n\nPipeline: 1300\n')
+        profile = Path(self.settings['profile'])
+        selected_profile = profile.read_text()
+        foreign = self.root / 'elsewhere'
+        profile.write_text(json.dumps(dict(
+            json.loads(selected_profile), db_path=str(foreign / 'data.sqlite3'),
+            authority_path=str(foreign / 'authority.json'),
+        )))
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        self.assertFalse((folder / 'board-command-ran').exists())
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
+        profile.write_text(selected_profile)
+        selected_instance = Path(self.settings['instance'])
+        selected_instance.mkdir()
+        linked_database = selected_instance / 'data.sqlite3'
+        linked_database.symlink_to(foreign / 'data.sqlite3')
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        self.assertFalse((folder / 'board-command-ran').exists())
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
+        linked_database.unlink()
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
         (self.kit / 'realdata_proof.py').write_text(
             "import json, os, subprocess, sys\nfrom pathlib import Path\n"
@@ -385,6 +448,7 @@ class Landing(Seat):
                     self.assertFalse((folder / 'fixture-term').exists())
                 preview = self.run_kit('land.py', folder, '--preflight')
                 self.assertEqual(preview.returncode, 0, preview.stdout + preview.stderr)
+                self.assertTrue((folder / 'board-command-ran').exists())
                 self.assertIn(f'RUNNER POLICY {policy}', preview.stdout)
                 (folder / 'PRE-MERGE.json').unlink()
         self.env['FIXTURE_RUNNER_POLICY'] = 'keep'

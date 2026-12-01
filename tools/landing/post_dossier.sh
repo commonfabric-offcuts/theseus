@@ -12,7 +12,8 @@
 set -u
 . "$(dirname "$0")/kit.sh"
 N="$1"; ITEM="$2"; D=$(cfg posts) || exit 2; F="$D/dossier-$ITEM.txt"; TOPIC=$(cfg releases_topic); SEAT=$(cfg seat)
-read -r -a AN <<< "$(cfg cli)"
+CLI_ARGS=$(cfg cli) || exit 2
+read -r -a AN <<< "$CLI_ARGS"
 SAVED="$D/release-$N.post.txt"
 REC=$("${AN[@]}" releases --limit 20 2>&1 | /usr/bin/grep -E "^release $N ")
 echo "$REC" | /usr/bin/grep -qE "shipped ([0-9]+, )*$ITEM(,|\$)" || { echo "record for $N not showing $ITEM yet: [$REC]"; exit 1; }

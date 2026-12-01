@@ -1,0 +1,61 @@
+--- a/ship.py
++++ b/ship.py
+@@ -53,0 +54 @@
++from shipping_instance import configured_instance, select_instance
+@@ -59 +60,2 @@
+-INSTANCE = Path(os.environ.get("THESEUS_INSTANCE") or "/Users/commonfabric/.local/share/theseus/instances/tony-first-01")
++# The preceding landing kit reads this attribute after setting THESEUS_INSTANCE.
++INSTANCE = Path(os.environ["THESEUS_INSTANCE"]) if os.environ.get("THESEUS_INSTANCE") else None
+@@ -84 +86,28 @@
+-def open_turns() -> tuple[int, str]:
++def shipping_instance(command=()):
++    selected = []
++    if os.environ.get("THESEUS_LANDING_CONFIG"):
++        selected.append(configured_instance(os.environ["THESEUS_LANDING_CONFIG"], required=False))
++    for index, word in enumerate(command):
++        if Path(word).name == "deploy.py":
++            options = command[index + 1:]
++            break
++    else:
++        options = ()
++    seen = False
++    for index, word in enumerate(options):
++        flag, equals, value = word.partition("=")
++        if flag == "--":
++            break
++        if len(flag) > 2 and "--config".startswith(flag):
++            if seen:
++                raise ValueError("Use one --config option on the deploy command")
++            seen = True
++            if not equals and index + 1 < len(options):
++                value = options[index + 1]
++            if not value or value.startswith("-"):
++                raise ValueError("Name the deploy configuration after --config")
++            selected.append(configured_instance(value))
++    return select_instance(*selected)
++
++
++def open_turns(instance=None) -> tuple[int, str]:
+@@ -89 +118,5 @@
+-    runs = sorted(INSTANCE.glob("run-runner-*"), key=lambda p: int(p.name.rsplit("-", 1)[1]) if p.name.rsplit("-", 1)[1].isdigit() else -1)
++    try:
++        instance = select_instance(str(instance)) if instance is not None else shipping_instance()
++    except ValueError as error:
++        return -1, str(error)
++    runs = sorted(instance.glob("run-runner-*"), key=lambda p: int(p.name.rsplit("-", 1)[1]) if p.name.rsplit("-", 1)[1].isdigit() else -1)
+@@ -91 +124 @@
+-        return -1, "no run-runner-NN under %s" % INSTANCE
++        return -1, "no run-runner-NN under %s" % instance
+@@ -241,0 +275 @@
++    global LANDING_FD
+@@ -245,0 +280,3 @@
++    instance = shipping_instance(command)
++    # Once selection is settled, serialize the guard's reads and effects.
++    LANDING_FD = train_lock(".landing.lock")
+@@ -290 +327 @@
+-        turns, said = open_turns()
++        turns, said = open_turns(instance)
+@@ -337,3 +373,0 @@
+-        # Even legacy/stacked and dry invocations share this lock. The guard's
+-        # live read and every effect remain inside one serialized interval.
+-        LANDING_FD = train_lock(".landing.lock")

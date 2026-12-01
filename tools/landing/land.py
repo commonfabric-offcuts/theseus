@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, signal, sqlite3, subprocess, sys, select
+import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys, select
 from pathlib import Path
 
 # land.py FOLDER [--preflight]: the landing of one approved head, from the landing folder FOLDER (SPEC.json,
@@ -9,15 +9,21 @@ KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
 from github_commands import run  # noqa: E402
-OUT = Path(sys.argv[1]).resolve()
+from shipping_instance import configured_instance, select_instance  # noqa: E402
 SETTINGS = config.load()
 CO = Path(SETTINGS['coordinator']); SHIP = Path(SETTINGS['ship']); LIVE = Path(SETTINGS['live']); LANDDIR = Path(SETTINGS['work'])
+try:
+    INSTANCE = select_instance(SETTINGS['instance'], configured_instance(CO / 'deploy-trains.json'))
+except ValueError as error:
+    raise SystemExit('REFUSED: %s' % error) from error
+CLI = config.cli(SETTINGS) + ['--json']
+os.environ['THESEUS_INSTANCE'] = str(INSTANCE)
+OUT = Path(sys.argv[1]).resolve()
 REMOTE = SETTINGS['remote']; REPO = SETTINGS['repo']; BRANCH = SETTINGS['release_branch']; WORKSPACE = SETTINGS['workspace']
 SPEC = json.loads((OUT/'SPEC.json').read_text())
 WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC['tree']; PR = SPEC['pr']
 ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
-CLI = config.cli() + ['--json']
 PREFLIGHT = '--preflight' in sys.argv
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
@@ -59,7 +65,7 @@ def stage(name, argv):
 def wait_boundary(ship, limit=120.0):
     # A boundary (no seat with a turn open) is taken when it comes within the limit. With six hosted seats dispatching
     # it may never come, and the deploy stops the runner itself (SIGTERM): a turn in flight is lost and redone.
-    runs=sorted(ship.INSTANCE.glob('run-runner-*'),key=lambda p:int(p.name.rsplit('-',1)[1]) if p.name.rsplit('-',1)[1].isdigit() else -1)
+    runs=sorted(INSTANCE.glob('run-runner-*'),key=lambda p:int(p.name.rsplit('-',1)[1]) if p.name.rsplit('-',1)[1].isdigit() else -1)
     assert runs
     started=time.monotonic()
     with (runs[-1]/'stdout.log').open() as watched:

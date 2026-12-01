@@ -10,8 +10,12 @@ From a shell:  python3 tools/landing/config.py KEY      prints one value ('' for
 import json
 import os
 import pwd
+import stat
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shipping_instance import select_instance  # noqa: E402
 
 KEYS = {
     'seat': 'the seat that lands, as the board names it (signs the posts)',
@@ -53,6 +57,12 @@ def load():
         raise SystemExit('REFUSED: no landing config at %s; copy tools/landing/config.example.json there and fill it' % source)
     except ValueError as error:
         raise SystemExit('REFUSED: the landing config at %s is not JSON: %s' % (source, error))
+    if not isinstance(values, dict):
+        raise SystemExit('REFUSED: the landing config at %s is not a JSON object' % source)
+    try:
+        values['instance'] = str(select_instance(values.get('instance')))
+    except ValueError as error:
+        raise SystemExit('REFUSED: %s' % error) from error
     missing = [key for key in KEYS if not values.get(key)]
     if missing:
         raise SystemExit('REFUSED: the landing config at %s lacks %s' % (source, ', '.join(missing)))
@@ -65,10 +75,31 @@ def get(key):
     return load().get(key) or ''
 
 
-def cli():
-    """The board's CLI as this seat, as an argv prefix."""
-    values = load()
+def cli(values=None):
+    """The board's CLI after checking the profile's database against the selected instance."""
+    if values is None:
+        values = load()
+    # Read profile metadata without opening the database named in it.
+    try:
+        with open(values['profile'], 'rb', opener=_open_profile) as source:
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError('expected a private regular profile owned by this user')
+            content = source.read(65537)
+        if len(content) > 65536:
+            raise ValueError('profile exceeds its size limit')
+        profile = json.loads(content.decode('utf-8'))
+        database = Path(values['instance']).resolve() / 'data.sqlite3'
+        if (not isinstance(profile, dict) or profile.get('v') != 2
+                or profile.get('db_path') != str(database) or database.is_symlink()):
+            raise ValueError('the landing profile does not bind to the selected instance database')
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SystemExit('REFUSED: cannot use the landing profile: %s' % error) from error
     return ['/usr/bin/python3', '-I', str(Path(values['live']) / 'bin' / 'aim-next'), '--profile', values['profile']]
+
+
+def _open_profile(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
 
 
 def main(argv):
