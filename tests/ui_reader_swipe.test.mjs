@@ -6,15 +6,11 @@ function setup(t) {
   const previous = globalThis.window;
   globalThis.window = { getSelection: () => ({ isCollapsed: true }) };
   t.after(() => { globalThis.window = previous; });
-  const events = new Map(), documentEvents = new Map(), calls = [];
-  const doc = {
+  const events = new Map(), calls = [];
+  const doc = Object.assign(new EventTarget(), {
     defaultView: { innerHeight: 568, getComputedStyle: at => ({ overflowX: at.overflowX ?? 'visible' }) },
-    addEventListener(name, listener, options) {
-      assert.deepEqual(options, { capture: true, passive: true });
-      assert.equal(documentEvents.has(name), false);
-      documentEvents.set(name, listener);
-    },
-  };
+    addEventListener() { assert.fail('the wheel observer must outlive the page run'); },
+  });
   const surface = { clientWidth: 320, ownerDocument: doc,
     addEventListener: (name, fn) => events.set(name, fn) };
   const target = { parentElement: surface, scrollWidth: 100, clientWidth: 100, closest: () => null };
@@ -24,12 +20,16 @@ function setup(t) {
   Reader.prototype.bindSwipe.call(r);
   let stamp = 0;
   const fire = (name, data = {}, onSurface = true) => {
-    let prevented = false;
-    const event = { target: onSurface ? target : doc, timeStamp: stamp += 20,
-      preventDefault: () => { prevented = true; }, ...data };
-    documentEvents.get(name)?.({ ...event, currentTarget: doc });
+    stamp += 20;
+    const { timeStamp = stamp, ...input } = data;
+    const event = Object.assign(new Event(name, { cancelable: true }), input);
+    Object.defineProperties(event, {
+      timeStamp: { value: timeStamp },
+      target: { value: onSurface ? target : doc },
+    });
+    doc.dispatchEvent(event);
     if (onSurface) events.get(name)?.(event);
-    return prevented;
+    return event.defaultPrevented;
   };
   const wheel = (deltaX, deltaY = 0, data = {}) => fire('wheel', { deltaX, deltaY, deltaMode: 0, ...data });
   const railWheel = (deltaX, deltaY, timeStamp) => fire('wheel', { deltaX, deltaY, deltaMode: 0, timeStamp }, false);

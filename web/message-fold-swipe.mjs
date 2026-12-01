@@ -1,5 +1,7 @@
 // A right swipe over the Reader's message is its existing Fold message act.
 // The dossier's thresholds and natural trackpad direction (stack-feed.mjs).
+import { listen } from './in-place-navigation.mjs';
+
 const ACROSS = 80, VERTICAL = 40, GAP = 250, SIDEWAYS_SLACK = 2;
 const CONTROL = 'a,button,input,textarea,select,[role=button],.reader-end';
 function sideways(target, surface) {
@@ -71,7 +73,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true) {
   endWheelDrag(burst);
   burst.done = true; burst.act = null; burst.surface = null;
   if (!watching.has(doc)) {
-    doc.addEventListener('wheel', observeConsumedWheel, { capture: true, passive: true });
+    listen(doc, 'wheel', observeConsumedWheel, { capture: true, passive: true });
     watching.add(doc);
   }
   act(burst.x, event.altKey);

@@ -18,15 +18,19 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const scenario of ['stationary', 'rail']) {
+  for (const scenario of ['stationary', 'rail', 'after-move']) {
     const topic = 'wheel-215-' + scenario;
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Wheel archive fixture' }] });
-    for (let index = 0; index < 3; index++) {
-      const opening = await control({ method: 'agent_message', operation_id: topic + '-root-' + index, sender: 'person',
-        whole_topic: true, topic_id: topic, body: 'Planting notes ' + (index + 1) });
+    const moves = scenario === 'after-move', initial = moves ? topic + '-initial' : topic;
+    const topics = moves ? [initial, topic] : [topic];
+    await control({ method: 'navigation_topics', topics: topics.map(id => ({ id, title: id })) });
+    const roots = new Map();
+    for (const id of topics) for (let index = 0; index < 3; index++) {
+      const opening = await control({ method: 'agent_message', operation_id: id + '-root-' + index, sender: 'person',
+        whole_topic: true, topic_id: id, body: 'Planting notes ' + (index + 1) });
       assert.equal(opening.status, 'committed');
-      const reply = await control({ method: 'agent_message', operation_id: topic + '-reply-' + index, sender: agent,
-        join: true, topic_id: topic, reply_to: opening.result.message_id, reply_without_quote: 'Independent wheel fixture.',
+      if (index === 0) roots.set(id, opening.result.message_id);
+      const reply = await control({ method: 'agent_message', operation_id: id + '-reply-' + index, sender: agent,
+        join: true, topic_id: id, reply_to: opening.result.message_id, reply_without_quote: 'Independent wheel fixture.',
         addressees: [actor], read: true, body: 'The garden plan for row ' + (index + 1) });
       assert.equal(reply.status, 'committed');
     }
@@ -42,27 +46,25 @@ try {
         const data = request.postDataJSON();
         if (data?.kind === 'stack.aside') row.archives.push(data.target.message_id);
       });
-      await page.goto(origin + '/?topic=' + topic);
-      await page.locator('body[data-ready=true]').waitFor();
-      const heads = page.locator(headerSelector);
-      await heads.nth(2).waitFor();
-      const rootId = locator => locator.evaluate(node => node.closest('.reply-stack').dataset.stack);
-      const first = await rootId(heads.first()), next = await rootId(heads.nth(1));
-      const point = async locator => {
-        await locator.scrollIntoViewIfNeeded();
-        const { x, y, width, height } = await locator.boundingBox();
-        return { x: x + Math.min(100, width / 2), y: y + height / 2 };
-      };
-      const position = await point(heads.first()), rail = await point(page.locator('#outline'));
-      const cdp = await context.newCDPSession(page);
-      const base = await page.evaluate(() => {
+      await page.addInitScript(() => {
         window.wheelSamples215 = [];
         document.addEventListener('wheel', event => {
           window.wheelSamples215.push({ event, rail: Boolean(event.target.closest('.rail')),
             stack: event.target.closest('.reply-stack')?.dataset.stack ?? null });
         }, { capture: true, passive: true });
-        return performance.timeOrigin + performance.now();
       });
+      await page.goto(origin + '/?topic=' + initial);
+      await page.locator('body[data-ready=true]').waitFor();
+      const heads = page.locator(headerSelector);
+      await heads.nth(2).waitFor();
+      const rootId = locator => locator.evaluate(node => node.closest('.reply-stack').dataset.stack);
+      const point = async locator => {
+        await locator.scrollIntoViewIfNeeded();
+        const { x, y, width, height } = await locator.boundingBox();
+        return { x: x + Math.min(100, width / 2), y: y + height / 2 };
+      };
+      const cdp = await context.newCDPSession(page);
+      const base = await page.evaluate(() => performance.timeOrigin + performance.now());
       const wheel = async (where, at, deltaX, deltaY = 0) => {
         await cdp.send('Input.dispatchMouseEvent', {
           type: 'mouseWheel', ...where, deltaX, deltaY, timestamp: (base + at) / 1000,
@@ -84,30 +86,49 @@ try {
         assert.equal(receipt.status, 'committed');
         assert.deepEqual(row.archives.at(-1), id);
       };
-      await archive(position, 0, first);
+      if (moves) {
+        row.initialArchive = await rootId(heads.first());
+        await archive(await point(heads.first()), 0, row.initialArchive);
+        const originBefore = await page.evaluate(() => performance.timeOrigin);
+        const disclosure = page.locator('#outline .ol-disclosure').first();
+        if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+        await page.locator(`#outline a[data-topic-id="${topic}"]`).click();
+        await page.waitForURL(url => url.searchParams.get('topic') === topic);
+        await page.locator(`#messages > .reply-stack[data-stack="${roots.get(topic)}"] .stack-head`).waitFor();
+        await heads.nth(2).waitFor();
+        assert.equal(await page.evaluate(() => performance.timeOrigin), originBefore, 'the Outline click moved in place');
+        row.movedInPlace = true;
+      }
+      const first = await rootId(heads.first()), next = await rootId(heads.nth(1));
+      const position = await point(heads.first()), rail = await point(page.locator('#outline'));
+      const atStart = moves ? 1000 : 0, firstSample = row.wheels.length;
+      const firstGesture = [...row.archives, first];
+      await archive(position, atStart, first);
       await page.waitForFunction(({ x, y, next }) => document.elementFromPoint(x, y)?.closest('.stack-head')
         ?.closest('.reply-stack')?.dataset.stack === next, { ...position, next });
-      const steps = scenario === 'rail' ? [60, 120, 180, 240] : [];
+      const crossesRail = scenario !== 'stationary';
+      const steps = crossesRail ? [60, 120, 180, 240] : [];
       for (const at of steps) {
-        const sample = await wheel(rail, at, at === 120 ? 0 : -14, at === 120 ? 32 : 0);
+        const sample = await wheel(rail, atStart + at, at === 120 ? 0 : -14, at === 120 ? 32 : 0);
         assert.equal(sample.rail, true);
         assert.equal(sample.prevented, false, 'rail scrolling is left to the browser');
       }
-      const tail = scenario === 'rail' ? 300 : 60;
+      const tail = atStart + (crossesRail ? 300 : 60);
       for (const [index, deltaX] of [-96, -24, -9, -3].entries()) {
         const sample = await wheel(position, tail + 16 * index, deltaX);
         assert.equal(sample.stack, next);
         assert.equal(sample.prevented, true);
-        assert.deepEqual(row.archives, [first], 'the same stream archives only one dossier');
+        assert.deepEqual(row.archives, firstGesture, 'the same stream archives only one dossier');
       }
       await quiet(page);
-      assert.deepEqual(row.archives, [first], 'the same stream archives only one dossier');
+      assert.deepEqual(row.archives, firstGesture, 'the same stream archives only one dossier');
       const vertical = await wheel(position, tail + 80, 0, 48);
       assert.equal(vertical.prevented, false, 'vertical feed scrolling is left to the browser');
-      assert.ok(row.wheels.slice(1).every((sample, index) => sample.at - row.wheels[index].at < 250));
-      if (scenario === 'rail') assert.ok(row.wheels[5].at - row.wheels[0].at >= 250, 'the old feed-only guard sees a false gap');
+      const stream = row.wheels.slice(firstSample);
+      assert.ok(stream.slice(1).every((sample, index) => sample.at - stream[index].at < 250));
+      if (crossesRail) assert.ok(stream[5].at - stream[0].at >= 250, 'the old feed-only guard sees a false gap');
       await archive(await point(heads.first()), tail + 380, next);
-      assert.deepEqual(row.archives, [first, next], 'a separate swipe archives the next dossier');
+      assert.deepEqual(row.archives, [...firstGesture, next], 'a separate swipe archives the next dossier');
       assert.deepEqual(faults, []);
       await cdp.detach();
       console.log('PASS', scenario);
@@ -122,6 +143,6 @@ try {
   report.fixtureErrors = errors();
   await writeFile(join(output, 'dossier-wheel-checks.json'), JSON.stringify(report, null, 2) + '\n');
 }
-assert.equal(report.cases.length, 2);
+assert.equal(report.cases.length, 3);
 assert.deepEqual(report.fixtureExit, { code: 0, signal: null });
 assert.equal(report.fixtureErrors, '');
