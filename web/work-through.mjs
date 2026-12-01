@@ -152,9 +152,9 @@ function reviewSeats(items, pieceId) {
     const ask = asks.get(item.reply_to);
     if (!ask?.addressees.includes(item.author_id)) continue;
     if (ask.blocks?.kind === 'piece' && ask.blocks.ref === pieceId) {
-      seats.push(['audit', item.author_id, item.sent_ms]);
+      seats.push(['audit', item.author_id, item.sent_ms, item.seq]);
     } else if (!ask.blocks && ask.attachments.some(file => file.content_type?.startsWith('image/'))) {
-      seats.push(['preview', item.author_id, item.sent_ms]);
+      seats.push(['preview', item.author_id, item.sent_ms, item.seq]);
     }
   }
   return seats;
@@ -199,7 +199,7 @@ export class WorkThroughPage {
     this.win.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.rings.clear();
-    this.caughtAfter = null;
+    this.visibleSince = this.caughtAfter = null;
   }
 
   dispose() {
@@ -212,7 +212,7 @@ export class WorkThroughPage {
 
   clearScope() {
     this.discovered = false;
-    this.scope = this.cursor = this.lastSnapshot = this.caughtAfter = null;
+    this.scope = this.cursor = this.lastSnapshot = this.visibleSince = this.caughtAfter = null;
     this.members.clear();
     this.choices = null;
     this.counts = {};
@@ -222,13 +222,13 @@ export class WorkThroughPage {
     this.paint();
   }
 
-  record(station, actor, ms) {
+  record(station, actor, ms, caught = this.caughtAfter != null && ms >= this.caughtAfter) {
     const seats = this.seats.get(station) ?? new Map();
     if (actor && (!seats.has(actor) || seats.get(actor) < ms)) {
       seats.set(actor, ms);
       this.seats.set(station, seats);
     }
-    if (this.caughtAfter != null && ms >= this.caughtAfter && !this.motion.matches) {
+    if (caught && !this.motion.matches) {
       this.rings.set(station, this.win.performance.now());
     }
   }
@@ -240,6 +240,7 @@ export class WorkThroughPage {
     this.reading = read;
     const get = (name, args = {}) => this.view(name, args, read.signal);
     const now = Date.now();
+    this.visibleSince ??= now;
     let delay = PAUSE;
     try {
       if (!this.discovered) {
@@ -316,7 +317,8 @@ export class WorkThroughPage {
         if (event.topic_id) {
           const previous = this.topics.get(event.topic_id);
           if (!previous || event.ms > previous.ms) {
-            this.topics.set(event.topic_id, { id: event.piece_id, ms: event.ms });
+            const through = previous?.id === event.piece_id ? previous.through : null;
+            this.topics.set(event.topic_id, { id: event.piece_id, ms: event.ms, through });
           }
         }
       }
@@ -329,7 +331,13 @@ export class WorkThroughPage {
         try {
           const { items } = await get('topic_messages', { topic_id: topicId, direction: 'before', limit: 30 });
           if (read.signal.aborted) return;
-          for (const seat of reviewSeats(items, piece.id)) this.record(...seat);
+          // Review topics are read on their own schedule. Use their last
+          // sequence and the current visible interval to catch each new reply.
+          for (const [station, actor, ms, seq] of reviewSeats(items, piece.id)) {
+            const caught = piece.through != null && seq > piece.through && ms >= this.visibleSince;
+            this.record(station, actor, ms, caught);
+          }
+          piece.through = Math.max(piece.through ?? 0, ...items.map(item => item.seq));
         } catch (error) {
           if (read.signal.aborted) return;
           if (!['FORBIDDEN', 'NOT_FOUND'].includes(readFailure(error).code)) throw error;
