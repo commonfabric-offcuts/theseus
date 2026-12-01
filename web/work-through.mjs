@@ -370,6 +370,7 @@ export class WorkThroughPage {
     this.counts = {};
     this.members = new Map();
     this.seats = new Map();
+    this.pieceSeats = new Map();
     this.rings = new Map();
     this.topics = new Map();
     this.dark = this.win.matchMedia('(prefers-color-scheme: dark)');
@@ -423,6 +424,7 @@ export class WorkThroughPage {
     this.latestRelease = null;
     this.run.resetDay();
     this.seats.clear();
+    this.pieceSeats.clear();
     this.topics.clear();
     this.rings.clear();
     this.paint();
@@ -436,6 +438,15 @@ export class WorkThroughPage {
     }
     if (caught && !this.motion.matches && !this.run.paused) {
       this.rings.set(station, this.win.performance.now());
+    }
+  }
+
+  recordPieceSeat(pieceId, station, actor, ms) {
+    const seats = this.pieceSeats.get(pieceId) ?? new Map();
+    const previous = seats.get(station);
+    if (!previous || ms >= previous.ms) {
+      seats.set(station, { actor, ms });
+      this.pieceSeats.set(pieceId, seats);
     }
   }
 
@@ -470,6 +481,8 @@ export class WorkThroughPage {
         this.cursor = null;
         this.lastSnapshot = this.snapshotRevision = this.caughtAfter = null;
         this.run.resetDay();
+        this.pieceSeats.clear();
+        for (const piece of this.topics.values()) delete piece.readAt;
       }
       const events = await scoped('pipeline_events', {
         limit: 60, ...(this.cursor ? { cursor: this.cursor } : {
@@ -505,15 +518,17 @@ export class WorkThroughPage {
           for (const piece of pipeline.pieces) {
             const holds = piece.stages_so_far?.filter(entry =>
               entry.stage_id === 'review' && ['held', 'sent back'].includes(entry.left_outcome)).length ?? 0;
-            const waiting = piece.held?.[0]?.waiting_on?.[0];
             for (const number of piece.items) {
               if (piece.titles?.[number]) this.itemTitles.set(number, piece.titles[number]);
-              this.itemNotes.set(number, { holds, waiting });
+              this.itemNotes.set(number, holds);
             }
             if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
               this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
             }
-            if (piece.started) this.record('build', piece.started.by, piece.started.ms);
+            if (piece.started) {
+              this.record('build', piece.started.by, piece.started.ms);
+              this.recordPieceSeat(piece.id, 'build', piece.started.by, piece.started.ms);
+            }
           }
         } else {
           delay = 250;
@@ -543,7 +558,10 @@ export class WorkThroughPage {
       }
       for (const event of events.items) {
         if (event.kind === 'filed') this.record('filing', event.by, event.ms);
-        if (event.kind === 'build') this.record('build', event.by, event.ms);
+        if (event.kind === 'build') {
+          this.record('build', event.by, event.ms);
+          if (event.round === 1) this.recordPieceSeat(event.piece_id, 'build', event.by, event.ms);
+        }
         if (event.kind === 'release' && event.deployed_ms >= this.liveAt) {
           this.liveAt = event.deployed_ms;
           this.latestRelease = event.release;
@@ -576,6 +594,7 @@ export class WorkThroughPage {
           for (const [station, actor, ms, seq] of reviewSeats(items, piece.id)) {
             const caught = piece.through != null && seq > piece.through && ms >= this.visibleSince;
             this.record(station, actor, ms, caught);
+            this.recordPieceSeat(piece.id, station, actor, ms);
           }
           piece.through = Math.max(piece.through ?? 0, ...items.map(item => item.seq));
         } catch (error) {
@@ -647,12 +666,16 @@ export class WorkThroughPage {
     const name = actor => this.members.get(actor)?.name ?? actor;
     if (ball?.kind === 'item') {
       fields.push(`item ${ball.id}`, this.itemTitles.get(ball.id) ?? this.selectionTitle);
-      const note = this.itemNotes.get(ball.id);
-      if (this.run.mode === 'live' && note?.waiting) fields.push(`with ${name(note.waiting)}`);
-      const holds = Math.max(this.run.holdCounts.get(ball.id) ?? 0, this.run.mode === 'live' ? note?.holds ?? 0 : 0);
+      const place = this.run.positions.get(ball.id);
+      const tray = TRAY_NAMES[place?.at];
+      const seat = this.pieceSeats.get(place?.pieceId)?.get(place?.at);
+      if (tray) fields.push(`in ${tray}`);
+      else if (seat) fields.push(`with ${name(seat.actor)}`);
+      const holds = Math.max(this.run.holdCounts.get(ball.id) ?? 0,
+        this.run.mode === 'live' ? this.itemNotes.get(ball.id) ?? 0 : 0);
       if (holds) fields.push(`held ${holds}×`);
     } else if (ball?.kind === 'release') {
-      fields.push(`Release ${ball.id}`);
+      fields.push(ball.id === this.run.release ? `Live in release ${ball.id}` : `Release ${ball.id}`);
     } else if (ball) {
       const record = this.run.records.get(ball.id);
       if (record?.kind === 'message') {

@@ -9,7 +9,7 @@ test('replay follows recorded moves at four times speed and gathers the approved
   const events = [
     event('file', 'filed', 0, { section: 'later' }),
     event('place', 'moved', 3600000),
-    event('build', 'build', 3600010),
+    event('build', 'build', 3600010, { piece_id: 'p-225' }),
     event('hold', 'review', 3600020, { outcome: 'held' }),
     event('again', 'build', 3600020),
     event('approve', 'review', 3600060, { outcome: 'approved' }),
@@ -35,6 +35,9 @@ test('replay follows recorded moves at four times speed and gathers the approved
       paths.push([last.from, last.to, last.duration]);
     }
     const item = run.positions.get(225);
+    if (item?.at === 'build' || item?.at === 'preview' || item?.at === 'audit') {
+      assert.equal(item.pieceId, 'p-225');
+    }
     heldWhileBuilding ||= item?.at === 'build' && item.held;
     waitContainedItem ||= item?.at === 'wait';
   }

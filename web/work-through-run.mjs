@@ -27,7 +27,7 @@ export function arcPoint(from, to, progress) {
 
 function steps(event, positions) {
   const items = event.items;
-  const move = (from, to, flags = {}) => ({ from, to, items, ms: MOVE_MS, ...flags });
+  const move = (from, to, flags = {}) => ({ from, to, items, pieceId: event.piece_id, ms: MOVE_MS, ...flags });
   switch (event.kind) {
     case 'filed': {
       if (event.section === 'later' || event.section === 'next') return [move('filing', event.section)];
@@ -140,7 +140,7 @@ export class WorkRun {
       if (!WORK.has(at)) continue;
       const held = piece.stages_so_far?.some(entry =>
         entry.stage_id === 'review' && ['held', 'sent back'].includes(entry.left_outcome)) ?? false;
-      for (const number of piece.items) positions.set(number, { at, held });
+      for (const number of piece.items) positions.set(number, { at, held, pieceId: piece.id });
     }
     this.snapshot = positions;
     this.snapshotRevision = revision;
@@ -194,8 +194,9 @@ export class WorkRun {
       if (animate) this.flash = { at: 'live', remaining: 560 };
     } else {
       for (const number of leg.items) {
-        const held = leg.held || this.positions.get(number)?.held || false;
-        this.positions.set(number, { at: leg.to, held });
+        const prior = this.positions.get(number);
+        const held = leg.held || prior?.held || false;
+        this.positions.set(number, { at: leg.to, held, pieceId: leg.pieceId ?? prior?.pieceId });
       }
     }
   }
@@ -209,12 +210,12 @@ export class WorkRun {
       }
     }
     const reviewing = [];
-    for (const [number, { at, held }] of this.snapshot) {
+    for (const [number, { at, held, pieceId }] of this.snapshot) {
       const place = previous.get(number);
       if (animate && at === 'audit' && place?.at === 'build') {
         reviewing.push(number);
-        positions.set(number, place);
-      } else positions.set(number, { at, held: held || place?.held || false });
+        positions.set(number, { ...place, pieceId });
+      } else positions.set(number, { at, held: held || place?.held || false, pieceId });
     }
     this.positions = positions;
     if (reviewing.length) this.legs = steps({ kind: 'reviewing', items: reviewing }, this.positions);
