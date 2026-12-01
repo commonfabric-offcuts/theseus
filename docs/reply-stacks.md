@@ -1248,6 +1248,17 @@ readable original and focuses the dossier when Unsend removed the original.
 
 ## Search by personal dossier tag
 
+The tag picker and outcome page use `dossier_tag_names` with `workspace_id`.
+It lists the reader's visible tag names and dossier counts in that outcome.
+The first read defaults to 10 names. Pass back `next_cursor` as `cursor` to
+read the following page, which defaults to 24 names. An explicit `limit` can
+request 1 to 24 names on any page. A null `next_cursor` means the list is
+complete. The cursor is the last name's `[used_ms, key]`. The list sorts by
+most recent use, then by key; with a `prefix` it sorts by key and still
+returns the separate `exact` match. Pass the same outcome, prefix and
+optional `message_id` when requesting more. The message identifies the
+dossier whose applied state the picker shows.
+
 Search accepts `tag:name` and `tag:"two words"`.
 The optional search words match current text and covers inside those dossiers.
 The tag name is exact, with the same case and spacing rules as the tag picker.

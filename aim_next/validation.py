@@ -226,7 +226,7 @@ VIEWS = {
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
     "dossier_archive": {"topic_id", "cursor", "limit"},
-    "dossier_tag_names": {"workspace_id", "message_id", "prefix", "limit"},
+    "dossier_tag_names": {"workspace_id", "message_id", "prefix", "limit", "cursor"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
@@ -336,9 +336,10 @@ def _view_arguments(name, args):
         elif name == "dossier_archive":
             from .archive_projection import _cursor
             _cursor(args)
-        elif name == "dossier_topic_tags":
-            from .dossier_tags import _fold_cursor
-            _fold_cursor(cursor)
+        elif name in ("dossier_topic_tags", "dossier_tag_names"):
+            from .dossier_tags import _tag_cursor
+            error = "Invalid tag fold cursor" if name == "dossier_topic_tags" else "Invalid tag name cursor"
+            _tag_cursor(cursor, error)
         elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats"):
             if cursor != "":
                 _identifier(cursor, "cursor")
