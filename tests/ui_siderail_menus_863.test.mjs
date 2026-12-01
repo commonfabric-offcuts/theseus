@@ -10,6 +10,10 @@ import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
+import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
+import { ThingsRail } from '../web/things-rail.mjs';
+import { DossierSelection } from '../web/dossier-selection.mjs';
+import { KeyTree } from '../web/key-tree.mjs';
 import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
 import { consumeMenuRoute, dossierMenuRoute } from '../web/menu-route.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
@@ -534,5 +538,155 @@ test('a failed topic check reports why inside the menu and keeps unconfirmed act
     menus.show = () => ({ close() { assert.fail('the menu stays open'); }, settle(...args) { settled.push(args); } });
     await menus.open(row);
     assert.deepEqual(settled, [[actions, words]]);
+  }
+});
+
+function setMenuFixture(size = 2) {
+  const calls = [], listeners = new Set(), shown = [], notices = [];
+  const ids = Array.from({ length: size }, (_, index) => 'm-dossier-' + index);
+  const selection = { ids: new Set(ids), version: 1, limit: 100 };
+  const answer = { instance_id: 'instance', topic_id: 't-topic', items: ids.map(message_id => ({ message_id })), unavailable: [] };
+  const handles = { bootstrap: { instance_id: 'instance', actor: 'reader', authority: {
+    authority_id: 'authority', authority_epoch: 'epoch',
+  } }, topic: { id: 't-topic' }, view: async (...args) => { calls.push(args); return answer; }, menuChanged() {} };
+  const ownerDocument = {
+    addEventListener: (_kind, listener) => listeners.add(listener),
+    removeEventListener: (_kind, listener) => listeners.delete(listener),
+  };
+  const row = { isConnected: true, ownerDocument, getAttribute: () => 'true' };
+  const setMenu = new DossierSetMenu({ selection, handles: () => handles });
+  setMenu.menu = (session, state) => shown.push({ session, state });
+  setMenu.message = (words, button) => notices.push({ words, button });
+  return { setMenu, handles, row, shown, calls, answer, selection, ids, notices, listeners };
+}
+
+test('863 a set menu reads one bound selection and drops the answer when membership changes', async () => {
+  const f = setMenuFixture(), wait = deferred();
+  const view = f.handles.view;
+  f.handles.view = async (...args) => { await view(...args); return wait.promise; };
+  const opening = f.setMenu.open(f.row, null);
+  assert.equal(f.listeners.size, 1);
+  f.selection.ids.delete(f.ids[0]);
+  f.selection.version++;
+  wait.resolve(f.answer);
+  await opening;
+  assert.deepEqual(f.calls, [['dossier_selection', { topic_id: 't-topic', message_ids: f.ids }, 'foreground']]);
+  assert.equal(f.shown.length, 0, 'the old answer opens no menu');
+  assert.equal(f.listeners.size, 0);
+});
+
+test('863 the set menu admits 100 distinct targets and refuses 101 before a read or send', async () => {
+  for (const size of [100, 101]) {
+    const f = setMenuFixture(size), requests = [];
+    f.handles.api = { command: async envelope => {
+      requests.push(envelope);
+      return { instance_id: 'instance', operation_id: envelope.operation_id, kind: envelope.kind, status: 'committed',
+        recorded: true, result: { changed: false, changes: [] } };
+    } };
+    await f.setMenu.open(f.row, null);
+    assert.equal(f.calls.length, size === 100 ? 1 : 0);
+    const session = f.shown[0]?.session ?? { handles: f.handles, current: () => true };
+    await f.setMenu.batch(session, 'stack.trash', { trashed: true }, f.answer.items, 'trash');
+    assert.equal(requests.length, size === 100 ? 1 : 0);
+    if (size === 100) assert.deepEqual(requests[0].args.targets, f.answer.items);
+  }
+});
+
+test('863 loss of a batch response retains the exact request and one Undo uses its receipt', async () => {
+  const f = setMenuFixture(), requests = [];
+  const feed = Object.assign(Object.create(StackFeed.prototype), { undos: [], say() {} });
+  f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
+  f.handles.api = { command: async envelope => {
+    requests.push(structuredClone(envelope));
+    if (requests.length === 1) throw Error('connection lost');
+    return { instance_id: 'instance', operation_id: envelope.operation_id, kind: envelope.kind, status: 'committed',
+      recorded: true, result: { changed: true, changes: f.answer.items } };
+  } };
+  await f.setMenu.open(f.row, null);
+  await f.setMenu.batch(f.shown[0].session, 'stack.trash', { trashed: true }, f.answer.items, 'trash');
+  assert.equal(f.notices.at(-1).button.label, 'Retry');
+  await f.notices.at(-1).button.act();
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(f.notices.at(-1).button.label, 'Undo');
+  const undo = f.notices.at(-1).button.act;
+  assert.equal(undo(), true);
+  assert.equal(undo(), false);
+  assert.equal(requests[2].kind, 'stack.batch_undo');
+  assert.equal(requests[2].target.operation_id, requests[0].operation_id);
+});
+
+function dossierUndoFixture() {
+  const f = setMenuFixture(), actions = [], item = { id: 'm-ordinary' };
+  let folded = false;
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    undos: [], list: { ownerDocument: {} },
+    actsOf: () => ({ folded }), entryFor: () => null, arrange() {}, focusOn() {}, say() {},
+    act: (kind, item, args) => { folded = args.folded; actions.push({ kind, target: item.id, ...args }); },
+  });
+  Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
+  f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
+  f.handles.undoFeed = () => feed.undo();
+  f.handles.api = { command: async request => {
+    actions.push(request);
+    return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+      status: 'committed', recorded: true, result: { changed: true, changes: f.answer.items } };
+  } };
+  const selection = new DossierSelection({}, () => null, {});
+  selection.section = 'open';
+  selection.ids = new Set(f.ids);
+  const dossierRow = { dataset: { openDossier: f.ids[0] }, matches: selector => selector === 'button[data-open-dossier]' };
+  const rail = { handles: f.handles, dossierSelection: selection };
+  return { ...f, actions, feed, selection, fold: () => feed.setFold(item, true, { focus: false }),
+    star: async () => {
+      await f.setMenu.open(f.row, null);
+      await f.setMenu.batch(f.shown.at(-1).session, 'message.star', { starred: true }, f.answer.items, 'star');
+    },
+    railUndo(el = dossierRow) {
+      const row = { el };
+      const event = { target: el, key: 'z', metaKey: true, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; } };
+      KeyTree.prototype.key.call({ list: () => [row], rowOf: () => row,
+        act: (...args) => ThingsRail.prototype.act.call(rail, ...args) }, event);
+      return event;
+    },
+  };
+}
+
+test('863 a dossier-set Undo button consumes its entry before the feed undoes an earlier fold', async () => {
+  const f = dossierUndoFixture();
+  f.fold();
+  await f.star();
+  const undo = f.notices.at(-1).button.act;
+  undo();
+  f.feed.undo();
+  assert.deepEqual(f.actions.map(action => action.kind), ['message.fold', 'stack.batch', 'stack.batch_undo', 'message.fold']);
+  assert.equal(f.actions[2].target.operation_id, f.actions[1].operation_id);
+  assert.equal(f.actions.at(-1).folded, false);
+  undo();
+  assert.equal(f.actions.length, 4);
+});
+
+test('863 a rail keyboard Undo takes a newer ordinary fold before an older dossier set', async () => {
+  const f = dossierUndoFixture();
+  await f.star();
+  f.fold();
+  f.railUndo();
+  assert.deepEqual(f.actions.map(action => action.kind), ['stack.batch', 'message.fold', 'message.fold']);
+  assert.equal(f.actions.at(-1).folded, false);
+  f.railUndo();
+  assert.equal(f.actions.at(-1).kind, 'stack.batch_undo');
+  assert.equal(f.actions.at(-1).target.operation_id, f.actions[0].operation_id);
+});
+
+
+test('863 a Notebook row keeps keyboard Undo available with an older feed fold', () => {
+  for (const selecting of [false, true]) {
+    const f = dossierUndoFixture();
+    if (!selecting) f.selection.ids.clear();
+    f.fold();
+    const event = f.railUndo({ dataset: { pageId: 'n-surviving-page' }, matches: () => false });
+    assert.equal(event.defaultPrevented, false, 'Notebook Undo still receives the event');
+    assert.deepEqual(f.actions.map(action => action.folded), [true], 'the feed fold is still in place');
+    assert.equal(f.feed.undos.length, 1, 'the earlier feed action is still available');
   }
 });

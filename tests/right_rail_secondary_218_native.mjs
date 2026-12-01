@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Api } from '../web/api.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 import { pencilBuild, verifyPencilBuild } from './pencil_browser_build.mjs';
@@ -12,7 +13,8 @@ await mkdir(output, { recursive: true });
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['menu-door.mjs', 'archive-shelf.mjs', 'archive-trash.mjs', 'dossier-tag-folds.mjs',
   'outline-menus.mjs', 'open-dossiers.mjs', 'workspace-links.mjs', 'image-rail-menu.mjs',
-  'things-rail.mjs', 'dossier-selection.mjs']);
+  'things-rail.mjs', 'dossier-selection.mjs', 'dossier-set-menu.mjs', 'dossier-tag-picker.mjs', 'message-menu.mjs', 'stack-feed.mjs', 'notebook-delete-ui.mjs',
+  'aim.css', 'rails.css']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, build, observations: [], cleanup: {} };
@@ -42,7 +44,8 @@ async function titlePoint(locator, select = false) {
 
 try {
   const { origin, actor, instance_id, token } = await control({ method: 'ready' });
-  const topic = 't1', notebook = 'secondary-menu-notebook', link = origin + '/?topic=t1&link=secondary';
+  const topic = 't1', notebook = 'secondary-menu-notebook', notebookToDelete = 'notebook-undo-target';
+  const link = origin + '/?topic=t1&link=secondary';
   let operation = 0;
   const commit = async args => {
     const receipt = await control({ topic_id: topic, sender: actor, operation_id: '218-' + ++operation, ...args });
@@ -63,6 +66,7 @@ try {
   await act('stack.trash', trashed, { trashed: true });
   await post('Photo for the menus', { attachments: [{ name: 'rail-secondary.png', image: 'screen.png' }] });
   await commit({ method: 'agent_page', item_id: notebook, title: 'Route notebook', body: 'Notes for the trail.' });
+  await commit({ method: 'agent_page', item_id: notebookToDelete, title: 'Undo target notebook', body: 'These words return.' });
   const api = new Api(token, (path, init) => fetch(new URL(path, origin),
     { ...init, headers: { ...init?.headers, Origin: origin } }));
   const boot = await api.bootstrap();
@@ -89,6 +93,24 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     window.railObservation = { events: [], menus: [] };
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async text => { window.copiedDossierLinks = text; },
+    } });
+    const active = new Map();
+    const add = document.addEventListener.bind(document);
+    const remove = document.removeEventListener.bind(document);
+    const track = (kind, listener, options, adding) => {
+      const key = kind + Boolean(typeof options === 'object' ? options.capture : options);
+      const listeners = active.get(key) ?? new Set();
+      if (adding) listeners.add(listener);
+      else listeners.delete(listener);
+      active.set(key, listeners);
+    };
+    document.addEventListener = (kind, listener, options) => { track(kind, listener, options, true); return add(kind, listener, options); };
+    document.removeEventListener = (kind, listener, options) => { track(kind, listener, options, false); return remove(kind, listener, options); };
+    window.menuListenerCount = () => ['pointerdowntrue', 'scrolltrue', 'focusinfalse'].flatMap(key =>
+      [...active.get(key) ?? []].filter(listener => ['cancelPendingSet', 'outside', 'scrolled', 'unfocused'].includes(listener.name))
+        .map(listener => key + ':' + listener.name));
     for (const kind of ['pointerdown', 'contextmenu', 'pointerup', 'click']) {
       document.addEventListener(kind, event => {
         const { type, button, ctrlKey, metaKey, shiftKey, pointerId, detail, isTrusted, target } = event;
@@ -105,21 +127,40 @@ try {
       }
     }).observe(document, { subtree: true, childList: true });
   });
-  const page = await context.newPage(), pageErrors = [], commands = [], documents = [];
+  const page = await context.newPage(), pageErrors = [], commands = [], documents = [], selections = [], batches = [];
   page.setDefaultTimeout(4500);
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(request.url());
-    if (/\/api\/command$/.test(new URL(request.url()).pathname)) commands.push(request.postDataJSON()?.kind);
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/command') {
+      const body = request.postDataJSON();
+      commands.push(body?.kind);
+      if (body?.kind.startsWith('stack.batch')) batches.push(body);
+    }
+    if (path === '/api/view') {
+      const body = request.postDataJSON();
+      if (body?.name === 'dossier_selection') selections.push(body.args);
+    }
   });
   const menu = page.locator('.message-menu-list[role=menu]');
   const ready = () => page.locator('body[data-ready=true]').waitFor();
+  const commandAfter = async (press, matches) => {
+    const waiting = page.waitForResponse(reply => reply.request().url().endsWith('/api/command') &&
+      matches(reply.request().postDataJSON()), { timeout: 4500 });
+    await press();
+    const reply = await waiting;
+    const receipt = await reply.json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return { request: reply.request().postDataJSON(), receipt };
+  };
   const start = async () => {
     await page.goto(origin + '/?topic=' + topic);
     await ready();
   };
   await start();
   report.served = await verifyPencilBuild(page, build);
+  const idleListeners = await page.evaluate(() => window.menuListenerCount());
   const prepare = async ({ selector, fold }) => {
     if (fold) {
       const section = page.locator(fold);
@@ -228,6 +269,43 @@ try {
     report.observations.push({ surface: 'Archived', gesture: 'primary', restored: archived.message_id });
   }
   {
+    const foldCard = page.locator(`#messages .message-card[data-id="${inFeed.message_id}"]`);
+    const readFold = async () => (await view('topic_messages', { message_ids: [inFeed.message_id] })).items[0].acts.folded;
+    const readPage = () => control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: notebookToDelete } });
+    const deleteRow = page.locator(`#things a[data-page-id="${notebookToDelete}"]`);
+    const sheet = page.locator('#notebook-sheet-dialog[open]');
+    await foldCard.focus();
+    const fold = await commandAfter(() => page.keyboard.press('x'), request => request.kind === 'message.fold');
+    assert.equal(fold.receipt.result.message_id, inFeed.message_id);
+    assert.equal(await readFold(), true);
+    await deleteRow.focus();
+    await page.keyboard.press('Shift+F10');
+    const remove = await commandAfter(() => menu.getByRole('menuitem', { name: 'Delete page', exact: true }).click(),
+      request => request.kind === 'memory.delete');
+    assert.equal(remove.request.target.item_id, notebookToDelete);
+    assert.equal(remove.request.args.deleted, true);
+    await deleteRow.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#things [aria-selected=true]').count(), 0);
+    await page.locator(cases[1].selector).focus();
+    const restored = await commandAfter(() => page.keyboard.press('Meta+z'),
+      request => ['memory.delete', 'message.fold'].includes(request.kind));
+    assert.equal(restored.request.kind, 'memory.delete', 'the idle Notebook row dispatches to Notebook Undo');
+    assert.equal(restored.request.target.item_id, notebookToDelete);
+    assert.equal(restored.request.args.deleted, false);
+    assert.equal(await readFold(), true, 'Notebook Undo leaves the earlier feed fold alone');
+    assert.equal((await readPage()).body, 'These words return.');
+    await sheet.waitFor();
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+    await foldCard.focus();
+    await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
+    assert.equal(await readFold(), false, 'the feed can still undo its own fold');
+    report.observations.push({ surface: 'Idle Notebook Undo', gesture: 'native delete then rail Undo restores the page before the earlier feed fold' });
+  }
+  assert.deepEqual(selections, [], 'ordinary menus and navigation never read a selection');
+  assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners,
+    'ordinary menus leave no extra document listeners');
+  {
     const first = await post('Range first');
     const second = await post('Range second');
     const third = await post('Range third');
@@ -235,6 +313,9 @@ try {
     await act('stack.tag', first, { name: 'Path', applied: true });
     await act('stack.tag', second, { name: 'Path', applied: true });
     await act('stack.tag', second, { name: 'Trail', applied: true });
+    const unusedTag = await post('Another dossier holds Camp');
+    await act('stack.tag', unusedTag, { name: 'Camp', applied: true });
+    for (const item of [first, second, third]) await act('stack.tag', item, { name: 'Map', applied: true });
     const archiveLeft = await post('Archived selection left');
     const archiveRight = await post('Archived selection right');
     const records = await view('topic_messages', { direction: 'before', limit: 30 });
@@ -266,7 +347,7 @@ try {
       assert.equal(await page.locator('#things [aria-selected]').count(), 0);
       assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), null);
     };
-    await open(first.message_id).waitFor();
+    for (const item of [first, second, third, unusedTag]) await open(item.message_id).waitFor();
     assert.equal(await page.locator('#things [aria-selected]').count(), 0);
     assert.equal(await page.locator('#things').getAttribute('aria-multiselectable'), null);
     await page.evaluate(() => { window.railTestSelector = '#things button[data-open-dossier]'; });
@@ -292,12 +373,185 @@ try {
     await page.keyboard.press('Space');
     await expectSelection(3);
     assert.equal(commands.length, startedCommands, 'row selection does not write to Core');
-    const contextRequest = menu.waitFor({ state: 'visible' });
-    await open(ids[1]).click({ button: 'right' });
-    await contextRequest;
-    await closeMenu();
+    const idle = await page.evaluate(() => window.menuListenerCount()), readsAtSelection = selections.length;
+    const openSet = async (row, size, gesture = 'Shift+F10') => {
+      if (gesture === 'secondary') await row.click({ button: 'right' });
+      else if (gesture === 'Control-click') await row.click({ modifiers: ['Control'] });
+      else {
+        await row.focus();
+        await page.keyboard.press(gesture);
+      }
+      const label = size === 1 ? '1 dossier selected' : size + ' dossiers selected';
+      await menu.getByText(label, { exact: true }).waitFor();
+      assert.equal(await menu.count(), 1);
+      assert.equal(await menu.getAttribute('aria-label'), label);
+      return menu;
+    };
+    const setView = (message_ids = ids) => view('dossier_selection', { message_ids });
+    const moveMenu = await openSet(open(ids[1]), 3, 'secondary');
+    assert.deepEqual(await moveMenu.getByRole('menuitem').allTextContents(),
+      ['Star 3', 'Tags…', 'Copy links', 'Move 3 below More', 'Move 3 to Trash']);
+    assert.deepEqual(selections.at(-1), { topic_id: topic, message_ids: [ids[0], ids[2], ids[1]] });
+    if (engine === 'chromium') {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: output + '/menu-1280-' + colorScheme + '.png' });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await moveMenu.getByRole('menuitem', { name: 'Copy links', exact: true }).click();
+    await page.getByText('Copied 3 links.', { exact: true }).waitFor();
+    const links = await page.evaluate(() => window.copiedDossierLinks.split('\n'));
+    assert.deepEqual(links, [ids[0], ids[2], ids[1]].map(id => origin + '/?topic=' + topic + '&message=' + id + '&land=dossier'));
+    if (engine === 'webkit') {
+      await openSet(open(ids[1]), 3, 'Control-click');
+      await closeMenu();
+    }
+    await openSet(open(ids[1]), 3, 'ContextMenu');
+    await menu.getByRole('menuitem', { name: 'Tags…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Tags' });
+    const trailChip = picker.getByRole('button', { name: 'Trail', exact: true });
+    await trailChip.waitFor();
+    assert.equal(await trailChip.getAttribute('aria-pressed'), 'mixed');
+    assert.equal(await trailChip.evaluate(node => getComputedStyle(node).borderTopStyle), 'dashed');
+    assert.equal(await picker.getByRole('button', { name: 'Camp', exact: true }).getAttribute('aria-pressed'), 'false');
+    assert.equal(await picker.getByRole('button', { name: 'Map', exact: true }).getAttribute('aria-pressed'), 'true');
+    await picker.getByText('✓ on all · – on some', { exact: true }).waitFor();
+    if (engine === 'chromium') {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: output + '/tags-1280-' + colorScheme + '.png' });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await trailChip.click();
+    await picker.getByText('Tagged “Trail”.', { exact: true }).waitFor();
+    assert.equal(await trailChip.getAttribute('aria-pressed'), 'true');
+    assert.equal((await setView()).tags.find(tag => tag.name === 'Trail').state, 'all');
+    await trailChip.click();
+    await picker.getByText('Removed “Trail”.', { exact: true }).waitFor();
+    assert.equal((await setView()).tags.find(tag => tag.name === 'Trail')?.state ?? 'none', 'none');
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
     await expectSelection(3);
+    const undo = page.locator('#things .dossier-set-notice').getByRole('button', { name: 'Undo' });
+    await undo.click();
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    assert.equal((await setView()).tags.find(tag => tag.name === 'Trail').state, 'all');
+    assert.equal(await undo.count(), 0);
+    assert.equal(batches.at(-1).target.operation_id, batches.at(-2).operation_id);
+    assert.equal(batches.at(-1).kind, 'stack.batch_undo');
+    await expectSelection(3);
+
+    const ordinary = page.locator(`#messages .message-card[data-id="${unusedTag.message_id}"]`);
+    const confirmedCommand = async (kind, press) =>
+      (await commandAfter(press, request => request.kind === kind)).receipt;
+    const foldOrdinary = async () => {
+      await ordinary.focus();
+      const receipt = await confirmedCommand('message.fold', () => page.keyboard.press('x'));
+      assert.equal(receipt.result.message_id, unusedTag.message_id);
+      assert.equal(receipt.result.folded, true);
+    };
+    const starSelection = async () => {
+      await openSet(open(ids[1]), 3);
+      const receipt = await confirmedCommand('stack.batch', () => menu.getByRole('menuitem', { name: 'Star 3', exact: true }).click());
+      assert.equal(receipt.result.act, 'message.star');
+      await undo.waitFor();
+      return receipt.operation_id;
+    };
+    const unfoldBy = async press => {
+      const receipt = await confirmedCommand('message.fold', press);
+      assert.equal(receipt.result.message_id, unusedTag.message_id);
+      assert.equal(receipt.result.folded, false);
+    };
+    await foldOrdinary();
+    const firstStar = await starSelection();
+    await confirmedCommand('stack.batch_undo', () => undo.click());
+    assert.equal(batches.at(-1).target.operation_id, firstStar);
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    await page.locator(`#messages .message-card[data-id="${ids[1]}"]`).focus();
+    await unfoldBy(() => page.keyboard.press('Meta+z'));
+
+    const secondStar = await starSelection();
+    await foldOrdinary();
+    await open(ids[1]).focus();
+    const beforeRailUndo = batches.length;
+    await unfoldBy(() => page.keyboard.press('Meta+z'));
+    assert.equal(batches.length, beforeRailUndo, 'rail Undo takes the newer fold before the set');
+    await open(ids[1]).focus();
+    await confirmedCommand('stack.batch_undo', () => page.keyboard.press('Meta+z'));
+    assert.equal(batches.at(-1).target.operation_id, secondStar);
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    assert.ok((await setView()).items.every(item => !item.starred));
+    report.observations.push({ surface: 'Dossier set Undo', gesture: 'button and native feed and rail keys with a single-message fold in both orders' });
+
+    // Hold the selection response in the fixture after Core has read it.
+    const holdId = 'held-dossier-set';
+    const { next: after } = await control({ method: 'admission_events' });
+    await control({ method: 'read_hold', hold_id: holdId, name: 'dossier_selection', phase: 'close', read_class: 'foreground' });
+    const response = page.waitForResponse(reply => reply.request().postDataJSON()?.name === 'dossier_selection', { timeout: 5500 });
+    try {
+      await open(ids[1]).focus();
+      await page.keyboard.press('Shift+F10');
+      let held;
+      const deadline = performance.now() + 4500;
+      while (!held && performance.now() < deadline) {
+        const { events } = await control({ method: 'admission_events', after });
+        held = events.some(event => event.event === 'hold-enter' && event.hold_id === holdId);
+        if (!held) await delay(20);
+      }
+      assert.ok(held, 'Core held the old selection reply');
+      assert.ok((await page.evaluate(() => window.menuListenerCount())).some(key => key.endsWith(':cancelPendingSet')));
+      await open(ids[0]).click({ modifiers: ['Meta'] });
+      await expectSelection(2);
+    } finally {
+      await control({ method: 'read_release', hold_id: holdId });
+      await response;
+    }
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await menu.count(), 0, 'a stale selection read exposes no menu');
+    await expectSelection(2);
+    await open(ids[0]).click({ modifiers: ['Meta'] });
+    await expectSelection(3);
+    // Change one revision after the menu read but before Core receives the batch.
+    let refused = false;
+    await page.route('**/api/command', async route => {
+      const request = route.request().postDataJSON();
+      if (!refused && request.kind === 'stack.batch' && request.args.act === 'message.star') {
+        refused = true;
+        await act('message.fold', { message_id: ids[0] }, { folded: true });
+      }
+      return route.continue();
+    });
+    await openSet(open(ids[1]), 3);
+    const past = batches.length;
+    await menu.getByRole('menuitem', { name: 'Star 3', exact: true }).click();
+    await menu.getByText('Nothing changed. 1 dossier could not be used.', { exact: true }).waitFor();
+    assert.ok(refused);
+    assert.equal(batches.length, past + 1, 'no automatic partial batch');
+    assert.ok((await setView()).items.every(item => !item.starred), 'Core refused all three');
+    await menu.getByRole('menuitem', { name: 'Star 3', exact: true }).click();
+    await page.getByText('Changed 3 dossiers.', { exact: true }).waitFor();
+    assert.ok((await setView()).items.every(item => item.starred));
+    assert.equal(batches.length, past + 2, 'one new explicit batch');
+    assert.notEqual(batches.at(-1).operation_id, batches.at(-2).operation_id);
+    await page.unrouteAll({ behavior: 'wait' });
+    // Wait until the previous act has reached the rail, then remove a non-anchor.
+    await page.locator('#things button[data-open-dossier="' + ids[0] + '"][data-title-star]').waitFor();
+    await openSet(open(ids[1]), 3);
+    assert.equal(await menu.getByRole('menuitem', { name: 'Unstar 3' }).count(), 1);
+    await act('stack.trash', { message_id: ids[0] }, { trashed: true });
+    await open(ids[0]).waitFor({ state: 'detached' });
+    await menu.waitFor({ state: 'hidden' });
+    await expectSelection(2);
+    await act('stack.trash', { message_id: ids[0] }, { trashed: false });
+    for (const id of ids) await act('message.star', { message_id: id }, { starred: false });
+    await open(ids[0]).waitFor();
     await clear();
+    assert.ok(selections.length > readsAtSelection);
+    assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idle,
+      'selection overlays release their document listeners');
+    report.observations.push({ surface: 'Dossier set menu', gesture: 'three doors, tag states, receipt Undo, read race, atomic refusal, non-anchor removal' });
 
     await open(ids[0]).focus();
     await page.keyboard.press('Shift+ArrowDown');
@@ -321,6 +575,9 @@ try {
     await twins.first().click({ modifiers: ['Shift'] });
     await expectSelection(2, 1);
     if (engine === 'chromium') await page.screenshot({ path: output + '/1280-tags.png' });
+    await openSet(twins.first(), 1);
+    assert.deepEqual(selections.at(-1).message_ids, [surviving.message_id], 'tag replicas count once');
+    await closeMenu();
     await clear();
 
     const extra = await post('Earlier row in anchor A');
@@ -330,7 +587,8 @@ try {
     for (const item of [extra, onlyA, duplicate]) await act('stack.tag', item, { name: 'Anchor A', applied: true });
     for (const item of [onlyB, duplicate]) await act('stack.tag', item, { name: 'Anchor B', applied: true });
     const folds = page.locator('#things details[data-tag-fold="name:anchor a"], #things details[data-tag-fold="name:anchor b"]');
-    await folds.nth(1).waitFor();
+    await page.locator('#things details[data-tag-fold="name:anchor a"] .tag-fold-count').filter({ hasText: /^3$/ }).waitFor();
+    await page.locator('#things details[data-tag-fold="name:anchor b"] .tag-fold-count').filter({ hasText: /^2$/ }).waitFor();
     const keys = await folds.evaluateAll(nodes => nodes.map(node => node.dataset.tagFold));
     const anchorA = page.locator('#things details[data-tag-fold="' + keys[0] + '"]');
     const anchorB = page.locator('#things details[data-tag-fold="' + keys[1] + '"]');
@@ -339,8 +597,8 @@ try {
     const alternate = foldRow(anchorA, duplicate), pressed = foldRow(anchorB, duplicate);
     const target = foldRow(anchorB, followingOnly);
     await anchorA.locator(':scope > summary').click();
-    await anchorB.locator(':scope > summary').click();
     await alternate.waitFor();
+    await anchorB.locator(':scope > summary').click();
     await pressed.waitFor();
     await open(surviving.message_id).click();
     const expectIds = async (items, label) => {
@@ -378,12 +636,35 @@ try {
     await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });
     await expectSelection(2);
     if (engine === 'chromium') await page.screenshot({ path: output + '/1280-archived.png' });
+    await openSet(archive(archiveRight.message_id), 2);
+    await menu.getByRole('menuitem', { name: 'Move 2 to Trash', exact: true }).click();
+    await page.getByText('Changed 2 dossiers.', { exact: true }).waitFor();
+    await counts.waitFor({ state: 'detached' });
+    assert.equal(batches.at(-1).args.act, 'stack.trash');
+    assert.deepEqual(batches.at(-1).args.targets.map(item => item.message_id), [archiveLeft.message_id, archiveRight.message_id]);
+    await undo.click();
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    await archive(archiveLeft.message_id).waitFor();
     await archive(archiveLeft.message_id).click();
     await archive(archiveLeft.message_id).waitFor({ state: 'detached' });
     assert.equal(await counts.count(), 0);
     await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });
     await archive(archiveRight.message_id).waitFor({ state: 'detached' });
     assert.equal(await counts.count(), 0, 'idle Cmd-click keeps the restore behavior');
+    await open(archiveLeft.message_id).click({ modifiers: ['Shift'] });
+    await expectSelection(1);
+    await open(archiveRight.message_id).click({ modifiers: ['Meta'] });
+    await expectSelection(2);
+    await openSet(open(archiveRight.message_id), 2);
+    await menu.getByRole('menuitem', { name: 'Move 2 below More', exact: true }).click();
+    await page.getByText('Changed 2 dossiers.', { exact: true }).waitFor();
+    assert.equal(batches.at(-1).args.act, 'stack.aside');
+    assert.equal(batches.at(-1).args.clear_new, true);
+    await counts.waitFor({ state: 'detached' });
+    await archive(archiveLeft.message_id).waitFor();
+    await archive(archiveRight.message_id).waitFor();
+    await undo.click();
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
     // A large set uses actual browser presses against test rows in the same rail.
     await openFold.locator('ul.open-dossiers-rows').evaluate(list => {
       for (let index = 0; index < 101; index++) {
@@ -427,6 +708,25 @@ try {
         await page.screenshot({ path: output + '/390-' + colorScheme + '.png' });
       }
     }
+    await phone.focus();
+    await page.keyboard.press('Shift+F10');
+    await menu.getByText('2 dossiers selected', { exact: true }).waitFor();
+    if (engine === 'chromium') {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: output + '/menu-390-' + colorScheme + '.png' });
+      }
+    }
+    await menu.getByRole('menuitem', { name: 'Tags…' }).click();
+    await picker.getByText('✓ on all · – on some', { exact: true }).waitFor();
+    if (engine === 'chromium') {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: output + '/tags-390-' + colorScheme + '.png' });
+      }
+    }
+    await page.keyboard.press('Escape');
+    await picker.waitFor({ state: 'hidden' });
     await clear();
     assert.equal(await sheet.count(), 1);
     await page.keyboard.press('Escape');

@@ -9,7 +9,7 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 const nameProblem = name => [...name].length > 40 ? 'A tag name is at most 40 characters.' : reserved(name);
 
-export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent }) {
+export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const root = doc.createElement('section');
   root.className = 'message-menu-list dossier-tag-picker';
@@ -26,6 +26,11 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   const showName = name => { privacy.textContent = `${name} · your tags in ${outcomeName}, only you see them`; };
   showName(dossierName);
   header.append(title, privacy);
+  if (set) {
+    const hint = doc.createElement('p');
+    hint.textContent = '✓ on all · – on some';
+    header.append(hint);
+  }
   const field = doc.createElement('input');
   field.type = 'text';
   field.placeholder = 'Find or add a tag';
@@ -40,6 +45,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   const status = doc.createElement('div');
   status.className = 'dossier-tag-status';
   status.setAttribute('role', 'status');
+  status.textContent = statusNote ?? '';
   const done = doc.createElement('button');
   done.type = 'button';
   done.className = 'dossier-tag-done';
@@ -97,25 +103,21 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   }
 
   function learn(tag) {
-    const known = rows.get(tag.key);
-    if (known && known.tag.tag_revision > tag.tag_revision) return known;
-    if (known) {
-      known.tag = tag;
-      known.button.textContent = tag.name;
-      known.button.setAttribute('aria-label', tag.name);
-      known.button.setAttribute('aria-pressed', String(tag.applied));
-      return known;
+    let row = rows.get(tag.key);
+    if (row && row.tag.tag_revision > tag.tag_revision) return row;
+    if (!row) {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'dossier-tag-chip';
+      row = { tag, button };
+      rows.set(tag.key, row);
+      button.addEventListener('click', () => save(row.tag, !row.tag.applied));
+      chips.append(button);
     }
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = 'dossier-tag-chip';
-    button.textContent = tag.name;
-    button.setAttribute('aria-label', tag.name);
-    button.setAttribute('aria-pressed', String(tag.applied));
-    const row = { tag, button };
-    rows.set(tag.key, row);
-    button.addEventListener('click', () => save(row.tag, !row.tag.applied));
-    chips.append(button);
+    row.tag = tag;
+    row.button.textContent = tag.name;
+    row.button.setAttribute('aria-label', tag.name);
+    row.button.setAttribute('aria-pressed', set && tag.state === 'some' ? 'mixed' : String(tag.applied));
     return row;
   }
 
@@ -234,7 +236,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
         row.button.hidden = false;
         if (!initial.includes(result.key)) initial.push(result.key);
         if (restoring) undo = null;
-        else if (result.changed) {
+        else if (!set && result.changed) {
           // Undo is an inverse of this receipt. Later reads may update the
           // chip, but they cannot authorize reversing a different write.
           undo = { tag: { name: result.name, tag_revision: result.tag_revision }, applied: !result.applied };
@@ -289,9 +291,16 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
       return;
     }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'z') {
-      if (!undo || event.target === field && field.value) return;
-      event.preventDefault();
-      save(undo.tag, undo.applied, { restoring: true });
+      if (event.target === field && field.value) return;
+      if (set) {
+        if (undoSet?.()) {
+          event.preventDefault();
+          close(true);
+        }
+      } else if (undo) {
+        event.preventDefault();
+        save(undo.tag, undo.applied, { restoring: true });
+      }
       return;
     }
     if (event.target === field) {
@@ -321,7 +330,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
       const [{ tags, name }, names] = await Promise.all([loadTags(), readNames('')]);
       if (!current() || version !== reading) return;
       showName(name);
-      const applied = tags.map(tag => ({ ...tag, applied: true }));
+      const applied = set ? tags : tags.map(tag => ({ ...tag, applied: true }));
       initial = [...new Set([...applied, ...names.items].map(tag => learn(tag).tag.key))];
       ready = true;
       if (field.value) change(0);
@@ -340,5 +349,5 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   doc.addEventListener('scroll', scrolled, true);
   win.addEventListener('resize', placed);
   initialLoad = initialRead();
-  return { close };
+  return { close, root };
 }

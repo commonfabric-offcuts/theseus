@@ -519,16 +519,26 @@ export class StackFeed {
   }
   // Says what just happened, for a screen reader.
   say(words) { this.said.textContent = ''; this.said.textContent = words; }
-  remember(undo) { this.undos.push(undo); if (this.undos.length > 50) this.undos.shift(); }
+  remember(undo, { ready } = {}) {
+    const entry = { undo, ready };
+    this.undos.push(entry);
+    if (this.undos.length > 50) this.undos.shift();
+    return () => this.undo(null, entry);
+  }
   // ⌘Z, or Undo in ⋯ (at: the line of the message whose menu it was, where a
   // refusal is said when that message is of the dossier the undo acts on). An
   // undo that does nothing gives false: a Bring back's undo on a dossier
   // starred since is held (setAside, item 635), and its note says why, so
   // nothing says it was put back.
-  undo(at = null) {
-    const last = this.undos.pop();
-    if (!last) { this.say('Nothing to put back'); return; }
-    if (last(at) !== false) this.say('Put back');
+  undo(at = null, entry = this.undos.at(-1)) {
+    if (!entry) { this.say('Nothing to put back'); return false; }
+    const index = this.undos.lastIndexOf(entry);
+    if (index < 0) return false;
+    const { undo, ready } = entry;
+    if (ready?.() === false) return false;
+    this.undos.splice(index, 1);
+    if (undo(at) !== false) this.say('Put back');
+    return true;
   }
   // Shows an act on the message at once and sends it after the acts before it.
   // Answered, refused or not settled, it is no longer drawn over what Core

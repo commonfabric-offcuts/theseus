@@ -1,0 +1,271 @@
+import { openDossierTagPicker } from './dossier-tag-picker.mjs';
+import { placeLink } from './links.mjs';
+import { copyText, openMessageMenu } from './message-menu.mjs';
+
+const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
+const tagChoice = tag => ({ ...tag, applied: tag.state === 'all', tag_revision: 0 });
+const batchTarget = ({ message_id }, revision, fields = {}) => ({ message_id, revision, ...fields });
+
+export class DossierSetMenu {
+  constructor({ host, selection, handles }) {
+    Object.assign(this, { host, selection, handles });
+    this.pending = new Map();
+  }
+
+  scope(handles) {
+    const { instance_id, actor, authority } = handles.bootstrap;
+    return JSON.stringify([instance_id, actor, authority.authority_id, authority.authority_epoch, handles.topic.id]);
+  }
+
+  current(handles) {
+    const live = this.handles();
+    return Boolean(live?.topic && live.readable?.() !== false && live.topicReadAllowed?.() !== false &&
+      this.scope(live) === this.scope(handles));
+  }
+
+  dismiss(restore = false) {
+    const session = this.session;
+    const wasOpen = Boolean(session?.cancelOpen || session?.overlay?.root?.isConnected);
+    session?.cancelOpen?.();
+    session?.overlay?.close(restore);
+    this.session = null;
+    return wasOpen;
+  }
+
+  reset() {
+    this.dismiss();
+    this.notice?.remove();
+    this.notice = null;
+  }
+
+  message(words, button = null) {
+    const doc = this.host.ownerDocument;
+    this.notice?.remove();
+    this.notice = doc.createElement('div');
+    this.notice.className = 'dossier-set-notice';
+    const status = doc.createElement('span');
+    status.setAttribute('role', 'status');
+    status.textContent = words;
+    this.notice.append(status);
+    if (button) {
+      const control = doc.createElement('button');
+      control.type = 'button';
+      control.textContent = button.label;
+      control.onclick = button.act;
+      this.notice.append(control);
+    }
+    this.host.querySelector('.things-sections').before(this.notice);
+  }
+
+  async open(anchor, at, { status = null, tags = false, focusKey = null } = {}) {
+    const handles = this.handles();
+    if (!handles?.topic || !this.current(handles)) return;
+    const ids = [...this.selection.ids], limit = this.selection.limit;
+    if (!ids.length || ids.length > limit || anchor.getAttribute('aria-selected') !== 'true') return;
+    this.dismiss();
+    if (!status && this.notice && !this.notice.querySelector('button')) {
+      this.notice.remove();
+      this.notice = null;
+    }
+    const doc = anchor.ownerDocument;
+    const session = { handles, ids, anchor, at, version: this.selection.version };
+    this.session = session;
+    session.sameSet = () => this.session === session && this.selection.version === session.version && this.current(handles);
+    const current = session.current = () => session.sameSet() && anchor.isConnected;
+    const cancelPendingSet = event => { if (event.target !== anchor && !anchor.contains(event.target)) this.dismiss(); };
+    doc.addEventListener('pointerdown', cancelPendingSet, true);
+    session.cancelOpen = () => doc.removeEventListener('pointerdown', cancelPendingSet, true);
+    try {
+      const state = await this.read(session);
+      if (!state) return;
+      if (state.unavailable.length) return this.refresh(session, state.unavailable, { tags });
+      if (tags) this.tags(session, state, status);
+      else this.menu(session, state, status, focusKey);
+    } catch (error) {
+      if (current()) this.message(error.message);
+    } finally {
+      session.cancelOpen?.();
+      session.cancelOpen = null;
+    }
+  }
+
+  async read(session, tagName) {
+    if (!session.current()) return null;
+    const { handles, ids } = session, topic_id = handles.topic.id;
+    const answer = await handles.view('dossier_selection', {
+      topic_id, message_ids: ids, ...(tagName === undefined ? {} : { tag_name: tagName }),
+    }, 'foreground');
+    if (!session.current()) return null;
+    const admitted = new Set(answer.items?.map(item => item.message_id)), unavailable = new Set(answer.unavailable);
+    if (answer.instance_id !== handles.bootstrap.instance_id || answer.topic_id !== topic_id ||
+        admitted.size !== answer.items?.length || unavailable.size !== answer.unavailable?.length ||
+        admitted.size + unavailable.size !== ids.length || ids.some(id => admitted.has(id) === unavailable.has(id))) {
+      throw Error('The dossier selection could not be confirmed.');
+    }
+    return answer;
+  }
+
+  menu(session, state, status, focusKey) {
+    const { handles, ids, anchor, at } = session, size = ids.length;
+    const starred = !state.items.every(item => item.starred);
+    const run = (act, options, targets, key) => () => {
+      if (session.current()) this.batch(session, act, options, state.items.map(targets), key);
+    };
+    const items = [{
+      key: 'star', label: `${starred ? 'Star' : 'Unstar'} ${size}`, glyph: starred ? 'star' : 'starred',
+      act: run('message.star', { starred }, item => batchTarget(item, item.star_revision, {
+        stars: item.stars, ...(starred ? { fold_revision: item.fold_revision } : {}),
+      }), 'star'),
+    }];
+    if (handles.bootstrap.actor_kind === 'human') {
+      items.push({ key: 'tags', label: 'Tags…', glyph: 'dossier', act: () => {
+        if (session.current()) this.tags(session, state);
+      } });
+    }
+    items.push({ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session) }, {
+      key: 'aside', label: `Move ${size} below More`, glyph: 'archive',
+      act: run('stack.aside', { clear_new: true }, item => batchTarget(item, item.aside_revision, { through: item.through }), 'aside'),
+    }, {
+      key: 'trash', label: `Move ${size} to Trash`, glyph: 'trash',
+      act: run('stack.trash', { trashed: true }, item => batchTarget(item, item.trash_revision, { through: item.through }), 'trash'),
+    });
+    const pending = this.pending.get(this.scope(handles));
+    const label = `${dossierCount(size)} selected`;
+    session.overlay = openMessageMenu({ anchor, at, sheet: true, label, heading: label, status, focusKey,
+      items: pending ? [{ key: 'retry', label: 'Retry pending action', glyph: 'reply', disabled: pending.running,
+        act: () => this.send(handles, pending) }] : items,
+      doc: anchor.ownerDocument, win: anchor.ownerDocument.defaultView });
+  }
+
+  async copy(session) {
+    if (!session.current()) return;
+    const { handles, ids, anchor } = session;
+    const links = ids.map(message => placeLink({ kind: 'topic', id: handles.topic.id, message, land: 'dossier' }));
+    const copied = await copyText(links.join('\n'), anchor.ownerDocument.defaultView.navigator);
+    if (session.current()) this.message(copied ? `Copied ${ids.length} ${ids.length === 1 ? 'link' : 'links'}.` : 'Could not copy the dossier links.');
+  }
+
+  tags(session, state, status = null) {
+    const { anchor, handles, ids } = session;
+    const tags = new Map(state.tags.map(tag => [tag.key, tagChoice(tag)]));
+    const name = `${dossierCount(ids.length)} selected`;
+    session.overlay = openDossierTagPicker({
+      anchor, dossierName: name, outcomeName: handles.workspaceTitle, set: true, statusNote: status,
+      isCurrent: session.current, undoSet: handles.undoFeed,
+      loadTags: async () => ({ tags: [...tags.values()].filter(tag => tag.state !== 'none'), name }),
+      readNames: async prefix => {
+        const label = prefix.toLowerCase();
+        const matches = [...tags.values()].filter(tag => tag.name.toLowerCase().startsWith(label));
+        return { items: matches.slice(0, 24), exact: matches.find(tag => tag.name.toLowerCase() === label) };
+      },
+      writeTag: async (tag, applied, callbacks) => {
+        try {
+          const latest = await this.read(session, tag.name);
+          if (!latest) return;
+          if (latest.unavailable.length) return this.refresh(session, latest.unavailable, { tags: true });
+          const key = latest.requested_tag.key;
+          const now = latest.tags.find(each => each.key === key);
+          if ((now?.state ?? 'none') !== (tag.state ?? 'none')) {
+            this.message('Nothing changed. Tag assignments changed. Choose the tag again.');
+            session.overlay?.close(true);
+            return this.open(anchor, session.at, { tags: true, status: 'Tag assignments changed. Choose the tag again.' });
+          }
+          const name = latest.requested_tag.name;
+          const reply = await this.batch(session, 'stack.tag', { name, applied },
+            latest.items.map(item => batchTarget(item, item.tag_revision)), 'tags');
+          if (!reply) return callbacks.refused(Error('The tag change needs confirmation below.'));
+          const row = tagChoice({ key, name, state: applied ? 'all' : 'none' });
+          tags.set(key, row);
+          callbacks.committed({ ...row, changed: reply.changed });
+        } catch (error) {
+          callbacks.refused(error);
+        }
+      },
+    });
+  }
+
+  refresh(session, unavailable, { count = unavailable.length, tags = false, focusKey = null } = {}) {
+    if (!session.sameSet()) return;
+    const { anchor, at } = session;
+    if (unavailable.length) this.selection.drop(unavailable);
+    const size = this.selection.ids.size;
+    const label = dossierCount(count);
+    const words = `Nothing changed. ${label} could not be used.`;
+    this.message(size ? `${words} Choose the action again.` : words);
+    const next = anchor.getAttribute('aria-selected') === 'true' && anchor.isConnected
+      ? anchor : this.selection.rowFor([...this.selection.ids][0]);
+    if (next) this.open(next, at, { status: words, tags, focusKey });
+  }
+
+  batch(session, act, options, targets, key) {
+    const { handles } = session, limit = this.selection.limit;
+    if (!session.current() || !targets.length || targets.length > limit) return;
+    return this.send(handles, { kind: 'stack.batch', target: { topic_id: handles.topic.id },
+      args: { act, ...options, targets }, session, key });
+  }
+
+  remember(handles, operation_id, count) {
+    const ready = () => {
+      if (!this.current(handles)) return false;
+      const pending = this.pending.get(this.scope(handles));
+      if (pending && !pending.running) this.retryNotice(handles, pending);
+      return !pending;
+    };
+    const undo = handles.rememberDossierUndo?.(() => {
+      this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id }, args: {} });
+      return false;
+    }, { ready });
+    this.message(`Changed ${dossierCount(count)}.`, undo && { label: 'Undo', act: undo });
+  }
+
+  async send(handles, operation) {
+    if (!this.current(handles)) return;
+    const scope = this.scope(handles), retained = this.pending.get(scope);
+    if (retained && retained !== operation) {
+      if (!retained.running) this.retryNotice(handles, retained);
+      return;
+    }
+    if (retained?.running) return;
+    const { kind, target, args } = operation;
+    const { instance_id, authority: { authority_id, authority_epoch } } = handles.bootstrap;
+    const request = operation.request ??= { v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
+      expected: { authority: { authority_id, authority_epoch } } };
+    this.pending.set(scope, operation);
+    operation.running = true;
+    let receipt;
+    try {
+      receipt = await handles.api.command(request);
+    } catch (error) {
+      receipt = error.details;
+    } finally {
+      operation.running = false;
+    }
+    const exact = receipt?.instance_id === instance_id && receipt.operation_id === request.operation_id && receipt.kind === kind;
+    if (!exact || !['committed', 'rejected'].includes(receipt.status) || receipt.error?.code === 'INTERNAL_ERROR') {
+      if (this.current(handles)) this.retryNotice(handles, operation);
+      return;
+    }
+    this.pending.delete(scope);
+    if (!this.current(handles)) return;
+    if (receipt.status !== 'committed') {
+      const problem = receipt.error, session = operation.session;
+      if (problem?.code === 'BATCH_REFUSED') {
+        const refused = problem.details.refusals;
+        if (session?.sameSet()) {
+          this.refresh(session, refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code))
+            .map(each => each.message_id), { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key });
+        } else this.message(`Nothing changed. ${dossierCount(refused.length)} could not be used.`);
+      } else this.message(problem?.message ?? 'Nothing changed.');
+      return;
+    }
+    handles.menuChanged();
+    if (kind === 'stack.batch_undo') this.message('Put back the dossier set.');
+    else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length);
+    else this.message('Dossiers were already up to date.');
+    return receipt.result;
+  }
+
+  retryNotice(handles, operation) {
+    this.message('Waiting for Theseus to confirm the change.', { label: 'Retry', act: () => this.send(handles, operation) });
+  }
+}

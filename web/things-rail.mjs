@@ -20,6 +20,7 @@
 // is drawn for one topic: when it changes, what was shown goes at once, and a
 // read for a topic left behind draws nothing.
 import { DossierSelection } from './dossier-selection.mjs';
+import { DossierSetMenu } from './dossier-set-menu.mjs';
 import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
@@ -207,7 +208,17 @@ export class ThingsRail {
     // Thumbnail grids answer their plain arrows before the tree's linear step (1007).
     // The shelf is a sibling of the sections: the whole rail is one cursor
     // owner, including replicas that its own scroller currently hides.
-    this.dossierSelection = new DossierSelection(this.host, () => this.tree);
+    this.dossierSelection = new DossierSelection(this.host, () => this.tree, {
+      changed: () => this.dossierSetMenu.dismiss(),
+      offeredLimit: () => this.handles?.bootstrap?.limits?.dossier_batch_targets,
+    });
+    this.dossierSetMenu = new DossierSetMenu({
+      host: this.host, selection: this.dossierSelection, handles: () => this.handles,
+    });
+    this.host.addEventListener('dossier-set-menu', event => {
+      event.preventDefault();
+      this.dossierSetMenu.open(event.target, event.detail.at);
+    });
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
     this.host.addEventListener('keydown', event => {
@@ -217,7 +228,7 @@ export class ThingsRail {
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
-      if (this.dossierSelection.clear()) {
+      if (this.dossierSetMenu.dismiss(true) || this.dossierSelection.clear()) {
         event.preventDefault();
       } else if (this.isOpen()) {
         event.preventDefault(); this.close(true);
@@ -430,8 +441,10 @@ export class ThingsRail {
     return rows;
   }
   act(action, row, rows) {
-    // The rail has no Undo of its own; ⌘Z goes on to the page's, as after a Delete chosen from a row's menu.
-    if (action === 'undo') return false;
+    if (action === 'undo') {
+      if (!this.dossierSelection?.has(row.el)) return false;
+      return this.handles?.undoFeed?.() ?? false;
+    }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
     if (action === 'left' && row.key?.startsWith('tag:') &&
         this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
@@ -544,6 +557,7 @@ export class ThingsRail {
   // with its words, until this one's read lands.
   clear() {
     this.dossierSelection?.clear(true);
+    this.dossierSetMenu?.reset();
     this.imageMenus?.reset(); this.imageReturn = null; this.links?.reset(); this.notebookMenus?.reset();
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }

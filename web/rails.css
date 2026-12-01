@@ -413,3 +413,9 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
   background:color-mix(in srgb,var(--accent) 14%,transparent);
   box-shadow:inset 2px 0 var(--accent)
 }
+
+#things .dossier-set-notice{
+  display:flex;align-items:center;gap:.5rem;justify-content:space-between;
+  padding:.4rem .6rem;color:var(--ink);background:var(--soft);border-radius:.45rem;font-size:.8rem;
+}
+#things .dossier-set-notice button{flex:none;min-height:2rem;padding:.15rem .5rem;font-size:inherit}
