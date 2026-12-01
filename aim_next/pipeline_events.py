@@ -7,10 +7,13 @@ from itertools import islice, repeat
 import json
 
 from .contract import LIMITS, Refusal, _json, _page_size
+from .stacks import MEMBERS, StackRoots
+from .whispers import VISIBLE
 
 
 MAX_MS = 2 ** 63 - 1
 MAX_WINDOW = 48 * 60 * 60 * 1000
+STEPS_BY_VERSION = {1: (0, 1, 0), 2: (0, 1, 0, 1, 0)}
 
 PLACEMENT_ROWS = """
     SELECT e.seq, e.seq AS position, 0 AS step, e.ms, e.by, e.number, e.kind, e.payload
@@ -57,6 +60,31 @@ RELEASE_ROWS = """
 """
 
 
+MESSAGE_ROWS = """
+    SELECT m.seq, m.seq AS position, m.sent_ms AS ms, m.id, m.topic_id,
+           m.author_id AS by, m.addressees, m.reply_to, m.private_to
+    FROM topics t INDEXED BY workspace_topics
+    CROSS JOIN messages m INDEXED BY topic_messages ON m.topic_id=t.id
+    WHERE t.workspace_id=:workspace AND m.seq>=:seq AND (m.seq>:seq OR :step=0)
+      AND m.sent_ms>=:from_ms AND m.sent_ms<:until_ms AND """ + VISIBLE + """
+    ORDER BY m.seq LIMIT :count
+"""
+
+PAGE_ROWS = """
+    SELECT i.seq, i.seq AS position, 0 AS step, NULL AS ms, i.id, i.scope_kind, i.scope_id, i.creator_id
+    FROM memory_items i INDEXED BY scoped_memory_items
+    JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision
+    WHERE i.scope_kind='workspace' AND i.scope_id=:workspace AND i.seq>:seq AND r.deleted=0
+    UNION ALL
+    SELECT i.seq, i.seq AS position, 0 AS step, NULL AS ms, i.id, i.scope_kind, i.scope_id, i.creator_id
+    FROM topics t INDEXED BY workspace_topics
+    CROSS JOIN memory_items i INDEXED BY scoped_memory_items ON i.scope_kind='topic' AND i.scope_id=t.id
+    JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision
+    WHERE t.workspace_id=:workspace AND i.seq>:seq AND r.deleted=0
+    ORDER BY position LIMIT :count
+"""
+
+
 def _integer(value, minimum=0, maximum=MAX_MS):
     return type(value) is int and minimum <= value <= maximum
 
@@ -70,22 +98,30 @@ def _window(window):
 
 
 def _position(args, identity):
+    writing = args.get("include_writing")
+    if "include_writing" in args and type(writing) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_writing must be true or false")
     if "cursor" not in args:
-        return _window(args.get("window")), [(0, 0), (0, 0), (0, 0)]
+        version = 2 if writing else 1
+        return _window(args.get("window")), [(0, 0)] * len(STEPS_BY_VERSION[version]), version
     cursor = args["cursor"]
     if ("window" in args or not isinstance(cursor, dict)
             or set(cursor) != set(identity) | {"window", "after"}
             or type(cursor["v"]) is not int):
         raise Refusal("INVALID_ARGUMENT", "Use one pipeline event window or its cursor")
-    if any(cursor[key] != value for key, value in identity.items()):
+    version = cursor["v"]
+    if version not in STEPS_BY_VERSION or any(cursor[key] != value for key, value in identity.items() if key != "v"):
         raise Refusal("RESYNC_REQUIRED", "Pipeline event cursor belongs to another reader, outcome or authority")
+    if writing is not None and writing != (version == 2):
+        raise Refusal("INVALID_ARGUMENT", "The pipeline event cursor keeps its include_writing choice")
     window = _window(cursor["window"])
     positions = cursor["after"]
-    if (not isinstance(positions, list) or len(positions) != 3
+    steps = STEPS_BY_VERSION[version]
+    if (not isinstance(positions, list) or len(positions) != len(steps)
             or any(not isinstance(key, list) or len(key) != 2 or not _integer(key[0])
-                   or not _integer(key[1], 0, int(rank == 1)) for rank, key in enumerate(positions))):
+                   or not _integer(key[1], 0, maximum) for maximum, key in zip(steps, positions))):
         raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event position")
-    return window, positions[:]
+    return window, positions[:], version
 
 
 def _source(db, select, after, params, extra=""):
@@ -97,6 +133,48 @@ def _source(db, select, after, params, extra=""):
 
 def _key(row):
     return row["position"], row["step"]
+
+
+def _first_reply_root(db, roots, first_by_root, row):
+    if row["reply_to"] is None or row["private_to"] is not None:
+        return None
+    try:
+        root = roots.root(row["id"])
+    except Refusal as error:
+        if error.code != "STACK_CHANGED":
+            raise
+        return None
+    if root == row["id"]:
+        return None
+    if root not in first_by_root:
+        # The canonical dossier can contain joined roots. A root that joined
+        # is a member but does not count as a reply just for having joined.
+        first_by_root[root] = db.execute(
+            MEMBERS + " SELECT min(m.seq) FROM members p CROSS JOIN messages m ON m.id=p.id"
+            " WHERE m.id<>:root AND m.reply_to IS NOT NULL",
+            {"actor": "", "root": root}).fetchone()[0]
+    return root if row["seq"] == first_by_root[root] else None
+
+
+def _writing_rows(db, after, params):
+    roots = StackRoots(db, "")
+    first_by_root = {}
+    last, step = after
+    # The last message may still owe a dossier event. Rereading it must
+    # leave room for the usual lookahead over the following messages.
+    count = params["count"] + int(last > 0 and step == 0)
+    for row in db.execute(MESSAGE_ROWS, dict(params, seq=last, step=step, count=count)):
+        if row["seq"] > last:
+            yield dict(row, step=0)
+        root = _first_reply_root(db, roots, first_by_root, row)
+        if root is not None:
+            yield dict(row, step=1, root_id=root)
+
+
+def _subjects(db, message, workspace):
+    return [row[0] for row in db.execute(
+        "SELECT CAST(ref AS INTEGER) FROM message_subjects WHERE message_id=? AND workspace_id=? AND kind='item' "
+        "ORDER BY CAST(ref AS INTEGER)", (message, workspace))]
 
 
 def _entry_revision(db, entry):
@@ -148,8 +226,19 @@ def _members_at(db, row):
     return [member["number"] for member in members if member["number"] not in dropped]
 
 
-def _event(db, row, rank):
+def _event(db, row, rank, workspace):
     event = {"id": "%d:%d" % (rank, row["seq"]), "ms": row["ms"]}
+    if rank == 3:
+        event.update(by=row["by"], topic_id=row["topic_id"], message_id=row["id"])
+        if row["step"] == 1:
+            root = row["root_id"]
+            return dict(event, id="dossier:" + root, kind="dossier", root_id=root,
+                        items=_subjects(db, root, workspace))
+        return dict(event, kind="message", addressees=json.loads(row["addressees"]),
+                    items=_subjects(db, row["id"], workspace))
+    if rank == 4:
+        return dict(event, kind="page", item_id=row["id"], by=row["creator_id"], items=[],
+                    owner_scope={"kind": row["scope_kind"], "id": row["scope_id"]})
     if rank == 0:
         payload = json.loads(row["payload"])
         section = payload.get("section") if row["kind"] == "added" else "next"
@@ -167,10 +256,11 @@ def _event(db, row, rank):
 
 def read_pipeline_events(db, args, identity, ships, versions):
     limit = _page_size(args)
-    window, after = _position(args, identity)
-    params = dict(window, workspace=identity["workspace_id"], count=limit + 1)
+    window, after, version = _position(args, identity)
+    workspace = identity["workspace_id"]
+    params = dict(window, workspace=workspace, actor=identity["actor_id"], count=limit + 1)
     base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"], relevant_versions=versions)
-    cursor = dict(identity, window=window)
+    cursor = dict(identity, window=window, v=version)
     placements = _source(db, PLACEMENT_ROWS, after[0], params)
     stages = merge(*(_source(db, select, after[1], params)
                      for select in (OPEN_STAGES, CLOSED_STAGES, REVIEW_DECISIONS)), key=_key)
@@ -178,14 +268,18 @@ def read_pipeline_events(db, args, identity, ships, versions):
     # Use each source's next record, advancing that source only when its
     # event is returned. A concurrent commit in another source can share a
     # timestamp with the last event without disappearing behind the cursor.
-    streams = [zip(repeat(rank), rows) for rank, rows in enumerate((placements, stages, releases))]
-    ordered = merge(*streams, key=lambda item: (item[1]["ms"], item[0], _key(item[1])))
+    sources = [placements, stages, releases]
+    if version == 2:
+        sources.extend((_writing_rows(db, after[3], params),
+                        db.execute(PAGE_ROWS, dict(params, seq=after[4][0]))))
+    streams = [zip(repeat(rank), rows) for rank, rows in enumerate(sources)]
+    ordered = merge(*streams, key=lambda item: (item[1]["ms"] is None, item[1]["ms"], item[0], _key(item[1])))
     rows = list(islice(ordered, limit + 1))
     items = []
     size = len(_json(dict(base, items=[], has_more=False,
-                         cursor=dict(cursor, after=[[MAX_MS, 1]] * 3))).encode("utf-8"))
+                         cursor=dict(cursor, after=[[MAX_MS, 1]] * len(sources)))).encode("utf-8"))
     for rank, row in rows[:limit]:
-        item = _event(db, row, rank)
+        item = _event(db, row, rank, workspace)
         item_size = len(_json(item).encode("utf-8")) + 1
         if size + item_size > LIMITS["summary_utf8_bytes"]:
             if not items:
