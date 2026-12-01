@@ -19,11 +19,9 @@ export function menuDoor(root, locate, open, {
     event.stopPropagation();
     cancel();
     if (/^(contextmenu|keydown)$/.test(event.type) && row.getAttribute('aria-selected') === 'true') {
+      if (secondary?.row === row) selectedMenuPresses.set(row, click => followsContext(row, click));
       const request = new doc.defaultView.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
-      if (!row.dispatchEvent(request)) {
-        if (secondary?.row === row) selectedMenuPresses.set(row, click => followsContext(row, click));
-        return;
-      }
+      if (!row.dispatchEvent(request)) return;
     }
     open(row, at);
   };

@@ -679,13 +679,19 @@ test('863 a rail keyboard Undo takes a newer ordinary fold before an older dossi
 });
 
 
+const notebookUndoRow = { dataset: { pageId: 'n-surviving-page' }, matches: selector => selector === 'a[data-page-id]' };
+
 test('863 a Notebook row keeps keyboard Undo available with an older feed fold', () => {
-  for (const selecting of [false, true]) {
+  for (const section of [null, 'open', 'notebook']) {
     const f = dossierUndoFixture();
-    if (!selecting) f.selection.ids.clear();
+    if (!section) f.selection.ids.clear();
+    if (section === 'notebook') {
+      f.selection.section = section;
+      f.selection.ids = new Set([notebookUndoRow.dataset.pageId]);
+    }
     f.fold();
-    const event = f.railUndo({ dataset: { pageId: 'n-surviving-page' }, matches: () => false });
-    assert.equal(event.defaultPrevented, false, 'Notebook Undo still receives the event');
+    const event = f.railUndo(notebookUndoRow);
+    assert.equal(event.defaultPrevented, false, `Notebook Undo receives the event with selection in ${section ?? 'no section'}`);
     assert.deepEqual(f.actions.map(action => action.folded), [true], 'the feed fold is still in place');
     assert.equal(f.feed.undos.length, 1, 'the earlier feed action is still available');
   }

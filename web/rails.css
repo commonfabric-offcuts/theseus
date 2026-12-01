@@ -409,9 +409,19 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 #things [data-dossier-selection-count]::after{
   content:attr(data-dossier-selection-count);color:var(--accent);font-size:.72rem;font-weight:700;text-transform:none
 }
-#things .open-dossier-row[aria-selected=true]{
+#things :is(.open-dossier-row, .things-sec[data-key=notebook] .ol-page)[aria-selected=true]{
   background:color-mix(in srgb,var(--accent) 14%,transparent);
   box-shadow:inset 2px 0 var(--accent)
+}
+:root:root #things .things-thumbs a:is(.thumb, .outcome-link)[aria-selected=true]{
+  position:relative;
+  border-color:var(--accent);
+  box-shadow:0 0 0 2px var(--accent)
+}
+#things .things-thumbs a:is(.thumb, .outcome-link)[aria-selected=true]::after{
+  content:"✓";position:absolute;top:.23rem;left:.23rem;display:grid;place-items:center;
+  width:1rem;height:1rem;border-radius:50%;background:var(--accent);color:var(--on-accent);
+  font-size:.7rem;font-weight:700;pointer-events:none
 }
 
 #things .dossier-set-notice{

@@ -9,6 +9,7 @@ import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
 import { inlineNodes } from '../web/message-format.mjs';
 import { closeOnOutsideClick } from '../web/dismiss.mjs';
 import { foldCard, paintFoldWords } from '../web/fold.mjs';
+import { DossierSelection } from '../web/dossier-selection.mjs';
 
 // A document that makes text nodes and elements, each element listening.
 class Element {
@@ -52,6 +53,42 @@ const here = (t, origin = 'https://theseus.example:5211') => {
   globalThis.location = new URL(origin + '/?topic=t1');
   t.after(() => { globalThis.location = previous; openLinksWith(null); nameTopicsWith(() => null); shareLinksFrom(null); });
 };
+
+test('244 rail link gestures belong to the browser until selection starts, and middle-click always does', () => {
+  const host = new Element('aside'), counter = new Element('span');
+  host.contains = el => host.children.includes(el);
+  host.querySelector = () => counter;
+  const rows = ['one', 'two', 'three'].map(id => {
+    const el = new Element('a');
+    el.dataset.outcomeLink = 'https://example.test/' + id;
+    el.matches = selector => selector === 'a[data-outcome-link]';
+    el.closest = selector => selector.split(', ').some(part => el.matches(part)) ? el : null;
+    host.append(el);
+    return { key: id, el };
+  });
+  for (const el of [host, counter, ...rows.map(row => row.el)]) {
+    el.getAttribute = name => el.attributes[name] ?? null;
+    el.removeAttribute = name => { delete el.attributes[name]; };
+  }
+  const tree = { list: () => rows, go: () => {}, say: () => {} };
+  const selection = new DossierSelection(host, () => tree, { changed: () => {}, offeredLimit: () => 100 });
+  for (const { el } of rows)
+    el.addEventListener('click', event => selection.click(Object.assign(event, { target: el })));
+  for (const modifiers of [{ shiftKey: true }, { metaKey: true }, { button: 1 }]) {
+    assert.equal(click(rows[1].el, modifiers).prevented, false);
+    assert.equal(host.getAttribute('aria-multiselectable'), null);
+  }
+  const arrow = { target: rows[0].el, key: 'ArrowDown', shiftKey: true, preventDefault() {}, stopPropagation() {} };
+  assert.equal(selection.key(arrow), true);
+  assert.equal(counter.getAttribute('data-dossier-selection-count'), '2 selected');
+  assert.equal(click(rows[2].el, { shiftKey: true }).prevented, true);
+  assert.equal(selection.ids.size, 3);
+  assert.equal(click(rows[1].el, { metaKey: true }).prevented, true);
+  assert.equal(rows[1].el.getAttribute('aria-selected'), 'false');
+  assert.equal(click(rows[2].el, { button: 1 }).prevented, false);
+  assert.equal(click(rows[2].el).prevented, false);
+  assert.ok(rows.every(({ el }) => el.getAttribute('aria-selected') === null));
+});
 
 test('only an http or https address is a link, and one written inside a word is not', () => {
   assert.deepEqual(words('see https://a.example/x and http://b.example'), ['https://a.example/x', 'http://b.example']);

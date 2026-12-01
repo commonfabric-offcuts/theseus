@@ -334,6 +334,16 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   on you, pressed or chosen with the keys in the outline, is ringed again when
   the question it opened is closed, and a message the keys opened once and the
   mouse opens next wears no ring when the mouse closes it.
+- **Selection in Notebook, Files and Links.** Shift+Up and Shift+Down start
+  or extend a set within one section. In Files they add the whole adjacent
+  grid row and move focus to its matching column, or its last tile if the
+  row is shorter. Shift-click extends an active set and Command-click toggles
+  a row. Before selection starts those clicks use the browser's link
+  behavior. Middle-click always uses the browser's link behavior. A plain
+  click clears the set and opens the row. Escape closes an open menu, then
+  clears the set, then closes the rail sheet. The header shows the count
+  and the 100-target limit when reached. Rows keep selection through a
+  redraw by identity and leave the set when they leave the section.
 - **The buttons at the top of the feed.** These are rows: the
   header's buttons (Rename topic where permitted, Topic settings, New message, the Team's pills and "+ Add",
   and the others drawn there, such as "Pipeline & pages" below 1181px), on a phone the line under the

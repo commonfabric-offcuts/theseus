@@ -216,6 +216,7 @@ export class ThingsRail {
       host: this.host, selection: this.dossierSelection, handles: () => this.handles,
     });
     this.host.addEventListener('dossier-set-menu', event => {
+      if (!this.dossierSelection.dossierSet) return;
       event.preventDefault();
       this.dossierSetMenu.open(event.target, event.detail.at);
     });
@@ -442,7 +443,7 @@ export class ThingsRail {
   }
   act(action, row, rows) {
     if (action === 'undo') {
-      if (!this.dossierSelection?.has(row.el)) return false;
+      if (!this.dossierSelection?.dossierSet || !this.dossierSelection.has(row.el)) return false;
       return this.handles?.undoFeed?.() ?? false;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
@@ -937,7 +938,9 @@ export class ThingsRail {
       const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
       link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
-      paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`, () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob));
+      paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
+        () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
+        undefined, { linkModifiers: true });
       return link;
     })) };
   }
