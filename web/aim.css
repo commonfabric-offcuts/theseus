@@ -844,6 +844,7 @@ button:is(.deck-menu,.notebook-menu,.link-menu)[aria-expanded=true]{background:v
 .work-through-page{
   --work-paper:#f4f6f1;--work-station:#fcfdfa;--work-tray:#eef2eb;--work-live:#f8f3e5;
   --work-edge:#aab8ac;--work-track:#d9e2d9;--work-hold:#d3acad;--work-gold:#a47b27;--work-ball:#6d9a89;
+  --work-message:#697171;--work-dossier:#2f847e;--work-page:#fff0c9;--work-page-edge:#92846c;
   --work-item:#3368b2;--work-item-ink:#fff;--work-gold-ink:#181302;--work-green:#268258;--work-red:#b43c40;
   max-width:72rem;margin:.6rem auto 0;
 }
@@ -858,6 +859,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
   .work-through-page{
     --work-paper:#131a19;--work-station:#1b2423;--work-tray:#1a2320;--work-live:#28251a;
     --work-edge:#6b7c73;--work-track:#303f38;--work-hold:#744d52;--work-gold:#d3ae5b;--work-ball:#6a998a;
+    --work-message:#a5aeae;--work-dossier:#71c4b9;--work-page:#eddfbf;--work-page-edge:#c0aa7e;
     --work-item:#79aff0;--work-item-ink:#112844;--work-green:#7ed6a2;--work-red:#fa9492;
   }
 }

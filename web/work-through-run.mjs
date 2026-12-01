@@ -4,6 +4,9 @@ const SPEED = 4;
 const MOVE_MS = 720;
 const GATHER_MS = 480;
 const MAX_IDLE = 280;
+const WRITING_MS = 480;
+export const SHELF_LIMIT = 24;
+export const MESSAGE_PULSE_MS = 420;
 const WORK = new Set(['build', 'preview', 'audit', 'wait']);
 const QUEUES = ['later', 'next'];
 
@@ -53,13 +56,19 @@ function steps(event, positions) {
         move('wait', 'wait', { gather: true, release: event.release, ms: GATHER_MS }),
         move('wait', 'live', { items: [], release: event.release, depth: items.length, flash: 'live' }),
       ];
+    case 'message':
+      return [{ writing: event, items: [], ms: WRITING_MS }];
+    case 'dossier':
+    case 'page':
+      return [{ writing: event, to: event.kind === 'dossier' ? 'dossiers' : 'notebook', items: [], ms: WRITING_MS }];
     default:
       return [];
   }
 }
 
 export class WorkRun {
-  constructor() {
+  constructor(stationFor = () => 'asks') {
+    this.stationFor = stationFor;
     this.mode = 'replay';
     this.paused = false;
     this.resetDay();
@@ -69,6 +78,8 @@ export class WorkRun {
     this.history = [];
     this.seen = new Set();
     this.positions = new Map();
+    this.shelves = { dossiers: [], notebook: [] };
+    this.messagePulses = new Map();
     this.snapshot = new Map();
     this.snapshotRevision = this.eventRevision = undefined;
     this.release = this.latestRelease = null;
@@ -87,12 +98,13 @@ export class WorkRun {
     this.lastPaint = null;
   }
 
-  receive(items, more, visibleSince, revision) {
+  receive(items, more, visibleSince, revision, visibleUntimed = false) {
     this.eventRevision = revision;
     for (const record of items) {
-      if (this.seen.has(record.id)) continue;
+      if (this.seen.has(record.id) || (record.kind === 'message' && !record.addressees.length)) continue;
       this.seen.add(record.id);
-      this.history.push({ record, visible: this.ready && record.ms >= visibleSince });
+      const visible = record.ms == null ? visibleUntimed : record.ms >= visibleSince;
+      this.history.push({ record, visible: this.ready && visible });
       this.alignPending = true;
     }
     this.drained = !more;
@@ -129,6 +141,8 @@ export class WorkRun {
     this.suspend();
     if (mode === 'replay') {
       this.positions.clear();
+      this.shelves.dossiers.length = this.shelves.notebook.length = 0;
+      this.messagePulses.clear();
       this.release = null;
       this.releaseDepth = this.index = 0;
       this.legs = [];
@@ -145,7 +159,15 @@ export class WorkRun {
   }
 
   apply(leg, animate = false) {
-    if (leg.gather) {
+    if (leg.writing) {
+      if (leg.writing.kind === 'message') {
+        if (animate) for (const station of leg.destinations) this.messagePulses.set(station, MESSAGE_PULSE_MS);
+      } else {
+        const shelf = this.shelves[leg.to];
+        if (shelf.length === SHELF_LIMIT) shelf.shift();
+        shelf.push(leg.writing.id);
+      }
+    } else if (leg.gather) {
       for (const number of leg.items) this.positions.delete(number);
     } else if (leg.release != null) {
       this.release = leg.release;
@@ -189,6 +211,10 @@ export class WorkRun {
       this.flash.remaining -= elapsed;
       if (this.flash.remaining <= 0 || reduced || this.catchUp) this.flash = null;
     }
+    for (const [station, remaining] of this.messagePulses) {
+      if (remaining <= elapsed || reduced || this.catchUp) this.messagePulses.delete(station);
+      else this.messagePulses.set(station, remaining - elapsed);
+    }
     let budget = elapsed;
     // Unanimated records can settle in one paint. Each animated leg gets
     // its own time, even when a read leaves a batch ready together.
@@ -207,10 +233,15 @@ export class WorkRun {
       }
       if (this.legs.length) {
         const leg = this.legs.shift();
-        if (!leg.items.length && leg.release == null) continue;
+        if (!leg.items.length && leg.release == null && !leg.writing) continue;
         if (reduced || this.catchUp || this.skip) {
           this.apply(leg);
           continue;
+        }
+        if (leg.writing?.kind === 'message') {
+          leg.destinations = [...new Set(leg.writing.addressees.map(this.stationFor))];
+        } else if (leg.writing?.kind === 'dossier') {
+          leg.from = this.stationFor(leg.writing.by);
         }
         if (leg.flash === 'audit') this.flash = { at: 'audit', remaining: 560 };
         this.active = { ...leg, elapsed: 0, duration: leg.ms / (this.mode === 'replay' ? SPEED : 1) };
@@ -219,9 +250,9 @@ export class WorkRun {
       if (this.index < this.history.length) {
         const { record, visible } = this.history[this.index++];
         this.skip = this.mode === 'live' && !visible;
-        this.idle = this.mode === 'replay' && this.lastEvent != null
+        this.idle = this.mode === 'replay' && record.ms != null && this.lastEvent != null
           ? Math.min(MAX_IDLE, Math.max(0, (record.ms - this.lastEvent) / SPEED)) : 0;
-        this.lastEvent = record.ms;
+        if (record.ms != null) this.lastEvent = record.ms;
         this.legs = steps(record, this.positions);
         continue;
       }
@@ -239,7 +270,7 @@ export class WorkRun {
 
   get animating() {
     if (this.paused || !this.ready) return false;
-    return Boolean(this.active || this.flash || this.legs.length || this.index < this.history.length ||
+    return Boolean(this.active || this.flash || this.messagePulses.size || this.legs.length || this.index < this.history.length ||
       [...this.positions.values()].some(place => place.at === 'build'));
   }
 }

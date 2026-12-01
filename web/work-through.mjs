@@ -1,6 +1,6 @@
 import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
 import { readFailure } from './freshness.mjs';
-import { arcPoint, workDay, WorkRun } from './work-through-run.mjs';
+import { arcPoint, MESSAGE_PULSE_MS, SHELF_LIMIT, workDay, WorkRun } from './work-through-run.mjs';
 
 const STATIONS = {
   asks: 'Asks', design: 'Design', triage: 'Triage', filing: 'Filing',
@@ -33,7 +33,7 @@ function layout(width, seats) {
   const box = (x, y, w, h) => ({ x: x * width - w / 2, y: y * room, w, h });
   const pill = (key, x, y) => box(x, y, compact ? 128 : 132, Math.max(68, (seats.get(key)?.size ?? 0) * 14 + 40));
   const tray = (x, y, h = 82) => box(x, y, compact ? 130 : 148, h);
-  const shelf = (x, y) => box(x, y, 116, 38);
+  const shelf = (x, y) => box(x, y, 116, 70);
   const boxes = compact ? {
     asks: pill('asks', .32, 24), design: pill('design', .27, 128), triage: pill('triage', .27, 228),
     dossiers: shelf(.74, 152), notebook: shelf(.74, 252), filing: pill('filing', .38, 333),
@@ -41,7 +41,7 @@ function layout(width, seats) {
     preview: pill('preview', .29, 670), audit: pill('audit', .68, 769), wait: tray(.53, 874), live: tray(.53, 987),
   } : {
     asks: pill('asks', .14, 34), design: pill('design', .14, 145), triage: pill('triage', .14, 253),
-    dossiers: shelf(.108, 357), notebook: shelf(.184, 419), filing: pill('filing', .36, 202),
+    dossiers: shelf(.108, 357), notebook: shelf(.184, 444), filing: pill('filing', .36, 202),
     later: tray(.35, 365), next: tray(.56, 365, 92), build: pill('build', .57, 202),
     preview: pill('preview', .70, 65), audit: pill('audit', .79, 202), wait: tray(.77, 378), live: tray(1, 240),
   };
@@ -51,7 +51,7 @@ function layout(width, seats) {
     live.x = width - live.w - 8;
     if (live.x < audit.x + audit.w + 8) live.y = Math.max(live.y, audit.y + audit.h + 12);
     if (live.x < wait.x + wait.w + 24) wait.y = Math.max(wait.y, live.y + live.h + 24);
-    height = Math.max(height, Math.ceil(wait.y + wait.h + 25));
+    height = Math.max(height, Math.ceil(wait.y + wait.h + 25), Math.ceil(boxes.notebook.y + boxes.notebook.h + 15));
   }
   return { boxes, compact, height };
 }
@@ -175,7 +175,7 @@ function trayPoint(box, top, across, index) {
 }
 
 function runBalls(ctx, run, boxes, tops, across, counts, theme) {
-  const leg = run.active;
+  const leg = run.active?.writing ? null : run.active;
   const moving = new Set(leg?.items);
   const places = new Map();
   for (const [number, value] of run.positions) {
@@ -225,6 +225,45 @@ function runBalls(ctx, run, boxes, tops, across, counts, theme) {
   }
 }
 
+function shelfPoint(box, index) {
+  return { x: box.x + 12 + index % 8 * 13, y: box.y + 34 + Math.floor(index / 8) * 13 };
+}
+
+function writingBall(ctx, kind, { x, y }, theme) {
+  if (kind === 'dossier') {
+    dot(ctx, x, y, 6, theme.dossier);
+  } else {
+    dot(ctx, x, y, 5.5, theme.page);
+    ctx.strokeStyle = theme.pageEdge;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function writingBalls(ctx, run, boxes, theme) {
+  const leg = run.active;
+  for (const [shelf, kind] of [['dossiers', 'dossier'], ['notebook', 'page']]) {
+    const capacity = leg?.writing && leg.to === shelf ? SHELF_LIMIT - 1 : SHELF_LIMIT;
+    const occupied = Math.min(run.shelves[shelf].length, capacity);
+    for (let index = 0; index < occupied; index++) {
+      writingBall(ctx, kind, shelfPoint(boxes[shelf], index), theme);
+    }
+  }
+  if (!leg?.writing) return;
+  const { writing } = leg;
+  const progress = (leg.elapsed / leg.duration) ** 2;
+  if (writing.kind === 'message') {
+    for (const target of leg.destinations) {
+      const { x, y } = center(boxes[target]);
+      dot(ctx, x, 4 + (y - 4) * progress, 3.6, theme.message);
+    }
+    return;
+  }
+  const to = shelfPoint(boxes[leg.to], Math.min(run.shelves[leg.to].length, SHELF_LIMIT - 1));
+  const from = leg.from ? center(boxes[leg.from]) : { x: to.x, y: 6 };
+  writingBall(ctx, writing.kind, { x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress }, theme);
+}
+
 // Public replies carry their author and the exact Ask they answer. A review
 // gate is a question that holds the piece. A preview review answers an Ask
 // with an image attached in the same Build topic.
@@ -255,7 +294,7 @@ export class WorkThroughPage {
     this.message = this.doc.createElement('p');
     this.message.className = 'work-through-status muted';
     this.message.setAttribute('role', 'status');
-    this.run = new WorkRun();
+    this.run = new WorkRun(actor => this.stationFor(actor));
     const controls = this.doc.createElement('div');
     controls.className = 'work-through-controls';
     controls.setAttribute('role', 'group');
@@ -301,6 +340,7 @@ export class WorkThroughPage {
     this.win.cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.rings.clear();
+    this.run.messagePulses.clear();
     this.run.suspend();
     this.visibleSince = this.caughtAfter = null;
   }
@@ -374,7 +414,9 @@ export class WorkThroughPage {
         this.run.resetDay();
       }
       const events = await scoped('pipeline_events', {
-        limit: 60, ...(this.cursor ? { cursor: this.cursor } : { window: { from_ms: today, until_ms: today + WINDOW } }),
+        limit: 60, ...(this.cursor ? { cursor: this.cursor } : {
+          window: { from_ms: today, until_ms: today + WINDOW }, include_writing: true,
+        }),
       });
       if (read.signal.aborted) return;
       const eventRevision = snapshotRevision(events);
@@ -439,7 +481,7 @@ export class WorkThroughPage {
           this.latestRelease = event.release;
           this.counts.live = event.items.length;
         }
-        if (event.topic_id) {
+        if (event.topic_id && event.piece_id) {
           const previous = this.topics.get(event.topic_id);
           if (!previous || event.ms > previous.ms) {
             const through = previous?.id === event.piece_id ? previous.through : null;
@@ -450,7 +492,8 @@ export class WorkThroughPage {
       if (this.snapshotRevision === eventRevision) {
         this.run.setSnapshot(this.pieces, this.latestRelease, this.queues, eventRevision);
       }
-      this.run.receive(events.items, events.has_more, this.visibleSince, eventRevision);
+      // Untimed pages animate only after a poll in the current visible interval.
+      this.run.receive(events.items, events.has_more, this.visibleSince, eventRevision, this.caughtAfter != null);
       this.cursor = events.cursor;
       const recent = [...this.topics].sort((a, b) => b[1].ms - a[1].ms).slice(0, 4);
       this.topics = new Map(recent);
@@ -495,6 +538,19 @@ export class WorkThroughPage {
     return { name: member?.name ?? actor, color: colorFor(theme.palette, color, theme.human) };
   }
 
+  stationFor(actor) {
+    let at = 'asks';
+    let latest = -Infinity;
+    for (const [station, seats] of this.seats) {
+      const seenAt = seats.get(actor);
+      if (seenAt > latest) {
+        latest = seenAt;
+        at = station;
+      }
+    }
+    return at;
+  }
+
   paint() {
     if (this.doc.hidden) return;
     const width = this.host.clientWidth;
@@ -514,6 +570,8 @@ export class WorkThroughPage {
       paper: css('--work-paper'), station: css('--work-station'), tray: css('--work-tray'),
       live: css('--work-live'), ink: css('--ink'), muted: css('--muted'), edge: css('--work-edge'),
       track: css('--work-track'), hold: css('--work-hold'), gold: css('--work-gold'),
+      message: css('--work-message'), dossier: css('--work-dossier'),
+      page: css('--work-page'), pageEdge: css('--work-page-edge'),
       ball: css('--work-ball'), human: css('--accent'), item: css('--work-item'),
       itemInk: css('--work-item-ink'), goldInk: css('--work-gold-ink'),
       red: css('--work-red'), green: css('--work-green'),
@@ -543,14 +601,15 @@ export class WorkThroughPage {
       const seated = [...(this.seats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
       const ring = (now - (this.rings.get(key) ?? -CATCH_MS)) / CATCH_MS;
       if (ring >= 1) this.rings.delete(key);
-      station(ctx, boxes[key], title, seated, this.motion.matches ? -1 : ring, theme);
+      const arrival = 1 - (this.run.messagePulses.get(key) ?? 0) / MESSAGE_PULSE_MS;
+      station(ctx, boxes[key], title, seated, this.motion.matches ? -1 : Math.min(ring, arrival), theme);
       descriptions.push(seated.length ? `${title} (${seated.map(seat => seat.name).join(', ')})` : title);
     }
     for (const [key, title] of [['dossiers', 'Dossiers'], ['notebook', 'Notebook']]) {
       const box = boxes[key];
       rounded(ctx, box, 10, theme.tray, theme.edge);
       label(ctx, title, box.x + 12, box.y + 23, box.w - 24, theme.ink, true);
-      descriptions.push(title);
+      descriptions.push(`${title} · ${this.run.shelves[key].length}`);
     }
     const owner = this.members.get(this.owner)?.name;
     const names = { later: 'Later', next: 'Next', wait: 'Wait', live: 'Live' };
@@ -566,6 +625,7 @@ export class WorkThroughPage {
       descriptions.push(title);
     }
     runBalls(ctx, this.run, boxes, tops, compact ? 7 : 8, this.counts, theme);
+    writingBalls(ctx, this.run, boxes, theme);
     const description = descriptions.join('. ');
     if (this.canvas.getAttribute('aria-label') !== description) this.canvas.setAttribute('aria-label', description);
     if ((this.rings.size || this.run.animating) && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {
