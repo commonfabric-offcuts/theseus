@@ -1,6 +1,6 @@
 import { followsRailMenuPress } from './menu-door.mjs';
 
-export const DOSSIER_SELECTION_LIMIT = 100;
+const DOSSIER_SELECTION_LIMIT = 100;
 const ROW = 'button[data-open-dossier], .archive-shelf-row .shelf-dossier, a[data-tag-dossier]';
 
 function dossier(el) {
@@ -16,14 +16,17 @@ function consume(event) {
 }
 
 export class DossierSelection {
-  constructor(host, tree, changed = () => {}) {
+  constructor(host, tree, { changed, offeredLimit }) {
     this.host = host;
     this.tree = tree;
     this.changed = changed;
+    this.offeredLimit = offeredLimit;
     this.version = 0;
     this.ids = new Set();
     this.marked = new Set();
   }
+
+  get limit() { return this.offeredLimit() ?? DOSSIER_SELECTION_LIMIT; }
 
   target(event) {
     const el = event.target.closest?.(ROW);
@@ -104,7 +107,7 @@ export class DossierSelection {
   }
 
   set(section, ids, rows) {
-    const limit = this.limit ?? DOSSIER_SELECTION_LIMIT;
+    const limit = this.limit;
     const next = new Set([...ids].slice(0, limit));
     if (!next.size) return this.clear();
     const prior = [...this.ids];
@@ -179,7 +182,7 @@ export class DossierSelection {
       this.counter?.removeAttribute('data-dossier-selection-count');
       this.counter = counter;
     }
-    const size = this.ids.size, limit = this.limit ?? DOSSIER_SELECTION_LIMIT;
+    const size = this.ids.size, limit = this.limit;
     const words = `${size} selected${size === limit ? ` · limit ${limit}` : ''}`;
     if (counter?.getAttribute('data-dossier-selection-count') !== words) {
       counter?.setAttribute('data-dossier-selection-count', words);

@@ -208,7 +208,10 @@ export class ThingsRail {
     // Thumbnail grids answer their plain arrows before the tree's linear step (1007).
     // The shelf is a sibling of the sections: the whole rail is one cursor
     // owner, including replicas that its own scroller currently hides.
-    this.dossierSelection = new DossierSelection(this.host, () => this.tree, () => this.dossierSetMenu.dismiss());
+    this.dossierSelection = new DossierSelection(this.host, () => this.tree, {
+      changed: () => this.dossierSetMenu.dismiss(),
+      offeredLimit: () => this.handles?.bootstrap?.limits?.dossier_batch_targets,
+    });
     this.dossierSetMenu = new DossierSetMenu({
       host: this.host, selection: this.dossierSelection, handles: () => this.handles,
     });
@@ -513,7 +516,6 @@ export class ThingsRail {
     if (handles.route?.kind !== 'topic') { this.begin(false, handles.route); return; }
     if (!handles.topic) return;
     this.handles = handles;
-    this.dossierSelection.limit = handles.bootstrap.limits?.dossier_batch_targets;
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');

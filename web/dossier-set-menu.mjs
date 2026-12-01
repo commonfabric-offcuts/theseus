@@ -1,4 +1,3 @@
-import { DOSSIER_SELECTION_LIMIT } from './dossier-selection.mjs';
 import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
@@ -62,7 +61,7 @@ export class DossierSetMenu {
   async open(anchor, at, { status = null, tags = false, focusKey = null } = {}) {
     const handles = this.handles();
     if (!handles?.topic || !this.current(handles)) return;
-    const ids = [...this.selection.ids], limit = this.selection.limit ?? DOSSIER_SELECTION_LIMIT;
+    const ids = [...this.selection.ids], limit = this.selection.limit;
     if (!ids.length || ids.length > limit || anchor.getAttribute('aria-selected') !== 'true') return;
     this.dismiss();
     if (!status && this.notice && !this.notice.querySelector('button')) {
@@ -134,7 +133,7 @@ export class DossierSetMenu {
     const pending = this.pending.get(this.scope(handles));
     const label = `${dossierCount(size)} selected`;
     session.overlay = openMessageMenu({ anchor, at, sheet: true, label, heading: label, status, focusKey,
-      items: pending ? [{ key: 'retry', label: 'Retry pending action', glyph: 'refresh', disabled: pending.running,
+      items: pending ? [{ key: 'retry', label: 'Retry pending action', glyph: 'reply', disabled: pending.running,
         act: () => this.send(handles, pending) }] : items,
       doc: anchor.ownerDocument, win: anchor.ownerDocument.defaultView });
   }
@@ -200,7 +199,7 @@ export class DossierSetMenu {
   }
 
   batch(session, act, options, targets, key) {
-    const { handles } = session, limit = this.selection.limit ?? DOSSIER_SELECTION_LIMIT;
+    const { handles } = session, limit = this.selection.limit;
     if (!session.current() || !targets.length || targets.length > limit) return;
     return this.send(handles, { kind: 'stack.batch', target: { topic_id: handles.topic.id },
       args: { act, ...options, targets }, session, key });
