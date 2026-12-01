@@ -1,4 +1,5 @@
 import { wheelSwipe } from '../web/message-fold-swipe.mjs';
+import { listen as documentListen } from '../web/in-place-navigation.mjs';
 import * as uploadState931 from '../web/upload-state.mjs';
 // Exercises actual app/inline-adapter functions below the native browser. Only
 // imports and auto-start are replaced; no product function body is copied.
@@ -217,14 +218,16 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   };
   // Whether el is reached from root through these child steps.
   const inChain = (el, chain, root) => { let at = el; for (let i = chain.length - 1; i >= 0; i--, at = at.parent) if (!at || !isStep(at, chain[i])) return false; return at === root; };
-  const document = { body: get('body'), documentElement: get('html'), activeElement: null, visibilityState: 'visible', focused: true, hasFocus() { return this.focused; }, getElementById: get,
+  const document = Object.defineProperties(new EventTarget(), Object.getOwnPropertyDescriptors({
+    body: get('body'), documentElement: get('html'), activeElement: null, visibilityState: 'visible', focused: true, hasFocus() { return this.focused; }, getElementById: get,
     createElement: tag => Object.assign(new Element(), { tagName: String(tag).toUpperCase() }),
     // The bars' glyphs (glyphs.mjs) are svg elements.
     createElementNS: (ns, tag) => Object.assign(new Element(), { tagName: String(tag), namespaceURI: ns }), createTextNode: data => ({ nodeType: 3, data, textContent: data, children: [] }), querySelectorAll: s => s === '[data-unreached]' ? [...elements.values()].filter(el => 'unreached' in el.dataset) : [], querySelector: s => s.startsWith('meta') ? { content: 'fixture-session' } : get(s.slice(1)),
     addEventListener(name, fn, options) { events.push(['document-handler', name, fn, options]); },
     removeEventListener(name, fn) { const at = events.findIndex(([kind, n, f]) => kind === 'document-handler' && n === name && f === fn); if (at >= 0) events.splice(at, 1); },
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
-    get defaultView() { return { ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; } };
+    get defaultView() { return { ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
+  }));
   get('reader-aside').append(readerArchive(document));
   const bootstrap = { instance_id: 'fixture', actor: 'fixture-person', actor_kind: 'human', authority: { id: 'a', epoch: 'e' } };
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
@@ -303,7 +306,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       load() { events.push(['opening-load']); return Promise.resolve('editing'); } loadSource() { return Promise.resolve(); } leave() {} follow() { events.push(['opening-follow']); return Promise.resolve(true); } cancelSave() {} },
     OpeningView: class { constructor() { this.title = { focus() {} }; } run(action) { return Promise.resolve().then(action); } loadMembers() { return Promise.resolve(); } },
     UnfinishedOpenings: class { constructor(o) { events.push(['unfinished', o.workspace]); this.o = o; } load() { return this.o.read({ workspace_id: this.o.workspace, limit: 20 }); } } };
-  const context = vm.createContext(Object.assign(scope, overrides));
+  const context = vm.createContext(Object.assign(scope, { listen: documentListen }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
@@ -8978,13 +8981,14 @@ for (const change of ['unchanged','writing','navigation','access','authority','r
 
 
 test('a consumed Reader swipe keeps its latch over the feed and leaves vertical scroll to the browser', () => {
-  const doc = {}, reader = { ownerDocument: doc }, feed = { ownerDocument: doc };
+  const doc = new EventTarget(), reader = { ownerDocument: doc }, feed = { ownerDocument: doc };
   const acts = [];
   const send = (surface, x, y, timeStamp) => {
-    let prevented = false;
-    wheelSwipe(surface, { deltaX: x, deltaY: y, timeStamp, deltaMode: 0,
-      preventDefault() { prevented = true; } }, () => across => acts.push([surface, across]));
-    return prevented;
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaX: x, deltaY: y, deltaMode: 0 });
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    doc.dispatchEvent(event);
+    wheelSwipe(surface, event, () => across => acts.push([surface, across]));
+    return event.defaultPrevented;
   };
   assert.equal(send(reader, -85, 0, 16), true);
   assert.equal(send(feed, 0, 12, 32), false);

@@ -7,7 +7,11 @@ function setup(t) {
   globalThis.window = { getSelection: () => ({ isCollapsed: true }) };
   t.after(() => { globalThis.window = previous; });
   const events = new Map(), calls = [];
-  const surface = { clientWidth: 320, ownerDocument: { defaultView: { innerHeight: 568, getComputedStyle: at => ({ overflowX: at.overflowX ?? 'visible' }) } },
+  const doc = Object.assign(new EventTarget(), {
+    defaultView: { innerHeight: 568, getComputedStyle: at => ({ overflowX: at.overflowX ?? 'visible' }) },
+    addEventListener() { assert.fail('the wheel observer must outlive the page run'); },
+  });
+  const surface = { clientWidth: 320, ownerDocument: doc,
     addEventListener: (name, fn) => events.set(name, fn) };
   const target = { parentElement: surface, scrollWidth: 100, clientWidth: 100, closest: () => null };
   const source = { source_ref: { kind: 'message', id: 'm1' } };
@@ -15,14 +19,22 @@ function setup(t) {
   assert.equal(typeof Reader.prototype.bindSwipe, 'function', 'item 648: the Reader binds native swipe events');
   Reader.prototype.bindSwipe.call(r);
   let stamp = 0;
-  const fire = (name, data = {}) => {
-    let prevented = false;
-    events.get(name)?.({ target, timeStamp: stamp += 20, preventDefault: () => { prevented = true; }, ...data });
-    return prevented;
+  const fire = (name, data = {}, onSurface = true) => {
+    stamp += 20;
+    const { timeStamp = stamp, ...input } = data;
+    const event = Object.assign(new Event(name, { cancelable: true }), input);
+    Object.defineProperties(event, {
+      timeStamp: { value: timeStamp },
+      target: { value: onSurface ? target : doc },
+    });
+    doc.dispatchEvent(event);
+    if (onSurface) events.get(name)?.(event);
+    return event.defaultPrevented;
   };
   const wheel = (deltaX, deltaY = 0, data = {}) => fire('wheel', { deltaX, deltaY, deltaMode: 0, ...data });
+  const railWheel = (deltaX, deltaY, timeStamp) => fire('wheel', { deltaX, deltaY, deltaMode: 0, timeStamp }, false);
   const touch = (dx, dy = 0) => { fire('touchstart', { touches: [{ identifier: 1, clientX: 20, clientY: 50 }] }); fire('touchend', { changedTouches: [{ identifier: 1, clientX: 20 + dx, clientY: 50 + dy }] }); };
-  return { r, target, calls, fire, wheel, touch, gap: () => { stamp += 300; } };
+  return { r, target, calls, fire, wheel, railWheel, touch, gap: () => { stamp += 300; } };
 }
 
 test('item 648: a right finger swipe and a natural trackpad swipe fold once, momentum never unfolds', t => {
@@ -32,6 +44,20 @@ test('item 648: a right finger swipe and a natural trackpad swipe fold once, mom
   f.wheel(-40); f.wheel(-100); f.wheel(200);
   assert.deepEqual(f.calls, [f.r.source]);
   f.gap(); f.wheel(-100); assert.equal(f.calls.length, 2);
+});
+
+test('215 a consumed wheel stream crosses the rail and keeps the existing 250 ms boundary', t => {
+  const f = setup(t), first = f.r.source;
+  assert.equal(f.wheel(-90, 0, { timeStamp: 20 }), true);
+  const next = f.r.source = { source_ref: { kind: 'message', id: 'm2' } };
+  for (const timeStamp of [80, 140, 200, 260]) assert.equal(f.railWheel(-16, 0, timeStamp), false);
+  assert.equal(f.wheel(-84, 0, { timeStamp: 320 }), true);
+  assert.deepEqual(f.calls, [first], 'the feed only missed events while the pointer crossed the rail');
+  assert.equal(f.wheel(0, 45, { timeStamp: 340 }), false);
+  f.wheel(-85, 0, { timeStamp: 589 });
+  assert.deepEqual(f.calls, [first], '249 ms still belongs to the same stream');
+  f.wheel(-90, 0, { timeStamp: 839 });
+  assert.deepEqual(f.calls, [first, next], '250 ms begins a fresh swipe');
 });
 
 test('item 648: short, left, vertical, zoom, control, selection and sideways scrolling fold nothing', t => {

@@ -1,5 +1,7 @@
 // A right swipe over the Reader's message is its existing Fold message act.
 // The dossier's thresholds and natural trackpad direction (stack-feed.mjs).
+import { listen } from './in-place-navigation.mjs';
+
 const ACROSS = 80, VERTICAL = 40, GAP = 250, SIDEWAYS_SLACK = 2;
 const CONTROL = 'a,button,input,textarea,select,[role=button],.reader-end';
 function sideways(target, surface) {
@@ -9,9 +11,17 @@ function sideways(target, surface) {
   return false;
 }
 
-// One wheel stream can reach the feed after the Reader closes. Keep its
-// consumed state on that document until a quiet gap starts a new gesture.
+// A consumed wheel stream can cross the rail or outlast the Reader. Observe
+// it on the document while leaving scrolling on other surfaces to the browser.
 const bursts = new WeakMap();
+const watching = new WeakSet();
+function observeConsumedWheel(event) {
+  const doc = event.currentTarget, burst = bursts.get(doc);
+  if (!burst?.done) return;
+  if (event.timeStamp - burst.last >= GAP) bursts.delete(doc);
+  else if (!event.ctrlKey && !event.metaKey) burst.last = event.timeStamp;
+}
+
 function endWheelDrag(burst) {
   if (burst.timer != null) clearTimeout(burst.timer);
   burst.act?.drag?.end();
@@ -62,6 +72,10 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true) {
   const act = burst.act;
   endWheelDrag(burst);
   burst.done = true; burst.act = null; burst.surface = null;
+  if (!watching.has(doc)) {
+    listen(doc, 'wheel', observeConsumedWheel, { capture: true, passive: true });
+    watching.add(doc);
+  }
   act(burst.x, event.altKey);
 }
 
