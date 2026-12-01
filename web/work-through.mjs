@@ -98,16 +98,22 @@ function label(ctx, value, x, y, maxWidth, color, bold = false, size = bold ? 11
 }
 
 function track(ctx, source, destination, compact, held, theme) {
-  const x = source.x + source.w / 2, y = source.y + source.h / 2;
-  const toX = destination.x + destination.w / 2, toY = destination.y + destination.h / 2;
-  const bend = compact ? [x, toY] : [(x + toX) / 2, held ? y + 150 : (y + toY) / 2 - 25];
+  const from = center(source), to = center(destination);
+  let bend = compact ? [from.x, to.y] : [(from.x + to.x) / 2, (from.y + to.y) / 2 - 25];
   if (held && compact) {
-    bend[0] = Math.max(x, toX) + 120;
-    bend[1] = (y + toY) / 2;
+    // Route along the right edges so the taller arc clears both tallies.
+    from.x = source.x + source.w;
+    to.x = destination.x + destination.w;
+    bend = [Math.max(from.x, to.x) + 26, (from.y + to.y) / 2];
+  } else if (held) {
+    // The hosted tally ends 22 pixels under the station.
+    from.y = source.y + source.h + 30;
+    to.y = destination.y + destination.h + 30;
+    bend = [(from.x + to.x) / 2, Math.max(from.y, to.y) + 72];
   }
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.quadraticCurveTo(...bend, toX, toY);
+  ctx.moveTo(from.x, from.y);
+  ctx.quadraticCurveTo(...bend, to.x, to.y);
   ctx.setLineDash(held ? [6, 7] : []);
   ctx.lineCap = 'round';
   ctx.lineWidth = 4;
