@@ -67,6 +67,12 @@ said, and for a reader outside a person's whisper that reopened the topic
   false` and the right rail with `build: true` (docs/rails.md); the CLI asks
   without it. Finding the Build topics reads the outcome's pieces, which the
   page's cost then follows as well as its own size.
+- The first open ordinary page (`build: false` and an empty cursor) also
+  supplies `conversation_topic`, the outcome's standing Conversation as one
+  reader-specific topic row, or null for an outcome without one. It is
+  outside `items`, the page limit and the cursor. Later pages and other
+  lists omit the field. A rail reading an older Core can still look up the
+  Conversation separately.
 - Human-created topics stay ordinary topics even when a piece or release
   names them. The topic's durable creator decides this, not the person who
   links the work or reads the sidebar. Linking work does not remove a human's

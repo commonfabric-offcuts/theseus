@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { AttemptError, unreached } from '../web/api.mjs';
 
@@ -8,6 +8,30 @@ const deferred = () => { let resolve; const promise = new Promise(r => { resolve
 // Earlier letters have newer stable positions, so a list in letter order is latest first.
 const topic = (id, title = id) => ({ id, title, workspace_id: 'w1', list_position: 1000 - id.charCodeAt(0) });
 const answer = (items, next = null) => ({ instance_id: 'i1', items, next_cursor: next === null || next.includes(':') ? next : topicPosition(topic(next)) });
+
+test('first ordinary topics page uses the same-response Conversation row without extra reads', async () => {
+  const row = { ...topic('conversation'), kind: 'conversation', unread: 1, addressed: 0 };
+  const page = { ...answer([topic('a')]), conversation_topic: row };
+  const reads = [], known = [];
+  const read = async name => { reads.push(name); return page; };
+  assert.equal(await readTopicList(read, { workspace_id: 'w1', build: false }, value => known.push(value)), page);
+  assert.deepEqual(reads, ['workspace_topics']);
+  assert.deepEqual(known, [{ topic_id: row.id }]);
+  await assert.rejects(readTopicList(read, { workspace_id: 'w2', build: false }), /identity/);
+});
+
+test('first ordinary topics page can still use older Core’s Conversation reads', async () => {
+  const row = { ...topic('conversation'), kind: 'conversation' }, calls = [];
+  const read = async name => {
+    calls.push(name);
+    if (name === 'workspace_topics') return answer([topic('a')]);
+    if (name === 'conversation') return { instance_id: 'i1', conversation: { topic_id: row.id, unread: 2 } };
+    return { instance_id: 'i1', topic: row };
+  };
+  const page = await readTopicList(read, { workspace_id: 'w1', build: false });
+  assert.deepEqual(calls, ['workspace_topics', 'conversation', 'topic']);
+  assert.equal(page.conversation_topic.unread, 2);
+});
 
 test('topic pages preserve current identity and allow repeated titles without duplicate links', () => {
   const pages = new TopicPages('i1', 'w1', topic('z', 'Same title'));
