@@ -49,7 +49,8 @@ export class NotebookRailMenu {
     }
     if (key === 'copy') {
       const link = pageLink(source.owner_scope, id), copied = await this.copy(link);
-      if (this.current(handles)) this.notice(copied ? 'Link copied.' : `The link could not be copied here: ${link}`); return;
+      if (!copied && this.current(handles)) this.notice(`The link could not be copied here: ${link}`);
+      return;
     }
     // Opening may wait for reading/recovery. A departed run cannot invoke a
     // returned writer, and a changed choice must be made again from that writer.

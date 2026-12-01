@@ -313,6 +313,10 @@ test('862 loaded Notebook actions preserve actual writer guards and current unsa
 test('862 Notebook Copy Link uses the current scope without opening a writer and ignores late clipboard replies', async t => {
   shareLinksFrom('https://fixture.invalid');t.after(()=>shareLinksFrom(null));
   const f=notebookPorts(notebookSource()); let resolve;
+  await f.rail.act(f.source,'copy','Copy Link',{},null,f.handles);
+  assert.deepEqual(f.calls,[['copy','https://fixture.invalid/?topic=t&page=p']]);
+  assert.deepEqual(f.notices,[]);
+  f.calls.length=0;
   // links.mjs uses the same share root as the actual page owner.
   f.rail.copy=link=>{f.calls.push(['copy',link]);return new Promise(r=>{resolve=r;});};
   const task=f.rail.act(f.source,'copy','Copy Link',{},null,f.handles);

@@ -136,7 +136,8 @@ export class OutlineMenus {
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'topic', id: topic.id }), this.outline.doc.defaultView.location.href).href;
       const copied = await this.copy(link);
-      if (this.outline.handles === handles) this.notice(copied ? 'Link copied.' : `The link could not be copied here: ${link}`); return;
+      if (!copied && this.outline.handles === handles) this.notice(`The link could not be copied here: ${link}`);
+      return;
     }
     if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1);
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
@@ -159,7 +160,8 @@ export class OutlineMenus {
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'workspace', id: workspace.id }), this.outline.doc.defaultView.location.href).href;
       const copied = await this.copy(link);
-      if (this.outline.handles === handles) this.notice(copied ? 'Link copied.' : `The link could not be copied here. Select it to copy it: ${link}`); return;
+      if (!copied && this.outline.handles === handles) this.notice(`The link could not be copied here. Select it to copy it: ${link}`);
+      return;
     }
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
@@ -177,7 +179,8 @@ export class OutlineMenus {
     if (key === 'Copy Link') {
       const link = new URL(routeHref({ kind: 'topic', id: item.topic_id, message: item.id }), this.outline.doc.defaultView.location.href).href;
       const copied = await this.copy(link);
-      if (this.outline.handles === handles) this.notice(copied ? 'Link copied.' : `The link could not be copied here. Select it to copy it: ${link}`); return;
+      if (!copied && this.outline.handles === handles) this.notice(`The link could not be copied here. Select it to copy it: ${link}`);
+      return;
     }
     if (handles.route?.kind === 'topic' && handles.route.id === item.topic_id && handles.dossierMenuChoice &&
         await handles.dossierMenuChoice(item.id, key, label, row) !== false) return;

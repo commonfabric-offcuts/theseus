@@ -3392,14 +3392,13 @@ function messageContextMenu(event) {
 }
 async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
-  if (await copyText(link)) status('Link copied.');
-  else status(`The link could not be copied here. Select it to copy it: ${link}`);
+  if (!await copyText(link)) status(`The link could not be copied here. Select it to copy it: ${link}`);
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
 async function copyLink(topicId, messageId, say) {
   const link = messageLink(topicId, messageId);
   if (!await copyText(link)) { status(`The link could not be copied here. Select it to copy it: ${link}`); return; }
-  if (say?.getClientRects().length) sayOn(say, 'Link copied'); else status('Link copied.');
+  if (say?.getClientRects().length) sayOn(say, 'Link copied');
 }
 // Mark unread or Mark read from a menu, on a card that may never have been
 // opened. The marks read lists every marked message, so one the page knows
@@ -3439,7 +3438,7 @@ function reading(what) { return stackFeed ? stackFeed.reading(what) : () => {}; 
 async function copyPageLink(source, revision, say) {
   const link = pageLink(source.owner_scope, source.source_ref.id, revision);
   if (!await copyText(link)) { status(`The link could not be copied here. Select it to copy it: ${link}`); return; }
-  if (say?.getClientRects().length) sayOn(say, 'Link copied'); else status('Link copied.');
+  if (say?.getClientRects().length) sayOn(say, 'Link copied');
 }
 // The Reader's ⋯ (docs/reader.md): Copy Link, the mark, Quote selection while
 // there is something to quote, Start a topic from this, Add to pipeline, and
