@@ -12,7 +12,9 @@ const { control, exit, errors } = fixtureControl(fixture);
 const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), cases: [] };
 
 const title = page => page.locator('#topic-title');
-const pencil = page => page.getByRole('button', { name: 'Rename outcome' });
+const pencil = page => page.locator('#topic-title-rename');
+const trigger = (page, width) => width === 390 ? title(page) : pencil(page);
+const open = (page, width) => width === 390 ? trigger(page, width).tap() : trigger(page, width).click();
 const input = page => page.getByRole('textbox', { name: 'Outcome title' });
 const ready = page => page.locator('body[data-ready=true]').waitFor();
 const outcomeTitle = (page, words) => title(page).filter({ hasText: words }).waitFor();
@@ -44,23 +46,35 @@ try {
       page.setDefaultTimeout(10000);
       await page.goto(origin + '/?workspace=' + workspace);
       await ready(page);
-      await pencil(page).waitFor();
+      await trigger(page, width).waitFor();
       assert.equal(await title(page).evaluate(el => el.nextElementSibling.id), 'topic-title-rename');
       if (width === 390) {
-        const box = await pencil(page).boundingBox();
-        assert.ok(box.width >= 44 && box.height >= 44);
+        assert.equal(await pencil(page).isVisible(), false);
+        const box = await title(page).boundingBox();
+        const light = page.getByRole('button', { name: 'Color for this outcome' });
+        const lightBox = await light.boundingBox();
+        assert.ok(box.height >= 44 && await title(page).getAttribute('tabindex') === '0');
+        assert.ok(lightBox && lightBox.x >= box.x + box.width - 1 &&
+          lightBox.y >= box.y - 1 && lightBox.y + lightBox.height <= box.y + box.height + 1,
+        JSON.stringify({ title: box, light: lightBox }));
+        await light.tap();
+        const colors = page.getByRole('dialog', { name: 'Outcome color' });
+        await colors.waitFor();
+        assert.equal(await input(page).isVisible(), false);
+        await colors.getByRole('button', { name: 'No color', exact: true }).press('Escape');
+        await colors.waitFor({ state: 'hidden' });
       }
       await page.screenshot({ path: join(output, key + '-title.png') });
 
-      await pencil(page).click();
+      await open(page, width);
       assert.equal(await input(page).inputValue(), 'Survey committee');
       await input(page).fill('Discard this title');
       await input(page).press('Escape');
       await outcomeTitle(page, 'Survey committee');
       assert.equal((await view(workspace)).title, 'Survey committee');
-      assert.equal(await pencil(page).evaluate(el => el === document.activeElement), true);
+      assert.equal(await trigger(page, width).evaluate(el => el === document.activeElement), true);
 
-      await pencil(page).click();
+      await trigger(page, width).press('Enter');
       await input(page).fill('');
       const empty = await save(page);
       assert.equal(empty.error?.code, 'EMPTY_TITLE');
@@ -78,10 +92,10 @@ try {
       other.setDefaultTimeout(10000);
       await other.goto(origin + '/?workspace=' + workspace);
       await ready(other);
-      await pencil(page).click();
+      await open(page, width);
       await input(page).fill('Refuse this older title');
       const latest = 'Harbor survey committee';
-      await pencil(other).click();
+      await open(other, width);
       await input(other).fill(latest);
       assert.equal((await save(other)).status, 'committed');
       await outcomeTitle(other, latest);
@@ -117,30 +131,39 @@ try {
       await result.waitFor();
       assert.equal(await result.locator(':scope > span').first().textContent(), latest);
       assert.deepEqual(faults, []);
-      report.cases.push({ width, colorScheme, empty: empty.error.code, conflict: conflict.error.code, latest, rail: true, topic: true, search: true });
+      report.cases.push({ width, colorScheme, renameFrom: width === 390 ? 'title' : 'pencil', empty: empty.error.code, conflict: conflict.error.code, latest, rail: true, topic: true, search: true });
     } finally {
       await context.close();
     }
   }
 
-  const roles = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  try {
-    const page = await roles.newPage();
-    await control({ method: 'agent_topic', operation_id: '197-reader', team: true, title: 'Reader topic', body: 'Visible to the reader.' });
-    await page.goto(origin + '/?workspace=197-reader-w');
-    await ready(page);
-    await outcomeTitle(page, "The agent's outcome");
-    assert.equal(await page.locator('#topic-title-rename').isVisible(), false);
-    await control({ method: 'agent_topic', operation_id: '197-coordinator', coordinator: true, title: 'Coordinator topic', body: 'Visible to the coordinator.' });
-    await page.goto(origin + '/?workspace=197-coordinator-w');
-    await ready(page);
-    await pencil(page).click();
-    await input(page).fill('Renamed by coordinator');
-    assert.equal((await save(page)).status, 'committed');
-    await outcomeTitle(page, 'Renamed by coordinator');
-    report.roles = { readerHasPencil: false, coordinatorSaved: true };
-  } finally {
-    await roles.close();
+  report.roles = [];
+  for (const width of [1280, 390]) {
+    const roles = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+    try {
+      const page = await roles.newPage();
+      const reader = '197-reader-' + width, coordinator = '197-coordinator-' + width;
+      await control({ method: 'agent_topic', operation_id: reader, team: true, title: 'Reader topic', body: 'Visible to the reader.' });
+      await page.goto(origin + '/?workspace=' + reader + '-w');
+      await ready(page);
+      await outcomeTitle(page, "The agent's outcome");
+      assert.equal(await pencil(page).isVisible(), false);
+      if (width === 390) {
+        assert.equal(await title(page).getAttribute('tabindex'), '-1');
+        await title(page).tap();
+        assert.equal(await input(page).isVisible(), false);
+      }
+      await control({ method: 'agent_topic', operation_id: coordinator, coordinator: true, title: 'Coordinator topic', body: 'Visible to the coordinator.' });
+      await page.goto(origin + '/?workspace=' + coordinator + '-w');
+      await ready(page);
+      await open(page, width);
+      await input(page).fill('Renamed by coordinator');
+      assert.equal((await save(page)).status, 'committed');
+      await outcomeTitle(page, 'Renamed by coordinator');
+      report.roles.push({ width, readerCanRename: false, coordinatorSaved: true });
+    } finally {
+      await roles.close();
+    }
   }
 } finally {
   await browser?.close();

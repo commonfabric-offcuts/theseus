@@ -15,6 +15,19 @@ export class OutcomeTitle {
     pencil.title = 'Rename outcome';
     pencil.classList.add('outcome-title-pencil');
     pencil.onclick = () => this.edit();
+    this.touch = doc.defaultView?.matchMedia?.('(hover:none)');
+    this.updateTitleControl = () => {
+      const canTap = Boolean(this.mayRename && this.touch?.matches);
+      title.classList.toggle('renamable', canTap);
+      title.tabIndex = canTap ? 0 : -1;
+    };
+    this.touch?.addEventListener?.('change', this.updateTitleControl);
+    title.onclick = () => { if (this.touch?.matches) this.edit(); };
+    title.onkeydown = event => {
+      if (!this.touch?.matches || !this.mayRename || event.isComposing || event.key !== 'Enter') return;
+      event.preventDefault();
+      this.edit();
+    };
     this.input.oninput = () => this.show('');
     this.input.onkeydown = event => {
       if (event.isComposing || event.keyCode === 229 || !['Enter', 'Escape'].includes(event.key)) return;
@@ -30,6 +43,7 @@ export class OutcomeTitle {
     if (workspace && this.workspace?.version > workspace.version) return;
     this.workspace = workspace;
     this.mayRename = mayRename;
+    this.updateTitleControl();
     if (workspace) this.title.textContent = workspace.title;
     if (!mayRename) this.close(false);
     else this.pencil.hidden = Boolean(this.editing);
@@ -53,8 +67,10 @@ export class OutcomeTitle {
     this.host.hidden = true;
     this.title.hidden = false;
     this.pencil.hidden = !this.mayRename;
-    if (restoreFocus && this.mayRename) this.pencil.focus();
+    if (restoreFocus && this.mayRename) (this.touch?.matches ? this.title : this.pencil).focus();
   }
+
+  dispose() { this.touch?.removeEventListener?.('change', this.updateTitleControl); }
 
   show(text) {
     this.notice.textContent = text;

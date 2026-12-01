@@ -149,7 +149,8 @@ selects1. The rail menu uses the same choice writer.
   The header and outline keep the saved name through reload. (item 656,
   docs/topic-settings.md)
 - **Rename outcome.** The owner or coordinator opens the title line from the
-  pencil beside an outcome’s title. Return saves and Escape discards the edit.
+  pencil beside an outcome’s title, or taps the title on a touch screen.
+  Return saves and Escape discards the edit.
   A refusal keeps the typed title in the line. If the outcome changed while
   editing, the rename is checked against the revision the line opened with.
 - **New message.** A quiet ✎ beside the topic's title opens the topic's
