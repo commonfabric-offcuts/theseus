@@ -6,7 +6,12 @@ const STATIONS = {
   asks: 'Asks', design: 'Design', triage: 'Triage', filing: 'Filing',
   build: 'Build', preview: 'Preview', audit: 'Audit',
 };
-const TRAYS = ['later', 'next', 'wait', 'live'];
+const TRAY_NAMES = { later: 'Later', next: 'Next', wait: 'Wait', live: 'Live' };
+const TRAYS = Object.keys(TRAY_NAMES);
+const COUNTERS = [
+  ['message', 'Messages'], ['dossier', 'Dossiers'], ['page', 'Pages'],
+  ['items', 'Items'], ['release', 'Releases'], ['live', 'Items live'], ['holds', 'Holds in flight'],
+];
 const TRACKS = [
   ['asks', 'design'], ['asks', 'triage'], ['design', 'dossiers'], ['triage', 'notebook'],
   ['design', 'filing'], ['triage', 'filing'], ['filing', 'later'], ['later', 'next'],
@@ -174,14 +179,13 @@ function trayPoint(box, top, across, index) {
   return { x: box.x + 13 + index % across * 17.5, y: box.y + top + Math.floor(index / across) * 18 };
 }
 
-function runBalls(ctx, run, boxes, tops, across, counts, theme) {
+function runBalls(ctx, run, places, boxes, tops, across, counts, theme, hit, reduced) {
+  const draw = (point, number, options) => {
+    itemBall(ctx, point, number, theme, options);
+    hit(options?.gold ? 'release' : 'item', number, point, options?.gold ? 11 : 8.5);
+  };
   const leg = run.active?.writing ? null : run.active;
   const moving = new Set(leg?.items);
-  const places = new Map();
-  for (const [number, value] of run.positions) {
-    if (!places.has(value.at)) places.set(value.at, []);
-    places.get(value.at).push({ number, held: value.held });
-  }
   const point = (at, index) => {
     const box = boxes[at];
     if (at === 'live') return { x: box.x + 18, y: box.y + 39 };
@@ -189,13 +193,13 @@ function runBalls(ctx, run, boxes, tops, across, counts, theme) {
     return { x: box.x + box.w - 15 - Math.min(index, 2) * 20, y: box.y + 15 };
   };
   const release = run.release;
-  if (release != null) itemBall(ctx, point('live', 0), release, theme, { gold: true });
+  if (release != null) draw(point('live', 0), release, { gold: true });
   for (const at of ['later', 'next', 'wait', 'build', 'preview', 'audit']) {
     const parked = places.get(at) ?? [];
     const slots = Object.hasOwn(tops, at) ? across * 3 : 3;
     for (const [index, { number, held }] of parked.slice(0, slots).entries()) {
       if (!moving.has(number)) {
-        itemBall(ctx, point(at, index), number, theme, { held, spin: at === 'build' ? run.phase / 230 : null });
+        draw(point(at, index), number, { held, spin: !reduced && at === 'build' ? run.phase / 230 : null });
       }
     }
     if (run.mode === 'live' && Object.hasOwn(tops, at)) {
@@ -210,10 +214,10 @@ function runBalls(ctx, run, boxes, tops, across, counts, theme) {
   const progress = leg.elapsed / leg.duration;
   if (leg.release != null && !leg.gather) {
     const at = arcPoint(center(boxes.wait), point('live', 0), progress);
-    itemBall(ctx, at, leg.release, theme, { gold: true });
+    draw(at, leg.release, { gold: true });
     return;
   }
-  if (leg.gather) itemBall(ctx, center(boxes.wait), leg.release, theme, { gold: true });
+  if (leg.gather) draw(center(boxes.wait), leg.release, { gold: true });
   const arrivals = (places.get(leg.to) ?? []).filter(item => !moving.has(item.number)).length;
   for (const [index, number] of leg.items.slice(0, across * 3).entries()) {
     const prior = run.positions.get(number);
@@ -221,7 +225,7 @@ function runBalls(ctx, run, boxes, tops, across, counts, theme) {
     const slot = (places.get(from) ?? []).findIndex(item => item.number === number);
     const first = point(from, slot < 0 ? index : slot);
     const last = leg.gather ? center(boxes.wait) : point(leg.to, arrivals + index);
-    itemBall(ctx, arcPoint(first, last, progress), number, theme, { held: leg.held || prior?.held });
+    draw(arcPoint(first, last, progress), number, { held: leg.held || prior?.held });
   }
 }
 
@@ -240,13 +244,18 @@ function writingBall(ctx, kind, { x, y }, theme) {
   }
 }
 
-function writingBalls(ctx, run, boxes, theme) {
+function writingBalls(ctx, run, boxes, theme, hit) {
+  const draw = (kind, id, point) => {
+    writingBall(ctx, kind, point, theme);
+    hit(kind, id, point, kind === 'dossier' ? 6 : 5.5);
+  };
   const leg = run.active;
   for (const [shelf, kind] of [['dossiers', 'dossier'], ['notebook', 'page']]) {
     const capacity = leg?.writing && leg.to === shelf ? SHELF_LIMIT - 1 : SHELF_LIMIT;
-    const occupied = Math.min(run.shelves[shelf].length, capacity);
+    const parked = run.shelves[shelf];
+    const occupied = Math.min(parked.length, capacity);
     for (let index = 0; index < occupied; index++) {
-      writingBall(ctx, kind, shelfPoint(boxes[shelf], index), theme);
+      draw(kind, parked[parked.length - occupied + index], shelfPoint(boxes[shelf], index));
     }
   }
   if (!leg?.writing) return;
@@ -255,13 +264,15 @@ function writingBalls(ctx, run, boxes, theme) {
   if (writing.kind === 'message') {
     for (const target of leg.destinations) {
       const { x, y } = center(boxes[target]);
-      dot(ctx, x, 4 + (y - 4) * progress, 3.6, theme.message);
+      const point = { x, y: 4 + (y - 4) * progress };
+      dot(ctx, point.x, point.y, 3.6, theme.message);
+      hit('message', writing.id, point, 3.6);
     }
     return;
   }
   const to = shelfPoint(boxes[leg.to], Math.min(run.shelves[leg.to].length, SHELF_LIMIT - 1));
   const from = leg.from ? center(boxes[leg.from]) : { x: to.x, y: 6 };
-  writingBall(ctx, writing.kind, { x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress }, theme);
+  draw(writing.kind, writing.id, { x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress });
 }
 
 // Public replies carry their author and the exact Ask they answer. A review
@@ -312,10 +323,66 @@ export class WorkThroughPage {
       this.buttons.set(mode, button);
       controls.append(button);
     }
-    host.append(controls, this.canvas, this.message);
+    this.detail = this.doc.createElement('p');
+    this.detail.className = 'work-through-detail';
+    this.detail.setAttribute('role', 'status');
+    const counters = this.doc.createElement('ul');
+    counters.className = 'work-through-counters';
+    counters.setAttribute('role', 'list');
+    counters.setAttribute('aria-label', 'Run counters');
+    this.counterValues = new Map();
+    for (const [key, title] of COUNTERS) {
+      const row = this.doc.createElement('li');
+      row.dataset.counter = key;
+      const value = this.doc.createElement('strong');
+      row.append(title, ' ', value);
+      counters.append(row);
+      this.counterValues.set(key, value);
+    }
+    const holdings = this.doc.createElement('details');
+    holdings.className = 'work-through-holdings';
+    holdings.open = true;
+    const summary = this.doc.createElement('summary');
+    summary.textContent = 'Stations and trays';
+    this.holdings = this.doc.createElement('ul');
+    this.holdings.setAttribute('role', 'list');
+    holdings.append(summary, this.holdings);
+
+    this.hits = [];
+    this.pointerPoint = null;
+    this.itemTitles = new Map();
+    this.itemNotes = new Map();
+    this.canvas.addEventListener('pointermove', event => {
+      if (event.pointerType === 'touch') return;
+      const { clientX, clientY } = event;
+      const previous = this.pointerPoint;
+      // WebKit can send a mouse move at the touch point after a tap scrolls.
+      if (previous?.tap && previous.clientX === clientX && previous.clientY === clientY) return;
+      this.pointerPoint = { clientX, clientY };
+      this.pointAt(this.pointerPoint);
+    });
+    this.canvas.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'touch' || this.pointerPoint?.tap) return;
+      this.pointerPoint = null;
+      this.selectBall(null);
+    });
+    this.canvas.addEventListener('pointerdown', event => {
+      this.touchTap = event.pointerType === 'touch';
+    });
+    this.canvas.addEventListener('click', event => {
+      if (this.touchTap) {
+        this.pointerPoint = { clientX: event.clientX, clientY: event.clientY, tap: true };
+      }
+      this.pointAt(event, 14);
+      if (this.touchTap && this.selected) this.detail.scrollIntoView({ block: 'nearest' });
+      this.touchTap = false;
+    });
+
+    host.append(controls, this.canvas, this.detail, this.message, counters, holdings);
     this.counts = {};
     this.members = new Map();
     this.seats = new Map();
+    this.pieceSeats = new Map();
     this.rings = new Map();
     this.topics = new Map();
     this.dark = this.win.matchMedia('(prefers-color-scheme: dark)');
@@ -334,6 +401,8 @@ export class WorkThroughPage {
   }
 
   pause() {
+    this.pointerPoint = null;
+    this.selectBall(null);
     clearTimeout(this.timer);
     this.reading?.abort();
     this.reading = null;
@@ -359,12 +428,17 @@ export class WorkThroughPage {
     this.members.clear();
     this.choices = null;
     this.counts = {};
+    this.pointerPoint = null;
+    this.selectBall(null);
+    this.itemTitles.clear();
+    this.itemNotes.clear();
     this.pieces = [];
     this.queues = null;
     this.snapshotRevision = null;
     this.latestRelease = null;
     this.run.resetDay();
     this.seats.clear();
+    this.pieceSeats.clear();
     this.topics.clear();
     this.rings.clear();
     this.paint();
@@ -378,6 +452,15 @@ export class WorkThroughPage {
     }
     if (caught && !this.motion.matches && !this.run.paused) {
       this.rings.set(station, this.win.performance.now());
+    }
+  }
+
+  recordPieceSeat(pieceId, station, actor, ms) {
+    const seats = this.pieceSeats.get(pieceId) ?? new Map();
+    const previous = seats.get(station);
+    if (!previous || ms >= previous.ms) {
+      seats.set(station, { actor, ms });
+      this.pieceSeats.set(pieceId, seats);
     }
   }
 
@@ -412,6 +495,8 @@ export class WorkThroughPage {
         this.cursor = null;
         this.lastSnapshot = this.snapshotRevision = this.caughtAfter = null;
         this.run.resetDay();
+        this.pieceSeats.clear();
+        for (const piece of this.topics.values()) delete piece.readAt;
       }
       const events = await scoped('pipeline_events', {
         limit: 60, ...(this.cursor ? { cursor: this.cursor } : {
@@ -440,12 +525,24 @@ export class WorkThroughPage {
           this.counts.wait = pipeline.facts.approved_waiting.length;
           this.lastSnapshot = now;
           this.pieces = pipeline.pieces;
+          this.itemTitles.clear();
+          this.itemNotes.clear();
+          for (const item of [...pipeline.items, ...later.items, ...next.items]) this.itemTitles.set(item.number, item.title);
           this.queues = { later: later.items.map(item => item.number), next: next.items.map(item => item.number) };
           for (const piece of pipeline.pieces) {
+            const holds = piece.stages_so_far?.filter(entry =>
+              entry.stage_id === 'review' && ['held', 'sent back'].includes(entry.left_outcome)).length ?? 0;
+            for (const number of piece.items) {
+              if (piece.titles?.[number]) this.itemTitles.set(number, piece.titles[number]);
+              this.itemNotes.set(number, holds);
+            }
             if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
               this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
             }
-            if (piece.started) this.record('build', piece.started.by, piece.started.ms);
+            if (piece.started) {
+              this.record('build', piece.started.by, piece.started.ms);
+              this.recordPieceSeat(piece.id, 'build', piece.started.by, piece.started.ms);
+            }
           }
         } else {
           delay = 250;
@@ -475,7 +572,10 @@ export class WorkThroughPage {
       }
       for (const event of events.items) {
         if (event.kind === 'filed') this.record('filing', event.by, event.ms);
-        if (event.kind === 'build') this.record('build', event.by, event.ms);
+        if (event.kind === 'build') {
+          this.record('build', event.by, event.ms);
+          if (event.round === 1) this.recordPieceSeat(event.piece_id, 'build', event.by, event.ms);
+        }
         if (event.kind === 'release' && event.deployed_ms >= this.liveAt) {
           this.liveAt = event.deployed_ms;
           this.latestRelease = event.release;
@@ -508,6 +608,7 @@ export class WorkThroughPage {
           for (const [station, actor, ms, seq] of reviewSeats(items, piece.id)) {
             const caught = piece.through != null && seq > piece.through && ms >= this.visibleSince;
             this.record(station, actor, ms, caught);
+            this.recordPieceSeat(piece.id, station, actor, ms);
           }
           piece.through = Math.max(piece.through ?? 0, ...items.map(item => item.seq));
         } catch (error) {
@@ -529,6 +630,116 @@ export class WorkThroughPage {
         this.reading = null;
         if (this.scope || !this.discovered) this.timer = setTimeout(() => { void this.refresh(); }, delay);
       }
+    }
+  }
+
+  pointAt(event, minimumRadius = 8) {
+    const bounds = this.canvas.getBoundingClientRect();
+    const x = event.clientX - bounds.left;
+    const y = event.clientY - bounds.top;
+    let best = null;
+    let closest = Infinity;
+    for (const hit of this.hits) {
+      const distance = Math.hypot(hit.x - x, hit.y - y);
+      if (distance <= Math.max(hit.radius + 2, minimumRadius) && distance <= closest) {
+        best = hit;
+        closest = distance;
+      }
+    }
+    this.selectBall(best);
+  }
+
+  selectBall(ball) {
+    if (this.selected?.kind === ball?.kind && this.selected?.id === ball?.id) return;
+    clearTimeout(this.detailTimer);
+    this.detailRead?.abort();
+    this.selected = ball;
+    this.selectionTitle = null;
+    this.showDetail();
+    if (ball?.kind !== 'item' || this.itemTitles.has(ball.id) || !this.scope) return;
+    const read = new AbortController();
+    this.detailRead = read;
+    this.detailTimer = setTimeout(async () => {
+      try {
+        const { item } = await this.view('pipeline_item', { workspace_id: this.scope, number: ball.id }, read.signal);
+        if (!read.signal.aborted) {
+          this.selectionTitle = item.title;
+          this.showDetail();
+        }
+      } catch {
+        // Keep the ball's recorded number if its current title is unavailable.
+      } finally {
+        if (this.detailRead === read) this.detailRead = null;
+      }
+    }, 120);
+  }
+
+  showDetail() {
+    const ball = this.selected;
+    const fields = [];
+    const name = actor => this.members.get(actor)?.name ?? actor;
+    if (ball?.kind === 'item') {
+      fields.push(`item ${ball.id}`, this.itemTitles.get(ball.id) ?? this.selectionTitle);
+      const place = this.run.positions.get(ball.id);
+      const tray = TRAY_NAMES[place?.at];
+      const seat = this.pieceSeats.get(place?.pieceId)?.get(place?.at);
+      if (tray) fields.push(`in ${tray}`);
+      else if (seat) fields.push(`with ${name(seat.actor)}`);
+      const holds = Math.max(this.run.holdCounts.get(ball.id) ?? 0,
+        this.run.mode === 'live' ? this.itemNotes.get(ball.id) ?? 0 : 0);
+      if (holds) fields.push(`held ${holds}×`);
+    } else if (ball?.kind === 'release') {
+      fields.push(ball.id === this.run.release ? `Live in release ${ball.id}` : `Release ${ball.id}`);
+    } else if (ball) {
+      const record = this.run.records.get(ball.id);
+      if (record?.kind === 'message') {
+        fields.push('Message', `from ${name(record.by)}`, `to ${record.addressees.map(name).join(', ')}`);
+      } else if (record?.kind === 'dossier') {
+        fields.push('Dossier', `opened by ${name(record.by)}`);
+      } else if (record?.kind === 'page') {
+        fields.push('Notebook page', `by ${name(record.by)}`);
+      }
+    }
+    const text = fields.filter(Boolean).join(' · ');
+    if (this.detail.textContent !== text) this.detail.textContent = text;
+  }
+
+  showReading(places, trayCounts) {
+    const inFlight = new Set();
+    for (const station of ['build', 'preview', 'audit']) {
+      for (const { number, held } of places.get(station) ?? []) {
+        if (held) inFlight.add(number);
+      }
+    }
+    if (this.run.active?.held) for (const number of this.run.active.items) inFlight.add(number);
+    const totals = { ...this.run.totals, items: this.run.itemNumbers.size, live: trayCounts.live, holds: inFlight.size };
+    for (const [key, value] of this.counterValues) {
+      if (value.textContent !== String(totals[key])) value.textContent = String(totals[key]);
+    }
+    const briefItems = at => (places.get(at) ?? []).slice(0, 3)
+      .map(({ number }) => `item ${number}${this.itemTitles.has(number) ? ' ' + this.itemTitles.get(number) : ''}`);
+    const lines = Object.entries(STATIONS).map(([key, title]) => {
+      const seats = [...(this.seats.get(key)?.keys() ?? [])].slice(0, 3).map(actor => this.members.get(actor)?.name ?? actor);
+      return [title, [...seats, ...briefItems(key)].join(' · ') || 'Empty'];
+    });
+    const quantity = (count, unit) => `${count} ${unit}${count === 1 ? '' : 's'}`;
+    lines.push(['Dossiers', quantity(this.run.shelves.dossiers.length, 'dossier')],
+      ['Notebook', quantity(this.run.shelves.notebook.length, 'page')]);
+    for (const key of TRAYS) {
+      const detail = briefItems(key);
+      if (key === 'live' && this.run.release != null) detail.unshift(`Release ${this.run.release}`);
+      lines.push([TRAY_NAMES[key], [quantity(trayCounts[key], 'item'), ...detail].join(' · ')]);
+    }
+    const key = JSON.stringify(lines);
+    if (this.holdingsKey !== key) {
+      this.holdingsKey = key;
+      this.holdings.replaceChildren(...lines.map(([title, value]) => {
+        const row = this.doc.createElement('li');
+        const name = this.doc.createElement('strong');
+        name.textContent = title;
+        row.append(name, ` · ${value}`);
+        return row;
+      }));
     }
   }
 
@@ -588,7 +799,7 @@ export class WorkThroughPage {
       const active = mode === 'pause' ? this.run.paused : !this.run.paused && this.run.mode === mode;
       if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', active);
     }
-    if (this.run.flash) {
+    if (!this.motion.matches && this.run.flash) {
       const { at, remaining } = this.run.flash;
       const { x, y, w, h } = boxes[at];
       ctx.globalAlpha = Math.min(1, remaining / 400);
@@ -612,20 +823,31 @@ export class WorkThroughPage {
       descriptions.push(`${title} · ${this.run.shelves[key].length}`);
     }
     const owner = this.members.get(this.owner)?.name;
-    const names = { later: 'Later', next: 'Next', wait: 'Wait', live: 'Live' };
     const tops = {};
+    const trayCounts = {};
     const replay = this.run.mode === 'replay';
+    const positions = new Map();
+    for (const [number, place] of this.run.positions) {
+      if (!positions.has(place.at)) positions.set(place.at, []);
+      positions.get(place.at).push({ number, held: place.held });
+    }
     for (const key of TRAYS) {
       const count = replay
-        ? key === 'live' ? this.run.releaseDepth : [...this.run.positions.values()].filter(place => place.at === key).length
+        ? key === 'live' ? this.run.releaseDepth : positions.get(key)?.length ?? 0
         : this.counts[key] ?? 0;
       const places = key === 'next' && owner ? `${owner} places` : null;
-      const title = `${names[key]}${places ? ' · ' + places : ''} · ${count}`;
-      tops[key] = tray(ctx, boxes[key], names[key], count, key === 'live', theme, places);
+      const title = `${TRAY_NAMES[key]}${places ? ' · ' + places : ''} · ${count}`;
+      trayCounts[key] = count;
+      tops[key] = tray(ctx, boxes[key], TRAY_NAMES[key], count, key === 'live', theme, places);
       descriptions.push(title);
     }
-    runBalls(ctx, this.run, boxes, tops, compact ? 7 : 8, this.counts, theme);
-    writingBalls(ctx, this.run, boxes, theme);
+    this.hits = [];
+    const hit = (kind, id, point, radius) => this.hits.push({ kind, id, ...point, radius });
+    runBalls(ctx, this.run, positions, boxes, tops, compact ? 7 : 8, this.counts, theme, hit, this.motion.matches);
+    writingBalls(ctx, this.run, boxes, theme, hit);
+    if (this.pointerPoint && !this.pointerPoint.tap) this.pointAt(this.pointerPoint);
+    this.showDetail();
+    this.showReading(positions, trayCounts);
     const description = descriptions.join('. ');
     if (this.canvas.getAttribute('aria-label') !== description) this.canvas.setAttribute('aria-label', description);
     if ((this.rings.size || this.run.animating) && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {

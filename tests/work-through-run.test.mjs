@@ -9,7 +9,7 @@ test('replay follows recorded moves at four times speed and gathers the approved
   const events = [
     event('file', 'filed', 0, { section: 'later' }),
     event('place', 'moved', 3600000),
-    event('build', 'build', 3600010),
+    event('build', 'build', 3600010, { piece_id: 'p-225' }),
     event('hold', 'review', 3600020, { outcome: 'held' }),
     event('again', 'build', 3600020),
     event('approve', 'review', 3600060, { outcome: 'approved' }),
@@ -35,6 +35,9 @@ test('replay follows recorded moves at four times speed and gathers the approved
       paths.push([last.from, last.to, last.duration]);
     }
     const item = run.positions.get(225);
+    if (item?.at === 'build' || item?.at === 'preview' || item?.at === 'audit') {
+      assert.equal(item.pieceId, 'p-225');
+    }
     heldWhileBuilding ||= item?.at === 'build' && item.held;
     waitContainedItem ||= item?.at === 'wait';
   }
@@ -207,4 +210,29 @@ test('writing keeps its departure, arrival and pulse stations when seats change'
   assert.equal(run.active.from, 'preview');
   for (let now = 544; now <= 1012 && run.active?.writing === dossier; now += 18) run.advance(now, false);
   assert.deepEqual(run.active?.destinations, ['build']);
+});
+
+test('the run counts displayed writing and distinct work without double-counting cursor pages', () => {
+  const run = new WorkRun();
+  const letter = { id: 'unaddressed', kind: 'message', ms: 5, addressees: [], items: [750] };
+  const records = [
+    letter, event('file', 'filed', 10, { section: 'next' }), event('build', 'build', 20),
+    event('hold', 'review', 30, { outcome: 'held' }),
+    { id: 'dossier', kind: 'dossier', by: 'builder', ms: 40, items: [] },
+    { id: 'page', kind: 'page', ms: null, items: [] },
+    event('release', 'release', 50, { release: 203 }),
+  ];
+  run.receive(records, false, 0);
+  run.receive([letter], false, 0);
+  run.advance(0, true);
+  assert.deepEqual(run.totals, { message: 1, dossier: 1, page: 1, release: 1 });
+  assert.deepEqual([...run.itemNumbers], [225]);
+  assert.equal(run.holdCounts.get(225), 1);
+  assert.equal(run.records.get('page').kind, 'page');
+  assert.equal(run.active, null);
+  assert.equal(run.releaseDepth, 1);
+  run.choose('replay');
+  assert.deepEqual(run.totals, { message: 0, dossier: 0, page: 0, release: 0 });
+  run.advance(80, true);
+  assert.equal(run.totals.message, 1);
 });

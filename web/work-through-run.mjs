@@ -27,7 +27,7 @@ export function arcPoint(from, to, progress) {
 
 function steps(event, positions) {
   const items = event.items;
-  const move = (from, to, flags = {}) => ({ from, to, items, ms: MOVE_MS, ...flags });
+  const move = (from, to, flags = {}) => ({ from, to, items, pieceId: event.piece_id, ms: MOVE_MS, ...flags });
   switch (event.kind) {
     case 'filed': {
       if (event.section === 'later' || event.section === 'next') return [move('filing', event.section)];
@@ -76,7 +76,8 @@ export class WorkRun {
 
   resetDay() {
     this.history = [];
-    this.seen = new Set();
+    this.records = new Map();
+    this.resetTotals();
     this.positions = new Map();
     this.shelves = { dossiers: [], notebook: [] };
     this.messagePulses = new Map();
@@ -94,6 +95,23 @@ export class WorkRun {
     this.suspend();
   }
 
+  resetTotals() {
+    this.totals = { message: 0, dossier: 0, page: 0, release: 0 };
+    this.itemNumbers = new Set();
+    this.holdCounts = new Map();
+  }
+
+  count(record) {
+    if (Object.hasOwn(this.totals, record.kind)) this.totals[record.kind]++;
+    if (record.kind === 'message' || record.kind === 'dossier' || record.kind === 'page') return;
+    for (const number of record.items) {
+      this.itemNumbers.add(number);
+      if (record.kind === 'review' && record.outcome === 'held') {
+        this.holdCounts.set(number, (this.holdCounts.get(number) ?? 0) + 1);
+      }
+    }
+  }
+
   suspend() {
     this.lastPaint = null;
   }
@@ -101,8 +119,8 @@ export class WorkRun {
   receive(items, more, visibleSince, revision, visibleUntimed = false) {
     this.eventRevision = revision;
     for (const record of items) {
-      if (this.seen.has(record.id) || (record.kind === 'message' && !record.addressees.length)) continue;
-      this.seen.add(record.id);
+      if (this.records.has(record.id)) continue;
+      this.records.set(record.id, record);
       const visible = record.ms == null ? visibleUntimed : record.ms >= visibleSince;
       this.history.push({ record, visible: this.ready && visible });
       this.alignPending = true;
@@ -122,7 +140,7 @@ export class WorkRun {
       if (!WORK.has(at)) continue;
       const held = piece.stages_so_far?.some(entry =>
         entry.stage_id === 'review' && ['held', 'sent back'].includes(entry.left_outcome)) ?? false;
-      for (const number of piece.items) positions.set(number, { at, held });
+      for (const number of piece.items) positions.set(number, { at, held, pieceId: piece.id });
     }
     this.snapshot = positions;
     this.snapshotRevision = revision;
@@ -141,6 +159,7 @@ export class WorkRun {
     this.suspend();
     if (mode === 'replay') {
       this.positions.clear();
+      this.resetTotals();
       this.shelves.dossiers.length = this.shelves.notebook.length = 0;
       this.messagePulses.clear();
       this.release = null;
@@ -175,8 +194,9 @@ export class WorkRun {
       if (animate) this.flash = { at: 'live', remaining: 560 };
     } else {
       for (const number of leg.items) {
-        const held = leg.held || this.positions.get(number)?.held || false;
-        this.positions.set(number, { at: leg.to, held });
+        const prior = this.positions.get(number);
+        const held = leg.held || prior?.held || false;
+        this.positions.set(number, { at: leg.to, held, pieceId: leg.pieceId ?? prior?.pieceId });
       }
     }
   }
@@ -190,12 +210,12 @@ export class WorkRun {
       }
     }
     const reviewing = [];
-    for (const [number, { at, held }] of this.snapshot) {
+    for (const [number, { at, held, pieceId }] of this.snapshot) {
       const place = previous.get(number);
       if (animate && at === 'audit' && place?.at === 'build') {
         reviewing.push(number);
-        positions.set(number, place);
-      } else positions.set(number, { at, held: held || place?.held || false });
+        positions.set(number, { ...place, pieceId });
+      } else positions.set(number, { at, held: held || place?.held || false, pieceId });
     }
     this.positions = positions;
     if (reviewing.length) this.legs = steps({ kind: 'reviewing', items: reviewing }, this.positions);
@@ -249,6 +269,8 @@ export class WorkRun {
       }
       if (this.index < this.history.length) {
         const { record, visible } = this.history[this.index++];
+        this.count(record);
+        if (record.kind === 'message' && !record.addressees.length) continue;
         this.skip = this.mode === 'live' && !visible;
         this.idle = this.mode === 'replay' && record.ms != null && this.lastEvent != null
           ? Math.min(MAX_IDLE, Math.max(0, (record.ms - this.lastEvent) / SPEED)) : 0;
