@@ -1,24 +1,27 @@
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
-  doc = root.ownerDocument, clock = globalThis, context = true, clearSecondarySelection = false,
+  doc = root.ownerDocument, clock = globalThis, context = true, touchHold = true, clearSecondarySelection = false,
 } = {}) {
   let hold = null, timer = null, suppress = null, secondary = null;
   const cancel = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; hold = null; };
+  const samePointer = (press, event) => event.pointerId == null || event.pointerId === press.pointerId;
   const show = (event, row, at) => { event.preventDefault(); event.stopPropagation(); cancel(); open(row, at); };
   if (context) root.addEventListener('contextmenu', event => {
     const row = locate(event.target);
-    const press = secondary;
-    secondary = null;
     if (!row) return;
+    const press = secondary?.row === row && samePointer(secondary, event) ? secondary : null;
+    if (press?.opened) { event.preventDefault(); event.stopPropagation(); return; }
+    if (press) press.contextMenu = true;
     const selection = doc.getSelection?.();
     if (selection?.isCollapsed === false) {
       // Safari can select a rail name after the secondary press starts.
       // Preserve a selection the person made before that press.
-      if (press?.row !== row || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) return;
+      if (!press?.clearSelection || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) return;
       selection.removeAllRanges();
     }
     if (suppress === row) { event.preventDefault(); event.stopPropagation(); return; }
+    if (press) press.opened = true;
     show(event, row, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null);
   });
   root.addEventListener('keydown', event => {
@@ -28,12 +31,12 @@ export function menuDoor(root, locate, open, {
   });
   root.addEventListener('pointerdown', event => {
     cancel(); suppress = null; secondary = null;
-    if (clearSecondarySelection && event.pointerType === 'mouse' &&
-        (event.button === 2 || event.button === 0 && event.ctrlKey) && doc.getSelection?.()?.isCollapsed === true) {
+    if (context && event.pointerType === 'mouse' && (event.button === 2 || event.button === 0 && event.ctrlKey)) {
       const row = locate(event.target);
-      if (row) secondary = { row, x: event.clientX, y: event.clientY };
+      if (row) secondary = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+        clearSelection: clearSecondarySelection && doc.getSelection?.()?.isCollapsed === true };
     }
-    if (event.pointerType !== 'touch' || event.isPrimary === false) return;
+    if (!touchHold || event.pointerType !== 'touch' || event.isPrimary === false) return;
     const row = locate(event.target); if (!row) return;
     hold = { row, x: event.clientX, y: event.clientY };
     timer = clock.setTimeout(() => {
@@ -46,7 +49,14 @@ export function menuDoor(root, locate, open, {
   root.addEventListener('pointerup', cancel, true);
   for (const kind of ['pointercancel', 'scroll']) root.addEventListener(kind, () => { cancel(); secondary = null; }, true);
   root.addEventListener('click', event => {
-    if (suppress && suppress.contains(event.target)) { event.preventDefault(); event.stopPropagation(); suppress = null; }
+    // WebKit can emit a primary click after the contextmenu from this mouse press.
+    const press = secondary;
+    secondary = null;
+    const followsContext = press?.contextMenu && samePointer(press, event) &&
+      event.button === 0 && event.detail > 0 && press.row.contains(event.target);
+    if (followsContext || suppress?.contains(event.target)) {
+      event.preventDefault(); event.stopPropagation(); suppress = null;
+    }
   }, true);
   return () => { cancel(); suppress = null; secondary = null; };
 }

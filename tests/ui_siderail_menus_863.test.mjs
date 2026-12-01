@@ -450,6 +450,42 @@ test('168 a rail menu clears a selection made by the secondary click and preserv
   assert.equal(opened.length, 2);
 });
 
+test('218 a secondary press consumes its trailing click without blocking the next activation', () => {
+  const { list, row } = railFixture();
+  const other = row.ownerDocument.createElement('a');
+  let openings = 0;
+  menuDoor(list, target => target === row || target === other ? target : null, () => openings++);
+  const fire = (kind, attrs = {}) => {
+    const event = { target: row, pointerId: 1, pointerType: 'mouse', button: 0, detail: 1,
+      preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; }, ...attrs };
+    list.listeners[kind](event);
+    return event;
+  };
+  const contextPress = () => {
+    fire('pointerdown', { ctrlKey: true });
+    fire('contextmenu');
+    fire('pointerup');
+  };
+  contextPress();
+  fire('contextmenu');
+  const consumed = fire('click');
+  assert.equal(openings, 1);
+  assert.equal(consumed.prevented, true);
+  assert.equal(consumed.stopped, true);
+  contextPress();
+  fire('pointerdown', { metaKey: true });
+  assert.equal(fire('click', { metaKey: true }).prevented, undefined);
+  contextPress();
+  assert.equal(fire('click', { detail: 0 }).prevented, undefined);
+  contextPress();
+  assert.equal(fire('click', { target: other }).prevented, undefined);
+  contextPress();
+  assert.equal(fire('click', { pointerId: 2 }).prevented, undefined);
+  contextPress();
+  fire('pointercancel');
+  assert.equal(fire('click').prevented, undefined);
+});
+
 test('a retained topic opens ordered actions immediately and confirms the same menu', async () => {
   const { doc, handles, outline, menus, events } = railFixture();
   const target = doc.createElement('a');

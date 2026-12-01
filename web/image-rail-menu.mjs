@@ -102,7 +102,7 @@ export class ImageRailMenu {
     this.cancelDoor = menuDoor(rail.holder, target => {
       const row = target.closest?.('[data-rail-image]');
       return rail.handles && row && rail.holder.contains(row) ? row : null;
-    }, (row, at) => this.open(row, at));
+    }, (row, at) => this.open(row, at), { clearSecondarySelection: true });
     rail.doc.addEventListener('pointerdown', event => {
       this.holdOpened = false;
       this.touchDown = event.pointerType === 'touch' && rail.holder.contains(event.target);

@@ -1,5 +1,6 @@
 import { glyph } from './glyphs.mjs';
 import { openMessageMenu } from './message-menu.mjs';
+import { menuDoor } from './menu-door.mjs';
 import { readFailure } from './freshness.mjs';
 import { reloader } from './live.mjs';
 import { paintRemoval } from './message-removal.mjs';
@@ -29,6 +30,10 @@ export class ArchiveTrash {
     this.summary.append(glyph('chevron', doc, 14), element(doc, 'span', '', 'Trash'), this.count);
     this.list = element(doc, 'ul', 'archive-trash-rows');
     this.list.setAttribute('role', 'list');
+    menuDoor(this.list, target => target.closest?.('.archive-trash-action'), (action, at) => {
+      const item = this.records.get(action.closest('li')?.dataset.id);
+      if (item) this.menu(action, item, at);
+    }, { touchHold: false, clearSecondarySelection: true });
     this.notice = element(doc, 'div', 'archive-shelf-notice');
     this.notice.setAttribute('role', 'status');
     this.more = element(doc, 'button', 'archive-shelf-more', 'Show more');
@@ -198,14 +203,6 @@ export class ArchiveTrash {
           row.append(action); row.dataset.id = item.message_id;
           this.records.set(item.message_id, item);
           action.onclick = () => this.menu(action, item);
-          action.oncontextmenu = event => {
-            event.preventDefault();
-            this.menu(action, item, event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null);
-          };
-          action.onkeydown = event => {
-            if (!(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') || event.ctrlKey || event.altKey || event.metaKey) return;
-            event.preventDefault(); this.menu(action, item);
-          };
         } else row.append(icon, words);
         this.paintUnread(row, item.unread);
         this.paintTerminal(row, removal);
