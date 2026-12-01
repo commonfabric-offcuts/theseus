@@ -58,8 +58,11 @@ addEventListener('error', async event => {
   const notice = document.getElementById('topic-reconnecting');
   let served = await read(), interrupted = false;
   for (let delay = 250; served === undefined; delay = Math.min(delay * 2, 4000)) {
-    interrupted = true;
-    notice.hidden = false;
+    if (!interrupted) {
+      document.getElementById('app-status').hidden = true;
+      notice.hidden = false;
+      interrupted = true;
+    }
     await new Promise(resolve => setTimeout(resolve, delay));
     served = await read();
   }

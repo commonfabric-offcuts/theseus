@@ -80,13 +80,17 @@ test('with a build response naming no build the page offers Reload', async () =>
 });
 
 test('270 an entry lost during downtime waits, then reloads on the same build', async () => {
-  let online = false;
+  let online = true;
   const p = page(() => {
     if (!online) throw new TypeError('Failed to fetch');
     return serves('A')();
   });
   await p.fail(entry('A'));
+  assert.equal(p.status.hidden, false, 'an available build still offers Reload for a missing module');
+  online = false;
+  await p.fail(entry('A'));
   assert.equal(p.reconnecting.hidden, false);
+  assert.equal(p.status.hidden, true, 'only the reconnecting status is visible while retrying');
   assert.deepEqual(p.reloads, []);
   assert.equal(p.retries.length, 1);
   online = true;
