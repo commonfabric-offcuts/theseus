@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from test_pipeline_steering import PipelineCase
+
+
+class PipelineEventsCase(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"},
+                    {"stage_id": "review", "name": "Review", "rounds": "together"},
+                    {"stage_id": "wait", "name": "Wait"},
+                    {"stage_id": "checks", "name": "Checks", "scope": "release"})
+        self.build_topic("build-one")
+
+    def read(self, *, actor="owner", **args):
+        return self.store.view(actor, "pipeline_events", dict(workspace_id="w1", **args))
+
+    def window(self, start=100, end=400, **args):
+        return self.read(window={"from_ms": start, "until_ms": end}, **args)
+
+    def start(self, *numbers, topic="build-one"):
+        return self.committed(self.command("pipeline.piece_start", {
+            "numbers": list(numbers), "topic_id": topic, "stage_id": "build", "size": "small",
+        }, {"workspace_id": "w1"}))["piece_id"]
+
+    def enter(self, piece, stage, outcome, round_number=1, actor="owner"):
+        return self.committed(self.command("pipeline.stage_enter", {
+            "stage_id": stage, "left_outcome": outcome, "round": round_number,
+        }, {"piece_id": piece}, actor=actor))
+
+    def test_window_and_cursor_merge_placements_stage_rounds_and_release_members(self):
+        with patch("aim_next.pipeline._now_ms", return_value=100):
+            first = self.add("Earlier item", section="later")
+            self.committed(self.move(first, section="next"))
+            self.committed(self.move(first, section="now"))
+            second = self.add("Second item", section="now")
+            piece = self.start(first, second)
+            self.enter(piece, "review", "passed")
+        with patch("aim_next.pipeline._now_ms", return_value=200):
+            self.enter(piece, "review", "sent back", 2)
+            self.enter(piece, "wait", "approved")
+        with patch("aim_next.store._now_ms", return_value=250):
+            self.store.record_release({"release": 1, "commit": "a" * 40, "deployed_at": "2026-12-01T00:00:00+00:00",
+                                       "items": [second, 99, first], "source": "deploy"})
+        page = self.window(limit=1)
+        items = list(page["items"])
+        while page["has_more"]:
+            page = self.read(cursor=page["cursor"], limit=1)
+            self.assertEqual(len(page["items"]), 1)
+            items.extend(page["items"])
+        self.assertEqual([event["kind"] for event in items],
+                         ["filed", "moved", "filed", "build", "review", "review", "wait", "release"])
+        self.assertEqual([event["ms"] for event in items], [100, 100, 100, 100, 200, 200, 200, 250])
+        self.assertEqual(len({event["id"] for event in items}), len(items))
+        self.assertEqual([event["items"] for event in items], [
+            [first], [first], [second], [first, second], [first, second], [first, second], [first, second], [second, first],
+        ])
+        self.assertEqual([(items[i]["outcome"], items[i]["round"]) for i in (4, 5)], [("held", 1), ("approved", 2)])
+        self.assertEqual(items[-1]["release"], 1)
+        self.assertEqual([event["kind"] for event in self.window(start=200, end=250)["items"]],
+                         ["review", "review", "wait"])
+        self.assertEqual(self.read(cursor=page["cursor"])["items"], [])
+
+    def test_cursor_follows_new_records_including_an_old_review_entry_that_closes_later(self):
+        with patch("aim_next.pipeline._now_ms", return_value=100):
+            number = self.add("Review opens before the window", section="now")
+            piece = self.start(number)
+            self.enter(piece, "review", "passed")
+        with patch("aim_next.pipeline._now_ms", return_value=150):
+            first = self.add("Same millisecond")
+            self.enter(piece, "wait", "approved")
+        page = self.window(start=120, limit=2)
+        self.assertEqual([(row["kind"], row["items"]) for row in page["items"]],
+                         [("filed", [first]), ("review", [number])])
+        with patch("aim_next.pipeline._now_ms", return_value=150):
+            second = self.add("Also same millisecond")
+        page = self.read(cursor=page["cursor"])
+        self.assertEqual([(row["kind"], row["items"]) for row in page["items"]],
+                         [("filed", [second]), ("wait", [number])])
+        self.assertEqual(self.read(cursor=page["cursor"])["items"], [])
+
+    def test_same_millisecond_drop_and_stage_transition_use_their_commit_order(self):
+        self.build_topic("build-two")
+        for drop_first, topic in ((True, "build-one"), (False, "build-two")):
+            with self.subTest(drop_first=drop_first):
+                with patch("aim_next.pipeline._now_ms", return_value=100):
+                    stays = self.add("Stays underway", section="now")
+                    drops = self.add("Drops from the piece", section="now")
+                    piece = self.start(stays, drops, topic=topic)
+                    self.enter(piece, "review", "passed")
+                with patch("aim_next.pipeline._now_ms", return_value=200):
+                    if drop_first:
+                        self.committed(self.move(drops, section="dropped", underway_confirmed=True))
+                    self.enter(piece, "wait", "approved", actor="agent-a")
+                    before = self.window(start=200, end=201)
+                    if not drop_first:
+                        self.committed(self.move(drops, section="dropped", underway_confirmed=True))
+                with patch("aim_next.pipeline._now_ms", return_value=201):
+                    self.enter(piece, "build", "passed", actor="owner")
+                    self.enter(piece, "review", "passed", actor="agent-a")
+                events = [event for event in self.window(start=200, end=201)["items"] if event["piece_id"] == piece]
+                expected = [stays] if drop_first else [stays, drops]
+                self.assertEqual([(event["kind"], event["items"]) for event in events],
+                                 [("review", expected), ("wait", expected)])
+                self.assertEqual(events, [event for event in before["items"] if event["piece_id"] == piece])
+
+    def test_visibility_scope_and_input_bounds(self):
+        source = self.post("Private fixture passage", actor="owner", whisper=True, addressees=["agent-b"])
+        with patch("aim_next.pipeline._now_ms", return_value=100):
+            self.add("Visible to this outcome", sources=[{"message_id": source}])
+        page = self.window(actor="agent-a")
+        self.assertEqual(len(page["items"]), 1)
+        self.assertNotIn(source, str(page))
+        self.assertNotIn("Private fixture passage", str(page))
+        self.assertEqual(self.window(actor="outsider")["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.read(cursor=page["cursor"])["error"]["code"], "RESYNC_REQUIRED")
+        self.assertEqual(self.window(start=True)["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.window(start=200, end=200)["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.window(end=500_000_000)["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.window(limit=101)["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.read(actor="agent-a", cursor=dict(page["cursor"], after=[[100, 9], [0, 0], [0, 0]]))["error"]["code"],
+                         "INVALID_ARGUMENT")

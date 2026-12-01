@@ -43,6 +43,46 @@ light (the glyph, stage names by round, typical times) are
 Shipped is read from the release records (`releases`, written by
 `record-release`): an item a recorded release names has shipped in it.
 
+## Read a window of events
+
+The `pipeline_events` view takes `workspace_id` and either a `window`
+(`{from_ms, until_ms}`, inclusive start and exclusive end) or the `cursor`
+from a previous answer. Supply UTC millisecond bounds for the local day you
+want to see. A window can span up to 48 hours. The view also accepts the
+normal `limit` and returns `items`, `cursor`, and `has_more`. Use the
+returned cursor to finish paging or to check for newly recorded events in
+the same window. Start a fresh window to read a different day.
+
+Events have a stable `id`, a time `ms`, a `kind`, and item numbers in
+`items`. The kinds are `filed`, `moved` for Later to Next, `build`,
+`review`, `wait`, and `release`. Build, Review and Wait name their
+piece, topic and round. Review uses the time the round ended and reports
+the outcome as `held` (including sent back) or `approved`. Release uses
+the time Core recorded it and includes `release` and `deployed_ms`.
+
+Core verifies outcome access on each read. Cursors are scoped to the
+reader, outcome and authority. Item, stage and release records each
+keep their existing sequence. Core merges the next records in timestamp
+order, with source order breaking ties. A backdated record keeps its
+position in its own source. A cursor advances only the
+sources whose events it returned. Review decisions use the sequence of
+the next stage entry, recorded in the same act as the decision, so a
+decision can arrive after the cursor has passed the start of its round.
+When a member drops in the same millisecond as a stage transition, the
+view compares the existing operation receipts' pipeline revisions to
+determine whether the member was present at the transition.
+The view projects only pipeline facts. It leaves out source passages,
+private links, and stage notes. A release appears when it names an item
+in this outcome with release shipping enabled. It includes only that
+outcome's item numbers in the release record's order.
+
+Each source returns at most one page plus a lookahead. The existing
+outcome and stage indexes scope the queries. Filtering and sorting a
+window can still visit the selected outcome's older rows because those
+indexes do not lead with the event timestamp. A tied drop can also
+visit older receipts by the actors who entered the stage or moved the
+item. The read adds no index, table or per-act write.
+
 ## Adding an item
 
 Each section of the page (Now, Next, Later, Candidates) opens with one line,

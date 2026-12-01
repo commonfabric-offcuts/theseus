@@ -1783,6 +1783,14 @@ class Pipeline(PieceFreezes):
             group["notes"] = [r[0] for r in db.execute("SELECT text FROM release_notes WHERE release_label=? ORDER BY position", (label,))] if label else []
         return {"groups": page, "next_cursor": offset + len(page) if offset + len(page) < len(groups) else None}
 
+    def _view_pipeline_events(self, db, actor, args):
+        from .pipeline_events import read_pipeline_events
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        pipeline = self._pipeline_row(db, workspace["id"])
+        identity = dict(v=1, instance_id=self.instance_id, workspace_id=workspace["id"], actor_id=actor,
+                        authority_id=self.binding["authority_id"], authority_epoch=self.binding["authority_epoch"])
+        return read_pipeline_events(db, args, identity, pipeline and pipeline["ships_in_releases"])
+
     def _view_pipeline_item(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         pipeline, stages, releases, asks, pieces, by_item, cache = self._pipeline_context(db, actor, workspace)
