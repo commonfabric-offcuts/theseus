@@ -25,7 +25,7 @@
 // build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { repeatBusyRead, depart, stay } from './api.mjs';
+import { Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -51,13 +51,19 @@ export class Places {
   // { load } for an entry the page did not make, else how far it moved.
   popped(state) {
     const to = state?.aimPlace;
-    if (this.restoring !== null && to === this.restoring) { this.restoring = null; return { ignore: true }; }
     if (!Number.isSafeInteger(to)) return { load: true };
     const from = this.index; this.index = to;
+    if (to === this.restoring) { this.restoring = null; return { ignore: true }; }
     return { from, to };
   }
-  // Leaving was refused: go back to the entry the person was on.
-  refuse({ from, to }) { this.restoring = from; this.index = from; this.history.go(from - to); }
+  // Move back to the displayed entry from the latest position the browser
+  // reported. The index changes only when the browser delivers its popstate.
+  restore(index) {
+    const distance = index - this.index;
+    if (!distance || this.restoring !== null) return;
+    this.restoring = index;
+    this.history.go(distance);
+  }
 }
 
 // Every listener a page's run adds while it is the page, so the move can take
@@ -160,16 +166,25 @@ export class Superseded extends Error {
 
 // The build a module's address names (/b/<build>/name), or null for one served outside a build.
 export const buildOf = url => { try { return /^\/b\/([^/]+)\//.exec(new URL(url).pathname)?.[1] ?? null; } catch { return null; } };
-// The build the server serves now, or null when it could not be read: then the
-// move goes on, and the import's own address, which names this document's
-// build, is what the server refuses if the build has changed.
+// A reached server can answer without a build (null); the import then checks
+// its build by address. An unavailable server (undefined) keeps the page
+// where it is until another read answers.
 export async function servedBuild(fetcher = (...args) => globalThis.fetch(...args)) {
+  const deadline = new Deadline(5000, 'The build check did not answer.');
   try {
-    const response = await fetcher('/api/build', { cache: 'no-store', credentials: 'same-origin' });
-    if (!response.ok) return null;
-    const { build } = await response.json();
-    return typeof build === 'string' && build ? build : null;
-  } catch { return null; }
+    return await deadline.bound((async () => {
+      const response = await fetcher('/api/build', {
+        cache: 'no-store', credentials: 'same-origin', signal: deadline.signal
+      });
+      if (response.status >= 500) return undefined;
+      if (!response.ok) return null;
+      const body = await response.json().catch(error => {
+        if (error.name === 'SyntaxError') return null;
+        throw error;
+      });
+      return typeof body?.build === 'string' && body.build ? body.build : null;
+    })());
+  } catch { return undefined; }
 }
 
 export class Shell {
@@ -180,8 +195,9 @@ export class Shell {
   // served(): the build the server serves now (servedBuild). With no build (a
   // check's own document), a move reads nothing first.
   constructor({ doc = globalThis.document, win = globalThis.window, load = (place, cached) => import(cached ? `./app.mjs#place=${place}` : `./app.mjs?place=${place}`), reads = { depart, stay },
-    build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild } = {}) {
-    Object.assign(this, { doc, win, load, reads, build, served });
+    build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
+    pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+    Object.assign(this, { doc, win, load, reads, build, served, pause });
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
     this.guards = []; this.leaving = false;
@@ -189,7 +205,7 @@ export class Shell {
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
-    this.owed = null; this.begun = null; this.placeOfRun = 0; this.up = null;
+    this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
     this.queuedBeforeReady = false;
     // How the person last acted ('pointer' or 'keys'), what a press was last
     // on, and how the move under way lands: 'keys' leaves the focus in the
@@ -295,8 +311,7 @@ export class Shell {
     this.writing = false;
     const waiting = this.up; this.up = null; waiting?.resolve();
     // What was asked meanwhile, once the run has finished starting.
-    const owed = this.owed; this.owed = null;
-    if (owed) Promise.resolve().then(() => this.settle(owed));
+    this.settleOwed();
   }
   // A read for what the shell keeps for itself (the outline's own topic
   // lists, an outcome's Conversation): asked while no run is up, it waits for
@@ -375,17 +390,19 @@ export class Shell {
   // mounted it. Standalone pages may have no outline at all.
   get outline() { return [...this.listeners].find(owner => typeof owner.topicsFor === 'function') ?? null; }
   route() { try { return parseRoute(new URL(this.win.location.href)); } catch { return null; } }
-  // Whether a feed's run is on its way: a move under way, or a run not up yet.
-  get between() { return this.installed && this.feed && (this.moving || (!this.handles && Boolean(this.page))); }
+  get restoringHistory() { return this.places?.restoring != null; }
+  // While a move or a history correction is under way, choices wait on the
+  // current run, as they do while a new run is starting.
+  get between() { return this.installed && this.feed && (this.moving || this.restoringHistory || (!this.handles && Boolean(this.page))); }
   // The page's guard said the person may go: true when the move is made in
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
   // (TopicNavigation.openTarget), asked again where the move is made (decide).
-  go(target, still = () => true) {
+  go(target, still = () => true, title) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
-    if (!this.installed || !this.page || this.moving || !movesInPlace(from, target)) return false;
-    if (!this.handles) { this.owe({ go: target, still }); return true; }
+    if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
+    if (this.checkingBuild || this.restoringHistory || !this.handles) { this.owe({ go: target, still, title }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -394,7 +411,7 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const way = { target, popped, still, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const way = { target, popped, still, title, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -411,8 +428,54 @@ export class Shell {
     const body = this.doc?.body;
     way.ready = body?.dataset.ready;
     if (body) delete body.dataset.ready;
-    this.served().then(build => this.decide(way, build));
+    this.checkMove(way);
     return true;
+  }
+  async checkMove(way) {
+    this.checkingBuild = true;
+    const build = await this.waitForBuild(() => this.reconnectingTo(this.owed ?? way));
+    this.checkingBuild = false;
+    // The latest choice takes its own guard before any module or document
+    // load. A newer history entry already owns the address.
+    if (this.owed) {
+      this.stay({ ready: way.ready });
+      return;
+    }
+    this.decide(way, build);
+  }
+  reconnectingTo(way) {
+    const target = way.target ?? way.open ?? way.go;
+    const title = typeof way.title === 'string' ? way.title.trim() : '';
+    const named = target && !way.popped && title && title !== target.id && title !== target.kind;
+    this.reconnecting(true, named ? title : 'The selected page');
+  }
+  reconnecting(waiting, title) {
+    const status = this.doc?.getElementById?.('topic-reconnecting');
+    if (!status) return;
+    if (title) {
+      const words = 'Reconnecting… ' + title + ' opens when the server is back.';
+      if (status.textContent !== words) status.textContent = words;
+    }
+    status.hidden = !waiting;
+  }
+  async waitForBuild(interrupted = () => this.reconnecting(true)) {
+    let build = await this.served();
+    for (let delay = 250; build === undefined; delay = Math.min(delay * 2, 4000)) {
+      interrupted();
+      await this.pause(delay);
+      build = await this.served();
+    }
+    this.reconnecting(false);
+    return build;
+  }
+  // The previous module or its bootstrap could not finish. Confirm contact
+  // again before handing this address to the browser.
+  async recoverLoad() {
+    if (this.build) {
+      this.reconnecting(true);
+      await this.waitForBuild();
+    }
+    this.leave();
   }
   // The server has said which build it serves (null: unread, or a document
   // with no build). The person may have written on while it was read, so the
@@ -457,14 +520,13 @@ export class Shell {
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
-    const owed = this.owed; this.owed = null;
-    if (owed) Promise.resolve().then(() => this.settle(owed));
+    this.settleOwed();
   }
   // A place chosen from what the shell keeps (the outline, the right rail):
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
   open(target, title) {
-    if (this.page && this.handles && !this.moving) return Promise.resolve(this.page.open(target, title));
+    if (this.page && this.handles && !this.moving && !this.restoringHistory) return Promise.resolve(this.page.open(target, title));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
   }
@@ -499,14 +561,30 @@ export class Shell {
   // The page asked for a load and is still here: the person stayed, so it reads again.
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
-  owe(ask) { this.owed?.resolve?.(false); this.owed = ask; }
+  owe(ask) {
+    this.owed?.resolve?.(false);
+    this.owed = ask;
+    if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
+      this.reconnectingTo(ask);
+    }
+  }
+  // Wait for the browser's own history correction before taking the queue.
+  settleOwed() {
+    const owed = this.owed;
+    if (!owed || this.restoringHistory) return;
+    this.places?.restore(owed.index ?? this.placeOfRun);
+    if (this.restoringHistory) return;
+    this.owed = null;
+    Promise.resolve().then(() => this.settle(owed));
+  }
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
-    if (owed.go) { this.go(owed.go, owed.still); return; }
+    if (owed.go) { this.go(owed.go, owed.still, owed.title); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();
-    if (!to || routeKey(to) === this.at) return;
+    if (!to) return;
+    if (routeKey(to) === this.at) { this.placeOfRun = this.places.index; return; }
     if (!isPlace(to)) { this.leave(); return; }
     await this.arrive(to, { from: this.placeOfRun, to: this.places.index });
   }
@@ -517,14 +595,14 @@ export class Shell {
   async popstate(event) {
     this.cameBack();
     const said = this.places.popped(event.state), to = this.route();
-    if (said.ignore) return;
+    if (said.ignore) { this.settleOwed(); return; }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
-    if (this.between) { this.owe({ pop: true }); return; }
-    if (to && this.at === routeKey(to)) return;
+    if (this.between) { this.owe({ pop: true, index: said.to }); return; }
+    if (this.at === routeKey(to)) { this.placeOfRun = said.to; return; }
     await this.arrive(to, said);
   }
   // A back or forward the page did not take: the address goes back, once.
-  refuse(said) { if (said.refused) return; said.refused = true; this.places.refuse(said); }
+  refuse(said) { if (said.refused) return; said.refused = true; this.places.restore(said.from); }
   async arrive(to, said) {
     const page = this.page;
     this.popping = said;
@@ -555,7 +633,8 @@ export class Shell {
     this.drawer.close();
     this.win.scrollTo(0, 0);
     this.cachedRun = cached;
-    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.leave());
+    this.inPlaceRun = true;
+    this.load(++this.runs, cached).then(() => { this.moving = false; }, () => this.recoverLoad());
   }
 }
 
