@@ -4,6 +4,7 @@ from aim_next.stacks import TRASH_SCHEMA
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import SCHEMA_VERSION, Store, StoreOpenError
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 BEFORE, AFTER, *_ = next(step for step in STEPS if step[2] is TRASH_SCHEMA)
@@ -26,6 +27,7 @@ class TrashMigrationCase(ReaderCase):
         acts = self.sql("SELECT * FROM message_acts ORDER BY id")
         requests = self.sql("SELECT * FROM refresh_requests")
         sequence = self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'")
+        untimed_operation_fixture(self.path)
         self.migrate_to(AFTER)
         down = self.migrate_to(BEFORE)
         self.assertEqual((down["from_version"], down["schema_version"]), (AFTER, BEFORE))
@@ -48,6 +50,7 @@ class TrashMigrationCase(ReaderCase):
             self.committed(self.command("stack.trash", {"trashed": trashed}, target={"message_id": root},
                                         expected={"trash_revision": revision}))
         snapshot = self.sql("SELECT * FROM message_acts WHERE kind='trash' ORDER BY id")
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as error:
             self.migrate_to(BEFORE)
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")

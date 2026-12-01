@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 import test_store as fixtures
 from aim_next.colors import AGENT_COLORS
-from aim_next.migrations import migrate, MigrationError
+from aim_next.migrations import MigrationError, OUTCOME_COLOR_SCHEMA, STEPS, migrate
 from aim_next.store import Store, StoreOpenError
 
 
@@ -39,7 +39,8 @@ class OutcomeColorsCase(fixtures.StoreCase):
 
     def test_choice_is_personal_in_each_authorized_projection(self):
         self.projected(None, 0)
-        before = self.sql("SELECT * FROM workspaces")
+        before, after = next(step[:2] for step in STEPS if step[2] is OUTCOME_COLOR_SCHEMA)
+        workspaces = self.sql("SELECT * FROM workspaces")
         self.committed(self.command("workspace.create", {"id": "w2", "title": "Second", "team": ["agent-b"]}))
         wakes = {table: self.sql("SELECT * FROM " + table) for table in ("wake_attempts", "recipient_schedule")}
         self.assertEqual(self.committed(self.choose("indigo")),
@@ -110,22 +111,26 @@ class OutcomeColorsCase(fixtures.StoreCase):
         self.assertEqual(self.store.view("owner", "workspaces", {"ended": True})["items"][0]["color"], "blue")
 
     def test_migration_round_trip_preserves_shared_records_and_reset_rows_prevent_downgrade(self):
-        before = self.sql("SELECT * FROM workspaces")
+        before, after = next(step[:2] for step in STEPS if step[2] is OUTCOME_COLOR_SCHEMA)
+        workspaces = self.sql("SELECT * FROM workspaces")
         fresh = self.sql("SELECT name,sql FROM sqlite_master WHERE name='outcome_color_choices'")
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "59")["schema_version"], "59")
+        untimed_operation_fixture(self.path)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, before)["schema_version"], before)
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='outcome_color_choices'"), [])
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "60")["schema_version"], "60")
-        self.assertEqual(self.sql("SELECT * FROM workspaces"), before)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, after)["schema_version"], after)
+        self.assertEqual(self.sql("SELECT * FROM workspaces"), workspaces)
         self.assertEqual(self.sql("SELECT name,sql FROM sqlite_master WHERE name='outcome_color_choices'"), fresh)
+        migrate(self.path, "test-instance", self.binding)
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         for color, revision in (("blue", 0), (None, 1)):
             self.committed(self.choose(color, revision))
             rows = self.sql("SELECT * FROM outcome_color_choices")
+            untimed_operation_fixture(self.path)
             with self.assertRaises(MigrationError) as caught:
-                migrate(self.path, "test-instance", self.binding, "59")
+                migrate(self.path, "test-instance", self.binding, before)
             self.assertEqual(caught.exception.code, "RECORDS_WOULD_BE_LOST")
             self.assertEqual(self.sql("SELECT * FROM outcome_color_choices"), rows)
-            self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("60",)])
+            self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(STEPS[-1][1],)])
 
     def test_actual_release242_records_upgrade_without_any_read_migration(self):
         # Seed with the archived release's own code, not a downgrade of our
@@ -142,6 +147,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from aim_next import initialize, Store
 from aim_next.store import SCHEMA_VERSION
+from tests.historical_fixture import untimed_operation_fixture
 root = Path(sys.argv[2]).resolve()
 r = initialize(root / 'old.sqlite3', 'old957', [{'id':'owner','kind':'human'}], authority_path=root / 'control' / 'authority.json')
 b = r['binding']; s = Store(root / 'old.sqlite3', 'old957', expected_binding=b)

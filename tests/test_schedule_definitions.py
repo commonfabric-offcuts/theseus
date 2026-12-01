@@ -10,6 +10,7 @@ from aim_next.health import FAILING_AFTER
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.schedule_definitions import SCHEDULE_UP
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class ScheduleFixture(ReaderCase):
@@ -125,6 +126,7 @@ class ScheduleDefinitionCase(ScheduleFixture):
     def test_upgrade_downgrade_and_guard_preserve_existing_records(self):
         before, after, *_ = next(step for step in STEPS if step[2] is SCHEDULE_UP)
         state = self.public_state()
+        untimed_operation_fixture(self.path)
         for target in (before, after, before, after):
             result = migrate(self.path, "test-instance", self.binding, target)
             self.assertEqual(result["schema_version"], target)
@@ -136,6 +138,7 @@ class ScheduleDefinitionCase(ScheduleFixture):
         # The current Store writes only after the historical round trip returns to its schema.
         migrate(self.path, "test-instance", self.binding)
         self.committed(self.save(0))
+        untimed_operation_fixture(self.path)
         with self.assertRaisesRegex(MigrationError, "records that exist") as caught:
             migrate(self.path, "test-instance", self.binding, before)
         self.assertEqual(caught.exception.code, "RECORDS_WOULD_BE_LOST")

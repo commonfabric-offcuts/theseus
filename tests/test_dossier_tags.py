@@ -8,6 +8,7 @@ from aim_next.dossier_tags import TAG_SCHEMA
 from aim_next.migrations import STEPS, MigrationError, migrate
 from aim_next.store import Store
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class DossierTagsTest(ReaderCase):
@@ -228,12 +229,15 @@ class DossierTagsTest(ReaderCase):
                             "AND name IN ('tag_names','target_tags') ORDER BY name")
 
         previous, current, *_ = next(step for step in STEPS if step[2] is TAG_SCHEMA)
+        untimed_operation_fixture(self.path)
         migrate(self.path, "test-instance", self.binding, previous)
         self.assertEqual(schema(), [])
         migrate(self.path, "test-instance", self.binding, current)
         self.assertEqual(schema(), [("tag_names",), ("target_tags",)])
+        migrate(self.path, "test-instance", self.binding)
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         self.committed(self.tag(self.opening["id"], "Retain this tag"))
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as failure:
             migrate(self.path, "test-instance", self.binding, previous)
         self.assertEqual(failure.exception.code, "RECORDS_WOULD_BE_LOST")

@@ -11,6 +11,7 @@ from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import StoreOpenError
 from aim_next.workspace_links import LINK_SCHEMA, canonical_url
 import test_store as fixtures
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class OutcomeLinksCase(unittest.TestCase):
@@ -242,17 +243,19 @@ console.log(JSON.stringify([...new Set(inputs.map(raw=>new URL(raw).href))]));
     def test_migration_roundtrip_is_explicit_and_occupied_downgrade_keeps_rows(self):
         self.workspace()
         step = next(step for step in STEPS if step[2] is LINK_SCHEMA)
-        self.assertEqual(step[:2], ("65", "66"))
-        self.assertTrue(migrate(self.path, "test-instance", self.binding, target="65")["migrated"])
+        before_links, _ = step[:2]
+        untimed_operation_fixture(self.path)
+        self.assertTrue(migrate(self.path, "test-instance", self.binding, target=before_links)["migrated"])
         with self.assertRaises(StoreOpenError):
             Store(self.path, "test-instance", expected_binding=self.binding)
-        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("65",)])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(before_links,)])
         # Up again to the latest step, not to Links' own: later steps follow it, and a store below the latest refuses writes.
         self.assertTrue(migrate(self.path, "test-instance", self.binding, target=STEPS[-1][1])["migrated"])
         self.assertEqual(self.saved(removed=True)["status"], "committed")
         before = self.sql("SELECT * FROM workspace_links"), self.sql("SELECT * FROM metadata ORDER BY key")
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as refused:
-            migrate(self.path, "test-instance", self.binding, target="65")
+            migrate(self.path, "test-instance", self.binding, target=before_links)
         self.assertEqual(refused.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual((self.sql("SELECT * FROM workspace_links"), self.sql("SELECT * FROM metadata ORDER BY key")), before)
 

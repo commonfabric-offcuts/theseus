@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 class AnswerDelivery625(ReaderCase):
@@ -213,6 +214,7 @@ class AnswerDelivery625(ReaderCase):
         reasons = self.sql("SELECT * FROM delivery_reasons ORDER BY delivery_id,reason")
         counts = self.sql("SELECT * FROM recipient_schedule")
         sequence = self.sql("SELECT seq FROM sqlite_sequence WHERE name='deliveries'")
+        untimed_operation_fixture(self.path)
         migrate(self.path, "test-instance", self.binding, before_answer)
         self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], STEPS[-1][1])
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
@@ -222,6 +224,7 @@ class AnswerDelivery625(ReaderCase):
         self.assertEqual(self.sql("SELECT seq FROM sqlite_sequence WHERE name='deliveries'"), sequence)
         self.committed(self.thumb(ask))
         self.assertGreater(next(x for x in self.inbox() if x.get("answer"))["seq"], sequence[0][0])
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError):
             migrate(self.path, "test-instance", self.binding, before_answer)
 

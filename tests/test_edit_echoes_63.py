@@ -7,6 +7,7 @@ from aim_next.message_edit import EDIT_ECHO_UP
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import Store
 from test_conversation import ConversationCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 BEFORE, AFTER, *_ = next(step for step in STEPS if step[2] is EDIT_ECHO_UP)
@@ -123,17 +124,21 @@ class EditEchoCase(ConversationCase):
         self.committed(self.edit(mid, "The meeting is on Monday."))
         original = self.source({"kind": "message", "id": mid}, "owner")
         self.assertIsNone(self.echo(mid))
+        untimed_operation_fixture(self.path)
+        migrate(self.path, "test-instance", self.binding, AFTER)
         for target, origin in ((BEFORE, AFTER), (AFTER, BEFORE), (BEFORE, AFTER), (AFTER, BEFORE)):
             result = migrate(self.path, "test-instance", self.binding, target)
             self.assertEqual((result["from_version"], result["schema_version"]), (origin, target))
+        migrate(self.path, "test-instance", self.binding)
         restored = self.source({"kind": "message", "id": mid}, "owner")
         for key in ("body", "revision", "edited_ms", "struck"):
             self.assertEqual(restored[key], original[key])
         self.committed(self.edit(mid, "The meeting is on Tuesday.", revision=2))
         snapshot = self.sql("SELECT revision,body,edit_echo FROM message_revisions WHERE message_id=?", (mid,))
+        untimed_operation_fixture(self.path)
         with self.assertRaises(MigrationError) as error:
             migrate(self.path, "test-instance", self.binding, BEFORE)
         self.assertEqual(error.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.sql("SELECT revision,body,edit_echo FROM message_revisions WHERE message_id=?", (mid,)), snapshot)
-        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(AFTER,)])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(STEPS[-1][1],)])
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])

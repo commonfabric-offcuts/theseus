@@ -18,6 +18,7 @@ from aim_next.search_index import SEARCH_UP
 from aim_next.search_tags import tagged_candidates, word_suggestion
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
+from tests.historical_fixture import untimed_operation_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -293,6 +294,7 @@ class SearchCase(ReaderCase):
         messages = self.sql('SELECT * FROM messages ORDER BY seq')
         revisions = self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision')
         previous = next(before for before, _, up, _, _ in STEPS if up is SEARCH_UP)
+        untimed_operation_fixture(self.path)
         self.assertTrue(migrate(self.path, 'test-instance', self.binding, previous)['migrated'])
         self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name GLOB 'search_*'"), [])
         self.assertEqual(self.sql('SELECT * FROM messages ORDER BY seq'), messages)

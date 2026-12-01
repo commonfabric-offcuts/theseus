@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from aim_next.migrations import MigrationError, migrate
+from aim_next.migrations import MigrationError, STEPS, migrate
+from aim_next.operation_records import OPERATION_TIME_UP
 from test_pipeline_steering import PipelineCase
 from tests.historical_fixture import untimed_operation_fixture
 
@@ -199,11 +200,12 @@ class PipelineEventsCase(PipelineCase):
         self.assertEqual(self.read(actor="agent-b", cursor=end)["items"], [])
 
     def test_command_time_migration_keeps_old_receipts_and_protects_new_times(self):
+        before, after = next(step[:2] for step in STEPS if step[2] is OPERATION_TIME_UP)
         untimed_operation_fixture(self.path)
-        migrate(self.path, "test-instance", self.binding, "77")
+        migrate(self.path, "test-instance", self.binding, before)
         old_receipts = self.sql("SELECT * FROM operations ORDER BY rowid")
         self.assertTrue(old_receipts)
-        migrate(self.path, "test-instance", self.binding, "78")
+        migrate(self.path, "test-instance", self.binding, after)
         self.assertEqual(self.sql("SELECT * FROM operations ORDER BY rowid"),
                          [(*receipt, None) for receipt in old_receipts])
         self.assertEqual(self.window(include_commands=True)["items"], [])
@@ -212,7 +214,7 @@ class PipelineEventsCase(PipelineCase):
             self.add("Command after migration", section="next")
         self.assertEqual(self.sql("SELECT recorded_ms FROM operations WHERE recorded_ms IS NOT NULL"), [(200,)])
         with self.assertRaises(MigrationError) as occupied:
-            migrate(self.path, "test-instance", self.binding, "77")
+            migrate(self.path, "test-instance", self.binding, before)
         self.assertEqual(occupied.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.sql("SELECT recorded_ms FROM operations WHERE recorded_ms IS NOT NULL"), [(200,)])
 

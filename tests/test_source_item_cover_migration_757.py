@@ -9,9 +9,13 @@ from aim_next import migrations
 from aim_next.store import SCHEMA_VERSION
 from test_source_item_covers import Fixture, WAIT
 from fixtures.source_covers_757_schema61 import PREDECESSOR_SQL
+from tests.historical_fixture import untimed_operation_fixture
 
 
 PREDECESSOR = sorted(PREDECESSOR_SQL)
+
+
+BEFORE, AFTER = next(step[:2] for step in migrations.STEPS if step[2] is migrations.SOURCE_COVER_SCHEMA)
 
 
 class SourceCoverMigrationCase(Fixture):
@@ -35,10 +39,11 @@ class SourceCoverMigrationCase(Fixture):
         facts = {name: self.sql('SELECT * FROM "' + name + '"') for name in
                  ("message_acts", "pipeline_item_sources", "pipeline_facts", "releases", "pipeline_piece_freezes")}
         fresh = self.layout()
-        migrations.migrate(self.path, "test-instance", target="61", binding=self.binding)
+        untimed_operation_fixture(self.path)
+        migrations.migrate(self.path, "test-instance", target=BEFORE, binding=self.binding)
         self.assertEqual(self.layout(), PREDECESSOR,
                          "downgrade equals the literal layout exported from actual frozen987, not the migration implementation")
-        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("61",)])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(BEFORE,)])
         refused = self.store.view("owner", "dossier_cover", {"message_id": source})
         self.assertEqual(refused["error"]["code"], "SCHEMA_MISMATCH", "reads do not migrate")
         migrations.migrate(self.path, "test-instance", target=SCHEMA_VERSION, binding=self.binding)
@@ -50,14 +55,15 @@ class SourceCoverMigrationCase(Fixture):
         self.assertFalse(migrations.migrate(self.path, "test-instance", target=SCHEMA_VERSION, binding=self.binding)["migrated"])
 
     def test_failed_step_rolls_back_schema_backfill_metadata_and_records(self):
-        migrations.migrate(self.path, "test-instance", target="61", binding=self.binding)
+        untimed_operation_fixture(self.path)
+        migrations.migrate(self.path, "test-instance", target=BEFORE, binding=self.binding)
         layout, records = self.layout(), self.records()
         steps = tuple((before, after, list(up) + ["SELECT missing_757_column FROM metadata"], down, occupied)
-                      if (before, after) == ("61", "62") else (before, after, up, down, occupied)
+                      if (before, after) == (BEFORE, AFTER) else (before, after, up, down, occupied)
                       for before, after, up, down, occupied in migrations.STEPS)
         with mock.patch.object(migrations, "STEPS", steps):
             with self.assertRaises(migrations.MigrationError) as raised:
-                migrations.migrate(self.path, "test-instance", target="62", binding=self.binding)
+                migrations.migrate(self.path, "test-instance", target=AFTER, binding=self.binding)
         self.assertEqual(raised.exception.code, "MIGRATION_FAILED")
         self.assertEqual(self.layout(), layout)
         self.assertEqual(self.records(), records, "no partial relation, metadata or authority-record change escapes")
