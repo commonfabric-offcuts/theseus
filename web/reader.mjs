@@ -589,6 +589,7 @@ export class Reader {
   // words its agent author changed after this person read them show struck through where they stood (item 614).
   drawSource(body) {
     const source = this.source, page = source?.source_ref?.kind === 'memory' && this.callbacks.pageImage;
+    this.sourceBody.classList.toggle('message-source', source?.source_ref?.kind === 'message');
     drawPassages(this.sourceBody, body, document, { replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
       notebook: source?.source_ref?.kind === 'memory',

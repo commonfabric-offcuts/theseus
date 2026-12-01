@@ -1749,6 +1749,17 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   .md-cell{width:auto;max-width:100%;overflow-wrap:anywhere}
 }
 
+/* Message tables fill the reading column while wide tables keep room to scroll. */
+@media(min-width:760px){
+  :is(.message-preview,.message-source) .md-table-wrap{width:100%}
+  :is(.message-preview,.message-source) .md-table{width:100%;table-layout:auto}
+  :is(.message-preview,.message-source) .md-table :is(th,td):not(:first-child),
+  :is(.message-preview,.message-source) .md-table tr:has(>:nth-child(3))>:first-child{min-width:8rem}
+  :is(.message-preview,.message-source) .md-table :is(th,td):first-child{width:1%}
+  :is(.message-preview,.message-source) .md-table .md-cell{display:block;width:auto;max-width:none;overflow-wrap:anywhere}
+  :is(.message-preview,.message-source) .md-table :is(th,td):first-child .md-cell{width:max-content;max-width:16rem}
+}
+
 /*1117: Reader document controls follow their message and existing fold rules. */
 .card-documents{margin-block:.25rem;max-width:100%;min-width:0}
 .card-document{display:flex;flex-direction:column;align-items:flex-start;max-width:100%;min-width:0}

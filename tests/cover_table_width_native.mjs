@@ -106,7 +106,8 @@ try {
           assert.ok(covered.every(dims => dims.wrapperOverflow <= 1));
         }
         assert.equal(ordinary.layout, phone ? 'fixed' : 'auto');
-        if (!phone) assert.ok(ordinary.wrapper + 30 < ordinary.row, JSON.stringify({ scope, ordinary }));
+        if (!phone && mode === 'baseline') assert.ok(ordinary.wrapper + 30 < ordinary.row, JSON.stringify({ scope, ordinary }));
+        if (!phone && mode === 'candidate') assert.ok(Math.abs(ordinary.wrapper - ordinary.row) <= 1, JSON.stringify({ scope, ordinary }));
         await cover(sectioned).screenshot({ path: join(output, 'cover-' + width + '-' + colorScheme + '.png'),
           animations: 'disabled' });
       } finally {
