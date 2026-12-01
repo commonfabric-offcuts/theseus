@@ -877,7 +877,10 @@ export class DeckPage {
     // viewport or clipped by the Notebook sheet.
     const onButton = box?.width > 0 && box.height > 0 &&
       say.contains(this.doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-    if (onButton) sayOn(say, 'Text copied', this.doc);
+    if (onButton) {
+      sayOn(say, 'Text copied', this.doc);
+      say.replaceChildren(this.node('span', 'deck-copy-receipt', say.textContent));
+    }
     status.classList.toggle('sr-only', Boolean(onButton));
     status.textContent = copied ? 'Text copied.' : COPY_REFUSED;
     return copied;

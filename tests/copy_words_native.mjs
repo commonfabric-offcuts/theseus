@@ -256,6 +256,14 @@ try {
     assert.equal(before.titleVisible, true);
     await take();
     await row.locator('.deck-menu.said').filter({ hasText: /^Text copied$/ }).waitFor();
+    const receipt = await row.locator('.deck-copy-receipt').evaluate(label => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const button = label.parentElement.getBoundingClientRect(), rect = label.getBoundingClientRect();
+      return { lines: range.getClientRects().length, extendsLeft: rect.left < button.left,
+        staysRight: Math.abs(rect.right - button.right) <= 1 };
+    });
+    assert.deepEqual(receipt, { lines: 1, extendsLeft: true, staysRight: true });
     assert.equal(await row.locator('.deck-menu').evaluate(button => getComputedStyle(button).opacity), '1');
     assert.equal(await focus.evaluate(node => document.activeElement === node), true);
     assert.equal(await deck.locator('.deck-menu.said').count(), 1);
@@ -271,6 +279,13 @@ try {
     await pressCard(overflow);
     await screenshot('notebook-card-menu');
     await checkCardCopy(row, overflow, () => pressCard(cardCopy), 'One\n\nText in one.', /<h2>One<\/h2>[\s\S]*Text in <strong>one<\/strong>/);
+    await screenshot('notebook-card-copy-feedback');
+    const receipt = row.locator('.deck-copy-receipt');
+    const position = { x: 2, y: 12 };
+    await (phone ? receipt.tap({ position }) : receipt.click({ position }));
+    await cardCopy.waitFor();
+    assert.equal(await overflow.textContent(), '⋯');
+    await page.keyboard.press('Escape');
   });
   await check('another Notebook card gets its own confirmation', async () => {
     const row = deck.locator('.deck-card').nth(1);

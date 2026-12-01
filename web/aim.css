@@ -1797,8 +1797,10 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 
 /* The existing overflow receipt needs the width of its words. */
 .notebook-menu.said,.deck-menu.said,.stack-tool.said,.notebook-sheet-head .sheet-glyph.said{width:max-content;padding-inline:.45rem;white-space:nowrap;font-size:.78rem;font-weight:650;color:var(--accent)}
-/* Keep the card's title and neighbouring controls in place during the receipt. */
-.deck-menu.said{width:44px;padding-inline:0;white-space:normal;line-height:1.1;opacity:1;pointer-events:auto}
+/* Let the receipt extend left from the same overflow slot without reflowing the card. */
+.deck-menu.said{width:44px;padding-inline:0;opacity:1;pointer-events:auto}
+.deck-menu:where(.said){position:relative}
+.deck-copy-receipt{position:absolute;z-index:1;inset-block:0;inset-inline-end:0;display:flex;align-items:center;width:max-content;padding-inline:.45rem;border-radius:inherit;background:var(--panel)}
 
 .topic-window-gaps:has(.topic-dossier-count){display:flex;justify-content:center;align-items:center;gap:.65rem;margin-block:.4rem .8rem}
 .topic-window-gaps[hidden]{display:none}
