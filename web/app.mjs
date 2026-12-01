@@ -1094,19 +1094,22 @@ function readerPicture(attachment, sourceRef, current, notice) {
   return host;
 }
 function sourceAttachments(presentation) {
-  const { source_ref: ref, attachments = [] } = presentation.source;
+  const { source_ref: ref, attachments } = presentation.source;
   const picture = attachment => ref.kind === 'message' && isPictureAttachment(attachment);
+  const items = attachments ?? [];
+  const hasRemoval = items.some(attachment => attachment.removal);
   const pictures = reader.sourcePictures;
   pictures?.replaceChildren();
   const host = $('source-attachments');
-  host.replaceChildren();
+  if (hasRemoval) host.replaceChildren();
+  else reader.drawAttachments(host, items.filter(attachment => !picture(attachment)));
   const removed = [];
   const current = () => registry.isSourceCurrent(presentation) && !registry.current.sourceUnavailable && !registry.current.availabilityUnconfirmed;
   // A refusal names its attachment. An open clears the notice only if this
   // attachment wrote it last and it still says that, so it never wipes another
   // attachment's refusal or anything said since.
   let last = null;
-  for (const attachment of attachments ?? []) {
+  for (const attachment of items) {
     if (attachment.removal) {
       removed.push(attachmentControl(attachment, ref));
       continue;
@@ -1117,12 +1120,12 @@ function sourceAttachments(presentation) {
       else if (last === mine && $('reader-notice').textContent === lineText(mine.said)) { reader.notice(''); last = null; }
     };
     if (picture(attachment)) pictures.append(readerPicture(attachment, ref, current, notice));
-    else {
+    else if (hasRemoval) {
       const file = node('span', undefined, 'source-attachment');
       file.append(node('span', attachment.name ?? attachment.id ?? 'Attached image', 'attachment-label'),
         attachmentControl(attachment, ref, current, notice));
       host.append(file);
-    }
+    } else host.append(attachmentControl(attachment, ref, current, notice));
   }
   host.append(...removed);
   reader.placeEnd?.();
