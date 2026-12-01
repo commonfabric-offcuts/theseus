@@ -16,7 +16,7 @@
 // words on the background of the box they show in (the card, or a code block,
 // a table or an excerpt that clips them), which moves nothing on the card and
 // is clipped and scrolled with the words.
-import { drawnDisplayRules, drawnRevision, drawnText, passageSpans, rangeOf, sourcePosition } from './message-format.mjs';
+import { drawnDisplayRules, drawnRevision, drawnText, listItemSourceSpan, passageSpans, rangeOf, sourcePosition } from './message-format.mjs';
 import { LightTableRows, rowAnchor, tableRowAt } from './light-table-rows.mjs';
 import { cardIn } from './fold.mjs';
 import { fieldLayers, readerField, wordLines } from './lit-field.mjs';
@@ -24,6 +24,21 @@ import { pointerLight, observePointerLight } from './pointer-light.mjs';
 
 const NAME = 'lit-passage';
 const WORDS = ':scope > .message-preview';
+const LIST_ITEMS = ':scope > .md-list > .md-item';
+
+// A top-level list row, including a nested bullet's indentation, takes its
+// whole box. The Reader's offsets include the Markdown through the next
+// passage. A list inside a block quote belongs to the quote's passage.
+function listPassageAt(words, doc, target) {
+  const row = target?.closest?.('.md-item');
+  if (!row || row.parentElement?.parentElement !== words || !row.parentElement.matches('.md-list')) return null;
+  const item = listItemSourceSpan(row), text = drawnText(words);
+  if (!item || text === undefined) return null;
+  const span = passageSpans(text, doc, drawnDisplayRules(words)).find(({ start, end }) => start <= item.start && end >= item.end);
+  if (!span) return null;
+  const range = doc.createRange(); range.selectNodeContents(row);
+  return { words, span, range };
+}
 
 // A caret falls between characters. Use the range's geometry to choose the
 // actual passage under the pointer, including at a wrapped sentence boundary.
@@ -59,6 +74,7 @@ export class FeedPassages {
     Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight, fieldOf });
     this.win = doc.defaultView;
     this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.tableLight = new LightTableRows();
+    this.listItems = new Set();
     // An edit puts the light out: its old offsets cannot stand for other
     // words. Loading the rest of the same revision can keep a complete
     // passage already in its unchanged excerpt, rebuilding the highlight on
@@ -125,7 +141,9 @@ export class FeedPassages {
   // The card's words and the passage of them under a point, or null when
   // the point is not on them.
   at(x, y, entry) {
-    return passageAt(this.wordsOf(entry), this.doc, x, y);
+    const words = this.wordsOf(entry), target = this.doc.elementFromPoint?.(x, y);
+    const hit = this.highlight === NAME && listPassageAt(words, this.doc, target);
+    return hit || passageAt(words, this.doc, x, y, target);
   }
 
   // Lights a passage of an entry's words; extend grows the light from what
@@ -159,6 +177,7 @@ export class FeedPassages {
     const range = this.range(lit);
     this.tableLight.paint(lit.words, lit);
     if (!range && !this.tableLight.rows.length) { this.clear(); return; }
+    if (this.highlight === NAME) this.paintListItems(lit);
     this.win.CSS.highlights.set(this.highlight, range ? new this.win.Highlight(range) : new this.win.Highlight());
     this.field(range);
     this.redrawn.disconnect();
@@ -168,6 +187,18 @@ export class FeedPassages {
       this.sized.observe(lit.words); this.sized.observe(lit.words.parentElement);
       this.sizing = lit.words;
     }
+  }
+  paintListItems(lit) {
+    const next = new Set();
+    for (const row of lit.words.querySelectorAll(LIST_ITEMS)) {
+      const item = listItemSourceSpan(row);
+      if (item && item.start < lit.end && item.end > lit.start) {
+        next.add(row);
+        row.classList.add('light-list-item');
+      }
+    }
+    for (const row of this.listItems) if (!next.has(row)) row.classList.remove('light-list-item');
+    this.listItems = next;
   }
   // The dark field behind the lit words, one layer a line: as tall as the
   // Reader's field for the same words (lit-field.mjs), on the background of the
@@ -198,6 +229,8 @@ export class FeedPassages {
     this.lit = null; this.pointer = null;
     this.redrawn.disconnect(); this.sized.disconnect(); this.sizing = null;
     this.unfield(); this.tableLight.clear();
+    for (const row of this.listItems) row.classList.remove('light-list-item');
+    this.listItems.clear();
     if (this.supported) this.win.CSS.highlights.delete(this.highlight);
   }
   // The light follows the message's: lighting another message, or none, puts it out.

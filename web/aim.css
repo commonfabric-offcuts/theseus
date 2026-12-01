@@ -725,6 +725,7 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* A table drawn in box lines keeps its lines touching, as a terminal draws them. */
 .md-box{line-height:1.25}
 .md-item{display:flex;gap:.45rem;padding-left:calc(var(--md-depth,0) * 1.1rem)}
+.message-preview > .md-list > .light-list-item{background-color:var(--message-passage-background)}
 .md-marker{flex:0 0 auto;min-width:.8rem;color:var(--muted)}
 .md-item-words{min-width:0}
 .md-task .md-marker{min-width:1rem}
