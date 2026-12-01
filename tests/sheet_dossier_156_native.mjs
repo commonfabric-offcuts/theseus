@@ -136,7 +136,7 @@ async function verify(context, facts, run) {
   await reply.focus();
   const status = dossier.locator('#inline-dossier-reply-state');
   const target = dossier.locator('#inline-dossier-reply-target');
-  const send = dossier.getByRole('button', { name: 'Send reply', exact: true, includeHidden: true });
+  const send = dossier.locator('.sheet-dossier-reply button[type=submit]');
   await page.waitForFunction(() => {
     const field = document.querySelector('.sheet-dossier-reply textarea');
     return field && !field.readOnly;
