@@ -129,7 +129,7 @@ test('a snapshot waits for the event page that includes its Build start', () => 
 });
 
 test('addressed messages arrive as pulses and untimed live pages use the visible interval', () => {
-  const run = new WorkRun();
+  const run = new WorkRun(actor => actor);
   run.receive([], false, 0);
   run.choose('live');
   run.advance(0, false);
@@ -172,4 +172,39 @@ test('each shelf keeps its newest 24 records through catch-up and replay', () =>
   assert.deepEqual(run.shelves, { dossiers: [], notebook: [] });
   run.advance(80, true);
   assert.deepEqual([run.shelves.dossiers.at(-1), run.shelves.notebook.at(-1)], ['dossier25', 'page25']);
+});
+
+test('writing keeps its departure, arrival and pulse stations when seats change', () => {
+  let recipientStation = 'filing';
+  let authorStation = 'preview';
+  const run = new WorkRun(actor => actor === 'recipient' ? recipientStation : authorStation);
+  run.receive([], false, 0);
+  run.choose('live');
+  run.advance(0, false);
+
+  const message = { id: 'first', kind: 'message', ms: 10, addressees: ['recipient'], items: [] };
+  run.receive([message], false, 0);
+  run.advance(10, false);
+  assert.deepEqual(run.active?.destinations, ['filing']);
+  recipientStation = 'build';
+  run.advance(26, false);
+  assert.deepEqual(run.active.destinations, ['filing']);
+  for (let now = 44; now <= 494 && run.active; now += 18) run.advance(now, false);
+  assert.equal(run.active, null);
+  assert.deepEqual([...run.messagePulses.keys()], ['filing']);
+
+  recipientStation = 'asks';
+  run.advance(502, false);
+  assert.deepEqual([...run.messagePulses.keys()], ['filing']);
+  recipientStation = 'build';
+
+  const dossier = { id: 'dossier', kind: 'dossier', by: 'author', ms: 500, items: [] };
+  run.receive([dossier, { ...message, id: 'second', ms: 510 }], false, 0);
+  run.advance(510, false);
+  assert.equal(run.active?.from, 'preview');
+  authorStation = 'audit';
+  run.advance(526, false);
+  assert.equal(run.active.from, 'preview');
+  for (let now = 544; now <= 1012 && run.active?.writing === dossier; now += 18) run.advance(now, false);
+  assert.deepEqual(run.active?.destinations, ['build']);
 });

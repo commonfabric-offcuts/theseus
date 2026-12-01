@@ -240,7 +240,7 @@ function writingBall(ctx, kind, { x, y }, theme) {
   }
 }
 
-function writingBalls(ctx, run, boxes, stationFor, theme) {
+function writingBalls(ctx, run, boxes, theme) {
   const leg = run.active;
   for (const [shelf, kind] of [['dossiers', 'dossier'], ['notebook', 'page']]) {
     const capacity = leg?.writing && leg.to === shelf ? SHELF_LIMIT - 1 : SHELF_LIMIT;
@@ -253,15 +253,14 @@ function writingBalls(ctx, run, boxes, stationFor, theme) {
   const { writing } = leg;
   const progress = (leg.elapsed / leg.duration) ** 2;
   if (writing.kind === 'message') {
-    const destinations = new Set(writing.addressees.map(stationFor));
-    for (const target of destinations) {
+    for (const target of leg.destinations) {
       const { x, y } = center(boxes[target]);
       dot(ctx, x, 4 + (y - 4) * progress, 3.6, theme.message);
     }
     return;
   }
   const to = shelfPoint(boxes[leg.to], Math.min(run.shelves[leg.to].length, SHELF_LIMIT - 1));
-  const from = writing.kind === 'dossier' ? center(boxes[stationFor(writing.by)]) : { x: to.x, y: 6 };
+  const from = leg.from ? center(boxes[leg.from]) : { x: to.x, y: 6 };
   writingBall(ctx, writing.kind, { x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress }, theme);
 }
 
@@ -295,7 +294,7 @@ export class WorkThroughPage {
     this.message = this.doc.createElement('p');
     this.message.className = 'work-through-status muted';
     this.message.setAttribute('role', 'status');
-    this.run = new WorkRun();
+    this.run = new WorkRun(actor => this.stationFor(actor));
     const controls = this.doc.createElement('div');
     controls.className = 'work-through-controls';
     controls.setAttribute('role', 'group');
@@ -597,18 +596,12 @@ export class WorkThroughPage {
         at === 'audit' ? theme.red : theme.gold, 3);
       ctx.globalAlpha = 1;
     }
-    const stationFor = actor => this.stationFor(actor);
-    const pulses = new Map();
-    for (const [actor, remaining] of this.run.messagePulses) {
-      const target = stationFor(actor);
-      pulses.set(target, Math.max(pulses.get(target) ?? 0, remaining));
-    }
     const descriptions = [];
     for (const [key, title] of Object.entries(STATIONS)) {
       const seated = [...(this.seats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
       const ring = (now - (this.rings.get(key) ?? -CATCH_MS)) / CATCH_MS;
       if (ring >= 1) this.rings.delete(key);
-      const arrival = 1 - (pulses.get(key) ?? 0) / MESSAGE_PULSE_MS;
+      const arrival = 1 - (this.run.messagePulses.get(key) ?? 0) / MESSAGE_PULSE_MS;
       station(ctx, boxes[key], title, seated, this.motion.matches ? -1 : Math.min(ring, arrival), theme);
       descriptions.push(seated.length ? `${title} (${seated.map(seat => seat.name).join(', ')})` : title);
     }
@@ -632,7 +625,7 @@ export class WorkThroughPage {
       descriptions.push(title);
     }
     runBalls(ctx, this.run, boxes, tops, compact ? 7 : 8, this.counts, theme);
-    writingBalls(ctx, this.run, boxes, stationFor, theme);
+    writingBalls(ctx, this.run, boxes, theme);
     const description = descriptions.join('. ');
     if (this.canvas.getAttribute('aria-label') !== description) this.canvas.setAttribute('aria-label', description);
     if ((this.rings.size || this.run.animating) && !this.frame && !this.motion.matches) this.frame = this.win.requestAnimationFrame(() => {

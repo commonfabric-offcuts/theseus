@@ -67,7 +67,8 @@ function steps(event, positions) {
 }
 
 export class WorkRun {
-  constructor() {
+  constructor(stationFor = () => 'asks') {
+    this.stationFor = stationFor;
     this.mode = 'replay';
     this.paused = false;
     this.resetDay();
@@ -160,7 +161,7 @@ export class WorkRun {
   apply(leg, animate = false) {
     if (leg.writing) {
       if (leg.writing.kind === 'message') {
-        if (animate) for (const actor of leg.writing.addressees) this.messagePulses.set(actor, MESSAGE_PULSE_MS);
+        if (animate) for (const station of leg.destinations) this.messagePulses.set(station, MESSAGE_PULSE_MS);
       } else {
         const shelf = this.shelves[leg.to];
         if (shelf.length === SHELF_LIMIT) shelf.shift();
@@ -210,9 +211,9 @@ export class WorkRun {
       this.flash.remaining -= elapsed;
       if (this.flash.remaining <= 0 || reduced || this.catchUp) this.flash = null;
     }
-    for (const [actor, remaining] of this.messagePulses) {
-      if (remaining <= elapsed || reduced || this.catchUp) this.messagePulses.delete(actor);
-      else this.messagePulses.set(actor, remaining - elapsed);
+    for (const [station, remaining] of this.messagePulses) {
+      if (remaining <= elapsed || reduced || this.catchUp) this.messagePulses.delete(station);
+      else this.messagePulses.set(station, remaining - elapsed);
     }
     let budget = elapsed;
     // Unanimated records can settle in one paint. Each animated leg gets
@@ -236,6 +237,11 @@ export class WorkRun {
         if (reduced || this.catchUp || this.skip) {
           this.apply(leg);
           continue;
+        }
+        if (leg.writing?.kind === 'message') {
+          leg.destinations = [...new Set(leg.writing.addressees.map(this.stationFor))];
+        } else if (leg.writing?.kind === 'dossier') {
+          leg.from = this.stationFor(leg.writing.by);
         }
         if (leg.flash === 'audit') this.flash = { at: 'audit', remaining: 560 };
         this.active = { ...leg, elapsed: 0, duration: leg.ms / (this.mode === 'replay' ? SPEED : 1) };
