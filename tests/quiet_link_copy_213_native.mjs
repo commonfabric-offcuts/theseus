@@ -44,11 +44,9 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
     try {
-      const page = await context.newPage();
-      page.setDefaultTimeout(7000);
+      let page;
       const faults = [];
-      page.on('pageerror', error => faults.push(error.message));
-      await page.addInitScript(() => {
+      await context.addInitScript(() => {
         window.linkCopies = [];
         Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async link => {
           window.linkCopies.push(link);
@@ -57,11 +55,14 @@ try {
       });
       const press = locator => phone ? locator.tap() : locator.click();
       const open = async link => {
+        page = await context.newPage();
+        page.setDefaultTimeout(7000);
+        page.on('pageerror', error => faults.push(error.message));
         await page.goto(link);
         await page.locator('body[data-ready=true]').waitFor();
       };
       const menuItem = (label = 'Copy Link') => page.getByRole('menuitem', { name: new RegExp('^' + label + '$', 'i') });
-      const banner = page.locator('.notice:visible').filter({ hasText: /^Link copied\./ });
+      const banner = () => page.locator('.notice:visible').filter({ hasText: /^Link copied\./ });
       const copy = async (name, link, label, opener) => {
         const count = await page.evaluate(() => window.linkCopies.length);
         await press(menuItem(label));
@@ -72,7 +73,7 @@ try {
           assert.equal((await opener.textContent()).trim(), 'Link copied');
         }
         assert.equal(await page.evaluate(() => window.linkCopies.at(-1)), link);
-        assert.equal(await banner.count(), 0, name + ' must not display a success banner');
+        assert.equal(await banner().count(), 0, name + ' must not display a success banner');
         checks.push({ name, link, inlineFeedback: Boolean(opener) });
       };
 
@@ -107,15 +108,16 @@ try {
         await copy(name, link);
       }
 
-      const readerMenu = page.locator('#reader-menu');
+      const readerMenu = () => page.locator('#reader-menu');
       await open(messageLink(message));
-      await press(readerMenu);
-      await copy('message', messageLink(message), 'Copy Link', readerMenu);
+      await press(readerMenu());
+      await copy('message', messageLink(message), 'Copy Link', readerMenu());
+      await page.screenshot({ path: join(output, key + '-reader-copy.png') });
       await open(revisionLink);
-      await press(readerMenu);
-      await copy('Notebook page', pageLink, 'Copy Link', readerMenu);
-      await press(readerMenu);
-      await copy('Notebook revision', revisionLink, 'Copy Link to Revision ' + revision, readerMenu);
+      await press(readerMenu());
+      await copy('Notebook page', pageLink, 'Copy Link', readerMenu());
+      await press(readerMenu());
+      await copy('Notebook revision', revisionLink, 'Copy Link to Revision ' + revision, readerMenu());
       assert.deepEqual(faults, []);
       report.cases.push({ width, colorScheme, checks });
       console.log('PASS', engine, key);
