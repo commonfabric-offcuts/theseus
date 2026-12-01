@@ -112,6 +112,10 @@ COMMAND_ROWS = """
 """
 
 
+# A tally includes all hands of a turn. Topic provenance omits private and
+# non-message deliveries. Check the enclosing recorded delivery range too:
+# Core keeps the bounds, but cannot recover exactly which rows were pending
+# at notice time. Uncertain scope withholds the aggregate.
 TOOL_TURNS = """
     WITH seats(actor_id) AS (
         SELECT owner_id FROM workspaces WHERE id=:workspace
@@ -126,6 +130,31 @@ TOOL_TURNS = """
           AND latest.recipient_id=s.actor_id AND latest.finished_ms=json_extract(m.value, '$.finished_ms')
           AND latest.tool_usage IS NOT NULL
         ORDER BY latest.rowid DESC LIMIT 1
+    )
+    WHERE h.mode='start' AND NOT EXISTS (
+        SELECT 1 FROM hosted_turns hand INDEXED BY hosted_turns_turn
+        LEFT JOIN wake_attempts claim ON claim.id=hand.attempt_id
+        WHERE hand.thread_id=h.thread_id AND hand.turn_id=h.turn_id
+          AND (hand.recipient_id IS NOT h.recipient_id OR claim.id IS NULL
+            OR NOT EXISTS (
+                SELECT 1 FROM hosted_turn_topics origin WHERE origin.attempt_id=hand.attempt_id
+            )
+            OR EXISTS (
+                SELECT 1 FROM hosted_turn_topics origin
+                LEFT JOIN topics t ON t.id=origin.topic_id
+                WHERE origin.attempt_id=hand.attempt_id AND t.workspace_id IS NOT :workspace
+            )
+            OR EXISTS (
+                SELECT 1 FROM deliveries d INDEXED BY recipient_deliveries
+                LEFT JOIN messages m ON m.id=d.message_id
+                LEFT JOIN topics t ON t.id=m.topic_id
+                WHERE d.recipient_id=hand.recipient_id
+                  AND d.state IN ('pending','acknowledged','held','cancelled')
+                  AND d.seq>coalesce(claim.handed_seq,0)
+                  AND d.seq<=max(claim.captured_seq,hand.announced_seq)
+                  AND (t.workspace_id IS NOT :workspace OR d.answer_id IS NOT NULL OR NOT (""" + VISIBLE + """))
+            )
+          )
     )
     ORDER BY s.actor_id
 """

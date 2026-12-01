@@ -111,8 +111,12 @@ The optional `include_tool_usage: true` adds `tool_turns` to the
 response. Each row gives the last finished hosted turn's `id`, seat
 `by`, finish time `ms`, and recorded `kinds` counts. This snapshot
 looks up the owner and current team using their existing hosted activity
-records. It is independent of the cursor and time window. It omits turns
-without a recorded tally and includes no thread IDs or command details.
+records. It is independent of the cursor and time window. The whole-turn
+tally is shown only when every hand has recorded topic provenance in the
+selected outcome and its delivery range carries no inaccessible or
+unattributed input. These ranges can include deliveries settled before the
+hand, so Core withholds the tally when that history leaves its scope uncertain.
+The response includes no thread IDs or command details.
 
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
