@@ -335,7 +335,7 @@ export class WorkThroughPage {
     } catch (error) {
       if (read.signal.aborted) return;
       if (readFailure(error).kind === 'forbidden') this.clearScope();
-      this.message.textContent = 'The work canvas could not refresh. It will try again.';
+      this.message.textContent = 'The work canvas could not read the latest work. It will try again.';
     } finally {
       if (this.reading === read) {
         this.reading = null;
