@@ -12,6 +12,7 @@ export class OutcomeTags {
     this.cursor = null;
     this.loading = false;
     this.morePending = false;
+    this.refreshFailed = false;
     const section = this.section = this.doc.createElement('section');
     section.id = 'outcome-tags';
     section.setAttribute('aria-labelledby', 'outcome-tags-heading');
@@ -40,14 +41,17 @@ export class OutcomeTags {
     this.version++;
     this.loading = false;
     this.morePending = false;
+    this.refreshFailed = false;
     this.more.removeAttribute('aria-disabled');
     this.pages = 1;
     this.paint(new Map(), null);
   }
 
-  async load(append = false) {
-    if (!this.current() || (append && (!this.cursor || this.loading))) return true;
-    if (append) this.morePending = true;
+  async load(more = false) {
+    if (!this.current() || (more && (!this.cursor || this.loading))) return true;
+    if (more) this.morePending = true;
+    // After an incomplete refresh, the displayed list and cursor are both old.
+    const append = more && !this.refreshFailed;
     const version = ++this.version;
     const current = () => this.version === version && this.current();
     const items = append ? new Map(this.items) : new Map();
@@ -72,16 +76,20 @@ export class OutcomeTags {
         ? added.find(tag => !this.items.has(tag.key))?.key : null;
       this.pages = append ? this.pages + pages : pages;
       this.morePending = false;
+      this.refreshFailed = false;
       this.paint(items, cursor);
       if (firstAdded) this.rows.get(firstAdded)?.button.focus();
       return true;
     } catch (error) {
       if (!current()) return true;
       if (readFailure(error).kind === 'forbidden') this.clear();
-      else if (pending) {
-        this.morePending = false;
-        this.status.textContent = 'Couldn’t load more tags. Try again.';
-        this.status.hidden = false;
+      else {
+        if (!append) this.refreshFailed = true;
+        if (pending) {
+          this.morePending = false;
+          this.status.textContent = 'Couldn’t load more tags. Try again.';
+          this.status.hidden = false;
+        }
       }
       return false;
     } finally {

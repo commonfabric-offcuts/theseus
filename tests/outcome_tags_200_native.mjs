@@ -14,7 +14,7 @@ const report = { engine, head: execFileSync('git', ['rev-parse', 'HEAD'], { enco
 let browser;
 
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, instance_id } = await control({ method: 'ready' });
   await control({ method: 'tools_seed' });
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
   const post = async (topic_id, body, operation_id) => {
@@ -132,15 +132,22 @@ try {
       await page.waitForFunction(() => document.activeElement?.textContent.includes('Seed orders'));
 
       const expanded = () => page.waitForFunction(() => document.querySelectorAll('#outcome-tags .outcome-tag').length === 34);
-      const overlap = !phone && colorScheme === 'light';
+      const overlap = !phone;
       if (overlap) {
+        const failContinuation = colorScheme === 'dark';
+        let refused = false;
         let capture, release, finish, failure, delayed = false;
         const held = new Promise(resolve => { capture = resolve; });
         const wait = new Promise(resolve => { release = resolve; });
         const completed = new Promise(resolve => { finish = resolve; });
         const delay = async route => {
           const { name, args } = route.request().postDataJSON();
-          if (delayed || name !== 'dossier_tag_names' || !args.cursor) return route.continue();
+          if (name !== 'dossier_tag_names' || !args.cursor) return route.continue();
+          if (delayed) {
+            if (!failContinuation || refused) return route.continue();
+            refused = true;
+            return route.fulfill({ json: { instance_id, error: { code: 'INVALID_ARGUMENT', message: 'Synthetic continuation refusal' } } });
+          }
           delayed = true;
           try {
             const response = await route.fetch();
@@ -160,22 +167,42 @@ try {
           await more.press('Enter');
           const oldCursor = await held;
           if (failure) throw failure;
-          await tag('t1', second, 'Garden 36', '200-overlap-remove', false);
+          await tag('t1', second, 'Garden 36', label + '-overlap-remove', false);
           const freshPage = await view('dossier_tag_names', query);
           assert.notDeepEqual(freshPage.next_cursor, oldCursor);
+          if (failContinuation) {
+            await section.getByRole('status').filter({ hasText: 'Couldn’t load more tags. Try again.' }).waitFor().catch(async error => {
+              const status = await section.locator('.outcome-tags-status').evaluate(node => ({ text: node.textContent, hidden: node.hidden }));
+              throw Error(JSON.stringify({ refused, status, tagCount: await tags.count(), calls: calls.filter(call => call.name === 'dossier_tag_names') }), { cause: error });
+            });
+            assert.equal(refused, true);
+            assert.equal(await tags.count(), 10);
+            const beforeRetry = calls.length;
+            await more.press('Enter');
+            await expanded();
+            const retry = calls.slice(beforeRetry).filter(call => call.name === 'dossier_tag_names');
+            assert.deepEqual(retry.map(call => call.args.cursor ?? null), [null, freshPage.next_cursor]);
+            const continuation = await view('dossier_tag_names', { ...query, cursor: freshPage.next_cursor });
+            const expected = [...freshPage.items, ...continuation.items].map(tag => tag.name);
+            assert.deepEqual(await tags.locator('span').allTextContents(), expected);
+          }
           await expanded();
           assert.equal(await section.getByRole('button', { name: /Garden 36/ }).count(), 0);
           assert.deepEqual(calls.filter(call => call.name === 'dossier_tag_names' && call.args.cursor).at(-1).args.cursor,
             freshPage.next_cursor);
           assert.equal(await tags.nth(10).evaluate(node => node === document.activeElement), true);
-          report.overlap = { onePress: true, refreshedCursor: true, focus: true };
+          if (failContinuation) {
+            report.retry = { beganAtPageOne: true, refreshedCursor: true, allExpectedTags: true, focus: true };
+          } else {
+            report.overlap = { onePress: true, refreshedCursor: true, focus: true };
+          }
         } finally {
           release();
           if (delayed) await completed;
           await page.unroute('**/api/view', delay);
         }
         if (failure) throw failure;
-        await tag('t1', second, 'Garden 36', '200-overlap-restore');
+        await tag('t1', second, 'Garden 36', label + '-overlap-restore');
         await section.getByRole('button', { name: /Garden 36/ }).waitFor();
         await expanded();
       } else {
@@ -213,5 +240,6 @@ try {
 }
 assert.equal(report.cases.length, 4);
 assert.deepEqual(report.overlap, { onePress: true, refreshedCursor: true, focus: true });
+assert.deepEqual(report.retry, { beganAtPageOne: true, refreshedCursor: true, allExpectedTags: true, focus: true });
 assert.deepEqual(report.fixtureExit, { code: 0, signal: null });
 assert.equal(report.fixtureErrors, '');
