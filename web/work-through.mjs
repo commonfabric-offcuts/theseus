@@ -349,18 +349,24 @@ export class WorkThroughPage {
     holdings.append(summary, this.holdings);
 
     this.hits = [];
+    this.hoverPoint = null;
     this.itemTitles = new Map();
     this.itemNotes = new Map();
     this.canvas.addEventListener('pointermove', event => {
-      if (event.pointerType !== 'touch') this.pointAt(event);
+      if (event.pointerType === 'touch') return;
+      this.hoverPoint = { clientX: event.clientX, clientY: event.clientY };
+      this.pointAt(this.hoverPoint);
     });
     this.canvas.addEventListener('pointerleave', event => {
-      if (event.pointerType !== 'touch') this.selectBall(null);
+      if (event.pointerType === 'touch') return;
+      this.hoverPoint = null;
+      this.selectBall(null);
     });
     this.canvas.addEventListener('pointerdown', event => {
       this.touchTap = event.pointerType === 'touch';
     });
     this.canvas.addEventListener('click', event => {
+      if (this.touchTap) this.hoverPoint = null;
       this.pointAt(event, 14);
       if (this.touchTap && this.selected) this.detail.scrollIntoView({ block: 'nearest' });
       this.touchTap = false;
@@ -389,6 +395,7 @@ export class WorkThroughPage {
   }
 
   pause() {
+    this.hoverPoint = null;
     this.selectBall(null);
     clearTimeout(this.timer);
     this.reading?.abort();
@@ -415,6 +422,7 @@ export class WorkThroughPage {
     this.members.clear();
     this.choices = null;
     this.counts = {};
+    this.hoverPoint = null;
     this.selectBall(null);
     this.itemTitles.clear();
     this.itemNotes.clear();
@@ -831,6 +839,7 @@ export class WorkThroughPage {
     const hit = (kind, id, point, radius) => this.hits.push({ kind, id, ...point, radius });
     runBalls(ctx, this.run, positions, boxes, tops, compact ? 7 : 8, this.counts, theme, hit, this.motion.matches);
     writingBalls(ctx, this.run, boxes, theme, hit);
+    if (this.hoverPoint) this.pointAt(this.hoverPoint);
     this.showDetail();
     this.showReading(positions, trayCounts);
     const description = descriptions.join('. ');
