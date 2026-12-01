@@ -145,7 +145,9 @@ It copies links in selection order. A mixed tag can be applied to the whole
 set, and a fully applied tag can be removed from the whole set. Before writing,
 the picker reads the revisions for the chosen tag. A batch refusal leaves
 the set unchanged in Core and offers an explicit choice after refreshing the
-remaining selection. One Undo uses the operation ID from the committed batch.
+remaining selection. The feed, rail and set picker take keyboard Undo from
+the same topic history. The set notice's Undo takes that batch's entry from
+the history. It uses the operation ID from the committed batch.
 
 `stack.batch_undo` (item 248) takes
 `target: {"topic_id": "t-…", "operation_id": "…"}`, empty args and the

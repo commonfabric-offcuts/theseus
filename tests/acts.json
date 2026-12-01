@@ -32928,6 +32928,34 @@
    "check": {
     "node": "tests/ui_siderail_menus_863.test.mjs"
    }
+  },
+  {
+   "item": 243,
+   "act": "An explicit set Undo consumes the batch's entry before keyboard Undo takes an earlier fold.",
+   "break": [
+    [
+     "web/stack-feed.mjs",
+     "return () => this.undo(null, entry);",
+     "return () => entry.undo();"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 243,
+   "act": "The rail's keyboard Undo uses the same history as the feed.",
+   "break": [
+    [
+     "web/things-rail.mjs",
+     "if (action === 'undo') return this.handles?.undoFeed?.() ?? false;",
+     "if (action === 'undo') return false;"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
   }
  ]
 }

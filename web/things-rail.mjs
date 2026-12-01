@@ -222,11 +222,6 @@ export class ThingsRail {
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
     this.host.addEventListener('keydown', event => {
-      if (!event.defaultPrevented && keyAction(event) === 'undo' && this.dossierSetMenu.undo()) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
       if (!this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(), fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
@@ -446,8 +441,7 @@ export class ThingsRail {
     return rows;
   }
   act(action, row, rows) {
-    // The rail has no Undo of its own; ⌘Z goes on to the page's, as after a Delete chosen from a row's menu.
-    if (action === 'undo') return false;
+    if (action === 'undo') return this.handles?.undoFeed?.() ?? false;
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
     if (action === 'left' && row.key?.startsWith('tag:') &&
         this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;

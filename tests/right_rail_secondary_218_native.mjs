@@ -13,7 +13,7 @@ await mkdir(output, { recursive: true });
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const build = pencilBuild(['menu-door.mjs', 'archive-shelf.mjs', 'archive-trash.mjs', 'dossier-tag-folds.mjs',
   'outline-menus.mjs', 'open-dossiers.mjs', 'workspace-links.mjs', 'image-rail-menu.mjs',
-  'things-rail.mjs', 'dossier-selection.mjs', 'dossier-set-menu.mjs', 'dossier-tag-picker.mjs', 'message-menu.mjs',
+  'things-rail.mjs', 'dossier-selection.mjs', 'dossier-set-menu.mjs', 'dossier-tag-picker.mjs', 'message-menu.mjs', 'stack-feed.mjs',
   'aim.css', 'rails.css']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -397,6 +397,55 @@ try {
     assert.equal(batches.at(-1).target.operation_id, batches.at(-2).operation_id);
     assert.equal(batches.at(-1).kind, 'stack.batch_undo');
     await expectSelection(3);
+
+    const ordinary = page.locator(`#messages .message-card[data-id="${unusedTag.message_id}"]`);
+    const confirmedCommand = async (kind, press) => {
+      const response = page.waitForResponse(reply => reply.request().url().endsWith('/api/command') &&
+        reply.request().postDataJSON()?.kind === kind, { timeout: 4500 });
+      await press();
+      const receipt = await (await response).json();
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt;
+    };
+    const foldOrdinary = async () => {
+      await ordinary.focus();
+      const receipt = await confirmedCommand('message.fold', () => page.keyboard.press('x'));
+      assert.equal(receipt.result.message_id, unusedTag.message_id);
+      assert.equal(receipt.result.folded, true);
+    };
+    const starSelection = async () => {
+      await openSet(open(ids[1]), 3);
+      const receipt = await confirmedCommand('stack.batch', () => menu.getByRole('menuitem', { name: 'Star 3', exact: true }).click());
+      assert.equal(receipt.result.act, 'message.star');
+      await undo.waitFor();
+      return receipt.operation_id;
+    };
+    const unfoldBy = async press => {
+      const receipt = await confirmedCommand('message.fold', press);
+      assert.equal(receipt.result.message_id, unusedTag.message_id);
+      assert.equal(receipt.result.folded, false);
+    };
+    await foldOrdinary();
+    const firstStar = await starSelection();
+    await confirmedCommand('stack.batch_undo', () => undo.click());
+    assert.equal(batches.at(-1).target.operation_id, firstStar);
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    await page.locator(`#messages .message-card[data-id="${ids[1]}"]`).focus();
+    await unfoldBy(() => page.keyboard.press('Meta+z'));
+
+    const secondStar = await starSelection();
+    await foldOrdinary();
+    await open(ids[1]).focus();
+    const beforeRailUndo = batches.length;
+    await unfoldBy(() => page.keyboard.press('Meta+z'));
+    assert.equal(batches.length, beforeRailUndo, 'rail Undo takes the newer fold before the set');
+    await open(ids[1]).focus();
+    await confirmedCommand('stack.batch_undo', () => page.keyboard.press('Meta+z'));
+    assert.equal(batches.at(-1).target.operation_id, secondStar);
+    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    assert.ok((await setView()).items.every(item => !item.starred));
+    report.observations.push({ surface: 'Dossier set Undo', gesture: 'button and native feed and rail keys with a single-message fold in both orders' });
+
     // Hold the selection response in the fixture after Core has read it.
     const holdId = 'held-dossier-set';
     const { next: after } = await control({ method: 'admission_events' });

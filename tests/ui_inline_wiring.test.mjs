@@ -2084,7 +2084,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
   chevron().onclick(); await settle();
   assert.equal(chevron().dataset.state, 'folded');
   assert.deepEqual(marks(), ['m4'], 'collapse handles the loaded dossier, not just its head');
-  f.runObservation('stackFeed.undos.pop()()'); await settle();
+  f.runObservation('stackFeed.undo()'); await settle();
   assert.equal(chevron().dataset.state, 'open');
   f.runObservation('visitNew.arrive([...views.messages.values()]); paintMessageUpdates()');
   assert.deepEqual(marks(), ['m4'], 'Undo or a repeated live page cannot resurrect handled marks');

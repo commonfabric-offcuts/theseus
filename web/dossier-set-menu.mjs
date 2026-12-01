@@ -36,7 +36,6 @@ export class DossierSetMenu {
     this.dismiss();
     this.notice?.remove();
     this.notice = null;
-    this.latestUndo = null;
   }
 
   message(words, button = null) {
@@ -152,7 +151,7 @@ export class DossierSetMenu {
     const name = `${dossierCount(ids.length)} selected`;
     session.overlay = openDossierTagPicker({
       anchor, dossierName: name, outcomeName: handles.workspaceTitle, set: true, statusNote: status,
-      isCurrent: session.current, undoSet: () => this.undo(),
+      isCurrent: session.current, undoSet: handles.undoFeed,
       loadTags: async () => ({ tags: [...tags.values()].filter(tag => tag.state !== 'none'), name }),
       readNames: async prefix => {
         const label = prefix.toLowerCase();
@@ -205,29 +204,24 @@ export class DossierSetMenu {
       args: { act, ...options, targets }, session, key });
   }
 
-  undo() {
-    const action = this.latestUndo;
-    if (!action || action.used || !this.current(action.handles)) return false;
-    return action.undo();
-  }
-
   remember(handles, operation_id, count) {
-    const action = { handles, undo: () => {
-      if (action.used || !this.current(handles)) return false;
-      action.used = true;
-      this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id }, args: {}, undo: action });
-      return true;
-    } };
-    this.latestUndo = action;
-    handles.rememberDossierUndo?.(() => { action.undo(); return false; });
-    this.message(`Changed ${dossierCount(count)}.`, { label: 'Undo', act: action.undo });
+    const ready = () => {
+      if (!this.current(handles)) return false;
+      const pending = this.pending.get(this.scope(handles));
+      if (pending && !pending.running) this.retryNotice(handles, pending);
+      return !pending;
+    };
+    const undo = handles.rememberDossierUndo?.(() => {
+      this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id }, args: {} });
+      return false;
+    }, { ready });
+    this.message(`Changed ${dossierCount(count)}.`, undo && { label: 'Undo', act: undo });
   }
 
   async send(handles, operation) {
     if (!this.current(handles)) return;
     const scope = this.scope(handles), retained = this.pending.get(scope);
     if (retained && retained !== operation) {
-      if (operation.undo) operation.undo.used = false;
       if (!retained.running) this.retryNotice(handles, retained);
       return;
     }
@@ -265,7 +259,7 @@ export class DossierSetMenu {
       return;
     }
     handles.menuChanged();
-    if (operation.undo) this.message('Put back the dossier set.');
+    if (kind === 'stack.batch_undo') this.message('Put back the dossier set.');
     else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length);
     else this.message('Dossiers were already up to date.');
     return receipt.result;
