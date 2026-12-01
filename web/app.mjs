@@ -116,7 +116,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, sayOn, copyText, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
@@ -3392,14 +3392,16 @@ function messageContextMenu(event) {
 }
 async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
-  if (await copyText(link)) status('Link copied.');
-  else status(`The link could not be copied here. Select it to copy it: ${link}`);
+  await copyLinkOnPage(link);
+}
+function copyLinkOnPage(link) {
+  const copyStatus = $('app-status');
+  return copyLinkWithNotice(link, { line: copyStatus, notice: status, current: () => !retired && $('app-status') === copyStatus });
 }
 // The link names the message's own topic, which the Reader may show on a page of another.
 async function copyLink(topicId, messageId, say) {
   const link = messageLink(topicId, messageId);
-  if (!await copyText(link)) { status(`The link could not be copied here. Select it to copy it: ${link}`); return; }
-  if (say?.getClientRects().length) sayOn(say, 'Link copied'); else status('Link copied.');
+  if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
 }
 // Mark unread or Mark read from a menu, on a card that may never have been
 // opened. The marks read lists every marked message, so one the page knows
@@ -3438,8 +3440,7 @@ function reading(what) { return stackFeed ? stackFeed.reading(what) : () => {}; 
 // it stands, or with revision, that revision.
 async function copyPageLink(source, revision, say) {
   const link = pageLink(source.owner_scope, source.source_ref.id, revision);
-  if (!await copyText(link)) { status(`The link could not be copied here. Select it to copy it: ${link}`); return; }
-  if (say?.getClientRects().length) sayOn(say, 'Link copied'); else status('Link copied.');
+  if (await copyLinkOnPage(link) && say?.getClientRects().length) sayOn(say, 'Link copied');
 }
 // The Reader's ⋯ (docs/reader.md): Copy Link, the mark, Quote selection while
 // there is something to quote, Start a topic from this, Add to pipeline, and
@@ -6250,7 +6251,8 @@ function notebookRailMenu() {
       return { canDock: () => canDock, docked: canDock && notebookDockWanted(), dossiers: Boolean(topic && views) };
     },
     current: handles => !retired && shell.handles === handles && handles?.readable?.() !== false,
-    notice: words => panes.outline?.menus.notice(words), changed: () => panes.outline?.notebookStars.refresh(),
+    notice: words => panes.outline?.menus.notice(words), noticeLine: () => panes.outline?.message,
+    changed: () => panes.outline?.notebookStars.refresh(),
   });
 }
 function openNotebook(id, options = {}) {

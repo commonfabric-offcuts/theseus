@@ -1,6 +1,6 @@
 import { busyCode } from './api.mjs';
 import { readFailure } from './freshness.mjs';
-import { openMessageMenu, copyText } from './message-menu.mjs';
+import { openMessageMenu, copyText, copyLinkWithNotice } from './message-menu.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -41,7 +41,11 @@ export class OutlineMenus {
     return row && this.outline.list.contains(row) ? row : null;
   }
   reset() { ++this.serial; this.pending = null; this.cancelDoor(); this.menu?.close(false); this.menu = null; }
-  notice(words) { this.outline.message.textContent = words; this.outline.message.hidden = false; }
+  notice(words) { this.outline.message.textContent = words; this.outline.message.hidden = !words; }
+  copyLink(link, handles, selectionHint = true) {
+    return copyLinkWithNotice(link, { copy: text => this.copy(text), line: this.outline.message, notice: words => this.notice(words),
+      current: () => this.outline.handles === handles, selectionHint });
+  }
   async open(row, at = null) {
     const outline = this.outline, handles = outline.handles, serial = ++this.serial;
     if (!handles || row.isConnected === false || handles.readable?.() === false) return;
@@ -135,8 +139,8 @@ export class OutlineMenus {
     if (this.outline.handles !== handles || handles.readable?.() === false) throw Error('The page changed. Open the menu again.');
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'topic', id: topic.id }), this.outline.doc.defaultView.location.href).href;
-      const copied = await this.copy(link);
-      if (this.outline.handles === handles) this.notice(copied ? 'Link copied.' : `The link could not be copied here: ${link}`); return;
+      await this.copyLink(link, handles, false);
+      return;
     }
     if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1);
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
@@ -158,8 +162,8 @@ export class OutlineMenus {
     if (this.outline.handles !== handles) { this.notice('The page changed. Open the menu again.'); return; }
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'workspace', id: workspace.id }), this.outline.doc.defaultView.location.href).href;
-      const copied = await this.copy(link);
-      if (this.outline.handles === handles) this.notice(copied ? 'Link copied.' : `The link could not be copied here. Select it to copy it: ${link}`); return;
+      await this.copyLink(link, handles);
+      return;
     }
     if (key === 'new-topic') { this.outline.outcomes.get(workspace.id)?.newTopic.click(); return; }
     if (key === 'up' || key === 'down') { this.outline.moveOutcome(workspace.id, key === 'up' ? -1 : 1); return; }
@@ -176,8 +180,8 @@ export class OutlineMenus {
   async dossierAction(item, key, label, row, handles) {
     if (key === 'Copy Link') {
       const link = new URL(routeHref({ kind: 'topic', id: item.topic_id, message: item.id }), this.outline.doc.defaultView.location.href).href;
-      const copied = await this.copy(link);
-      if (this.outline.handles === handles) this.notice(copied ? 'Link copied.' : `The link could not be copied here. Select it to copy it: ${link}`); return;
+      await this.copyLink(link, handles);
+      return;
     }
     if (handles.route?.kind === 'topic' && handles.route.id === item.topic_id && handles.dossierMenuChoice &&
         await handles.dossierMenuChoice(item.id, key, label, row) !== false) return;
