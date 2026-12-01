@@ -323,6 +323,56 @@ try {
     if (engine === 'chromium') await page.screenshot({ path: output + '/1280-tags.png' });
     await clear();
 
+    const extra = await post('Earlier row in anchor A');
+    const onlyA = await post('Anchor A only');
+    const onlyB = await post('Anchor B only');
+    const duplicate = await post('Both anchor folds');
+    for (const item of [extra, onlyA, duplicate]) await act('stack.tag', item, { name: 'Anchor A', applied: true });
+    for (const item of [onlyB, duplicate]) await act('stack.tag', item, { name: 'Anchor B', applied: true });
+    const folds = page.locator('#things details[data-tag-fold="name:anchor a"], #things details[data-tag-fold="name:anchor b"]');
+    await folds.nth(1).waitFor();
+    const keys = await folds.evaluateAll(nodes => nodes.map(node => node.dataset.tagFold));
+    const anchorA = page.locator('#things details[data-tag-fold="' + keys[0] + '"]');
+    const anchorB = page.locator('#things details[data-tag-fold="' + keys[1] + '"]');
+    const followingOnly = keys[1] === 'name:anchor a' ? onlyA : onlyB;
+    const foldRow = (fold, item) => fold.locator('[data-tag-dossier="' + item.message_id + '"]');
+    const alternate = foldRow(anchorA, duplicate), pressed = foldRow(anchorB, duplicate);
+    const target = foldRow(anchorB, followingOnly);
+    await anchorA.locator(':scope > summary').click();
+    await anchorB.locator(':scope > summary').click();
+    await alternate.waitFor();
+    await pressed.waitFor();
+    await open(surviving.message_id).click();
+    const expectIds = async (items, label) => {
+      const ids = await selected.evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.tagDossier))].sort());
+      assert.deepEqual(ids, items.map(item => item.message_id).sort(), label);
+    };
+    const redrawPressed = async () => {
+      const summary = anchorB.locator(':scope > summary');
+      const old = await pressed.elementHandle();
+      await summary.click();
+      await pressed.waitFor({ state: 'detached' });
+      assert.equal(await alternate.getAttribute('aria-selected'), 'true');
+      await summary.click();
+      await pressed.waitFor();
+      assert.equal(await old.evaluate(node => node.isConnected), false);
+      await old.dispose();
+    };
+    await pressed.click({ modifiers: ['Shift'] });
+    await redrawPressed();
+    await target.click({ modifiers: ['Shift'] });
+    await expectIds([duplicate, followingOnly], 'Shift-click keeps the exact fold-qualified anchor');
+    await clear();
+
+    await pressed.focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await expectIds([duplicate, followingOnly], 'Shift-arrow starts in the pressed fold');
+    await redrawPressed();
+    await target.focus();
+    await page.keyboard.press('Shift+ArrowUp');
+    await expectIds([duplicate], 'Shift-arrow keeps its anchor after the fold redraw');
+    await clear();
+
     await archive(archiveLeft.message_id).click({ modifiers: ['Shift'] });
     await expectSelection(1);
     await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });

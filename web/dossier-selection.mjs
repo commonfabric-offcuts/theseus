@@ -35,21 +35,20 @@ export class DossierSelection {
     if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey) return;
     const el = this.target(event);
     if (!el) return;
-    const target = dossier(el);
+    const target = dossier(el), tree = this.tree(), rows = tree.list();
+    const row = rows.find(row => row.el === el);
     if (!event.shiftKey && (!event.metaKey || !this.ids.size)) {
       if (!event.metaKey) this.clear();
-      this.pressed = { ...target, el };
+      this.pressed = row?.key ?? null;
       return;
     }
-    consume(event);
-    const rows = this.tree().list();
-    const row = rows.find(row => row.el === el);
     if (!row) return;
-    if (event.shiftKey) this.range(target, el, this.pressed, rows);
+    consume(event);
+    if (event.shiftKey) this.range(target, row.key, this.pressed, rows);
     else this.toggle(target, rows);
-    this.pressed = { ...target, el };
+    this.pressed = row.key;
     this.keyboardAnchor = null;
-    this.tree().go(row);
+    tree.go(row);
   }
 
   key(event) {
@@ -60,35 +59,38 @@ export class DossierSelection {
     if (!arrow && !space) return false;
     const el = this.target(event);
     if (!el) return false;
-    const target = dossier(el), rows = this.tree().list();
+    const target = dossier(el), tree = this.tree(), rows = tree.list();
+    const row = rows.find(row => row.el === el);
+    if (!row) return false;
     consume(event);
     if (space) {
       if (!event.repeat) {
         this.toggle(target, rows);
-        this.pressed = { ...target, el };
+        this.pressed = row.key;
         this.keyboardAnchor = null;
       }
       return true;
     }
     const sectionRows = rows.filter(row => dossier(row.el)?.section === target.section);
-    const index = sectionRows.findIndex(row => row.el === el);
+    const index = sectionRows.indexOf(row);
     const next = sectionRows[index + (event.key === 'ArrowUp' ? -1 : 1)];
-    if (!next || index < 0) return true;
-    if (this.keyboardAnchor?.section !== target.section) this.keyboardAnchor = { ...target, el };
-    this.range(dossier(next.el), next.el, this.keyboardAnchor, rows);
-    this.tree().go(next);
+    if (!next) return true;
+    if (!sectionRows.some(row => row.key === this.keyboardAnchor)) this.keyboardAnchor = row.key;
+    this.range(dossier(next.el), next.key, this.keyboardAnchor, rows);
+    tree.go(next);
     return true;
   }
 
-  range(target, el, anchor, rows) {
-    const sectionRows = rows.filter(row => dossier(row.el)?.section === target.section).map(row => row.el);
-    const end = sectionRows.indexOf(el);
-    const start = anchor?.section === target.section
-      ? sectionRows.findIndex(row => row === anchor.el || !anchor.el.isConnected && dossier(row).id === anchor.id) : -1;
+  range(target, key, anchor, rows) {
+    // The same dossier can appear under two folds. A pressed tree row
+    // keeps its own place when the fold draws a new element.
+    const sectionRows = rows.filter(row => dossier(row.el)?.section === target.section);
+    const end = sectionRows.findIndex(row => row.key === key);
+    const start = sectionRows.findIndex(row => row.key === anchor);
     if (start < 0 || end < 0) return this.set(target.section, new Set([target.id]), rows);
     const span = sectionRows.slice(Math.min(start, end), Math.max(start, end) + 1);
     if (end < start) span.reverse();
-    this.set(target.section, new Set(span.map(row => dossier(row).id)), rows);
+    this.set(target.section, new Set(span.map(row => dossier(row.el).id)), rows);
   }
 
   toggle(target, rows) {
