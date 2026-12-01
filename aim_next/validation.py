@@ -229,6 +229,7 @@ VIEWS = {
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
     "dossier_archive": {"topic_id", "cursor", "limit"},
+    "dossier_selection": {"topic_id", "message_ids", "tag_name"},
     "dossier_tag_names": {"workspace_id", "message_id", "prefix", "limit", "cursor"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
