@@ -1,3 +1,9 @@
+// The rail's capture listener runs before its menu owners' click guards.
+const selectedMenuPresses = new WeakMap();
+export function followsRailMenuPress(row, event) {
+  return selectedMenuPresses.get(row)?.(event) ?? false;
+}
+
 // Shared doors for rail menus. A hold owns only its subsequent synthetic click;
 // moving, scrolling or lifting before the threshold leaves navigation alone.
 export function menuDoor(root, locate, open, {
@@ -6,7 +12,21 @@ export function menuDoor(root, locate, open, {
   let hold = null, timer = null, suppress = null, secondary = null;
   const cancel = () => { if (timer !== null) clock.clearTimeout(timer); timer = null; hold = null; };
   const samePointer = (press, event) => event.pointerId == null || event.pointerId === press.pointerId;
-  const show = (event, row, at) => { event.preventDefault(); event.stopPropagation(); cancel(); open(row, at); };
+  const followsContext = (row, event) => secondary?.contextMenu && secondary.row === row &&
+    samePointer(secondary, event) && event.button === 0 && event.detail > 0 && row.contains(event.target);
+  const show = (event, row, at) => {
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+    if (/^(contextmenu|keydown)$/.test(event.type) && row.getAttribute('aria-selected') === 'true') {
+      const request = new doc.defaultView.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
+      if (!row.dispatchEvent(request)) {
+        if (secondary?.row === row) selectedMenuPresses.set(row, click => followsContext(row, click));
+        return;
+      }
+    }
+    open(row, at);
+  };
   if (context) root.addEventListener('contextmenu', event => {
     const row = locate(event.target);
     if (!row) return;
@@ -50,11 +70,10 @@ export function menuDoor(root, locate, open, {
   for (const kind of ['pointercancel', 'scroll']) root.addEventListener(kind, () => { cancel(); secondary = null; }, true);
   root.addEventListener('click', event => {
     // WebKit can emit a primary click after the contextmenu from this mouse press.
-    const press = secondary;
+    const trailing = followsContext(secondary?.row, event);
+    if (secondary) selectedMenuPresses.delete(secondary.row);
     secondary = null;
-    const followsContext = press?.contextMenu && samePointer(press, event) &&
-      event.button === 0 && event.detail > 0 && press.row.contains(event.target);
-    if (followsContext || suppress?.contains(event.target)) {
+    if (trailing || suppress?.contains(event.target)) {
       event.preventDefault(); event.stopPropagation(); suppress = null;
     }
   }, true);

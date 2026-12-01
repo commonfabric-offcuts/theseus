@@ -5303,7 +5303,7 @@ async function initialize() {
       !registry.inline.editors.reply.unavailable,
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
-    unstar: star => stackFeed?.unstar(star) });
+    unstar: star => stackFeed?.unstar(star), rememberDossierUndo: undo => stackFeed?.remember(undo) });
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.

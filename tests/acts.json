@@ -32872,6 +32872,62 @@
     "native": "webkit-reading",
     "case": "item 738 applied source controls"
    }
+  },
+  {
+   "item": 243,
+   "act": "A selection result cannot open a menu for a changed set.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "this.selection.version === session.version && this.current(handles)",
+     "this.current(handles)"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 243,
+   "act": "The menu does not read more than the offered dossier batch limit.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "if (!ids.length || ids.length > limit || anchor.getAttribute('aria-selected') !== 'true')",
+     "if (!ids.length || anchor.getAttribute('aria-selected') !== 'true')"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 243,
+   "act": "The menu does not send more than the offered dossier batch limit.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "if (!session.current() || !targets.length || targets.length > limit) return;",
+     "if (!session.current() || !targets.length) return;"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 243,
+   "act": "Retry after a lost dossier batch response keeps the original envelope.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "const request = operation.request ??= {",
+     "const request = operation.request = {"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
   }
  ]
 }

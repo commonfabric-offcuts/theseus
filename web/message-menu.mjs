@@ -674,7 +674,7 @@ export function placeMessageOverlay(root, box, { at = null, sheet = false, win =
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', sheet = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
@@ -683,6 +683,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', s
   if (!items.length) return null;
   const root = element(doc, 'div', { className: 'message-menu-list' });
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
+  if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading }));
   let blockedPress = null;
   const blockedKeys = new Set();
   const bindAction = (button, item) => {

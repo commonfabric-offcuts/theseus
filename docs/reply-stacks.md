@@ -138,6 +138,15 @@ For a person, `tags` gives the reader's held tag names in the outcome with
 `requested_tag` gives the normalized key and display name when requested.
 Tags are personal to human readers. The view records no change.
 
+The things rail uses this read when a selected Open dossiers, Archived or
+Tags row receives a context-menu gesture. An answer belongs to the selection
+that requested it. The menu closes if a selected dossier leaves that section.
+It copies links in selection order. A mixed tag can be applied to the whole
+set, and a fully applied tag can be removed from the whole set. Before writing,
+the picker reads the revisions for the chosen tag. A batch refusal leaves
+the set unchanged in Core and offers an explicit choice after refreshing the
+remaining selection. One Undo uses the operation ID from the committed batch.
+
 `stack.batch_undo` (item 248) takes
 `target: {"topic_id": "t-…", "operation_id": "…"}`, empty args and the
 usual authority pair. The operation ID names the reader's committed

@@ -817,6 +817,9 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 .message-menu-list.dossier-tag-picker button[aria-pressed=true]{background:#254d3c;border-color:#7fb497;color:#f2fff5}
 .dossier-tag-chip::before{content:'✓';width:1em;flex:none;margin-right:.25em;visibility:hidden}
 .dossier-tag-chip[aria-pressed=true]::before{visibility:visible}
+.message-menu-list.dossier-tag-picker button[aria-pressed=mixed]{border-style:dashed}
+.dossier-tag-chip[aria-pressed=mixed]::before{content:'–';visibility:visible}
+.message-menu-list .menu-heading{padding:.36rem .85rem .48rem;border-bottom:1px solid var(--line);color:var(--muted);font-size:.78rem}
 .message-menu-list.dossier-tag-picker button.tag-match{border-color:#ded6d9}
 .dossier-tag-picker :is(input,button):focus-visible{outline:2px solid #e1cde4;outline-offset:2px}
 .dossier-tag-status{font-size:.82rem;line-height:1.45;color:#ddd7da}

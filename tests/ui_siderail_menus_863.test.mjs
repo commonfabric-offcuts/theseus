@@ -10,6 +10,7 @@ import { OutlineMenus, menuDoor } from '../web/outline-menus.mjs';
 import { outcomeMenuItems } from '../web/outcome-menu-items.mjs';
 import { GLYPH_NAMES } from '../web/glyphs.mjs';
 import { RailMenuCommands } from '../web/rail-menu-commands.mjs';
+import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
 import { routeKey, routeHref, parseRoute, TopicNavigation } from '../web/topic-navigation.mjs';
 import { consumeMenuRoute, dossierMenuRoute } from '../web/menu-route.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
@@ -535,4 +536,76 @@ test('a failed topic check reports why inside the menu and keeps unconfirmed act
     await menus.open(row);
     assert.deepEqual(settled, [[actions, words]]);
   }
+});
+
+function setMenuFixture(size = 2) {
+  const calls = [], listeners = new Set(), shown = [], notices = [];
+  const ids = Array.from({ length: size }, (_, index) => 'm-dossier-' + index);
+  const selection = { ids: new Set(ids), version: 1, limit: 100 };
+  const answer = { instance_id: 'instance', topic_id: 't-topic', items: ids.map(message_id => ({ message_id })), unavailable: [] };
+  const handles = { bootstrap: { instance_id: 'instance', actor: 'reader', authority: {
+    authority_id: 'authority', authority_epoch: 'epoch',
+  } }, topic: { id: 't-topic' }, view: async (...args) => { calls.push(args); return answer; }, menuChanged() {} };
+  const ownerDocument = {
+    addEventListener: (_kind, listener) => listeners.add(listener),
+    removeEventListener: (_kind, listener) => listeners.delete(listener),
+  };
+  const row = { isConnected: true, ownerDocument, getAttribute: () => 'true' };
+  const setMenu = new DossierSetMenu({ selection, handles: () => handles });
+  setMenu.menu = (session, state) => shown.push({ session, state });
+  setMenu.message = (words, button) => notices.push({ words, button });
+  return { setMenu, handles, row, shown, calls, answer, selection, ids, notices, listeners };
+}
+
+test('863 a set menu reads one bound selection and drops the answer when membership changes', async () => {
+  const f = setMenuFixture(), wait = deferred();
+  const view = f.handles.view;
+  f.handles.view = async (...args) => { await view(...args); return wait.promise; };
+  const opening = f.setMenu.open(f.row, null);
+  assert.equal(f.listeners.size, 1);
+  f.selection.ids.delete(f.ids[0]);
+  f.selection.version++;
+  wait.resolve(f.answer);
+  await opening;
+  assert.deepEqual(f.calls, [['dossier_selection', { topic_id: 't-topic', message_ids: f.ids }, 'foreground']]);
+  assert.equal(f.shown.length, 0, 'the old answer opens no menu');
+  assert.equal(f.listeners.size, 0);
+});
+
+test('863 the set menu admits 100 distinct targets and refuses 101 before a read or send', async () => {
+  for (const size of [100, 101]) {
+    const f = setMenuFixture(size), requests = [];
+    f.handles.api = { command: async envelope => {
+      requests.push(envelope);
+      return { instance_id: 'instance', operation_id: envelope.operation_id, kind: envelope.kind, status: 'committed',
+        recorded: true, result: { changed: false, changes: [] } };
+    } };
+    await f.setMenu.open(f.row, null);
+    assert.equal(f.calls.length, size === 100 ? 1 : 0);
+    const session = f.shown[0]?.session ?? { handles: f.handles, current: () => true };
+    await f.setMenu.batch(session, 'stack.trash', { trashed: true }, f.answer.items, 'trash');
+    assert.equal(requests.length, size === 100 ? 1 : 0);
+    if (size === 100) assert.deepEqual(requests[0].args.targets, f.answer.items);
+  }
+});
+
+test('863 loss of a batch response retains the exact request and one Undo uses its receipt', async () => {
+  const f = setMenuFixture(), requests = [];
+  f.handles.api = { command: async envelope => {
+    requests.push(structuredClone(envelope));
+    if (requests.length === 1) throw Error('connection lost');
+    return { instance_id: 'instance', operation_id: envelope.operation_id, kind: envelope.kind, status: 'committed',
+      recorded: true, result: { changed: true, changes: f.answer.items } };
+  } };
+  await f.setMenu.open(f.row, null);
+  await f.setMenu.batch(f.shown[0].session, 'stack.trash', { trashed: true }, f.answer.items, 'trash');
+  assert.equal(f.notices.at(-1).button.label, 'Retry');
+  await f.notices.at(-1).button.act();
+  assert.deepEqual(requests[0], requests[1]);
+  assert.equal(f.notices.at(-1).button.label, 'Undo');
+  const undo = f.notices.at(-1).button.act;
+  assert.equal(undo(), true);
+  assert.equal(undo(), false);
+  assert.equal(requests[2].kind, 'stack.batch_undo');
+  assert.equal(requests[2].target.operation_id, requests[0].operation_id);
 });
