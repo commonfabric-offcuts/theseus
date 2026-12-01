@@ -79,6 +79,10 @@ target must still match its recorded resulting revision and permissions.
 The forward and inverse commands use the regular operation receipt and
 the same authority expectation as other batch acts.
 
+Command-Z from a selected Notebook row uses the feed's Undo when its next
+entry is a Notebook batch. With an unrelated feed entry pending, the key
+continues to the ordinary Notebook Undo handler.
+
 ## On the right rail
 
 The side rail lists no Notebook (item 464): its outline holds the outcomes and

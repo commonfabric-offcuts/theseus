@@ -404,7 +404,7 @@ try {
     await page.locator(`#messages .reply-stack[data-stack="${archived.message_id}"]`).waitFor();
     report.observations.push({ surface: 'Archived', gesture: 'primary', restored: archived.message_id });
   }
-  {
+  for (const selectingNotebook of [false, true]) {
     const foldCard = page.locator(`#messages .message-card[data-id="${inFeed.message_id}"]`);
     const readFold = async () => (await view('topic_messages', { message_ids: [inFeed.message_id] })).items[0].acts.folded;
     const readPage = () => control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: notebookToDelete } });
@@ -423,21 +423,35 @@ try {
     assert.equal(remove.request.args.deleted, true);
     await deleteRow.waitFor({ state: 'detached' });
     assert.equal(await rail.locator('[aria-selected=true]').count(), 0);
-    await page.locator(cases[1].selector).focus();
+    if (selectingNotebook) {
+      await rail.locator('a[data-page-id]').first().focus();
+      await page.keyboard.press('Shift+ArrowDown');
+      assert.equal(await rail.locator('a[data-page-id][aria-selected=true]').count(), 2);
+      assert.equal(await rail.locator('a[data-page-id][aria-selected=true]:focus').count(), 1);
+    } else {
+      await page.locator(cases[1].selector).focus();
+    }
     const restored = await commandAfter(() => page.keyboard.press('Meta+z'),
       request => ['memory.delete', 'message.fold'].includes(request.kind));
-    assert.equal(restored.request.kind, 'memory.delete', 'an unselected Notebook row dispatches to Notebook Undo');
+    const kind = selectingNotebook ? 'selected' : 'idle';
+    assert.equal(restored.request.kind, 'memory.delete', `the ${kind} Notebook row dispatches to Notebook Undo`);
     assert.equal(restored.request.target.item_id, notebookToDelete);
     assert.equal(restored.request.args.deleted, false);
     assert.equal(await readFold(), true, 'Notebook Undo leaves the earlier feed fold alone');
     assert.equal((await readPage()).body, 'These words return.');
     await sheet.waitFor();
-    await page.keyboard.press('Escape');
+    if (selectingNotebook) await sheet.getByRole('button', { name: 'Close, keeping your writing' }).click();
+    else await page.keyboard.press('Escape');
     await sheet.waitFor({ state: 'hidden' });
+    if (await rail.getAttribute('aria-multiselectable') === 'true') {
+      await rail.locator('a[data-page-id][aria-selected=true]').first().focus();
+      await page.keyboard.press('Escape');
+      assert.equal(await rail.getAttribute('aria-multiselectable'), null);
+    }
     await foldCard.focus();
     await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
     assert.equal(await readFold(), false, 'the feed can still undo its own fold');
-    report.observations.push({ surface: 'Idle Notebook Undo',
+    report.observations.push({ surface: selectingNotebook ? 'Selected Notebook Undo' : 'Idle Notebook Undo',
       gesture: 'native delete then rail Undo restores the page before the earlier feed fold' });
   }
   assert.deepEqual(selections, [], 'ordinary menus and navigation never read a selection');

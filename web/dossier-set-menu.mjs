@@ -252,7 +252,7 @@ export class DossierSetMenu {
       this.send(handles, { kind: notebook ? 'memory.batch_undo' : 'stack.batch_undo',
         target: { topic_id: handles.topic.id, operation_id }, args: {} });
       return false;
-    }, { ready });
+    }, { ready, kind: notebook ? 'memory.batch' : 'stack.batch' });
     this.message(`Changed ${(notebook ? pageCount : dossierCount)(count)}.`, undo && { label: 'Undo', act: undo });
   }
 

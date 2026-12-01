@@ -626,6 +626,7 @@ function dossierUndoFixture() {
   Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
   f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
   f.handles.undoFeed = () => feed.undo();
+  f.handles.undoNotebookBatch = () => feed.undoNotebookBatch();
   f.handles.api = { command: async request => {
     actions.push(request);
     return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
@@ -681,10 +682,14 @@ test('863 a rail keyboard Undo takes a newer ordinary fold before an older dossi
 
 const notebookUndoRow = { dataset: { pageId: 'n-surviving-page' }, matches: selector => selector === 'a[data-page-id]' };
 
-test('863 an unselected Notebook row keeps keyboard Undo available with an older feed fold', () => {
-  for (const section of [null, 'open']) {
+test('863 a Notebook row keeps keyboard Undo available with an older feed fold', () => {
+  for (const section of [null, 'open', 'notebook']) {
     const f = dossierUndoFixture();
     if (!section) f.selection.ids.clear();
+    if (section === 'notebook') {
+      f.selection.section = section;
+      f.selection.ids = new Set([notebookUndoRow.dataset.pageId]);
+    }
     f.fold();
     const event = f.railUndo(notebookUndoRow);
     assert.equal(event.defaultPrevented, false, `Notebook Undo receives the event with selection in ${section ?? 'no section'}`);

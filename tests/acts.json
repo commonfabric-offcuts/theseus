@@ -32959,12 +32959,12 @@
   },
   {
    "item": 243,
-   "act": "An unselected Notebook row leaves Undo to the Notebook when a feed fold is waiting.",
+   "act": "Notebook rows leave Undo to the Notebook when a feed fold is waiting.",
    "break": [
     [
      "web/things-rail.mjs",
-     "if (!this.dossierSelection?.has(row.el) ||",
-     "if (!this.dossierSelection ||"
+     "if (this.dossierSelection.section === 'notebook') return this.handles?.undoNotebookBatch?.() ?? false;",
+     "if (this.dossierSelection.section === 'notebook') return this.handles?.undoFeed?.() ?? false;"
     ]
    ],
    "check": {
