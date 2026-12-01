@@ -349,24 +349,30 @@ export class WorkThroughPage {
     holdings.append(summary, this.holdings);
 
     this.hits = [];
-    this.hoverPoint = null;
+    this.pointerPoint = null;
     this.itemTitles = new Map();
     this.itemNotes = new Map();
     this.canvas.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch') return;
-      this.hoverPoint = { clientX: event.clientX, clientY: event.clientY };
-      this.pointAt(this.hoverPoint);
+      const { clientX, clientY } = event;
+      const previous = this.pointerPoint;
+      // WebKit can send a mouse move at the touch point after a tap scrolls.
+      if (previous?.tap && previous.clientX === clientX && previous.clientY === clientY) return;
+      this.pointerPoint = { clientX, clientY };
+      this.pointAt(this.pointerPoint);
     });
     this.canvas.addEventListener('pointerleave', event => {
-      if (event.pointerType === 'touch') return;
-      this.hoverPoint = null;
+      if (event.pointerType === 'touch' || this.pointerPoint?.tap) return;
+      this.pointerPoint = null;
       this.selectBall(null);
     });
     this.canvas.addEventListener('pointerdown', event => {
       this.touchTap = event.pointerType === 'touch';
     });
     this.canvas.addEventListener('click', event => {
-      if (this.touchTap) this.hoverPoint = null;
+      if (this.touchTap) {
+        this.pointerPoint = { clientX: event.clientX, clientY: event.clientY, tap: true };
+      }
       this.pointAt(event, 14);
       if (this.touchTap && this.selected) this.detail.scrollIntoView({ block: 'nearest' });
       this.touchTap = false;
@@ -395,7 +401,7 @@ export class WorkThroughPage {
   }
 
   pause() {
-    this.hoverPoint = null;
+    this.pointerPoint = null;
     this.selectBall(null);
     clearTimeout(this.timer);
     this.reading?.abort();
@@ -422,7 +428,7 @@ export class WorkThroughPage {
     this.members.clear();
     this.choices = null;
     this.counts = {};
-    this.hoverPoint = null;
+    this.pointerPoint = null;
     this.selectBall(null);
     this.itemTitles.clear();
     this.itemNotes.clear();
@@ -839,7 +845,7 @@ export class WorkThroughPage {
     const hit = (kind, id, point, radius) => this.hits.push({ kind, id, ...point, radius });
     runBalls(ctx, this.run, positions, boxes, tops, compact ? 7 : 8, this.counts, theme, hit, this.motion.matches);
     writingBalls(ctx, this.run, boxes, theme, hit);
-    if (this.hoverPoint) this.pointAt(this.hoverPoint);
+    if (this.pointerPoint && !this.pointerPoint.tap) this.pointAt(this.pointerPoint);
     this.showDetail();
     this.showReading(positions, trayCounts);
     const description = descriptions.join('. ');
