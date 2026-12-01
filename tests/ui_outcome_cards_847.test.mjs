@@ -45,7 +45,7 @@ function railFixture(t) {
   return { doc, node, parts, done, host, cards, calls, queue, opened, rail, item, page, ids };
 }
 
-test('847 cards use the actual outline rows, held order, CSS filter, marks and native link destinations', async t => {
+test('847 cards use the retained topic rows, held order, marks and native link destinations', async t => {
   const f = railFixture(t), a=f.item('a',3,{unread:2,asks:[{actor_id:'reader',message_id:'q'}]}), b=f.item('b',2);
   f.queue.push(f.page([a,b])); await f.rail.load();
   assert.deepEqual(f.ids(), ['a','b']); assert.equal(f.calls.length,1); assert.equal(f.calls[0].build,false);
@@ -61,8 +61,8 @@ test('847 cards use the actual outline rows, held order, CSS filter, marks and n
   f.rail.pointed=true;f.queue.push(f.page([f.item('b',4),a]));await f.rail.load();
   assert.deepEqual(f.ids(),['a','b'],'the cards follow the rows actually held under the pointer');
   f.rail.pointed=false;f.rail.paint();assert.deepEqual(f.ids(),['b','a']);
-  f.rail.links.get('b').cssHidden=true;f.cards.paint(f.rail.presentation());assert.deepEqual(f.ids(),['a'],'the outline filter is the only visibility rule');
-  f.done.details.cssHidden=true;f.cards.paint(f.rail.presentation());assert.equal(f.host.querySelectorAll('.outcome-topic-toggle').filter(n=>!n.hidden).length,0);
+  f.rail.links.get('b').cssHidden=true;f.cards.paint(f.rail.presentation());assert.deepEqual(f.ids(),['b','a'],'the page keeps rows hidden by the outline filter');
+  f.done.details.cssHidden=true;f.cards.paint(f.rail.presentation());assert.equal(f.host.querySelectorAll('.outcome-topic-toggle').filter(n=>!n.hidden).length,1);
 });
 
 test('847 paging, group folds, failures and Retry belong to the same rail', async t => {
@@ -80,12 +80,12 @@ test('847 paging, group folds, failures and Retry belong to the same rail', asyn
   f.queue.push(f.page([a]));await f.cards.retry.onclick();assert.deepEqual(f.ids(),['a']);assert.equal(f.cards.notice.hidden,true);
 });
 
-test('847 outline publishes only this outcome and clears its projection on fold, filter or denial', t => {
+test('847 outline publishes the current outcome through fold and filter, and clears it on denial', t => {
   const f=railFixture(t), seen=[], outcome={rail:f.rail,li:{hidden:false},topics:{hidden:false}};
   const outline=Object.assign(Object.create(OutlineRail.prototype),{outcomes:new Map([['w',outcome]]),handles:{route:{kind:'workspace'},workspaceId:'w',readable:()=>true,outcomeTopics:rail=>seen.push(rail)}});
   const values=f.rail.presentation();f.rail.presentation=()=>values;
   outline.publishTopics();assert.equal(seen.at(-1),values);
-  for(const part of [outcome.li,outcome.topics]) {part.hidden=true;outline.publishTopics();assert.equal(seen.at(-1)===null,true);part.hidden=false;}
+  for(const part of [outcome.li,outcome.topics]) {part.hidden=true;outline.publishTopics();assert.equal(seen.at(-1),values);part.hidden=false;}
   outline.handles.readable=()=>false;outline.publishTopics();assert.equal(seen.at(-1)===null,true);
   outline.handles.route={kind:'topic'};const n=seen.length;outline.publishTopics();assert.equal(seen.length,n);
 });

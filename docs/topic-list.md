@@ -133,6 +133,8 @@ commit. Whether each line is open is kept for the person on this browser
 In the outline beside a topic or a Conversation, an outcome's Build topics are
 not among its open topics, since the right rail shows them; Done, one is in
 the Done line as any topic is (docs/rails.md).
+Folding the outcome in the outline or using the outline’s New or Waiting filter
+leaves the outcome page’s topic cards and Topics count in place.
 
 Once the reader has moved topics with ⌘↑ and ⌘↓, each list shows them in
 the reader's own order, which every list read carries (`order`), and a topic
