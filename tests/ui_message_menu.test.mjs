@@ -4,7 +4,7 @@
 // tests/links_native.mjs press it in a real browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openMessageMenu, sayOn, copyText } from '../web/message-menu.mjs';
+import { openMessageMenu, sayOn, copyText, copyLinkWithNotice } from '../web/message-menu.mjs';
 import { copyKey, selectAllKey } from '../web/writing-input.mjs';
 import { Element, miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -154,6 +154,34 @@ test('copying answers whether the words are on the clipboard', async () => {
   assert.deepEqual(written, ['https://a.example/?topic=t&message=m']);
   assert.equal(await copyText('x', { clipboard: { writeText: async () => { throw Error('NotAllowedError'); } } }), false);
   assert.equal(await copyText('x', {}), false, 'no clipboard here');
+});
+
+test('a quiet link retry clears its refusal and preserves newer status', async () => {
+  const line = { firstChild: null }, link = 'https://fixture.example/?workspace=w';
+  const notice = textContent => { line.firstChild = textContent ? { nodeType: 3, textContent } : null; };
+  const write = (copy, url = link) => copyLinkWithNotice(url, { line, notice, copy });
+  await write(async () => false);
+  const refused = line.firstChild;
+  assert.ok(refused.textContent.endsWith(link));
+  await write(async () => true, 'https://fixture.example/?workspace=other');
+  assert.equal(line.firstChild, refused);
+  await write(async () => true);
+  assert.equal(line.firstChild, null);
+
+  await write(async () => false);
+  let succeed;
+  const retry = write(() => new Promise(resolve => { succeed = resolve; }));
+  notice('A different action failed.');
+  succeed(true);
+  await retry;
+  assert.equal(line.firstChild.textContent, 'A different action failed.');
+
+  let fail;
+  const first = write(() => new Promise(resolve => { fail = resolve; }));
+  await write(async () => true);
+  fail(false);
+  await first;
+  assert.equal(line.firstChild.textContent, 'A different action failed.');
 });
 
 test('a pointer rail menu confirms the same buttons without moving focus or accepting a pending press', () => {

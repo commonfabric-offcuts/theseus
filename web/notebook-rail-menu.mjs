@@ -2,15 +2,15 @@ import { notebookMenuItems } from './notebook-page.mjs';
 import { notebookActionEnvelope } from './notebook-writing.mjs';
 import { notebookSheetMenuItems } from './notebook-sheet.mjs';
 import { pageLink } from './links.mjs';
-import { copyText } from './message-menu.mjs';
+import { copyText, copyLinkWithNotice } from './message-menu.mjs';
 import { copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 
 // The rail borrows the actual page list. Metadata suffices to draw an unopened
 // page's choices; only an explicit choice may ask the sheet to open its writer.
 export class NotebookRailMenu {
-  constructor({ loaded, open, layout, mode, current, changed, notice, copy = copyText, show = openNotebookMenu }) {
-    Object.assign(this, { loaded, open, layout, mode, current, changed, notice, copy, show });
+  constructor({ loaded, open, layout, mode, current, changed, notice, noticeLine, copy = copyText, show = openNotebookMenu }) {
+    Object.assign(this, { loaded, open, layout, mode, current, changed, notice, noticeLine, copy, show });
   }
   items(source, choose, doc) {
     const id = source.source_ref.id, loaded = this.loaded(id);
@@ -48,8 +48,9 @@ export class NotebookRailMenu {
       if (this.current(handles)) { this.notice('Saved.'); this.changed(); } return;
     }
     if (key === 'copy') {
-      const link = pageLink(source.owner_scope, id), copied = await this.copy(link);
-      if (!copied && this.current(handles)) this.notice(`The link could not be copied here: ${link}`);
+      const link = pageLink(source.owner_scope, id), line = this.noticeLine?.();
+      await copyLinkWithNotice(link, { copy: text => this.copy(text), line, notice: words => this.notice(words), selectionHint: false,
+        current: () => this.current(handles) && this.noticeLine?.() === line });
       return;
     }
     // Opening may wait for reading/recovery. A departed run cannot invoke a

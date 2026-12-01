@@ -846,3 +846,19 @@ export function copySelectedText(event, text) {
 export async function copyText(text, nav = globalThis.navigator) {
   try { await nav.clipboard.writeText(text); return true; } catch { return false; }
 }
+
+const linkCopies = new WeakMap();
+
+export async function copyLinkWithNotice(link, { copy = copyText, line, notice, current = () => true, selectionHint = true }) {
+  const refusal = 'The link could not be copied here' +
+    (selectionHint ? '. Select it to copy it: ' : ': ') + link;
+  const previous = line?.firstChild;
+  const attempt = {};
+  if (line) linkCopies.set(line, attempt);
+  const copied = await copy(link);
+  if (!current() || line && linkCopies.get(line) !== attempt) return false;
+  if (!copied) notice(refusal);
+  // The same text node must still belong to the line after the clipboard answers.
+  else if (previous?.nodeType === 3 && previous.textContent === refusal && line.firstChild === previous) notice('');
+  return copied;
+}

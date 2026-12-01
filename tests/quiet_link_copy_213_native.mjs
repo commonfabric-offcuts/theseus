@@ -89,6 +89,10 @@ try {
         [...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE)?.textContent);
       assert.equal(refusal, 'The link could not be copied here. Select it to copy it: ' + outcomeLink);
       checks.push({ name: 'clipboard refusal', link: outcomeLink, refusal });
+      await page.evaluate(() => { window.refuseLinkCopy = false; });
+      await press(outcomeMenu);
+      await copy('outcome retry', outcomeLink);
+      assert.equal(await page.locator('#app-status').isVisible(), false, 'successful outcome retry clears its refusal');
 
       await open(topicLink);
       if (phone) await press(page.locator('#rail-open'));
@@ -96,17 +100,35 @@ try {
       const disclosure = rail.locator('.ol-disclosure');
       await disclosure.waitFor();
       if (await disclosure.getAttribute('aria-expanded') === 'false') await press(disclosure);
-      for (const [name, selector, link] of [
+      const railLinks = [
         ['outcome rail', '.ol-name', outcomeLink],
         ['topic rail', `a[data-topic-id="${topic}"]`, topicLink],
         ['dossier rail', `.ol-dossier[data-dossier-id="${root}"]`, messageLink(root)],
-      ]) {
+      ];
+      const openRailMenu = async selector => {
         const row = rail.locator(selector);
         await row.waitFor();
         await row.focus();
         await page.keyboard.press('Shift+F10');
+      };
+      for (const [name, selector, link] of railLinks) {
+        await openRailMenu(selector);
         await copy(name, link);
       }
+      const railRefusal = page.locator('#outline .notice:visible').filter({ hasText: /The link could not be copied here/ });
+      await page.evaluate(() => { window.refuseLinkCopy = true; });
+      await openRailMenu('.ol-name');
+      await press(menuItem());
+      await railRefusal.waitFor();
+      const refused = await railRefusal.textContent();
+      assert.ok(refused.endsWith(outcomeLink));
+      await page.evaluate(() => { window.refuseLinkCopy = false; });
+      await openRailMenu(railLinks[1][1]);
+      await copy('other URL leaves the refusal', topicLink);
+      assert.equal(await railRefusal.textContent(), refused);
+      await openRailMenu('.ol-name');
+      await copy('Outline retry', outcomeLink);
+      assert.equal(await railRefusal.count(), 0, 'successful Outline retry clears its refusal');
 
       const readerMenu = () => page.locator('#reader-menu');
       await open(messageLink(message));
