@@ -21,15 +21,15 @@ class PipelineEventsCase(PipelineCase):
     def window(self, start=100, end=400, **args):
         return self.read(window={"from_ms": start, "until_ms": end}, **args)
 
-    def start(self, *numbers):
+    def start(self, *numbers, topic="build-one"):
         return self.committed(self.command("pipeline.piece_start", {
-            "numbers": list(numbers), "topic_id": "build-one", "stage_id": "build", "size": "small",
+            "numbers": list(numbers), "topic_id": topic, "stage_id": "build", "size": "small",
         }, {"workspace_id": "w1"}))["piece_id"]
 
-    def enter(self, piece, stage, outcome, round_number=1):
+    def enter(self, piece, stage, outcome, round_number=1, actor="owner"):
         return self.committed(self.command("pipeline.stage_enter", {
             "stage_id": stage, "left_outcome": outcome, "round": round_number,
-        }, {"piece_id": piece}))
+        }, {"piece_id": piece}, actor=actor))
 
     def test_window_and_cursor_merge_placements_stage_rounds_and_release_members(self):
         with patch("aim_next.pipeline._now_ms", return_value=100):
@@ -81,6 +81,31 @@ class PipelineEventsCase(PipelineCase):
         self.assertEqual([(row["kind"], row["items"]) for row in page["items"]],
                          [("filed", [second]), ("wait", [number])])
         self.assertEqual(self.read(cursor=page["cursor"])["items"], [])
+
+    def test_same_millisecond_drop_and_stage_transition_use_their_commit_order(self):
+        self.build_topic("build-two")
+        for drop_first, topic in ((True, "build-one"), (False, "build-two")):
+            with self.subTest(drop_first=drop_first):
+                with patch("aim_next.pipeline._now_ms", return_value=100):
+                    stays = self.add("Stays underway", section="now")
+                    drops = self.add("Drops from the piece", section="now")
+                    piece = self.start(stays, drops, topic=topic)
+                    self.enter(piece, "review", "passed")
+                with patch("aim_next.pipeline._now_ms", return_value=200):
+                    if drop_first:
+                        self.committed(self.move(drops, section="dropped", underway_confirmed=True))
+                    self.enter(piece, "wait", "approved", actor="agent-a")
+                    before = self.window(start=200, end=201)
+                    if not drop_first:
+                        self.committed(self.move(drops, section="dropped", underway_confirmed=True))
+                with patch("aim_next.pipeline._now_ms", return_value=201):
+                    self.enter(piece, "build", "passed", actor="owner")
+                    self.enter(piece, "review", "passed", actor="agent-a")
+                events = [event for event in self.window(start=200, end=201)["items"] if event["piece_id"] == piece]
+                expected = [stays] if drop_first else [stays, drops]
+                self.assertEqual([(event["kind"], event["items"]) for event in events],
+                                 [("review", expected), ("wait", expected)])
+                self.assertEqual(events, [event for event in before["items"] if event["piece_id"] == piece])
 
     def test_visibility_scope_and_input_bounds(self):
         source = self.post("Private fixture passage", actor="owner", whisper=True, addressees=["agent-b"])

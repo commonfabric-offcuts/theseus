@@ -68,6 +68,9 @@ position in its own source. A cursor advances only the
 sources whose events it returned. Review decisions use the sequence of
 the next stage entry, recorded in the same act as the decision, so a
 decision can arrive after the cursor has passed the start of its round.
+When a member drops in the same millisecond as a stage transition, the
+view compares the existing operation receipts' pipeline revisions to
+determine whether the member was present at the transition.
 The view projects only pipeline facts. It leaves out source passages,
 private links, and stage notes. A release appears when it names an item
 in this outcome with release shipping enabled. It includes only that
@@ -76,8 +79,9 @@ outcome's item numbers in the release record's order.
 Each source returns at most one page plus a lookahead. The existing
 outcome and stage indexes scope the queries. Filtering and sorting a
 window can still visit the selected outcome's older rows because those
-indexes do not lead with the event timestamp. The read adds no index,
-table or per-act write.
+indexes do not lead with the event timestamp. A tied drop can also
+visit older receipts by the actors who entered the stage or moved the
+item. The read adds no index, table or per-act write.
 
 ## Adding an item
 

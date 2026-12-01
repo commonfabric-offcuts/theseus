@@ -23,7 +23,7 @@ PLACEMENT_ROWS = """
 
 STAGES = """
     SELECT e.seq, {position} AS position, {step} AS step, {time} AS ms, {by} AS by, e.stage_id AS kind, e.round,
-           e.left_outcome, e.piece_id, p.topic_id
+           e.left_outcome, e.workspace_id, e.piece_id, p.topic_id
     FROM pipeline_stage_entries e INDEXED BY {index}
     JOIN pipeline_pieces p ON p.id=e.piece_id AND p.kind='piece'
     {join}
@@ -99,6 +99,55 @@ def _key(row):
     return row["position"], row["step"]
 
 
+def _entry_revision(db, entry):
+    # These commands each enter one stage for this piece. Pair the actor's
+    # entries and committed receipts in reverse order, including the start.
+    receipt = db.execute(
+        "SELECT json_extract(o.outcome,'$.result.pipeline_revision') AS revision "
+        "FROM pipeline_stage_entries e CROSS JOIN operations o "
+        "WHERE e.seq=? AND o.actor_id=e.entered_by "
+        "AND o.kind IN ('pipeline.piece_start','pipeline.stage_enter') "
+        "AND json_extract(o.outcome,'$.result.piece_id')=e.piece_id "
+        "ORDER BY revision DESC LIMIT 1 OFFSET ("
+        "SELECT count(*) FROM pipeline_stage_entries later "
+        "JOIN pipeline_stage_entries here ON here.seq=? AND later.piece_id=here.piece_id "
+        "WHERE later.seq>here.seq AND later.entered_by=here.entered_by)", (entry, entry)).fetchone()
+    return receipt[0] if receipt else None
+
+
+def _same_ms_drops(db, row, numbers):
+    # A move receipt names its placement event. Compare the revisions in
+    # the same outcome, and fence out any drop from an earlier piece.
+    start = db.execute("SELECT min(seq) FROM pipeline_stage_entries WHERE piece_id=?", (row["piece_id"],)).fetchone()[0]
+    started = _entry_revision(db, start)
+    entered = _entry_revision(db, row["position"])
+    if started is None or entered is None or started == entered:
+        return set()
+    return {r[0] for r in db.execute(
+        "SELECT DISTINCT e.number FROM json_each(?) member "
+        "CROSS JOIN pipeline_events e ON e.workspace_id=? AND e.number=member.value "
+        "WHERE e.ms=? AND e.kind='moved' "
+        "AND json_extract(e.payload,'$.after.section')='dropped' "
+        "AND json_extract(e.payload,'$.before.section') IS NOT 'dropped' "
+        "AND EXISTS (SELECT 1 FROM operations o "
+        "WHERE o.actor_id=e.by AND o.kind='pipeline.item_move' "
+        "AND json_extract(o.outcome,'$.result.event')=e.seq "
+        "AND json_extract(o.outcome,'$.result.pipeline_revision')>? "
+        "AND json_extract(o.outcome,'$.result.pipeline_revision')<?)",
+        (_json(numbers), row["workspace_id"], row["ms"], started, entered))}
+
+
+def _members_at(db, row):
+    members = db.execute(
+        "SELECT number,left_ms,left_reason FROM pipeline_piece_members "
+        "WHERE piece_id=? AND (left_ms IS NULL OR left_ms>=?) ORDER BY rowid",
+        (row["piece_id"], row["ms"])).fetchall()
+    tied = [member["number"] for member in members
+            if member["left_ms"] == row["ms"] and member["left_reason"] == "dropped"]
+    dropped = _same_ms_drops(db, row, tied) if tied else ()
+    return [member["number"] for member in members if member["number"] not in dropped]
+
+
 def _event(db, row, rank):
     event = {"id": "%d:%d" % (rank, row["seq"]), "ms": row["ms"]}
     if rank == 0:
@@ -109,11 +158,8 @@ def _event(db, row, rank):
     if rank == 2:
         return dict(event, kind="release", release=row["release"], deployed_ms=row["deployed_ms"],
                     items=json.loads(row["items"]))
-    items = [each[0] for each in db.execute(
-        "SELECT number FROM pipeline_piece_members WHERE piece_id=? AND (left_ms IS NULL OR left_ms>=?) ORDER BY rowid",
-        (row["piece_id"], row["ms"]))]
     event.update(kind=row["kind"], by=row["by"], piece_id=row["piece_id"], topic_id=row["topic_id"],
-                 round=row["round"], items=items)
+                 round=row["round"], items=_members_at(db, row))
     if row["kind"] == "review":
         event["outcome"] = "approved" if row["left_outcome"] == "approved" else "held"
     return event
