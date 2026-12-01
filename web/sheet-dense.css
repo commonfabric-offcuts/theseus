@@ -71,10 +71,8 @@ dialog.composer-home[open]:not(.notebook-mode){
   .sheet-dossier article :is(.message-preview, .message-preview-cue){display:block}
   .sheet-dossier article>.message-reactions:has(>.reaction-first:only-child){display:flex}
   .sheet-dossier article>.message-reactions>.reaction-first{display:inline-flex}
+  /* Keep the invite's space so a pointer crossing a card cannot move the scroll position. */
   @media(min-width:761px) and (hover:hover) and (pointer:fine){
-    .sheet-dossier article:not(:hover,:focus-within)>.message-reactions:has(>.reaction-first:only-child){
-      height:0;margin:0;overflow:clip
-    }
     .sheet-dossier article:not(:hover,:focus-within)>.message-reactions>.reaction-first{opacity:0;pointer-events:none}
   }
   @media(max-width:760px),(pointer:coarse){

@@ -143,8 +143,10 @@ async function verify(page, facts, key, scenario) {
       await sheet.getByRole('tab', { name: 'Conversation', exact: true }).hover();
       await chip.waitFor({ state: 'attached' });
       assert.equal(await chip.evaluate(node => getComputedStyle(node).opacity), '0');
+      const restingHeight = (await card.boundingBox()).height;
       await card.hover();
       assert.ok(await chip.evaluate(node => Number(getComputedStyle(node).opacity) > 0));
+      assert.equal((await card.boundingBox()).height, restingHeight, 'revealing the invite does not resize its card');
       await sheet.getByRole('tab', { name: 'Conversation', exact: true }).hover();
       await card.focus();
       await page.keyboard.press(key.startsWith('webkit-') ? 'Alt+Tab' : 'Tab');
