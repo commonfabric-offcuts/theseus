@@ -1,5 +1,7 @@
 // The outline's visual fold, never a second topic list. TopicRail retains
 // every link, its marks, order and navigation; the keyboard tree retains reach.
+import { revealTopicGroup } from './topic-navigation.mjs';
+
 export const TOPICS_AT_REST = 7;
 const REST_MS = 250, REST_DISTANCE = 6;
 const MODIFIERS = new Set(['Alt', 'Control', 'Meta', 'Shift']);
@@ -148,7 +150,7 @@ export class RailTopicFold {
     const current = this.area.querySelector('a[aria-current=page]');
     const group = current?.closest('details.topic-group');
     // A selected Done/Archived row must not remain behind its disclosure.
-    if (group && !group.open) group.open = true;
+    revealTopicGroup(group);
     const all = [...this.host.children].filter(node => node.matches('a[data-topic-id]'));
     const boxes = new Map();
     let count = 0;

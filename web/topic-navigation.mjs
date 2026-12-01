@@ -339,6 +339,16 @@ export class TopicNavigation {
   }
 }
 
+const localGroupReveals = new WeakSet();
+
+// Reveal the already drawn current topic when the outline displays it or
+// takes the keys. The queued toggle still lets the tree update its rows.
+export function revealTopicGroup(group) {
+  if (!group || group.open) return;
+  localGroupReveals.add(group);
+  group.open = true;
+}
+
 // The topic list: the topics neither done nor archived, then a "Done (N)" line
 // and an "Archived (N)" line that each open to list theirs. Whether each line
 // is open is kept per person on this browser; a closed one is not read.
@@ -362,9 +372,10 @@ export class TopicRail {
       // list read before reads again with the others. The person asked for
       // it, so it shows at once, under the pointer that opened it too.
       list.details.addEventListener('toggle', () => {
-        this.keep(name, list.details.open);
+        const revealed = localGroupReveals.delete(list.details) && list.details.open;
+        if (!revealed) this.keep(name, list.details.open);
         this.paint(true);
-        if (list.details.open && !list.reading) this.load(list.pages.started ? false : list, true);
+        if (!revealed && list.details.open && !list.reading) this.load(list.pages.started ? false : list, true);
       });
     }
     if (reader) {

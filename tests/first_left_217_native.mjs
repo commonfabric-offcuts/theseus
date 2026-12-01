@@ -9,14 +9,16 @@ const [output, engine] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 await mkdir(output, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['aim.css', 'panes.mjs', 'stack-feed.mjs', 'pane-keys.mjs', 'interaction-guide.mjs']);
+const build = pencilBuild(['aim.css', 'panes.mjs', 'stack-feed.mjs', 'pane-keys.mjs', 'interaction-guide.mjs',
+  'outline-rail.mjs', 'topic-navigation.mjs']);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const cases = [
+  { width: 1280, theme: 'light', group: 'done' }, { width: 1280, theme: 'dark', group: 'archived' },
   { width: 1280, theme: 'light' }, { width: 1280, theme: 'dark' },
   { width: 390, theme: 'light' }, { width: 390, theme: 'dark' },
-].map(sample => ({ ...sample, topic: `first-left-${sample.width}-${sample.theme}` }));
-const report = { engine, build, cases: [] };
+].map(sample => ({ ...sample, topic: `first-left-${sample.width}-${sample.theme}${sample.group ? '-' + sample.group : ''}` }));
+const report = { engine, build, cases: [], groupCrossings: [] };
 let browser, page;
 
 try {
@@ -33,17 +35,27 @@ try {
       post_args: { divergence_reason: 'Separate survey dossier for keyboard reading' } });
     sample.reply = await post('reply', { reply_to: sample.root, reply_without_quote: 'The full survey is relevant',
       addressees: [facts.actor], body: 'The riverbank is marked for a second visit.', read: true });
+    if (sample.group) {
+      const result = await control({ method: 'topic_state', operation_id: `217-${sample.topic}-state`,
+        topic_id: sample.topic, args: sample.group === 'done' ? { state: 'done' } : { archived: true } });
+      assert.equal(result.status, 'committed');
+    }
   }
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const { width, theme, topic, root, reply } of cases) {
-    const name = `${engine}-${width}-${theme}`;
+  for (const { width, theme, topic, root, reply, group } of cases) {
+    const name = `${engine}-${width}-${theme}${group ? '-' + group : ''}`;
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme,
       reducedMotion: 'reduce', hasTouch: width === 390 });
     page = await context.newPage();
     const pageErrors = [], requests = [];
     page.on('pageerror', error => pageErrors.push(error.message));
+    const readList = request => {
+      if (new URL(request.url()).pathname !== '/api/view') return null;
+      const data = request.postDataJSON();
+      return data?.name === 'workspace_topics' ? data.args : null;
+    };
     page.on('request', request => {
-      if (!/\/api\/(view|command)$/.test(request.url())) return;
+      if (!/\/api\/(view|command)$/.test(new URL(request.url()).pathname)) return;
       const data = request.postDataJSON();
       if (data?.name === 'workspace_topics' || data?.kind === 'stack.level') requests.push(data.name ?? data.kind);
     });
@@ -55,10 +67,13 @@ try {
     const toggle = stack.locator(':scope > .stack-toggle');
     const card = stack.locator(`.message-card[data-id="${reply}"]`);
     const current = page.locator(`#outline a[data-topic-id="${topic}"][aria-current=page]`);
-    if (width === 1280 && !(await current.isVisible())) {
-      await page.locator('#outline .ol-disclosure[aria-controls="ol-topics-w1"]').click();
-      await current.waitFor();
+    if (width === 1280) {
+      const disclosure = page.locator('#outline .ol-disclosure[aria-controls="ol-topics-w1"]');
+      if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
+      await current.waitFor({ state: group ? 'attached' : 'visible' });
     }
+    const details = group ? current.locator('xpath=ancestor::details[1]') : null;
+    const waitListIdle = () => page.waitForFunction(() => !document.querySelector('#outline details.topic-group button[aria-disabled=true]'));
     const level = () => toggle.getAttribute('data-state');
     await toggle.waitFor();
     if (await level() !== 'open') await toggle.click();
@@ -75,6 +90,19 @@ try {
       for (const from of [card, toggle]) {
         await from.focus();
         assert.equal(await from.evaluate(node => node === document.activeElement), true);
+        if (details && from === card) {
+          await waitListIdle();
+          await details.evaluate(node => {
+            node.addEventListener('toggle', () => { if (node.open) node.dataset.openToggleSeen = 'true'; }, { once: true });
+            // The rail's animation frame can reveal the current row before the
+            // next action. Supply a closed group at the real key's capture phase.
+            addEventListener('keydown', event => {
+              if (event.key !== 'ArrowLeft') return;
+              node.open = false;
+              node.dataset.closedBeforeLeft = String(!node.open && !!node.querySelector('a[aria-current=page]'));
+            }, { capture: true, once: true });
+          });
+        }
         const before = requests.length;
         await page.keyboard.press('ArrowLeft');
         assert.equal(await level(), 'open', 'the first Left keeps the fully open dossier');
@@ -86,6 +114,15 @@ try {
             ring: node.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 };
         });
         assert.deepEqual(focus, { current: true, inView: true, ring: true });
+        if (details && from === card) {
+          assert.equal(await details.getAttribute('data-closed-before-left'), 'true');
+          await details.and(page.locator('[data-open-toggle-seen=true]')).waitFor();
+          // The group reacts to a queued toggle event. Give requests it made
+          // in that task or its microtasks time to reach the browser listener.
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await waitListIdle();
+          report.groupCrossings.push({ name, before: requests.slice(0, before), crossing: requests.slice(before) });
+        }
         assert.deepEqual(requests.slice(before), [], 'the pane crossing neither reads the topic list nor changes a fold');
       }
       await page.screenshot({ path: `${output}/${name}.png` });
@@ -94,6 +131,15 @@ try {
       assert.equal(await level(), 'open');
       await toggle.click();
       assert.equal(await level(), 'folded', 'the chevron still folds on demand');
+      if (group) {
+        const other = group === 'done' ? 'archived' : 'done';
+        const summary = page.locator('#outline details.topic-group > summary').filter({ hasText: other === 'done' ? /^Done/ : /^Archived/ });
+        assert.equal(await summary.evaluate(node => node.parentElement.open), false);
+        await Promise.all([
+          page.waitForRequest(request => readList(request)?.[other] === true),
+          summary.click(),
+        ]);
+      }
     }
     assert.deepEqual(pageErrors, []);
     report.cases.push(name);
