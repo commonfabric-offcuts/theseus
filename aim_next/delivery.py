@@ -4,6 +4,7 @@ import base64
 import json
 import time
 import uuid
+from collections import Counter
 
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
@@ -206,12 +207,35 @@ class Delivery:
         return dict(result, acknowledged=True, already_acknowledged=False), [{"kind": "delivery", "id": delivery_id, "version": 2}]
 
     def _acknowledge(self, db, actor, row):
-        """Settle one pending delivery of an active group; every acknowledgment shares this path."""
+        """Settle one pending delivery of an active group."""
         db.execute("UPDATE deliveries SET state='acknowledged' WHERE id=?", (row["id"],))
-        head = db.execute("SELECT seq FROM deliveries INDEXED BY pending_group_deliveries WHERE group_id=? AND state='pending' ORDER BY seq LIMIT 1", (row["group_id"],)).fetchone()
-        db.execute("UPDATE delivery_groups SET pending_count=pending_count-1,first_pending_seq=? WHERE id=?", (head[0] if head else None, row["group_id"]))
+        self._acknowledged_group(db, row["group_id"], 1)
         self._eligibility_changed(db, actor, -1)
         self._change(db, "actor", actor, "delivery", row["id"], 2)
+
+    def _acknowledged_group(self, db, group_id, count):
+        head = db.execute("SELECT seq FROM deliveries INDEXED BY pending_group_deliveries WHERE group_id=? "
+                          "AND state='pending' ORDER BY seq LIMIT 1", (group_id,)).fetchone()
+        db.execute("UPDATE delivery_groups SET pending_count=pending_count-?,first_pending_seq=? WHERE id=?",
+                   (count, head[0] if head else None, group_id))
+
+    def _acknowledge_many(self, db, actor, ids):
+        """Settle a selected set, recomputing the head of each affected group once."""
+        if not ids:
+            return []
+        rows = db.execute(
+            "UPDATE deliveries SET state='acknowledged' WHERE id IN (SELECT value FROM json_each(?)) "
+            "AND recipient_id=? AND state='pending' "
+            "AND EXISTS (SELECT 1 FROM delivery_groups g WHERE g.id=deliveries.group_id AND g.active=1) "
+            "RETURNING id,group_id", (_json(ids), actor)).fetchall()
+        if not rows:
+            return []
+        for group_id, count in Counter(row["group_id"] for row in rows).items():
+            self._acknowledged_group(db, group_id, count)
+        self._eligibility_changed(db, actor, -len(rows))
+        for row in rows:
+            self._change(db, "actor", actor, "delivery", row["id"], 2)
+        return [row["id"] for row in rows]
 
     def _unread(self, db, actor, topics=None, workspaces=None):
         """{topic_id: [unread, addressed, workspace_id]} for this actor's pending deliveries and marks.

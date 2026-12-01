@@ -7,7 +7,14 @@ import json
 from . import dossier_order
 from .contract import LIMITS, Refusal, _identifier, _revision
 from .dossier_tags import _act_version, _tag_name
-from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_seq, _value
+from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_acts, _seen_seq, _value, dossier_members
+from .topic_reading import unread_groups
+
+
+TRASH_MEMBERS = dossier_members(
+    "SELECT json_extract(value,'$[0]'),json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(:reads)",
+    carried=("root", "through"),
+)
 
 
 def _integer(value, name, minimum=0):
@@ -26,7 +33,9 @@ def _target_fields(act, options):
     if act == "stack.aside":
         if set(options) <= {"clear_new"} and type(options.get("clear_new", False)) is bool:
             return fields | {"through"}
-    raise Refusal("INVALID_ARGUMENT", "Choose one of star, tag or Move below More and its arguments")
+    if act == "stack.trash" and set(options) == {"trashed"} and options["trashed"] is True:
+        return fields | {"through"}
+    raise Refusal("INVALID_ARGUMENT", "Choose one of star, tag, Move below More or Move to Trash and its arguments")
 
 
 def _batch_targets(targets, fields):
@@ -153,12 +162,13 @@ class DossierBatch:
             existing = self._dossier_tag_name(db, actor, workspace, key)
             limit = self._dossier_tag_name_limit(db, actor, workspace, existing) if options["applied"] else None
             tag = {"name": existing["name"] if existing else name, "key": key, "limit": limit}
-        elif act == "stack.aside":
+        elif act in ("stack.aside", "stack.trash"):
             latest = _seen_seq(db, actor, topic_id)
 
         roots = StackRoots(db, actor)
         refused, unchanged, plans = [], [], []
-        clear_new = act == "stack.aside" and options.get("clear_new", False)
+        trash = act == "stack.trash"
+        clear_new = trash or (act == "stack.aside" and options.get("clear_new", False))
         reads = []
         for each in targets:
             root = each["message_id"]
@@ -179,13 +189,17 @@ class DossierBatch:
             _batch_refusal(refused)
 
         result = {"topic_id": topic_id, "act": act, "changed": bool(plans), "unchanged": unchanged, "changes": []}
-        if clear_new:
+        if trash:
+            result["cleared_new"] = self._clear_trash_batch_new(db, actor, topic_id, reads, roots)
+        elif clear_new:
             result["cleared_new"] = [
                 dict(self._clear_archive_new(db, actor, message, through), message_id=message["id"])
                 for message, through in reads
             ]
         if not plans:
             return result, []
+        if trash:
+            result["acts_before"] = _seen_acts(db, actor, topic_id)
         version = _act_version(db) if act == "stack.tag" else None
         for root, changes in plans:
             for message, delta, value in changes:
@@ -217,6 +231,13 @@ class DossierBatch:
         through = target["through"]
         if through < message["seq"] or through > latest:
             raise Refusal("INVALID_ARGUMENT", "The observed sequence must include the root and be in the topic's history")
+        if act == "stack.trash":
+            prior, revision = _snapshot(db, actor, root, "trash")
+            _revision({"trash_revision": target["revision"]}, "trash_revision", revision)
+            if prior["trashed"]:
+                return []
+            return [(message, _delta(message, act, prior, revision), {"trashed": True})]
+
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
         if prior["through"] == through:
@@ -228,6 +249,45 @@ class DossierBatch:
         delta = _delta(message, act, prior, revision)
         delta["previous_order"] = dossier_order.stored_rank(db, actor, message["topic_id"], root)
         return [(message, delta, {"through": through})]
+
+    def _clear_trash_batch_new(self, db, actor, topic_id, reads, roots):
+        """Clear eligible New for the selected dossiers and their own observed boundaries."""
+        groups = unread_groups(db, actor, topic_id)
+        params = {
+            "actor": actor, "reads": json.dumps([(message["id"], through) for message, through in reads]),
+            "groups": json.dumps(groups),
+        }
+        rows = db.execute(
+            TRASH_MEMBERS + """,
+            eligible AS MATERIALIZED (
+              SELECT p.root,m.id,m.topic_id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id
+              WHERE m.seq<=p.through AND m.author_id<>:actor
+            )
+            SELECT p.root,p.id,p.topic_id,p.seq,d.id AS delivery_id
+            FROM eligible p CROSS JOIN deliveries d INDEXED BY ordinary_message_delivery
+              ON d.message_id=p.id AND d.recipient_id=:actor AND d.answer_id IS NULL
+            WHERE d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
+            UNION ALL
+            SELECT p.root,p.id,p.topic_id,p.seq,NULL FROM eligible p
+            CROSS JOIN message_marks k ON k.message_id=p.id AND k.actor_id=:actor
+            WHERE k.revision%2=1
+            """, params).fetchall()
+        counts = {message["id"]: {"message_id": message["id"], "through": through, "deliveries": 0, "marks": 0}
+                  for message, through in reads}
+        deliveries, marks = {}, []
+        for row in rows:
+            if roots.root(row["id"]) != row["root"]:
+                continue
+            if row["delivery_id"] is None:
+                marks.append(row)
+            else:
+                deliveries[row["delivery_id"]] = row["root"]
+        for delivery_id in self._acknowledge_many(db, actor, list(deliveries)):
+            counts[deliveries[delivery_id]]["deliveries"] += 1
+        for row in marks:
+            if self._clear_mark(db, actor, row) is not None:
+                counts[row["root"]]["marks"] += 1
+        return list(counts.values())
 
     def _write_batch_act(self, db, actor, topic, message, delta, value, version):
         kind = delta["kind"]
