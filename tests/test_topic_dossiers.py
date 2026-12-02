@@ -179,3 +179,43 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(denied["counts"], self.store.view("agent-b", "topic_dossier_counts", args)["counts"])
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
+
+    def test_dossier_unread_lookup_matches_joined_delivery_and_mark_without_changing_rail_rows(self):
+        root = self.post("Water gauge", actor="owner")
+        joined = self.post("Yesterday’s reading")
+        self.committed(self.join(joined, root))
+        joined_seq = self.sql("SELECT seq FROM messages WHERE id=?", (joined,))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": joined_seq, "from_seq": joined_seq},
+                                    target={"topic_id": "t1"}, actor="owner"))
+        latest = self.post("Today’s reading", reply_to=root, addressees=["owner"], intent="tell")
+        mark = {"message_id": joined}
+        self.committed(self.command("message.mark", {"marked": True}, target=mark, expected={"mark_revision": 0}, actor="owner"))
+
+        def lookup(actor="owner", root_id=root):
+            return self.store.view(actor, "dossier_oldest_unread", {"topic_id": "t1", "root_id": root_id})
+
+        before = self.records()
+        self.assertEqual(lookup()["oldest_unread"]["id"], joined)
+        rail = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+        self.assertNotIn("oldest_unread", next(row for row in rail["items"] if row["root_id"] == root))
+        self.assertEqual(self.records(), before)
+        self.assertIn("error", lookup("outsider"))
+        self.assertIn("error", lookup(root_id=joined))
+
+        self.committed(self.command("message.mark", {"marked": False}, target=mark, expected={"mark_revision": 1}, actor="owner"))
+        self.assertEqual(lookup()["oldest_unread"]["id"], latest)
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (latest,))[0][0]
+        self.committed(self.command("topic.read_through", {"seq": seq, "from_seq": seq}, target={"topic_id": "t1"}, actor="owner"))
+        self.assertIsNone(lookup()["oldest_unread"])
+
+    def test_dossier_unread_lookup_never_reveals_a_hidden_root_or_reply(self):
+        self.participation("agent-b", True)
+        public = self.post("Public route")
+        hidden = self.post("Private route", actor="owner", addressees=["agent-a"], whisper=True)
+        self.post("Private reply", actor="owner", addressees=["agent-a"], whisper=True, reply_to=public)
+        args = {"topic_id": "t1", "root_id": hidden}
+        refusal = self.store.view("agent-b", "dossier_oldest_unread", args)["error"]
+        args["root_id"] = "m-" + "0" * 32
+        self.assertEqual(self.store.view("agent-b", "dossier_oldest_unread", args)["error"], refusal)
+        args["root_id"] = public
+        self.assertEqual(self.store.view("agent-b", "dossier_oldest_unread", args)["oldest_unread"]["id"], public)

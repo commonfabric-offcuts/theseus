@@ -1161,6 +1161,16 @@ class Stacks:
                  for (mid,) in candidates if not withheld(mid) and roots.root(mid) == mid]
         return {"instance_id": self.instance_id, "topic_id": topic, "items": items}
 
+    def _view_dossier_oldest_unread(self, db, actor, args):
+        topic = self._topic(db, actor, args.get("topic_id"))
+        root = _identifier(args.get("root_id"), "root_id")
+        message = self._message_access(db, actor, root)
+        roots = StackRoots(db, actor)
+        if message["topic_id"] != topic["id"] or roots.root(root) != root:
+            raise Refusal("INVALID_ARGUMENT", "Name the first message of a dossier in this topic")
+        unread = starred_unread(db, actor, topic["id"], roots, {root})[root]["oldest_unread"]
+        return {"instance_id": self.instance_id, "topic_id": topic["id"], "root_id": root, "oldest_unread": unread}
+
     def _view_stars(self, db, actor, args):
         """The reader's starred messages, wherever they can still read them, the newest star first, paged by star."""
         topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
