@@ -880,6 +880,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .work-through-holdings ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.45rem 1rem;list-style:none;padding:0;margin:.65rem 0;color:var(--muted)}
 .work-through-holdings li{overflow-wrap:anywhere}
 .work-through-holdings li strong{color:var(--ink)}
+.work-through-holder-tally{display:block;margin:.18rem 0 0 .6rem}
 .work-through-status{font-size:.9rem}
 .work-through-status:empty{display:none}
 @media(prefers-color-scheme:dark){

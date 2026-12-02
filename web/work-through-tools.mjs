@@ -3,15 +3,6 @@ export const TOOL_KINDS = [
   ['web', 'Web'], ['mcp', 'MCP'], ['theseus', 'Theseus'],
 ];
 
-export const TOOL_STATIONS = {
-  build: { actor: 'build-master', hosted: true },
-  audit: { actor: 'auditor', hosted: true },
-  triage: { actor: 'triage', hosted: true },
-  design: { actor: 'architect', hosted: false },
-  preview: { actor: 'designer', hosted: false },
-  filing: { actor: 'tony-hands', hosted: false },
-};
-
 export const SPARK_MS = 1200;
 const SPARK_SPACING = 120;
 const MAX_PENDING = 120;
@@ -31,6 +22,7 @@ export class StationTools {
   constructor() {
     this.turns = new Map();
     this.commands = new Map();
+    this.stations = {};
     this.stopSparks();
   }
 
@@ -76,11 +68,13 @@ export class StationTools {
     }
   }
 
-  tally(station) {
-    const seat = TOOL_STATIONS[station];
+  tally(station, actor) {
+    const holders = this.stations[station] ?? [];
+    const seat = actor ? holders.find(holder => holder.actor_id === actor)
+      : holders.length === 1 ? holders[0] : null;
     if (!seat) return null;
     if (!seat.hosted) {
-      const count = this.commands.get(seat.actor) ?? 0;
+      const count = this.commands.get(seat.actor_id) ?? 0;
       const known = `${count} Theseus ${count === 1 ? 'command' : 'commands'}`;
       return {
         segments: [['theseus', count > 0 ? .42 : 0]], unknown: true,
@@ -88,7 +82,7 @@ export class StationTools {
         detail: `${known} · built-ins unknown`,
       };
     }
-    const turn = this.turns.get(seat.actor);
+    const turn = this.turns.get(seat.actor_id);
     if (!turn) return null;
     const counts = categories(turn.kinds);
     const total = counts.reduce((sum, [, , count]) => sum + count, 0);
