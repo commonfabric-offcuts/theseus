@@ -33,7 +33,7 @@ class SourceCoverCostCase(Fixture):
         db, _ = _connect(self.path)
         try:
             with mock.patch.object(covers, 'project', wraps=covers.project) as project, \
-                    mock.patch.object(covers, 'read_sequence', wraps=covers.read_sequence) as clock, \
+                    mock.patch.object(covers, '_sequence_rows', wraps=covers._sequence_rows) as clock, \
                     mock.patch.object(stacks, '_dossier', wraps=stacks._dossier) as dossier, \
                     mock.patch.object(stacks, '_seen_acts', wraps=stacks._seen_acts) as topic:
                 stacks.current_acts(db, 'owner', roots)
@@ -48,6 +48,8 @@ class SourceCoverCostCase(Fixture):
             self.file('Actual work', root)
         db, _ = _connect(self.path)
         try:
+            statements = []
+            db.set_trace_callback(statements.append)
             items = [dict(row) for row in db.execute('SELECT id,topic_id FROM messages WHERE id IN (?,?,?)', roots)]
             with mock.patch.object(covers, 'project', wraps=covers.project) as project, \
                     mock.patch.object(stacks, '_dossier', wraps=stacks._dossier) as dossier, \
@@ -56,6 +58,10 @@ class SourceCoverCostCase(Fixture):
                 self.assertEqual(project.call_count, 3, 'one projection per linked root, shared by acts and positions')
                 self.assertEqual(dossier.call_count, 3)
                 self.assertEqual(topic.call_count, 1, 'one topic clock for the whole page')
+            scans = [sql for sql in statements if "FROM pipeline_item_sources s INDEXED BY source_cover_items" in sql]
+            self.assertEqual(len(scans), 1, "one scan supplies the admitted links and existence for all roots")
+            clocks = [sql for sql in statements if "FROM changes c INDEXED BY source_cover_changes" in sql]
+            self.assertEqual(len(clocks), 1, "one actor-scoped scan supplies the separate root clocks")
         finally:
             db.close()
 

@@ -66,24 +66,46 @@ def _topic(db, root):
     return db.execute("SELECT topic_id FROM messages WHERE id=?", (root,)).fetchone()[0]
 
 
+def _source_rows(db, actor, topic):
+    from .whispers import VISIBLE
+    return db.execute(
+        "SELECT s.workspace_id,s.number,s.message_id,"
+        "(w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members wm "
+        "WHERE wm.workspace_id=w.id AND wm.actor_id=:actor)) AS admitted "
+        "FROM pipeline_item_sources s INDEXED BY source_cover_items "
+        "CROSS JOIN messages m ON m.id=s.message_id CROSS JOIN workspaces w ON w.id=s.workspace_id "
+        "WHERE s.message_id IS NOT NULL AND m.topic_id=:topic AND " + VISIBLE +
+        " ORDER BY s.workspace_id,s.number,s.position", {'actor': actor, 'topic': topic})
+
+
 def _sources(db, actor, root, admitted=False):
     from .stacks import StackRoots
-    from .whispers import VISIBLE
     roots = StackRoots(db, actor)
-    query = ("SELECT s.workspace_id,s.number,s.message_id,s.position FROM pipeline_item_sources s "
-             "INDEXED BY source_cover_items CROSS JOIN messages m ON m.id=s.message_id "
-             "CROSS JOIN workspaces w ON w.id=s.workspace_id "
-             "WHERE s.message_id IS NOT NULL AND m.topic_id=:topic AND " + VISIBLE)
-    if admitted:
-        query += (" AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members wm "
-                  "WHERE wm.workspace_id=w.id AND wm.actor_id=:actor)) ORDER BY s.workspace_id,s.number,s.position")
-    for row in db.execute(query, {'actor': actor, 'topic': _topic(db, root)}):
-        if roots.root(row['message_id']) == root:
+    for row in _source_rows(db, actor, _topic(db, root)):
+        if (not admitted or row['admitted']) and roots.root(row['message_id']) == root:
             yield row
 
 
-def project(db, actor, root, cover):
-    relations = _sources(db, actor, root, admitted=True)
+def sources_by_root(db, actor, topic, requested, roots):
+    """Group visible links for the reader's requested roots in this snapshot.
+
+    An empty list means the reader sees links to the dossier and cannot
+    read any of their destination workspaces.
+    A missing key means the reader sees no link to that dossier.
+    """
+    grouped = {}
+    for row in _source_rows(db, actor, topic):
+        root = roots.root(row['message_id'])
+        if root in requested:
+            relations = grouped.setdefault(root, [])
+            if row['admitted']:
+                relations.append(row)
+    return grouped
+
+
+def project(db, actor, root, cover, *, relations=None):
+    if relations is None:
+        relations = _sources(db, actor, root, admitted=True)
     grouped = {}
     for source in relations:
         grouped.setdefault((source['workspace_id'], source['number']), []).append(source['message_id'])
@@ -117,21 +139,32 @@ def bulk_sequence(db, actor, topic):
     return int(row[0]) if row else 0
 
 
+def _sequence_rows(db, actor, topic):
+    from .whispers import VISIBLE
+    # Historical keys remain candidates after their source relation is removed.
+    # Scope precedes message lookup; no other actor's opaque clock is admitted.
+    return db.execute("SELECT c.resource_id,max(c.seq) AS seq FROM changes c INDEXED BY source_cover_changes "
+                      "CROSS JOIN messages m ON m.id=c.resource_id WHERE c.scope_kind='actor' AND c.scope_id=:actor "
+                      "AND c.resource_kind='source_cover_read' AND m.topic_id=:topic AND " + VISIBLE +
+                      " GROUP BY c.resource_id", {'actor': actor, 'topic': topic})
+
+
+def source_sequences_by_root(db, actor, topic, sources, roots):
+    """Newest reader-scoped change for each root that still has a visible link."""
+    newest = {}
+    if sources:
+        for row in _sequence_rows(db, actor, topic):
+            root = roots.root(row['resource_id'])
+            if root in sources:
+                newest[root] = max(newest.get(root, 0), row['seq'])
+    return newest
+
+
 def read_sequence(db, actor, root):
     """Newest admitted item/access change on this dossier's visible members."""
     from .stacks import StackRoots
-    from .whispers import VISIBLE
-    roots, newest = StackRoots(db, actor), 0
-    # Historical keys remain candidates after their source relation is removed.
-    # Scope precedes message lookup; no other actor's opaque clock is admitted.
-    rows = db.execute("SELECT c.resource_id,max(c.seq) AS seq FROM changes c INDEXED BY source_cover_changes "
-                      "CROSS JOIN messages m ON m.id=c.resource_id WHERE c.scope_kind='actor' AND c.scope_id=:actor "
-                      "AND c.resource_kind='source_cover_read' AND m.topic_id=:topic AND " + VISIBLE +
-                      " GROUP BY c.resource_id", {'actor': actor, 'topic': _topic(db, root)})
-    for row in rows:
-        if roots.root(row['resource_id']) == root:
-            newest = max(newest, row['seq'])
-    return newest
+    roots = StackRoots(db, actor)
+    return source_sequences_by_root(db, actor, _topic(db, root), {root}, roots).get(root, 0)
 
 
 def notify(store, db, workspace, record, access_reader=None, source_messages=None):

@@ -125,8 +125,10 @@ def recent_members(db, actor, topic_id, roots):
     if not complete:
         for root, found in replies.items():
             if len(found) <= REPLIES:
+                # Seek each member before sorting. A message-first plan can
+                # walk unrelated history backwards to satisfy ORDER BY.
                 replies[root] = db.execute(
-                    MEMBERS + " SELECT m.id,m.seq FROM members p JOIN messages m ON m.id=p.id"
+                    MEMBERS + " SELECT m.id,m.seq FROM members p CROSS JOIN messages m ON m.id=p.id"
                     " WHERE m.id<>:root ORDER BY m.seq DESC LIMIT :limit",
                     {"actor": actor, "root": root, "limit": REPLIES + 1}).fetchall()
     return replies
