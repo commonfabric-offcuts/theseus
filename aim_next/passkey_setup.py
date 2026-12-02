@@ -143,9 +143,9 @@ class PasskeySetup:
             known = _existing_handle(db, link["person_id"], rp_id)
             # A first handle is opaque and stable for this link, even across retries.
             handle = known or hmac.digest(digest, b"theseus passkey user handle\0" + rp_id.encode(), "sha256")
-            return link["name"], handle
+            return link["name"], link["expires_ms"], handle
 
-        name, handle = self._passkey_read(account)
+        name, expires, handle = self._passkey_read(account)
         # The immutable challenge ID keeps the exact handle sent to the browser.
         challenge_id = f"{secrets.token_urlsafe(18)}.{encoded(handle)}"
         verified = verify_ceremony(self, "registration_options", origin, rp_id, nonce, user_handle=encoded(handle),
@@ -161,7 +161,8 @@ class PasskeySetup:
             return True
 
         self._operator_write(issue, "issued", "setup challenge")
-        return {"challenge_id": challenge_id, "options": verified["options"]}
+        return {"challenge_id": challenge_id, "options": verified["options"],
+                "person_name": name, "expires_ms": expires}
 
     def finish_passkey_setup(self, token, challenge_id, origin, credential):
         ident, digest = _link_token(token)
