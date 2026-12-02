@@ -437,12 +437,14 @@ Pieces contain `piece_id`, `topic_id`, `workspace_id`, `recorded_ms` and
 `stale` is true while one of the unanswered wakes can be tied to a
 reader-visible pending delivery named in that wake. Core checks accepted
 wakes from the current runner and completed turns on the current hosted
-thread. Hosted turns need matching topic provenance. A delivery released
+thread. Hosted turns need matching topic provenance, including the source
+topic of a public refresh request handed to the turn. A delivery released
 from Edit after the claim cannot witness that wake. The flag is false
 when Core has no wake with reader-visible evidence.
-The owning viewer of a managed hosted seat can see `prompt` setup state
-(`unversioned` or `missing` with `version: null`). Other viewers receive
-null. Prompt wording and private outcome membership stay out of the response.
+The recorded owner of a managed hosted seat can see `prompt` setup state
+(`unversioned` or `missing` with `version: null`) even if the outcome changes
+owners. Other viewers receive null. Prompt wording and private outcome
+membership stay out of the response.
 
 The cards show three columns at 1280 pixels and one at 390 pixels. They
 use the same visible holds for activity wording and drill-down links.
