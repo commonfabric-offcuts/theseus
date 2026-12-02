@@ -9,12 +9,34 @@ import threading
 from .contract import StoreError
 from .effects_watch import NativeWatch, WatchError
 from . import delivery
-from .store import _connect
+from .passkey_sign_in import SESSION_MAX_IDLE, require_person_session, session_refusal
+from .store import StoreOpenError, _connect
 
 
 # The longest busy wait SQLite takes (milliseconds): the feed's read waits out
 # a writer's lock for as long as the writer holds it.
 LOCK_WAIT_MS = 2 ** 31 - 1
+
+
+def person_snapshot(store, person):
+    """Read this session and its actor's outcome stamp in one bound snapshot."""
+    def read(db):
+        session = require_person_session(db, store.binding, person.cookie, delivery._now_ms())
+        if (session['person_id'], session['id']) != (person.person_id, person.session_id):
+            raise session_refusal()
+        outcome_key = 'outcome_list:' + person.person_id
+        values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN ('commit_seq','health_light',?)", (outcome_key,)))
+        seq = int(values['commit_seq'])
+        last_used = session['last_used_ms'] if session['last_used_ms'] is not None else session['created_ms']
+        expires = min(session['expires_ms'], last_used + SESSION_MAX_IDLE)
+        return seq, _light(values.get('health_light'), seq), values.get(outcome_key, '0'), expires
+
+    try:
+        return store._passkey_read(read)
+    except sqlite3.OperationalError as error:
+        if any(word in str(error).lower() for word in ('locked', 'busy')):
+            raise StoreOpenError('DATABASE_BUSY', 'The selected instance is busy', retryable=True) from error
+        raise
 
 
 class LiveFeed:
@@ -72,7 +94,7 @@ class LiveFeed:
     same moment.
     """
 
-    def __init__(self, db_path, companions=(), max_streams=8, runner_gone=None, health_due=None, actor=None):
+    def __init__(self, db_path, companions=(), max_streams=16, runner_gone=None, health_due=None, actor=None):
         self.db_path = Path(db_path)
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(max_streams)

@@ -21,13 +21,13 @@ from typing import Any, Callable
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from .authority import AuthorityError
-from .contract import LIMITS, Refusal
+from .contract import LIMITS, Refusal, StoreError
 from .database_contention import ReadWaits, WINDOW_SECONDS, refresh_after_ms
 from .effects_watch import WatchError
 from . import invite
-from .live import LiveFeed
+from .live import LiveFeed, person_snapshot
 from .media import INLINE_TYPES, PDF_TYPE
-from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE
+from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
 from . import web_build
@@ -1027,9 +1027,10 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
         offered = [name.strip() for value in self.headers.get_all("Sec-WebSocket-Protocol", []) for name in value.split(",")]
         tokens = [name[len("bearer."):] for name in offered if name.startswith("bearer.")]
-        if (LIVE_PROTOCOL not in offered or len(tokens) != 1
-                or not hmac.compare_digest(tokens[0].encode("utf-8"), self.server.session_token.encode("utf-8"))):
-            raise RequestError(401, "SESSION_REQUIRED", "Open this instance to establish a session.")
+        if LIVE_PROTOCOL not in offered or len(tokens) != 1:
+            code = 'PERSON_SESSION_REQUIRED' if self.server.actor is None else 'SESSION_REQUIRED'
+            raise RequestError(401, code, 'Open this instance to establish a session.')
+        self._require_session('Bearer ' + tokens[0])
         keys = self.headers.get_all("Sec-WebSocket-Key", [])
         try:
             key_bytes = base64.b64decode(keys[0], validate=True) if len(keys) == 1 else b""
@@ -1067,6 +1068,7 @@ class Handler(BaseHTTPRequestHandler):
         stream = feed.subscribe()
         if stream is None:
             raise RequestError(503, "SERVER_BUSY", "Every live stream slot is taken.")
+        person_store = None
         try:
             self.close_connection = True
             self.binary_headers_started = True
@@ -1075,27 +1077,51 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.connection.setblocking(False)
             sent, pending, ping, received = None, b"", None, b""
+            expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
                 seq, light, outcomes, ended = feed.commit_snapshot()
-                if not pending and ping is not None:
-                    pending, ping = _ws_frame(ping, 10), None
-                elif not pending and seq != sent:
-                    message = {"seq": seq, "outcomes": outcomes}
-                    if light is not None:
-                        message['health'] = light
-                    pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq
-                if ended:
-                    pending += _ws_frame(json.dumps({"end": ended}, separators=(",", ":")).encode("ascii")) + _ws_frame(b"\x03\xe8", 8)
-                if pending:
-                    try:
-                        pending = pending[self.connection.send(pending):]
-                    except BlockingIOError:
-                        pass
-                    except OSError:
+                wait = None
+                retrying = False
+                if self.person_request is not None:
+                    if ended:
                         return
-                if ended:
-                    return
-                readable, _, _ = select.select([self.connection, stream], [self.connection] if pending else [], [])
+                    # Revalidate even on a wake with no new commit. A quiet
+                    # browser stream does not count as activity for idle expiry.
+                    try:
+                        if person_store is None:
+                            person_store = self.server.store_factory()
+                        seq, light, outcomes, expires = person_snapshot(person_store, self.person_request)
+                    except (Refusal, OSError):
+                        return
+                    except StoreError as error:
+                        remaining = (expires - time.time() * 1000) / 1000
+                        if not getattr(error, 'retryable', False) or remaining <= 0:
+                            return
+                        # A busy authority has supplied no new permission to send.
+                        retrying, wait = True, min(.1, remaining)
+                    else:
+                        wait = min(30, max(0, (expires - int(time.time() * 1000)) / 1000))
+                if not retrying:
+                    if not pending and ping is not None:
+                        pending, ping = _ws_frame(ping, 10), None
+                    elif not pending and seq != sent:
+                        message = {"seq": seq, "outcomes": outcomes}
+                        if light is not None:
+                            message['health'] = light
+                        pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq
+                    if ended:
+                        pending += _ws_frame(json.dumps({"end": ended}, separators=(",", ":")).encode("ascii")) + _ws_frame(b"\x03\xe8", 8)
+                    if pending:
+                        try:
+                            pending = pending[self.connection.send(pending):]
+                        except BlockingIOError:
+                            pass
+                        except OSError:
+                            return
+                    if ended:
+                        return
+                writes = [self.connection] if pending and not retrying else []
+                readable, _, _ = select.select([self.connection, stream], writes, [], wait)
                 if self.connection in readable:
                     try:
                         data = self.connection.recv(4096)
@@ -1116,7 +1142,7 @@ class Handler(BaseHTTPRequestHandler):
                         if opcode == 9:
                             ping = payload
                         elif opcode != 10:
-                            if opcode == 8:
+                            if opcode == 8 and not retrying:
                                 try:
                                     self.connection.send(_ws_frame(payload[:2], 8))
                                 except OSError:
@@ -1127,7 +1153,12 @@ class Handler(BaseHTTPRequestHandler):
                 if stream in readable:
                     os.read(stream, 4096)
         finally:
-            feed.unsubscribe(stream)
+            try:
+                close = getattr(person_store, 'close', None)
+                if callable(close):
+                    close()
+            finally:
+                feed.unsubscribe(stream)
 
     def do_OPTIONS(self):
         self._error(405, "METHOD_REFUSED", "Cross-origin API access is not enabled.")
@@ -1255,7 +1286,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.read_through_slots = threading.BoundedSemaphore(1)
     server.upload_slots = threading.BoundedSemaphore(2)
     server.media_read_slots = threading.BoundedSemaphore(2)
-    server.connection_slots = threading.BoundedSemaphore(32)
+    server.connection_slots = threading.BoundedSemaphore(64)
     server.connection_owner = threading.local()
     server.idle_connection_slots = threading.BoundedSemaphore(16)
     server.keep_alive_timeout = 2.0
@@ -1304,7 +1335,8 @@ class PeopleHandler(Handler):
                         raise
                 else:
                     if facts['session_id'] == ident:
-                        return PersonRequest(facts['person_id'], ident, cookie)
+                        expires = min(facts['expires_ms'], facts['last_used_ms'] + SESSION_MAX_IDLE)
+                        return PersonRequest(facts['person_id'], ident, cookie, expires)
         if required:
             raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
 
@@ -1370,7 +1402,7 @@ class PeopleHandler(Handler):
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)
         if path == '/api/live':
-            raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+            return self._live()
         if path == '/api/bootstrap':
             return super()._get()
         if path in ('/api/build', '/interactive-html'):
@@ -1409,5 +1441,6 @@ def create_people_listener(local, people_port, origin):
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
         setattr(people, name, getattr(local, name))
     people.sign_in_folder = local.sign_in_folder
+    people.live_feed = local.live_feed
     local.people_listener = people
     return people
