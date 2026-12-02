@@ -410,3 +410,16 @@ and retirement records stay as written. Rollback to 82 is allowed while
 the history is empty. The first recorded revision holds the downgrade,
 including a revision that clears every role, because rollback would erase
 its recorded change.
+
+## Acting for a person
+
+Schema 84 records an outcome, the human principal, and the agent writer in
+`delegation_grants`. The grant keeps when it was recorded and, when revoked,
+the time it ended. Operations, pipeline events, and stage entries have an
+optional `writer_id` for delegated work. Their existing actor fields keep the
+person the act is attributed to. Previous and direct acts have a null writer
+and keep their original attribution.
+
+Version 84 can step back to 83 until it records a grant or a non-null writer
+on an operation, event or stage entry. Each of these facts makes rollback
+refuse. The schema step adds storage without rewriting existing acts.

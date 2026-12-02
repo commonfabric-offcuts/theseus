@@ -87,7 +87,8 @@ from .search import Search
 from .search_index import SEARCH_FRESH
 from .agent_prompts import PROMPT_SCHEMA
 from .agent_roles import ROLE_SCHEMA
-SCHEMA_VERSION = "83"
+from .delegation import DELEGATION_UP
+SCHEMA_VERSION = "84"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -181,7 +182,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                 db.execute(statement)
             for statement in (SEARCH_FRESH + TAG_SCHEMA + media_removal.REMOVAL_SCHEMA + TOOL_USAGE_UP +
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
-                              PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA):
+                              PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))

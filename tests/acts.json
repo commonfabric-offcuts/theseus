@@ -33138,6 +33138,24 @@
    "check": {
     "python": "test_agent_role_migration_292.py"
    }
+  },
+  {
+   "item": 302,
+   "act": "A saved delegation grant or recorded writer holds schema rollback.",
+   "break": [
+    ["aim_next/migrations.py", "(\"83\", \"84\", DELEGATION_UP, DELEGATION_DOWN, DELEGATION_OCCUPIED)",
+     "(\"83\", \"84\", DELEGATION_UP, DELEGATION_DOWN, \"SELECT 0\")"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
+  },
+  {
+   "item": 302,
+   "act": "A replacing insert cannot erase a stage entry’s delegated writer.",
+   "break": [
+    ["aim_next/delegation.py", "old.seq=NEW.seq OR (old.piece_id=NEW.piece_id AND old.left_ms IS NULL AND NEW.left_ms IS NULL)",
+     "old.seq=NEW.seq"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
   }
  ]
 }
