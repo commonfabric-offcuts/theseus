@@ -33222,6 +33222,20 @@
    "check": {
     "python": "test_workspace_team_holds_279.py"
    }
+  },
+  {
+   "item": 296,
+   "act": "Health paints each agent's recorded roles with their visible labels.",
+   "break": [
+    [
+     "web/health.mjs",
+     "if (line.roles?.length) summary.append(' ', roleChips(this.doc, line.roles));",
+     "if (false) summary.append(' ', roleChips(this.doc, line.roles));"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_health.test.mjs"
+   }
   }
  ]
 }
