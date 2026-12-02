@@ -442,6 +442,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), operation_id, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0)).lastrowid
+        if snapshot["attachments"]:
+            self._refresh_file_tags(db, [item["id"] for item in snapshot["attachments"]], topics=[topic_id])
         cover_affected = []
         if basis is not None and not record_only and not snapshot.get('part'):
             from . import answer_recovery

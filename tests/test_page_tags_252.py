@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from aim_next.migrations import MigrationError, migrate
+from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 
 
@@ -129,6 +130,7 @@ class PageTagsTest(ReaderCase):
         self.assertEqual(migrate(self.path, "test-instance", self.binding, "86")["schema_version"], "86")
         self.assertEqual(self.sql("SELECT * FROM memory_items"), initial)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
+        migrate(self.path, "test-instance", self.binding, SCHEMA_VERSION)
         self.committed(self.tag())
         self.committed(self.tag(applied=False, revision=1))
         with self.assertRaises(MigrationError) as refusal:
