@@ -62,9 +62,13 @@ authority EX then runner EX. Existing roots are validated, never replaced.
 Each ID exclusively creates its directory and stable lock; a complete request
 marker follows lock flush. Partial IDs remain burned. `copied.json` identifies
 the verified unstaged copy; it cannot authorize resumption. `staged.json` binds
-the staged hash, metadata and retained file/directory identities. Stage changes
-only `metadata.authority_epoch`. The bundle, canonical records, operation
-fingerprints/receipts, commit pair and old route pins remain unchanged.
+the staged hash, metadata and retained file/directory identities. Staging
+changes `metadata.authority_epoch` and fences the copied people-access records.
+It ends open sessions, suspends passkeys and drops setup links and challenges.
+The bundle, other records, operation fingerprints and receipts, commit pair
+and old route pins are preserved. Everyone, including the operator, needs a
+new setup link after recovery. Restarting the same database preserves its
+authority epoch and valid sessions.
 
 The per-ID lock spans preparation and cutover. Long copy/hash work holds no
 authority EX or runner lock. The exclusive cutover does fixed metadata/identity
