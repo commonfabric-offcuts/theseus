@@ -33138,6 +33138,34 @@
    "check": {
     "python": "test_agent_role_migration_292.py"
    }
+  },
+  {
+   "item": 293,
+   "act": "Only an agent's recorded owner can save its roles or read their history.",
+   "break": [
+    [
+     "aim_next/agent_roles.py",
+     "if recorded_agent_owner(db, agent) != actor:",
+     "if False:"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_roles_293.py"
+   }
+  },
+  {
+   "item": 293,
+   "act": "A role selects one enabled agent only when it has exactly one holder.",
+   "break": [
+    [
+     "aim_next/agent_roles.py",
+     "if len(holders) == 1:",
+     "if holders:"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_roles_293.py"
+   }
   }
  ]
 }

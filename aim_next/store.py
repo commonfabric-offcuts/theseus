@@ -86,7 +86,7 @@ from .piece_clock import PieceClock
 from .search import Search
 from .search_index import SEARCH_FRESH
 from .agent_prompts import PROMPT_SCHEMA
-from .agent_roles import ROLE_SCHEMA
+from .agent_roles import AgentRoles, ROLE_SCHEMA
 SCHEMA_VERSION = "83"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -226,7 +226,7 @@ from .hosted_recovery import HostedRecovery
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, AgentRoles):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -862,6 +862,8 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
             name, truncated = _prefix(row["name_prefix"])
             result = {"actor_id": row["actor_id"], "kind": row["kind"], "name": name, "name_truncated": truncated,
                       "enabled": bool(row["enabled"])}
+            if row["kind"] == "agent":
+                result.update(self._team_roles(db, actor, row["actor_id"]))
             if row["seat_ended"]:
                 result["seat_ended"] = True
             return result
