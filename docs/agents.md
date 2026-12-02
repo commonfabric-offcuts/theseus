@@ -410,3 +410,25 @@ and retirement records stay as written. Rollback to 82 is allowed while
 the history is empty. The first recorded revision holds the downgrade,
 including a revision that clears every role, because rollback would erase
 its recorded change.
+
+Use `agent_roles.set` with target `actor_id`, the complete `roles` list
+and expected `role_revision`. The role keys are `design`, `triage`,
+`filing`, `build`, `preview`, `audit` and `coordinate`. An empty list
+clears a saved set. The first revision is based on revision zero. A save
+of the current set returns its current revision.
+
+The agent’s recorded owner can save roles and read its history through
+`agent_roles`. Core uses the hosted seat owner, then the human who invited
+the agent from the page, then the reserved human owner. An agent invitation
+falls through to the reserved owner. `before_version` and
+`limit` page history newest first. A reader of an outcome's Team sees
+each agent member's current `roles`, `role_revision` and `can_edit_roles`
+in that Team read.
+
+Core resolves a role to its single eligible holder on the outcome's team.
+Eligible agents are enabled, with an open seat if hosted. A role with zero eligible holders
+is unassigned. Two or more eligible holders make it
+ambiguous. Both states leave the target empty. Consumers can show the
+state and wait for the owner to configure one holder when work needs a
+specific agent. Saved roles stay in history when an agent is disabled
+or its seat ends.

@@ -11,6 +11,7 @@ COMMANDS = {
     "pipeline.clock_record": "_command_pipeline_clock_record",
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
+    "agent_roles.set": "_command_agent_roles_set",
     "workspace.create": "_command_workspace_create",
     "workspace.member_set": "_command_workspace_member_set",
     "workspace.agent_invite": "_command_workspace_agent_invite",
@@ -171,10 +172,13 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
+EXPECTED["agent_roles.set"] = {"role_revision"}
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
+REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
+    "agent_roles": {"actor_id", "before_version", "limit"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
     "release_card": {"message_id", "workspace_id", "release"},
