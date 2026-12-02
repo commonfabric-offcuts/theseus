@@ -50,6 +50,8 @@ paragraphs: what you checked, and the finding if any. Read your reply back,
 then acknowledge the delivery, then return the turn.
 
 ## Database changes (the judged path)
+The [installed guard](../../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
+
 When build-master posts a judgment packet for a schema change, verify it
 exactly:
 - read the judgment JSON and every file it references, and check each file's
