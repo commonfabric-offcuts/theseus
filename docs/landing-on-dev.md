@@ -93,6 +93,34 @@ Run `land.py FOLDER --preflight` to check admission before merging. A successful
 check writes `JUDGED-PREFLIGHT.json` in the landing folder. The deploy's `--train` and judgment fields are described in
 [the deploy reference](tools.md#deploy-toolsdeploypy).
 
+## Check admission before full CI
+
+Run the landing kit's admission preflight before every full candidate run
+and again at landing. Give it the full proposed merge commit, including its
+planned `Pipeline:` trailer, from a checkout that already has the Git objects.
+The proposed merge must use the predecessor as its first parent and the
+source parent's tree.
+
+```sh
+/usr/bin/python3 -I -B tools/landing/admission_preflight.py "$PROPOSED_MERGE" \
+  --item "$ITEM" --guard "$GUARD_MANIFEST" --config "$DEPLOY_CONFIG" --repo "$CARRY_CHECKOUT"
+```
+
+Use the selected installed guard's JSON manifest and the same deploy config
+used at landing. Repeat `--item` for each planned item on the merge itself.
+For lookahead, also pass `--predecessor "$PREDICTED_COMMIT" --predecessor-tree "$PREDICTED_TREE"`.
+The predicted predecessor must descend from current live. The command compares
+with live when the lookahead arguments are omitted.
+
+Save the output with the run. It reports the commit and tree on each side,
+the range's Pipeline trailers, the guard's count, and the current approval
+snapshot and waiting items. For bundles and waiting-item exceptions, it
+checks the frozen sources against the proposed range. It reports the first
+admission refusal without completed evidence and says when the guard would consult the protected
+Verdict. The lookahead report uses the pipeline as observed now. At landing,
+use the current live predecessor and run the existing final landing checks
+with completed evidence and current approvals.
+
 ## When the machine stops
 
 The machine retries GitHub reads that hit HTTP 502, HTTP 504, or a connection
