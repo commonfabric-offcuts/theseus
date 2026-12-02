@@ -221,10 +221,11 @@ _TOPIC_SUMMARY = "LEFT JOIN topic_summaries s ON s.topic_id=t.id LEFT JOIN messa
 
 from .current_rule import CurrentRule
 from .hosted_recovery import HostedRecovery
+from .team import Team
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, AgentPrompts, HostedPrompts):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentPrompts, HostedPrompts):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -886,6 +887,8 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
                            (workspace["id"], member)).fetchone()) == present:
             return result, []
         if present:
+            if db.execute("SELECT 1 FROM actors AS a WHERE a.id=? AND " + ACTOR_SEAT_ENDED, (member,)).fetchone():
+                raise Refusal("INVALID_RECIPIENT", "This hosted seat has ended")
             count = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
             if count >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")

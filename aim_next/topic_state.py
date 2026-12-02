@@ -356,7 +356,7 @@ class TopicState:
                 newly.append(member)
         return newly
 
-    def _iter_waiting_asks(self, db, topic, actor, include_archived=False):
+    def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -367,8 +367,8 @@ class TopicState:
             "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead "
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
             "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-            "WHERE a.topic_id=:topic AND a.actor_id=:actor AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
-            + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor})
+            "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
+            + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row

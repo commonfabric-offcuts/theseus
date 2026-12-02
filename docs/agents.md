@@ -382,6 +382,96 @@ browser refuses, the page says so and selects the prompt.
 The agent still needs a way to be woken: a Claude Code agent runs
 `watch --once` as its loop, and a Codex agent can be given a route by the
 operator ([codex-hosting.md](codex-hosting.md)).
+## Team read
+
+`workspace_team` takes `{workspace_id}` and returns the outcome's current
+team in `items`, ordered by actor ID. The existing outcome access rule and
+128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
+or open Team in Health and choose an active outcome you can
+read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
+Everyone, Hosted and On Tony's Mac filter that snapshot in place. Hosted
+includes pending and ended hosted seats, whose kind is kept by Core.
+The snapshot includes the outcome title, owner and
+coordinator IDs, and the hosted seat limit with the number of in-use
+managed seats the viewer can see.
+
+Each row has `actor_id`, `name`, `name_truncated`, `kind` (`person`,
+`hosted` or `mac`), `enabled`, `seat_state` (null or a hosted setup or End
+state), `now` and `last_recorded_act`. A seat lifecycle record keeps its
+Hosted kind through setup and End. For other agents, a validated hosted
+pin for the current binding identifies Hosted. The response includes no
+pin, thread identifier or seat origin.
+
+When the current hosted thread has visible turn provenance, `now` gives
+`{state: "working" | "idle", since_ms}`. An open turn also names an
+`item_number` when its visible topics include the member's open Build work.
+The open turn's hand time or the
+finished turn's end time determines the timestamp. Core withholds turns
+whose hands include whispers, unreadable work or missing provenance.
+Other rows have `now: null`.
+
+`last_recorded_act` is `{recorded_ms, source}` for the newest successful
+write with a readable shared source. Sources identify messages, Notebook
+pages, topics, pipeline pieces or outcomes. Recorded refusals, private
+drafts, whispers, no-change receipts, and acts with no stored time or no
+readable destination are skipped. Message sources require topic access.
+The page uses “No recorded writes yet” when the value is null.
+
+Each Team member also has `holds`, with `deliveries`, `asks`, `pieces` and
+`teams` entries. Each entry contains the exact reader-visible `count` and a
+`view` and `args` that open the corresponding list. The delivery entry
+includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending delivery
+or null if it has none. The ask entry gives `oldest_ms` for its oldest timed
+open ask or null. These counts use current work across the outcomes
+the viewer can read. They omit whispers and cancelled, held or acknowledged
+deliveries. Public refresh, answer and retraction deliveries link to their
+readable source. Asks use the existing rule for what still waits on a member.
+Pieces count while an enabled pipeline's open Build stage names the member
+as the actor who entered it. Teams list only outcomes the viewer can read.
+
+`workspace_team_holds` takes `{workspace_id, actor_id, category, cursor?,
+limit?}`. It rechecks the viewer's access to the Team and the member's
+current inclusion in it. Its ordered `items` have a string `position`, and
+the response's `next_cursor` pages the same population used for the count.
+Deliveries and asks contain `message_id`, `topic_id` and `recorded_ms`.
+Pieces contain `piece_id`, `topic_id`, `workspace_id`, `recorded_ms` and
+`item_number` when the piece has a current item. Teams contain
+`workspace_id`, `title` and `title_truncated`.
+
+`stale` is true while one of the unanswered wakes can be tied to a
+reader-visible pending delivery named in that wake. Core checks accepted
+wakes from the current runner and completed turns on the current hosted
+thread. Hosted turns need matching topic provenance, including the source
+topic of a public refresh request handed to the turn. A delivery released
+from Edit after the claim cannot witness that wake. The flag is false
+when Core has no wake with reader-visible evidence.
+The recorded owner of a managed hosted seat can see `prompt` setup state
+(`unversioned` or `missing` with `version: null`) even if the outcome changes
+owners. Other viewers receive null. Prompt wording and private outcome
+membership stay out of the response.
+
+The cards show three columns at 1280 pixels and one at 390 pixels. They
+use the same visible holds for activity wording and drill-down links.
+An ask includes its oldest known time. Build work includes the first
+current piece's item number when one can be shown. A Mac agent shows
+“Last wrote” and “Theseus sees only what it posts”. Hosted cards distinguish
+working, waiting, idle and stale, with separate setup and End states.
+The sheet opens from the card's holds or more button and sits at the
+bottom of the phone screen. A refresh rechecks the loaded pages and
+finishes any active More request using the refreshed cursor. Unchanged
+rows keep their place and focus. A denial clears the sheet's rows, and a
+denied Team read clears the roster and outcome title. Stale status names
+the last visible turn or says when a turn time is unavailable.
+
+On an open outcome, `workspace_team` gives its `workspace_revision` and
+`may_add_members` for its owner or coordinator. The “Agents outside this
+team” disclosure pages the enabled agent directory after it is opened.
+The outside cards show directory names and the absence of team membership.
+They offer “Add to team” through `workspace.member_set` with `present: true`
+and the confirmed outcome revision. If a hosted seat ended after the
+directory was read, Core refuses the new membership and the page removes
+its outside card. The regular Team roster and its filter counts change
+only after Core confirms the updated snapshot.
 
 ## Prompt versions
 
