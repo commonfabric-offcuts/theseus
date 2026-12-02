@@ -54,6 +54,7 @@ class RetirementMigrationCase(unittest.TestCase):
 
     def test_upgrade_and_empty_rollback_preserve_existing_records(self):
         delivery = self.deliver()
+        self.migrate(AFTER)
         fresh_layout, fresh_rows = schema(self.path), everything(self.path)
         self.migrate(BEFORE)
         old_layout, old_rows = schema(self.path), everything(self.path)
