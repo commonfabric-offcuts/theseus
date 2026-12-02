@@ -6,25 +6,41 @@ import json
 import re
 
 from .contract import Refusal, _identifier, _page_size, _prefix, organises
+from .invite import name_key
+from .retirement_undo import FINALIZED_AGENT
 
 # The picker starts after whitespace or opening punctuation. A complete token
 # must end there too: emails, possessives and embedded @words are not mentions.
 MENTION = re.compile(r'(?:^|[\s([{,:;!?])@([A-Za-z0-9_.-]+)(?=$|[\s,;:!?)}\]])')
 
 
-def resolve(db, token):
+def resolve(db, token, *, source_message=None, recorded_addressees=()):
     key = token.rstrip('.')
     if not key or len(key) > 200:
         return None
-    columns = 'id,kind,enabled,substr(CAST(name AS BLOB),1,1025) AS name_prefix'
+    columns = 'a.id,a.kind,a.enabled,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix'
     # Canonical IDs (the picker inserts them) take the actor primary key path.
-    row = db.execute('SELECT ' + columns + ' FROM actors WHERE id=?', (key,)).fetchone()
+    by_id = 'SELECT ' + columns + ',' + FINALIZED_AGENT + ' AS retired FROM actors a WHERE a.id=?'
+    row = db.execute(by_id, (key,)).fetchone()
+    if row is None:
+        rows = db.execute(by_id + ' COLLATE NOCASE LIMIT 2', (key,)).fetchall()
+        if len(rows) > 1:
+            return None
+        row = rows[0] if rows else None
     if row is not None:
-        return row if row['enabled'] else None
-    rows = db.execute('SELECT ' + columns + ' FROM actors WHERE id=? COLLATE NOCASE LIMIT 2', (key,)).fetchall()
-    if rows:
-        return rows[0] if len(rows) == 1 and rows[0]['enabled'] else None
-    rows = db.execute('SELECT ' + columns + ' FROM actors WHERE enabled=1 AND name=? COLLATE NOCASE LIMIT 2', (key,)).fetchall()
+        if row['enabled'] or not row['retired']:
+            return row if row['enabled'] else None
+        reached = row['id'] in recorded_addressees or source_message is not None and db.execute(
+            "SELECT 1 FROM deliveries INDEXED BY ordinary_message_delivery WHERE message_id=? AND recipient_id=? "
+            "AND answer_id IS NULL AND state NOT IN ('cancelled','retirement_held') LIMIT 1",
+            (source_message, row['id'])).fetchone()
+        if reached:
+            return None
+        # A retired ID names the spelling it used, which can differ from its
+        # slug or follow an older ID rule. Only a fresh text lookup does this.
+        key = db.execute('SELECT name FROM actors WHERE id=?', (row['id'],)).fetchone()[0]
+    rows = db.execute('SELECT ' + columns + ' FROM actors a WHERE a.enabled=1 AND actor_name_key(a.name)=? LIMIT 2',
+                      (name_key(key),)).fetchall()
     return rows[0] if len(rows) == 1 else None
 
 
@@ -54,6 +70,7 @@ class MentionReach:
             raise Refusal('INVALID_ARGUMENT', 'Invalid mention cursor')
         items, next_cursor = [], None
         if identity['private_to'] is None:
+            addressed = set(json.loads(db.execute('SELECT addressees FROM messages WHERE id=?', (message_id,)).fetchone()[0]))
             members = {p[0] for p in db.execute('SELECT actor_id FROM topic_participants WHERE topic_id=? AND active=1', (topic['id'],))}
             members.add(actor)
             seen, examined = set(), 0
@@ -63,7 +80,7 @@ class MentionReach:
                     next_cursor = match.start()
                     break
                 examined += 1
-                person = resolve(db, match.group(1))
+                person = resolve(db, match.group(1), source_message=message_id, recorded_addressees=addressed)
                 if person is None or person['id'] in members or person['id'] in seen:
                     continue
                 seen.add(person['id'])

@@ -33348,6 +33348,30 @@
     ["aim_next/retirement_undo.py", "        self._resume_retired_seat(db, agent)", "        pass"]
    ],
    "check": {"python": "test_retirement_host_drain_288.py"}
+  },
+  {
+   "item": 289,
+   "act": "Reusing a name skips every historical actor ID.",
+   "break": [
+    ["aim_next/invite.py", "if not db.execute('SELECT 1 FROM actors WHERE id=?', (candidate,)).fetchone():", "if True:"]
+   ],
+   "check": {"python": "test_retirement_name_reuse_289.py"}
+  },
+  {
+   "item": 289,
+   "act": "A fresh mention can find a replacement while older explicit addressees keep their identity.",
+   "break": [
+    ["aim_next/mention_reach.py", "if reached:", "if False:"]
+   ],
+   "check": {"python": "test_retirement_name_reuse_289.py"}
+  },
+  {
+   "item": 289,
+   "act": "An occupied profile at the allocated ID leaves the invitation unrecorded.",
+   "break": [
+    ["aim_next/invite.py", "if _held(path, store, agent) == OTHER:", "if False:"]
+   ],
+   "check": {"python": "test_retirement_name_reuse_289.py"}
   }
  ]
 }

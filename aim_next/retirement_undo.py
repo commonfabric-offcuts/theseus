@@ -18,6 +18,11 @@ DUE_PREFIX = 'retirement_due.v1:'
 HOLDING_PREFIX = 'retirement_holding.v1:'
 COORDINATOR_PREFIX = 'retirement_coordinator.v1:'
 TOPIC_STATE = 'state,state_note,state_by,state_ms,state_message_id'
+FINALIZED_AGENT = (
+    "(a.kind='agent' AND a.enabled=0 AND EXISTS (SELECT 1 FROM retirements r "
+    "LEFT JOIN metadata s ON s.key='" + STATE_PREFIX + "'||r.id WHERE r.actor_id=a.id "
+    "AND (s.key IS NULL OR json_extract(s.value,'$.state')='finalized')))"
+)
 
 
 def _due_key(retirement_id, deadline):
