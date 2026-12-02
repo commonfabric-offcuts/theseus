@@ -20,7 +20,7 @@ const section = id => `#messages > .reply-stack[data-stack="${id}"]`;
 const topicDraft = 'Kept topic words', replyDraft = 'Kept reply words';
 let browser;
 try {
-  const { origin, token, instance_id, actor } = await control({ method: 'ready' });
+  const { origin, token, instance_id, actor, agent } = await control({ method: 'ready' });
   const request = async (path, body) => {
     const response = await fetch(origin + '/api/' + path, {
       method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' },
@@ -172,6 +172,22 @@ try {
   report.savedTrace = await page.evaluate(() => window.savedTrace);
 
   if (mode === 'opening') {
+    const posted = await control({ method: 'agent_message', operation_id: 'opening-arrival', topic_id: target,
+      sender: agent, member: true, whole_topic: true, post_args: { divergence_reason: 'Introduce an independent subject.' },
+      body: 'A new dossier while the reader stays at the saved place.' });
+    assert.equal(posted.status, 'committed', JSON.stringify(posted));
+    const arrived = page.locator(section(posted.result.message_id)), offer = page.locator('.new-above');
+    await arrived.waitFor();
+    assert.ok(await arrived.evaluate(node => node.getBoundingClientRect().top < 0), 'the live dossier is above the viewport');
+    await offer.waitFor({ timeout: 4000 });
+    assert.equal(await offer.textContent(), 'New above · 1 ↑');
+    const afterArrival = await page.locator(section(oldest)).evaluate(node => node.getBoundingClientRect().top);
+    assert.ok(Math.abs(afterArrival - place.offset) <= 1, `saved viewport top after arrival was ${afterArrival}`);
+    await offer.click();
+    await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, posted.result.message_id);
+    await offer.waitFor({ state: 'hidden' });
+    report.arrival = { savedTop: afterArrival, offered: 1, focused: true };
+
     const rejected = traffic.length;
     await control({ method: 'read_fault', name: 'topic_opening', status: 200, count: 1,
       body: { instance_id, topic_id: spare, header: { topic: { id: target } } } });

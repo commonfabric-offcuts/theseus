@@ -485,6 +485,10 @@ observer does not grant arrival ownership. Existing synchronous writing,
 caret/selection, acted-card/title and More repaint owners keep their rules.
 Generic writing and card acts still do not accept waiting arrivals.
 
+On a saved-place reload, synchronous repaints restore the saved dossier's
+viewport offset while reply editors mount. These repaints still record live
+arrivals and offer newly arrived messages outside the top of the viewport.
+
 ## Opening a topic by dossier
 
 `topic_opening {topic_id}` opens a canonical topic in one authenticated

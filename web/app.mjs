@@ -1362,12 +1362,12 @@ function releaseRetiredAnchorReferences(saved) {
   if (saved.point && !connected(saved.point.text)) saved.point = null;
   if (saved.acted && (!connected(saved.acted.entry) || !connected(saved.acted.node))) saved.acted = null;
 }
-function retainArrivalAnchor(saved) {
+function retainArrivalAnchor(saved, anchor = saved.anchor) {
   anchorHold = null;
-  if (!saved.arrivals?.size || !saved.anchor?.isConnected) return;
+  if (!saved.arrivals?.size || !anchor?.isConnected) return;
   saved.arrivalOwners = new Map([...saved.arrivals].filter(([entry]) =>
     entry.isConnected && drawn(saved.list, entry.dataset.id) && entry.getBoundingClientRect().height > 0 &&
-    (entry.compareDocumentPosition(saved.anchor) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    (entry.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)));
   if (!saved.arrivalOwners.size) return;
   releaseRetiredAnchorReferences(saved);
   saved.y = window.scrollY;
@@ -1400,20 +1400,25 @@ function restoreListAnchor(saved) {
   // An arrival restoration may not reverse a scroll made since its capture.
   if (saved.arrivals?.size && saved.y !== window.scrollY) { anchorHold = null; return; }
   const { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, acted } = saved;
-  // Room an earlier hold kept is given back first; the hold measures without it.
-  if (roomy) { roomy(); roomy = null; }
+  const landing = saved.dossierLanding;
+  const section = landing && landing === savedDossierHold && landing.serial === landingSerial && dossierSection(landing.root);
+  // A saved dossier can be below the initial window. Keep its scroll room
+  // through automatic paints so the browser cannot clamp the saved offset.
+  if (!section && roomy) { roomy(); roomy = null; }
   const landed = control && last ? loadedAfter(list, present, last) : null;
-  if (landed) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
+  if (landed && !section) { anchorHold = null; window.scrollBy({ top: landed.getBoundingClientRect().top - edge, behavior: 'instant' }); return; }
   const afterAct = acted && actedListCard(acted.mark);
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
-  const hold = afterAct?.node ?? held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) && (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length));
+  const hold = section || (afterAct?.node ?? held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) && (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length)));
   const line = hold === anchor && point?.text.isConnected && point.text.data === point.words && point.range.getClientRects().length ? point : null;
-  if (hold && (saved.baseline || saved.arrivals?.size || hold !== anchor)) {
-    const position = line ? () => line.range.getBoundingClientRect().top
+  if (hold && (section || saved.baseline || saved.arrivals?.size || hold !== anchor)) {
+    const position = section ? undefined : line ? () => line.range.getBoundingClientRect().top
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined;
-    const delta = holdRoom(list, hold, line ? line.top : tops.get(anchor), position, Boolean(afterAct));
-    window.scrollBy({ top: delta, behavior: 'instant' });
-    retainArrivalAnchor(saved);
+    const top = section ? landing.offset : line ? line.top : tops.get(anchor);
+    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct), Boolean(section));
+    if (!section || Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
+    if (section) landing.y = window.scrollY;
+    retainArrivalAnchor(saved, section || anchor);
   } else if (anchorHold === saved) anchorHold = null;
   // Older pages and the person's own writing never make this offer. Remember
   // arrivals by identity, so a later repaint or a new reply cannot lose it.
@@ -1485,28 +1490,16 @@ function keepListAnchor(paint, act = null, revised = []) {
 
     // Nested stack arrangements belong to the same repaint and the same hold.
     if (anchorDepth || anchorActing && !act) return paint();
-    const landing = act ? null : savedDossierHold;
-    if (landing) {
-      const anchor = dossierSection(landing.root);
-      if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && anchor?.isConnected) {
-        anchorDepth++;
-        try { return paint(); }
-        finally {
-          anchorDepth--;
-          const held = savedDossierHold === landing && dossierSection(landing.root);
-          if (held) {
-            const delta = holdRoom(list, held, landing.offset, undefined, true, true);
-            if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
-            landing.y = window.scrollY;
-            rememberListAnchor();
-          }
-        }
-      }
-      savedDossierHold = null;
-    }
-    // A new paint starts from the current place, never a previous hold's top.
+    // Each paint captures its own list and arrival identities. A saved
+    // dossier replaces only the element and position used for restoration.
     anchorHold = null;
     const saved = captureListAnchor();
+    const landing = act ? null : savedDossierHold;
+    if (landing) {
+      if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
+        saved.dossierLanding = landing;
+      else savedDossierHold = null;
+    }
     anchorDepth++;
     try { return paint(); }
     finally {
