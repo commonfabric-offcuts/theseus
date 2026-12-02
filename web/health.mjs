@@ -119,6 +119,9 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   if (overloaded(machine)) {
     problems.push(`The Mac is overloaded: its load is ${machine.load[0]} on ${machine.cpus} cores, so everything here may be slow.`);
   }
+  if (answer.passkey_helper && answer.passkey_helper.status !== 'ready') {
+    problems.push("The passkey helper isn't working, so no one can sign in or make a passkey from another device.");
+  }
   if (typeof answer.release_gap === 'string' && answer.release_gap) problems.push(answer.release_gap);
   return problems;
 }
@@ -211,6 +214,14 @@ export function healthLines(answer, { now, feed } = {}) {
           : 'None in the last minute',
         details: measurements, bad: false });
     }
+  }
+  const helper = answer.passkey_helper;
+  if (helper) {
+    const ready = helper.status === 'ready';
+    const statusWords = { missing: 'Not installed', 'wrong-version': 'Wrong version installed', 'invalid-pin': 'Wrong version installed' };
+    lines.push({ group: 'Theseus', key: 'passkey-helper', label: 'Passkey helper', bad: !ready,
+      summary: ready ? `Ready · webauthn ${helper.version}` : (statusWords[helper.status] ?? 'Not answering'),
+      details: ['It checks each passkey sign-in from a phone or another computer.', 'To fix it, follow docs/passkey-helper.md.'] });
   }
   for (const agent of answer.agents ?? []) lines.push({ group: 'Agents', key: `agent:${agent.actor_id}`, label: null, ...agentLines(agent, now, runner.live) });
   // The Mac's load and core count are each said, or said to be unreadable; never left out.

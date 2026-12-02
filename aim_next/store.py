@@ -536,7 +536,12 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
             hold.publish(self.path, 'command')
 
     def view(self, actor, view_name, args):
-        return self._view(actor, view_name, args)
+        answer = self._view(actor, view_name, args)
+        if view_name == "health" and "error" not in answer:
+            from . import passkey_helper
+            # This host probe needs neither the database snapshot nor the authority fence.
+            answer["passkey_helper"] = passkey_helper.health(self.path)
+        return answer
 
     def _view(self, actor, view_name, args, between=None, marks=True):
         """One view, read in one transaction. between and marks are test seams (docs/message-edit.md): between() runs
