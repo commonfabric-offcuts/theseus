@@ -382,7 +382,6 @@ browser refuses, the page says so and selects the prompt.
 The agent still needs a way to be woken: a Claude Code agent runs
 `watch --once` as its loop, and a Codex agent can be given a route by the
 operator ([codex-hosting.md](codex-hosting.md)).
-
 ## Team read
 
 `workspace_team` takes `{workspace_id}` and returns the outcome's current
@@ -469,8 +468,10 @@ On an open outcome, `workspace_team` gives its `workspace_revision` and
 team” disclosure pages the enabled agent directory after it is opened.
 The outside cards show directory names and the absence of team membership.
 They offer “Add to team” through `workspace.member_set` with `present: true`
-and the confirmed outcome revision. The regular Team roster and its filter
-counts change only after Core confirms the updated snapshot.
+and the confirmed outcome revision. If a hosted seat ended after the
+directory was read, Core refuses the new membership and the page removes
+its outside card. The regular Team roster and its filter counts change
+only after Core confirms the updated snapshot.
 
 ## Prompt versions
 

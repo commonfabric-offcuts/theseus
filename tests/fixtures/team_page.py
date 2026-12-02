@@ -126,6 +126,14 @@ def main():
                 elif request["method"] == "unrelated-commit":
                     answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
                                                         {"color_revision": request["revision"]}))
+                elif request["method"] == "create-outsider-seat":
+                    workspace = {"workspace_id": "end-seat-source"}
+                    case.committed(case.command("workspace.create", {"id": "end-seat-source", "title": "Ending seat fixture"}))
+                    answer = case.committed(case.command("workspace.hosted_seat_add",
+                                                         {"name": "Outside hosted seat", "role": "Read work."},
+                                                         workspace, {"workspace_revision": 1}))
+                elif request["method"] == "end-outsider-seat":
+                    answer = case.end_hosted_seat("end-seat-source", request["seat"])
                 elif request["method"] == "revoke-viewer":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     transferred = case.committed(case.command("workspace.owner_set", {"owner_id": "agent-a"},

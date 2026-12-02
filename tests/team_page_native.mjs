@@ -11,7 +11,7 @@ const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
 const fixture = fixtureControl(child);
-let browser, releasePage;
+let browser, releasePage, endedSeatRefused = false;
 const cases = [];
 const refreshFailures = [];
 try {
@@ -274,6 +274,27 @@ try {
     }
     await fixture.control({ method: 'remove-visitor' });
     if (width === 390 && colorScheme === 'dark') {
+      await follow(outside.locator('summary'));
+      const added = await fixture.control({ method: 'create-outsider-seat' });
+      const staleAdd = outside.getByRole('button', { name: 'Add Outside hosted seat to team', exact: true });
+      await follow(outside.locator('summary'));
+      await staleAdd.waitFor();
+      const refreshedTeam = page.waitForResponse(response => response.request().postDataJSON()?.name === 'workspace_team');
+      const ended = await fixture.control({ method: 'end-outsider-seat', seat: added.seat });
+      assert.equal(ended.state, 'ended');
+      await refreshedTeam;
+      await staleAdd.waitFor();
+      const attempted = page.waitForResponse(response => {
+        const request = response.request().postDataJSON();
+        return request?.kind === 'workspace.member_set' && request.args.actor_id === added.agent.id;
+      });
+      await follow(staleAdd);
+      const receipt = await (await attempted).json();
+      assert.equal(receipt.error?.code, 'INVALID_RECIPIENT', JSON.stringify(receipt));
+      await staleAdd.waitFor({ state: 'detached' });
+      assert.equal(await page.locator(`[data-team-actor="${added.agent.id}"]`).count(), 0);
+      endedSeatRefused = true;
+
       await fixture.control({ method: 'revoke-viewer' });
       await page.waitForFunction(() => document.querySelector('.team-grid').childElementCount === 0);
       if (await page.locator('.team-back').textContent() !== '← Outcome') {
@@ -290,6 +311,6 @@ try {
   await browser?.close();
   child.stdin.end();
   const exited = await fixture.exit;
-  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code, refreshFailures }, null, 2));
+  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code, refreshFailures, endedSeatRefused }, null, 2));
   assert.equal(exited.code, 0, fixture.errors());
 }
