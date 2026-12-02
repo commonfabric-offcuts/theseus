@@ -6,6 +6,7 @@ import copy
 import json
 import re
 
+from . import delegation
 from .contract import Refusal, StoreError, _identifier, _json
 from .delivery import _now_ms
 
@@ -202,7 +203,12 @@ class PieceClock:
         source = self._clock_source(db, actor, workspace, args.get("source"),
                                     author=state["lane"] if at_build and kind == "forecast" else None)
         source_author = db.execute("SELECT author_id FROM messages WHERE id=?", (source["id"],)).fetchone()[0]
-        event = {"kind": kind, "by": actor, "recorded_ms": now, "source": source, "source_author": source_author, "operation_id": operation_id}
+        writer = delegation.writer_for(actor)
+        event = {"kind": kind, "by": actor, "recorded_ms": now, "source": source, "source_author": source_author,
+                 "operation_id": delegation.storage_id(writer, operation_id)}
+        if writer is not None:
+            delegation.public_message(self, db, writer, workspace["id"], source["id"])
+            event["writer_id"] = writer
         if kind == "lane":
             lane = _identifier(args.get("lane"), "lane")
             self._actor(db, lane)

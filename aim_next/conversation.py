@@ -200,8 +200,9 @@ class Conversation:
         args = envelope.get("args", {})
         if set(args) != {"submission_id"}:
             raise Refusal("INVALID_ARGUMENT", "A send accepts only its frozen submission identity")
-        submission, snapshot = self._submission(db, actor, args.get("submission_id"), unconfirmed=True)
-        if not opening and self._aside(db, actor, submission["id"])[0]:
+        draft_owner = delegation.writer_for(actor) or actor
+        submission, snapshot = self._submission(db, draft_owner, args.get("submission_id"), unconfirmed=True)
+        if not opening and self._aside(db, draft_owner, submission["id"])[0]:
             # Undo can release the reserved send, so this refusal stays unrecorded.
             raise Refusal("REPLY_SET_ASIDE", "This reply is set aside. Put it back before sending.", recorded=False)
         topic_id = snapshot["topic_id"]
@@ -230,9 +231,9 @@ class Conversation:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
         self._resolve_reply(db, snapshot, topic_id)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
-        self._change(db, "actor", actor, "submission", snapshot["id"], 2)
+        self._change(db, "actor", draft_owner, "submission", snapshot["id"], 2)
         # The reply is sent: its message's card no longer marks it as the writer's unsent reply (topic_reading.py).
-        self._tell_writing(db, actor, source)
+        self._tell_writing(db, draft_owner, source)
         return dict(result, submission_id=snapshot["id"]), affected
 
     def _resolve_reply(self, db, snapshot, topic_id):
@@ -444,9 +445,10 @@ class Conversation:
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         counts = private is None or self._actor(db, actor)["kind"] == "human"
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
+        stored_op = delegation.storage_id(writer if writer != actor else None, operation_id)
         sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
-                    _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), operation_id, sent_ms, intent, private, snapshot.get("about_id"),
+                    _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
         cover_affected = []
         if basis is not None and not record_only and not snapshot.get('part'):

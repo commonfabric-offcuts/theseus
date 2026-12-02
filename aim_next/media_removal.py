@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import stat
 
+from .delegation import future_id_taken
 from .operation_records import record_operation
 from .authority import AuthorityError
 from .contract import Refusal, _identifier, _json
@@ -251,11 +252,7 @@ def remove(store, actor, record):
                 if len(cleanup) != len(ids):
                     raise Refusal("MEDIA_UNAVAILABLE", "The removal's recorded file list cannot be confirmed")
                 return False
-            if db.execute(
-                "SELECT 1 FROM media_intents WHERE actor_id=?1 AND publish_operation_id=?2 "
-                "UNION ALL SELECT 1 FROM submissions WHERE actor_id=?1 AND send_operation_id=?2",
-                (actor, operation),
-            ).fetchone():
+            if future_id_taken(db, actor, operation):
                 raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This operation ID is reserved for another act")
             rows, affected = _check_list(store, db, actor, ids)
             if affected != sorted(outcomes):

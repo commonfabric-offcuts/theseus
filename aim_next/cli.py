@@ -118,8 +118,8 @@ def _request(value, verb):
     if not isinstance(inner, dict):
         raise InvalidRequest()
     if verb == "command":
-        if (set(inner) - {"for_actor"} != {"v", "instance_id", "operation_id", "kind", "target", "expected", "args"}
-                or "for_actor" in inner and not isinstance(inner["for_actor"], str)
+        if (set(inner) - {"for_actor", "for_workspace"} != {"v", "instance_id", "operation_id", "kind", "target", "expected", "args"}
+                or any(name in inner and not isinstance(inner[name], str) for name in ("for_actor", "for_workspace"))
                 or type(inner["v"]) is not int or inner["v"] != 1
                 or any(not isinstance(inner[key], str) for key in ("instance_id", "operation_id", "kind"))
                 or any(not isinstance(inner[key], dict) for key in ("target", "expected", "args"))):
@@ -186,9 +186,9 @@ def _output(stdout, stderr, result, code):
 LEGACY_VERBS = ("binding", "view", "command")
 # What a held message shows in place of its words (docs/message-edit.md): its author has it open in Edit.
 HELD_WORDS = "(held: its author is editing it)"
-USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute/core.sock) [--json] [--outbox DIR] "
+USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute/core.sock) [--json] [--outbox DIR] [--for PERSON] "
          "{binding | view FILE|- | command FILE|- | outcomes [--reached | --ended] | new-outcome --title TITLE [--kind reach|keep] [--purpose TEXT] [--team A,B] "
-         "| owner OUTCOME ACTOR | coordinator OUTCOME ACTOR|--none | participant TOPIC ACTOR "
+         "| delegate OUTCOME AGENT [--off] | owner OUTCOME ACTOR | coordinator OUTCOME ACTOR|--none | participant TOPIC ACTOR "
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ] [--limit N] "
@@ -300,6 +300,10 @@ def _parser(verbs_out=None):
     outcome.add_argument("--kind", choices=("reach", "keep"))
     outcome.add_argument("--purpose", default="")
     outcome.add_argument("--team", default="")
+    grant = verb("delegate")
+    grant.add_argument("outcome")
+    grant.add_argument("writer")
+    grant.add_argument("--off", action="store_true")
     seat_add = verb("seat-add")
     seat_add.add_argument("outcome")
     seat_add.add_argument("name")
@@ -830,8 +834,15 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 "kind": kind, "target": target, "args": args,
                 "expected": dict(expected or {}, authority={key: self.binding[key] for key in ("authority_id", "authority_epoch")})}
 
-        if getattr(self.options, 'for_actor', None) and kind == 'message.post':
-            envelope['for_actor'] = self.options.for_actor
+        if getattr(self.options, 'for_actor', None):
+            from . import delegation
+            if kind in delegation.POSTING | delegation.WORKSPACE_PIPELINE | delegation.PIECE_PIPELINE:
+                workspace = target.get('workspace_id')
+                if kind in delegation.POSTING:
+                    workspace = self.view('topic', {'topic_id': target['topic_id']})['topic']['workspace_id']
+                elif kind in delegation.PIECE_PIPELINE:
+                    workspace = self.view('pipeline_freeze', {'piece_id': target['piece_id']})['workspace_id']
+                envelope.update(for_actor=self.options.for_actor, for_workspace=workspace)
         return envelope
 
     def command(self, kind, target, args, expected=None, operation=None, send=None):
@@ -973,6 +984,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if options.effort is not None:
             args['reasoning_effort'] = options.effort
         return self._seat_command(KIND, {'workspace_id': options.outcome}, args)
+
+    def do_delegate(self):
+        opts = self.options
+        result = self.command('workspace.delegation_set', {'workspace_id': opts.outcome},
+                              {'writer_id': opts.writer, 'present': not opts.off})
+        self.out.plain('%s %s acting for %s in %s' % ('Granted' if result['present'] else 'Revoked',
+                       result['writer_id'], result['principal_id'], result['workspace_id']))
 
     def do_seat_retry(self):
         from .hosted_seats import RETRY_KIND
@@ -2107,7 +2125,10 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         from .validation import _command_envelope
         from .contract import _json
         fingerprint = hashlib.sha256(_json(_command_envelope(envelope)).encode('utf-8')).hexdigest()
-        result = self.store.view(self.actor, 'operation', {'operation_id': operation, 'expected_fingerprint': fingerprint})
+        args = {'operation_id': operation, 'expected_fingerprint': fingerprint}
+        if 'for_actor' in envelope:
+            args.update(for_actor=envelope['for_actor'], for_workspace=envelope['for_workspace'])
+        result = self.store.view(self.actor, 'operation', args)
         if (type(result) is not dict or result.get('instance_id') != self.profile.instance_id
                 or 'error' not in result and result.get('operation_id') != operation):
             self.refuse('RECOVERY_UNKNOWN', 'The original operation could not be reconciled; nothing was sent')
@@ -2374,13 +2395,16 @@ def _agent_verb(options, stdin, stdout, stderr):
     try:
         try:
             _utf8_arguments(options)
+            agent = Agent(_selected_profile(options), options, stdin, lines)
             if getattr(options, 'for_actor', None) is not None:
                 from . import delegation
-                if not delegation.ENABLED:
+                if not options.for_actor or options.verb not in delegation.CLI_VERBS:
+                    return attempt('DELEGATION_SCOPE', '--for applies to supported public posting and pipeline acts')
+                capability = agent.store.view(agent.actor, 'capabilities', {})
+                if capability.get('error'):
+                    agent.fail(capability['error'])
+                if not capability.get('delegated_acts'):
                     return attempt('DELEGATION_DISABLED', 'Delegated commands are unavailable')
-                if not options.for_actor or options.verb not in {'post', 'reply'}:
-                    return attempt('DELEGATION_SCOPE', '--for applies to supported delegated writing')
-            agent = Agent(_selected_profile(options), options, stdin, lines)
             getattr(agent, "do_" + options.verb.replace("-", "_"))()
             agent.show_work_context()
             return agent.exit

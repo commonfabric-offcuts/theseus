@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 
 from .contract import _json
+from .delegation import SUBMISSION_AUTHOR
 
 
 # What is unread for a reader is one rule (docs/attention.md, "In the browser"; item 613): a delivery pending in one
@@ -75,7 +76,7 @@ def message_key(message_id):
 
 
 # Whether a prepared reply's send was accepted: its message is the author's with the send's operation id.
-SENT = "EXISTS(SELECT 1 FROM messages m WHERE m.author_id=s.actor_id AND m.operation_id=s.send_operation_id)"
+SENT = "EXISTS(SELECT 1 FROM messages m WHERE m.author_id=" + SUBMISSION_AUTHOR + " AND m.operation_id=s.send_operation_id)"
 
 
 def writing_fields(db, actor, items):
