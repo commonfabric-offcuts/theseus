@@ -472,3 +472,17 @@ and the confirmed outcome revision. If a hosted seat ended after the
 directory was read, Core refuses the new membership and the page removes
 its outside card. The regular Team roster and its filter counts change
 only after Core confirms the updated snapshot.
+
+## Prompt versions
+
+Schema 81 gives each agent a separate prompt history. Its migration copies
+each hosted seat's stored role to version 1, with the original inviter and
+seat creation time. Seats created after the upgrade start with that same
+baseline. Prompt versions are immutable, and a seat-file import has one slot
+per agent. The schema migration reads only stored data. A later authorized
+import reads the server's seat file or the chosen Notebook revision.
+
+Rollback to schema 80 is possible while every prompt version can be rebuilt
+from its original hosted seat. The first import or edit holds the downgrade,
+including an import whose words match the hosted seat role. The older schema
+cannot preserve that version or its source.
