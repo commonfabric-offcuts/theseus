@@ -76,6 +76,7 @@ import { paintTopicHeader } from './topic-header.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
+import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from './quick-create.mjs';
 import { PurposeLine } from './outcome-purpose.mjs';
@@ -106,6 +107,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
+import { HealthTeamLink, TeamPage } from './team-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
@@ -2060,9 +2062,46 @@ const cardImageBytes = id => async attachment => (await api.media(
 // The color the reader sees an agent in: their choice, or the agent's own.
 const agentShown = id => colors?.color(id) ?? agentColor(id);
 // Only the label changes; all record lookup, color and routing keep the ID.
+const historicalActors = new Map();
+let paintedRetiredRevision = 0;
 function displayActor(id) {
+  const historical = historicalActors.get(id);
+  if (historical?.retired) return retiredName(historical);
   const known = [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople];
-  return known.find(person => (person.actor_id ?? person.id) === id && person.name)?.name || id;
+  return known.find(person => (person.actor_id ?? person.id) === id && person.name)?.name || historical?.name || id;
+}
+
+async function refreshHistoricalActors(read, current) {
+  const source = registry.current?.source;
+  const identities = new Map();
+  const sources = new Set();
+  if (source?.source_ref?.kind === 'message') sources.add(source.source_ref.id);
+  const messages = feedMessages();
+  for (const item of messages.values()) {
+    identities.set(item.author_id, item.id);
+    if (item.reply_to_author) identities.set(item.reply_to_author, item.id);
+  }
+  for (const id of identities.values()) sources.add(id);
+  const ids = [...sources], updates = new Map();
+  for (let start = 0; start < ids.length; start += 32) {
+    const answer = checkedView(await read('topic_author_history', { topic_id: topic.id, message_ids: ids.slice(start, start + 32) }), bootstrap.instance_id);
+    if (!current() || answer.topic_id !== topic.id) return false;
+    for (const item of answer.items) updates.set(item.actor_id, item.history);
+  }
+  for (const [id, history] of updates) rememberActorStatus(historicalActors, id, history);
+  for (const [id, entry] of messageEntries) {
+    const item = messages.get(id);
+    if (!item) continue;
+    const card = cardIn(entry);
+    const author = card?.querySelector('.message-author');
+    if (author && updates.has(item.author_id)) paintCardAuthor(author, item);
+    if (card && updates.has(item.reply_to_author)) paintReplyContext(card, item);
+  }
+  if (source && registry.current?.source === source && updates.has(source.author)) {
+    source.author_history = historicalActors.get(source.author);
+    reader.paintOrigin(source);
+  }
+  return true;
 }
 // Where someone chooses a recipient, equal display names must remain distinguishable.
 function actorLabel(id) {
@@ -2546,7 +2585,7 @@ function paintReplyContext(card, item, messages = feedMessages()) {
   if (!answers) { line?.remove(); return; }
   if (!line) { line = node('span', undefined, 'message-reply-to'); card.insertBefore(line, card.querySelector(':scope > .message-preview')); }
   // The excerpt is cut, so an address at its end remains words.
-  paintReplyLine(line, item, context);
+  paintReplyLine(line, item, { ...context, authorHistory: historicalActors });
 }
 function paintCardChoiceRows(card, item) {
   const rows = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item)?.choice_rows ?? [] : [];
@@ -2565,6 +2604,7 @@ function paintCardChoiceRows(card, item) {
     { showQuestion: rows.length > 1 || item.preview || rows[0].text !== item.body.trim() });
 }
 function paintCardAuthor(author, item) {
+  rememberActorHistory(historicalActors, item);
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
   const struck = cardScroll?.revisions.get(item.id) === revisionOf(item) && cardScroll.wholes.has(item.id)
     ? cardScroll.strikes.get(item.id) : item.struck;
@@ -4487,6 +4527,11 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
       if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing.sessionChanged(version); return true; }
       if (key !== 'neighbors') {
         const done = await views.refresh(key, version, read, current);
+        const retiredRevision = views.topic?.retired_revision ?? 0;
+        if (key === 'topic' && done !== false && current() && paintedRetiredRevision !== retiredRevision) {
+          if (!await refreshHistoricalActors(read, current)) return false;
+          paintedRetiredRevision = retiredRevision;
+        }
         if (key.startsWith('yours:') && done !== false && current()) {
           const result = await registry.refreshSharedReply(key.slice(6), read, current);
           if (result === false) return false;
@@ -4948,6 +4993,7 @@ async function initialize() {
     sourceRedrawn: paintReaderThumb$,
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     actorName: displayActor,
+    observeActorHistory: source => rememberActorHistory(historicalActors, source),
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),
     writes: (p, editor) => registry?.isWritable(p, editor),
@@ -5862,6 +5908,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='opening')return initializeOpeningPage(route);
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
+  if(route.kind==='team')return initializeTeamPage(route);
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -6133,13 +6180,25 @@ async function initializeHealthPage() {
   work.className='work-through-link';
   work.href=routeHref({kind:'work-through'});
   work.textContent='Work through Theseus';
-  $('topic-description').after(work);
+  const ways = document.createElement('div');
+  ways.className = 'health-ways';
+  ways.append(work);
+  $('topic-description').after(ways);
+  const team = new HealthTeamLink({ host: ways, instanceId: bootstrap.instance_id,
+    key: () => live?.state === 'live' ? live.outcomes ?? null : null,
+    read: async args => checkedView(await api.view('workspaces', args, { readClass: 'foreground' }), bootstrap.instance_id) });
   const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
     read:async()=>checkedView(await api.view('health',{},{readClass:'foreground'}),bootstrap.instance_id)});
   $('health-page').hidden=false;
-  live?.listen(event=>page.heard(event));
+  live?.listen(event => {
+    page.heard(event);
+    if ((event.kind === 'commit' || event.state === 'live' || event.state === 'down') && document.visibilityState === 'visible') void team.refresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void team.refresh();
+  });
   page.refresh=followCommits(()=>page.load());
   if (!live) document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') run(page.refresh);
@@ -6167,6 +6226,23 @@ async function initializeWorkThroughPage() {
   await page.refresh();
   readClass='background';
   document.body.dataset.ready='true';
+}
+
+async function initializeTeamPage(route) {
+  status('');
+  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
+  document.querySelector('.rail').hidden = true;
+  $('topic-people').hidden = true;
+  $('topic-title').textContent = 'Team';
+  document.body.dataset.teamPage = '';
+  const host = $('team-page');
+  host.hidden = false;
+  colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
+  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: agentShown,
+    read: (name, args) => pipelineView(name, args) });
+  colors.listen(() => { if (!retired) page.paintIdentityColors(); });
+  await Promise.all([colors.load('foreground').catch(() => {}), followCommits(() => page.load())()]);
+  document.body.dataset.ready = 'true';
 }
 // A copied image address rechecks its source before showing verified bytes.
 async function initializeImagePage(route) {
@@ -6451,6 +6527,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   if(headlessGuardPage!==teamPage){headlessGuardPage=teamPage;shell.guard(()=>shell.page===teamPage&&Boolean(headlessSeats?.unprotectedWriting));}
   teamInvite.current={id:workspace.id,version:workspace.version};
   teamInvite.paint(organises(workspace,bootstrap.actor));teamPanel.paintChoices();
+  $('team-heading').href = routeHref({ kind: 'team', id: workspace.id });
   $('outcome-team').hidden=false;
   loaded(members);
   await headlessSeats.refresh({id:workspace.id,version:workspace.version},members,workspace.owner_id===bootstrap.actor);

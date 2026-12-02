@@ -224,10 +224,11 @@ _TOPIC_SUMMARY = "LEFT JOIN topic_summaries s ON s.topic_id=t.id LEFT JOIN messa
 
 from .current_rule import CurrentRule
 from .hosted_recovery import HostedRecovery
+from .team import Team
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Retirements):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Retirements, Team):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -1036,6 +1037,10 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         # A topic names the message that reopened or started it only to a reader who may see it (whispers.py).
         items = [redact_topic(db, actor, row) for row in rows]
         latest = latest_by_topic(db, [item["id"] for item in items])
+        history = {author: self._historical_agent(db, author) for author in {row['author_id'] for row in latest.values()}}
+        for row in latest.values():
+            if history[row['author_id']] is not None:
+                row['author_history'] = history[row['author_id']]
         counts = self._unread(db, actor, topics=[item["id"] for item in items])
         waits = self._waits_by_topic(db, [item["id"] for item in items], reader=actor)
         work = work_by_topic(db, waits, actor)

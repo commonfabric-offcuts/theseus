@@ -214,6 +214,10 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
+    "workspace_team": {"workspace_id"},
+    "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
+    "workspace_retired": {"workspace_id", "cursor", "limit"},
+    "topic_author_history": {"topic_id", "message_ids"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id"},
     "reactions": {"message_id"},
@@ -356,7 +360,16 @@ def _view_arguments(name, args):
             from .dossier_tags import _tag_cursor
             error = "Invalid tag fold cursor" if name == "dossier_topic_tags" else "Invalid tag name cursor"
             _tag_cursor(cursor, error)
-        elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats"):
+        elif name == "workspace_retired":
+            if cursor == "":
+                pass
+            elif isinstance(cursor, str) and cursor.startswith('a:'):
+                _identifier(cursor[2:], 'retired actor cursor')
+            elif not (isinstance(cursor, str) and cursor.startswith('h:') and len(cursor) <= 21 and cursor[2:].isascii()
+                      and cursor[2:].isdigit() and int(cursor[2:]) <= 9223372036854775807):
+                raise Refusal('INVALID_ARGUMENT', 'Invalid retired roster cursor')
+        elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
+                    "workspace_team_holds"):
             if cursor != "":
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):

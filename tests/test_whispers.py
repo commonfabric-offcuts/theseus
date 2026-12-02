@@ -896,6 +896,7 @@ VIEW_PATHS = {
     "assessment": "request/report metadata scoped by readable topic; all cited messages validated public in that topic",
     "assessments": "paged readable-topic or own-assessor metadata; private citations refused before recording",
     "topic_messages": "VISIBLE in each of its queries; a hidden parent's excerpt is blanked",
+    "topic_author_history": "bounded named messages and reply sources pass _message_access before returning only actor labels",
     "topic_images": "VISIBLE in its window over each topic's newest messages",
     "source": "_message_access applies visible(); quotes are redacted",
     "media": "goes through _source",
@@ -941,6 +942,9 @@ VIEW_PATHS = {
     "memory_current": "a Notebook page as it stands, read as the source view reads a revision; a whisper is refused as evidence",
     "capabilities": "no message", "operation": "the reader's own operation", "workspace": "no message",
     "opening": "the reader's own opening", "openings": "the reader's own openings", "workspace_members": "no message",
+    "workspace_team": "outcome-scoped roster, public readable activity and holds; current turns reject private or unproven hands",
+    "workspace_team_holds": "authorized team member; delivery links require readable public messages and ask links use the existing visible waiting rule",
+    "workspace_retired": "outcome membership and recorded team or invitation scope; no message or whisper words",
     "actors": "no message", "colors": "no message", "releases": "no message",
     "conversation": "counts items and lists asks, and a whisper is never an item or an ask; unread from the reader's own deliveries",
     "pipeline_events": "writer metadata under outcome reach and VISIBLE; only a public reply to a public root opens a dossier",
@@ -954,6 +958,7 @@ VIEW_PATHS = {
 }
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
+    "aim_next/team.py": ("last-writing source and delivery holds links admit only readable public messages; captured delivery range excludes private or unreadable hosted turns", 3),
     "aim_next/search.py": ("indexed search candidates are scoped by READABLE and VISIBLE before projection", 1),
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),
@@ -978,7 +983,7 @@ MESSAGE_READS = {
                                  "and the messages a page names to refresh, each reached through _message_access and read under VISIBLE; "
                                  "the newly published root read by id to record its initial cover inside the same command transaction, never shown; "
                                  "the scoped dossier page admits its canonical root only after _message_access and walks stacks.MEMBERS, "
-                                 "which applies whispers.VISIBLE to every member", 24),
+                                 "which applies whispers.VISIBLE to every member; author-history reply IDs are read after _message_access", 25),
     "aim_next/root_posts.py": ("candidate roots in the destination topic under VISIBLE before LIMIT; effective parent existence "
                                "in that same topic checked for visibility (public, author or private recipient) before suppressing a root; "
                                "only readable current root ids, sequences and bounded names are returned, no bodies or hidden counts", 2),

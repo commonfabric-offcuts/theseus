@@ -1,0 +1,493 @@
+import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
+import { spokenTime } from './times.mjs';
+import { agentColor } from './author-colors.mjs';
+import { retiredName } from './retired-actors.mjs';
+
+const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
+const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
+const listTitles = { deliveries: 'Waiting deliveries', asks: 'Open asks', pieces: 'Build work', teams: 'Team outcomes' };
+const filters = [
+  { id: 'everyone', label: 'Everyone', empty: 'No team members to show.' },
+  { id: 'hosted', label: 'Hosted', empty: 'No hosted agents on this team.' },
+  { id: 'mac', label: "On Tony's Mac", empty: "No agents on Tony's Mac on this team." },
+  { id: 'retired', label: 'Retired', empty: 'No retired agents on this team.' },
+];
+const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const names = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+const dateAndTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const textAt = (format, ms) => Number.isFinite(ms) ? format.format(ms) : null;
+const since = (ms, now) => Number.isFinite(ms) ? ` · since ${spokenTime(ms, 'since', now)}` : '';
+const plural = (count, singular) => `${count} ${singular}${count === 1 ? '' : 's'}`;
+const age = (ms, now) => {
+  if (!Number.isFinite(ms)) return null;
+  const minutes = Math.max(0, Math.floor((now - ms) / 60000));
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr`;
+  return `${Math.floor(minutes / 1440)} d`;
+};
+
+export function teamStatus(item, now = Date.now()) {
+  const wrote = age(item.last_recorded_act?.recorded_ms, now);
+  const lastWrote = wrote === '0 min' ? 'Last wrote just now' : wrote ? `Last wrote ${wrote} ago` : 'No recorded writes yet';
+  const { now: turn, holds = {} } = item;
+  if (item.kind === 'mac') return { tone: item.stale ? 'stale' : 'idle', main: lastWrote, detail: 'Theseus sees only what it posts' };
+  if (item.kind === 'person') return { tone: 'idle', main: lastWrote };
+  if (item.seat_state === 'ended') return { tone: 'idle', main: 'Seat ended' };
+  if (item.seat_state === 'ending') return { tone: 'waiting', main: 'Ending seat' };
+  if (item.seat_state === 'pending' || item.seat_state === 'preparing') return { tone: 'waiting', main: 'Setting up seat' };
+  if (item.seat_state === 'refused') return { tone: 'waiting', main: 'Setup needs attention' };
+  if (turn?.state === 'working') {
+    const number = turn.item_number;
+    const work = Number.isInteger(number) ? `Building item ${number}` : 'Working';
+    return { tone: 'working', main: work + since(turn.since_ms, now), detail: lastWrote };
+  }
+  if (item.stale && holds.deliveries?.count) {
+    const pending = textAt(day, holds.deliveries.oldest_ms);
+    const idle = textAt(day, turn?.since_ms);
+    return { tone: 'stale', main: `${holds.deliveries.count} waiting${pending ? ` since ${pending}` : ''}`,
+      detail: idle ? `No turn since ${idle}` : 'No recorded turn yet' };
+  }
+  const waiting = holds.asks?.count ? 'asks' : holds.deliveries?.count ? 'deliveries' : null;
+  if (waiting) {
+    const hold = holds[waiting];
+    const oldest = age(hold.oldest_ms, now);
+    return { tone: 'waiting', main: `Waiting: ${plural(hold.count, holdWords[waiting])}${oldest ? ` · oldest ${oldest}` : ''}`,
+      detail: lastWrote };
+  }
+  return { tone: 'idle', main: 'Idle' + since(turn?.since_ms, now), detail: lastWrote };
+}
+
+export function teamSummary(answer) {
+  const people = answer.items;
+  const owner = people.find(item => item.actor_id === answer.owner_id && item.kind === 'person');
+  const agents = plural(people.filter(item => item.kind !== 'person').length, 'agent');
+  const seats = answer.hosted_seats;
+  return `${agents}${owner ? ` and ${owner.name || owner.actor_id}` : ''} · ${seats.in_use} of ${seats.limit} hosted seats in use`;
+}
+
+export function teamOrder(items, ownerId) {
+  const rank = item => item.actor_id === ownerId ? 0 : 1;
+  return [...items].sort((a, b) => rank(a) - rank(b) ||
+    names.compare(a.name || a.actor_id, b.name || b.actor_id) || names.compare(a.actor_id, b.actor_id));
+}
+
+export function teamFilterRows(rows, filter) {
+  if (filter === 'retired') return rows.filter(row => row.retired);
+  return rows.filter(row => !row.retired && (filter === 'everyone' || row.kind === filter));
+}
+
+const el = (doc, tag, cls, words) => {
+  const element = doc.createElement(tag);
+  if (cls) element.className = cls;
+  if (words !== undefined) element.textContent = words;
+  return element;
+};
+
+function holdHref(category, row) {
+  if (category === 'teams') return routeHref({ kind: 'workspace', id: row.workspace_id });
+  return routeHref(topicTarget(row.topic_id, row.message_id));
+}
+
+function holdRowWords(category, row, ordinal) {
+  if (category === 'teams') return row.title || row.workspace_id;
+  if (category === 'pieces' && row.item_number) return `Item ${row.item_number}`;
+  const label = { asks: 'Ask', deliveries: 'Delivery', pieces: 'Build topic' }[category];
+  const at = textAt(dateAndTime, row.recorded_ms);
+  return `${label} ${ordinal}${at ? ` · ${at}` : ''}`;
+}
+
+export class TeamPage {
+  constructor({ host, workspace, read, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
+    Object.assign(this, { host, workspace, read, current, doc, color });
+    this.back = el(doc, 'a', 'team-back', '← Outcome');
+    this.back.href = routeHref({ kind: 'workspace', id: workspace });
+    this.summary = el(doc, 'p', 'team-summary');
+    this.filter = filters[0];
+    this.retiredPage = { items: [], next: null, request: 0, revision: null, loading: false, error: '' };
+    this.filterBar = el(doc, 'div', 'team-filters');
+    this.filterBar.setAttribute('role', 'group');
+    this.filterBar.setAttribute('aria-label', 'Filter Team');
+    this.filterBar.hidden = true;
+    this.filterButtons = filters.map(filter => {
+      const button = el(doc, 'button', 'team-filter', filter.label);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        this.filter = filter;
+        this.paint();
+        if (filter.id === 'retired' && (this.retiredPage.revision !== this.answer?.retired_revision || this.retiredPage.error))
+          void this.loadRetired(true);
+      });
+      this.filterBar.append(button);
+      return button;
+    });
+    this.note = el(doc, 'p', 'team-note', 'Opening Team…');
+    this.note.setAttribute('role', 'status');
+    this.grid = el(doc, 'div', 'team-grid');
+    this.moreRetired = el(doc, 'button', 'quiet team-more-retired', 'More retired agents');
+    this.moreRetired.type = 'button';
+    this.moreRetired.hidden = true;
+    this.moreRetired.addEventListener('click', () => { void this.loadRetired(false); });
+    this.sheet = el(doc, 'dialog', 'team-sheet');
+    this.sheet.setAttribute('aria-labelledby', 'team-sheet-title');
+    this.sheetTitle = el(doc, 'h2'); this.sheetTitle.id = 'team-sheet-title';
+    this.closeButton = el(doc, 'button', 'quiet', 'Close'); this.closeButton.type = 'button';
+    this.closeButton.addEventListener('click', () => this.closeSheet());
+    const sheetHeader = el(doc, 'header', 'team-sheet-header');
+    sheetHeader.append(this.sheetTitle, this.closeButton);
+    this.sheetContent = el(doc, 'div', 'team-sheet-content');
+    this.sheet.append(sheetHeader, this.sheetContent);
+    this.sheet.addEventListener('close', () => {
+      const { member, action } = this.opener ?? {};
+      if (this.sheet.open) return;
+      this.list = null;
+      this.sheetContent.replaceChildren();
+      const actions = this.buttons.get(member);
+      (actions?.get(action) ?? actions?.get('more') ?? this.back).focus({ preventScroll: true });
+    });
+    this.buttons = new Map();
+    backHost.append(this.back);
+    host.append(this.summary, this.filterBar, this.note, this.grid, this.moreRetired, this.sheet);
+  }
+
+  async load() {
+    if (!this.current()) return false;
+    if (this.sheet.open) {
+      this.list = null;
+      if (this.sheetContent.contains(this.doc.activeElement)) this.closeButton.focus({ preventScroll: true });
+      const note = el(this.doc, 'p', 'muted', 'Refreshing…');
+      note.setAttribute('role', 'status');
+      this.sheetContent.replaceChildren(note);
+    }
+    try {
+      const answer = await this.read('workspace_team', { workspace_id: this.workspace });
+      if (!this.current()) return false;
+      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats) {
+        throw Error('Team could not be confirmed.');
+      }
+      this.answer = answer;
+      this.filterBar.hidden = false;
+      this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
+      this.summary.textContent = teamSummary(answer);
+      this.paint();
+      if (this.filter.id === 'retired' && this.retiredPage.revision !== answer.retired_revision) await this.loadRetired(true);
+      if (this.sheet.open) {
+        const { member, action, category } = this.opener;
+        const row = answer.items.find(item => item.actor_id === member);
+        if (!row || (category && !row.holds?.[category]?.count)) this.closeSheet();
+        else if (category) this.openList(row, category, action);
+        else this.menu(row);
+      }
+      return true;
+    } catch (error) {
+      if (!this.current()) return false;
+      this.closeSheet();
+      this.answer = null;
+      Object.assign(this.retiredPage, { request: this.retiredPage.request + 1, items: [], next: null, revision: null, loading: false, error: '' });
+      this.filterBar.hidden = true;
+      this.buttons.clear();
+      this.grid.replaceChildren();
+      this.moreRetired.hidden = true;
+      this.summary.textContent = '';
+      this.note.hidden = false;
+      this.note.textContent = error?.message || 'Team could not be read.';
+      return false;
+    }
+  }
+
+  async loadRetired(first) {
+    const page = this.retiredPage;
+    if (!first && (page.loading || page.next === null)) return;
+    const request = ++page.request;
+    page.loading = true;
+    page.error = '';
+    const cursor = first ? null : page.next;
+    this.paint();
+    try {
+      const answer = await this.read('workspace_retired', { workspace_id: this.workspace,
+        ...(cursor === null ? {} : { cursor }) });
+      if (!this.current() || page.request !== request) return;
+      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items)) throw Error('Retired agents could not be confirmed.');
+      if (!first && answer.retired_revision !== page.revision) return this.loadRetired(true);
+      page.items = first ? answer.items : [...page.items, ...answer.items];
+      page.next = answer.next_cursor;
+      page.revision = answer.retired_revision;
+    } catch (error) {
+      if (!this.current() || page.request !== request) return;
+      page.items = [];
+      page.next = null;
+      page.error = error?.message || 'Retired agents could not be read.';
+    } finally {
+      if (this.current() && page.request === request) {
+        page.loading = false;
+        if (this.filter.id === 'retired') this.paint();
+      }
+    }
+  }
+
+  paint() {
+    const all = this.answer?.items ?? [];
+    for (const [index, filter] of filters.entries()) {
+      const button = this.filterButtons[index];
+      button.textContent = filter.id === 'retired' ? filter.label : `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
+      button.setAttribute('aria-pressed', String(filter === this.filter));
+    }
+    const retired = this.filter.id === 'retired';
+    const page = this.retiredPage;
+    const rows = teamOrder(teamFilterRows(retired ? page.items : all, this.filter.id), this.answer?.owner_id);
+    const active = this.doc.activeElement;
+    const focused = this.grid.contains(active) ? active.dataset : null;
+    this.buttons.clear();
+    this.grid.replaceChildren(...rows.map(row => this.card(row)));
+    this.note.textContent = retired && page.error ? page.error : rows.length ? ''
+      : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : this.filter.empty;
+    this.note.hidden = !this.note.textContent;
+    this.moreRetired.hidden = !retired || page.next === null;
+    this.moreRetired.disabled = page.loading;
+    if (focused) this.buttons.get(focused.teamMember)?.get(focused.teamAction)?.focus({ preventScroll: true });
+  }
+
+  paintIdentityColors() {
+    for (const dot of this.grid.querySelectorAll('[data-team-agent]')) {
+      dot.className = `team-identity-dot agent-${this.color(dot.dataset.teamAgent)}`;
+    }
+  }
+
+  button(row, action, words, onClick, cls = 'team-link') {
+    const button = el(this.doc, 'button', cls, words);
+    button.type = 'button';
+    button.dataset.teamMember = row.actor_id;
+    button.dataset.teamAction = action;
+    button.addEventListener('click', onClick);
+    this.buttons.get(row.actor_id).set(action, button);
+    return button;
+  }
+
+  card(row) {
+    const { doc } = this;
+    if (row.retired) {
+      const card = el(doc, 'article', 'team-card');
+      card.dataset.teamActor = row.actor_id;
+      const date = textAt(day, row.retired_ms);
+      card.append(el(doc, 'h2', 'team-card-name', retiredName(row)));
+      if (date) card.append(el(doc, 'p', 'team-status-detail', `Retired ${date}`));
+      return card;
+    }
+    const name = row.name || row.actor_id;
+    const status = teamStatus(row);
+    const card = el(doc, 'article', 'team-card');
+    card.dataset.teamActor = row.actor_id;
+    card.dataset.tone = status.tone;
+    this.buttons.set(row.actor_id, new Map());
+    const heading = el(doc, 'header', 'team-card-heading');
+    const dot = el(doc, 'span', 'team-identity-dot'); dot.setAttribute('aria-hidden', 'true');
+    if (row.kind !== 'person') {
+      dot.dataset.teamAgent = row.actor_id;
+      dot.classList.add(`agent-${this.color(row.actor_id)}`);
+    }
+    const title = el(doc, 'h2', 'team-card-name', name);
+    const kind = el(doc, 'span', 'team-kind', labels[row.kind] ?? '');
+    const more = this.button(row, 'more', '⋯', () => this.menu(row), 'team-more quiet');
+    more.setAttribute('aria-label', `More for ${name}`);
+    more.setAttribute('aria-haspopup', 'dialog');
+    heading.append(dot, title, kind, more);
+    card.append(heading);
+
+    const roles = el(doc, 'div', 'team-roles');
+    if (row.actor_id === this.answer.owner_id) roles.append(el(doc, 'span', 'team-role owner', 'Owner'));
+    if (row.actor_id === this.answer.coordinator_id) roles.append(el(doc, 'span', 'team-role coordinator', 'Coordinator'));
+    if (roles.childElementCount) card.append(roles);
+    const activity = el(doc, 'div', 'team-status');
+    const line = el(doc, 'p', 'team-status-line');
+    const light = el(doc, 'span', 'team-status-dot'); light.setAttribute('aria-hidden', 'true');
+    line.append(light, el(doc, 'span', '', status.main));
+    activity.append(line);
+    if (status.detail) activity.append(el(doc, 'p', 'team-status-detail', status.detail));
+    card.append(activity);
+
+    const facts = el(doc, 'dl', 'team-card-facts');
+    facts.append(el(doc, 'dt', '', 'Holds'));
+    const links = el(doc, 'dd', 'team-hold-links');
+    for (const category of ['deliveries', 'asks', 'pieces']) {
+      const entry = row.holds?.[category];
+      if (!entry?.count) continue;
+      links.append(this.button(row, category, plural(entry.count, holdWords[category]),
+        () => this.openList(row, category, category)));
+    }
+    if (!links.childElementCount) links.append(el(doc, 'span', 'muted', 'Nothing waiting'));
+    facts.append(links);
+    if (row.prompt) facts.append(el(doc, 'dt', '', 'Prompt'),
+      el(doc, 'dd', 'team-prompt', row.prompt.state === 'missing' ? 'None yet' : 'In its seat, not in Theseus yet'));
+    card.append(facts);
+    return card;
+  }
+
+  showSheet(row, action, title, category = null) {
+    this.list = null;
+    this.opener = { member: row.actor_id, action, category };
+    this.sheetTitle.textContent = title;
+    this.sheetContent.replaceChildren();
+    if (!this.sheet.open) this.sheet.showModal();
+    this.closeButton.focus({ preventScroll: true });
+  }
+
+  closeSheet() {
+    this.list = null;
+    if (this.sheet.open) this.sheet.close();
+    this.sheetContent.replaceChildren();
+  }
+
+  menu(row) {
+    this.showSheet(row, 'more', row.name || row.actor_id);
+    for (const category of ['deliveries', 'asks', 'pieces', 'teams']) {
+      const entry = row.holds?.[category];
+      if (!entry?.count) continue;
+      const button = el(this.doc, 'button', 'team-sheet-choice', `${listTitles[category]} · ${entry.count}`);
+      button.type = 'button';
+      button.addEventListener('click', () => this.openList(row, category, 'more'));
+      this.sheetContent.append(button);
+    }
+    if (!this.sheetContent.childElementCount) this.sheetContent.append(el(this.doc, 'p', 'muted', 'Nothing waiting'));
+  }
+
+  openList(row, category, action) {
+    const entry = row.holds[category];
+    this.showSheet(row, action, `${listTitles[category]} · ${row.name || row.actor_id}`, category);
+    const items = el(this.doc, 'ul', 'team-sheet-list');
+    const note = el(this.doc, 'p', 'muted'); note.setAttribute('role', 'status');
+    const more = el(this.doc, 'button', 'team-sheet-more', 'More'); more.type = 'button';
+    const state = { entry, category, items, note, more, cursor: null };
+    more.addEventListener('click', () => this.loadList(state));
+    this.sheetContent.append(items, note, more);
+    this.list = state;
+    void this.loadList(state);
+  }
+
+  async loadList(state) {
+    if (this.list !== state || state.more.hasAttribute('aria-disabled') || !this.current()) return;
+    state.more.setAttribute('aria-disabled', 'true');
+    state.note.textContent = 'Opening list…';
+    try {
+      const args = { ...state.entry.args, ...(state.cursor === null ? {} : { cursor: state.cursor }) };
+      const result = await this.read(state.entry.view, args);
+      if (this.list !== state || !this.sheet.open || !this.current()) return;
+      if (result.workspace_id !== this.workspace || result.actor_id !== args.actor_id || result.category !== state.category) {
+        throw Error('Team hold list could not be confirmed.');
+      }
+      const firstNew = state.items.childElementCount;
+      for (const row of result.items) {
+        const li = el(this.doc, 'li');
+        const link = el(this.doc, 'a', '', holdRowWords(state.category, row, state.items.childElementCount + 1));
+        link.href = holdHref(state.category, row);
+        li.append(link); state.items.append(li);
+      }
+      state.cursor = result.next_cursor;
+      state.more.textContent = 'More';
+      if (state.cursor === null && this.doc.activeElement === state.more) {
+        (state.items.children[firstNew]?.firstElementChild ?? this.closeButton).focus({ preventScroll: true });
+      }
+      state.more.hidden = state.cursor === null;
+      state.note.textContent = state.items.childElementCount ? '' : 'Nothing waiting';
+    } catch (error) {
+      if (this.list !== state || !this.sheet.open || !this.current()) return;
+      state.note.textContent = error?.message || 'This list could not be read.';
+      state.more.textContent = 'Retry';
+      state.more.hidden = false;
+    } finally { state.more.removeAttribute('aria-disabled'); }
+  }
+}
+
+// Health is instance-wide. Choose an outcome from the reader's existing
+// outcome list before asking Core for any roster or activity.
+export class HealthTeamLink {
+  constructor({ host, instanceId, read, key, doc = host.ownerDocument }) {
+    Object.assign(this, { instanceId, read, key, doc });
+    this.panel = el(doc, 'div', 'health-team');
+    this.panel.id = 'health-team-options';
+    this.panel.hidden = true;
+    this.toggle = el(doc, 'button', 'health-team-toggle', 'Team');
+    this.toggle.type = 'button';
+    this.toggle.setAttribute('aria-expanded', 'false');
+    this.toggle.setAttribute('aria-controls', this.panel.id);
+    this.links = el(doc, 'ul', 'health-team-links');
+    this.note = el(doc, 'p', 'muted');
+    this.note.setAttribute('role', 'status');
+    this.more = el(doc, 'button', 'quiet', 'More outcomes');
+    this.more.type = 'button';
+    this.more.hidden = true;
+    this.more.addEventListener('click', () => void this.load(this.pages));
+    this.panel.append(this.links, this.note, this.more);
+    host.append(this.toggle, this.panel);
+    this.toggle.addEventListener('click', () => {
+      this.panel.hidden = !this.panel.hidden;
+      this.toggle.setAttribute('aria-expanded', String(!this.panel.hidden));
+      if (!this.panel.hidden) void this.refresh();
+      else {
+        this.pages = null;
+        this.links.replaceChildren();
+      }
+    });
+  }
+
+  async refresh() {
+    if (this.panel.hidden) return true;
+    const key = this.key();
+    const previous = this.pages;
+    if (key !== null && key === previous?.key && (previous.loading || previous.confirmed)) return true;
+    const focused = this.doc.activeElement;
+    const link = this.links.contains(focused) ? focused : null;
+    const restore = link?.getAttribute('href') ?? (focused === this.toggle ? previous?.restore : null);
+    if (link) this.toggle.focus({ preventScroll: true });
+    this.links.replaceChildren();
+    this.pages = { data: new WorkspacePages(this.instanceId), key, loaded: 0, wanted: previous?.wanted ?? 1, restore };
+    return this.load(this.pages);
+  }
+
+  async load(pages) {
+    if (!pages || pages.loading || (pages.data.started && pages.data.next === null)) return true;
+    const { data } = pages;
+    const valid = () => this.pages === pages && !this.panel.hidden && this.key() === pages.key;
+    const count = Math.max(1, pages.wanted - pages.loaded);
+    pages.wanted = pages.loaded + count;
+    pages.loading = true;
+    this.more.setAttribute('aria-disabled', 'true');
+    this.note.textContent = 'Reading outcomes…';
+    try {
+      let firstNew = null;
+      for (let page = 0; page < count; page += 1) {
+        const cursor = data.next;
+        const result = await this.read(cursor === null ? {} : { cursor });
+        if (!valid()) return true;
+        if (!data.accept(result, cursor)) throw Error('The outcome list could not be confirmed.');
+        pages.loaded += 1;
+        for (const row of result.items) {
+          const li = el(this.doc, 'li');
+          const link = el(this.doc, 'a', '', row.title || row.id);
+          link.href = routeHref({ kind: 'team', id: row.id });
+          firstNew ??= link;
+          li.append(link);
+          this.links.append(li);
+          if (pages.restore === link.getAttribute('href') && this.doc.activeElement === this.toggle) link.focus({ preventScroll: true });
+        }
+        if (data.next === null) break;
+      }
+      pages.confirmed = true;
+      pages.wanted = pages.loaded;
+      pages.restore = null;
+      this.note.textContent = this.links.childElementCount ? '' : 'No active outcomes to show.';
+      this.more.textContent = 'More outcomes';
+      if (data.next === null && this.doc.activeElement === this.more) (firstNew ?? this.toggle).focus();
+      this.more.hidden = data.next === null;
+      return true;
+    } catch (error) {
+      if (!valid()) return true;
+      pages.confirmed = false;
+      this.note.textContent = error?.message || 'Outcomes could not be read.';
+      this.more.textContent = 'Retry outcomes';
+      this.more.hidden = false;
+      return false;
+    } finally {
+      pages.loading = false;
+      if (this.pages === pages) this.more.removeAttribute('aria-disabled');
+    }
+  }
+}
