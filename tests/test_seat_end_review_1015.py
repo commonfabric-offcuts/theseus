@@ -115,7 +115,8 @@ class ReviewHost(unittest.TestCase):
 
     def test_ownership_loss_stops_the_batch_before_a_second_seat(self):
         loop,now=self.loop()
-        rows=[{'id':name,'agent_id':name,'version':2,'first_message_id':None} for name in ('one','two')]
+        rows=[{'id':name,'agent_id':name,'version':2,'first_message_id':None,
+               'drain':{'pin':None,'destination':None,'seat_version':2}} for name in ('one','two')]
         loop._core=Mock(side_effect=[{'status':'ok','seats':rows},{'status':'paused'},{'status':'ok','retired':True}])
         seats=SeatHost(loop,directory='/scratch/end-review')
         with self.assertRaises(HostFault) as caught:seats._endings()

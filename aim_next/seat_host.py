@@ -10,7 +10,7 @@ from pathlib import Path
 import stat
 
 from . import broker_routes, codex_host, hosted_seats, invite
-from .profile import ProfileError, load_profile, write_profile
+from .profile import ProfileError, load_profile, read_binding, write_profile
 
 
 RPC_SECONDS = 45
@@ -64,11 +64,13 @@ class SeatHost:
         self.current = None
         self.deadline = None
         self.route_cursor = 0
+        self.resume_generation = 0
         self.end_cursor = ""
         self.ending_hint = False
         self.end_due = None
         self.end_delay = 1
         self.end_activity = 0
+        self.retirement_due_ms = None
 
     def _core(self, method, *args):
         answer = self.loop._core(method, *args)
@@ -172,9 +174,11 @@ class SeatHost:
         _directory(target.parent / (seat['agent_id'] + '.outbox'))
         return profile
 
-    def _config(self, seat):
+    def _config(self, seat, *, draining=False):
         plan = seat['plan']
-        profile = load_profile(plan['profile'])
+        # End uses the retirement's bound identity after Core has disabled
+        # it. Reading those bytes gives no command or dispatch authority.
+        profile = (read_binding if draining else load_profile)(plan['profile'])
         if (profile.actor_id != seat['agent_id'] or profile.binding != self.loop.profile.binding
                 or profile.db_path != self.loop.profile.db_path or profile.instance_id != self.loop.profile.instance_id):
             raise SeatRefusal('profile_conflict')
@@ -226,9 +230,16 @@ class SeatHost:
         """One bounded new route and one pending request, triggered by the normal Core write hint."""
         if self.loop.watch.stopped:
             return
-        if (type(schedule) is not dict or set(schedule) != {'ready_seq', 'pending', 'ending'} or type(schedule['ending']) is not bool or type(schedule['pending']) is not bool
-                or type(schedule['ready_seq']) is not int or schedule['ready_seq'] < 0):
+        if (type(schedule) is not dict or set(schedule) - {'ready_seq', 'pending', 'ending', 'retirement_due_ms', 'resume_generation'}
+                or type(schedule.get('ending')) is not bool or type(schedule.get('pending')) is not bool
+                or type(schedule.get('ready_seq')) is not int or schedule['ready_seq'] < 0
+                or type(schedule.get('resume_generation', 0)) is not int or schedule.get('resume_generation', 0) < 0
+                or 'retirement_due_ms' in schedule and (type(schedule['retirement_due_ms']) is not int or schedule['retirement_due_ms'] < 0)):
             raise codex_host.HostFault('seat_schedule_invalid')
+        self.retirement_due_ms = schedule.get('retirement_due_ms')
+        generation = schedule.get('resume_generation', 0)
+        if generation != self.resume_generation:
+            self.route_cursor, self.resume_generation = 0, generation
         was_ending = self.ending_hint
         self.ending_hint = schedule['ending']
         if self.ending_hint and not was_ending:
@@ -238,14 +249,16 @@ class SeatHost:
         self._tick_endings()
         if self.current is not None:
             return
-        route = self._core('hosted_seat_route', self.route_cursor)['seat'] if schedule['ready_seq'] > self.route_cursor else None
+        ready = self._core('hosted_seat_route', self.route_cursor) if schedule['ready_seq'] > self.route_cursor else None
+        route = ready['seat'] if ready is not None else None
         if route is not None:
             try:
-                self._adopt(route)
+                if self.loop.routes.get(route['agent_id']) != route['plan'].get('config', ''):
+                    self._adopt(route)
             except (SeatRefusal, OSError, ProfileError, broker_routes.BrokerConfigError) as error:
                 reason = error.reason if isinstance(error, SeatRefusal) else 'route_conflict'
-                refused = self._core('hosted_seat_route_refuse', route['id'], route['version'], reason)['seat']
-                self.loop._event('seat_step', seat_id=route['id'], stage=refused['stage'], state='refused', reason=refused['reason'])
+                current = self._core('hosted_seat_route_refuse', route['id'], route['version'], reason, ready['resume_generation'])['seat']
+                self.loop._event('seat_step', seat_id=route['id'], stage=current['stage'], state=current['state'], reason=current['reason'])
             self.route_cursor = route['ready_seq']
             self.loop.read_needed = True
         seat = self._core('hosted_seat_claim')['seat'] if schedule['pending'] else None
@@ -259,20 +272,26 @@ class SeatHost:
         self._advance()
 
     def _endings(self):
-        rows = self._core('hosted_seat_endings', self.end_cursor)['seats']
+        batch = self._core('hosted_seat_endings', self.end_cursor)
+        rows = batch['seats']
+        self.retirement_due_ms = batch.get('retirement_due_ms')
+        self.ending_hint = self.ending_hint or bool(rows)
         self.end_cursor = rows[-1]['id'] if len(rows) == 8 else ''
         for seat in rows:
             if self.current is not None and self.current['id'] == seat['id']:
                 self.current, self.deadline = None, None
             try:
                 config = None
-                # A never-ready setup received no model turn. Unknown creation
-                # can be abandoned; only its original late receipt may be kept.
-                if seat['first_message_id'] is not None:
-                    config = self._config(seat)
+                proof = seat['drain']
+                if proof is None:
+                    self.loop._event('seat_end_wait', seat_id=seat['id'], reason='pin_conflict')
+                    continue
+                destination = proof['destination']
+                if destination is not None:
+                    config = replace(self._config(seat, draining=True), destination=destination)
                     if self.loop.host is None or not self.loop.host.drain_seat(config):
                         continue
-                answer = self._core('hosted_seat_retire', seat['id'], seat['version'])
+                answer = self._core('hosted_seat_retire', seat['id'], seat['version'], proof)
                 if answer['retired']:
                     actor = seat['agent_id']
                     if config is not None:
@@ -294,15 +313,22 @@ class SeatHost:
                 self.loop._event('seat_end_wait', seat_id=seat['id'], reason='native_unconfirmed')
 
     def next_deadline(self):
-        return self.end_due if self.ending_hint else None
+        end = self.end_due if self.ending_hint else None
+        if self.retirement_due_ms is None:
+            return end
+        retirement = self.loop.clock.monotonic() + max(0, self.retirement_due_ms - self.loop.clock.wall_ms()) / 1000
+        return retirement if end is None else min(end, retirement)
 
     def _tick_endings(self):
-        if not self.ending_hint or self.loop.watch.stopped:
+        if self.loop.watch.stopped:
+            return
+        retirement_due = self.retirement_due_ms is not None and self.retirement_due_ms <= self.loop.clock.wall_ms()
+        if not self.ending_hint and not retirement_due:
             return
         now = self.loop.clock.monotonic()
         activity = getattr(self.loop.host, 'lifecycle_version', 0)
         changed = activity != self.end_activity
-        if not changed and self.end_due is not None and now < self.end_due:
+        if not retirement_due and not changed and self.end_due is not None and now < self.end_due:
             return
         self.end_activity = activity
         if changed:
@@ -310,6 +336,8 @@ class SeatHost:
         self.end_due = now + self.end_delay
         self.end_delay = min(END_RETRY_MAX, self.end_delay * 2)
         self._endings()
+        if retirement_due:
+            self.loop.read_needed = True
 
     def _advance(self):
         try:

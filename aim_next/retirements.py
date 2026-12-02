@@ -166,6 +166,10 @@ class Retirements(RetirementUndo):
         teams = self._retirement_subject(db, actor, agent)
         successor = self._retirement_successor(db, agent, args.get('handoff_to'))
         now = _now_ms()
+        if db.execute("SELECT 1 FROM hosted_seats s JOIN runner_state r ON r.id=1 AND r.runner_token=s.runner_token "
+                      "WHERE s.agent_id=? AND s.state='preparing' AND s.end_state IS NULL "
+                      "AND r.state='running' AND r.lease_until_ms>?", (agent, now)).fetchone():
+            raise Refusal('AGENT_BUSY', 'Retire after the host finishes the seat’s current setup', recorded=False)
         if db.execute('SELECT 1 FROM recipient_schedule WHERE recipient_id=? '
                       'AND claim_token IS NOT NULL AND claim_until_ms>?', (agent, now)).fetchone():
             # The runner owns an admitted claim. Revoking it during dispatch can

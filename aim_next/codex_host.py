@@ -586,7 +586,7 @@ class Host:
         for thread in self.threads.values():
             self.ensure_thread(thread, lambda: None, lambda reason: None)
 
-    def add_seat(self, config, *, install=True):
+    def add_seat(self, config, *, install=True, draining=False):
         """Adopt a newly pinned full-mode seat without replacing a child or another thread."""
         config = replace(config, protected_homes=self.protected_homes)
         identity, home = config.destination['thread_id'], config.destination['codex_home']
@@ -598,7 +598,8 @@ class Host:
             if existing.actor != config.profile.actor_id or existing.config != config:
                 raise HostFault('route_binding_changed')
             return
-        if any(thread.actor == config.profile.actor_id for thread in self.threads.values()):
+        if any(thread.actor == config.profile.actor_id and (not draining or not thread.ending)
+               for thread in self.threads.values()):
             raise HostFault('route_binding_changed')
         if install:
             self.threads[identity] = HostedThread(config.profile.actor_id, config)
@@ -615,12 +616,26 @@ class Host:
 
     def drain_seat(self, config):
         """Confirm only this context idle; keep it until Core confirms retirement."""
-        thread = self.threads.get(config.destination['thread_id'])
+        identity = config.destination['thread_id']
+        earlier_idle = True
+        for earlier in list(self.threads.values()):
+            if earlier.actor == config.profile.actor_id and earlier.id != identity:
+                if earlier.config.profile != config.profile:
+                    raise HostFault('route_binding_changed')
+                if not self._drain_end_context(earlier):
+                    earlier_idle = False
+        thread = self.threads.get(identity)
         if thread is None:
-            self.add_seat(config)
-            thread = self.threads[config.destination['thread_id']]
-        if thread.actor != config.profile.actor_id:
+            # A replacement pin can be confirmed while the previous context
+            # remains resident. Only an agreed End detaches either context.
+            self.add_seat(config, draining=True)
+            thread = self.threads[identity]
+        if (thread.actor != config.profile.actor_id or thread.config.profile != config.profile
+                or thread.config.destination != config.destination):
             raise HostFault('route_binding_changed')
+        return self._drain_end_context(thread) and earlier_idle
+
+    def _drain_end_context(self, thread):
         thread.ending = True
         if self._control_busy(thread):
             return False
@@ -636,14 +651,19 @@ class Host:
         thread = self.threads.get(config.destination['thread_id'])
         if thread is None:
             return
-        if thread.actor != config.profile.actor_id or self._control_busy(thread):
+        if (thread.actor != config.profile.actor_id or thread.config.profile != config.profile
+                or thread.config.destination != config.destination or self._control_busy(thread)):
             raise HostFault('route_binding_changed')
-        if thread.status != 'idle' or not thread.ending:
-            raise HostFault('route_binding_changed')
-        if thread.bridge is not None:
-            thread.bridge.close()
-        del self.threads[thread.id]
-        self.log.write('seat_abandoned', thread=thread.id, actor=thread.actor)
+        contexts = [item for item in self.threads.values() if item.actor == thread.actor]
+        for item in contexts:
+            if (item.config.profile != config.profile or item.status != 'idle' or not item.ending
+                    or not item.attached or item.uncertain or self._control_busy(item)):
+                raise HostFault('route_binding_changed')
+        for item in contexts:
+            if item.bridge is not None:
+                item.bridge.close()
+            del self.threads[item.id]
+            self.log.write('seat_abandoned', thread=item.id, actor=item.actor)
 
     def _lifecycle_changed(self):
         # Successful attach and turn completion wake End work. Failed attaches
