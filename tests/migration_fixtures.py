@@ -442,6 +442,8 @@ class HistoricalMigrationCase(fixtures.StoreCase):
         for key in ("instance_id", "authority_id", "authority_path", "authority_epoch"):
             self.assertEqual(moved[key], metadata[key])
         self.assertEqual({k: v for k, v in after.items() if k != "metadata"}, {k: v for k, v in before.items() if k != "metadata"})
+        self.assertEqual(self.sql("SELECT recorded_ms FROM operations ORDER BY rowid"),
+                         [(None,)] * len(before["operations"]))
         fresh = Path(self.temp.name) / "fresh"
         fresh.mkdir()
         fixtures.initialize(fresh / "fresh.sqlite3", "fresh", [{"id": "owner"}], authority_path=fresh.resolve() / "control" / "a.json")
@@ -726,7 +728,7 @@ def current_legacy_rows(path):
                   "outcome_color_choices", "pipeline_piece_freezes", "rail_dimming",
                   "hosted_seats", "hosted_seat_events", "workspace_links", "memory_transfer_acts",
                   "schedule_definitions", "schedule_revisions", "schedule_runs", "tag_names", "target_tags",
-                  "attachment_removals", "attachment_sources"):
+                  "attachment_removals", "attachment_sources", "resource_tags"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     with sqlite3.connect(str(path)) as db:
         release_items = db.execute("SELECT number,items FROM releases").fetchall()

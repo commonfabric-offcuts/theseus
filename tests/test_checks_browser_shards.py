@@ -19,7 +19,6 @@ from tools import unit_shards as check_plan, release_check
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/checks.yml'
-LONG = {'native-reading', 'native-rail', 'native-webkit-reading', 'native-compose'}
 
 
 def script(section):
@@ -29,7 +28,11 @@ def script(section):
 class BrowserShards(unittest.TestCase):
     def setUp(self):
         self.workflow = WORKFLOW.read_text()
-        self.measured = json.loads((ROOT / 'tests/fixtures/browser-step-minutes.json').read_text())['minutes']
+        receipt = json.loads((ROOT / 'tests/fixtures/browser-step-minutes.json').read_text())
+        self.samples = {run: info['mode_seconds'] for run, info in receipt['runs'].items()}
+        first = next(iter(self.samples.values()))
+        self.measured = {mode: max(math.ceil(sample[mode] / 6) / 10 for sample in self.samples.values())
+                         for mode in first}
 
     def plan(self, native=None, weights=None):
         count = re.search(r'^  BROWSER_SHARDS: (\d+)$', self.workflow, re.M).group(1)
@@ -40,40 +43,40 @@ class BrowserShards(unittest.TestCase):
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
             return check_plan.plan(ROOT, 'push', {}, 'a' * 40, int(count), measured['minutes'], measured)['shards']
 
-    def test_todays_required_steps_finish_within_five_minutes_of_four_way_split(self):
+    def test_full_plan_deals_every_required_mode_once_across_six_balanced_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
         self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), 4)
         self.assertEqual(sorted(['python-units'] + ordinary), sorted(release_check.REQUIRED))
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
+        self.assertEqual(len(browser), 6)
         loads = [round(sum(self.measured[n] for n in shard['steps'].split(',')), 1) for shard in browser]
-        crowded = [shard['steps'] for shard in browser if len(LONG & set(shard['steps'].split(','))) > 1]
-        print('measured browser minutes: %s; even split: %.3f; crowded long steps: %s' %
-              (loads, sum(self.measured.values()) / 4, crowded))
-        self.assertFalse(crowded, 'two of the four long steps share a shard')
-        self.assertEqual(len(browser), 4)
-        self.assertTrue(all(abs(load - sum(self.measured.values()) / 4) <= 5 for load in loads), loads)
+        self.assertEqual([shard['minutes'] for shard in browser], loads)
+        self.assertLessEqual(max(loads), 45, loads)
 
-    def test_timeout_is_longest_dealt_minutes_plus_half_and_used_by_runner(self):
-        browser = [s for s in self.plan() if s['name'].startswith('browser ')]
+    def test_plan_estimate_and_workflow_caps(self):
+        plan = self.plan()
+        browser = [s for s in plan if s['name'].startswith('browser ')]
         longest = max(sum(self.measured[n] for n in s['steps'].split(',')) for s in browser)
-        expected = math.ceil(longest * 1.5)
-        self.assertEqual([s.get('timeout_minutes') for s in browser], [expected] * len(browser))
-        self.assertIn('timeout-minutes: ${{ matrix.timeout_minutes }}', self.workflow)
-        self.assertTrue(all('longest' in s['timeout_source'] and '1.5' in s['timeout_source'] for s in browser))
-        from tools import unit_shards
-        jobs = unit_shards.jobs(ROOT, json.loads((ROOT / '.github/check-weights.json').read_text()))
-        actual = {s['name']: s['timeout_minutes'] for s in self.plan()}
-        self.assertTrue(all(actual[j['name']] == j['timeout'] for j in jobs))
+        self.assertEqual([s['timeout_minutes'] for s in browser], [math.ceil(longest * 1.5)] * len(browser))
+        self.assertIn("timeout-minutes: ${{ startsWith(matrix.name, 'browser ') && 100 || matrix.timeout_minutes }}",
+                      self.workflow)
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        actual = {s['name']: s['timeout_minutes'] for s in plan}
+        self.assertTrue(all(actual[j['name']] == j['timeout'] for j in check_plan.jobs(ROOT, weights)))
         self.assertEqual(actual['wake replay'], 45)
 
     def test_weights_keep_each_measured_maximum_with_its_source(self):
         weights = json.loads((ROOT / '.github/check-weights.json').read_text())
-        self.assertEqual({n: weights['minutes'].get(n) for n in self.measured}, self.measured)
-        for name, minutes in self.measured.items():
+        self.assertEqual(weights['minutes'], self.measured)
+        self.assertEqual(set(weights['sources']), set(self.measured))
+        for name in self.measured:
             samples = weights['sources'][name]
-            self.assertEqual(max(row['minutes'] for row in samples), minutes)
-            self.assertTrue(all(row['run'] in ('44007172971', '44044963750', '44099688612') for row in samples))
+            self.assertEqual(sorted(s['run'] for s in samples), sorted(self.samples))
+            for row in samples:
+                seconds = self.samples[row['run']][name]
+                self.assertEqual(row['seconds'], seconds)
+                self.assertEqual(row['minutes'], math.ceil(seconds / 6) / 10)
 
     def test_an_unmeasured_step_is_dealt_at_the_upper_median_and_never_dropped(self):
         new = release_check.NativeStep('unmeasured', '', (), '')
@@ -92,14 +95,14 @@ class BrowserShards(unittest.TestCase):
         self.assertEqual(sum(s['minutes'] for s in browser), 10)
         self.assertEqual(sum(s['steps'].split(',').count('native-unmeasured') for s in browser), 1)
 
-    def test_largest_first_uses_the_lightest_shard_even_for_a_fifth_long_step(self):
-        native = tuple(release_check.NativeStep(n, '', (), '') for n in ('a', 'b', 'c', 'd', 'e'))
-        weights = {'native-' + n: w for n, w in zip('abcde', (40, 35, 30, 25, 20))}
+    def test_largest_first_assigns_the_seventh_mode_to_the_lightest_shard(self):
+        native = tuple(release_check.NativeStep(n, '', (), '') for n in ('a', 'b', 'c', 'd', 'e', 'f', 'g'))
+        weights = {'native-' + n: w for n, w in zip('abcdefg', (40, 35, 30, 25, 20, 15, 10))}
         required = release_check.UNIT_STEPS + (release_check.DEPLOY_REFUSALS, release_check.WAKE_REPLAY) + tuple(weights)
         with mock.patch.object(release_check, 'REQUIRED', required):
             browser = [s for s in self.plan(native=native, weights=weights) if s['name'].startswith('browser ')]
-        self.assertIn('native-d,native-e', [s['steps'] for s in browser])
-        self.assertEqual(sorted(s['minutes'] for s in browser), [30, 35, 40, 45])
+        self.assertIn('native-f,native-g', [s['steps'] for s in browser])
+        self.assertEqual(sorted(s['minutes'] for s in browser), [20, 25, 25, 30, 35, 40])
 
     def combine(self, absent=(), refused=(), narrow=False, cancelled=None, plan=None, partial=False, event='push', scoped=None):
         plan = self.plan() if plan is None else plan

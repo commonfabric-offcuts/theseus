@@ -81,7 +81,7 @@ function appFixture(t) {
   const c=vm.createContext({...pending,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
     getComputedStyle:()=>({getPropertyValue:()=>0}),$:id=>elements[id],registry,views,topic:{id:'t'},bootstrap:{actor_kind:'human'},
     retired:false,topicUnavailable:false,authorityReviewPending:()=>false,inline:null,anchorActing:false,listActAnchor:null,
-    roomy:null,anchorHold:null,restoredSendViews:new WeakSet(),messageEntries:map,displayActor:id=>id,displayRules:()=>[],
+    roomy:null,anchorHold:null,savedDossierHold:null,restoredSendViews:new WeakSet(),messageEntries:map,displayActor:id=>id,displayRules:()=>[],
     feedMessages:()=>views.messages,pendingSendTarget:()=>null,drawn:()=>true,entries:()=>[canonical],
     typingField:n=>/^(INPUT|TEXTAREA|SELECT)$/.test(n?.tagName),cardIn:n=>n,stackState:()=>({stacks:[]}),
     actedListCard:()=>null,loadedAfter:()=>null,retainArrivalAnchor:()=>{},releaseTopArrivals:()=>{},

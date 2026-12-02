@@ -6,7 +6,8 @@ from pathlib import Path
 import sqlite3
 
 from .dossier_move import MOVE_SCHEMA, MOVE_DOWN, MOVE_OCCUPIED
-from .dossier_tags import TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED
+from .dossier_tags import (TAG_SCHEMA, TAG_DOWN, TAG_OCCUPIED,
+                           RESOURCE_TAG_SCHEMA, RESOURCE_TAG_DOWN, RESOURCE_TAG_OCCUPIED)
 from .stacks import TRASH_SCHEMA, TRASH_DOWN, TRASH_OCCUPIED
 from .ask_cover import ASK_COVER_SCHEMA, ASK_COVER_DOWN, ASK_COVER_OCCUPIED
 from .withdrawal import WITHDRAWAL_SCHEMA, WITHDRAWAL_DOWN, WITHDRAWAL_OCCUPIED
@@ -18,7 +19,8 @@ from . import media_removal
 from .authority import Authority, AuthorityError, GuardBusy
 from .contract import StoreError, _identifier
 from .openings import OPENING_SCHEMA
-from .operation_records import OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED
+from .operation_records import (OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED,
+                                OPERATION_ACTOR_TIME_UP, OPERATION_ACTOR_TIME_DOWN)
 from .runner import HOSTED_DOWN, HOSTED_OCCUPIED, HOSTED_SCHEMA, TOOL_USAGE_DOWN, TOOL_USAGE_OCCUPIED, TOOL_USAGE_UP
 from .topic_state import (ACTIVITY_DOWN, ACTIVITY_OCCUPIED, ACTIVITY_SCHEMA, ASK_WAIT_DOWN, ASK_WAIT_OCCUPIED, ASK_WAIT_SCHEMA,
                           TOPIC_STATE_DOWN, TOPIC_STATE_OCCUPIED, TOPIC_STATE_SCHEMA,
@@ -268,6 +270,10 @@ STEPS = (
     ("75", "76", media_removal.REMOVAL_UP, media_removal.REMOVAL_DOWN, media_removal.REMOVAL_OCCUPIED),
     ("76", "77", TOOL_USAGE_UP, TOOL_USAGE_DOWN, TOOL_USAGE_OCCUPIED),
     ("77", "78", OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED),
+    ("78", "79", RESOURCE_TAG_SCHEMA, RESOURCE_TAG_DOWN, RESOURCE_TAG_OCCUPIED),
+    # The index is derived from existing journal rows. Version 79 can still
+    # keep every receipt and time recorded after this upgrade.
+    ("79", "80", OPERATION_ACTOR_TIME_UP, OPERATION_ACTOR_TIME_DOWN, "SELECT 0"),
 )
 
 

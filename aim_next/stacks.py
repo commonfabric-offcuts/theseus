@@ -296,34 +296,38 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
         from .dossier_tags import shown_tags
         for message_id, tags in shown_tags(db, actor, message_ids).items():
             found.setdefault(message_id, dict(EMPTY))["tags"] = tags
-    from .source_item_covers import project, has_sources, read_sequence, bulk_sequence
+    from .source_item_covers import bulk_sequence, project, source_sequences_by_root, sources_by_root
     roots = context.setdefault('roots', StackRoots(db, actor))
     snapshots = context.setdefault('clocks', {})
     bulk = context.setdefault('bulk', {})
     dossiers = context.setdefault('dossiers', {})
+    by_topic = {}
     for mid in message_ids if source_items else ():
-        if roots.root(mid) != mid:
-            continue
-        acts = found.setdefault(mid, dict(EMPTY))
-        row = db.execute("SELECT topic_id,seq FROM messages WHERE id=?", (mid,)).fetchone()
-        topic = row['topic_id']
+        if roots.root(mid) == mid:
+            row = db.execute("SELECT topic_id,seq FROM messages WHERE id=?", (mid,)).fetchone()
+            by_topic.setdefault(row['topic_id'], {})[mid] = row['seq']
+    for topic, topic_roots in by_topic.items():
+        sources = sources_by_root(db, actor, topic, topic_roots, roots)
+        member_sequences = source_sequences_by_root(db, actor, topic, sources, roots)
         if topic not in snapshots:
             snapshots[topic] = _seen_acts(db, actor, topic)
         if topic not in bulk:
             bulk[topic] = bulk_sequence(db, actor, topic)
-        sequence, latest = bulk[topic], row['seq']
-        if has_sources(db, actor, mid):
-            acts['cover'] = project(db, actor, mid, acts['cover'])
-            member_sequence = read_sequence(db, actor, mid)
-            sequence = max(sequence, member_sequence)
-            # An unreadable destination alone leaves exactly the same public
-            # clock as a root with no linked item. A revocation's bulk clock
-            # still overtakes the admitted snapshot even if its rows disappear.
-            if (acts['cover'] or {}).get('items') or member_sequence:
-                if mid not in dossiers:
-                    dossiers[mid] = _dossier(db, actor, mid, archive_roots=roots if acts['aside'] is not None else None)
-                latest = dossiers[mid][0] or 0
-        acts['cover_read_seq'] = [snapshots[topic], sequence, latest]
+        for mid, latest in topic_roots.items():
+            acts = found.setdefault(mid, dict(EMPTY))
+            sequence = bulk[topic]
+            if mid in sources:
+                acts['cover'] = project(db, actor, mid, acts['cover'], relations=sources[mid])
+                member_sequence = member_sequences.get(mid, 0)
+                sequence = max(sequence, member_sequence)
+                # An unreadable destination alone leaves exactly the same public
+                # clock as a root with no linked item. A revocation's bulk clock
+                # still overtakes the admitted snapshot even if its rows disappear.
+                if (acts['cover'] or {}).get('items') or member_sequence:
+                    if mid not in dossiers:
+                        dossiers[mid] = _dossier(db, actor, mid, archive_roots=roots if acts['aside'] is not None else None)
+                    latest = dossiers[mid][0] or 0
+            acts['cover_read_seq'] = [snapshots[topic], sequence, latest]
     for message_id, acts in found.items():
         from .removal import unsent
         if acts['joined'] is not None and unsent(db, acts['joined']['into']):

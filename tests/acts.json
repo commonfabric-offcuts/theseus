@@ -33096,6 +33096,48 @@
    "check": {
     "node": "tests/ui_links.test.mjs"
    }
+  },
+  {
+   "item": 277,
+   "act": "Fresh and upgraded stores index the command journal by actor and recorded time.",
+   "break": [
+    [
+     "aim_next/operation_records.py",
+     "ON operations(actor_id, recorded_ms)",
+     "ON operations(recorded_ms, actor_id)"
+    ]
+   ],
+   "check": {
+    "python": "test_operation_actor_time_277.py"
+   }
+  },
+  {
+   "item": 278,
+   "act": "A visible whisper cannot become the actor's last recorded act on the Team page.",
+   "break": [
+    [
+     "aim_next/team.py",
+     "WHERE m.id=json_extract(operations.outcome,'$.result.message_id') AND m.private_to IS NULL",
+     "WHERE m.id=json_extract(operations.outcome,'$.result.message_id')"
+    ]
+   ],
+   "check": {
+    "python": "test_workspace_team_278.py"
+   }
+  },
+  {
+   "item": 279,
+   "act": "A private-only wake cannot make a Team member stale through an older public delivery.",
+   "break": [
+    [
+     "aim_next/team.py",
+     "WHERE pending.position>coalesce(wake_range.after,0) AND pending.position<=wake_range.through",
+     "WHERE pending.position<=wake_range.through"
+    ]
+   ],
+   "check": {
+    "python": "test_workspace_team_holds_279.py"
+   }
   }
  ]
 }

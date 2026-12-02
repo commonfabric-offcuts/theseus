@@ -197,7 +197,7 @@ VIEWS = {
     "workspace_counts": {"workspace_ids"},
     "outcome_light": {"workspace_id"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
-    "reply_destination": {"topic_id"},
+    "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
@@ -211,6 +211,8 @@ VIEWS = {
     "deliveries": {"cursor", "limit"}, "delivery": {"delivery_id"},
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
+    "workspace_team": {"workspace_id"},
+    "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id"},
     "reactions": {"message_id"},
@@ -353,7 +355,8 @@ def _view_arguments(name, args):
             from .dossier_tags import _tag_cursor
             error = "Invalid tag fold cursor" if name == "dossier_topic_tags" else "Invalid tag name cursor"
             _tag_cursor(cursor, error)
-        elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats"):
+        elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
+                    "workspace_team_holds"):
             if cursor != "":
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
