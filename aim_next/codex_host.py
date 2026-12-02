@@ -527,6 +527,7 @@ class HostedThread:
         self.waiters = []
         self.status = None
         self.active_turn = None
+        self.orphaned_history_turn = None
         self.uncertain = False
         self.usage, self.cli_calls, self.tool_usage = {}, {}, {}
         self.interrupted = set()
@@ -805,7 +806,7 @@ class Host:
                     return self._settle(work, "unavailable", None, "child_exited")
                 if error is None:
                     last = self._last_turn(thread, result)
-                    work.from_history = last is not None and last["status"] == "inProgress"
+                    work.from_history = last is not None and thread.active_turn == last["id"]
                     thread.uncertain = False
                 self._send(work)
             return self._request(work, "thread/turns/list", dict(LAST_TURN, threadId=thread.id), learned)
@@ -821,7 +822,10 @@ class Host:
         if last is not None:
             _string(last.get("id"))
         if last is not None and last["status"] == "inProgress":
-            thread.active_turn, thread.status = last["id"], "active"
+            # Idle resume can leave an orphan marked in progress in history.
+            # Keep its ID and items for reconciliation without reviving it.
+            if last["id"] != thread.orphaned_history_turn:
+                thread.active_turn, thread.status = last["id"], "active"
         else:
             thread.active_turn = None
             if thread.status == "active":
@@ -916,7 +920,7 @@ class Host:
                        and isinstance(item.get('clientId'), str) and item['clientId'].startswith(CLIENT_PREFIX)]
             # The current dispatch already got a native steer refusal for
             # this exact turn. Stale history must not cancel that fallback.
-            active = bool(last and last['status'] == 'inProgress' and last['id'] != work.refused_steer)
+            active = bool(last and thread.status == 'active' and last['id'] != work.refused_steer)
             observed = {'turn_id': last['id'] if last else None, 'active': active, 'clients': clients[:128],
                         'settled_client': settled_client}
             proceed(self.core('hosted_prompt_for_start', *subject, observed))
@@ -1318,6 +1322,8 @@ class Host:
             return self._attach_failed(thread, 'end_native_unconfirmed')
         # An in-progress last turn is live only if the resumed thread says it is active.
         live = last is not None and last["status"] == "inProgress" and resumed == "active"
+        thread.orphaned_history_turn = (last["id"] if resumed == "idle" and last is not None
+                                       and last["status"] == "inProgress" else None)
         thread.status, thread.active_turn = resumed, last["id"] if live else None
         for row in self.core("open_hosted_turns", [thread.id]).get("turns", []):
             turn_id = row["turn_id"]
@@ -1503,6 +1509,8 @@ class Host:
             thread.status = _thread_status(params.get("status"))
         elif method == "turn/started" and type(params.get("turn")) is dict:
             thread.active_turn, thread.status = _string(params["turn"].get("id")), "active"
+            if thread.active_turn == thread.orphaned_history_turn:
+                thread.orphaned_history_turn = None
             thread.tool_usage.setdefault(thread.active_turn, ToolUsage())
         elif method == "turn/completed" and type(params.get("turn")) is dict:
             turn = params["turn"]
