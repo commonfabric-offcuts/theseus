@@ -11,7 +11,7 @@ const [output, engine] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 await mkdir(output, { recursive: true });
 const { [engine]: launcher } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const build = pencilBuild(['menu-door.mjs', 'archive-shelf.mjs', 'archive-trash.mjs', 'dossier-tag-folds.mjs',
+const build = pencilBuild(['menu-door.mjs', 'archive-shelf.mjs', 'archive-trash.mjs', 'dossier-tag-panel.mjs',
   'outline-menus.mjs', 'open-dossiers.mjs', 'workspace-links.mjs', 'image-rail-menu.mjs',
   'things-rail.mjs', 'dossier-selection.mjs', 'dossier-set-menu.mjs', 'dossier-tag-picker.mjs', 'message-menu.mjs', 'stack-feed.mjs', 'notebook-delete-ui.mjs',
   'aim.css', 'rails.css']);

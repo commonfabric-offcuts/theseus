@@ -1,7 +1,7 @@
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { showLine } from './lines.mjs';
-import { noTagMatches } from './dossier-tag-folds.mjs';
+import { noTagMatches } from './dossier-tag-panel.mjs';
 
 const PAGE = 40;
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';

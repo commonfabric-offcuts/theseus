@@ -9,7 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
-import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-folds.mjs';
+import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
 

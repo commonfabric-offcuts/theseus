@@ -30,7 +30,7 @@ import { reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { paintRailTileTags, railTagRowSelector, railTagShortcut, railTileTagNames } from './dossier-tag-picker.mjs';
-import { noTagMatches, tagCount, tagPanelRows } from './dossier-tag-folds.mjs';
+import { noTagMatches, tagCount, tagPanelRows } from './dossier-tag-panel.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
@@ -675,7 +675,11 @@ export class ThingsRail {
     };
     this.stale = false;
     const tag = handles.pickedTag?.();
-    if (tag && handles.readable?.() !== false) return this.loadTagged(view, current, tag, topicId);
+    if (tag) {
+      if (handles.readable?.() !== false) return this.loadTagged(view, current, tag, topicId);
+      this.clear();
+      return true;
+    }
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
     const pipeline = settle(this.readPipeline(view, workspace));
@@ -859,8 +863,9 @@ export class ThingsRail {
     let any = false;
     for (const [key] of SECTIONS) {
       const part = this.sections.get(key);
-      let section = shown[key];
-      if (found.tag && ['notebook', 'images', 'previews'].includes(key) && section !== undefined &&
+      const taggable = ['notebook', 'images', 'previews'].includes(key);
+      let section = found.tag && !taggable ? null : shown[key];
+      if (found.tag && taggable && section !== undefined &&
           (key === 'notebook' ? !found.notebook?.length : key === 'images' ? !found.images?.length : !found.links?.items?.length)) {
         section = { sum: '', key: 'tag-empty:' + found.tag.key, node: () =>
           element(this.doc, 'p', { className: 'things-quiet', textContent: noTagMatches(found.tag) }) };

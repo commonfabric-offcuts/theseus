@@ -1394,7 +1394,9 @@ The rail remembers a pick while this tab's document moves between topics.
 Reloading, opening a new tab, or changing the reader starts with an empty
 pick. The bar announces the selected tag and its count. Escape closes the
 menu or picker, then clears a set selection, then clears the tag, then
-closes the phone rail.
+closes the phone rail. While a tag is picked, Pull requests, Waiting for…,
+Skills and tools, Pipeline, and Trash step aside. Clearing the tag brings
+the ordinary sections back with their kept folds.
 
 Core seeks the reader’s tag index with a 1,536-dossier cap. It then reads
 search documents for those dossiers’ visible members under the existing

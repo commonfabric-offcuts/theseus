@@ -123,8 +123,8 @@ try {
   const pageRow = rail.locator('a[data-page-id="phone-route"]');
   const openRow = rail.locator(`[data-open-dossier="${dossier.message_id}"]`);
   const archivedRow = rail.locator(`.shelf-dossier[data-id="${archived.message_id}"]`);
-  const tagFold = rail.locator('details[data-tag-fold="name:trail"]');
-  const taggedRow = tagFold.locator(`[data-tag-dossier="${tagged.message_id}"]`);
+  const tagSwitch = rail.locator('.tag-switch[data-tag-key=trail]');
+  const filterBar = rail.locator('.rail-tag-bar');
   const linkRows = links.map(title => rail.getByRole('treeitem', { name: title, exact: true }));
   await bar.waitFor({ state: 'hidden' });
   await showSection('details[data-key=notebook]');
@@ -133,11 +133,9 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#notebook-sheet-dialog[open]').waitFor({ state: 'hidden' });
   if (!await page.locator('html[data-things-open]').count()) await page.locator('#things-open').tap();
-  await tagFold.locator(':scope > summary').tap();
 
   for (const [name, row, section] of [
     ['Open dossier', openRow, 'details[data-key=dossiers]'], ['Archived dossier', archivedRow],
-    ['Tagged dossier', taggedRow],
     ['Notebook page', pageRow, 'details[data-key=notebook]'],
     ['Image', photo, 'details[data-key=images]'], ['PDF', pdf], ['Download', file],
     ['Saved link', linkRows[0], 'details[data-key=previews]'],
@@ -158,6 +156,23 @@ try {
     assert.equal(await page.locator('html[data-things-open]').count(), 1);
     report.cases.push({ name, callout, done: [hit.width, hit.height] });
   }
+
+  await tagSwitch.tap();
+  await filterBar.getByText('1 here', { exact: true }).waitFor();
+  const taggedRow = rail.locator(`[data-open-dossier="${tagged.message_id}"]`);
+  await taggedRow.waitFor();
+  assert.equal(await rail.locator('.archive-trash').isHidden(), true);
+  for (const section of ['prs', 'waiting', 'tools', 'pipeline'])
+    assert.equal(await rail.locator(`details[data-key=${section}]`).isHidden(), true);
+  await tap(await openFrom(taggedRow, 'Select'));
+  await bar.getByText('1 selected', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await bar.waitFor({ state: 'hidden' });
+  await filterBar.getByText('1 here', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await filterBar.waitFor({ state: 'hidden' });
+  await openRow.waitFor();
+
   const navigate = () => context.pages().length;
   const tabs = navigate();
   await tap(await openFrom(linkRows[0], 'Select'));
