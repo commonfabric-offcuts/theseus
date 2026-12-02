@@ -35,6 +35,12 @@ The verified actor is used for bootstrap, views, commands, agent invitations,
 attachments and phone check. Shared reads are keyed by actor and session.
 Health, Releases and the tools list retain their instance-wide scope in 1a.
 
+The people WebSocket requires the session cookie, the session bearer in its
+offered subprotocols and the configured Origin. A stream checks its session
+on every wake and stops at idle or absolute expiry even with no new commits.
+It reads the outcome stamp of its person. The Health light still describes
+the instance. The two listeners share 16 stream and 64 active connection slots.
+
 When the people listener is ready, select a separate loopback port and a
 tailnet HTTPS port. Keep each existing Serve route in place. Use the HTTPS
 port in the origin when it differs from 443.
