@@ -15,7 +15,7 @@ from unittest import mock
 import uuid
 
 from aim_next import Store, initialize
-from aim_next.authority import prepare_authority, publish_initial
+from aim_next.instance_copy import bind_copied_database
 from aim_next import store as core
 
 
@@ -197,7 +197,7 @@ def open_seed(root):
 def copy_seed(root, target, *, keep_ledger=False):
     root, ledger = seed_ledger(root)
     target = Path(target).resolve()
-    target.mkdir(parents=True, exist_ok=False)
+    target.mkdir(parents=True, exist_ok=False, mode=0o700)
     path = target / "instance.sqlite3"
     with contextlib.closing(sqlite3.connect((root / "instance.sqlite3").as_uri() + "?mode=ro", uri=True)) as source:
         before = dict(source.execute("SELECT key,value FROM metadata"))
@@ -205,12 +205,9 @@ def copy_seed(root, target, *, keep_ledger=False):
             raise ValueError("The seed does not hold its recorded fixture binding")
         with contextlib.closing(sqlite3.connect(path)) as copy:
             source.backup(copy)
-    binding, authority = prepare_authority(target / "control/authority.json", path, ledger["instance_id"])
-    publish_initial(binding, authority)
-    with contextlib.closing(sqlite3.connect(path)) as copy, copy:
-        for key, value in binding.items():
-            assert copy.execute("UPDATE metadata SET value=? WHERE key=?", (value, key)).rowcount == 1
-    result = {**ledger, "binding": binding}
+    path.chmod(0o600)
+    bound = bind_copied_database(str(path), ledger["instance_id"], str(target / "control/authority.json"))
+    result = {**ledger, **bound}
     if keep_ledger:
         save_ledger(target, result)
     return path, result
