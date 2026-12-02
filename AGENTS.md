@@ -32,4 +32,6 @@ Build first, then review the code that exists. Before adding a command or view, 
 
 Keep core checks below the browser. Native-browser checks prove actual selection, keyboard, touch, focus and sending behavior; handler invocation is not a native gesture. Run one substantial test workload at a time. Use Chrome for Testing, never the user's Chrome; close through Browser.close, never a signal. Preserve exact test artifact/phase evidence and owned browser cleanup. Do not import the old full browser suite as a compatibility gate for deliberately retired behavior.
 
+Before pushing a draft or starting a full run, follow the [GitHub Checks rules](docs/landing-on-dev.md#github-checks).
+
 No unexplained test failure is waived. A release names the exact source, checks performed, remaining limits and the new instance/remote revision; existing AIM is not replaced as an incidental deployment step. Preserve local untracked work. Push reviewed code to GitHub as part of delivery; never push unrelated branches with --all or --mirror.
