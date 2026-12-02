@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from .delegation import writer_for
 from .contract import Refusal, _json, _revision
 from .cover_values import stored_value
 from .stacks import StackRoots
@@ -71,7 +72,7 @@ class AskCover:
         # Validate recipients through their own contract before resolving kinds.
         recipients = self._recipients(db, snapshot['addressees']) if intent == 'ask' and private is None else []
         people = [p for p in recipients if p != actor and self._actor(db, p)['kind'] == 'human']
-        required = bool(people) and self._actor(db, actor)['kind'] == 'agent'
+        required = bool(people) and self._actor(db, writer_for(actor) or actor)['kind'] == 'agent'
         if not required:
             if 'ask_wait' in snapshot:
                 raise Refusal('INVALID_ARGUMENT', 'ask_wait belongs to an agent Ask to people; nothing was sent')
