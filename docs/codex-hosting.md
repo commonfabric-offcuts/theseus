@@ -446,8 +446,7 @@ that turn. Give it its own key and fill it only from a trusted source. The
 ordinary `theseus.previews.<attempt_id>` entry keeps kind `untrusted` and
 reaches the model as a separate user message marked as external context.
 Codex keeps the application message in later turn history, even when the
-entry is omitted. Prompt revision and replacement behavior are follow-up
-work.
+entry is omitted.
 
 The opt-in check uses a fresh Codex home and captures the runtime's Responses
 requests at a loopback endpoint. It checks the message roles before and after
@@ -459,6 +458,24 @@ THESEUS_TEST_CODEX_EXECUTABLE=/absolute/path/to/reviewed/bin/codex PYTHONPATH="$
   /usr/bin/python3 -B tools/lane_lock.py run --label "fresh trusted prompt" -- \
   /usr/bin/python3 -B -m unittest discover -s tests -p 'test_codex_fresh_prompt_299.py'
 ```
+
+### Applying an agent prompt on a fresh turn
+
+The host checks for a saved prompt at a fresh start on the bound thread. A
+new version travels as its own `application` entry in `additionalContext`.
+It replaces earlier Theseus standing-role text for that agent. Delivery
+previews keep their existing `untrusted` entry. Steers carry the ordinary
+notice alone. The static host instructions and recovery fingerprint stay
+with the seat's configuration.
+
+Core reserves the exact immutable version and the native client message ID
+before sending. It records that version as applied when the start is handed
+back. An unresolved start survives a runner restart. The host checks native
+history before attempting another start. An exact client message ID on a new
+turn confirms application. An unchanged last native turn allows a new
+reservation when the host has already confirmed that the earlier request
+replied or its app-server exited before reading that history. An ambiguous
+history leaves the earlier reservation pending.
 
 ### Event log
 

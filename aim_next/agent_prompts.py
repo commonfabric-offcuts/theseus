@@ -127,6 +127,7 @@ class AgentPrompts:
         if version and row is None:
             raise Refusal('NOT_FOUND', 'No such prompt version')
         return {'instance_id': self.instance_id, 'actor_id': agent, 'may_edit': True, 'current_version': current,
+                'applied_version': self._applied_hosted_prompt_version(db, agent),
                 'prompt': dict(row) if row is not None else None, 'seat_file_imported': self._prompt_has_file_import(db, agent)}
 
     def _view_agent_prompt_history(self, db, actor, args):
