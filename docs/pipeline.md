@@ -107,6 +107,16 @@ time. Commands page in journal insertion order. A command recorded after
 a backward clock change can arrive with an earlier `ms` than a command
 the cursor already returned.
 
+Schema 80 indexes the command journal by `(actor_id, recorded_ms)` for
+an actor's **Last recorded act**. The time includes business refusals
+that Core records. Older records can still have a null time. The existing
+time-only index still serves command activity across actors.
+
+Rolling back from 80 to 79 drops the new index and preserves all command
+rows and timestamps, including acts recorded on 80. This step introduces
+no row that can make that rollback refuse. Rolling back past version 78
+still refuses once a command row has a recorded time.
+
 The optional `include_tool_usage: true` adds `tool_turns` to the
 response. Each row gives the latest visible finished hosted turn's
 `id`, seat `by`, finish time `ms`, and recorded `kinds` counts. The

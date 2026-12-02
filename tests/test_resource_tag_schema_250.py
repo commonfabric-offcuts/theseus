@@ -4,6 +4,7 @@ import sqlite3
 
 from aim_next import Store
 from aim_next.migrations import MigrationError, migrate
+from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 
 
@@ -105,7 +106,7 @@ class ResourceTagSchemaCase(ReaderCase):
                 with self.assertRaises(MigrationError) as refusal:
                     self.migrate_to("78")
                 self.assertEqual(refusal.exception.code, "RECORDS_WOULD_BE_LOST")
-                self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [("79",)])
+                self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(SCHEMA_VERSION,)])
                 self.assertEqual(self.sql("SELECT * FROM resource_tags"), before)
                 with db:
                     db.execute("DELETE FROM resource_tags")
@@ -118,7 +119,7 @@ class ResourceTagSchemaCase(ReaderCase):
         self.tag(root, "Owner mark")
         self.tag(root, "Other reader mark", actor="other-reader")
         self.migrate_to("78")
-        self.migrate_to("79")
+        self.migrate_to(SCHEMA_VERSION)
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         for actor, visible in (("owner", ["Owner mark"]), ("other-reader", ["Other reader mark"]), ("agent-a", [])):
             with self.subTest(reader=actor):
