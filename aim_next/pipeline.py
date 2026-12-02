@@ -1486,7 +1486,8 @@ class Pipeline(PieceFreezes):
                 "freeze": (self._piece_freeze(db, piece["id"]) if piece["kind"] == "piece" else
                            self._release_freeze(db, workspace["id"], piece["id"])),
                 "titles": {str(number): titles.get(number) for number in members},
-                "started": {"by": entries[0]["entered_by"], "ms": entries[0]["entered_ms"]} if entries else None,
+                "started": ({"by": entries[0]["entered_by"], "ms": entries[0]["entered_ms"],
+                             **({"writer_id": entries[0]["writer_id"]} if entries[0]["writer_id"] else {})} if entries else None),
                 "stages_so_far": [entry_view(entry) for entry in entries if entry["left_ms"] is not None],
                 "stage": None, "ahead": [], "ahead_ids": [], "version": piece["version"],
                 "you_set_aside": current is not None and self._set_aside_refusal(db, actor, workspace, piece, current) is None}

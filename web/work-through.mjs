@@ -1,3 +1,4 @@
+import { creditedActor } from './message-attribution.mjs';
 import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
 import { readFailure } from './freshness.mjs';
 import { arcPoint, MESSAGE_PULSE_MS, SHELF_LIMIT, workDay, WorkRun } from './work-through-run.mjs';
@@ -341,9 +342,9 @@ function reviewSeats(items, pieceId) {
     const ask = asks.get(item.reply_to);
     if (!ask?.addressees.includes(item.author_id)) continue;
     if (ask.blocks?.kind === 'piece' && ask.blocks.ref === pieceId) {
-      seats.push(['audit', item.author_id, item.sent_ms, item.seq]);
+      seats.push(['audit', item.writer_id ?? item.author_id, item.sent_ms, item.seq]);
     } else if (!ask.blocks && ask.attachments.some(file => file.content_type?.startsWith('image/'))) {
-      seats.push(['preview', item.author_id, item.sent_ms, item.seq]);
+      seats.push(['preview', item.writer_id ?? item.author_id, item.sent_ms, item.seq]);
     }
   }
   return seats;
@@ -611,8 +612,8 @@ export class WorkThroughPage {
               this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
             }
             if (piece.started) {
-              this.record('build', piece.started.by, piece.started.ms);
-              this.recordPieceSeat(piece.id, 'build', piece.started.by, piece.started.ms);
+              this.record('build', creditedActor(piece.started), piece.started.ms);
+              this.recordPieceSeat(piece.id, 'build', creditedActor(piece.started), piece.started.ms);
             }
           }
         } else {
@@ -642,10 +643,10 @@ export class WorkThroughPage {
         this.members = directory;
       }
       for (const event of events.items) {
-        if (event.kind === 'filed') this.record('filing', event.by, event.ms);
+        if (event.kind === 'filed') this.record('filing', creditedActor(event), event.ms);
         if (event.kind === 'build') {
-          this.record('build', event.by, event.ms);
-          if (event.round === 1) this.recordPieceSeat(event.piece_id, 'build', event.by, event.ms);
+          this.record('build', creditedActor(event), event.ms);
+          if (event.round === 1) this.recordPieceSeat(event.piece_id, 'build', creditedActor(event), event.ms);
         }
         if (event.kind === 'release' && event.deployed_ms >= this.liveAt) {
           this.liveAt = event.deployed_ms;
@@ -773,11 +774,11 @@ export class WorkThroughPage {
     } else if (ball) {
       const record = this.run.records.get(ball.id);
       if (record?.kind === 'message') {
-        fields.push('Message', `from ${name(record.by)}`, `to ${record.addressees.map(name).join(', ')}`);
+        fields.push('Message', `from ${name(creditedActor(record))}`, `to ${record.addressees.map(name).join(', ')}`);
       } else if (record?.kind === 'dossier') {
-        fields.push('Dossier', `opened by ${name(record.by)}`);
+        fields.push('Dossier', `opened by ${name(creditedActor(record))}`);
       } else if (record?.kind === 'page') {
-        fields.push('Notebook page', `by ${name(record.by)}`);
+        fields.push('Notebook page', `by ${name(creditedActor(record))}`);
       }
     }
     const text = fields.filter(Boolean).join(' · ');
@@ -850,7 +851,8 @@ export class WorkThroughPage {
 
   stationTally(station) {
     const actor = TOOL_STATIONS[station]?.actor;
-    return this.members.has(actor) ? this.tools.tally(station) : null;
+    return this.members.has(actor) || this.tools.commands.has(actor) || this.tools.turns.has(actor)
+      ? this.tools.tally(station) : null;
   }
 
   paint() {
