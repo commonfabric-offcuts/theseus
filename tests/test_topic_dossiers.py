@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
+
+from aim_next.dossier_feed import recent_members
+from aim_next.store import _connect
 from test_stacks import StackCase
 
 
@@ -36,6 +40,51 @@ class TopicDossiersCase(StackCase):
             "topic_id": "t1", "dossier_id": newest, "cursor": page["dossiers"][0]["message_cursor"], "limit": 5})
         self.assertEqual([row["id"] for row in older_replies["items"]], replies[-7:-2])
         self.assertIsNotNone(older_replies["next_cursor"])
+
+    def test_recent_reply_fallback_seeks_members_even_with_unrelated_history(self):
+        history = self.post("Independent history", actor="owner")
+        target = self.post("Quiet dossier", actor="owner")
+        replies = [self.post("Visible reply %d" % index, actor="owner", reply_to=target)
+                   for index in range(3)]
+        seed = self.post("An unrelated reply", actor="owner", reply_to=history)
+
+        def grow(count, start):
+            # Keep the tip full of replies in another dossier. Only the
+            # direct fallback query is measured against these synthetic rows.
+            with sqlite3.connect(str(self.path)) as db:
+                columns = [row[1] for row in db.execute("PRAGMA table_info(messages)") if row[1] != "seq"]
+                names = ",".join(columns)
+                original = dict(zip(columns, db.execute(
+                    "SELECT " + names + " FROM messages WHERE id=?", (seed,)).fetchone()))
+                records = []
+                for index in range(start, start + count):
+                    key = "unrelated-reply-%d" % index
+                    row = dict(original, id=key, operation_id=key)
+                    records.append([row[name] for name in columns])
+                db.executemany("INSERT INTO messages(" + names + ") VALUES (" +
+                               ",".join("?" for _ in columns) + ")", records)
+
+        def observe():
+            db, _ = _connect(self.path)
+            steps = [0]
+
+            def count():
+                steps[0] += 1
+                return 0
+
+            db.set_progress_handler(count, 1)
+            try:
+                rows = recent_members(db, "owner", "t1", [{"id": target}])[target]
+                self.assertEqual([row["id"] for row in rows], list(reversed(replies)))
+                return steps[0]
+            finally:
+                db.close()
+
+        grow(80, 0)
+        before = observe()
+        grow(1500, 80)
+        after = observe()
+        self.assertLessEqual(after, before + 100, (before, after))
 
     def test_counts_use_personal_archive_and_current_canonical_roots(self):
         opening = self.page()["dossiers"][0]["root_id"]
