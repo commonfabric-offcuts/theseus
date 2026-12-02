@@ -37,7 +37,7 @@ class DelegatedPost(unittest.TestCase):
 
     def request(self, operation, kind='message.post', topic='t1', **args):
         return {'v': 1, 'instance_id': 'test-instance', 'operation_id': operation, 'kind': kind,
-                'for_actor': 'owner', 'target': {'topic_id': topic}, 'expected': {'authority': self.pin}, 'args': args}
+                'for_actor': 'owner', 'for_workspace': 'w2' if topic == 't2' else 'w1', 'target': {'topic_id': topic}, 'expected': {'authority': self.pin}, 'args': args}
 
     def test_switch_holds_the_write_until_the_activation_slice(self):
         self.commit(self.grant())
@@ -54,7 +54,7 @@ class DelegatedPost(unittest.TestCase):
         identity = self.commit(receipt)['message_id']
         self.commit(self.grant(False))
         self.assertEqual(self.store.command('agent-a', request), receipt)
-        self.error(self.store.command('agent-b', request), 'OPERATION_PAYLOAD_MISMATCH')
+        self.error(self.store.command('agent-b', request), 'DELEGATION_REQUIRED')
         self.error(self.store.command('agent-a', self.request('after', body='No longer authorized')), 'DELEGATION_REQUIRED')
         self.assertEqual(self.sql('SELECT author_id FROM messages WHERE id=?', (identity,)), [('owner',)])
         source = self.store.view('agent-b', 'source', {'kind': 'message', 'id': identity})

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from . import delegation
 from .authority import AuthorityError
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
@@ -87,20 +88,25 @@ class Drafts:
             writing["whisper"] = True
         return writing
 
-    def _check_send_reservation(self, db, actor, envelope):
-        row = db.execute("SELECT id,topic_id,send_kind,send_operation_id,authority_id,authority_epoch FROM submissions WHERE actor_id=? AND send_operation_id=?",
-                         (actor, envelope["operation_id"])).fetchone()
+    def _check_send_reservation(self, db, actor, envelope, *, delegated=None):
+        operation = envelope['operation_id']
+        stored_op = delegation.storage_id(delegated.writer if delegated is not None else None, operation)
+        owner = delegated.writer if delegated is not None else actor
+        row = db.execute("SELECT id,topic_id,send_kind,send_operation_id,authority_id,authority_epoch,metadata FROM submissions WHERE actor_id=? AND send_operation_id=?",
+                         (owner, stored_op)).fetchone()
         if not row and envelope["kind"] in ("message.send", "topic.create_and_send"):
             submission_id = envelope.get("args", {}).get("submission_id")
             if isinstance(submission_id, str):
-                row = db.execute("SELECT id,topic_id,send_kind,send_operation_id,authority_id,authority_epoch FROM submissions WHERE actor_id=? AND id=?", (actor, submission_id)).fetchone()
+                row = db.execute("SELECT id,topic_id,send_kind,send_operation_id,authority_id,authority_epoch,metadata FROM submissions WHERE actor_id=? AND id=?", (owner, submission_id)).fetchone()
         if row and envelope["expected"]["authority"] != {"authority_id": row["authority_id"], "authority_epoch": row["authority_epoch"]}:
             raise AuthorityError("AUTHORITY_CHANGED", "This prepared act belongs to an earlier authority epoch; reconcile its original operation")
-        if row and (envelope["operation_id"] != row["send_operation_id"] or envelope["kind"] != row["send_kind"] or
+        if row and (stored_op != row["send_operation_id"] or envelope["kind"] != row["send_kind"] or
                     envelope.get("target", {}) != {"topic_id": row["topic_id"]} or
                     envelope.get("args", {}) != {"submission_id": row["id"]} or
                     set(envelope["expected"]) != {"authority"}):
             raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This operation is reserved for its exact prepared send")
+        if row:
+            delegation.check_prepared_send(db, actor, row, operation, delegated)
 
     def _validate_source_ref(self, db, actor, ref):
         key = _source_key(ref)
@@ -221,13 +227,19 @@ class Drafts:
     def _command_submission_prepare(self, db, actor, envelope):
         args = envelope.get("args", {})
         _identifier(args.get("draft_id"), "draft_id")
-        row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args.get("draft_id"), actor)).fetchone()
+        act = delegation.current_act.get()
+        writer = act.writer if act is not None else actor
+        row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
         if not row:
             raise Refusal("FORBIDDEN", "No private draft for this actor")
         _revision(envelope.get("expected", {}), "draft_revision", row["revision"])
         if envelope.get("target", {}).get("topic_id") != row["topic_id"]:
             raise Refusal("INVALID_ARGUMENT", "The prepared destination must match the saved draft")
-        snapshot = self._as_shown(db, actor, row["topic_id"], json.loads(row["payload"]))
+        snapshot = self._as_shown(db, writer, row["topic_id"], json.loads(row["payload"]))
+        if act is not None:
+            self._refuse_if_closed(db, actor, act.workspace)
+            self._resolve_reply(db, snapshot, row["topic_id"])
+            delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The durable saved revision, never a late HTTP payload, is the source
         # of the frozen act. Callers may echo fields, but cannot override them.
         for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "divergence_reason"):
@@ -246,45 +258,48 @@ class Drafts:
             raise Refusal("INTENT_REQUIRED", INTENT_REQUIRED)
         if intent is not None:
             snapshot["intent"] = intent
-        if self._actor(db, actor)["kind"] == "agent":
+        if self._actor(db, writer)["kind"] == "agent":
             self._resolve_reply(db, snapshot, row["topic_id"])
             parent = None
             if snapshot.get("reply_to"):
-                self._topic(db, actor, row["topic_id"])
-                parent = self._message_access(db, actor, snapshot["reply_to"])
+                self._topic(db, writer, row["topic_id"])
+                parent = self._message_access(db, writer, snapshot["reply_to"])
                 if parent["topic_id"] != row["topic_id"]:
                     raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
             whispers.check_publish(db, actor, snapshot, parent)
-            reply_passages.validate(self, db, actor, snapshot)
-        snapshot["attachments"] = self._attachment_refs(db, actor, snapshot["attachments"], ready=True)
+            reply_passages.validate(self, db, writer, snapshot)
+        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
         submission_id = _identifier(args.get("submission_id"), "submission_id")
         send_op = _identifier(args.get("send_operation_id"), "send_operation_id")
-        if db.execute("SELECT 1 FROM submissions WHERE actor_id=? AND id=?", (actor, submission_id)).fetchone():
+        if db.execute("SELECT 1 FROM submissions WHERE actor_id=? AND id=?", (writer, submission_id)).fetchone():
             raise Refusal("REVISION_CONFLICT", "This submission identity already holds another frozen act")
-        if send_op == envelope["operation_id"] or db.execute(
-                "SELECT 1 FROM operations WHERE actor_id=? AND id=?", (actor, send_op)).fetchone() or db.execute(
-                "SELECT 1 FROM submissions WHERE actor_id=? AND send_operation_id=?", (actor, send_op)).fetchone() or db.execute(
-                "SELECT 1 FROM media_intents WHERE actor_id=? AND publish_operation_id=?", (actor, send_op)).fetchone():
+        if send_op == envelope["operation_id"] or delegation.future_id_taken(db, writer, send_op):
             raise Refusal("SEND_ID_UNAVAILABLE", "The future send needs an unused operation identity", recorded=False)
         snapshot.update(id=submission_id, topic_id=row["topic_id"], draft_id=row["id"],
                         draft_revision=row["revision"], draft_generation=row["generation"],
                         prepare_operation_id=envelope["operation_id"], send_operation_id=send_op,
                         authority=dict(envelope["expected"]["authority"]))
         metadata = {k: snapshot[k] for k in ("id", "source_ref", "topic_id", "draft_id", "draft_revision", "draft_generation", "prepare_operation_id", "send_operation_id", "authority")}
+        if act is not None:
+            delegation.reserve_send(db, act, submission_id, send_op)
+            metadata['delegated_send'] = list(act)
         archive_confirmed = envelope["expected"].get("reply_archive_confirmed")
         if archive_confirmed is not None and snapshot["source_ref"]["kind"] == "message":
             metadata["reply_archive_confirmed"] = archive_confirmed
         send_kind = "topic.create_and_send" if "opening" in snapshot else "message.send"
+        journal_writer = act.writer if act is not None else None
+        stored_prepare = delegation.storage_id(journal_writer, envelope['operation_id'])
+        stored_send = delegation.storage_id(journal_writer, send_op)
         seq = db.execute("INSERT INTO submissions(id,actor_id,source_key,topic_id,prepare_operation_id,send_operation_id,send_kind,authority_id,authority_epoch,metadata,snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                         (submission_id, actor, row["source_key"], row["topic_id"], envelope["operation_id"], send_op, send_kind,
+                         (submission_id, writer, row["source_key"], row["topic_id"], stored_prepare, stored_send, send_kind,
                           snapshot["authority"]["authority_id"], snapshot["authority"]["authority_epoch"], _json(metadata), _json(snapshot))).lastrowid
         generation = "g-" + uuid.uuid4().hex
         successor = {"source_ref": snapshot["source_ref"], "body": "", "attachments": [], "quotes": [], "addressees": [], TELL_FIRST: True}
         db.execute("UPDATE drafts SET revision=?,generation=?,payload=? WHERE actor_id=? AND id=?",
-                   (row["revision"] + 1, generation, _json(successor), actor, row["id"]))
-        self._change(db, "actor", actor, "draft", row["id"], row["revision"] + 1)
-        self._change(db, "actor", actor, "submission", submission_id, 1)
-        self._tell_writing(db, actor, snapshot["source_ref"])
+                   (row["revision"] + 1, generation, _json(successor), writer, row["id"]))
+        self._change(db, "actor", writer, "draft", row["id"], row["revision"] + 1)
+        self._change(db, "actor", writer, "submission", submission_id, 1)
+        self._tell_writing(db, writer, snapshot["source_ref"])
         # seq places the reply in its source's list of replies (see _view_submissions).
         return {"submission_id": submission_id, "send_operation_id": send_op, "phase": "prepared", "seq": seq,
                 "draft_id": row["id"], "draft_revision": row["revision"],
@@ -301,9 +316,10 @@ class Drafts:
 
     def _view_submission(self, db, actor, args):
         row, snapshot = self._submission(db, actor, args.get("submission_id"))
-        if db.execute("SELECT 1 FROM messages m JOIN message_removals r ON r.message_id=m.id WHERE m.author_id=? AND m.operation_id=? AND r.kind='unsent'", (actor, row['send_operation_id'])).fetchone():
+        author = delegation.submission_author(row)
+        if db.execute("SELECT 1 FROM messages m JOIN message_removals r ON r.message_id=m.id WHERE m.author_id=? AND m.operation_id=? AND r.kind='unsent'", (author, row['send_operation_id'])).fetchone():
             raise Refusal('FORBIDDEN', 'No private submission for this actor')
-        receipt = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (actor, row["send_operation_id"])).fetchone()
+        receipt = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (author, row["send_operation_id"])).fetchone()
         # Its shape stays as it was: a page checks it field for field (cleanup.mjs), so whether the reply is set
         # aside is said only by the unsent list leaving it out.
         return dict(snapshot, instance_id=self.instance_id, send_receipt=json.loads(receipt[0]) if receipt else None)
@@ -334,7 +350,7 @@ class Drafts:
         prefix = ASIDE_PREFIX + row["id"] + ":"
         if not envelope["operation_id"].startswith(prefix) or envelope["operation_id"] == prefix:
             raise Refusal("INVALID_ARGUMENT", "Setting a reply aside takes an operation id beginning " + prefix)
-        sent = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (actor, row["send_operation_id"])).fetchone()
+        sent = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (delegation.submission_author(row), row["send_operation_id"])).fetchone()
         if sent and json.loads(sent[0])["status"] == "committed":
             raise Refusal("ALREADY_SENT", "This reply was sent, so there is nothing to set aside")
         state = (args["aside"], args.get("restored", False))
@@ -356,7 +372,7 @@ class Drafts:
         if not isinstance(unsent, bool):
             raise Refusal("INVALID_ARGUMENT", "unsent is true or false")
         where, values = "s.actor_id=?", [actor]
-        where += " AND NOT EXISTS (SELECT 1 FROM messages m JOIN message_removals r ON r.message_id=m.id WHERE m.author_id=s.actor_id AND m.operation_id=s.send_operation_id AND r.kind='unsent')"
+        where += " AND NOT EXISTS (SELECT 1 FROM messages m JOIN message_removals r ON r.message_id=m.id WHERE m.author_id=" + delegation.SUBMISSION_AUTHOR + " AND m.operation_id=s.send_operation_id AND r.kind='unsent')"
         if "source_ref" in args:
             key = _source_key(args["source_ref"])
             _topic_composition(args["source_ref"], args.get("topic_id"))
@@ -366,11 +382,12 @@ class Drafts:
         writing, writing_values = where, list(values)
         # A reply set aside is not in doubt (item 548), so the unsent list leaves it out.
         where += " AND s.seq>?" + (" AND " + NOT_SENT + " AND NOT " + ASIDE if unsent else "")
-        rows = db.execute("SELECT s.seq,s.metadata,o.outcome FROM submissions s LEFT JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id WHERE " + where + " ORDER BY s.seq LIMIT ?", values + [args.get("cursor", 0), limit + 1]).fetchall()
+        rows = db.execute("SELECT s.seq,s.metadata,o.outcome FROM submissions s LEFT JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id WHERE " + where + " ORDER BY s.seq LIMIT ?", values + [args.get("cursor", 0), limit + 1]).fetchall()
         items = []
         for row in rows[:limit]:
             item = json.loads(row["metadata"])
             item.pop("reply_archive_confirmed", None)
+            item.pop("delegated_send", None)
             item.update(send_status=json.loads(row["outcome"])["status"] if row["outcome"] else "unknown", snapshot_available=True)
             items.append(item)
         page = {"instance_id": self.instance_id, "items": items, "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None,
@@ -384,7 +401,7 @@ class Drafts:
             used = len(_json(page).encode("utf-8")) if byte_budget is not None else 0
             for row in db.execute(
                 "SELECT s.snapshot,json_extract(" + ASIDE_LATEST + ",'$.result.restored') AS restored FROM submissions s"
-                " LEFT JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id WHERE " + writing +
+                " LEFT JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id WHERE " + writing +
                     " AND " + NOT_SENT + " AND " + ASIDE + " ORDER BY s.seq", writing_values):
                 item = dict(json.loads(row["snapshot"]), restored=bool(row["restored"]))
                 if byte_budget is not None:

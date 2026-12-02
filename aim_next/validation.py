@@ -194,7 +194,7 @@ VIEWS = {
     "onboarding_prompt": {"workspace_id", "variant"},
     "assessment": {"assessment_id"}, "assessments": {"topic_id","cursor","limit"},
     "changes": {"scope", "cursor", "limit", "windows", "project"},
-    "capabilities": set(), "operation": {"operation_id", "expected_fingerprint"}, "workspace": {"workspace_id"},
+    "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids"},
     "outcome_light": {"workspace_id"},
@@ -259,7 +259,7 @@ def _command_envelope(envelope):
     _valid_json(envelope)
     if type(envelope.get("v")) is not int or envelope["v"] != 1:
         raise Refusal("INVALID_ARGUMENT", "Unsupported command version")
-    if set(envelope) - {"v", "instance_id", "operation_id", "kind", "target", "expected", "args", "for_actor"}:
+    if set(envelope) - {"v", "instance_id", "operation_id", "kind", "target", "expected", "args", "for_actor", "for_workspace"}:
         raise Refusal("INVALID_ARGUMENT", "Unsupported command envelope fields")
     normalized = dict(envelope)
     for key in ("target", "expected", "args"):
@@ -268,8 +268,11 @@ def _command_envelope(envelope):
             raise Refusal("INVALID_ARGUMENT", "%s must be an object" % key)
     for key in ("instance_id", "operation_id", "kind"):
         _identifier(normalized.get(key), key)
-    if "for_actor" in normalized:
-        _identifier(normalized["for_actor"], "for_actor")
+    if ("for_actor" in normalized) != ("for_workspace" in normalized):
+        raise Refusal("INVALID_ARGUMENT", "A delegated act captures the person and outcome")
+    for key in ("for_actor", "for_workspace"):
+        if key in normalized:
+            _identifier(normalized[key], key)
     kind, expected = normalized["kind"], normalized["expected"]
     authority = expected.get("authority")
     if not isinstance(authority, dict) or set(authority) != {"authority_id", "authority_epoch"}:
