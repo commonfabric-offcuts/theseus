@@ -300,8 +300,8 @@ class Team:
                                                        earliest=fact[0] - 120000)).fetchone() is not None
 
     def _team_prompt(self, db, scope):
-        role = db.execute("SELECT length(s.role)>0 FROM hosted_seats s JOIN workspaces w ON w.id=s.workspace_id "
-                          "WHERE s.agent_id=:member AND w.owner_id=:actor", scope).fetchone()
+        role = db.execute("SELECT length(role)>0 FROM hosted_seats "
+                          "WHERE agent_id=:member AND owner_id=:actor", scope).fetchone()
         if role is None:
             return None
         return {"state": "unversioned" if role[0] else "missing", "version": None}

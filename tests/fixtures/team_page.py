@@ -123,6 +123,16 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin}
+                elif request["method"] == "unrelated-commit":
+                    answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
+                                                        {"color_revision": request["revision"]}))
+                elif request["method"] == "revoke-viewer":
+                    version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                    transferred = case.committed(case.command("workspace.owner_set", {"owner_id": "agent-a"},
+                                                              {"workspace_id": "w1"}, {"workspace_revision": version}))
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
+                                                        {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
+                                                        actor="agent-a"))
                 elif request["method"] == "revoke-team":
                     workspace = request.get("workspace", "hidden-outcome")
                     version = case.store.view("agent-a", "workspace", {"workspace_id": workspace})["workspace"]["version"]
