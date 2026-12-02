@@ -31,6 +31,7 @@ try {
   for (const {page, build, errors, suffix} of pages) {
     await build.filter({hasText: /· Relief coder ·/}).waitFor({timeout: 20000});
     assert.doesNotMatch(await build.textContent(), /coder, Relief|Relief coder, coder/);
+    assert.doesNotMatch(await build.textContent(), /built-ins unknown/);
     await page.screenshot({path: join(output, `run-after-${suffix}.png`)});
     await page.bringToFront();
     // Replay returns to Live as soon as the event stream drains.

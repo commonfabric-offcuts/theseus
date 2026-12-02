@@ -75,8 +75,10 @@ export class StationTools {
     let seat = actor ? holders.find(holder => holder.actor_id === actor)
       : holders.length === 1 ? holders[0] : null;
     if (!seat && actor && fromLane) {
-      seat = Object.values(this.stations).flat().find(holder => holder.actor_id === actor)
-        ?? { actor_id: actor, hosted: this.turns.has(actor) };
+      seat = Object.values(this.stations).flat().find(holder => holder.actor_id === actor);
+      if (!seat && (this.commands.has(actor) || this.turns.has(actor))) {
+        seat = { actor_id: actor, hosted: this.turns.has(actor) };
+      }
     }
     if (!seat) return null;
     if (!seat.hosted) {

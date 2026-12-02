@@ -306,6 +306,10 @@ test('Build tool credit follows the current lane when it differs from the role r
   assert.equal(page.stationTally('build'), null);
   assert.match(page.stationTally('build', 'extra-coder')?.detail ?? '', /^1 Theseus command\b/);
   assert.equal(page.stationTally('audit')?.detail, '2 tool calls last turn · 2 reads');
+  page.members.set('new-coder', { name: 'New coder' });
+  page.openLanes.get('p2').actor_id = 'new-coder';
+  assert.ok(page.stationPeople('build').includes('new-coder'));
+  assert.equal(page.stationTally('build', 'new-coder'), null);
 });
 
 
