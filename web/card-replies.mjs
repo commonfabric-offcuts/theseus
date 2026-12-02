@@ -32,11 +32,13 @@ export function replyNeedsWide(field, draft, win = window) {
 // Independent DOM adapters, one per message. All durable writing, uploads,
 // uncertain sends and recovery still belong to the page's EditorRegistry.
 export class CardReplies {
-  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {} }) {
+  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount }) {
     Object.assign(this, { template: template.cloneNode(true), registry, topic, callbacks, offer, discover, say, changed });
+    if (mount) this.mount = mount;
     this.rows = new Map(); this.closed = new Set(); this.loads = new Map(); this.queue = new Map(); this.loading = 0;
     this.readerHandoffs = new WeakMap();
   }
+  mount(paint) { return paint(); }
   surface(p) { return this.rows.get(p?.source?.source_ref?.id)?.ui; }
   retire(id) {
     this.loads.delete(id); this.queue.delete(id);
@@ -96,7 +98,7 @@ export class CardReplies {
           row = { ui, card, p, sourceHeight, composing: false };
           ui.field.addEventListener('compositionstart', () => { row.composing = true; });
           ui.field.addEventListener('compositionend', () => { row.composing = false; });
-          this.rows.set(id, row); card.insertBefore(root, card.querySelector(':scope > .note-corner'));
+          this.rows.set(id, row);
           root.addEventListener('click', event => event.stopPropagation());
           root.addEventListener('keydown', event => {
             if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
@@ -110,7 +112,10 @@ export class CardReplies {
           const paintHeight = () => { const tall = root.hasAttribute('data-tall'); taller.firstElementChild.textContent = tall ? '⌄' : '⌃'; taller.title = tall ? 'Restore reply height' : 'Double reply height'; taller.setAttribute('aria-label', taller.title); };
           row.paintHeight = paintHeight; taller.addEventListener('click', paintHeight); paintHeight();
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
-          ui.show(p); ui.bar.expand();
+          this.mount(() => {
+            card.insertBefore(root, card.querySelector(':scope > .note-corner'));
+            ui.show(p); ui.bar.expand();
+          });
           const fieldBox = ui.field.closest('.field-box');
           let fieldTop = fieldBox.offsetTop;
           row.observer = new ResizeObserver(() => {
@@ -139,7 +144,7 @@ export class CardReplies {
     }
     if (focus) this.closed.delete(id);
     if (this.closed.has(id)) return row.p;
-    row.p.hidden = false; row.ui.root.hidden = Boolean(this.registry.current); this.paint();
+    this.mount(() => { row.p.hidden = false; row.ui.root.hidden = Boolean(this.registry.current); this.paint(); });
     if (focus && !this.registry.current) {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
       if (timing && row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');

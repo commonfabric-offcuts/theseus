@@ -588,6 +588,12 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         answer, pairs = message_edit.handed(db, current, answer)
         removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
         media_removal.project(db, answer)
+        # Attachment removal annotations also count against the single
+        # opening response budget. The editor is optional as a whole.
+        if handler == self._view_topic_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+            answer["editor"] = None
+            if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+                raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if agent and marks:

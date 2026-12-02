@@ -25,7 +25,9 @@
 // build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { Deadline, repeatBusyRead, depart, stay } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
+import { bindingOf, supportsAdmission } from './freshness.mjs';
+import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -279,6 +281,7 @@ export class Shell {
   // asked while it started goes as it would with no feed page up.
   failed(page) {
     if (page !== this.page || this.handles) return;
+    this.dropOpening();
     this.feed = false; this.landing = null; this.writing = false;
     const owed = this.owed; this.owed = null;
     if (owed?.pop) this.leave();
@@ -290,6 +293,7 @@ export class Shell {
   // page is never sent (Superseded).
   ready(handles) {
     if (!this.page) return;
+    this.dropOpening();
     // A newer choice queued while this run started owns the next action even
     // after owed is handed to its microtask, including a departure it refuses.
     this.queuedBeforeReady ||= Boolean(this.owed);
@@ -433,7 +437,8 @@ export class Shell {
   }
   async checkMove(way) {
     this.checkingBuild = true;
-    const build = await this.waitForBuild(() => this.reconnectingTo(this.owed ?? way));
+    this.prepareOpening(way);
+    const build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); });
     this.checkingBuild = false;
     // The latest choice takes its own guard before any module or document
     // load. A newer history entry already owns the address.
@@ -442,6 +447,40 @@ export class Shell {
       return;
     }
     this.decide(way, build);
+  }
+  prepareOpening(way) {
+    const topicId = openingTopic(way.target), previous = this.handles?.bootstrap;
+    const token = this.handles?.api?.token;
+    if (way.writing || !topicId || !token || previous?.build !== this.build || !supportsAdmission(previous)) return;
+    const api = new Api(token), cancel = new AbortController();
+    const options = { signal: cancel.signal };
+    this.opening = {
+      route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
+      bootstrap: api.bootstrap(options).catch(() => null),
+      snapshot: readTopicOpening(api, previous, topicId, options).catch(() => null),
+    };
+  }
+  dropOpening() {
+    this.opening?.cancel.abort();
+    this.opening = null;
+  }
+  claimOpening(page, route, token) {
+    const opening = this.opening;
+    if (!this.cachedRun || !route || !opening || opening.claimed || page !== this.page || this.owed ||
+        opening.route !== routeKey(route) || opening.token !== token) return null;
+    opening.claimed = true;
+    const current = () => opening === this.opening && page === this.page && !this.owed &&
+      this.doc.querySelector('meta[name="aim-next-session"]')?.content === token;
+    return {
+      bootstrap: opening.bootstrap.then(answer => current() ? answer : null),
+      snapshot: async fresh => {
+        const binding = bindingOf(fresh);
+        if (!current() || fresh.build !== this.build ||
+            Object.keys(binding).some(key => binding[key] !== opening.binding[key])) return null;
+        const answer = await opening.snapshot;
+        return current() ? answer : null;
+      },
+    };
   }
   reconnectingTo(way) {
     const target = way.target ?? way.open ?? way.go;
@@ -517,6 +556,7 @@ export class Shell {
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
   stay({ popped, ready }) {
+    this.dropOpening();
     this.moving = false;
     if (popped) this.refuse(popped);
     if (ready !== undefined) this.doc.body.dataset.ready = ready;
@@ -545,6 +585,7 @@ export class Shell {
   // for leaves the page up, and the page reads again as soon as it is seen to
   // stay (heed).
   leave(href = null) {
+    this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
     if (href === null) this.win.location.reload(); else this.win.location.assign(href);
   }
@@ -562,6 +603,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.dropOpening();
     this.owed?.resolve?.(false);
     this.owed = ask;
     if (this.checkingBuild && this.doc?.getElementById?.('topic-reconnecting')?.hidden === false) {
