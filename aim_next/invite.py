@@ -19,6 +19,7 @@ is still on the team: nothing is registered or added again, and the adapter
 writes its sign-in file if it is missing or was cut short."""
 
 import hashlib
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,7 @@ import stat
 import unicodedata
 
 from .contract import LIMITS, Refusal, organises, _body, _identifier, _revision
+from .retirement_undo import FINALIZED_AGENT
 
 
 # The programs an invited agent runs in, as the page names them.
@@ -95,10 +97,31 @@ def _name(value):
     return " ".join(_body(value).split())
 
 
+def name_key(name):
+    return unicodedata.normalize('NFC', name.casefold())
+
+
 def _holders(db, name, agent):
-    """The actors, enabled or not, who already have this ID or this name (ignoring case), those with the name first."""
-    return db.execute("SELECT id,name,enabled FROM actors WHERE id=? OR name=? COLLATE NOCASE ORDER BY name=? COLLATE NOCASE DESC, id",
-                      (agent, name, name)).fetchall()
+    """Current name holders and any conflicting canonical ID for a new display name."""
+    key = name_key(name)
+    if agent is not None and db.execute('SELECT 1 FROM actors a WHERE actor_name_key(a.name)=? AND ' + FINALIZED_AGENT +
+                                        ' LIMIT 1', (key,)).fetchone():
+        # Reusing a historical display name uses a suffix even if an actor
+        # with a different display name now holds the canonical base ID.
+        agent = None
+    return db.execute("SELECT a.id,a.name,a.enabled FROM actors a WHERE a.id=? OR (actor_name_key(a.name)=? "
+                      "AND NOT " + FINALIZED_AGENT + ") ORDER BY actor_name_key(a.name)=? DESC, a.id",
+                      (agent, key, key)).fetchall()
+
+
+def _allocate_agent_id(db, name, base):
+    """Allocate the next vacant ID while keeping every historical identity reserved."""
+    if not db.execute('SELECT 1 FROM actors WHERE id=? OR actor_name_key(name)=? LIMIT 1', (base, name_key(name))).fetchone():
+        return base
+    for number in count(2):
+        candidate = f'{base}-{number}'
+        if not db.execute('SELECT 1 FROM actors WHERE id=?', (candidate,)).fetchone():
+            return candidate
 
 
 def _free(db, name):
@@ -113,7 +136,7 @@ def _free(db, name):
 def _given_back(db, workspace, actor, name):
     """The agent this actor's own invitation put on this outcome's team under this name, found through its invitation
     whatever rule made its ID (item 324's made Søren s-ren), while it is enabled, on the team and the one with the name."""
-    holders = db.execute("SELECT id,name,enabled FROM actors WHERE name=? COLLATE NOCASE", (name,)).fetchall()
+    holders = _holders(db, name, None)
     if len(holders) != 1 or not holders[0]["enabled"]:
         return None
     agent = holders[0]["id"]
@@ -152,6 +175,7 @@ class Invites:
             other = _free(db, name)
             raise Refusal("NAME_TAKEN", "There is already someone called %s here. Choose another name%s." % (
                 holders[0]["name"], ", such as %s" % other if other else ""))
+        agent = _allocate_agent_id(db, name, agent)
         members = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
         if members + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
             raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "This outcome's team is full: it has %d members, its owner included." % LIMITS["workspace_members"])
@@ -170,7 +194,7 @@ class Invites:
 
     def invitation_place(self, actor, envelope):
         """The ID of the agent this request would answer with, read before Core is asked to take it: the agent a
-        recorded receipt of this same request names, else the one its inviter is given back, else the name's own ID."""
+        recorded receipt of this same request names, else the one its inviter is given back, else the allocated ID."""
         place = self._execute_command(actor, envelope, preflight=self._invitation_place)
         if isinstance(place, str):
             return place
@@ -184,7 +208,10 @@ class Invites:
     def _invitation_place(self, db, actor, envelope):
         name = _name(envelope["args"].get("name"))
         given = _given_back(db, _identifier(envelope["target"].get("workspace_id"), "workspace_id"), actor, name)
-        return given["id"] if given is not None else agent_id(name)
+        if given is not None:
+            return given['id']
+        base = agent_id(name)
+        return _allocate_agent_id(db, name, base) if base and not _holders(db, name, base) else base
 
 
 def sign_in_path(folder, agent):
@@ -276,8 +303,8 @@ def invite(store, actor, envelope, folder):
     """Take one invitation for actor: Core's act, then, once it is recorded, the agent's sign-in file and its prompt.
 
     Returns Core's receipt, with sign_in added to a committed one: {written, path, prompt} or {written: False, path,
-    message}. A refusal before Core is asked (no sign-in folder, or a file in the agent's place) is an unrecorded
-    receipt. Sending the same request again after a lost answer, or after the file could not be written, writes the
+    message}. A refusal over a missing folder or an occupied file is unrecorded and registers no agent.
+    Sending the same request again after a lost answer, or after the file could not be written, writes the
     file Core's recorded receipt names, and nothing else is repeated. A file cut short for this same agent is written
     again; one that is someone else's never is. The same name typed again as a new request, by whoever invited it, in
     the same outcome, gets the same agent back from Core, and its file is written the same way."""
@@ -286,13 +313,26 @@ def invite(store, actor, envelope, folder):
     if folder is None:
         return _refused(envelope, "NO_SIGN_IN_FOLDER", "This server keeps no folder for sign-in files, so it cannot invite an agent.")
     folder = Path(folder)
-    # The place is the agent's Core would answer with: one invited under an older ID rule keeps its own (item 525).
-    agent = store.invitation_place(actor, envelope)
-    # A file already in the new agent's place, for anyone else, is never overwritten or adopted.
-    if agent and _held(sign_in_path(folder, agent), store, agent) == OTHER:
-        return _refused(envelope, "SIGN_IN_TAKEN", "A sign-in file named %s is already in this instance's folder, for someone else. "
-                        "Choose another name." % sign_in_path(folder, agent).name)
-    receipt = store.command(actor, envelope)
+    checked = False
+
+    def occupied(path):
+        return f'A sign-in file named {path.name} already belongs to someone else. Choose another name.'
+
+    def checked_invitation(db, invited_by, request):
+        nonlocal checked
+        if request['kind'] != KIND:
+            raise Refusal('INVALID_ARGUMENT', 'Use an agent invitation', recorded=False)
+        result, affected = store._command_workspace_agent_invite(db, invited_by, request)
+        agent = result['agent']['id']
+        path = sign_in_path(folder, agent)
+        # Check the allocated place inside the same writer transaction. A
+        # concurrent retirement, Undo or invitation cannot change this ID.
+        if _held(path, store, agent) == OTHER:
+            raise Refusal('SIGN_IN_TAKEN', occupied(path), recorded=False)
+        checked = True
+        return result, affected
+
+    receipt = store._execute_command(actor, envelope, effect=checked_invitation)
     if receipt.get("status") != "committed" or receipt.get("kind") != KIND:
         return receipt
     from .profile import ProfileError, write_profile
@@ -300,6 +340,9 @@ def invite(store, actor, envelope, folder):
     path = sign_in_path(folder, result["agent"]["id"])
     try:
         held = _held(path, store, result["agent"]["id"])
+        if held == OTHER and not checked:
+            # Exact receipt replay skipped the writer's allocation check.
+            return _refused(envelope, 'SIGN_IN_TAKEN', occupied(path))
         if held == CUT_SHORT:
             # This agent's own file, cut short by a write that failed: it goes, and is written whole.
             path.unlink()
