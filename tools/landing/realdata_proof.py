@@ -9,11 +9,10 @@ integrity_check reads ok.
 With --round-trip, it also checks every original table through the upgrade and rollback
 and times a disposable deploy from requesting the server stop through candidate readiness.
 
-A copy is bound to its own scratch authority before it is migrated: the backup's metadata names the live store's
-authority, which a copy at another path cannot hold. That rebinding (three metadata rows) is the only change made to a
-copy before its migration, and both bindings are recorded. Every copy and scratch authority is deleted at the end,
+A copy is bound to its own scratch authority and its people access is fenced before migration or serving. The fence
+reports counts. Read checks report shapes and fingerprints. Every copy and scratch authority is deleted at the end,
 and the deletion is read back. The migration runs in its own process with WORKTREE's code on its path."""
-import argparse, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, traceback
+import argparse, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +29,7 @@ args = parser.parse_args()
 if args.round_trip and not (args.base and args.proposed_merge):
     parser.error('--round-trip requires --base and --proposed-merge')
 BACKUP, OUT, REHEARSE = args.backup.resolve(), args.out.resolve(), args.rehearse.resolve()
+KIT_CHECKOUT = Path(__file__).resolve().parents[2]
 ROUND_TRIP = args.round_trip
 # The board's own landing seat reads the rehearsed copy; a board without a 'warp' actor has no binding for it.
 ACTOR = config.get('seat') or 'warp'
@@ -110,18 +110,17 @@ def snapshot(db_path, integrity=False, columns=None):
                  'acts_sequence': db.execute("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='message_acts'), 0)").fetchone()[0],
                  'acts_table_sql_sha256': hashlib.sha256(db.execute(
                      "SELECT sql FROM sqlite_master WHERE name='message_acts'").fetchone()[0].encode()).hexdigest(),
-                 'broken_references': len(broken), 'broken_sample': [list(r) for r in broken[:5]], 'columns': shape}
+                 'broken_references': len(broken), 'columns': shape}
         if integrity:
-            value['integrity_check'] = db.execute('PRAGMA integrity_check').fetchone()[0]
+            value['integrity_check'] = 'ok' if db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok' else 'failed'
         return value
     finally:
         db.close()
 
 
-# One process per migration, run with the version's own code; it prints one JSON line: the result, or the refusal
-# with its code, retryable flag and the raw exception chain underneath it.
+# One process per migration, run with the version's own code. Results describe the migration and refusal types.
 CHILD = r'''
-import json, sys, traceback
+import json, sys
 from aim_next import migrations
 db, instance, binding, target, kit, tables = sys.argv[1:]
 sys.path.insert(0, kit)
@@ -132,24 +131,16 @@ try:
 except migrations.MigrationError as error:
     chain, cause = [], error.__cause__
     while cause is not None:
-        chain.append({'type': type(cause).__module__ + '.' + type(cause).__name__, 'message': str(cause)})
+        chain.append({'type': type(cause).__module__ + '.' + type(cause).__name__})
         cause = cause.__cause__
-    print(json.dumps({'ok': False, 'code': error.code, 'message': str(error), 'retryable': getattr(error, 'retryable', None),
-                      'cause_chain': chain, 'traceback': traceback.format_exc()}))
+    print(json.dumps({'ok': False, 'code': error.code, 'retryable': getattr(error, 'retryable', None), 'cause_chain': chain}))
 '''
 
 REBIND = r'''
-import json, sqlite3, sys
-from aim_next.authority import prepare_authority, publish_initial
+import json, sys
+from aim_next.instance_copy import bind_copied_database
 db, instance, anchor = sys.argv[1], sys.argv[2], sys.argv[3]
-binding, record = prepare_authority(anchor, db, instance)
-publish_initial(binding, record)
-with sqlite3.connect(db) as conn:
-    before = dict(conn.execute("SELECT key,value FROM metadata WHERE key IN ('authority_path','authority_id','authority_epoch')"))
-    for key, value in (('authority_path', binding['authority_path']), ('authority_id', binding['authority_id']),
-                       ('authority_epoch', binding['authority_epoch'])):
-        assert conn.execute('UPDATE metadata SET value=? WHERE key=?', (value, key)).rowcount == 1, key
-print(json.dumps({'binding': binding, 'replaced': before}))
+print(json.dumps(bind_copied_database(db, instance, anchor)))
 '''
 
 STAGE_MEDIA = r'''
@@ -181,7 +172,7 @@ print(json.dumps(recovery.backup(db, instance, expected_binding=json.loads(bindi
 '''
 
 READ = r'''
-import json, sqlite3, sys
+import hashlib, json, sqlite3, sys
 from aim_next.contract import READABLE
 from aim_next.store import Store
 from aim_next.whispers import VISIBLE
@@ -191,7 +182,7 @@ deliveries = store.view(actor, 'deliveries', {'limit': 50})
 items = deliveries.get('items') or []
 report = {'deliveries_ok': 'error' not in deliveries, 'deliveries_read': len(items),
           'request_deliveries_read': sum(1 for item in items if item.get('request')),
-          'stack_root': None, 'stack_error': None, 'stack_ok': False, 'stack_keys': []}
+          'stack_root_sha256': None, 'stack_error': None, 'stack_ok': False, 'stack_keys': []}
 if not report['deliveries_ok']:
     report['deliveries_error'] = deliveries['error']['code']
     print(json.dumps(report))
@@ -214,7 +205,7 @@ else:
     root, root_topic = row
     stack = store.view(actor, 'stack_positions', {'topic_id': root_topic, 'message_ids': [root]})
     position = (stack.get('items') or [{}])[0].get('stack_position') or {}
-    report.update(stack_root=root, stack_error=(stack.get('error') or {}).get('code'),
+    report.update(stack_root_sha256=hashlib.sha256(root.encode()).hexdigest(), stack_error=(stack.get('error') or {}).get('code'),
                   stack_ok='error' not in stack and 'level' in position, stack_keys=sorted(position))
 print(json.dumps(report))
 '''
@@ -227,15 +218,17 @@ def child(wt, home, code, argv, tag):
     # The cache location is named on the command line: -I would ignore PYTHONPYCACHEPREFIX, and -B only stops writes.
     head = ['/usr/bin/python3', '-B', '-X', 'pycache_prefix=' + str(home / 'pyc'), '-c']
     r = subprocess.run([*head, code, *argv], capture_output=True, text=True, env=env, cwd=str(home))
-    exclusive(OUT / 'runs' / (tag + '.stdout'), r.stdout.encode())
-    exclusive(OUT / 'runs' / (tag + '.stderr'), r.stderr.encode())
-    record = {'tag': tag, 'worktree': str(wt), 'argv_head': head, 'code_sha256': hashlib.sha256(code.encode()).hexdigest(),
-              'argv_tail': argv, 'exit': r.returncode, 'started_at_ms': started,
-              'ended_at_ms': int(time.time() * 1000),
-              'stdout': {'path': str(OUT / 'runs' / (tag + '.stdout')), 'sha256': hashlib.sha256(r.stdout.encode()).hexdigest()},
-              'stderr': {'path': str(OUT / 'runs' / (tag + '.stderr')), 'sha256': hashlib.sha256(r.stderr.encode()).hexdigest()}}
     lines = [line for line in r.stdout.splitlines() if line.startswith('{')]
-    record['answer'] = json.loads(lines[-1]) if r.returncode == 0 and lines else None
+    answer = json.loads(lines[-1]) if r.returncode == 0 and lines else None
+    stdout, stderr = OUT / 'runs' / (tag + '.stdout'), OUT / 'runs' / (tag + '.stderr')
+    exclusive(stdout, (json.dumps(answer) + '\n').encode())
+    exclusive(stderr, json.dumps({'bytes': len(r.stderr.encode()), 'sha256': hashlib.sha256(r.stderr.encode()).hexdigest()}).encode())
+    record = {'tag': tag, 'worktree': str(wt), 'argv_head': head, 'code_sha256': hashlib.sha256(code.encode()).hexdigest(),
+              'argv_sha256': hashlib.sha256(json.dumps(argv).encode()).hexdigest(),
+              'exit': r.returncode, 'started_at_ms': started,
+              'ended_at_ms': int(time.time() * 1000),
+              'stdout': {'path': str(stdout), 'sha256': sha_file(stdout)},
+              'stderr': {'path': str(stderr), 'sha256': sha_file(stderr)}, 'answer': answer}
     return record
 
 
@@ -264,16 +257,21 @@ def serve(wt, home, copy, instance, binding, *, stop_only=False, stop_requested_
         raw_line = proc.stdout.readline() if ready else b''
         ready_at = time.monotonic()
         evidence = OUT / 'runs' / (tag + '-serve-ready.txt')
-        exclusive(evidence, raw_line)
-        result['ready_line'] = {'path': str(evidence), 'sha256': hashlib.sha256(raw_line).hexdigest()}
         line = raw_line.decode('utf-8', 'replace').strip()
-        result['ready_line_keys'] = sorted(json.loads(line)) if line.startswith('{') else None
-        result['ready'] = bool(line.startswith('{') and json.loads(line).get('status') == 'ready')
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            parsed = None
+        result['ready'] = isinstance(parsed, dict) and parsed.get('status') == 'ready'
+        result['ready_line_keys'] = sorted(parsed) if result['ready'] else None
+        exclusive(evidence, json.dumps({'ready': result['ready'], 'bytes': len(raw_line),
+                                        'sha256': hashlib.sha256(raw_line).hexdigest()}).encode())
+        result['ready_line'] = {'path': str(evidence), 'sha256': sha_file(evidence)}
         result['ready_after_s'] = ready_at - started
         if result['ready'] and not stop_only:
             if stop_requested_at is not None:
                 result['stop_to_ready_seconds'] = ready_at - stop_requested_at
-            origin = json.loads(line)['url']
+            origin = parsed['url']
             result['root_status'] = urllib.request.urlopen(origin + '/', timeout=60).status
             # 10-verify reads /api/bootstrap without a session and keeps whatever status it answers.
             try:
@@ -283,11 +281,10 @@ def serve(wt, home, copy, instance, binding, *, stop_only=False, stop_requested_
             # 10-verify's CLI read, through the scratch profile.
             cli = subprocess.run(cli_argv, capture_output=True, env=env, cwd=str(home))
             for stream, data in (('stdout', cli.stdout), ('stderr', cli.stderr)):
-                exclusive(OUT / 'runs' / ('rehearse-cli.' + stream), data)
-                result['cli_' + stream] = {'path': str(OUT / 'runs' / ('rehearse-cli.' + stream)), 'sha256': hashlib.sha256(data).hexdigest()}
+                result['cli_' + stream] = {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
             result['cli_exit'] = cli.returncode
     except Exception as error:
-        result['error'] = '%s: %s' % (type(error).__name__, error)
+        result['error'] = type(error).__name__
     finally:
         if stop_only:
             result['stop_requested_at'] = time.monotonic()
@@ -302,8 +299,8 @@ def serve(wt, home, copy, instance, binding, *, stop_only=False, stop_requested_
             result['stop_seconds'] = time.monotonic() - result['stop_requested_at']
         err = proc.stderr.read()
         evidence = OUT / 'runs' / (tag + '-serve.stderr')
-        exclusive(evidence, err)
-        result['stderr'] = {'path': str(evidence), 'sha256': hashlib.sha256(err).hexdigest()}
+        exclusive(evidence, json.dumps({'bytes': len(err), 'sha256': hashlib.sha256(err).hexdigest()}).encode())
+        result['stderr'] = {'path': str(evidence), 'sha256': sha_file(evidence)}
         result['stopped'] = proc.poll() is not None
         result['worktree_pyc_after'] = pyc_count(wt)
         result['pycache_prefix_files_after'] = sum(1 for p in (home / 'pyc').rglob('*') if p.is_file())
@@ -322,11 +319,14 @@ def prepare(name, wt):
     entry = {'worktree': str(wt), 'head': git(wt, 'rev-parse', 'HEAD'), 'tree': git(wt, 'rev-parse', 'HEAD^{tree}'),
              'clean': git(wt, 'status', '--porcelain') == '', 'copy': str(copy), 'copy_sha256_before_rebind': sha_file(copy)}
     assert entry['clean'], 'worktree is not clean: %s' % wt
+    assert entry['copy_sha256_before_rebind'] == manifest['database']['sha256'], 'the copied database does not match the backup'
     instance = dict(sqlite3.connect('file:%s?mode=ro' % copy, uri=True).execute(
         "SELECT key,value FROM metadata WHERE key='instance_id'"))['instance_id']
-    rebind = child(wt, home, REBIND, [str(copy), instance, str(home / 'authority' / 'authority.json')], name + '-rebind')
+    # For a rehearsal of an older server use the copy fence from the kit or the reviewed candidate.
+    fence_checkout = KIT_CHECKOUT if (KIT_CHECKOUT / 'aim_next/instance_copy.py').is_file() else REHEARSE
+    rebind = child(fence_checkout, home, REBIND, [str(copy), instance, str(home / 'authority' / 'authority.json')], name + '-rebind')
     assert rebind['exit'] == 0 and rebind['answer'], ('rebind failed', rebind)
-    entry.update(instance_id=instance, rebind=rebind)
+    entry['rebind'] = rebind
     return home, copy, instance, rebind['answer']['binding'], entry
 
 
@@ -447,10 +447,10 @@ try:
               and not entry['changed_on_upgrade'] and not entry['changed_after_rollback']
               and before['integrity'] == entry['after_all_tables']['integrity'] == entry['rollback_all_tables']['integrity'] == ['ok']
               and entry['rollback_all_tables']['broken_references'] == before['broken_references']
-              and not set(map(tuple, entry['after_all_tables']['broken_references'])) - set(map(tuple, before['broken_references'])))
+              and not set(entry['after_all_tables']['broken_references']) - set(before['broken_references']))
     entry['passed'] = ok
-except Exception:
-    RESULT['error'] = traceback.format_exc()
+except Exception as error:
+    RESULT['error'] = type(error).__name__
     ok = False
 finally:
     if SCRATCH.exists():
