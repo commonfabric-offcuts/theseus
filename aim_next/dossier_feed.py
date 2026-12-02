@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _identifier
+from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
 from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts
@@ -48,26 +49,30 @@ def _archived(db, actor, root, through):
     return newest_other is None or newest_other <= through
 
 
-def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None):
+def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None, *, tag=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
+    params = {"actor": actor, "topic": topic_id}
+    source, narrowed = "messages m INDEXED BY topic_messages", ""
+    if tag is not None:
+        source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
+        params["workspace"], params["tag"] = tag
     rows = db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_extract(a.value,'$.through') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS through"
-        " FROM messages m INDEXED BY topic_messages"
+        " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
-        " WHERE m.topic_id=:topic AND " + VISIBLE +
+        " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
         " AND NOT EXISTS (SELECT 1 FROM messages parent"
         "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
         "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)"
         "  AND parent.topic_id=:topic AND " + parent_visible + ")"
         " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
-        " ORDER BY rank DESC,tie DESC,m.seq DESC",
-        {"actor": actor, "topic": topic_id})
+        " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
     selected, open_count, archived = [], 0, 0
     gaps, anchor, gap = [], None, None
     for row in rows:

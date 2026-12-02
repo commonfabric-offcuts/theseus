@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _page_size
+from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, starred_in
+from .stacks import MEMBERS, StackRoots, _dossier_totals, dossier_members, starred_in
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
 
@@ -18,6 +19,7 @@ def _cursor(args):
         return (2, 0, 0, 0)
     if (not isinstance(value, list) or len(value) != 4 or type(value[0]) is not int or value[0] not in (0, 1)
             or type(value[1]) not in (int, float) or not -1e300 < value[1] < 1e300
+            or type(value[1]) is int and not -(2**63) <= value[1] < 2**63
             or any(type(part) is not int or not 0 <= part < 2**63 for part in value[2:])):
         raise Refusal("INVALID_ARGUMENT", "Invalid Archived cursor")
     return value
@@ -55,14 +57,32 @@ def dossier_unread(db, actor, root, groups):
         {"actor": actor, "root": root, "groups": groups}).fetchone()[0]
 
 
-def archive_page(db, actor, topic, instance, args):
+def archive_page(db, actor, topic, instance, args, *, tag=None):
     limit = min(_page_size(args), 40)
     tier, rank, tie, seq = _cursor(args)
     roots = StackRoots(db, actor)
-    stars = starred_in(db, actor, topic, roots)
     budget = limit * 4
-    params = {"actor": actor, "topic": topic, "stars": json.dumps(list(stars)),
+    params = {"actor": actor, "topic": topic,
               "tier": tier, "rank": rank, "tie": tie, "seq": seq, "budget": budget + 1}
+    source = "message_acts a INDEXED BY reader_stars JOIN messages m ON m.id=a.message_id"
+    narrowed = ""
+    if tag is None:
+        params["stars"] = json.dumps(list(starred_in(db, actor, topic, roots)))
+        starred = "(a.message_id IN (SELECT value FROM json_each(:stars)))"
+    else:
+        source = TAGGED_ROOTS_SOURCE + " CROSS JOIN message_acts a ON a.message_id=m.id"
+        narrowed = TAGGED_ROOTS_SCOPE
+        params["workspace"], params["tag"] = tag
+        # Only those tagged archives participate in the order. A visible
+        # starred reply still stars its root, just as on the ordinary shelf.
+        starred = (
+            "EXISTS (" + dossier_members("SELECT a.message_id") +
+            " SELECT 1 FROM members p CROSS JOIN message_acts s ON s.message_id=p.id"
+            " WHERE s.kind='star' AND s.owner=:actor AND s.topic_id=:topic"
+            " AND s.revision=(SELECT max(b.revision) FROM message_acts b"
+            " WHERE b.message_id=s.message_id AND b.kind='star' AND b.owner=:actor)"
+            " AND json_extract(s.value,'$.starred')=1)"
+        )
     # Only this reader's Archive acts and their order keys participate in the
     # sort. Take a small look ahead for an exact remaining count when the
     # candidate page ends. Beyond it the shelf shows neither an estimate nor
@@ -72,12 +92,12 @@ def archive_page(db, actor, topic, instance, args):
         " SELECT a.message_id, a.revision, json_extract(a.value,'$.through') AS through,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"
-        " (a.message_id IN (SELECT value FROM json_each(:stars))) AS starred"
-        " FROM message_acts a INDEXED BY reader_stars JOIN messages m ON m.id=a.message_id"
+        " " + starred + " AS starred"
+        " FROM " + source +
         " JOIN actors author ON author.id=m.author_id"
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=a.message_id"
         " WHERE a.owner=:actor AND a.kind='aside' AND a.topic_id=:topic AND m.topic_id=:topic"
-        " AND json_extract(a.value,'$.through') IS NOT NULL AND " + VISIBLE +
+        " AND json_extract(a.value,'$.through') IS NOT NULL AND " + VISIBLE + narrowed +
         " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
@@ -123,6 +143,6 @@ def archive_page(db, actor, topic, instance, args):
         cursor = _key(candidates[at - 1])
     page = {"instance_id": instance, "topic_id": topic, "items": items,
             "next_cursor": cursor, "remaining": remaining}
-    if not items and cursor is None and args.get("cursor") is None and _trash_known_empty(db, actor, topic):
+    if tag is None and not items and cursor is None and args.get("cursor") is None and _trash_known_empty(db, actor, topic):
         page["trash_empty"] = True
     return page
