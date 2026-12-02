@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import delegation
 from . import reply_passages
 
 import json
@@ -366,6 +367,7 @@ class Conversation:
         No public message command accepts this flag."""
         internal_notice = topic is not None
         topic = self._topic(db, actor, topic_id) if topic is None else topic
+        writer = delegation.check_writing(self, db, actor, topic, snapshot)
         parent = None
         if snapshot.get("reply_to"):
             # A message the writer cannot see is refused as one that does not exist.
@@ -376,7 +378,7 @@ class Conversation:
                 # A state check, not a shape error: it is recorded like the others.
                 raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
         private = whispers.check_publish(db, actor, snapshot, parent)
-        basis = reply_passages.validate(self, db, actor, snapshot)
+        basis = reply_passages.validate(self, db, writer, snapshot)
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
@@ -391,7 +393,7 @@ class Conversation:
         if snapshot.get("go_ahead") and (intent != "ask" or private is not None):
             raise Refusal("INVALID_ARGUMENT", GO_AHEAD_NEEDS_ASK)
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
-        snapshot["attachments"] = self._attachment_refs(db, actor, snapshot["attachments"], ready=True)
+        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):
@@ -401,9 +403,11 @@ class Conversation:
                 raise Refusal("INVALID_ARGUMENT", "Invalid quote reference")
             ref = quote.get("source")
             if isinstance(ref, dict) and ref.get("kind") == "cover":
-                self._validate_cover_quote(db, actor, topic_id, snapshot.get("reply_to"), quote, private)
+                self._validate_cover_quote(db, writer, topic_id, snapshot.get("reply_to"), quote, private)
                 continue
-            source = self._source(db, actor, ref, for_quote=True)
+            source = self._source(db, writer, ref, for_quote=True)
+            if writer != actor and source.get('withheld'):
+                raise Refusal('MESSAGE_HELD', 'Read the message again before quoting it')
             excerpt = _body(quote.get("excerpt", ""))
             if not excerpt:
                 raise Refusal("INVALID_QUOTE", "The excerpt must preserve the referenced source's words")
@@ -440,10 +444,10 @@ class Conversation:
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
         counts = private is None or self._actor(db, actor)["kind"] == "human"
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
-        sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), operation_id, sent_ms, intent, private, snapshot.get("about_id"),
-                    1 if snapshot.get("go_ahead") else 0)).lastrowid
+                    1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
         cover_affected = []
         if basis is not None and not record_only and not snapshot.get('part'):
             from . import answer_recovery
@@ -598,7 +602,7 @@ class Conversation:
                     "body": "" if held else body, "revision": current, "withheld": held,
                     **whispers.whisper_fields(identity)}
         row = db.execute("SELECT m.id,m.seq,m.topic_id,m.author_id,m.attachments,m.quotes,m.addressees,m.reply_to,m.exchange_id,m.sent_ms,m.intent,"
-                         "m.private_to,m.go_ahead,a.kind AS author_kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
+                         "m.private_to,m.go_ahead,m.writer_id,a.kind AS author_kind FROM messages m JOIN actors a ON a.id=m.author_id WHERE m.id=?", (message_id,)).fetchone()
         quotes = [] if held else self._source_quotes(db, actor, json.loads(row["quotes"]))
         # For a person who had read words its agent author has since changed, those words, struck through (item 614).
         seen = None if held or current <= 1 else struck(db, actor, message_id, current, current_words(db, message_id, plain=True)[0])
@@ -617,6 +621,8 @@ class Conversation:
                 "allowed_actions": ["quote", "note.save"], "dossier": self._source_dossier(db, actor, row),
                 "acts": self._source_acts(db, actor, row),
                 **whispers.whisper_fields(row), **self._source_reactions(db, actor, row)}
+        if row["writer_id"] is not None:
+            result["writer_id"] = row["writer_id"]
         author_history = self._historical_agent(db, row['author_id'])
         if author_history is not None:
             result['author_history'] = author_history
@@ -832,7 +838,7 @@ class Conversation:
         # beginning of the message a reply answers (message_edit.py).
         # The body is read plain, cut and measured here, and only the cut is marked as handed (message_edit.py); the
         # beginning of the message a reply answers is cut and marked by the helper.
-        columns = ("m.seq,m.id,m.topic_id,m.author_id,w.kind AS author_kind," + words("m", plain=True) + " AS body,"
+        columns = ("m.seq,m.id,m.topic_id,m.author_id,m.writer_id,w.kind AS author_kind," + words("m", plain=True) + " AS body,"
                    + revision("m") + " AS revision," + edited("m") + " AS edited_ms,m.reply_to,m.exchange_id,m.addressees,m.attachments,m.sent_ms,m.intent,m.private_to,"
                    "p.author_id AS reply_to_author,p.sent_ms AS reply_to_sent_ms,pw.kind AS reply_to_author_kind,"
                    "px.message_id IS NOT NULL AS reply_to_withdrawn,"
@@ -887,6 +893,8 @@ class Conversation:
         histories = {}
         for row in rows[:limit]:
             item = dict(row)
+            if item["writer_id"] is None:
+                del item["writer_id"]
             # A reply says how its parent begins only to a reader who may see the parent.
             hidden = item.pop("reply_to_private") not in (None, actor) and item["reply_to_author"] != actor
             if hidden:

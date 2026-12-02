@@ -118,7 +118,8 @@ def _request(value, verb):
     if not isinstance(inner, dict):
         raise InvalidRequest()
     if verb == "command":
-        if (set(inner) != {"v", "instance_id", "operation_id", "kind", "target", "expected", "args"}
+        if (set(inner) - {"for_actor"} != {"v", "instance_id", "operation_id", "kind", "target", "expected", "args"}
+                or "for_actor" in inner and not isinstance(inner["for_actor"], str)
                 or type(inner["v"]) is not int or inner["v"] != 1
                 or any(not isinstance(inner[key], str) for key in ("instance_id", "operation_id", "kind"))
                 or any(not isinstance(inner[key], dict) for key in ("target", "expected", "args"))):
@@ -266,6 +267,7 @@ def _parser(verbs_out=None):
     transport.add_argument("--broker")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--outbox")
+    parser.add_argument("--for", dest="for_actor")
     verbs = parser.add_subparsers(dest="verb", parser_class=Parser)
     verbs.required = True
 
@@ -824,9 +826,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         return receipt["result"]
 
     def envelope(self, kind, target, args, expected=None, operation=None):
-        return {"v": 1, "instance_id": self.profile.instance_id, "operation_id": operation or "cli-" + uuid.uuid4().hex,
+        envelope = {"v": 1, "instance_id": self.profile.instance_id, "operation_id": operation or "cli-" + uuid.uuid4().hex,
                 "kind": kind, "target": target, "args": args,
                 "expected": dict(expected or {}, authority={key: self.binding[key] for key in ("authority_id", "authority_epoch")})}
+
+        if getattr(self.options, 'for_actor', None) and kind == 'message.post':
+            envelope['for_actor'] = self.options.for_actor
+        return envelope
 
     def command(self, kind, target, args, expected=None, operation=None, send=None):
         """The verb's act: saved in the outbox, then sent. Every way it can end
@@ -1284,7 +1290,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         body = item["body"]
         if item["preview"]:
             body = self.view("source", {"source_ref": {"kind": "message", "id": item["id"]}})["body"]
-        heading = "#%s %s %s" % (item["seq"], item["id"], item["author_id"])
+        author = "%s for %s" % (item["writer_id"], item["author_id"]) if item.get("writer_id") else item["author_id"]
+        heading = "#%s %s %s" % (item["seq"], item["id"], author)
         if item.get("whisper"):
             heading += " whispers to " + item["private_to"]
         elif item["addressees"]:
@@ -1846,7 +1853,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 if wait is not None:
                     args["ask_wait"] = wait
                 return
-        named = set(args["addressees"]) - {self.actor}
+        named = set(args["addressees"]) - {getattr(self.options, "for_actor", None) or self.actor}
         people = []
         if self.view("capabilities", {})["actor_kind"] == "agent":
             people = [person["id"] for person in self.pages("actors", {"kind": "human"}) if person["id"] in named]
@@ -2367,6 +2374,12 @@ def _agent_verb(options, stdin, stdout, stderr):
     try:
         try:
             _utf8_arguments(options)
+            if getattr(options, 'for_actor', None) is not None:
+                from . import delegation
+                if not delegation.ENABLED:
+                    return attempt('DELEGATION_DISABLED', 'Delegated commands are unavailable')
+                if not options.for_actor or options.verb not in {'post', 'reply'}:
+                    return attempt('DELEGATION_SCOPE', '--for applies to supported delegated writing')
             agent = Agent(_selected_profile(options), options, stdin, lines)
             getattr(agent, "do_" + options.verb.replace("-", "_"))()
             agent.show_work_context()
@@ -2415,7 +2428,7 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None):
             raise UsageError()
         if options.verb not in LEGACY_VERBS:
             return _agent_verb(options, stdin, stdout, stderr)
-        if options.json or options.outbox is not None or (options.verb == "binding") != (options.request is None):
+        if options.json or options.outbox is not None or getattr(options, "for_actor", None) is not None or (options.verb == "binding") != (options.request is None):
             raise UsageError()
         profile = _selected_profile(options)
         if options.verb == "binding":

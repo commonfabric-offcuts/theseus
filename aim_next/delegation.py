@@ -1,6 +1,95 @@
 from __future__ import annotations
 
-"""Schema 84 storage for outcome grants and durable writer attribution."""
+"""Outcome grants and durable writer attribution."""
+
+from contextvars import ContextVar
+
+from .contract import Refusal, _identifier
+
+# Enable only after both public and pipeline acts have their paired-send and retry fences.
+ENABLED = False
+POSTING = frozenset({'message.post'})
+current_act = ContextVar('delegated_act', default=None)
+
+
+def writer_for(actor):
+    act = current_act.get()
+    return act[0] if act is not None and act[1] == actor else None
+
+
+def _public_message(store, db, writer, workspace, identity):
+    row = store._message_access(db, writer, identity)
+    topic = store._topic(db, writer, row['topic_id'])
+    if row['private_to'] is not None or topic['workspace_id'] != workspace:
+        raise Refusal('FORBIDDEN', 'The delegated act needs a readable public message in its outcome')
+    return row
+
+
+def check_writing(store, db, actor, topic, snapshot):
+    writer = writer_for(actor)
+    if writer is None:
+        return actor
+    workspace = current_act.get()[2]
+    if topic['workspace_id'] != workspace or snapshot.get('whisper') or snapshot.get('opening'):
+        raise Refusal('DELEGATION_SCOPE', 'The grant covers public writing in its outcome', recorded=False)
+    for key in ('reply_to', 'about_id'):
+        if snapshot.get(key):
+            _public_message(store, db, writer, workspace, snapshot[key])
+    for quote in snapshot['quotes']:
+        source = quote.get('source') if isinstance(quote, dict) else None
+        if not isinstance(source, dict) or source.get('kind') not in ('message', 'cover'):
+            raise Refusal('DELEGATION_SCOPE', 'Delegated quotes name public messages or their covers')
+        if source.get('kind') == 'message':
+            _public_message(store, db, writer, workspace, source.get('id'))
+        elif not snapshot.get('reply_to'):
+            raise Refusal('DELEGATION_SCOPE', 'A delegated cover quote needs its public reply target')
+    return writer
+
+
+class DelegatedActs:
+    def _command_workspace_delegation_set(self, db, actor, envelope):
+        from .delivery import _now_ms
+        target, args = envelope['target'], envelope['args']
+        if set(target) != {'workspace_id'} or set(args) != {'writer_id', 'present'} or type(args['present']) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'Name an outcome, the writer, and whether the grant is present')
+        workspace = self._workspace(db, actor, target['workspace_id'])
+        writer = _identifier(args['writer_id'], 'writer_id')
+        if self._actor(db, actor)['kind'] != 'human':
+            raise Refusal('FORBIDDEN', 'Only a person can grant their own acts')
+        row = db.execute("SELECT seq,granted_ms FROM delegation_grants WHERE workspace_id=? AND principal_id=? "
+                         "AND writer_id=? AND revoked_ms IS NULL", (workspace['id'], actor, writer)).fetchone()
+        if args['present']:
+            self._refuse_if_closed(db, actor, workspace['id'])
+            member = db.execute('SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
+                                (workspace['id'], writer)).fetchone()
+            if member is None or self._actor(db, writer)['kind'] != 'agent':
+                raise Refusal('FORBIDDEN', 'Choose an active agent on this outcome’s team')
+            if row is None:
+                db.execute('INSERT INTO delegation_grants(workspace_id,principal_id,writer_id,granted_ms) VALUES (?,?,?,?)',
+                           (workspace['id'], actor, writer, _now_ms()))
+        elif row is not None:
+            db.execute('UPDATE delegation_grants SET revoked_ms=? WHERE seq=?', (max(row['granted_ms'], _now_ms()), row['seq']))
+        return {'workspace_id': workspace['id'], 'principal_id': actor, 'writer_id': writer, 'present': args['present']}, []
+
+    def _delegation_workspace(self, db, writer, envelope):
+        if envelope['kind'] in POSTING:
+            return self._topic(db, writer, envelope['target'].get('topic_id'))['workspace_id']
+        raise Refusal('DELEGATION_SCOPE', 'This command is outside the delegated acts', recorded=False)
+
+    def _delegation_scope(self, db, writer, principal, envelope):
+        if self._actor(db, writer)['kind'] != 'agent' or self._actor(db, principal)['kind'] != 'human':
+            raise Refusal('DELEGATION_REQUIRED', 'This act needs an agent writer and a person’s grant', recorded=False)
+        workspace = self._delegation_workspace(db, writer, envelope)
+        self._workspace(db, principal, workspace)
+        # Check current membership even if a direct delivery once let the writer read a topic.
+        grant = db.execute("SELECT 1 FROM delegation_grants g JOIN workspace_members m "
+                           "ON m.workspace_id=g.workspace_id AND m.actor_id=g.writer_id "
+                           "WHERE g.workspace_id=? AND g.principal_id=? AND g.writer_id=? AND g.revoked_ms IS NULL",
+                           (workspace, principal, writer)).fetchone()
+        if grant is None:
+            raise Refusal('DELEGATION_REQUIRED', 'The writer has no active grant for this outcome', recorded=False)
+        return workspace
+
 
 WRITE_TABLES = ('operations', 'pipeline_events', 'pipeline_stage_entries', 'messages')
 WRITER_COLLISIONS = (

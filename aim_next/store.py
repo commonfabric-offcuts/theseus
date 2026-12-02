@@ -88,7 +88,8 @@ from .search_index import SEARCH_FRESH
 from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
 from .agent_roles import AgentRoles, ROLE_SCHEMA
 from .retirements import Retirements, RETIREMENT_UP
-from .delegation import DELEGATION_UP
+from . import delegation
+from .delegation import DELEGATION_UP, DelegatedActs
 SCHEMA_VERSION = "84"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -230,7 +231,7 @@ from .hosted_recovery import HostedRecovery
 from .team import Team
 
 
-class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentRoles, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -472,14 +473,22 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
             self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
-            previous = db.execute("SELECT fingerprint,outcome FROM operations WHERE actor_id=? AND id=?",
+            writer = None
+            workspace = None
+            if "for_actor" in envelope:
+                if not delegation.ENABLED or preflight is not None or effect is not None:
+                    raise Refusal('DELEGATION_DISABLED', 'Delegated commands are unavailable', recorded=False)
+                writer, actor = actor, envelope['for_actor']
+            previous = db.execute("SELECT fingerprint,outcome,writer_id FROM operations WHERE actor_id=? AND id=?",
                                   (actor, op_id)).fetchone()
             if previous is not None:
-                if previous["fingerprint"] != fingerprint:
+                if previous["fingerprint"] != fingerprint or previous["writer_id"] != writer:
                     raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This operation already names different content")
                 db.rollback()
                 hold.released()
                 return json.loads(previous["outcome"])
+            if writer is not None:
+                workspace = self._delegation_scope(db, writer, actor, envelope)
             self._check_send_reservation(db, actor, envelope)
             self._check_media_reservation(db, actor, envelope)
             if preflight is not None:
@@ -492,7 +501,11 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
                 if handler is None:
                     raise Refusal("UNKNOWN_COMMAND", "Unsupported command kind")
                 since = db.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
-                result, affected = (effect if effect is not None else handler)(db, actor, envelope)
+                token = delegation.current_act.set((writer, actor, workspace) if writer is not None else None)
+                try:
+                    result, affected = (effect if effect is not None else handler)(db, actor, envelope)
+                finally:
+                    delegation.current_act.reset(token)
                 # A reached, archived or completed outcome is kept to read: nothing a command writes may land in it (D42, 4.5, item 404).
                 self._refuse_closed(db, actor, kind, since)
                 receipt = self._receipt(envelope, "committed", True, result, affected)
@@ -504,9 +517,9 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
             db.execute("RELEASE effect")
             # Any recorded act is a sign of life: the actor's wakes are answered.
             now = _delivery._now_ms()
-            self._sign_of_life(db, actor, now)
-            self._health_acted(db, actor, now)
-            record_operation(db, actor, op_id, fingerprint, kind, receipt, now)
+            self._sign_of_life(db, writer or actor, now)
+            self._health_acted(db, writer or actor, now)
+            record_operation(db, actor, op_id, fingerprint, kind, receipt, now, writer=writer)
             # What is red may have changed with this act (health.py); the last step before the commit.
             self._health_commit(db, now)
             db.commit()

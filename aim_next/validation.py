@@ -16,6 +16,7 @@ COMMANDS = {
     "agent.retire": "_command_agent_retire",
     "agent.retire_undo": "_command_agent_retire_undo",
     "workspace.create": "_command_workspace_create",
+    "workspace.delegation_set": "_command_workspace_delegation_set",
     "workspace.member_set": "_command_workspace_member_set",
     "workspace.agent_invite": "_command_workspace_agent_invite",
     "workspace.hosted_seat_add": "_command_workspace_hosted_seat_add",
@@ -172,6 +173,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "stack.place": "place_revision", "stack.level": "level_revision", "stack.name": "name_revision", "stack.join": "join_revision",
                      "stack.trash": "trash_revision", "stack.tag": "tag_revision",
                      "stack.move": "move_revision", "stack.cover": "cover_revision", "stack.cover_refresh": "cover_revision"}
+EXPECTED["workspace.delegation_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
@@ -276,7 +278,7 @@ def _command_envelope(envelope):
     _valid_json(envelope)
     if type(envelope.get("v")) is not int or envelope["v"] != 1:
         raise Refusal("INVALID_ARGUMENT", "Unsupported command version")
-    if set(envelope) - {"v", "instance_id", "operation_id", "kind", "target", "expected", "args"}:
+    if set(envelope) - {"v", "instance_id", "operation_id", "kind", "target", "expected", "args", "for_actor"}:
         raise Refusal("INVALID_ARGUMENT", "Unsupported command envelope fields")
     normalized = dict(envelope)
     for key in ("target", "expected", "args"):
@@ -285,6 +287,8 @@ def _command_envelope(envelope):
             raise Refusal("INVALID_ARGUMENT", "%s must be an object" % key)
     for key in ("instance_id", "operation_id", "kind"):
         _identifier(normalized.get(key), key)
+    if "for_actor" in normalized:
+        _identifier(normalized["for_actor"], "for_actor")
     kind, expected = normalized["kind"], normalized["expected"]
     authority = expected.get("authority")
     if not isinstance(authority, dict) or set(authority) != {"authority_id", "authority_epoch"}:
