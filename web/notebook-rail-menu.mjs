@@ -9,10 +9,10 @@ import { openNotebookMenu } from './notebook-menu.mjs';
 // The rail borrows the actual page list. Metadata suffices to draw an unopened
 // page's choices; only an explicit choice may ask the sheet to open its writer.
 export class NotebookRailMenu {
-  constructor({ loaded, open, layout, mode, current, changed, notice, noticeLine, copy = copyText, show = openNotebookMenu }) {
-    Object.assign(this, { loaded, open, layout, mode, current, changed, notice, noticeLine, copy, show });
+  constructor({ loaded, open, layout, mode, current, changed, notice, noticeLine, tag = null, copy = copyText, show = openNotebookMenu }) {
+    Object.assign(this, { loaded, open, layout, mode, current, changed, notice, noticeLine, copy, show, tag });
   }
-  items(source, choose, doc) {
+  items(source, choose, doc, row) {
     const id = source.source_ref.id, loaded = this.loaded(id);
     const page = loaded ?? {
       writing: { pageState: source, deleted: source.deleted, reading: !source.reader_may_write },
@@ -20,8 +20,13 @@ export class NotebookRailMenu {
       copyWordsItem: typeof source.body === 'string' ? () => this.copyWords(source, {doc}) : null,
       menuExtras: position => notebookSheetMenuItems(this.layout(), position),
     };
-    const items=loaded?loaded.menuItems({rail:true}):notebookMenuItems(page);
-    return items.map(item => ({ ...item, act: () => choose(item.key, item.label) }));
+    const items = loaded ? loaded.menuItems({ rail: true }) : notebookMenuItems(page);
+    const choices = items.map(item => ({ ...item, act: () => choose(item.key, item.label) }));
+    if (this.tag && source.owner_scope.kind === 'topic' && row?.railTagResource?.target.page_id === id) {
+      const afterStar = choices.findIndex(item => item.key === 'star') + 1;
+      choices.splice(afterStar, 0, { key: 'tags', label: 'Tags…', glyph: 'dossier', act: () => choose('tags', 'Tags…') });
+    }
+    return choices;
   }
   copyWords(source, {doc, handles, notice = this.notice} = {}) {
     const choice = copyWordsChoice({ empty: !hasClipboardWords(source.body),
@@ -31,6 +36,7 @@ export class NotebookRailMenu {
   }
   async act(source, key, label, row, commands, handles, notice) {
     if (!this.current(handles)) return false;
+    if (key === 'tags') return this.tag?.(row) ?? false;
     const id = source.source_ref.id, loaded = this.loaded(id);
     const choiceOf = page => page?.menuItems({rail:true}).find(item => item.key === key && item.label === label && !item.disabled);
     if (key === 'copy-text') {

@@ -120,6 +120,7 @@ import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
 import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker } from './dossier-tag-picker.mjs';
+import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
 import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
@@ -3244,6 +3245,56 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
   });
 }
+const railTagCommands = new RailMenuCommands();
+
+function tagRailResource(row) {
+  const handles = shell.handles, rail = row?.closest?.('#things'), resource = row?.railTagResource;
+  if (!handles || !rail || !resource || !canReadOpenDossiers() || bootstrap.actor_kind !== 'human' ||
+      handles.topic?.id !== topic.id || resource.target.topic_id !== topic.id) return false;
+  const target = resource.target;
+  const identity = JSON.stringify(target);
+  const locate = () => [...rail.querySelectorAll('[data-page-id]')]
+    .find(item => JSON.stringify(item.railTagResource?.target) === identity);
+  const current = () => shell.handles === handles && canReadOpenDossiers() &&
+    handles.current?.() !== false && handles.readable?.() !== false;
+  const section = row.closest('details');
+  dossierTags?.close();
+  dossierTags = openDossierTagPicker({
+    anchor: row, resolveAnchor: locate, isCurrent: current, watchAnchor: rail,
+    focusFallback: () => [
+      section?.querySelector('.things-disclosure'),
+      ...rail.querySelectorAll('.things-disclosure, #things-close'),
+      $('things-open'),
+    ].find(control => control?.getClientRects().length),
+    dossierName: resource.title, outcomeName: here?.title || 'this outcome',
+    loadTags: async () => ({ name: resource.title, tags: locate()?.railTagResource?.tags ?? [] }),
+    readNames: prefix => handles.view('dossier_tag_names', { workspace_id: topic.workspace_id, ...target, prefix }, 'foreground'),
+    writeTag: (tag, applied, callbacks) => {
+      if (!current()) return;
+      const { authority_id, authority_epoch } = registry.runtime.current;
+      const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+        kind: 'stack.tag', target, args: { name: tag.name, applied },
+        expected: { tag_revision: tag.tag_revision, authority: { authority_id, authority_epoch } } };
+      callbacks.pending();
+      railTagCommands.send(handles, envelope).then(receipt => {
+        const result = receipt.result;
+        if (!result || !Object.entries(target).every(([key, value]) => result[key] === value) ||
+            typeof result.key !== 'string' || typeof result.name !== 'string' ||
+            result.applied !== applied || !Number.isSafeInteger(result.tag_revision))
+          throw Error('The saved tag could not be confirmed.');
+        callbacks.committed(result);
+        if (current()) {
+          shell.tagResourcesChanged();
+          stackFeed?.shelf?.refresh();
+        }
+      }).catch(callbacks.refused);
+    },
+  });
+  dossierTags.root.style.zIndex = String(Math.max(
+    Number(getComputedStyle(dossierTags.root).zIndex) || 0, (Number(getComputedStyle(rail).zIndex) || 0) + 1));
+  return true;
+}
+
 function tagSelectedDossier(event) {
   if (retired || topicUnavailable || outcomeReached || authorityReviewPending() || !stackFeed ||
       bootstrap.actor_kind !== 'human') return;
@@ -5481,9 +5532,9 @@ function readyRails(workspaceId, handles = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background') => checkedView(await api.view(name, args, { readClass }), bootstrap.instance_id),
-    open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, pickedTag: () => railTag, clearTag: () => chooseRailTag(null), dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
+    open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, pickedTag: () => railTag, clearTag: () => chooseRailTag(null), tagRailResource, dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
-    notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument),
+    notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
     menuChanged: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, ...handles });
@@ -6397,6 +6448,7 @@ function notebookSheetOf() {
 let railNotebook = null;
 function notebookRailMenu() {
   return railNotebook ??= new NotebookRailMenu({
+    tag: tagRailResource,
     loaded: id => notebookSheet?.showing && notebookSheet.current?.item === id && !notebookSheet.current.writing?.closed ? notebookSheet.current : null,
     open: (id, options) => openNotebook(id, options),
     mode: id => notebookViewsOf().get(id),
