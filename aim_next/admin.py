@@ -37,6 +37,15 @@ def _parser():
     setup.add_argument("--profile", required=True)
     setup.add_argument("--person", required=True)
     setup.add_argument("--origin", required=True)
+    passkeys = verbs.add_parser("passkey-list", add_help=False)
+    passkeys.add_argument("--profile", required=True)
+    passkeys.add_argument("--person", required=True)
+    revoke = verbs.add_parser("passkey-revoke", add_help=False)
+    revoke.add_argument("--profile", required=True)
+    revoke.add_argument("--credential", required=True)
+    disable = verbs.add_parser("person-disable", add_help=False)
+    disable.add_argument("--profile", required=True)
+    disable.add_argument("--person", required=True)
     release = verbs.add_parser("record-release", add_help=False)
     release.add_argument("--profile", required=True)
     release.add_argument("--record", required=True)
@@ -85,6 +94,12 @@ def _run(options):
     profile = load_profile(options.profile)
     if options.verb == "passkey-setup-link":
         return profile.store().make_passkey_setup_link(options.person, profile.actor_id, options.origin)
+    if options.verb == "passkey-list":
+        return profile.store().list_person_passkeys(options.person, profile.actor_id)
+    if options.verb == "passkey-revoke":
+        return profile.store().revoke_person_passkey(options.credential, profile.actor_id)
+    if options.verb == "person-disable":
+        return profile.store().disable_passkey_person(options.person, profile.actor_id)
     if options.verb == "record-release":
         return profile.store().record_release(_record(options.record))
     if options.verb == "attach-judgment":
@@ -119,6 +134,9 @@ def main(argv=None, *, stdout=None, stderr=None):
         stderr.write("usage: aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
                      "       aim-next-admin add-actor --profile /abs/profile.json --id ID --kind human|agent --name NAME\n"
                      "       aim-next-admin passkey-setup-link --profile /abs/profile.json --person ID --origin HTTPS_ORIGIN\n"
+                     "       aim-next-admin passkey-list --profile /abs/profile.json --person ID\n"
+                     "       aim-next-admin passkey-revoke --profile /abs/profile.json --credential ID\n"
+                     "       aim-next-admin person-disable --profile /abs/profile.json --person ID\n"
                      "       aim-next-admin record-release --profile /abs/profile.json --record /abs/release.json\n"
                      "       aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json\n"
                      "       aim-next-admin conversation-start --profile /abs/profile.json --outcome W [--coordinator NAME] [--replaces T1,T2]\n"
