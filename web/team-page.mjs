@@ -274,15 +274,16 @@ export class TeamPage {
 
   async loadList(state, refresh = false) {
     if (this.list !== state || (state.request && !refresh) || !this.current()) return;
-    const request = {};
+    // Keep a pending expansion when a recheck takes over its request.
+    const pages = refresh ? state.request?.pages ?? Math.max(1, state.pages) : state.pages + 1;
+    const request = { pages };
     state.request = request;
     const current = () => this.list === state && state.request === request && this.sheet.open && this.current();
     state.more.setAttribute('aria-disabled', 'true');
     if (!refresh) state.note.textContent = 'Opening list…';
     try {
-      const pages = refresh ? Math.max(1, state.pages) : 1;
       let cursor = refresh ? null : state.cursor;
-      let loaded = 0;
+      let loaded = refresh ? 0 : state.pages;
       const rows = [];
       while (loaded < pages) {
         const args = { ...state.entry.args, ...(cursor === null ? {} : { cursor }) };
@@ -297,22 +298,20 @@ export class TeamPage {
         if (cursor === null) break;
       }
 
-      // Recheck the loaded pages from the start. Keep the actual links in
-      // place when the readable rows match so scroll and focus survive.
-      const changed = refresh && JSON.stringify(rows) !== JSON.stringify(state.rows);
-      if (changed) this.clearListRows(state);
+      // A recheck can append the requested page without replacing links
+      // from the loaded pages when those rows are still the same.
+      const sameRows = !refresh || JSON.stringify(rows.slice(0, state.rows.length)) === JSON.stringify(state.rows);
+      if (!sameRows) this.clearListRows(state);
       const firstNew = state.items.childElementCount;
-      if (!refresh || changed) {
-        for (const row of rows) {
-          const li = el(this.doc, 'li');
-          const link = el(this.doc, 'a', '', holdRowWords(state.category, row, state.items.childElementCount + 1));
-          link.href = holdHref(state.category, row);
-          li.append(link);
-          state.items.append(li);
-        }
+      for (const row of refresh ? rows.slice(firstNew) : rows) {
+        const li = el(this.doc, 'li');
+        const link = el(this.doc, 'a', '', holdRowWords(state.category, row, state.items.childElementCount + 1));
+        link.href = holdHref(state.category, row);
+        li.append(link);
+        state.items.append(li);
       }
       state.rows = refresh ? rows : state.rows.concat(rows);
-      state.pages = refresh ? loaded : state.pages + loaded;
+      state.pages = loaded;
       state.cursor = cursor;
       state.more.textContent = 'More';
       if (cursor === null && this.doc.activeElement === state.more) {

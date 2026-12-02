@@ -114,8 +114,8 @@ def main():
                 if request["method"] == "ready":
                     answer = {"origin": server.origin}
                 elif request["method"] == "unrelated-commit":
-                    answer = case.committed(case.command("color.set", {"color": "peach"}, {"actor_id": "relay"},
-                                                        {"color_revision": 1}))
+                    answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
+                                                        {"color_revision": request["revision"]}))
                 elif request["method"] == "revoke-viewer":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     transferred = case.committed(case.command("workspace.owner_set", {"owner_id": "agent-a"},

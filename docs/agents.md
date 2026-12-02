@@ -453,7 +453,8 @@ current piece's item number when one can be shown. A Mac agent shows
 “Last wrote” and “Theseus sees only what it posts”. Hosted cards distinguish
 working, waiting, idle and stale, with separate setup and End states.
 The sheet opens from the card's holds or more button and sits at the
-bottom of the phone screen. A refresh rechecks the loaded pages. Unchanged
+bottom of the phone screen. A refresh rechecks the loaded pages and
+finishes any active More request using the refreshed cursor. Unchanged
 rows keep their place and focus. A denial clears the sheet's rows, and a
 denied Team read clears the roster and outcome title. Stale status names
 the last visible turn or says when a turn time is unavailable.

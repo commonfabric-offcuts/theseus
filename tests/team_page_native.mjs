@@ -11,7 +11,7 @@ const output = process.argv[2];
 await mkdir(output, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
 const fixture = fixtureControl(child);
-let browser;
+let browser, releasePage;
 const cases = [];
 const refreshFailures = [];
 try {
@@ -94,26 +94,52 @@ try {
     await page.keyboard.press('Escape');
     await deliveries.waitFor({ state: 'hidden' });
     if (width === 1280 && colorScheme === 'light') {
+      let pageHeld;
+      const held = new Promise(resolve => { pageHeld = resolve; });
+      const resume = new Promise(resolve => { releasePage = resolve; });
+      let delayNext = true;
       await page.route('**/api/view', async route => {
         const request = route.request().postDataJSON();
         if (request.name === 'workspace_team_holds' && request.args.category === 'teams') {
           request.args.limit = 1;
-          await route.continue({ postData: request });
+          if (request.args.cursor && delayNext) {
+            delayNext = false;
+            const response = await route.fetch({ postData: request });
+            pageHeld();
+            await resume;
+            await route.fulfill({ response });
+          } else await route.continue({ postData: request });
         } else await route.continue();
       });
       await page.getByRole('button', { name: 'More for Builder', exact: true }).click();
       await page.getByRole('button', { name: 'Team outcomes · 2' }).click();
       const teams = page.getByRole('dialog', { name: 'Team outcomes · Builder' });
-      await teams.getByRole('link', { name: 'Hidden', exact: true }).waitFor();
-      await teams.getByRole('button', { name: 'More', exact: true }).click();
+      const first = await teams.getByRole('link', { name: 'Hidden', exact: true }).elementHandle();
+      const nextPage = teams.getByRole('button', { name: 'More', exact: true });
+      await nextPage.click();
+      await held;
+
+      const firstPageRecheck = page.waitForResponse(response => {
+        const request = response.request().postDataJSON();
+        return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && !request.args.cursor;
+      });
+      await fixture.control({ method: 'unrelated-commit', color: 'green', revision: 1 });
+      await firstPageRecheck;
+      await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
+
       const second = teams.getByRole('link', { name: 'Release work', exact: true });
+      const keptExpansion = await second.count() === 1;
+      if (!keptExpansion) refreshFailures.push('A Team refresh lost the pending More click.');
+      assert.ok(await first.evaluate(link => link.isConnected), 'The confirmed first page keeps its links');
+      releasePage();
+      if (!keptExpansion) await nextPage.click();
       const focused = await second.elementHandle();
       assert.ok(await focused.evaluate(link => link === document.activeElement));
       const rechecked = page.waitForResponse(response => {
         const request = response.request().postDataJSON();
         return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && request.args.cursor;
       }, { timeout: 3500 }).then(response => response.finished().then(() => true), () => false);
-      await fixture.control({ method: 'unrelated-commit' });
+      await fixture.control({ method: 'unrelated-commit', color: 'peach', revision: 2 });
       const checked = await rechecked;
       if (checked) await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
       if (!checked || !await focused.evaluate(link => link.isConnected && link === document.activeElement)) {
@@ -137,9 +163,10 @@ try {
   }
   assert.deepEqual(refreshFailures, []);
 } finally {
+  releasePage?.();
   await browser?.close();
   child.stdin.end();
   const exited = await fixture.exit;
-  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code }, null, 2));
+  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code, refreshFailures }, null, 2));
   assert.equal(exited.code, 0, fixture.errors());
 }
