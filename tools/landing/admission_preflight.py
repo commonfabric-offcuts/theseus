@@ -54,7 +54,8 @@ def local_git(repo, *args):
                           env=dict(os.environ, GIT_NO_LAZY_FETCH='1', GIT_OPTIONAL_LOCKS='0'))
 
 
-def preflight(deployment, config, repo, candidate, planned, *, predecessor=None, predecessor_tree=None):
+def preflight(deployment, config, repo, candidate, planned, *, predecessor=None, predecessor_tree=None,
+              freeze_lookahead=False):
     guard = deployment.gauntlet_admission
     report = {'status': 'refused', 'refusal': None, 'live_commit': None,
               'predecessor_kind': 'live' if predecessor is None else 'lookahead',
@@ -98,6 +99,8 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         require(isinstance(base, str) and guard.SHA.fullmatch(base), 'The admission release base is not a full commit')
         require(predecessor is None or predecessor_tree and guard.SHA.fullmatch(predecessor_tree),
                 'A lookahead predecessor needs its expected full tree')
+        require(not freeze_lookahead or predecessor is not None,
+                'A protected lookahead freeze needs a proposed predecessor')
         report['predecessor_tree'] = git('rev-parse', '--verify', base + '^{tree}')
         report['candidate_tree'] = git('rev-parse', '--verify', candidate + '^{tree}')
         require(predecessor_tree is None or report['predecessor_tree'] == predecessor_tree,
@@ -113,6 +116,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
 
         paths = guard.source_diff(repo, base, candidate, run=lambda argv: local_git(repo, *argv[3:]))
         guarded = report['guarded_paths'] = guard.train.guarded(paths)
+        require(not freeze_lookahead or guarded, 'Ordinary carries use the ordinary preflight')
         records = []
         fmt = '--format=%H%x1f%(trailers:key=Pipeline,valueonly,separator=%x1d)'
         for record in git('log', '-z', fmt, base + '..' + candidate).split('\0'):
@@ -162,14 +166,22 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
             report['protected_verdict'] = 'would read with producer context'
     except read_errors as error:
         report['snapshot_refusal'] = str(error)
+        if freeze_lookahead:
+            report.update(status='refused', refusal=str(error))
         return report
 
-    if len(items) > 1 or blocked:
+    if len(items) > 1 or blocked or freeze_lookahead:
         try:
             report['verified_sources'] = guard._sources(config, pieces, waiting, items, candidate,
                                                         read, git, parents[2])
+            if freeze_lookahead:
+                require(items == set(planned), 'Protected lookahead ranges must match the planned items')
+                report['freeze'] = guard.lookahead_facts(repo, config.release_branch, candidate,
+                                                         report['verified_sources'])
         except read_errors as error:
             report['source_refusal'] = str(error)
+            if freeze_lookahead:
+                report.update(status='refused', refusal=str(error))
     return report
 
 
@@ -182,6 +194,8 @@ def main(argv=None):
     parser.add_argument('--repo', type=Path, required=True, help='checkout already containing the proposed merge')
     parser.add_argument('--predecessor', help='full commit expected before a lookahead landing')
     parser.add_argument('--predecessor-tree', help='full expected tree of the predecessor')
+    parser.add_argument('--freeze-lookahead', action='store_true',
+                        help='record the Dev source and approval facts for a protected lookahead')
     options = parser.parse_args(argv)
     try:
         deployment = installed_deployment(options.guard)
@@ -190,7 +204,8 @@ def main(argv=None):
         except deployment.Refused as error:
             raise Refused(str(error)) from error
         answer = preflight(deployment, config, options.repo.resolve(), options.candidate, options.item,
-                           predecessor=options.predecessor, predecessor_tree=options.predecessor_tree)
+                           predecessor=options.predecessor, predecessor_tree=options.predecessor_tree,
+                           freeze_lookahead=options.freeze_lookahead)
     except (Refused, OSError, ValueError, TypeError, KeyError, AttributeError, ImportError) as error:
         answer = {'status': 'refused', 'refusal': str(error)}
     print(json.dumps(answer, indent=2, sort_keys=True))

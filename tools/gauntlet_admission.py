@@ -3,11 +3,17 @@ from __future__ import annotations
 """Read-only admission at each caller's effect boundary; not a reservation."""
 import json
 import datetime
+import hashlib
 import re
 from pathlib import Path
 
-from tools import train, releases
+from tools import train, releases, runner_runtime
 from aim_next.judgment import SHA, source_diff
+
+
+DEV_LOOKAHEAD_BRANCH = 'release/first-01'
+LOOKAHEAD_CHECK_INPUTS = ('.github/workflows/checks.yml', '.github/check-baseline.json',
+                          '.github/check-weights.json')
 
 
 class Refused(Exception):
@@ -268,6 +274,41 @@ def _sources(config, pieces, waiting, items, candidate, run, git, judged_head):
         result.append({'piece_id': piece['id'], 'items': piece['items'], 'freeze': freeze, 'approval': approval})
     require(seen == items, 'The judged bundle has missing or unapproved items')
     return sorted(result, key=lambda source: (source['approval']['at_ms'], source['approval']['seq']))
+
+
+def lookahead_facts(repo, branch, candidate, sources):
+    """Read stable Git facts and the caller's independently verified board approvals."""
+    require(branch == DEV_LOOKAHEAD_BRANCH, 'Protected lookahead requires the Dev release branch')
+    require(Path(repo).is_absolute() and isinstance(candidate, str) and SHA.fullmatch(candidate),
+            'Protected lookahead needs an absolute checkout and a complete merge commit')
+    require(isinstance(sources, list) and bool(sources), 'Protected lookahead needs approved sources')
+
+    def git(*args):
+        return runner_runtime.git(repo, *args)
+
+    def tree(commit):
+        return git('rev-parse', commit + '^{tree}').decode('ascii').strip()
+
+    try:
+        parents = git('rev-list', '--parents', '-n', '1', candidate).decode('ascii').split()
+        require(len(parents) == 3, 'Protected lookahead requires a merge with two parents')
+        _, predecessor, source = parents
+        candidate_tree = tree(candidate)
+        require(tree(source) == candidate_tree, 'Protected lookahead candidate differs from its frozen source tree')
+        effective_diff = git('diff', '--raw', '--no-renames', '--no-abbrev', '--no-ext-diff',
+                             '--no-textconv', '-z', predecessor, candidate)
+        check_inputs = {}
+        for name, commit in (('predecessor', predecessor), ('candidate', candidate)):
+            check_inputs[name] = {
+                path: git('rev-parse', '--verify', commit + ':' + path).decode('ascii').strip()
+                for path in LOOKAHEAD_CHECK_INPUTS
+            }
+        return {'version': 1, 'branch': branch, 'candidate_tree': candidate_tree, 'source_head': source,
+                'predecessor': {'tree': tree(predecessor), 'schema': runner_runtime.schema(repo, predecessor)},
+                'sources': sources, 'changes_sha256': hashlib.sha256(effective_diff).hexdigest(),
+                'check_inputs': check_inputs}
+    except (runner_runtime.Refused, OSError, UnicodeError) as error:
+        raise Refused('Could not read protected lookahead inputs from Git') from error
 
 
 def admit(config, candidate, run, *, started_landing=False, producer=None, github=None):

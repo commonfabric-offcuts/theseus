@@ -152,6 +152,10 @@ The comparison binds the producer and control run numbers, attempts, and
 the inputs that determine which checks run. An existing authenticated run can
 be the control when its tested tree and comparison inputs match.
 
+Use `--freeze-lookahead` with the proposed predecessor commit and tree in
+the admission preflight to collect the Dev source and approval facts for a
+judged candidate. The report's freeze is just the input to the controller.
+
 On the actual Dev branch, the protected controller rebuilds the candidate
 and records a fresh branch Verdict for the original producer evidence. The
 installed guard independently reads current approvals and checks the actual
