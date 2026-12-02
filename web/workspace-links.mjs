@@ -142,7 +142,7 @@ export class WorkspaceLinks {
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
     if (!rows.length && !this.mayWrite) return null;
-    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.revision]), this.mayWrite]), node: () => {
+    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.revision, row.tags]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
