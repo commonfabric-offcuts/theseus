@@ -75,6 +75,12 @@ def untimed_operation_fixture(path):
         db.execute(trigger)
 
 
+def pre_retirement_delivery_rows(sql):
+    """Snapshot the full delivery row used before schema 82."""
+    return sql("SELECT seq,id,message_id,recipient_id,group_id,state,topic_id,revision,"
+               "request_id,answer_id,retraction_id FROM deliveries ORDER BY rowid")
+
+
 def _rebuild_table(db, name, sql, version):
     scratch = '__historical_fixture_copy'
     match = _OBJECT.match(sql)
