@@ -28,6 +28,29 @@ move or a new admission. Reset position restores the last admission position;
 it never enables activity ordering. Archive Undo carries the former key as the
 optional `stack.aside` argument `key`, fenced by the usual aside revision.
 
+An Open dossiers move can use `stack.batch` with `act: "stack.place"`,
+`direction: "up" | "down"` and the selected `targets`. Each target
+names its `message_id` and observed placement `revision`. Pass a
+bounded `window` in the observed order. Each member names its
+`message_id`, `order: [order_key, order_tie, seq]` and `place_revision`.
+The window includes every Open dossier from the leading member of the
+selection through the neighbour at the destination edge. For an upward
+move it begins with the neighbour directly above the top selected row.
+For a downward move it ends with the neighbour directly below the bottom
+selected row. A selection can have up to 100 dossiers and its window can
+include up to 102 rows.
+
+Core checks the current personal order and the placement revision of every
+row in the affected span. The chosen rows keep their relative order and
+move as a group past the neighbour. Other rows retain their relative order.
+Core reuses the span's key and tie slots, including when adjacent dossiers
+have the same numeric key. The changes have one receipt and publish one
+actor-scoped update. The existing `stack.batch_undo` restores the
+saved positions together, fenced on the recorded changes. Core checks up to
+1,000 candidate records in a move's key range and bounds the sequence-only
+lookup to 50,000 possible sequence positions. A range can exceed those bounds
+even when only a few of those dossiers are open.
+
 The exact unmodified LIVE94 public Build is frozen in
 `tests/fixtures/item_731_original_web.{json,tar.gz}`. Native comparisons run it
 on the isolated candidate Core records, then restore every candidate public
