@@ -10,6 +10,7 @@ import { ReaderLayout } from './layout.mjs';
 import { composerWidth } from './composer-width.mjs';
 import { imageBarrier, currentImages } from './upload-state.mjs';
 import { paintAddress } from './people.mjs';
+import { retiredName } from './retired-actors.mjs';
 import { timeNode } from './times.mjs';
 import { recipientChoices, writingState, pasteImageError, namedPastedImage, imageChoices, sourceChange, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows, openImage } from './image-rows.mjs';
@@ -1259,7 +1260,10 @@ export class Reader {
       shown: () => this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true,
       toggle: () => this.callbacks.toggleMessageChanges?.(source.source_ref.id, revisionOf(source)) });
     const edited = edit ? ['\u00a0·', edit] : [];
-    const author = this.callbacks?.actorName?.(source.author) ?? source.author;
+    this.callbacks.observeActorHistory?.(source);
+    const historical = source.author_history;
+    const author = this.callbacks?.actorName?.(source.author) ?? (historical?.retired && historical.actor_id === source.author
+      ? retiredName(historical) : source.author);
     const originText = node('span', undefined, 'reader-origin-text');
     originText.append([author, provenance].filter(Boolean).join(' · '), ...sent, ...edited);
     paintWithdrawal(originText, source, document, true);

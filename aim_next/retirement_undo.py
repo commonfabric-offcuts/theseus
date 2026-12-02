@@ -18,6 +18,11 @@ DUE_PREFIX = 'retirement_due.v1:'
 HOLDING_PREFIX = 'retirement_holding.v1:'
 COORDINATOR_PREFIX = 'retirement_coordinator.v1:'
 TOPIC_STATE = 'state,state_note,state_by,state_ms,state_message_id'
+FINALIZED_AGENT = (
+    "(a.kind='agent' AND a.enabled=0 AND EXISTS (SELECT 1 FROM retirements r "
+    "LEFT JOIN metadata s ON s.key='" + STATE_PREFIX + "'||r.id WHERE r.actor_id=a.id "
+    "AND (s.key IS NULL OR json_extract(s.value,'$.state')='finalized')))"
+)
 
 
 def _due_key(retirement_id, deadline):
@@ -142,7 +147,8 @@ class RetirementUndo(RetirementHandoff):
         retirement = self._retirement_for_owner(db, actor, identity)
         state = retirement_state(db, identity)
         return {'instance_id': self.instance_id, 'retirement_id': identity, 'actor_id': retirement['actor_id'],
-                'state': state['state'], 'undo_until_ms': state['undo_until_ms']}
+                'state': state['state'], 'undo_until_ms': state['undo_until_ms'],
+                'remaining_ms': max(0, state['undo_until_ms'] - _now_ms()) if state['state'] == 'holding' else 0}
 
     def _restore_retirement_teams(self, db, retirement, snapshot):
         agent = retirement['actor_id']
@@ -328,6 +334,7 @@ class RetirementUndo(RetirementHandoff):
         self._restore_retirement_teams(db, retirement, snapshot)
         readable, restored_signals = self._restore_retirement_waits(db, retirement, snapshot, unchanged, signal_unchanged)
         count = self._restore_retired_deliveries(db, retirement, _now_ms())
+        self._remove_retired_teams(db, agent, snapshot)
         self._undo_staged_handoff(db, retirement)
         for topic in snapshot['topics']:
             own_wait = topic['id'] in readable and db.execute(
@@ -337,6 +344,7 @@ class RetirementUndo(RetirementHandoff):
                            (topic['state'], topic['state_note'], topic['state_by'], topic['state_ms'], topic['state_message_id'],
                             topic['id']))
             version = self._touch_topic(db, topic)
+            self._mark_retired_topic(db, topic['id'], version)
             if topic['id'] in readable:
                 self._change(db, 'actor', agent, 'waiting', topic['id'], version)
         for member in snapshot['participants']:
@@ -371,5 +379,7 @@ class RetirementUndo(RetirementHandoff):
                                   (successor, retirement['id'])).fetchall()
                 delivered = self._open_retirement_deliveries(db, rows, now, restore=False)
         counts = self._finalize_retired_asks_and_lanes(db, retirement)
+        self._record_retired_message_counts(db, retirement)
         self._finish_retirement_hold(db, retirement, hold, 'finalized')
+        self._bump_retired_roster(db, hold['snapshot'].get('roster_workspaces', ()))
         return dict(counts, deliveries=delivered)

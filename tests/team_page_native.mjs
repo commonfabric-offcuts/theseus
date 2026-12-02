@@ -61,7 +61,7 @@ try {
     assert.equal(await mac.getAttribute('aria-pressed'), 'true');
     await follow(everyone);
     assert.equal(await page.locator('.team-card').count(), 8);
-    assert.equal(await filter.getByRole('button', { name: /retired/i }).count(), 0);
+    assert.equal(await filter.getByRole('button', { name: 'Retired', exact: true }).getAttribute('aria-pressed'), 'false');
     assert.equal(reads.filter(name => name === 'workspace_team').length, beforeFilters);
     assert.ok(reads.includes('workspace_team'), JSON.stringify(reads));
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(),
@@ -222,7 +222,8 @@ try {
     await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
     const outside = page.locator('.team-additions');
-    assert.equal(await outside.evaluate(panel => Boolean(panel.previousElementSibling?.classList.contains('team-grid'))), true);
+    assert.equal(await outside.evaluate(panel => Boolean(
+      document.querySelector('.team-grid').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
     assert.equal(await outside.getAttribute('open'), null);
     if (checkPaging) await page.route('**/api/view', async route => {
       const envelope = route.request().postDataJSON();

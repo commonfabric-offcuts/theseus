@@ -359,12 +359,11 @@ browser refuses, the page says so and selects the prompt.
   own sign-in; and anything in its place that is not a private regular file
   of this user's (a file others can read, a pipe, a folder, or a link,
   wherever it leads). A retry of either kind, the same request or the same
-  name typed again, is refused the same way. The server refuses before asking Core, unrecorded,
-  `SIGN_IN_TAKEN`. The place it looks at is the one for the agent Core will
-  answer with, read in a short read before the act: the agent this same
-  request's recorded receipt names, else the agent given back to this
-  inviter (`s-ren.profile.json` for Søren above, never `soren.profile.json`),
-  else the ID the name makes. A server started without a sign-in folder refuses every
+  name typed again, is refused the same way. The server checks the file in
+  the invitation transaction and returns an unrecorded `SIGN_IN_TAKEN` if
+  it is occupied. An exact replay uses the ID in its recorded receipt. A
+  new request checks the agent returned to that inviter or the newly
+  allocated ID. A server started without a sign-in folder refuses every
   invitation, `NO_SIGN_IN_FOLDER`.
 - An answer that never came keeps the exact request, and the next Return
   sends it again; so does Try again after a file that could not be written.
@@ -566,3 +565,33 @@ acts from the retired actor as `INVALID_ACTOR`. The host confirms the
 current pinned destination is idle, then Core checks that pin, the
 destination and the seat version in the transaction that Ends the seat.
 If any changed, the host reads the new identity and confirms it again.
+
+After Core finalizes retirement, both a Mac invitation and hosted Add
+can use that display name again. A new actor gets the name's usual ID
+with `-2`, then `-3` and so on, skipping every previously registered ID.
+The Undo hold reserves the display name. A fresh text `@mention` can
+find the enabled holder through the historic name. Existing addressees,
+invitation receipts and seat retries retain their original actor IDs.
+
+Team reads retired members through `workspace_retired`. The view checks
+current outcome access first and returns a bounded page of exact actor IDs,
+display names, and retirement times. Retirement records retain the teams
+that could see the agent at retirement. An older record can use its
+original invitation outcome. Cards count the public waiting messages in
+that outcome by where the retirement left them and show whether the display
+name is available for reuse. Core records the closed and handed-on counts
+when the Undo minute ends. A successor's retirement or Undo leaves those
+counts intact. The card names a successor only while that actor is a member
+of the outcome. Readers of an old message see its original author's name
+with `(retired)` while that identity is retired.
+
+The Team Retire sheet checks `agent_retirement_preview` before offering the
+recorded owner a successor or Close option. The preview counts requests and
+answer receipts that settle either way. The confirmed retirement's receipt
+supplies the exact Undo identity and deadline.
+
+Team Add uses the existing Mac invitation or hosted Add. Roles and prompt
+enter the initial setup instructions. Mac invitation receipts retain the
+submitted setup instructions so the exact replay returns the same prompt.
+`workspace_retired_name` shows a previous retirement date when that name
+can be reused and the retirement is visible on this outcome's team.

@@ -69,7 +69,7 @@ from .ask_cover import AskCover, ASK_COVER_SCHEMA
 from .source_item_covers import SOURCE_COVER_SCHEMA
 from .blocking import Blocking, BLOCKS_SCHEMA
 from .message_edit import MessageEdit, EDIT_ECHO_UP, EDIT_SESSION_UP, MESSAGE_EDIT_UP
-from .invite import Invites, INVITATIONS_SCHEMA
+from .invite import Invites, INVITATIONS_SCHEMA, name_key
 from .tools_core import Tools, TOOLS_SCHEMA
 from .tool_records import Records as ToolRecords
 from .withdrawal import Withdrawal, WITHDRAWAL_SCHEMA
@@ -139,6 +139,8 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        # Reused names and fresh textual mentions use the same Unicode comparison.
+        db.create_function('actor_name_key', 1, name_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
@@ -1042,6 +1044,10 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         # A topic names the message that reopened or started it only to a reader who may see it (whispers.py).
         items = [redact_topic(db, actor, row) for row in rows]
         latest = latest_by_topic(db, [item["id"] for item in items])
+        history = {author: self._historical_agent(db, author) for author in {row['author_id'] for row in latest.values()}}
+        for row in latest.values():
+            if history[row['author_id']] is not None:
+                row['author_history'] = history[row['author_id']]
         counts = self._unread(db, actor, topics=[item["id"] for item in items])
         waits = self._waits_by_topic(db, [item["id"] for item in items], reader=actor)
         work = work_by_topic(db, waits, actor)
