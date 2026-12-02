@@ -49,6 +49,43 @@ class TeamCase(unittest.TestCase):
         self.committed(self.command("outcome.end_set", {"state": "archived"}, args, {"workspace_revision": 1}))
         self.assertFalse(self.store.view("owner", "workspace_team", args)["may_add_members"])
 
+    def end_hosted_seat(self, workspace, seat):
+        ending = self.committed(self.command("workspace.hosted_seat_end", {},
+                                            {"workspace_id": workspace, "seat_request_id": seat["id"]},
+                                            {"seat_revision": seat["version"]}))["seat"]
+        with self.store.runner_guard("fixture-host") as guard:
+            token = self.store.acquire_runner(guard)["runner_token"]
+            answer = self.store.hosted_seat_retire(guard, token, seat["id"], ending["version"], None)
+        self.assertTrue(answer["retired"], answer)
+        return answer["seat"]
+
+    def test_ended_seat_cannot_gain_membership_but_can_leave_its_original_team(self):
+        self.workspace()
+        other = {"workspace_id": "elsewhere"}
+        self.committed(self.command("workspace.create", {"id": "elsewhere", "title": "Elsewhere"}))
+        added = self.committed(self.command("workspace.hosted_seat_add", {"name": "Hosted visitor", "role": "Read work."},
+                                            {"workspace_id": "w1"}, {"workspace_revision": 1}))
+        member = added["agent"]["id"]
+        self.assertEqual(self.end_hosted_seat("w1", added["seat"])["state"], "ended")
+        self.assertEqual(self.sql("SELECT enabled FROM actors WHERE id=?", (member,)), [(1,)])
+
+        refused = self.command("workspace.member_set", {"actor_id": member, "present": True},
+                               other, {"workspace_revision": 1})
+        self.assertEqual((refused["status"], refused.get("error", {}).get("code")),
+                         ("rejected", "INVALID_RECIPIENT"), refused)
+        outcome = self.store.view("owner", "workspace", other)["workspace"]
+        self.assertEqual(outcome["version"], 1)
+        self.assertEqual(self.sql("SELECT workspace_id FROM workspace_members WHERE actor_id=?", (member,)), [("w1",)])
+
+        home = {"workspace_id": "w1"}
+        version = self.store.view("owner", "workspace", home)["workspace"]["version"]
+        same = self.command("workspace.member_set", {"actor_id": member, "present": True},
+                            home, {"workspace_revision": version})
+        self.assertEqual(self.committed(same)["version"], version)
+        self.committed(self.command("workspace.member_set", {"actor_id": member, "present": False},
+                                    home, {"workspace_revision": version}))
+        self.assertEqual(self.sql("SELECT workspace_id FROM workspace_members WHERE actor_id=?", (member,)), [])
+
     def private_workspace(self, team=()):
         private = self.committed(self.command("workspace.create", {"id": "hidden-outcome", "title": "Hidden", "team": list(team)},
                                               actor="agent-a"))

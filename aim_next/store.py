@@ -881,6 +881,8 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
                            (workspace["id"], member)).fetchone()) == present:
             return result, []
         if present:
+            if db.execute("SELECT 1 FROM actors AS a WHERE a.id=? AND " + ACTOR_SEAT_ENDED, (member,)).fetchone():
+                raise Refusal("INVALID_RECIPIENT", "This hosted seat has ended")
             count = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
             if count >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
