@@ -86,15 +86,23 @@ class RoleCase(unittest.TestCase):
         refused = self.store.view('other-owner', 'workspace_members', {'workspace_id': 'w1'})
         self.forbidden(refused)
 
-    def test_hosted_seat_owner_and_page_inviter_are_the_recorded_owners(self):
+    def test_hosted_owner_and_human_inviter_take_precedence_and_agent_inviter_does_not(self):
         manual = self.accepted(self.command('workspace.agent_invite', {'name': 'Invited agent', 'harness': 'codex'},
                                            {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()},
                                            actor='agent-a'))['agent']['id']
         self.forbidden(self.write(['triage'], actor='owner', agent=manual))
-        self.accepted(self.write(['audit'], actor='agent-a', agent=manual))
+        self.forbidden(self.roles('agent-a', manual))
+        self.forbidden(self.write(['audit'], actor='agent-a', agent=manual))
+        self.accepted(self.write(['audit'], actor='tony', agent=manual))
+        self.assertEqual(self.roles('tony', manual)['roles'], ['audit'])
+        human_invited = self.accepted(self.command('workspace.agent_invite', {'name': 'Human guest', 'harness': 'codex'},
+                                                  {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))['agent']['id']
+        self.forbidden(self.write(['design'], actor='tony', agent=human_invited))
+        self.accepted(self.write(['design'], actor='owner', agent=human_invited))
         hosted = self.accepted(self.command('workspace.hosted_seat_add', {'name': 'Hosted agent', 'role': 'Original seat words'},
                                            {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))['agent']['id']
-        self.sql('UPDATE agent_invitations SET inviter_id=? WHERE agent_id=?', ('agent-a', hosted))
+        self.sql('UPDATE agent_invitations SET inviter_id=? WHERE agent_id=?', ('other-owner', hosted))
+        self.forbidden(self.write(['audit'], actor='other-owner', agent=hosted))
         self.forbidden(self.write(['audit'], actor='agent-a', agent=hosted))
         self.forbidden(self.write(['audit'], agent=hosted))
         self.accepted(self.write(['build'], actor='owner', agent=hosted))

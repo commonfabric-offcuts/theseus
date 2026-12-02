@@ -39,7 +39,7 @@ class AgentPromptCase(unittest.TestCase):
         return result['result']
 
     def refusal(self, answer, code):
-        self.assertEqual(answer['error']['code'], code, answer)
+        self.assertEqual((answer.get('error') or {}).get('code'), code, answer)
 
     def notebook(self, workspace, actor, body, *, item='source-page'):
         self.committed(self.command('memory.create', {'title': 'Role in the Notebook', 'body': body,
@@ -91,19 +91,27 @@ class AgentPromptCase(unittest.TestCase):
         self.assertTrue(self.prompt()['may_edit'])
         self.committed(self.save({'body': 'The only owner can edit'}, 1))
 
-    def test_hosted_owner_takes_precedence_and_manual_inviter_keeps_authority(self):
+    def test_hosted_owner_and_human_inviter_take_precedence_and_agent_inviter_does_not(self):
         self.committed(self.command('workspace.coordinator_set', {'actor_id': 'agent-a'},
                                     {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))
         manual = self.committed(self.command('workspace.agent_invite', {'name': 'Manual Guest', 'harness': 'codex'},
                                              {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()},
                                              actor='agent-a'))['agent']['id']
         self.refusal(self.prompt('owner', manual), 'FORBIDDEN')
-        self.refusal(self.prompt('tony', manual), 'FORBIDDEN')
-        self.committed(self.save({'body': 'From the page inviter'}, actor='agent-a', agent=manual))
+        self.refusal(self.prompt('agent-a', manual), 'FORBIDDEN')
+        self.refusal(self.history('agent-a', manual), 'FORBIDDEN')
+        self.refusal(self.save({'body': 'From an agent inviter'}, actor='agent-a', agent=manual), 'FORBIDDEN')
+        self.assertTrue(self.prompt('tony', manual)['may_edit'])
+        self.committed(self.save({'body': 'From the reserved owner'}, actor='tony', agent=manual))
+        human_invited = self.committed(self.command('workspace.agent_invite', {'name': 'Human guest', 'harness': 'codex'},
+                                                    {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))['agent']['id']
+        self.refusal(self.prompt('tony', human_invited), 'FORBIDDEN')
+        self.committed(self.save({'body': 'From the human inviter'}, actor='owner', agent=human_invited))
         hosted = self.committed(self.command('workspace.hosted_seat_add', {'name': 'Hosted Guest', 'role': 'Original seat role'},
                                              {'workspace_id': 'w1'}, {'workspace_revision': self.team_version()}))['agent']['id']
         # A hosted seat has an invitation too. Its fixed seat record decides.
-        self.sql('UPDATE agent_invitations SET inviter_id=? WHERE agent_id=?', ('agent-a', hosted))
+        self.sql('UPDATE agent_invitations SET inviter_id=? WHERE agent_id=?', ('other-owner', hosted))
+        self.refusal(self.prompt('other-owner', hosted), 'FORBIDDEN')
         self.refusal(self.prompt('agent-a', hosted), 'FORBIDDEN')
         self.refusal(self.prompt('tony', hosted), 'FORBIDDEN')
         self.assertEqual(self.prompt('owner', hosted)['prompt']['body'], 'Original seat role')

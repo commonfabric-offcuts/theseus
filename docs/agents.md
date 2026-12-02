@@ -398,9 +398,9 @@ including an import whose words match the hosted seat role. The older schema
 cannot preserve that version or its source.
 
 The agent's own owner may read its prompt and history and save a new
-version. Core uses the recorded hosted seat owner, the page inviter for an
-agent without a seat, or the reserved human owner for an operator-registered
-agent. Team membership and outcome ownership grant access to the outcome's
+version. Core uses the recorded hosted seat owner, then the human who
+invited the agent from the page, then the reserved human owner. An agent
+invitation falls through to the reserved owner. Team membership and outcome ownership grant access to the outcome's
 work. The prompt uses the agent's own ownership record.
 
 `agent_prompt` takes `{actor_id, version?}`. It returns `prompt`, with
@@ -445,8 +445,9 @@ clears a saved set. The first revision is based on revision zero. A save
 of the current set returns its current revision.
 
 The agent’s recorded owner can save roles and read its history through
-`agent_roles`. This is the hosted seat owner, the page inviter, or the
-reserved owner for an operator-registered agent. `before_version` and
+`agent_roles`. Core uses the hosted seat owner, then the human who invited
+the agent from the page, then the reserved human owner. An agent invitation
+falls through to the reserved owner. `before_version` and
 `limit` page history newest first. A reader of an outcome's Team sees
 each agent member's current `roles`, `role_revision` and `can_edit_roles`
 in that Team read.

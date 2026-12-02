@@ -100,9 +100,11 @@ class AgentPrompts:
     def _prompt_access(self, db, actor, agent):
         agent = _identifier(agent, 'actor_id')
         row = db.execute(
-            "SELECT coalesce(s.owner_id,i.inviter_id,(SELECT id FROM actors WHERE id=? AND kind='human')) "
+            "SELECT coalesce(s.owner_id,inviter.id,(SELECT id FROM actors WHERE id=? AND kind='human')) "
             "FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
-            "LEFT JOIN agent_invitations i ON i.agent_id=a.id WHERE a.id=? AND a.kind='agent'",
+            "LEFT JOIN agent_invitations i ON i.agent_id=a.id "
+            "LEFT JOIN actors inviter ON inviter.id=i.inviter_id AND inviter.kind='human' "
+            "WHERE a.id=? AND a.kind='agent'",
             (RESERVED_OWNER, agent)).fetchone()
         if row is None or row[0] != actor:
             raise Refusal('FORBIDDEN', 'No readable agent prompt')
