@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .contract import LIMITS, READABLE, Refusal, _prefix
+from .contract import LIMITS, READABLE, Refusal, _json, _prefix
 from .removal import VISIBLE
 from .route_pins import RoutePinError
 
@@ -36,6 +36,7 @@ WRITE_CANDIDATES = """
       AND kind IN (SELECT value FROM json_each(:kinds))
       AND json_extract(outcome,'$.status')='committed' AND json_type(outcome,'$.result')='object'
       AND json_extract(outcome,'$.result.changed') IS NOT 0
+      AND (kind!='check.report' OR json_extract(outcome,'$.result.recorded')=1)
       AND (kind NOT IN ('workspace.update','workspace.member_set','workspace.owner_set','workspace.coordinator_set')
           OR json_array_length(outcome,'$.affected')>0)
       AND (kind!='pipeline.piece_move' OR json_extract(outcome,'$.result.from_topic_id')
@@ -92,7 +93,20 @@ VISIBLE_FINISHED_TURN = VISIBLE_TURN.format(
 
 
 class Team:
-    def _team_write_source(self, db, reader, kind, result):
+    def _legacy_freeze_piece(self, db, member, result):
+        # Old receipts omit the piece ID. Require a unique match to the
+        # append-only freeze facts before checking the viewer's access.
+        freeze = result.get("freeze")
+        if not isinstance(freeze, dict) or freeze.get("by") != member or not isinstance(freeze.get("files"), list):
+            return None
+        rows = db.execute(
+            "SELECT piece_id FROM pipeline_piece_freezes WHERE by_actor=? AND ms=? "
+            "AND piece_revision=? AND base_commit=? AND head_commit=? AND files=? AND judged=? LIMIT 2",
+            (member, freeze.get("at_ms"), freeze.get("piece_revision"), freeze.get("base_commit"),
+             freeze.get("head_commit"), _json(freeze["files"]), freeze.get("judged"))).fetchall()
+        return rows[0]["piece_id"] if len(rows) == 1 else None
+
+    def _team_write_source(self, db, reader, member, kind, result):
         source = WRITE_SOURCES[kind]
         identity = result.get(source + "_id")
         try:
@@ -119,6 +133,8 @@ class Team:
             elif source == "topic":
                 self._topic(db, reader, identity)
             elif source == "piece":
+                if kind == "pipeline.freeze" and identity is None:
+                    identity = self._legacy_freeze_piece(db, member, result)
                 self._piece(db, reader, identity)
             else:
                 if kind == "workspace.create":
@@ -135,7 +151,7 @@ class Team:
         for row in rows:
             if not row["result"]:
                 continue
-            source = self._team_write_source(db, reader, row["kind"], json.loads(row["result"]))
+            source = self._team_write_source(db, reader, member, row["kind"], json.loads(row["result"]))
             if source is not None:
                 return {"recorded_ms": row["recorded_ms"], "source": source}
         return None
