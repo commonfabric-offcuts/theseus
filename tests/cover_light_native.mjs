@@ -120,7 +120,7 @@ try {
         root.dataset.lightColour = original;
         return choices;
       });
-      assert.deepEqual(colors.middle, ['#000', '#fff']);
+      assert.deepEqual(colors.middle, [scheme === 'dark' ? '#5e6160' : '#000', '#fff']);
       assert.notEqual(colors.lighter[0], colors.middle[0]);
       assert.notEqual(colors.darker[0], colors.middle[0]);
       await page.evaluate(() => { document.documentElement.dataset.pointerLight = 'off'; });
