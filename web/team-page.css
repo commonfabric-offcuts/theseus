@@ -40,6 +40,14 @@
 .health-team-links { list-style: none; margin: 0; padding: 0; }
 .health-team-links a { display: inline-flex; align-items: center; min-height: 2.75rem; overflow-wrap: anywhere; }
 .team-grid { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1fr); }
+.team-additions { margin-top: .75rem; }
+.team-additions > summary { min-height: 2.75rem; align-content: center; color: var(--accent); cursor: pointer; font-size: .9rem; }
+.team-candidates { margin-block: .35rem .75rem; }
+.team-outside-card { box-shadow: none; }
+.team-membership { display: flex; align-items: center; flex-wrap: wrap; gap: 0 .7rem; color: var(--warn); font-size: .85rem; }
+.team-membership .team-link { font-weight: 600; }
+.team-add-notice:empty { margin: 0; }
+.team-add-notice { color: var(--muted); font-size: .85rem; margin-bottom: .85rem; }
 .team-card {
   min-width: 0;
   display: grid;

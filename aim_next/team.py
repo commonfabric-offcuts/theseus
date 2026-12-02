@@ -6,7 +6,7 @@ import json
 from heapq import nsmallest
 
 from .blocking import WAITS_FROM_AN_ASK
-from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .hosted_seats import ACTIVE_LIMIT
 from .removal import VISIBLE
@@ -378,4 +378,6 @@ class Team:
             (actor, actor)).fetchone()[0]
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
                 "owner_id": workspace["owner_id"], "coordinator_id": workspace["coordinator_id"],
+                "workspace_revision": workspace["version"],
+                "may_add_members": organises(workspace, actor) and self._closed(db, workspace["id"]) is None,
                 "hosted_seats": {"in_use": in_use, "limit": ACTIVE_LIMIT}, "items": items}

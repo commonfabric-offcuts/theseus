@@ -456,3 +456,11 @@ current piece's item number when one can be shown. A Mac agent shows
 working, waiting, idle and stale, with separate setup and End states.
 The sheet opens from the card's holds or more button and sits at the
 bottom of the phone screen.
+
+On an open outcome, `workspace_team` gives its `workspace_revision` and
+`may_add_members` for its owner or coordinator. The “Agents outside this
+team” disclosure pages the enabled agent directory after it is opened.
+The outside cards show directory names and the absence of team membership.
+They offer “Add to team” through `workspace.member_set` with `present: true`
+and the confirmed outcome revision. The regular Team roster and its filter
+counts change only after Core confirms the updated snapshot.
