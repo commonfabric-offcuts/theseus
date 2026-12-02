@@ -127,7 +127,7 @@ export class DossierSelection {
   phoneItem(anchor) {
     const el = this.target({ target: anchor });
     if (!el || this.has(el)) return null;
-    return { label: 'Select', key: 'select', glyph: 'select', act: () => {
+    return { label: 'Select', key: 'select', glyph: 'kept', act: () => {
       if (!this.phone() || !el.isConnected) return;
       const tree = this.tree(), rows = tree.list();
       if (!rows.some(row => row.el === el) || this.has(el)) return;
