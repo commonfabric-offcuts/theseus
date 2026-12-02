@@ -73,8 +73,8 @@ try {
       await owner.locator('.team-card-name').evaluate(name => getComputedStyle(name).color));
     const roleColor = role => page.locator(`.team-role.${role}`).evaluate(chip => getComputedStyle(chip).backgroundColor);
     assert.equal(await roleColor('owner'), await roleColor('coordinator'));
-    await page.locator('.team-card').filter({ has: page.getByRole('heading', { name: 'New seat', exact: true }) })
-      .getByText('In its seat, not in Theseus yet', { exact: true }).waitFor();
+    const newSeat = page.locator('.team-card').filter({ has: page.getByRole('heading', { name: 'New seat', exact: true }) });
+    assert.match(await newSeat.locator('.team-prompt').textContent(), /v1 · Tony/);
     assert.match(await page.locator('[data-team-actor=agent-a]').innerText(), /Building item 230 · since/);
     assert.match(await page.locator('[data-team-actor=agent-b]').innerText(), /Waiting: 1 ask · oldest/);
     assert.match(await page.locator('[data-team-actor=watcher]').innerText(), /Idle · since/);

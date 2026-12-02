@@ -33144,7 +33144,7 @@
    "act": "An agent cannot gain authority over another agent's prompt by inviting it.",
    "break": [
     [
-     "aim_next/agent_prompts.py",
+     "aim_next/agent_roles.py",
      "inviter.id=i.inviter_id AND inviter.kind='human'",
      "inviter.id=i.inviter_id"
     ]
@@ -33527,6 +33527,48 @@
    ],
    "check": {
     "node": "tests/ui_health.test.mjs"
+   }
+  },
+  {
+   "item": 301,
+   "act": "Team cards expose a prompt's saved version only to the agent's recorded owner.",
+   "break": [
+    [
+     "aim_next/team.py",
+     "if item.get(\"can_edit_roles\") else None",
+     "if item.get(\"kind\") != \"person\" else None"
+    ]
+   ],
+   "check": {
+    "python": "test_team_agent_editor_301.py"
+   }
+  },
+  {
+   "item": 301,
+   "act": "The Team editor retries a save with the same operation after an unrecorded Core failure.",
+   "break": [
+    [
+     "web/team-agent-editor.mjs",
+     "receipt.status !== 'rejected' || (!receipt.recorded && !knownRefusal)",
+     "receipt.status !== 'rejected'"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_team_agent_editor_301.test.mjs"
+   }
+  },
+  {
+   "item": 301,
+   "act": "One Team editor save records changed roles and prompt text.",
+   "break": [
+    [
+     "web/team-agent-editor.mjs",
+     "if (pending.roles && !(await this.saveRoles())) return;",
+     "if (false) return;"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_team_agent_editor_301.test.mjs"
    }
   }
  ]

@@ -7,10 +7,10 @@ import os
 from pathlib import Path
 import stat
 
-from .contract import Refusal, _body, _bounded_page, _identifier, _page_size, _revision
+from .agent_roles import recorded_agent_owner
+from .contract import Refusal, _body, _bounded_page, _identifier, _page_size, _prefix, _revision
 from .delivery import _now_ms
 from .hosted_seats import ROLE_BYTES
-from .owner_signal import RECIPIENT as RESERVED_OWNER
 
 PROMPT_SCHEMA = [
     "CREATE TABLE agent_prompt_versions ("
@@ -99,14 +99,7 @@ def _prompt_body(value):
 class AgentPrompts:
     def _prompt_access(self, db, actor, agent):
         agent = _identifier(agent, 'actor_id')
-        row = db.execute(
-            "SELECT coalesce(s.owner_id,inviter.id,(SELECT id FROM actors WHERE id=? AND kind='human')) "
-            "FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
-            "LEFT JOIN agent_invitations i ON i.agent_id=a.id "
-            "LEFT JOIN actors inviter ON inviter.id=i.inviter_id AND inviter.kind='human' "
-            "WHERE a.id=? AND a.kind='agent'",
-            (RESERVED_OWNER, agent)).fetchone()
-        if row is None or row[0] != actor:
+        if recorded_agent_owner(db, agent) != actor:
             raise Refusal('FORBIDDEN', 'No readable agent prompt')
 
     def _prompt_current_version(self, db, agent):
@@ -137,12 +130,21 @@ class AgentPrompts:
         self._prompt_access(db, actor, agent)
         limit = _page_size(args)
         cursor = args.get('cursor')
-        before = ' AND version<?' if cursor is not None else ''
+        before = ' AND p.version<?' if cursor is not None else ''
         params = (agent, cursor, limit + 1) if cursor is not None else (agent, limit + 1)
-        rows = db.execute('SELECT ' + VERSION_FIELDS + ' FROM agent_prompt_versions WHERE actor_id=?' + before +
-                          ' ORDER BY version DESC LIMIT ?', params).fetchall()
+        rows = db.execute(
+            "SELECT p.version,p.editor_id,p.recorded_ms,p.source_kind,"
+            "substr(CAST(a.name AS BLOB),1,81) AS editor_name "
+            "FROM agent_prompt_versions p JOIN actors a ON a.id=p.editor_id WHERE p.actor_id=?" + before +
+            " ORDER BY p.version DESC LIMIT ?", params).fetchall()
+
+        def brief(row):
+            item = dict(row)
+            item['editor_name'] = _prefix(item['editor_name'], 80)[0]
+            return item
+
         return _bounded_page({'instance_id': self.instance_id, 'actor_id': agent, 'may_edit': True},
-                             rows, limit, dict, 'version')
+                             rows, limit, brief, 'version')
 
     def _prompt_save_subject(self, db, actor, envelope):
         target = envelope['target']

@@ -3,7 +3,7 @@ export const ROLE_LABELS = {
   preview: 'Preview', audit: 'Audit', coordinate: 'Coordinate',
 };
 
-const ROLE_COLORS = {
+export const ROLE_COLORS = {
   design: 'violet', triage: 'peach', filing: 'olive', build: 'blue',
   preview: 'cyan', audit: 'rose', coordinate: 'green',
 };
