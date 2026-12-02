@@ -126,6 +126,8 @@ try {
         await place(line);
         const before = await line.boundingBox();
         const last = line.locator('td').last();
+        // The palette probe starts with no keyboard control owning Return.
+        await page.evaluate(() => document.activeElement?.blur());
         await last.hover({ position: { x: 4, y: 7 } });
         await line.and(page.locator('.light-table-row')).waitFor();
         assert.deepEqual(await line.boundingBox(), before);
