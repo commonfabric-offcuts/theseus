@@ -47,7 +47,7 @@ def recorded_agent_owner(db, agent):
     return row[0] if row else None
 
 
-def _roles(mask):
+def roles_in_mask(mask):
     return [role for role, bit in ROLE_BITS.items() if mask & bit]
 
 
@@ -57,7 +57,7 @@ def _latest(db, agent):
 
 
 def _record(row):
-    return {'version': row['version'], 'roles': _roles(row['role_mask']),
+    return {'version': row['version'], 'roles': roles_in_mask(row['role_mask']),
             'editor_id': row['editor_id'], 'recorded_ms': row['recorded_ms']}
 
 
@@ -106,7 +106,7 @@ class AgentRoles:
 
     def _team_roles(self, db, reader, agent):
         current = _latest(db, agent)
-        return {'roles': _roles(current['role_mask']) if current else [],
+        return {'roles': roles_in_mask(current['role_mask']) if current else [],
                 'role_revision': current['version'] if current else 0,
                 'can_edit_roles': reader == recorded_agent_owner(db, agent)}
 
@@ -125,12 +125,12 @@ class AgentRoles:
         _revision(envelope['expected'], 'role_revision', version)
         mask = sum(ROLE_BITS[role] for role in roles)
         if mask == old_mask:
-            return {'actor_id': agent, 'role_revision': version, 'roles': _roles(mask), 'unchanged': True}, []
+            return {'actor_id': agent, 'role_revision': version, 'roles': roles_in_mask(mask), 'unchanged': True}, []
         version += 1
         db.execute('INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) VALUES(?,?,?,?,?)',
                    (agent, version, mask, actor, _now_ms()))
         self._change(db, 'actor', actor, 'agent_roles', agent, version)
-        return {'actor_id': agent, 'role_revision': version, 'roles': _roles(mask)}, [
+        return {'actor_id': agent, 'role_revision': version, 'roles': roles_in_mask(mask)}, [
             {'kind': 'agent_roles', 'id': agent, 'version': version}]
 
     def _view_agent_roles(self, db, actor, args):
@@ -148,6 +148,6 @@ class AgentRoles:
                               'WHERE actor_id=? AND version<? ORDER BY version DESC LIMIT ?', (agent, before, limit + 1)).fetchall()
         items = [_record(row) for row in rows[:limit]]
         return {'instance_id': self.instance_id, 'actor_id': agent, 'catalog': list(AGENT_ROLES),
-                'roles': _roles(current['role_mask']) if current else [],
+                'roles': roles_in_mask(current['role_mask']) if current else [],
                 'role_revision': current['version'] if current else 0,
                 'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}

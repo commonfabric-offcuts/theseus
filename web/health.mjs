@@ -1,5 +1,6 @@
 import { shownTime, datedTime } from './times.mjs';
 import { feedLost } from './health-light.mjs';
+import { roleChips } from './role-chips.mjs';
 
 // The Health page (docs/health.md): what is wrong, in plain words at the top,
 // then one line each for the agent runner, the server, every agent, the Mac
@@ -164,7 +165,8 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${agent.actor_id} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details, agent: agent.actor_id, execution:agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
+  return { summary: `${agent.actor_id} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
+    agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
 }
 
 // The page's lines, from one health answer: [{group, key, label, summary, details, bad}].
@@ -346,6 +348,7 @@ export class HealthPage {
       const summary = this.el('summary');
       if (line.label) summary.append(this.el('span', `${line.label}: `, 'health-label'));
       summary.append(this.el('span', line.summary));
+      if (line.roles?.length) summary.append(' ', roleChips(this.doc, line.roles));
       details.append(summary);
       if (this.control && line.execution?.can_control) {
         const desired = line.execution.desired === 'stopped' ? 'running' : 'stopped';
