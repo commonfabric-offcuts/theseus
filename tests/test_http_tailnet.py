@@ -82,14 +82,18 @@ class TailnetHTTPTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)['links'], {'origin': ORIGIN})
         self.assertTrue(all(call[1] == 'test-owner' for call in self.store.calls))
 
-    def test_people_door_rejects_local_bearer_for_shell_assets_api_and_upgrade(self):
+    def test_people_door_refuses_local_bearer_and_keeps_public_responses_token_free(self):
         self.start()
         for path in ('/', '/index.html', '/app.mjs', '/api/bootstrap', '/api/live'):
             status, headers, raw = self.request(self.people, path, origin=ORIGIN, extra=[
                 ('Cookie', 'session=fixture'), ('Sec-WebSocket-Protocol', 'theseus-live.v1, bearer.fixture-session'),
             ])
-            self.assertEqual(status, 401, raw)
-            self.assertEqual(json.loads(raw)['error']['code'], 'PERSON_SESSION_REQUIRED')
+            if path.startswith('/api/'):
+                self.assertEqual(status, 401, raw)
+                self.assertEqual(json.loads(raw)['error']['code'], 'PERSON_SESSION_REQUIRED')
+            else:
+                self.assertEqual(status, 200, raw)
+                self.assertNotIn(b'__AIM_SESSION_TOKEN__', raw)
             self.assertEqual(headers['Cache-Control'], 'no-store')
             self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
             self.assertNotIn(b'fixture-session', raw)

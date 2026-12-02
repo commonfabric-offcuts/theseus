@@ -27,6 +27,9 @@ from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed
 from .media import INLINE_TYPES, PDF_TYPE
+from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE
+from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
+                          bearer, cookie_token, return_path, session_cookie)
 from . import web_build
 
 
@@ -415,6 +418,7 @@ class Handler(BaseHTTPRequestHandler):
         self.rfile = io.BufferedReader(DeadlineInput(self.connection, 0.0))
 
     def _begin_request(self):
+        self.response_cookie = None
         self.request_started = time.monotonic()
         self.deadline = self.request_started + self.server.request_timeout
         self.rfile.raw.deadline = self.deadline
@@ -504,6 +508,8 @@ class Handler(BaseHTTPRequestHandler):
         if keep:
             self.send_header("Keep-Alive", "timeout=%g" % self.server.keep_alive_timeout)
         self.send_header("Content-Security-Policy", self.server.csp)
+        if self.response_cookie is not None:
+            self.send_header('Set-Cookie', self.response_cookie)
         self.end_headers()
 
     def _json_response(self, status: int, value: Any):
@@ -522,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
         # Stdlib parser/method errors have the same unconfirmed JSON boundary.
         self._error(code, "HTTP_%d" % int(code), "This HTTP request was refused.")
 
-    def _discard_refused_upload(self):
+    def _discard_refused_upload(self, maximum=64 * 1024 * 1024, timeout=None):
         # Deliver the refusal before consuming any more bytes. Read in constant
         # space up to 64 MiB and the ORIGINAL input deadline. Larger or slower
         # attempts can still end as transport uncertainty, never a stored result.
@@ -533,8 +539,10 @@ class Handler(BaseHTTPRequestHandler):
             lengths = self.headers.get_all("Content-Length", [])
             if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,20}", lengths[0]):
                 return
-            remaining = min(max(0, int(lengths[0]) - self.body_consumed), 64 * 1024 * 1024)
-            while remaining and time.monotonic() < self.deadline:
+            remaining = min(max(0, int(lengths[0]) - self.body_consumed), maximum)
+            deadline = self.deadline if timeout is None else min(self.deadline, time.monotonic() + timeout)
+            self.rfile.raw.deadline = deadline
+            while remaining and time.monotonic() < deadline:
                 data = self.rfile.read(min(65536, remaining))
                 if not data:
                     break
@@ -568,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
         if (write or origins) and origins != [origin]:
             raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
 
-    def _body(self):
+    def _body(self, limit=None):
         if self.headers.get("Transfer-Encoding"):
             raise RequestError(400, "INVALID_BODY", "A bounded JSON body is required.")
         lengths = self.headers.get_all("Content-Length", [])
@@ -577,7 +585,8 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[0-9]{1,20}", lengths[0]):
             raise RequestError(400, "INVALID_BODY", "Invalid content length.")
         length = int(lengths[0])
-        if length > self.server.max_json_bytes:
+        maximum = self.server.max_json_bytes if limit is None else min(limit, self.server.max_json_bytes)
+        if length > maximum:
             raise RequestError(413, "ENVELOPE_TOO_LARGE", "The request exceeds this instance's limit.")
         if self.headers.get_content_type() != "application/json":
             raise RequestError(415, "JSON_REQUIRED", "Use application/json.")
@@ -669,7 +678,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.binary_headers_started:
                 self.close_connection = True
             else:
-                status = 403 if error.code == "FORBIDDEN" else (400 if error.code == "INVALID_ARGUMENT" else 409)
+                status = {"FORBIDDEN": 403, "INVALID_ARGUMENT": 400, "PERSON_SESSION_REQUIRED": 401}.get(error.code, 409)
                 self._error(status, error.code, error.message)
         except AuthorityError as error:
             # This attempt did not reach its bound authority. Keep the original
@@ -968,14 +977,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/api/"):
             raise RequestError(404, "NOT_FOUND", "No such endpoint.")
-        name = unquote(path)
+        self._public_file(unquote(path), page_bearer=self.server.session_token)
+
+    def _public_file(self, name, *, page_bearer=None):
         query = urlsplit(self.path).query
         body = self.server.build.asset(name, query)
         if body is None:
             raise RequestError(404, "NOT_FOUND", "No such public asset.")
         if name.lstrip("/") in ("", "index.html"):
-            body = body.replace(b"__AIM_SESSION_TOKEN__", html.escape(self.server.session_token, quote=True).encode())
-            name = "index.html"
+            if page_bearer is None:
+                raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+            body = body.replace(b"__AIM_SESSION_TOKEN__", html.escape(page_bearer, quote=True).encode())
+            return self._send(200, body, 'text/html; charset=utf-8')
         packed = self.server.build.gzip_asset(name, query)
         encoded = packed is not None and web_build.accepts_gzip(self.headers.get_all("Accept-Encoding", []))
         self._send(200, packed if encoded else body, mimetypes.guess_type(name)[0] or "application/octet-stream",
@@ -1248,22 +1261,96 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
 
 
 class PeopleHandler(Handler):
-    def _require_people_session(self, write=False):
+    def _discard_refused_upload(self):
+        # Public or unauthenticated requests do not have an upload receipt to preserve.
+        if getattr(self, 'person_request', None) is not None and urlsplit(self.path).path == '/api/media/upload':
+            return super()._discard_refused_upload()
+        return super()._discard_refused_upload(AUTH_REQUEST_BYTES, .25)
+
+    def _check_people_origin(self, write=False):
         origin = self._host()
         if "Tailscale-Funnel-Request" in self.headers:
             raise RequestError(403, "FUNNEL_REFUSED", "This listener is only available within the tailnet.")
         origins = self.headers.get_all("Origin", [])
         if (write or origins) and origins != [origin]:
             raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
-        # The next slice binds a verified people session to this request. No
-        # existing local handler sees these requests while that work is pending.
-        raise RequestError(401, "PERSON_SESSION_REQUIRED", "Sign in with a passkey.")
+
+    def _authenticate_person(self, supplied=None, *, required=True):
+        cookie = cookie_token(self.headers)
+        if cookie is not None:
+            ident = cookie.partition('.')[0]
+            expected = 'Bearer ' + bearer(self.server.people_bearer_key, ident)
+            if not required or (isinstance(supplied, str) and hmac.compare_digest(supplied.encode(), expected.encode())):
+                try:
+                    facts = self._store_call(lambda store: store.read_person_session(cookie))
+                except Refusal as error:
+                    if required or error.code != 'PERSON_SESSION_REQUIRED':
+                        raise
+                else:
+                    if facts['session_id'] == ident:
+                        return PersonRequest(facts['person_id'], ident, cookie)
+        if required:
+            raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+
+    def _auth_endpoint(self, path):
+        if not self.server.ceremony_limits.take(path):
+            raise RequestError(429, 'PASSKEY_RATE_LIMITED', 'Wait a minute and try again.')
+        slot = self.server.ceremony_slot
+        if not slot.acquire(blocking=False):
+            raise RequestError(503, 'SERVER_BUSY', 'Another passkey request is still running.')
+        try:
+            return self._run_ceremony(path)
+        finally:
+            slot.release()
+
+    def _run_ceremony(self, path):
+        body = self._body(AUTH_REQUEST_BYTES)
+        fields = AUTH_FIELDS[path]
+        if set(body) != fields and not (path.endswith('/sign-in/verify') and set(body) == fields - {'return'}):
+            raise RequestError(400, 'INVALID_ARGUMENT', 'Send the fields for this passkey operation.')
+        if path == '/api/auth/setup/options':
+            result = self._store_call(lambda store: store.begin_passkey_setup(body['setup_token'], self.server.origin), command=True)
+        elif path == '/api/auth/setup/verify':
+            result = self._store_call(lambda store: store.finish_passkey_setup(
+                body['setup_token'], body['challenge_id'], self.server.origin, body['credential']), command=True)
+        elif path == '/api/auth/sign-in/options':
+            result = self._store_call(self.server.passkey_sign_in.begin, command=True)
+        else:
+            session = self._store_call(lambda store: self.server.passkey_sign_in.finish(
+                store, body['challenge_ticket'], body['credential']), command=True)
+            self.response_cookie = session_cookie(session['session_token'], SESSION_MAX_AGE // 1000)
+            result = {'location': return_path(body.get('return'))}
+        self._json_response(200, result)
+
+    def _auth_page(self, view):
+        name = view + '.html'
+        body = self.server.build.files.get(name)
+        if body is None:
+            title = b'Make a passkey' if view == 'passkey-setup' else b'Sign in with a passkey'
+            body = b'<!doctype html><meta charset="utf-8"><title>Theseus</title><main><h1>' + title + b'</h1></main>'
+        self._send(200, body, 'text/html; charset=utf-8')
 
     def _get(self):
-        self._require_people_session(write=urlsplit(self.path).path == '/api/live')
+        path = unquote(urlsplit(self.path).path)
+        self._check_people_origin(write=path == '/api/live')
+        if path in ('/', '/index.html'):
+            person = self._authenticate_person(required=False)
+            if person is None:
+                return self._auth_page('passkey-sign-in')
+            return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
+        if path == '/setup':
+            return self._auth_page('passkey-setup')
+        name = self.server.build.asset_name(path, urlsplit(self.path).query)
+        if name is not None and Path(name).suffix in web_build.PUBLIC:
+            return self._public_file(path)
+        raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
 
     def _post(self):
-        self._require_people_session(write=True)
+        self._check_people_origin(write=True)
+        path = urlsplit(self.path).path
+        if path in AUTH_FIELDS:
+            return self._auth_endpoint(path)
+        raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
 
 
 def create_people_listener(local, people_port, origin):
@@ -1275,6 +1362,10 @@ def create_people_listener(local, people_port, origin):
     people.authority = authority
     people.origins_by_authority = {authority: origin}
     people.actor = people.session_token = None
+    people.passkey_sign_in = PasskeySignIn(origin)
+    people.people_bearer_key = secrets.token_bytes(32)
+    people.ceremony_limits = CeremonyLimits()
+    people.ceremony_slot = threading.BoundedSemaphore(1)
     people.shared_reads = SharedReads()
     for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
                  "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots", "upload_slots",
