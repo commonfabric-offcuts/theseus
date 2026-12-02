@@ -38,15 +38,15 @@ def client_data(kind, *, origin=ORIGIN, challenge=CHALLENGE, cross_origin=False)
                        "crossOrigin": cross_origin}, separators=(",", ":")).encode("utf-8")
 
 
-def credential(response):
-    ident = encoded(CREDENTIAL_ID)
+def credential(response, credential_id=CREDENTIAL_ID):
+    ident = encoded(credential_id)
     return {"type": "public-key", "id": ident, "rawId": ident, "response": response,
             "clientExtensionResults": {}}
 
 
 def registration(public_key, *, flags=PRESENT_AND_VERIFIED, host=HOST, attestation="none",
                  statement=None, origin=ORIGIN, challenge=CHALLENGE, attested_id=CREDENTIAL_ID,
-                 cross_origin=False, trailing=b"", self_key=None, aaguid=bytes(16), extensions=b""):
+                 cross_origin=False, trailing=b"", self_key=None, aaguid=bytes(16), extensions=b"", credential_id=CREDENTIAL_ID):
     data = authenticator_data(host, flags | INCLUDES_CREDENTIAL, 0)
     data += aaguid + len(attested_id).to_bytes(2, "big") + attested_id + public_key + extensions
     client = client_data("webauthn.create", origin=origin, challenge=challenge, cross_origin=cross_origin)
@@ -54,17 +54,17 @@ def registration(public_key, *, flags=PRESENT_AND_VERIFIED, host=HOST, attestati
         signature = self_key.sign(data + digest(client), ec.ECDSA(hashes.SHA256()))
         statement = {"sig": signature, "alg": -7, **(statement or {})}
     attestation_object = cbor2.dumps({"fmt": attestation, "attStmt": statement or {}, "authData": data})
-    return credential({"clientDataJSON": encoded(client), "attestationObject": encoded(attestation_object + trailing)})
+    return credential({"clientDataJSON": encoded(client), "attestationObject": encoded(attestation_object + trailing)}, credential_id)
 
 
 def assertion(key, *, flags=PRESENT_AND_VERIFIED, host=HOST, origin=ORIGIN, challenge=CHALLENGE,
-              cross_origin=False, user_handle=USER_HANDLE, count=7, extensions=b""):
+              cross_origin=False, user_handle=USER_HANDLE, count=7, extensions=b"", credential_id=CREDENTIAL_ID):
     data = authenticator_data(host, flags, count) + extensions
     client = client_data("webauthn.get", origin=origin, challenge=challenge, cross_origin=cross_origin)
     signed = data + digest(client)
     signature = key.sign(signed, ec.ECDSA(hashes.SHA256())) if isinstance(key, ec.EllipticCurvePrivateKey) else key.sign(signed)
     return credential({"clientDataJSON": encoded(client), "authenticatorData": encoded(data),
-                       "signature": encoded(signature), "userHandle": None if user_handle is None else encoded(user_handle)})
+                       "signature": encoded(signature), "userHandle": None if user_handle is None else encoded(user_handle)}, credential_id)
 
 
 def make_cases():
@@ -115,18 +115,22 @@ def make_cases():
 
 
 def enrolment(scope):
-    key_pair = ec.derive_private_key(77, ec.SECP256R1()) if scope.get("paired") else ec.generate_private_key(ec.SECP256R1())
+    key_pair = (ec.derive_private_key(scope.get("key_number", 77), ec.SECP256R1()) if scope.get("paired")
+                else ec.generate_private_key(ec.SECP256R1()))
     point = key_pair.public_key().public_numbers()
     key = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: point.x.to_bytes(32, "big"), -3: point.y.to_bytes(32, "big")})
-    return registration(key, origin=scope["origin"], host=scope["host"], challenge=urlsafe_b64decode(scope["challenge"] + "="))
+    ident = scope["credential_id"].encode("ascii") if "credential_id" in scope else CREDENTIAL_ID
+    return registration(key, origin=scope["origin"], host=scope["host"], challenge=urlsafe_b64decode(scope["challenge"] + "="),
+                        attested_id=ident, credential_id=ident)
 
 
 def signed_fixture(scope):
-    key_pair = ec.derive_private_key(77, ec.SECP256R1())
+    key_pair = ec.derive_private_key(scope.get("key_number", 77), ec.SECP256R1())
     handle = scope["user_handle"]
+    ident = scope["credential_id"].encode("ascii") if "credential_id" in scope else CREDENTIAL_ID
     return assertion(key_pair, origin=scope["origin"], host=scope["host"],
-                     challenge=urlsafe_b64decode(scope["challenge"] + "="),
-                     user_handle=urlsafe_b64decode(handle + "=" * (-len(handle) % 4)))
+                     challenge=urlsafe_b64decode(scope["challenge"] + "="), credential_id=ident,
+                     user_handle=urlsafe_b64decode(handle + "=" * (-len(handle) % 4)), count=scope.get("count", 7))
 
 
 if __name__ == "__main__":
