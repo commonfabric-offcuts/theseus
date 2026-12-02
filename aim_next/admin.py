@@ -10,6 +10,7 @@ import sys
 from .authority import AuthorityError
 from .contract import Refusal, StoreError
 from . import media_removal
+from .instance_copy import create_dev_copy
 from .migrations import migrate
 from .profile import ProfileError, load_profile, read_binding
 from .store import StoreOpenError
@@ -46,6 +47,10 @@ def _parser():
     disable = verbs.add_parser("person-disable", add_help=False)
     disable.add_argument("--profile", required=True)
     disable.add_argument("--person", required=True)
+    copy = verbs.add_parser("dev-copy", add_help=False)
+    copy.add_argument("--bundle", required=True)
+    copy.add_argument("--bundle-digest", required=True)
+    copy.add_argument("--destination", required=True)
     release = verbs.add_parser("record-release", add_help=False)
     release.add_argument("--profile", required=True)
     release.add_argument("--record", required=True)
@@ -86,6 +91,8 @@ def _record(path):
 
 
 def _run(options):
+    if options.verb == "dev-copy":
+        return create_dev_copy(options.bundle, options.bundle_digest, options.destination)
     if options.verb == "migrate":
         profile = read_binding(options.binding)
         if profile.db_path != Path(options.db).resolve() or profile.instance_id != options.instance:
@@ -128,7 +135,8 @@ def main(argv=None, *, stdout=None, stderr=None):
         options = _parser().parse_args(argv)
         if options.verb is None or any(not Path(path).is_absolute() for path in (
                 getattr(options, "db", "/"), getattr(options, "binding", "/"), getattr(options, "profile", "/"),
-                getattr(options, "record", "/"), getattr(options, "seed", "/"))):
+                getattr(options, "record", "/"), getattr(options, "seed", "/"),
+                getattr(options, "bundle", "/"), getattr(options, "destination", "/"))):
             raise ValueError("absolute paths")
     except ValueError:
         stderr.write("usage: aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
@@ -137,6 +145,7 @@ def main(argv=None, *, stdout=None, stderr=None):
                      "       aim-next-admin passkey-list --profile /abs/profile.json --person ID\n"
                      "       aim-next-admin passkey-revoke --profile /abs/profile.json --credential ID\n"
                      "       aim-next-admin person-disable --profile /abs/profile.json --person ID\n"
+                     "       aim-next-admin dev-copy --bundle /abs/backup --bundle-digest SHA256 --destination /abs/new-copy\n"
                      "       aim-next-admin record-release --profile /abs/profile.json --record /abs/release.json\n"
                      "       aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json\n"
                      "       aim-next-admin conversation-start --profile /abs/profile.json --outcome W [--coordinator NAME] [--replaces T1,T2]\n"
