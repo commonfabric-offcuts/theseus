@@ -1,3 +1,4 @@
+import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 // Replies gathered into stacks (docs/reply-stacks.md). A message and every
@@ -831,7 +832,9 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     minted.title = `Named by ${nameOf(head.mintedBy)} when the first reply landed; a name anyone types replaces it`;
   }
   const who = piece('who', () => element(doc, 'span', 'stack-who'));
-  detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown'); who.title = who.textContent;
+  if (original && stack.head.writer_id) paintByline(who, stack.head, state.actorName);
+  else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');
+  who.title = who.textContent;
   const carried = headCarries(row, original ? carriesOf(stack.head) : null, doc);
   const star = piece('star', () => {
     const node = element(doc, 'span', 'stack-act stack-star'); node.setAttribute('role', 'button'); node.tabIndex = 0; node.dataset.stackAct = 'star';
@@ -981,7 +984,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context }) {
     foldedRows.set(card, row);
   }
   const [author, words] = row.children;
-  author.textContent = nameOf(item.author_id);
+  paintByline(author, item, nameOf);
   words.textContent = messagePreview(item);
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
@@ -1010,8 +1013,9 @@ export function paintFoldedNames(list, messages, state = stackState(list), roots
       if (state.only && (!item || !state.only(item))) continue;
       const card = cardIn(entry), author = card.querySelector(':scope > .message-folded > .folded-author');
       const folded = item && !card.hidden && state.folded.has(item.id) && !state.earlierRows.has(item.id);
-      if (author) author.classList.toggle('sr-only', Boolean(folded && previous === item.author_id));
-      previous = folded ? item.author_id : null;
+      const byline = item && JSON.stringify([messageWriter(item), item.writer_id ? item.author_id : null]);
+      if (author) author.classList.toggle('sr-only', Boolean(folded && previous === byline));
+      previous = folded ? byline : null;
     }
   };
   visit(roots);
@@ -1027,7 +1031,7 @@ function paintEarlier(entry, item, on, { nameOf, doc }) {
   let row = earlierRows.get(card);
   if (!row) { row = element(doc, 'span', 'message-earlier'); row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words')); earlierRows.set(card, row); }
   const [author, said] = row.children;
-  author.textContent = nameOf(item.author_id);
+  paintByline(author, item, nameOf);
   said.textContent = messagePreview(item);
   said.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
@@ -1395,7 +1399,8 @@ export function repaintStackReading(list, ids, messages) {
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
-  Object.assign(state, { viewer, colorOf, again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
+  Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf,
+    again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
   const active = list.contains(doc.activeElement) ? doc.activeElement : null;
   const restoreFocus = keepArrangementFocus(doc, active);

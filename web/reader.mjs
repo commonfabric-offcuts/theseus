@@ -1,3 +1,4 @@
+import { delegatePill, delegationLabel, messageWriter } from './message-attribution.mjs';
 import { editChangeMark } from './message-changes.mjs';
 import { questionOf, questionPill } from './question-state.mjs';
 import { paintChoiceRows } from './ask-choice-controls.mjs';
@@ -1262,10 +1263,15 @@ export class Reader {
     const edited = edit ? ['\u00a0·', edit] : [];
     this.callbacks.observeActorHistory?.(source);
     const historical = source.author_history;
-    const author = this.callbacks?.actorName?.(source.author) ?? (historical?.retired && historical.actor_id === source.author
-      ? retiredName(historical) : source.author);
+    const nameOf = id => this.callbacks?.actorName?.(id) ?? (historical?.retired && historical.actor_id === id
+      ? retiredName(historical) : id);
+    const author = nameOf(messageWriter(source));
+    const principal = delegationLabel(source, nameOf);
     const originText = node('span', undefined, 'reader-origin-text');
-    originText.append([author, provenance].filter(Boolean).join(' · '), ...sent, ...edited);
+    if (author) originText.append(author);
+    if (principal) originText.append(' ', delegatePill(document, principal));
+    if (provenance) originText.append(author ? ' · ' : '', provenance);
+    originText.append(...sent, ...edited);
     paintWithdrawal(originText, source, document, true);
     paintRemoval(originText, source, document, true);
     this.sourceBody.classList.toggle('retracted-message', source.removal?.kind === 'retracted');
