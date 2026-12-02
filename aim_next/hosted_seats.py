@@ -9,7 +9,7 @@ import uuid
 from .contract import Refusal, _body, _identifier, _revision
 from .delivery import _now_ms
 from . import invite
-from .retirement_undo import DUE_PREFIX, HOLDING_PREFIX, held_retirement
+from .retirement_undo import DUE_PREFIX, FINALIZED_AGENT, HOLDING_PREFIX, held_retirement
 from .route_pins import HOSTED_KIND, RoutePinError, _key, _stored
 from .runner import RunnerError
 
@@ -323,13 +323,12 @@ class HostedSeats:
             raise Refusal('ROLE_TOO_LONG', 'A seat role is at most 16 KiB of UTF-8 text.')
         name = invite._name(args['name'])
         existing = db.execute('SELECT s.*,a.name,a.enabled FROM hosted_seats s JOIN actors a ON a.id=s.agent_id '
-            'WHERE s.workspace_id=? AND a.name=? COLLATE NOCASE', (workspace['id'], name)).fetchone()
+            'WHERE s.workspace_id=? AND actor_name_key(a.name)=? AND NOT ' + FINALIZED_AGENT,
+            (workspace['id'], invite.name_key(name))).fetchone()
         if existing is not None:
-            if existing['end_state'] is not None:
-                raise Refusal('SEAT_ENDED', 'This seat is ending or ended. A new seat needs a different name.')
             member = db.execute('SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
                                 (workspace['id'], existing['agent_id'])).fetchone()
-            if existing['inviter_id'] != actor or not existing['enabled'] or not member:
+            if existing['inviter_id'] != actor or not existing['enabled'] or not member or existing['end_state'] is not None:
                 raise Refusal('NAME_TAKEN', 'That name already belongs to another invitation. Choose another name.')
             if existing['role'] != role:
                 raise Refusal('SEAT_ROLE_MISMATCH', 'This seat already has a recorded role. Keep that role or choose another name.')

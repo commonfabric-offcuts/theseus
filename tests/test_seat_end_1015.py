@@ -65,7 +65,7 @@ class SeatEnd(base.HostedSeatCore):
             self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key LIKE 'route_pin.v1:%' OR key LIKE 'hosted_control.v1:%'"), [(0,)])
             with self.assertRaises(RoutePinError):
                 self.store.provision_route_pin(guard, 'release-scribe', pin['destination'], owner_id='owner')
-        self.assertEqual(self.add()['error']['code'], 'SEAT_ENDED')
+        self.assertEqual(self.add()['error']['code'], 'NAME_TAKEN')
         retry = self.command('workspace.hosted_seat_retry', {}, {'workspace_id':'w1', 'seat_request_id':ready['id']}, {'seat_revision':retired['seat']['version']})
         self.assertEqual(retry['error']['code'], 'SEAT_ENDED')
         self.assertEqual(self.sql('SELECT count(*) FROM messages'), [(1,)])

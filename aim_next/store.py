@@ -69,7 +69,7 @@ from .ask_cover import AskCover, ASK_COVER_SCHEMA
 from .source_item_covers import SOURCE_COVER_SCHEMA
 from .blocking import Blocking, BLOCKS_SCHEMA
 from .message_edit import MessageEdit, EDIT_ECHO_UP, EDIT_SESSION_UP, MESSAGE_EDIT_UP
-from .invite import Invites, INVITATIONS_SCHEMA
+from .invite import Invites, INVITATIONS_SCHEMA, name_key
 from .tools_core import Tools, TOOLS_SCHEMA
 from .tool_records import Records as ToolRecords
 from .withdrawal import Withdrawal, WITHDRAWAL_SCHEMA
@@ -138,6 +138,8 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        # Reused names and fresh textual mentions use the same Unicode comparison.
+        db.create_function('actor_name_key', 1, name_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
         db.execute("PRAGMA fullfsync=ON")
         db.execute("PRAGMA foreign_keys=ON")
