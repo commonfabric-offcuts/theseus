@@ -396,3 +396,22 @@ Rollback to schema 80 is possible while every prompt version can be rebuilt
 from its original hosted seat. The first import or edit holds the downgrade,
 including an import whose words match the hosted seat role. The older schema
 cannot preserve that version or its source.
+
+## Retiring an agent
+
+`agent.retire` takes an `actor_id` target and empty arguments. The recorded
+hosted seat owner can retire its agent. Without a hosted seat, Core uses
+the human inviter or the reserved human owner. An agent invitation falls
+through to the reserved owner. A team membership under a different owner
+and an identity used by a fixed runtime route each refuse retirement.
+
+Core records instance-wide retirement in one transaction. It disables
+the agent's sign-in, ends team membership and topic participation,
+clears its coordinator position and waits, and marks pending and held
+deliveries with the retirement ID. The delivery marks retain their
+previous states for recovery. When the runner has a live dispatch claim,
+the owner can retry the same command after that claim is handed or settled. The retirement does not rewrite messages
+or the seat's native history.
+
+Retirement, hand-off and Undo ship together. The separate PRs remain
+in Wait to combine until Core can both finalize and undo a retirement.

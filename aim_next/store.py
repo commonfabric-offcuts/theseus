@@ -22,7 +22,7 @@ from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, _now_ms
 from . import initialization
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
-from .retirements import RETIREMENT_UP
+from .retirements import Retirements, RETIREMENT_UP
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
 from .memory_transfer import MEMORY_TRANSFER_SCHEMA
 from .media import Media, MEDIA_SCHEMA
@@ -225,7 +225,7 @@ from .hosted_recovery import HostedRecovery
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):

@@ -794,7 +794,8 @@ class MessageEdit:
             result["session_revision"] = self._end_session(db, message, session, "saved")
             self._release(db, message["id"], edited_ms)
         readers = self._message_readers(db, message, actor)
-        reader_agents = [reader for reader in readers if reader != actor and self._actor_kind(db, reader) == "agent"]
+        reader_agents = [reader for reader in readers if reader != actor and self._actor_kind(db, reader) == "agent"
+                         and not self._retired_agent(db, reader)]
         # Only an agent that was handed the old words is corrected: one with an exposure of the message, or any reader
         # of a message that counts as handed with no record (a person's at or below the horizon, before exposures were
         # kept; an agent's from before agents' messages were recorded, item 614).

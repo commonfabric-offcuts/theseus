@@ -182,7 +182,7 @@ class Removal:
         if kind == 'retracted':
             historic = db.execute('SELECT seq<=(SELECT seq FROM message_removal_horizon) FROM messages WHERE id=?', (message['id'],)).fetchone()[0]
             for reader in readers:
-                if reader == actor or self._actor_kind(db, reader) != 'agent':
+                if reader == actor or self._actor_kind(db, reader) != 'agent' or self._retired_agent(db, reader):
                     continue
                 if historic or db.execute('SELECT 1 FROM message_exposures WHERE message_id=? AND actor_id=?', (message['id'], reader)).fetchone():
                     identity = self._queue_delivery(db, None, reader, message['topic_id'], {'retraction': None}, retraction_id=message['id'])

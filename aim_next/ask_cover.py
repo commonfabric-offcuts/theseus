@@ -131,9 +131,14 @@ class AskCover:
             value['waiting'].append(wait)
         return self._write_linked_cover(db, actor, root, value)
 
-    def _write_linked_cover(self, db, actor, root, value):
+    def _write_linked_cover(self, db, actor, root, value, *, notify_writer=True):
         current = self._act_revision(db, root['id'], 'cover', '')
-        version = self._record_act(db, 'cover', root, '', actor, value, current + 1)
+        version = self._record_act(db, 'cover', root, '', actor, value, current + 1, tell=notify_writer)
+        if not notify_writer:
+            # Administrative work can settle a cover the operator cannot read.
+            for reader in self._message_readers(db, root, None):
+                if reader is not None:
+                    self._change(db, 'actor', reader, 'acts', root['topic_id'], version)
         return [{'kind': 'acts', 'id': root['topic_id'], 'version': version}]
 
     def _revise_linked_ask(self, db, actor, ask_id, revision):
@@ -152,7 +157,7 @@ class AskCover:
                 wait['revision'] = revision
         return self._write_linked_cover(db, actor, root, value)
 
-    def _set_linked_wait(self, db, actor, ask_id, active, *, by=None):
+    def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):
         # actor identifies the person asked. Withdrawal is the asker's act,
         # while the ordinary answer/recovery path belongs to that person.
         row = db.execute('SELECT * FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask_id, actor)).fetchone()
@@ -175,7 +180,7 @@ class AskCover:
         if active:
             value['waiting'].append(waiting)
         # Only the public question and the person appear here, never a private answer's identity or words.
-        return self._write_linked_cover(db, actor if by is None else by, root, value)
+        return self._write_linked_cover(db, actor if by is None else by, root, value, notify_writer=notify_writer)
 
     def _sync_linked_attention(self, db, topic, actor):
         """Keep the topic projection on its earliest open linked question."""
