@@ -38,7 +38,13 @@ test('the hosted cards retain the approved working, waiting, idle and stale word
     'Idle · since yesterday at 7:52 AM');
   assert.deepEqual(teamStatus({kind:'hosted', stale:true, now:{state:'idle',since_ms:ms('26T07:52')},
     holds:{deliveries:{count:64,oldest_ms:ms('26T08:20')}}}, now),
-    {tone:'stale', main:'64 waiting since Nov 26', detail:'No turn since Nov 26'});
+    {tone:'stale', main:'64 waiting since Nov 26', detail:'Last visible turn Nov 26'});
+});
+
+test('stale can have no readable turn time', () => {
+  assert.deepEqual(teamStatus({ kind: 'hosted', stale: true, now: null,
+    holds: { deliveries: { count: 1, oldest_ms: ms('26T08:20') } } }, now),
+  { tone: 'stale', main: '1 waiting since Nov 26', detail: 'Turn time unavailable' });
 });
 
 test('a Mac card gives its last write without claiming a working turn', () => {

@@ -13,6 +13,7 @@ const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
 const fixture = fixtureControl(child);
 let browser;
 const cases = [];
+const refreshFailures = [];
 try {
   const { origin } = await fixture.control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
@@ -52,7 +53,7 @@ try {
     assert.match(await page.locator('[data-team-actor=agent-b]').innerText(), /Waiting: 1 ask · oldest/);
     assert.match(await page.locator('[data-team-actor=watcher]').innerText(), /Idle · since/);
     assert.match(await page.locator('[data-team-actor=relay]').innerText(), /Last wrote .* ago[\s\S]*Theseus sees only what it posts/);
-    assert.match(await page.locator('[data-team-actor=scribe]').innerText(), /4 waiting since [\s\S]*No turn since/);
+    assert.match(await page.locator('[data-team-actor=scribe]').innerText(), /4 waiting since [\s\S]*Last visible turn/);
     const geometry = await page.evaluate(() => {
       const grid = document.querySelector('.team-grid');
       return { columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
@@ -93,19 +94,48 @@ try {
     await page.keyboard.press('Escape');
     await deliveries.waitFor({ state: 'hidden' });
     if (width === 1280 && colorScheme === 'light') {
+      await page.route('**/api/view', async route => {
+        const request = route.request().postDataJSON();
+        if (request.name === 'workspace_team_holds' && request.args.category === 'teams') {
+          request.args.limit = 1;
+          await route.continue({ postData: request });
+        } else await route.continue();
+      });
       await page.getByRole('button', { name: 'More for Builder', exact: true }).click();
       await page.getByRole('button', { name: 'Team outcomes · 2' }).click();
       const teams = page.getByRole('dialog', { name: 'Team outcomes · Builder' });
       await teams.getByRole('link', { name: 'Hidden', exact: true }).waitFor();
+      await teams.getByRole('button', { name: 'More', exact: true }).click();
+      const second = teams.getByRole('link', { name: 'Release work', exact: true });
+      const focused = await second.elementHandle();
+      assert.ok(await focused.evaluate(link => link === document.activeElement));
+      const rechecked = page.waitForResponse(response => {
+        const request = response.request().postDataJSON();
+        return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && request.args.cursor;
+      }, { timeout: 3500 }).then(response => response.finished().then(() => true), () => false);
+      await fixture.control({ method: 'unrelated-commit' });
+      const checked = await rechecked;
+      if (checked) await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
+      if (!checked || !await focused.evaluate(link => link.isConnected && link === document.activeElement)) {
+        refreshFailures.push('An unchanged Team refresh dropped the second page or moved focus.');
+      }
       await fixture.control({ method: 'revoke-team' });
       await teams.getByRole('link', { name: 'Hidden', exact: true }).waitFor({ state: 'detached' });
       await teams.getByRole('link', { name: 'Release work', exact: true }).waitFor();
       assert.equal(await page.locator('.team-sheet a[href="?workspace=hidden-outcome"]').count(), 0);
     }
+    if (width === 390 && colorScheme === 'dark') {
+      await fixture.control({ method: 'revoke-viewer' });
+      await page.waitForFunction(() => document.querySelector('.team-grid').childElementCount === 0);
+      if (await page.locator('.team-back').textContent() !== '← Outcome') {
+        refreshFailures.push('A denied Team refresh kept the former outcome title.');
+      }
+    }
     cases.push({ width, colorScheme, columns: geometry.columns, errors });
     assert.deepEqual(errors, []);
     await context.close();
   }
+  assert.deepEqual(refreshFailures, []);
 } finally {
   await browser?.close();
   child.stdin.end();

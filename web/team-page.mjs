@@ -38,7 +38,7 @@ export function teamStatus(item, now = Date.now()) {
     const pending = textAt(day, holds.deliveries.oldest_ms);
     const idle = textAt(day, turn?.since_ms);
     return { tone: 'stale', main: `${holds.deliveries.count} waiting${pending ? ` since ${pending}` : ''}`,
-      detail: idle ? `No turn since ${idle}` : 'No recorded turn yet' };
+      detail: idle ? `Last visible turn ${idle}` : 'Turn time unavailable' };
   }
   const waiting = holds.asks?.count ? 'asks' : holds.deliveries?.count ? 'deliveries' : null;
   if (waiting) {
@@ -117,13 +117,6 @@ export class TeamPage {
 
   async load() {
     if (!this.current()) return false;
-    if (this.sheet.open) {
-      this.list = null;
-      if (this.sheetContent.contains(this.doc.activeElement)) this.closeButton.focus({ preventScroll: true });
-      const note = el(this.doc, 'p', 'muted', 'Refreshing…');
-      note.setAttribute('role', 'status');
-      this.sheetContent.replaceChildren(note);
-    }
     try {
       const answer = await this.read('workspace_team', { workspace_id: this.workspace });
       if (!this.current()) return false;
@@ -138,7 +131,11 @@ export class TeamPage {
         const { member, action, category } = this.opener;
         const row = answer.items.find(item => item.actor_id === member);
         if (!row || (category && !row.holds?.[category]?.count)) this.closeSheet();
-        else if (category) this.openList(row, category, action);
+        else if (category && this.list) {
+          this.list.entry = row.holds[category];
+          this.sheetTitle.textContent = `${listTitles[category]} · ${row.name || row.actor_id}`;
+          return await this.loadList(this.list, true);
+        } else if (category) this.openList(row, category, action);
         else this.menu(row);
       }
       return true;
@@ -146,6 +143,7 @@ export class TeamPage {
       if (!this.current()) return false;
       this.closeSheet();
       this.answer = null;
+      this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
       this.summary.textContent = '';
@@ -267,43 +265,82 @@ export class TeamPage {
     const items = el(this.doc, 'ul', 'team-sheet-list');
     const note = el(this.doc, 'p', 'muted'); note.setAttribute('role', 'status');
     const more = el(this.doc, 'button', 'team-sheet-more', 'More'); more.type = 'button';
-    const state = { entry, category, items, note, more, cursor: null };
+    const state = { entry, category, items, note, more, cursor: null, rows: [], pages: 0, request: null };
     more.addEventListener('click', () => this.loadList(state));
     this.sheetContent.append(items, note, more);
     this.list = state;
     void this.loadList(state);
   }
 
-  async loadList(state) {
-    if (this.list !== state || state.more.hasAttribute('aria-disabled') || !this.current()) return;
+  async loadList(state, refresh = false) {
+    if (this.list !== state || (state.request && !refresh) || !this.current()) return;
+    const request = {};
+    state.request = request;
+    const current = () => this.list === state && state.request === request && this.sheet.open && this.current();
     state.more.setAttribute('aria-disabled', 'true');
-    state.note.textContent = 'Opening list…';
+    if (!refresh) state.note.textContent = 'Opening list…';
     try {
-      const args = { ...state.entry.args, ...(state.cursor === null ? {} : { cursor: state.cursor }) };
-      const result = await this.read(state.entry.view, args);
-      if (this.list !== state || !this.sheet.open || !this.current()) return;
-      if (result.workspace_id !== this.workspace || result.actor_id !== args.actor_id || result.category !== state.category) {
-        throw Error('Team hold list could not be confirmed.');
+      const pages = refresh ? Math.max(1, state.pages) : 1;
+      let cursor = refresh ? null : state.cursor;
+      let loaded = 0;
+      const rows = [];
+      while (loaded < pages) {
+        const args = { ...state.entry.args, ...(cursor === null ? {} : { cursor }) };
+        const result = await this.read(state.entry.view, args);
+        if (!current()) return;
+        if (result.workspace_id !== this.workspace || result.actor_id !== args.actor_id || result.category !== state.category) {
+          throw Error('Team hold list could not be confirmed.');
+        }
+        rows.push(...result.items);
+        loaded += 1;
+        cursor = result.next_cursor;
+        if (cursor === null) break;
       }
+
+      // Recheck the loaded pages from the start. Keep the actual links in
+      // place when the readable rows match so scroll and focus survive.
+      const changed = refresh && JSON.stringify(rows) !== JSON.stringify(state.rows);
+      if (changed) this.clearListRows(state);
       const firstNew = state.items.childElementCount;
-      for (const row of result.items) {
-        const li = el(this.doc, 'li');
-        const link = el(this.doc, 'a', '', holdRowWords(state.category, row, state.items.childElementCount + 1));
-        link.href = holdHref(state.category, row);
-        li.append(link); state.items.append(li);
+      if (!refresh || changed) {
+        for (const row of rows) {
+          const li = el(this.doc, 'li');
+          const link = el(this.doc, 'a', '', holdRowWords(state.category, row, state.items.childElementCount + 1));
+          link.href = holdHref(state.category, row);
+          li.append(link);
+          state.items.append(li);
+        }
       }
-      state.cursor = result.next_cursor;
+      state.rows = refresh ? rows : state.rows.concat(rows);
+      state.pages = refresh ? loaded : state.pages + loaded;
+      state.cursor = cursor;
       state.more.textContent = 'More';
-      if (state.cursor === null && this.doc.activeElement === state.more) {
+      if (cursor === null && this.doc.activeElement === state.more) {
         (state.items.children[firstNew]?.firstElementChild ?? this.closeButton).focus({ preventScroll: true });
       }
-      state.more.hidden = state.cursor === null;
-      state.note.textContent = state.items.childElementCount ? '' : 'Nothing waiting';
+      state.more.hidden = cursor === null;
+      state.note.textContent = state.rows.length ? '' : 'Nothing waiting';
+      return true;
     } catch (error) {
-      if (this.list !== state || !this.sheet.open || !this.current()) return;
+      if (!current()) return;
+      this.clearListRows(state);
+      state.rows = [];
+      state.pages = 0;
+      state.cursor = null;
       state.note.textContent = error?.message || 'This list could not be read.';
       state.more.textContent = 'Retry';
       state.more.hidden = false;
-    } finally { state.more.removeAttribute('aria-disabled'); }
+      return false;
+    } finally {
+      if (state.request === request) {
+        state.request = null;
+        state.more.removeAttribute('aria-disabled');
+      }
+    }
+  }
+
+  clearListRows(state) {
+    if (state.items.contains(this.doc.activeElement)) this.closeButton.focus({ preventScroll: true });
+    state.items.replaceChildren();
   }
 }
