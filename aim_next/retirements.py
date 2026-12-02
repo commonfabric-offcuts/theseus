@@ -5,8 +5,9 @@ from __future__ import annotations
 import uuid
 
 from . import owner_signal
-from .contract import Refusal, _identifier
+from .contract import READABLE, Refusal, _identifier
 from .delivery import _now_ms
+from .removal import ACTIVE
 
 RETIREMENT_UP = [
     "CREATE TABLE retirements ("
@@ -57,6 +58,38 @@ class Retirements:
         return [team['workspace_id'] for team in db.execute(
             'SELECT workspace_id FROM workspace_members INDEXED BY actor_workspaces '
             'WHERE actor_id=? ORDER BY workspace_id', (agent,))]
+
+    def _retirement_successor(self, db, agent, value):
+        if value is None:
+            return None
+        successor = _identifier(value, 'handoff_to')
+        if successor == agent or not db.execute(
+                "SELECT 1 FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+                "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND s.end_state IS NULL",
+                (successor,)).fetchone():
+            raise Refusal('INVALID_RECIPIENT', 'Choose another available agent to take the work')
+        return successor
+
+    def _stage_retired_messages(self, db, agent, successor, retirement_id):
+        rows = db.execute(
+            "SELECT d.message_id,d.topic_id,d.revision FROM deliveries d INDEXED BY recipient_deliveries "
+            "JOIN messages m ON m.id=d.message_id JOIN topics t ON t.id=m.topic_id "
+            "JOIN workspaces w ON w.id=t.workspace_id WHERE d.recipient_id=:retiring "
+            "AND d.state IN ('retired_pending','retired_held') AND d.retirement_id=:retirement "
+            "AND d.request_id IS NULL AND d.answer_id IS NULL AND d.retraction_id IS NULL "
+            "AND m.private_to IS NULL AND " + ACTIVE + " AND " + READABLE + " "
+            "AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member "
+            "WHERE member.workspace_id=w.id AND member.actor_id=:actor)) "
+            "AND NOT (m.intent='ask' AND EXISTS (SELECT 1 FROM message_addressees asked "
+            "WHERE asked.topic_id=m.topic_id AND asked.actor_id=:retiring AND asked.seq=m.seq)) "
+            "AND NOT EXISTS (SELECT 1 FROM deliveries received INDEXED BY ordinary_message_delivery "
+            "WHERE received.answer_id IS NULL AND received.message_id=d.message_id "
+            "AND received.recipient_id=:actor AND received.revision=d.revision) ORDER BY d.seq",
+            {'actor': successor, 'retiring': agent, 'retirement': retirement_id}).fetchall()
+        for row in rows:
+            self._queue_delivery(db, row['message_id'], successor, row['topic_id'], {'retirement': None},
+                                 revision=row['revision'], staged_retirement=retirement_id)
+        return len(rows)
 
     def _retire_deliveries(self, db, agent, retirement_id):
         # An inactive subscription already closed its work. Keep its history
@@ -114,10 +147,12 @@ class Retirements:
 
     def _command_agent_retire(self, db, actor, envelope):
         target = envelope['target']
-        if set(target) != {'actor_id'} or envelope['args']:
-            raise Refusal('INVALID_ARGUMENT', 'Choose one agent to retire')
+        args = envelope['args']
+        if set(target) != {'actor_id'} or set(args) - {'handoff_to'}:
+            raise Refusal('INVALID_ARGUMENT', 'Choose one agent to retire and an optional successor')
         agent = _identifier(target['actor_id'], 'actor_id')
         teams = self._retirement_subject(db, actor, agent)
+        successor = self._retirement_successor(db, agent, args.get('handoff_to'))
         now = _now_ms()
         if db.execute('SELECT 1 FROM recipient_schedule WHERE recipient_id=? '
                       'AND claim_token IS NOT NULL AND claim_until_ms>?', (agent, now)).fetchone():
@@ -125,10 +160,11 @@ class Retirements:
             # stop the shared runner rather than settle just this seat's work.
             raise Refusal('AGENT_BUSY', 'Retire after the agent’s current wake is handed or settled', recorded=False)
         retirement_id = 'ret-' + uuid.uuid4().hex
-        db.execute("INSERT INTO retirements(id,actor_id,retired_ms,retired_by,scope) VALUES (?,?,?,?,'instance')",
-                   (retirement_id, agent, now, actor))
+        db.execute("INSERT INTO retirements(id,actor_id,retired_ms,retired_by,scope,handoff_to) "
+                   "VALUES (?,?,?,?,'instance',?)", (retirement_id, agent, now, actor, successor))
         db.execute('UPDATE actors SET enabled=0 WHERE id=?', (agent,))
         deliveries = self._retire_deliveries(db, agent, retirement_id)
+        staged = self._stage_retired_messages(db, agent, successor, retirement_id) if successor is not None else 0
 
         participation = {row[0] for row in db.execute(
             'SELECT topic_id FROM topic_participants WHERE actor_id=? AND active=1', (agent,))}
@@ -159,5 +195,6 @@ class Retirements:
             self._outcome_change(db, identity, version)
             self._change(db, 'actor', agent, 'workspace', identity, version)
         self._change(db, 'actor', agent, 'retirement', retirement_id, 1)
-        return {'retirement_id': retirement_id, 'actor_id': agent, 'deliveries_closed': deliveries}, [
+        return {'retirement_id': retirement_id, 'actor_id': agent, 'deliveries_closed': deliveries,
+                'handoff_to': successor, 'deliveries_staged': staged}, [
             {'kind': 'retirement', 'id': retirement_id, 'version': 1}]
