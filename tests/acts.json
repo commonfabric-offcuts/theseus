@@ -33012,6 +33012,34 @@
    "check": {
     "python": "test_memory_batch.py"
    }
+  },
+  {
+   "item": 246,
+   "act": "Selected file sources sharing a dossier contribute one archive target.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "roots.set(position.root_id, position.aside_revision);",
+     "roots.set(item.id, position.aside_revision);"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 246,
+   "act": "A mismatched file archive receipt keeps reading and retry bound to the original request.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "return row?.through === through && Number.isSafeInteger(row.deliveries)",
+     "return Boolean(row) && Number.isSafeInteger(row.deliveries)"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
   }
  ]
 }

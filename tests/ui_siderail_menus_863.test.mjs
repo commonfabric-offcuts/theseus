@@ -19,6 +19,7 @@ import { consumeMenuRoute, dossierMenuRoute } from '../web/menu-route.mjs';
 import { OutlineDossiers } from '../web/outline-dossiers.mjs';
 import { unstarDossier } from '../web/dossier-unstar.mjs';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
+import { shareLinksFrom } from '../web/links.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const contextCode = app.slice(app.indexOf('function messageContextMenu(event)'), app.indexOf('// The link names the message'));
@@ -626,7 +627,8 @@ function dossierUndoFixture() {
   Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
   f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
   f.handles.undoFeed = () => feed.undo();
-  f.handles.undoNotebookBatch = () => feed.undoNotebookBatch();
+  f.handles.undoNotebookBatch = () => feed.undoBatch('memory.batch');
+  f.handles.undoFileBatch = () => feed.undoBatch('file.archive');
   f.handles.api = { command: async request => {
     actions.push(request);
     return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
@@ -739,5 +741,79 @@ test('245 a selected Notebook row and the explicit Undo button use feed history 
     assert.deepEqual(f.actions.map(action => action.kind), ['message.fold', 'memory.batch', 'memory.batch_undo', 'message.fold']);
     assert.equal(f.actions[2].target.operation_id, f.actions[1].operation_id);
     assert.equal(f.actions.at(-1).folded, false);
+  }
+});
+
+test('246 the selected-files menu confirms three attachments and archives their two dossier roots at the observed boundary', async t => {
+  shareLinksFrom('http://127.0.0.1:5193');
+  t.after(() => shareLinksFrom(null));
+  const f = setMenuFixture(3), captured = [], finished = [], requests = [];
+  const rows = f.ids.map((id, index) => {
+    const file = { attachment: { id }, topic_id: 't-topic', source_ref: { kind: 'message', id: `m-source-${index}` } };
+    return index === 0 ? { railImage: file } : { railFile: file };
+  });
+  f.selection.section = 'images';
+  f.selection.rowFor = id => rows[f.ids.indexOf(id)];
+  f.handles.view = async (name, args, readClass) => {
+    f.calls.push([name, args, readClass]);
+    if (!args.message_ids) return { instance_id: 'instance', items: [{ topic_id: 't-topic', seq: 15 }] };
+    return { instance_id: 'instance', items: args.message_ids.map((id, index) => ({
+      id, topic_id: 't-topic', seq: index + 1, attachments: [{ id: f.ids[index] }],
+      stack_position: { root_id: index < 2 ? 'm-root' : 'm-other', aside_revision: index < 2 ? 1 : 2 },
+    })) };
+  };
+  f.handles.captureArchiveReading = (root, through) => {
+    captured.push([root, through]);
+    return () => finished.push(root);
+  };
+  f.handles.api = { command: async envelope => {
+    requests.push(structuredClone(envelope));
+    const cleared_new = envelope.args.targets.map(({ message_id, through }) => ({ message_id, through, deliveries: 0, marks: 0 }));
+    if (requests.length === 1) cleared_new[0].through++;
+    return { instance_id: 'instance', operation_id: envelope.operation_id, kind: 'stack.batch', status: 'committed', recorded: true,
+      result: { act: 'stack.aside', topic_id: 't-topic', changed: true, changes: envelope.args.targets, cleared_new } };
+  } };
+  f.setMenu.show = (session, items, label) => f.shown.push({ items, label });
+  f.setMenu.copy = (session, links) => f.copied = links;
+  await f.setMenu.open(f.row, null);
+  assert.equal(f.shown[0].label, '3 files selected');
+  assert.deepEqual(f.shown[0].items.map(item => item.label), ['Copy links', 'Archive 2 dossiers']);
+  f.shown[0].items[0].act();
+  assert.deepEqual(f.copied.map(url => [...new URL(url).searchParams]), [
+    [['image', f.ids[0]], ['message', 'm-source-0']],
+    [['topic', 't-topic'], ['message', 'm-source-1']],
+    [['topic', 't-topic'], ['message', 'm-source-2']],
+  ]);
+  assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.calls[1][1], { topic_id: 't-topic', audience: 'all', direction: 'before', limit: 1 });
+  await f.shown[0].items[1].act();
+  assert.deepEqual(finished, [], 'an unconfirmed boundary leaves local reading alone');
+  await f.notices.at(-1).button.act();
+  assert.deepEqual(requests[0], requests[1]);
+  assert.deepEqual(captured, [['m-root', 15], ['m-other', 15]]);
+  assert.deepEqual(finished, ['m-root', 'm-other']);
+});
+
+test('246 a file set accepts 100 distinct targets and refuses 101 before reading or sending', async () => {
+  for (const size of [100, 101]) {
+    const f = setMenuFixture(size), sent = [];
+    f.selection.section = 'images';
+    const targets = f.ids.map(message_id => ({ message_id, revision: 0, through: 100 }));
+    f.setMenu.readFiles = async () => {
+      f.calls.push('read');
+      return { unavailable: [], targets, links: [] };
+    };
+    f.setMenu.show = (session, items) => f.shown.push({ session, items });
+    f.setMenu.send = async (_handles, operation) => sent.push(operation.args.targets);
+    await f.setMenu.open(f.row, null);
+    if (size === 100) {
+      assert.equal(f.calls.length, 1);
+      await f.shown[0].items.find(item => item.key === 'archive').act();
+      assert.deepEqual(sent, [targets]);
+    } else {
+      assert.deepEqual([f.calls.length, f.shown.length, f.listeners.size], [0, 0, 0]);
+      await f.setMenu.batch({ handles: f.handles, current: () => true }, 'stack.aside', { clear_new: true }, targets, 'archive');
+      assert.deepEqual(sent, []);
+    }
   }
 });

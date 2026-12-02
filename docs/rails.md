@@ -314,6 +314,11 @@ the same menu on each surface.
   verified bytes through the message and starts a download. Clicking a
   displayed thumbnail opens its image in a new tab (item 651, docs/images.md).
   Return on the containing image link still opens that message in place.
+  The selected-files menu can copy the image links and the source links for
+  PDFs and downloads. Archive counts each eligible source dossier once, even
+  when several selected files belong to it. Core checks the dossier's
+  placement revision and clears New through the observed topic boundary
+  for those dossiers. The archive batch has one Undo in feed history.
 - **Skills and tools** come from `topic_tools` (the tools linked to this
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).

@@ -216,7 +216,7 @@ export class ThingsRail {
       host: this.host, selection: this.dossierSelection, handles: () => this.handles,
     });
     this.host.addEventListener('dossier-set-menu', event => {
-      if (!this.dossierSelection.dossierSet && this.dossierSelection.section !== 'notebook') return;
+      if (!this.dossierSelection.dossierSet && !['notebook', 'images'].includes(this.dossierSelection.section)) return;
       event.preventDefault();
       this.dossierSetMenu.open(event.target, event.detail.at);
     });
@@ -445,6 +445,7 @@ export class ThingsRail {
     if (action === 'undo') {
       if (!this.dossierSelection?.has(row.el)) return false;
       if (this.dossierSelection.section === 'notebook') return this.handles?.undoNotebookBatch?.() ?? false;
+      if (this.dossierSelection.section === 'images') return this.handles?.undoFileBatch?.() ?? false;
       if (!this.dossierSelection.dossierSet) return false;
       return this.handles?.undoFeed?.() ?? false;
     }
@@ -906,6 +907,7 @@ export class ThingsRail {
           element(doc, 'span', { className: 'file-name' }, name.replace(/\.pdf$/i, '')));
         link.setAttribute('aria-label', name);
         link.dataset.railFile = attachment.id;
+        link.railFile = image;
         const current = () => link.isConnected && this.handles === handles &&
           handles.current?.() !== false && handles.readable?.() !== false;
         let last;
@@ -934,6 +936,7 @@ export class ThingsRail {
           element(doc, 'span', { className: 'file-name' }, name));
         link.className = 'thumb file-tile'; link.title = name;
         link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
+        link.railFile = image;
         return link;
       }
       const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;

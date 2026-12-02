@@ -5329,7 +5329,8 @@ async function initialize() {
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
-    undoNotebookBatch: () => stackFeed?.undoNotebookBatch(),
+    undoNotebookBatch: () => stackFeed?.undoBatch('memory.batch'),
+    undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) });
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.

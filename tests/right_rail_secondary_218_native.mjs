@@ -991,6 +991,122 @@ try {
     await sheet.waitFor({ state: 'detached' });
     report.observations.push({ surface: 'Dossier selection', gesture: 'click, range keys, redraw, menu Escape, Archived restore' });
   }
+  {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await start();
+    const rail = page.locator('#things'), files = rail.locator('a:is([data-rail-image],[data-rail-file])');
+    const chosen = rail.locator('a:is([data-rail-image],[data-rail-file])[aria-selected=true]');
+    const foldSource = await post('Earlier feed fold for file archive Undo');
+    const foldCard = page.locator(`#messages .message-card[data-id="${foldSource.message_id}"]`);
+    const notice = rail.locator('.dossier-set-notice');
+    const shared = await post('Image in the dossier', {
+      attachments: [{ name: '246-snapshot.png', image: 'screen.png' }],
+    });
+    const replyFile = await post('PDF on a reply in the same dossier', { reply_to: shared.message_id,
+      reply_without_quote: 'This fixture reply carries a PDF.',
+      attachments: [{ name: '246-field-guide.pdf', pdf: '%PDF-1.4\n%%EOF\n' }],
+    });
+    const download = await post('A file from another dossier', {
+      attachments: [{ name: '246-walk-notes.txt', text: 'A plain download.' }],
+    });
+    const photo = rail.locator('a[data-rail-image][title*="246-snapshot.png"]');
+    const pdf = rail.getByRole('treeitem', { name: '246-field-guide.pdf', exact: true });
+    const textFile = rail.getByRole('treeitem', { name: '246-walk-notes.txt', exact: true });
+    const fileKey = row => row.getAttribute('data-rail-image').then(id => id ?? row.getAttribute('data-rail-file'));
+    const readFold = async () => (await view('topic_messages', { message_ids: [foldSource.message_id] })).items[0].acts.folded;
+    const readPosition = async id => (await view('topic_messages', { message_ids: [id] })).items[0].stack_position;
+    const picked = await Promise.all([photo, pdf, textFile].map(async row => {
+      await row.waitFor();
+      return fileKey(row);
+    }));
+    const openFileSet = async anchor => {
+      if (await chosen.count()) {
+        await chosen.first().focus();
+        await page.keyboard.press('Escape');
+      }
+      await files.first().focus();
+      await page.keyboard.press('Shift+ArrowDown');
+      for (const row of [photo, pdf, textFile]) {
+        if (await row.getAttribute('aria-selected') !== 'true') await row.click({ modifiers: ['Meta'] });
+      }
+      const selectedIds = await chosen.evaluateAll(nodes => nodes.map(row => row.dataset.railImage ?? row.dataset.railFile));
+      for (const id of selectedIds) if (!picked.includes(id)) {
+        await rail.locator(`a:is([data-rail-image="${id}"],[data-rail-file="${id}"])`).click({ modifiers: ['Meta'] });
+      }
+      assert.equal(await chosen.count(), 3);
+      await anchor.focus();
+      await page.keyboard.press('Shift+F10');
+      await menu.getByText('3 files selected', { exact: true }).waitFor();
+      await menu.getByRole('menuitem', { name: 'Archive 2 dossiers', exact: true }).waitFor();
+    };
+    await openFileSet(pdf);
+    await menu.getByRole('menuitem', { name: 'Copy links', exact: true }).click();
+    const copied = (await page.evaluate(() => window.copiedDossierLinks)).split('\n').map(url => new URL(url).searchParams);
+    assert.equal(copied.length, 3);
+    assert.equal(copied.find(link => link.has('image')).get('image'), picked[0]);
+    assert.equal(copied.filter(link => link.get('message') === shared.message_id).length, 1);
+    assert.equal(copied.filter(link => link.get('message') === replyFile.message_id).length, 1);
+    assert.equal(copied.filter(link => link.get('message') === download.message_id).length, 1);
+
+    for (const keyboard of [true, false]) {
+      await foldCard.focus();
+      await commandAfter(() => page.keyboard.press('x'), request => request.kind === 'message.fold');
+      const before = (await view('topic_messages', { direction: 'before', limit: 1 })).items[0].seq;
+      await openFileSet(keyboard ? textFile : photo);
+      if (keyboard) await post('Reply after the file archive menu captured its boundary', {
+        reply_to: shared.message_id, sender: 'fixture-notebook-agent', read: false,
+        reply_without_quote: 'This fixture reply arrives after the menu opened.',
+      });
+      const archivedFiles = await commandAfter(() => menu.getByRole('menuitem', { name: 'Archive 2 dossiers', exact: true }).click(),
+        request => request.kind === 'stack.batch' && request.args.act === 'stack.aside');
+      assert.deepEqual(new Set(archivedFiles.request.args.targets.map(target => target.message_id)),
+        new Set([shared.message_id, download.message_id]));
+      assert.equal(archivedFiles.request.args.clear_new, true);
+      assert.ok(archivedFiles.request.args.targets.every(target => target.through === before));
+      const position = await readPosition(shared.message_id);
+      assert.equal(position.through, before);
+      assert.equal(position.below, !keyboard, 'a visible reply after the observed boundary stays above More');
+      assert.equal((await readPosition(download.message_id)).below, true);
+      if (keyboard) await photo.focus();
+      const restored = await commandAfter(() => keyboard ? page.keyboard.press('Meta+z')
+        : notice.getByRole('button', { name: 'Undo', exact: true }).click(),
+      request => ['stack.batch_undo', 'message.fold'].includes(request.kind));
+      assert.equal(restored.request.kind, 'stack.batch_undo');
+      assert.equal(restored.request.target.operation_id, archivedFiles.request.operation_id);
+      assert.equal(await readFold(), true);
+      assert.equal((await readPosition(shared.message_id)).below, false);
+      assert.equal((await readPosition(download.message_id)).below, false);
+      await foldCard.focus();
+      await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
+      assert.equal(await readFold(), false);
+      report.observations.push({ surface: 'Selected files', gesture: keyboard ? 'Command-Z' : 'Undo button',
+        targets: 2, files: 3, nextFeedUndo: 'earlier fold' });
+    }
+    if (engine === 'chromium') {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        if (width === 390) await page.locator('#things-open').click();
+        await openFileSet(pdf);
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          await page.evaluate(light => {
+            if (light) document.documentElement.dataset.look = 'paper';
+            else delete document.documentElement.dataset.look;
+          }, colorScheme === 'light');
+          await page.screenshot({ path: `${output}/files-menu-${width}-${colorScheme}.png` });
+        }
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    if (await chosen.count()) {
+      await chosen.first().focus();
+      await page.keyboard.press('Escape');
+    }
+    assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners);
+  }
   // Native context menus can capture subsequent pointer input. Run this case last.
   if (!report.observations.some(entry => entry.error)) {
     await page.setViewportSize({ width: 1440, height: 1000 });
