@@ -10,6 +10,7 @@ import { DossierHeads } from '../web/stack-order.mjs';
 import { arrangeStacks, stackState } from '../web/reply-stacks.mjs';
 import { cardIn, paintFoldWords } from '../web/fold.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
+import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
 import { revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
 import { dropCardImages } from '../web/card-images.mjs';
 import { paintWithdrawal, withdrawalItem, Withdrawals } from '../web/question-withdrawal.mjs';
@@ -110,7 +111,7 @@ function cardEnvironment(t, { views, heads = null, entries = new Map(), registry
     questionStates: null, topicUnavailable: false, authorityReviewPending: () => false,
     feedMessages: () => heads?.messages(views.messages) ?? views.messages,
     cardIn, clearVisitNew() {}, paintFoldWords, paintAwaiting() {}, paintReactions() {},
-    questionOf, questionPill, paintAuthor, displayActor: id => id, marks: null, wasEdited, carriesOf, paintWithdrawal, paintRemoval,
+    questionOf, questionPill, paintAuthor, delegationLabel, messageWriter, displayActor: id => id, marks: null, wasEdited, carriesOf, paintWithdrawal, paintRemoval,
     here: null, stackFeed: null, messageUpdateHost, messageUpdateActivity: () => null, updateContext: () => ({}),
     visitNew: null, paintVisitNew() {}, cardObserver: null, middleObserver: null, seenEntries: new Map(), halfShown: new Set(), atMiddle: new Set(),
     menu: { paint() { counts.menu++; } },

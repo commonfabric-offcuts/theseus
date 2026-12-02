@@ -1,3 +1,4 @@
+import { creditedActor } from './message-attribution.mjs';
 // Pipeline records determine the order and the item numbers. The extra legs
 // through Preview and Audit are the canvas path for a recorded Review.
 const SPEED = 4;
@@ -261,7 +262,7 @@ export class WorkRun {
         if (leg.writing?.kind === 'message') {
           leg.destinations = [...new Set(leg.writing.addressees.map(this.stationFor))];
         } else if (leg.writing?.kind === 'dossier') {
-          leg.from = this.stationFor(leg.writing.by);
+          leg.from = this.stationFor(creditedActor(leg.writing));
         }
         if (leg.flash === 'audit') this.flash = { at: 'audit', remaining: 560 };
         this.active = { ...leg, elapsed: 0, duration: leg.ms / (this.mode === 'replay' ? SPEED : 1) };

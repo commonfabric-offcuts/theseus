@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
+import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
 import { revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, questionPill } from '../web/question-state.mjs';
 import { paintWithdrawal } from '../web/question-withdrawal.mjs';
@@ -34,7 +35,7 @@ function fixture(t, state = 'superseded') {
   // Only unrelated page ports are stood in for. The cache and question
   // projection/pill construction are their actual imported owners.
   const ports = { document: doc, messageEntries: new Map([[item.id, card]]), cardIn: entry => entry, messageUpdateHost, cardScroll: null, revisionOf, messageChanges: null, toggleMessageChanges() {},
-    rememberActorHistory, historicalActors: new Map(), paintAuthor, displayActor: id => id, marks: null, wasEdited, carriesOf, paintWithdrawal, paintRemoval,
+    rememberActorHistory, historicalActors: new Map(), paintAuthor, delegationLabel, messageWriter, displayActor: id => id, marks: null, wasEdited, carriesOf, paintWithdrawal, paintRemoval,
     questionOf, questionPill, bootstrap: { actor: 'viewer' }, here: null,
     stackFeed: { paintStar(line) {
       if (!line.querySelector('.star-witness')) { const star = doc.createElement('span'); star.className = 'star-witness'; star.textContent = 'Star'; line.append(star); }

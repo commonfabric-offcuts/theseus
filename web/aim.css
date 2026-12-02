@@ -1894,3 +1894,17 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 :root .topic-dossier-gap{display:block;align-self:center;margin:.4rem auto .8rem;padding:.4rem .65rem;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:.35rem}
 @media(hover:hover){:root .topic-dossier-gap:hover{background:var(--row-hover);border-color:var(--muted)}}
 :root .topic-dossier-gap:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+
+.delegated-for {
+  display: inline-block;
+  margin-inline-start: .25em;
+  padding: .05em .45em;
+  border: 1px solid var(--line);
+  border-radius: 1em;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: .8em;
+  font-weight: normal;
+  white-space: nowrap;
+}
