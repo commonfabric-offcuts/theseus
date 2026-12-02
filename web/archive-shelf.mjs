@@ -338,15 +338,17 @@ export class ArchiveShelf {
       lostFocus ||= replica.parentElement.contains(active);
       replica.parentElement.remove(); this.replicas.delete(id); this.stacks.delete(id);
     }
-    if (lostFocus && (!this.doc.activeElement || this.doc.activeElement === this.doc.body)) {
-      (this.row.querySelector('.shelf-dossier') ?? this.trash?.summary)?.focus({ preventScroll: true });
-    }
-    // Its replica gone from the shelf (brought back elsewhere), its menu goes too.
+    // A disappeared replica can hold focus directly or through its menu.
     if (this.menuOn && !this.menuOn.isConnected) {
-      const held = this.doc.activeElement?.closest?.('.message-menu-list');
+      const held = active?.closest?.('.message-menu-list');
       this.closeMenu?.(false);
-      // The menu held the focus: it goes to the shelf's first replica, or wherever the page puts it next.
-      if (held && !held.isConnected && (!this.doc.activeElement || this.doc.activeElement === this.doc.body)) this.row.querySelector('.shelf-dossier')?.focus({ preventScroll: true });
+      lostFocus ||= held && !held.isConnected;
+    }
+    if (lostFocus && (!this.doc.activeElement || this.doc.activeElement === this.doc.body)) {
+      const tag = this.tagSelection?.picked();
+      const fallback = tag ? this.tagPanel?.querySelector('.tag-switch[aria-pressed=true]') ??
+        this.root.parentElement?.querySelector('.rail-tag-clear') : this.trash?.summary;
+      (this.row.querySelector('.shelf-dossier') ?? fallback)?.focus({ preventScroll: true });
     }
     this.list = list; this.paintPaging(); this.update(notify);
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
