@@ -33138,6 +33138,20 @@
    "check": {
     "python": "test_workspace_team_holds_279.py"
    }
+  },
+  {
+   "item": 298,
+   "act": "An agent cannot gain authority over another agent's prompt by inviting it.",
+   "break": [
+    [
+     "aim_next/agent_prompts.py",
+     "inviter.id=i.inviter_id AND inviter.kind='human'",
+     "inviter.id=i.inviter_id"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_prompt_298.py"
+   }
   }
  ]
 }

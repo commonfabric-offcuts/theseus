@@ -84,7 +84,7 @@ from .workspace_links import WorkspaceLinks, LINK_SCHEMA
 from .piece_clock import PieceClock
 from .search import Search
 from .search_index import SEARCH_FRESH
-from .agent_prompts import PROMPT_SCHEMA
+from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
 SCHEMA_VERSION = "81"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -224,7 +224,7 @@ from .team import Team
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentPrompts):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -429,6 +429,10 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         return self._receipt(envelope, "rejected", recorded, error=error)
 
     def command(self, actor, envelope):
+        if isinstance(envelope, dict) and envelope.get('kind') == 'agent_prompt.save':
+            args = envelope.get('args')
+            if isinstance(args, dict) and set(args) == {'seat_file'} and args['seat_file'] is True:
+                return self._import_seat_prompt(actor, envelope)
         return self._execute_command(actor, envelope)
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
