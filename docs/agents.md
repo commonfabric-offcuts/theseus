@@ -697,6 +697,9 @@ The paired operations carry `for_actor` and `for_workspace`; all existing
 authority, draft revision and reservation checks still apply. Delegated commands have a separate journal namespace keyed by the bound writer
 and its operation identity. The writer's `retry` and `reconcile` read their original receipt using the exact saved
 request fingerprint, even after a revocation. A new act needs a current grant.
+When delegated piece start initializes the clock, the lane and forecast
+events keep the agent writer and the operation journal key. Their source
+messages must be readable by the writer in the outcome.
 
 After both delegated-command slices are running, an operator can opt in on
 the executing Core process with `THESEUS_DELEGATED_ACTS=1`. The flag is

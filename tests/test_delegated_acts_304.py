@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import time
 from types import SimpleNamespace
 import uuid
 from unittest.mock import patch
@@ -191,6 +192,45 @@ class DelegatedAct(posting.DelegatedPost):
                          [('owner', 'agent-a'), ('owner', 'agent-a')])
         view = self.store.view('agent-b', 'pipeline', {'workspace_id': 'w1'})['pieces'][0]
         self.assertEqual((view['stage']['entered_by'], view['stage']['writer_id']), ('owner', 'agent-a'))
+
+    @patch.object(delegation, 'ENABLED', True)
+    def test_initial_clock_reads_the_writer_and_the_journal_entry(self):
+        self.allow()
+        workspace = {'workspace_id': 'w1'}
+        self.commit(self.command('pipeline.configure', {'enabled': True}, workspace))
+        self.commit(self.command('pipeline.stages_set',
+                                 {'stages': [{'stage_id': 'build', 'name': 'Build'}]}, workspace,
+                                 {'pipeline_revision': 1}))
+        from test_build_topics import BuildTopicsCase
+        self.committed = self.commit
+        BuildTopicsCase.topic(self, 'clock-work', 'The initial estimate')
+        filed = self.commit(self.command('pipeline.item_add',
+                                        {'title': 'Verify the initial estimate', 'section': 'now', 'size': 'medium',
+                                         'sources': [{'note': 'Exercise the initial piece clock'}]}, workspace))
+        note = self.commit(self.command('message.post', {'body': 'I expect this build in forty minutes.'},
+                                        {'topic_id': 't1'}, actor='agent-a'))
+        source = {'kind': 'message', 'id': note['message_id'], 'revision': 1}
+        forecast = {'kind': 'forecast', 'id': 'estimate', 'milestone': 'live', 'anchor': 'build',
+                    'deadline_ms': int(time.time() * 1000) + 2400000,
+                    'reason': 'Initial estimate', 'source': source}
+        start = self.request('clock-start', 'pipeline.piece_start', numbers=[filed['number']],
+                             stage_id='build', topic_id='clock-work',
+                             clock={'lane': 'agent-a', 'work_class': 'core',
+                                    'source': source, 'forecasts': [forecast]})
+        start['target'] = workspace
+        reply = self.store.command('agent-a', start)
+        piece = self.commit(reply)['piece_id']
+        record = self.store.view('agent-b', 'pipeline_clock', {'piece_id': piece})['record']
+        self.assertEqual([event['kind'] for event in record['events']], ['lane', 'forecast'])
+        for event in record['events']:
+            self.assertEqual((event['by'], event.get('writer_id')), ('owner', 'agent-a'))
+            journal = self.sql('SELECT writer_id,outcome FROM operations WHERE actor_id=? AND id=?',
+                               (event['by'], event['operation_id']))
+            self.assertEqual(len(journal), 1)
+            writer, outcome = journal[0]
+            self.assertEqual((writer, json.loads(outcome)), ('agent-a', reply))
+        self.assertEqual(record['lanes'][0]['writer_id'], 'agent-a')
+        self.assertEqual(record['forecasts'][0]['revisions'][0]['writer_id'], 'agent-a')
 
 
 @own_cases
