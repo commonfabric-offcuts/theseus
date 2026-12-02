@@ -13,6 +13,19 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Health says what the passkey helper checks and what each problem means', () => {
+  const unusable = "The passkey helper isn't working, so no one can sign in or make a passkey from another device.";
+  for (const [status, summary] of [['ready', 'Ready · webauthn 3.0.1'], ['missing', 'Not installed'],
+    ['invalid-pin', 'Wrong version installed'], ['wrong-version', 'Wrong version installed'], ['invalid-reply', 'Not answering'],
+    ['refused', 'Not answering'], ['timeout', 'Not answering'], ['unavailable', 'Not answering']]) {
+    const current = answer({ passkey_helper: { status, version: '3.0.1' } });
+    assert.deepEqual(healthProblems(current), status === 'ready' ? [] : [unusable]);
+    const row = healthLines(current).find(line => line.key === 'passkey-helper');
+    assert.deepEqual(row, { group: 'Theseus', key: 'passkey-helper', label: 'Passkey helper', summary, bad: status !== 'ready',
+      details: ['It checks each passkey sign-in from a phone or another computer.', 'To fix it, follow docs/passkey-helper.md.'] });
+  }
+});
+
 test('Health shows the release age and puts Core\'s gap warning under Needs attention', () => {
   const age = minutes => ({ release: 168, deployed_ms: NOW - minutes * MIN, items: [212], minutes_since: minutes });
   const recent = answer({ release: age(39) });

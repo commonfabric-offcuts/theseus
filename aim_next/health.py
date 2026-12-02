@@ -1100,5 +1100,9 @@ def report_lines(answer, at):
             ", ".join(str(item) for item in release["items"]) or "no pipeline item"))
     else:
         lines.append("Latest release: none recorded")
+    helper = answer.get("passkey_helper")
+    if helper:
+        state = "ready (webauthn %s)" % helper["version"] if helper["status"] == "ready" else helper["status"].replace("-", " ")
+        lines.append("Passkey helper: %s." % state)
     lines.append("Database version %s; read%s." % (answer.get("schema_version"), when(answer.get("read_ms"), "at")))
     return lines
