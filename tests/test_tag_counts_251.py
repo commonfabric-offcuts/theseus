@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from aim_next.migrations import MigrationError, migrate
+from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 
 
@@ -30,10 +31,11 @@ class TagCountsTest(ReaderCase):
         self.assertEqual(self.sql("SELECT dossier_count,holding_count,shown_count FROM tag_names"), [(1, 2, 1)])
         self.assertEqual(self.sql("SELECT * FROM target_tags ORDER BY target_id"), assignments)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
-        self.assertEqual(self.read("dossier_tag_names", workspace_id="w1")["items"][0]["shown_count"], 1)
         self.assertEqual(migrate(self.path, "test-instance", self.binding, "84")["schema_version"], "84")
         self.assertEqual(self.sql("SELECT * FROM tag_names"), names)
         self.assertEqual(self.sql("SELECT * FROM target_tags ORDER BY target_id"), assignments)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, SCHEMA_VERSION)["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(self.read("dossier_tag_names", workspace_id="w1")["items"][0]["shown_count"], 1)
 
     def test_link_counts_once_in_outcome_and_in_each_readable_topic(self):
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": "t2", "title": "Second",
