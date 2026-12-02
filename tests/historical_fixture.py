@@ -82,6 +82,13 @@ def pre_retirement_delivery_rows(sql):
                "request_id,answer_id,retraction_id FROM deliveries ORDER BY rowid")
 
 
+def pre_delegation_message_rows(sql):
+    """Snapshot the message columns shared with schemas before 84."""
+    return sql("SELECT seq,id,topic_id,author_id,body,attachments,quotes,addressees,"
+               "reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead "
+               "FROM messages ORDER BY seq")
+
+
 def _rebuild_table(db, name, sql, version):
     scratch = '__historical_fixture_copy'
     match = _OBJECT.match(sql)

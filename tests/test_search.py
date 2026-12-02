@@ -18,7 +18,7 @@ from aim_next.search_index import SEARCH_UP
 from aim_next.search_tags import tagged_candidates, word_suggestion
 from aim_next.server import create_server
 from reader_fixture import ReaderCase
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import pre_delegation_message_rows, untimed_operation_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -291,13 +291,13 @@ class SearchCase(ReaderCase):
         root = self.post('Oldwisteria')
         self.committed(self.command('message.edit', {'body': 'Newwisteria'},
                                     target={'message_id': root}, expected={'message_revision': 1}))
-        messages = self.sql('SELECT * FROM messages ORDER BY seq')
+        messages = pre_delegation_message_rows(self.sql)
         revisions = self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision')
         previous = next(before for before, _, up, _, _ in STEPS if up is SEARCH_UP)
         untimed_operation_fixture(self.path)
         self.assertTrue(migrate(self.path, 'test-instance', self.binding, previous)['migrated'])
         self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name GLOB 'search_*'"), [])
-        self.assertEqual(self.sql('SELECT * FROM messages ORDER BY seq'), messages)
+        self.assertEqual(pre_delegation_message_rows(self.sql), messages)
         self.assertEqual(self.sql('SELECT * FROM message_revisions ORDER BY message_id,revision'), revisions)
         # Query through the current reader after the search index is rebuilt.
         self.assertTrue(migrate(self.path, 'test-instance', self.binding)['migrated'])
