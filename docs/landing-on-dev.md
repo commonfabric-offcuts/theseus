@@ -154,7 +154,10 @@ be the control when its tested tree and comparison inputs match.
 
 Use `--freeze-lookahead` with the proposed predecessor commit and tree in
 the admission preflight to collect the Dev source and approval facts for a
-judged candidate. The report's freeze is just the input to the controller.
+judged candidate. The report's freeze is an input to the controller.
+Use `--verify-lookahead REPORT` on the rebuilt candidate to compare those
+facts against live. This read-only check leaves protected Verdict publication
+to the controller.
 
 On the actual Dev branch, the protected controller rebuilds the candidate
 and records a fresh branch Verdict for the original producer evidence. The

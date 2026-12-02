@@ -55,8 +55,10 @@ def local_git(repo, *args):
 
 
 def preflight(deployment, config, repo, candidate, planned, *, predecessor=None, predecessor_tree=None,
-              freeze_lookahead=False):
+              freeze_lookahead=False, frozen_lookahead=None):
     guard = deployment.gauntlet_admission
+    check_lookahead = frozen_lookahead is not None
+    protected_lookahead = freeze_lookahead or check_lookahead
     report = {'status': 'refused', 'refusal': None, 'live_commit': None,
               'predecessor_kind': 'live' if predecessor is None else 'lookahead',
               'predecessor_commit': predecessor, 'candidate_commit': candidate,
@@ -101,6 +103,8 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
                 'A lookahead predecessor needs its expected full tree')
         require(not freeze_lookahead or predecessor is not None,
                 'A protected lookahead freeze needs a proposed predecessor')
+        require(not check_lookahead or predecessor is None,
+                'Protected lookahead verification uses the actual live predecessor')
         report['predecessor_tree'] = git('rev-parse', '--verify', base + '^{tree}')
         report['candidate_tree'] = git('rev-parse', '--verify', candidate + '^{tree}')
         require(predecessor_tree is None or report['predecessor_tree'] == predecessor_tree,
@@ -116,7 +120,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
 
         paths = guard.source_diff(repo, base, candidate, run=lambda argv: local_git(repo, *argv[3:]))
         guarded = report['guarded_paths'] = guard.train.guarded(paths)
-        require(not freeze_lookahead or guarded, 'Ordinary carries use the ordinary preflight')
+        require(not protected_lookahead or guarded, 'Ordinary carries use the ordinary preflight')
         records = []
         fmt = '--format=%H%x1f%(trailers:key=Pipeline,valueonly,separator=%x1d)'
         for record in git('log', '-z', fmt, base + '..' + candidate).split('\0'):
@@ -166,21 +170,25 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
             report['protected_verdict'] = 'would read with producer context'
     except read_errors as error:
         report['snapshot_refusal'] = str(error)
-        if freeze_lookahead:
+        if protected_lookahead:
             report.update(status='refused', refusal=str(error))
         return report
 
-    if len(items) > 1 or blocked or freeze_lookahead:
+    if len(items) > 1 or blocked or protected_lookahead:
         try:
             report['verified_sources'] = guard._sources(config, pieces, waiting, items, candidate,
                                                         read, git, parents[2])
-            if freeze_lookahead:
+            if protected_lookahead:
                 require(items == set(planned), 'Protected lookahead ranges must match the planned items')
-                report['freeze'] = guard.lookahead_facts(repo, config.release_branch, candidate,
-                                                         report['verified_sources'])
+                observed = guard.lookahead_facts(repo, config.release_branch, candidate, report['verified_sources'])
+                if check_lookahead:
+                    guard.verify_lookahead_facts(frozen_lookahead, observed)
+                    report['freeze_matches'] = True
+                else:
+                    report['freeze'] = observed
         except read_errors as error:
             report['source_refusal'] = str(error)
-            if freeze_lookahead:
+            if protected_lookahead:
                 report.update(status='refused', refusal=str(error))
     return report
 
@@ -194,8 +202,11 @@ def main(argv=None):
     parser.add_argument('--repo', type=Path, required=True, help='checkout already containing the proposed merge')
     parser.add_argument('--predecessor', help='full commit expected before a lookahead landing')
     parser.add_argument('--predecessor-tree', help='full expected tree of the predecessor')
-    parser.add_argument('--freeze-lookahead', action='store_true',
-                        help='record the Dev source and approval facts for a protected lookahead')
+    lookahead = parser.add_mutually_exclusive_group()
+    lookahead.add_argument('--freeze-lookahead', action='store_true',
+                           help='record the Dev source and approval facts for a protected lookahead')
+    lookahead.add_argument('--verify-lookahead', type=Path, metavar='REPORT',
+                           help='compare a saved source freeze against actual Dev without issuing a Verdict')
     options = parser.parse_args(argv)
     try:
         deployment = installed_deployment(options.guard)
@@ -203,9 +214,13 @@ def main(argv=None):
             config = deployment.load_config(options.config)
         except deployment.Refused as error:
             raise Refused(str(error)) from error
+        frozen = None
+        if options.verify_lookahead is not None:
+            frozen = json.loads(options.verify_lookahead.read_text())['freeze']
+            require(isinstance(frozen, dict), 'The protected lookahead report lacks freeze facts')
         answer = preflight(deployment, config, options.repo.resolve(), options.candidate, options.item,
                            predecessor=options.predecessor, predecessor_tree=options.predecessor_tree,
-                           freeze_lookahead=options.freeze_lookahead)
+                           freeze_lookahead=options.freeze_lookahead, frozen_lookahead=frozen)
     except (Refused, OSError, ValueError, TypeError, KeyError, AttributeError, ImportError) as error:
         answer = {'status': 'refused', 'refusal': str(error)}
     print(json.dumps(answer, indent=2, sort_keys=True))

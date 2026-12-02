@@ -311,6 +311,14 @@ def lookahead_facts(repo, branch, candidate, sources):
         raise Refused('Could not read protected lookahead inputs from Git') from error
 
 
+def verify_lookahead_facts(frozen, observed):
+    """Compare source facts after independently authenticating the protected record."""
+    require(isinstance(frozen, dict) and frozen.keys() == observed.keys(),
+            'The protected lookahead freeze record is incomplete')
+    for key, value in observed.items():
+        require(frozen[key] == value, 'The protected lookahead ' + key + ' changed')
+
+
 def admit(config, candidate, run, *, started_landing=False, producer=None, github=None):
     producer = producer_selectors(producer)
     require(isinstance(candidate, str) and SHA.fullmatch(candidate), 'Admission names the full candidate commit')

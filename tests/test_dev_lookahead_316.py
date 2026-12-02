@@ -56,6 +56,8 @@ class DevLookaheadFacts(unittest.TestCase):
         self.assertNotEqual(frozen, actual)
         early = self.facts(frozen)
         self.assertEqual(early, self.facts(actual))
+        self.assertTrue(hasattr(gauntlet_admission, 'verify_lookahead_facts'), 'protected lookahead verification is missing')
+        gauntlet_admission.verify_lookahead_facts(early, self.facts(actual))
         self.assertEqual(early['predecessor']['schema'], '83')
         self.assertEqual(early['candidate_tree'], self.source_tree)
         self.assertEqual(early['source_head'], self.source)
@@ -68,6 +70,8 @@ class DevLookaheadFacts(unittest.TestCase):
         self.git('commit', '-qm', 'Changed predecessor input')
         changed = self.merge(self.git('rev-parse', 'HEAD'), 'Changed release')
         self.assertNotEqual(self.facts(frozen), self.facts(changed))
+        with self.assertRaisesRegex(gauntlet_admission.Refused, 'predecessor'):
+            gauntlet_admission.verify_lookahead_facts(self.facts(frozen), self.facts(changed))
         with self.assertRaisesRegex(gauntlet_admission.Refused, 'Dev release branch'):
             self.facts(frozen, branch='release/live73')
 
@@ -75,3 +79,5 @@ class DevLookaheadFacts(unittest.TestCase):
         merge = self.merge(self.base, 'Predicted release')
         updated = dict(self.sources[0], approval={'by': 'audit', 'at_ms': 11, 'seq': 16})
         self.assertNotEqual(self.facts(merge), self.facts(merge, sources=[updated]))
+        with self.assertRaisesRegex(gauntlet_admission.Refused, 'sources'):
+            gauntlet_admission.verify_lookahead_facts(self.facts(merge), self.facts(merge, sources=[updated]))
