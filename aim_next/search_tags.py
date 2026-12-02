@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .contract import READABLE
 from .dossier_tags import NAME_LENGTH, TOPIC_TAG_USED, _normalize, _prefix_end, topic_tag_count
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .whispers import VISIBLE
 
 
@@ -107,6 +108,67 @@ def tagged_candidates(db, params, limit):
         query += ' AND g.topic_id=:topic'
     rows = db.execute(query + ' LIMIT :tag_limit', dict(params, tag_limit=limit + 1)).fetchall()
     return [row[0] for row in rows[:limit]], len(rows) > limit
+
+
+# These are readable source identities, not FTS hits. Bound them before
+# touching the search documents. File candidates use the tagged topic and
+# choose one eligible message carrier before deduplicating by attachment.
+_RESOURCE_SCOPES = {
+    'page': (
+        "SELECT g.target_id,'page',i.id,t.id,'' {source}"
+        " CROSS JOIN memory_items i ON i.id=g.target_id AND i.scope_kind='topic' AND i.scope_id=t.id"
+        " JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision"
+        " WHERE {tag} AND r.deleted=0 AND " + READABLE
+    ),
+    'file': (
+        "SELECT g.target_id,'message',m.id,t.id,g.target_id {source}"
+        " CROSS JOIN media_intents i ON i.id=g.target_id"
+        " CROSS JOIN messages m ON m.seq=(SELECT m.seq FROM message_file_carriers carrier"
+        " CROSS JOIN messages m ON m.id=carrier.message_id"
+        " WHERE carrier.media_id=g.target_id AND carrier.topic_id=t.id AND m.topic_id=t.id AND "
+        + FILE_CARRIER_VISIBLE + " ORDER BY m.seq DESC LIMIT 1)"
+        " WHERE {tag} AND " + READABLE + " AND " + FILE_AVAILABLE
+    ),
+    'link': (
+        "SELECT g.target_id,'link',g.target_id,w.id,'' {source}"
+        " CROSS JOIN workspace_links l ON l.seq=CAST(g.target_id AS INTEGER) AND l.workspace_id=w.id"
+        " WHERE {tag} AND l.removed=0 AND (w.owner_id=:actor OR EXISTS"
+        " (SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))"
+        # Link writers settle applied rows to the current navigation-equivalent
+        # winner. A saved Link is shared by every readable topic in its outcome.
+    ),
+}
+
+
+def tagged_resources(db, params, limit, kinds):
+    scoped = params['workspace'] is not None
+    source = ("FROM tag_names n INDEXED BY tag_names_prefix" if scoped else
+              f"FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix")
+    workspace = ':workspace' if scoped else 's.id'
+    source += " CROSS JOIN workspaces w ON w.id=n.workspace_id"
+    name = ("n.actor_id=:actor AND n.workspace_id=" + workspace +
+            " AND n.name_key=:tag_key AND n.shown_count>0 AND n.resource_shown_count>0")
+    targets = (" CROSS JOIN resource_tags g INDEXED BY resource_tags_shown"
+               " ON g.actor_id=n.actor_id AND g.workspace_id=n.workspace_id AND g.name_key=n.name_key"
+               " AND g.target_kind=:kind AND g.state='applied'")
+    # Use a topic equality for each lookup so the index can skip other names.
+    topics = (" CROSS JOIN topics t ON t.id=:topic AND t.workspace_id=w.id" if params['topic'] is not None else
+              " CROSS JOIN topics t INDEXED BY workspace_topics ON t.workspace_id=w.id")
+    result = []
+    for kind in kinds:
+        target_scope = source + (targets + " AND g.topic_id IS NULL" if kind == 'link' else
+                                 topics + targets + " AND g.topic_id=t.id")
+        seen = set()
+        for identity, owner, source_id, scope_id, ref in db.execute(
+            _RESOURCE_SCOPES[kind].format(source=target_scope, tag=name), dict(params, kind=kind)
+        ):
+            if identity in seen:
+                continue
+            if len(result) == limit:
+                return result, True
+            seen.add(identity)
+            result.append((owner, source_id, scope_id, kind, ref))
+    return result, False
 
 
 def place_candidates(db, actor, topic, workspace, place, limit, roots):

@@ -128,7 +128,7 @@ class SearchCase(ReaderCase):
         archived = self.group('tag:Garden "celestial bluebell"', kind='archived', workspace_id='w1')
         self.assertEqual([(row['id'], row['match']['message_id'], row['archived'])
                           for row in archived['results']], [(root, joined, True)])
-        self.assertEqual(self.query('tag:Garden', kinds=('page',), workspace_id='w1')['groups'], [])
+        self.assertEqual(self.group('tag:Garden', kind='page', workspace_id='w1')['total'], 0)
         across = self.group('tag:Garden', everywhere=True)
         self.assertEqual([row['id'] for row in across['results']], [root])
 
