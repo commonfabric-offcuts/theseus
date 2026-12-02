@@ -7,8 +7,27 @@ database read lanes and command slots.
 
 Keep external access closed until Multi-user 1a passes its security tests and
 phone rehearsal. Nobody else joins the tailnet for Theseus before that gate.
-The listener introduced here refuses people requests until its session and
-sign-in routes are in place.
+Without a people session, `/` serves a sign-in document with no bearer.
+The full sign-in and setup pages are a separate slice. Public assets have no
+session data. The four JSON POST endpoints require the configured people
+Origin and have listener-wide rate limits.
+
+| Path | Request | Response |
+| --- | --- | --- |
+| `/api/auth/setup/options` | `setup_token` from the link fragment | `challenge_id` and WebAuthn `options` |
+| `/api/auth/setup/verify` | `setup_token`, `challenge_id`, `credential` | `enrolled` |
+| `/api/auth/sign-in/options` | Empty JSON object | `challenge_ticket` and WebAuthn `options` |
+| `/api/auth/sign-in/verify` | `challenge_ticket`, `credential`, optional `return` | Session cookie and a relative `location` |
+
+Sign-in can return to `/` or `/?topic=…&message=…`. The topic and optional
+message identifiers are checked without looking up either record. The session
+cookie has the `__Host-` prefix, `Path=/`, `Secure`, `HttpOnly` and `SameSite=Lax`.
+The signed-in document's bearer is specific to that cookie's session and to
+the running server. Authenticated page responses use `no-store` and `no-referrer`.
+Before admitting people, reserve the HTTPS hostname for services trusted with
+the session cookie. Browsers send host-only cookies to HTTPS ports on the same
+hostname. A separate port beside a different application on that host still
+shares the cookie boundary.
 
 When the people listener is ready, select a separate loopback port and a
 tailnet HTTPS port. Keep each existing Serve route in place. Use the HTTPS
