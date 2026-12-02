@@ -1,3 +1,4 @@
+import { WorkThroughPage } from '../web/work-through.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { arcPoint, WorkRun } from '../web/work-through-run.mjs';
@@ -235,4 +236,58 @@ test('the run counts displayed writing and distinct work without double-counting
   assert.deepEqual(run.totals, { message: 0, dossier: 0, page: 0, release: 0 });
   run.advance(80, true);
   assert.equal(run.totals.message, 1);
+});
+
+test('replay keeps the lane of each Build entry and live can show an unchanged stage with a new lane', () => {
+  const run = new WorkRun();
+  const first = { id: 'build-one', kind: 'build', ms: 1, items: [7], piece_id: 'p1', lane_actor_id: 'coder' };
+  run.receive([first], false, 0, 1);
+  run.advance(0, true);
+  assert.equal(run.positions.get(7).laneActor, 'coder');
+  run.setSnapshot([{ id: 'p1', items: [7], stage: { stage_id: 'build' } }], null, null, 1,
+    new Map([['p1', { actor_id: 'relief-coder' }]]));
+  run.advance(1, true);
+  assert.equal(run.positions.get(7).laneActor, 'relief-coder');
+  assert.equal(run.records.get('build-one').lane_actor_id, 'coder');
+
+  const rounds = new WorkRun();
+  rounds.receive([first, { ...first, id: 'build-two', ms: 2, lane_actor_id: 'relief-coder' }], false, 0, 2);
+  rounds.advance(0, true);
+  assert.equal(rounds.positions.get(7).laneActor, 'relief-coder');
+  assert.equal(rounds.records.get('build-one').lane_actor_id, 'coder');
+});
+
+test('starting the same item on a different piece replaces the replay credit', () => {
+  const run = new WorkRun();
+  run.receive([
+    { id: 'first', kind: 'build', ms: 1, items: [7], piece_id: 'p1', lane_actor_id: 'coder' },
+    { id: 'second', kind: 'build', ms: 2, items: [7], piece_id: 'p2', by: 'coordinator' },
+  ], false, 0, 1);
+  run.advance(0, true);
+  assert.deepEqual(run.positions.get(7), { at: 'build', held: false, pieceId: 'p2', laneActor: 'coordinator' });
+});
+
+test('live Build seating changes on a handoff without rewriting replay seats', () => {
+  const page = {
+    openLanes: new Map([['p1', { piece_id: 'p1', stage_id: 'build', actor_id: 'relief-coder' }]]),
+    pieceSeats: new Map(), seats: new Map(),
+    run: { mode: 'replay', positions: new Map([[7, { at: 'build', laneActor: 'coder' }]]) },
+  };
+  const show = () => Array.from(WorkThroughPage.prototype.visibleBuildSeats.call(page).keys());
+  assert.deepEqual(show(), ['coder']);
+  page.run.mode = 'live';
+  assert.deepEqual(show(), ['relief-coder']);
+  page.openLanes.clear();
+  assert.deepEqual(show(), []);
+});
+
+
+test('an unbound second Build round credits its writer', () => {
+  const run = new WorkRun();
+  run.receive([
+    { id: 'round-1', kind: 'build', ms: 1, items: [7], piece_id: 'p1', by: 'alice' },
+    { id: 'round-2', kind: 'build', ms: 2, items: [7], piece_id: 'p1', by: 'tony', writer_id: 'bob' },
+  ], false, 0, 1);
+  run.advance(0, true);
+  assert.equal(run.positions.get(7).laneActor, 'bob');
 });

@@ -28,7 +28,11 @@ export function arcPoint(from, to, progress) {
 
 function steps(event, positions) {
   const items = event.items;
-  const move = (from, to, flags = {}) => ({ from, to, items, pieceId: event.piece_id, ms: MOVE_MS, ...flags });
+  const laneActor = event.lane_actor_id ?? (event.kind === 'build' ? creditedActor(event) : null);
+  const move = (from, to, flags = {}) => ({
+    from, to, items, pieceId: event.piece_id, ms: MOVE_MS,
+    ...(to === 'build' && laneActor ? { laneActor } : {}), ...flags,
+  });
   switch (event.kind) {
     case 'filed': {
       if (event.section === 'later' || event.section === 'next') return [move('filing', event.section)];
@@ -37,7 +41,11 @@ function steps(event, positions) {
     case 'moved':
       return [move('later', 'next')];
     case 'build':
-      return [move('next', 'build', { items: items.filter(number => positions.get(number)?.at !== 'build') })];
+      return [move('next', 'build', { items: items.filter(number => {
+        const previous = positions.get(number);
+        return previous?.at !== 'build' || (event.piece_id && previous.pieceId !== event.piece_id) ||
+          (laneActor && previous.laneActor !== laneActor);
+      }) })];
     case 'review':
     case 'reviewing': {
       const toPreview = items.filter(number => !['preview', 'audit'].includes(positions.get(number)?.at));
@@ -130,7 +138,7 @@ export class WorkRun {
     this.ready ||= this.drained;
   }
 
-  setSnapshot(pieces, latestRelease, queues, revision) {
+  setSnapshot(pieces, latestRelease, queues, revision, openLanes) {
     const positions = new Map();
     for (const at of QUEUES) for (const number of queues?.[at] ?? []) {
       positions.set(number, { at, held: false });
@@ -141,7 +149,9 @@ export class WorkRun {
       if (!WORK.has(at)) continue;
       const held = piece.stages_so_far?.some(entry =>
         entry.stage_id === 'review' && ['held', 'sent back'].includes(entry.left_outcome)) ?? false;
-      for (const number of piece.items) positions.set(number, { at, held, pieceId: piece.id });
+      const laneActor = openLanes?.get(piece.id)?.actor_id;
+      for (const number of piece.items) positions.set(number, { at, held, pieceId: piece.id,
+        ...(laneActor ? { laneActor } : {}) });
     }
     this.snapshot = positions;
     this.snapshotRevision = revision;
@@ -197,7 +207,10 @@ export class WorkRun {
       for (const number of leg.items) {
         const prior = this.positions.get(number);
         const held = leg.held || prior?.held || false;
-        this.positions.set(number, { at: leg.to, held, pieceId: leg.pieceId ?? prior?.pieceId });
+        const pieceId = leg.pieceId ?? prior?.pieceId;
+        const laneActor = leg.laneActor ?? (pieceId === prior?.pieceId ? prior?.laneActor : null);
+        this.positions.set(number, { at: leg.to, held, pieceId,
+          ...(laneActor ? { laneActor } : {}) });
       }
     }
   }
@@ -211,12 +224,12 @@ export class WorkRun {
       }
     }
     const reviewing = [];
-    for (const [number, { at, held, pieceId }] of this.snapshot) {
+    for (const [number, { at, held, pieceId, laneActor }] of this.snapshot) {
       const place = previous.get(number);
       if (animate && at === 'audit' && place?.at === 'build') {
         reviewing.push(number);
         positions.set(number, { ...place, pieceId });
-      } else positions.set(number, { at, held: held || place?.held || false, pieceId });
+      } else positions.set(number, { at, held: held || place?.held || false, pieceId, ...(laneActor ? { laneActor } : {}) });
     }
     this.positions = positions;
     if (reviewing.length) this.legs = steps({ kind: 'reviewing', items: reviewing }, this.positions);
