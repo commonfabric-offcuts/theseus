@@ -73,8 +73,6 @@ def options(request, challenge, rp_id):
             raise ValueError("expected a list of credential IDs")
         allowed = [PublicKeyCredentialDescriptor(id=decode(value, maximum=1023))
                    for value in request["credential_ids"]]
-        if not allowed:
-            raise ValueError("expected at least one credential")
         value = generate_authentication_options(rp_id=rp_id, challenge=challenge, allow_credentials=allowed,
                                                 user_verification=required)
     return {"options": options_to_json_dict(value)}
