@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import unittest
 
+from aim_next import queue_wake
 import test_codex_host as fixture
 
 
@@ -106,12 +107,17 @@ class RunningSeatHost(fixture.HostCase):
         first.event('seat_step', seat_id=added['seat_request_id'], state='ready')
         seat = self.seat(added['seat_request_id'])
         first.event('host_turn_end', thread=seat['thread_id'], status='completed')
+        routes_sql = ("SELECT j.value FROM metadata m, json_each(m.value, '$.actors') j, runner_state r "
+                      "WHERE m.key=? AND json_extract(m.value, '$.runner_token')=r.runner_token ORDER BY j.value")
+        expected_routes = sorted([(fixture.AGENT,), ('evidence-scribe',)])
+        self.assertEqual(self.sql(routes_sql, (queue_wake.ROUTES_KEY,)), expected_routes)
         self.stop_clean(first)
         second = self.runner('--seat-template', fixture.AGENT)
         conversation = self.store.view('lead', 'conversation', {'workspace_id': 'w1'})['conversation']
         self.act('message.post', {'body': 'Continue in the same native context.', 'addressees': ['evidence-scribe'], 'intent': 'tell'},
                  {'topic_id': conversation['topic_id']})
         second.event('host_turn_end', thread=seat['thread_id'], status='completed')
+        self.assertEqual(self.sql(routes_sql, (queue_wake.ROUTES_KEY,)), expected_routes)
         self.stop_clean(second)
         self.assertEqual(len([row for row in self.wire() if row.get('in', {}).get('method') == 'thread/start']), 2)
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE author_id='evidence-scribe'"), [(2,)])

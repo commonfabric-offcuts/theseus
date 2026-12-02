@@ -978,6 +978,11 @@ class Health:
                 "longest_database_write": longest_write(self.path)}
         if release_gap is not None:
             answer['release_gap'] = release_gap
+        from . import queue_wake
+        if workspace_id == queue_wake.WORKSPACE:
+            _, warning = queue_wake.build_target(self, db, now)
+            if warning is not None:
+                answer['queue_build_warning'] = warning
         if owner_signal.active_sender(self.path, self.instance_id) is not None:
             answer["owner_signal"] = owner_signal.health(db)
         return answer
@@ -1035,6 +1040,8 @@ def report_lines(answer, at):
         problems.append("The Mac is overloaded: its load is %s on %d cores, so everything here may be slow." % (machine["load"][0], machine["cpus"]))
     if answer.get('release_gap'):
         problems.append(answer['release_gap'])
+    if answer.get('queue_build_warning'):
+        problems.append(answer['queue_build_warning'])
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)

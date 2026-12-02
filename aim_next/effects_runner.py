@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from . import broker_routes, codex_host, hosted_notice, queue_wake, wake_adapter, wake_diagnostics
+from . import broker_routes, codex_host, hosted_notice, wake_adapter, wake_diagnostics
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
@@ -106,6 +106,7 @@ class EffectsLoop:
         # Hosted routes share this process: their children's output and exits
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
+        self.published_hosted = frozenset()
         self.host = None
         if self.hosted:
             configs = {actor: broker_routes.preflight_hosted(self.routes[actor], actor, profile) for actor in self.hosted}
@@ -219,6 +220,12 @@ class EffectsLoop:
             return self._result('ownership_lost',pause_saved=False)
         return None
 
+    def _publish_hosted_routes(self):
+        if self.token is not None and self.hosted != self.published_hosted:
+            self._response(self._core('publish_queue_hosted_routes', self.hosted), 'ok')
+            self.published_hosted = self.hosted
+            self.read_needed = True
+
     def _acquire(self):
         templates = self.seats.template_options() if self.seats is not None else []
         def operation():
@@ -243,6 +250,7 @@ class EffectsLoop:
         self.renew_at = self.clock.monotonic()+9
         self.acquire_wall = None
         self._event('acquired')
+        self._publish_hosted_routes()
         if self.host is not None:
             self.host.start()
         return None
@@ -265,7 +273,7 @@ class EffectsLoop:
         return None
 
     def _read(self, hint):
-        options = {'queue_hint': True} if queue_wake.ACTOR in self.hosted else {}
+        options = {'queue_hint': True} if self.hosted else {}
         if self.owner_signal is not None:
             options['signal_sender_revision'] = self.owner_signal.settings.revision
         value = self._preclaim('schedule', lambda: self.store.runner_schedule(self.routed, **options))
@@ -285,6 +293,7 @@ class EffectsLoop:
         self.dirty_at = None
         if self.seats is not None and self.token is not None:
             self.seats.read(value['hosted_seats'])
+            self._publish_hosted_routes()
         elif self.token is not None and not self.watch.stopped:
             # A Mac-only runner can finalize Core holds even though it has no
             # seat provisioner. A configured host will handle any native End.
@@ -508,7 +517,7 @@ class EffectsLoop:
         return 'storage_failure'
 
     def _claim(self):
-        options = {'queue_hint': True} if queue_wake.ACTOR in self.hosted else {}
+        options = {'queue_hint': True} if self.hosted else {}
         try:
             value = self._preclaim('claim',lambda:self.store.claim_wakes(
                 self.guard,self.token,self.routed,limit=1,lease_ms=20000,**options))
@@ -665,6 +674,7 @@ class EffectsLoop:
                     self.host.advance_deadlines()
                 if self.seats is not None:
                     self.seats.tick()
+                    self._publish_hosted_routes()
                 if self.watch.stopped and (self.host is None or self.host.stop_step(self.watch.stop_count)):
                     return self._stopped()
                 now,wall = self.clock.monotonic(),self.clock.wall_ms()

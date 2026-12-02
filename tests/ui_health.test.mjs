@@ -13,6 +13,12 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Health shows the Build-role warning when Core keeps the previous queue target', () => {
+  const warning = 'Queue wakes have no eligible Build agent. The queue still uses build-master.';
+  assert.deepEqual(healthProblems(answer({ queue_build_warning: warning }), { now: NOW }), [warning]);
+  assert.deepEqual(healthProblems(answer(), { now: NOW }), []);
+});
+
 test('Health shows the release age and puts Core\'s gap warning under Needs attention', () => {
   const age = minutes => ({ release: 168, deployed_ms: NOW - minutes * MIN, items: [212], minutes_since: minutes });
   const recent = answer({ release: age(39) });

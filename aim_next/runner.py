@@ -297,13 +297,23 @@ class Runner:
             return {"status": "renewed", "lease_until_ms": until}, True
         return self._effect(guard, action)
 
+    def publish_queue_hosted_routes(self, guard, runner_token, recipients):
+        """Record the host's installed routes for this acquisition only."""
+        actors = json.loads(_routed(recipients))
+        def action(db, now):
+            ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
+            if ownership != "running":
+                return {"status": ownership}, False
+            return {"status": "ok"}, queue_wake.record_hosted_routes(db, runner_token, actors)
+        return self._effect(guard, action)
+
     def _execution_allowed(self, db):
         # Use the same bound parser as dispatch, including malformed JSON. A
         # single invalid record cannot fault the scheduler for other routes.
         db.create_function("hosted_execution_allowed", 2, self._hosted_execution_allowed)
         return "NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=recipient_schedule.recipient_id AND end_state IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM metadata WHERE key='hosted_control.v1:'||recipient_schedule.recipient_id AND NOT hosted_execution_allowed(value,recipient_schedule.recipient_id))"
 
-    def _next_due(self, db, routed=None, *, queue_started_ms=None):
+    def _next_due(self, db, now, routed=None, *, queue_started_ms=None):
         if routed is None:
             row = db.execute("SELECT next_due_ms FROM recipient_schedule INDEXED BY due_recipients WHERE enabled=1 AND pending_count>0 AND next_due_ms IS NOT NULL AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT 1").fetchone()
         else:
@@ -320,7 +330,7 @@ class Runner:
             end += LIMITS["edit_hold_ms"]
             due = end if due is None else min(due, end)
         if queue_started_ms is not None:
-            offer = queue_wake.offer(self, db, queue_started_ms)
+            offer = queue_wake.offer(self, db, queue_started_ms, json.loads(routed or '[]'), now)
             if offer is not None:
                 due = offer[0] if due is None else min(due, offer[0])
         return due
@@ -344,14 +354,14 @@ class Runner:
             # Each routed recipient is one primary-key probe; people and agents
             # without a route are never read, claimed or attempted here.
             rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (routed, now, limit)).fetchall()
-            queue_started = (state["runner_started_ms"] if queue_hint and queue_wake.ACTOR in json.loads(routed) else None)
+            queue_started = state["runner_started_ms"] if queue_hint else None
             queue_item = None
             if not rows and queue_started is not None:
-                offer = queue_wake.offer(self, db, queue_started)
+                offer = queue_wake.offer(self, db, queue_started, json.loads(routed), now)
                 if offer is not None and offer[0] <= now:
-                    _, queue_item, placement = offer
-                    self._ensure_recipient_schedule(db, queue_wake.ACTOR)
-                    rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (queue_wake.ACTOR,)).fetchall()
+                    _, queue_item, placement, actor = offer
+                    self._ensure_recipient_schedule(db, actor)
+                    rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (actor,)).fetchall()
             claims, settled = [], False
             for row in rows:
                 # A correction whose message its agent can no longer read is settled here, before any work is
@@ -381,9 +391,9 @@ class Runner:
                                "route_binding": {"instance_id": self.instance_id, "actor_id": row["recipient_id"], "db_path": str(self.path),
                                                  "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]}})
                 if queue_item is not None:
-                    queue_wake.record_claim(db, queue_item, placement, attempt, claim, now)
+                    queue_wake.record_claim(db, row["recipient_id"], queue_item, placement, attempt, claim, now)
                     claims[-1]["queue_item"] = queue_item
-            due = self._next_due(db, routed, queue_started_ms=queue_started)
+            due = self._next_due(db, now, routed, queue_started_ms=queue_started)
             return {"status": "ok", "claims": claims, "scanned": len(rows), "next_due_ms": due}, bool(claims) or settled or released
         return self._effect(guard, action)
 
@@ -589,8 +599,7 @@ class Runner:
         unseen = any(row["mode"] in UNSEEN_REARM_MODES and row["seen_ms"] is None for row in rows)
         db.execute("UPDATE hosted_turns SET final_status=?,error_code=?,finished_ms=? WHERE thread_id=? AND turn_id=? AND final_status IS NULL",
                    (status, error_code, now, thread_id, turn_id))
-        if any(row["recipient_id"] == queue_wake.ACTOR for row in rows):
-            queue_wake.record_turn_end(db, now)
+        queue_wake.record_turn_end(db, now, {row["recipient_id"] for row in rows})
         if counts:
             # Usage is the turn's, so it lands once: on the first handed row.
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",
@@ -878,16 +887,17 @@ class Runner:
                     fence.verify()
                     self._check_instance(db)
                     state = self._runner_state(db)
-                    queue_started = (state["runner_started_ms"] if queue_hint and queue_wake.ACTOR in json.loads(routed) else None)
+                    queue_started = state["runner_started_ms"] if queue_hint else None
+                    now = delivery._now_ms()
                     result = {"instance_id": self.instance_id, "state": state["state"],
                               "version": state["version"], "lease_until_ms": state["lease_until_ms"],
-                              "next_due_ms": self._next_due(db, routed, queue_started_ms=queue_started),
+                              "next_due_ms": self._next_due(db, now, routed, queue_started_ms=queue_started),
                               "hosted_seats": self._seat_schedule(db),
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
                     if owner_signal.matching_sender(self.path, self.instance_id, signal_sender_revision):
-                        due = owner_signal.next_due(db, delivery._now_ms())
+                        due = owner_signal.next_due(db, now)
                         if due is not None:
                             result["owner_signal_due_ms"] = due
                     return result
@@ -966,7 +976,8 @@ class Runner:
                 fence.verify()
                 self._check_instance(db)
                 result = self._runner_facts(db)
-                result.update(instance_id=self.instance_id, next_due_ms=self._next_due(db))
+                now = delivery._now_ms()
+                result.update(instance_id=self.instance_id, next_due_ms=self._next_due(db, now))
                 result["due_count"] = db.execute("SELECT count(*) FROM recipient_schedule WHERE enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING, (delivery._now_ms(),)).fetchone()[0]
                 row = db.execute("SELECT a.id AS attempt_id,a.recipient_id,a.lease_until_ms FROM recipient_schedule s INDEXED BY active_claim_end JOIN wake_attempts a ON a.claim_token=s.claim_token WHERE s.claim_token IS NOT NULL AND s.claim_until_ms>? ORDER BY s.claim_until_ms LIMIT 1", (delivery._now_ms(),)).fetchone()
                 result["claim"] = dict(row) if row else None
