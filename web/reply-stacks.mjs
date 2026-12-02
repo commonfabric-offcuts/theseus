@@ -1,3 +1,4 @@
+import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
 // Replies gathered into stacks (docs/reply-stacks.md). A message and every
@@ -981,7 +982,7 @@ function paintFolded(entry, item, folded, { nameOf, doc, context }) {
     foldedRows.set(card, row);
   }
   const [author, words] = row.children;
-  author.textContent = nameOf(item.author_id);
+  paintByline(author, item, nameOf);
   words.textContent = messagePreview(item);
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
@@ -1010,8 +1011,9 @@ export function paintFoldedNames(list, messages, state = stackState(list), roots
       if (state.only && (!item || !state.only(item))) continue;
       const card = cardIn(entry), author = card.querySelector(':scope > .message-folded > .folded-author');
       const folded = item && !card.hidden && state.folded.has(item.id) && !state.earlierRows.has(item.id);
-      if (author) author.classList.toggle('sr-only', Boolean(folded && previous === item.author_id));
-      previous = folded ? item.author_id : null;
+      const byline = item && JSON.stringify([messageWriter(item), item.writer_id ? item.author_id : null]);
+      if (author) author.classList.toggle('sr-only', Boolean(folded && previous === byline));
+      previous = folded ? byline : null;
     }
   };
   visit(roots);
@@ -1027,7 +1029,7 @@ function paintEarlier(entry, item, on, { nameOf, doc }) {
   let row = earlierRows.get(card);
   if (!row) { row = element(doc, 'span', 'message-earlier'); row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words')); earlierRows.set(card, row); }
   const [author, said] = row.children;
-  author.textContent = nameOf(item.author_id);
+  paintByline(author, item, nameOf);
   said.textContent = messagePreview(item);
   said.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);

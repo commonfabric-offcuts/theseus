@@ -434,7 +434,11 @@ An agent uses its own sign-in or hosted broker with `--for PERSON` before a
 supported verb. Core resolves the actual target and compares the outcome to
 the captured `for_workspace` in the command envelope. A delegated message
 keeps `author_id` as the person and adds `writer_id` for the agent. CLI reading
-shows both. Public posting keeps the agent's reply provenance and Ask choice
+shows both. Cards and the Reader show the writer and a pill naming the
+person represented. Health credits the writer's wake and hosted turn.
+The work run carries `writer_id` separately from `by`, and shows the
+writer's contribution in the outcome where the act was recorded.
+Public posting keeps the agent's reply provenance and Ask choice
 requirements. Delegation reaches public replies, posts, and the pipeline acts
 listed in the pipeline reference. Whispers, seat controls, and general reads
 stay with the actor who signed in.

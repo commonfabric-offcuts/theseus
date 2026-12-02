@@ -7,6 +7,7 @@ from itertools import islice, repeat
 import json
 
 from .contract import LIMITS, Refusal, _json, _page_size
+from .delegation import DELEGATED_OPERATION, MESSAGE_WRITER
 from .stacks import MEMBERS, StackRoots
 from .validation import COMMANDS
 from .whispers import VISIBLE
@@ -25,7 +26,7 @@ STEPS_BY_VERSION = {
 }
 
 PLACEMENT_ROWS = """
-    SELECT e.seq, e.seq AS position, 0 AS step, e.ms, e.by, e.number, e.kind, e.payload
+    SELECT e.seq, e.seq AS position, 0 AS step, e.ms, e.by, e.writer_id, e.number, e.kind, e.payload
     FROM pipeline_events e INDEXED BY pipeline_recent
     WHERE e.workspace_id=:workspace AND (
         e.kind='added' OR (e.kind='moved'
@@ -34,7 +35,7 @@ PLACEMENT_ROWS = """
 """
 
 STAGES = """
-    SELECT e.seq, {position} AS position, {step} AS step, {time} AS ms, {by} AS by, e.stage_id AS kind, e.round,
+    SELECT e.seq, {position} AS position, {step} AS step, {time} AS ms, {by} AS by, {writer} AS writer_id, e.stage_id AS kind, e.round,
            e.left_outcome, e.workspace_id, e.piece_id, p.topic_id
     FROM pipeline_stage_entries e INDEXED BY {index}
     JOIN pipeline_pieces p ON p.id=e.piece_id AND p.kind='piece'
@@ -42,13 +43,13 @@ STAGES = """
     WHERE e.workspace_id=:workspace AND {stages}
 """
 STAGE_ENTRIES = "e.stage_id IN ('build','wait')"
-OPEN_STAGES = STAGES.format(position="e.seq", step=1, time="e.entered_ms", by="e.entered_by", index="open_entries", join="",
+OPEN_STAGES = STAGES.format(position="e.seq", step=1, time="e.entered_ms", by="e.entered_by", writer="e.writer_id", index="open_entries", join="",
                             stages=STAGE_ENTRIES + " AND e.left_ms IS NULL")
-CLOSED_STAGES = STAGES.format(position="e.seq", step=1, time="e.entered_ms", by="e.entered_by", index="stage_history", join="",
+CLOSED_STAGES = STAGES.format(position="e.seq", step=1, time="e.entered_ms", by="e.entered_by", writer="e.writer_id", index="stage_history", join="",
                               stages=STAGE_ENTRIES + " AND e.left_ms IS NOT NULL")
 # Leaving Review writes the following entry in the same act. That entry's
 # sequence makes the decision visible to a cursor past the older Review entry.
-REVIEW_DECISIONS = STAGES.format(position="following.seq", step=0, time="e.left_ms", by="e.left_by", index="stage_history",
+REVIEW_DECISIONS = STAGES.format(position="following.seq", step=0, time="e.left_ms", by="e.left_by", writer="following.writer_id", index="stage_history",
                                 join="JOIN pipeline_stage_entries following ON following.seq="
                                      "(SELECT next.seq FROM pipeline_stage_entries next "
                                      "WHERE next.piece_id=e.piece_id AND next.seq>e.seq ORDER BY next.seq LIMIT 1) "
@@ -71,9 +72,10 @@ RELEASE_ROWS = """
 
 MESSAGE_ROWS = """
     SELECT m.seq, m.seq AS position, m.sent_ms AS ms, m.id, m.topic_id,
-           m.author_id AS by, m.addressees, m.reply_to, m.private_to
+           m.author_id AS by, w.value AS writer_id, m.addressees, m.reply_to, m.private_to
     FROM topics t INDEXED BY workspace_topics
     CROSS JOIN messages m INDEXED BY topic_messages ON m.topic_id=t.id
+    LEFT JOIN metadata w ON w.key='""" + MESSAGE_WRITER + """'||m.id
     WHERE t.workspace_id=:workspace AND m.seq>=:seq AND (m.seq>:seq OR :step=0)
       AND m.sent_ms>=:from_ms AND m.sent_ms<:until_ms AND """ + VISIBLE + """
     ORDER BY m.seq LIMIT :count
@@ -98,16 +100,19 @@ PAGE_ROWS = """
 # on, seek through the journal by insertion order even if wall time goes back.
 COMMAND_ROWS = """
     SELECT o.rowid AS seq, o.rowid AS position, 0 AS step,
-           o.recorded_ms AS ms, o.actor_id AS by, o.kind AS command_kind
+           o.recorded_ms AS ms, o.actor_id AS by, o.writer_id, o.kind AS command_kind
     FROM operations o NOT INDEXED
+    LEFT JOIN metadata grant_scope ON o.writer_id IS NOT NULL AND grant_scope.key=
+        '""" + DELEGATED_OPERATION + """'||json_array(o.writer_id,json_extract(o.outcome,'$.operation_id'))
     WHERE o.rowid > CASE WHEN :seq = 0 THEN (
           SELECT min(first.rowid) - 1 FROM operations first INDEXED BY operations_recorded
           WHERE first.recorded_ms >= :from_ms AND first.recorded_ms < :until_ms
         ) ELSE :seq END
       AND o.recorded_ms >= :from_ms AND o.recorded_ms < :until_ms
-      AND (o.actor_id = (SELECT owner_id FROM workspaces WHERE id=:workspace)
+      AND ((o.writer_id IS NULL AND (o.actor_id = (SELECT owner_id FROM workspaces WHERE id=:workspace)
            OR EXISTS (SELECT 1 FROM workspace_members
-                      WHERE workspace_id=:workspace AND actor_id=o.actor_id))
+                      WHERE workspace_id=:workspace AND actor_id=o.actor_id)))
+           OR (o.writer_id IS NOT NULL AND json_extract(grant_scope.value,'$[1]')=:workspace))
     ORDER BY o.rowid LIMIT :count
 """
 
@@ -327,6 +332,8 @@ def _members_at(db, row):
 
 def _event(db, row, rank, workspace):
     event = {"id": "%d:%d" % (rank, row["seq"]), "ms": row["ms"]}
+    if rank in (0, 1, 3, 5) and row["writer_id"] is not None:
+        event["writer_id"] = row["writer_id"]
     if rank == 3:
         event.update(by=row["by"], topic_id=row["topic_id"], message_id=row["id"])
         if row["step"] == 1:

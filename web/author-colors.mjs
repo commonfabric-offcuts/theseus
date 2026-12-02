@@ -1,3 +1,5 @@
+import { messageWriter } from './message-attribution.mjs';
+
 // Each agent's own color: a tint behind its cards and a deeper one behind its
 // name, the same agent always the same color (docs/reading-colors.md, "Agent
 // colors"). The colors themselves live in aim.css, one class per name here.
@@ -21,8 +23,8 @@ export function agentColor(id) {
 // A whisper keeps its author's card and adds its dashed line (whisper).
 export function cardClass(item, actor, color = agentColor) {
   const whisper = item.whisper ? ' whisper' : '';
-  if (item.author_id === actor) return 'message-card own-message' + whisper;
-  if (item.author_kind === 'agent') return `message-card agent-card agent-${color(item.author_id)}` + whisper;
+  if (!item.writer_id && item.author_id === actor) return 'message-card own-message' + whisper;
+  if (item.writer_id || item.author_kind === 'agent') return `message-card agent-card agent-${color(messageWriter(item))}` + whisper;
   return 'message-card' + whisper;
 }
 
@@ -41,7 +43,7 @@ export function paintCardColor(card, item, actor, color = agentColor) {
 // the green that is Fable's card.
 export function paneClass(source, actor, color = agentColor) {
   if (source?.source_ref?.kind !== 'message') return 'reading-pane';
-  if (source.author === actor) return 'reading-pane message-pane own-message-pane';
-  if (source.author_kind === 'agent') return `reading-pane message-pane agent-pane agent-${color(source.author)}`;
+  if (!source.writer_id && source.author === actor) return 'reading-pane message-pane own-message-pane';
+  if (source.writer_id || source.author_kind === 'agent') return `reading-pane message-pane agent-pane agent-${color(messageWriter(source))}`;
   return 'reading-pane message-pane';
 }

@@ -1,3 +1,4 @@
+import { paintByline } from './message-attribution.mjs';
 import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough } from './read-through.mjs';
@@ -404,7 +405,7 @@ export class SheetDossier {
       if (!item.removal && !item.withheld && (learned?.version ?? 0) > (item.reactions?.version ?? 0)) {
         item = { ...item, reactions: learned };
       }
-      const signature = JSON.stringify([item.author_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
+      const signature = JSON.stringify([item.author_id, item.writer_id, item.sent_ms, item.body, item.revision, item.preview, item.reply_basis, item.struck,
         item.withheld, item.removal, item.attachments?.length, item.acts?.cover, item.acts?.answered_choices,
         item.intent, item.withdrawal, item.question, item.go_ahead,
         item.reactions?.answers, item.reactions?.answer_revision]);
@@ -418,7 +419,7 @@ export class SheetDossier {
       const card = this.document.createElement('article');
       const author = this.document.createElement('p');
       author.className = 'sheet-dossier-author';
-      author.textContent = this.actorName?.(item.author_id) ?? item.author_id;
+      paintByline(author, item, id => this.actorName?.(id) ?? id);
       if (Number.isSafeInteger(item.sent_ms)) author.append(' · ', timeNode(item.sent_ms, this.document));
       card.append(author);
       if (item.withheld || item.removal) {

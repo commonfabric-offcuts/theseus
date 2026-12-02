@@ -1,3 +1,4 @@
+import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
 import { removedAttachmentText } from './attachment-open.mjs';
 let actionTimings = null;
@@ -1801,10 +1802,12 @@ function paintViews(kind, reactionId = null) {
         if (headClick($('messages'), messageEntries.get(item.id), event)) return;
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
         if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
+        const name = event?.target?.closest?.('.author-name');
+        const writer = messageWriter(item);
+        if (name && item.writer_id && writer !== bootstrap.actor) return run(() => pickColor(writer, name, card));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
-        const name = event?.target?.closest?.('.author-name');
-        if (name && item.author_kind === 'agent' && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card));
+        if (name && item.author_kind === 'agent' && writer !== bootstrap.actor) return run(() => pickColor(writer, name, card));
         const opened = open(event);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;
@@ -2174,7 +2177,7 @@ function feedOf() {
     // On a phone its menu offers the title bar's Reply and Archive first, as the glyphs fold into it (first).
     menu: openFeedDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
-    colorOf: item => (item.author_kind === 'agent' && item.author_id !== bootstrap.actor ? agentShown(item.author_id) : null) });
+    colorOf: item => (item.writer_id || item.author_kind === 'agent' && item.author_id !== bootstrap.actor ? agentShown(messageWriter(item)) : null) });
   return stackFeed;
 }
 function openFeedDossierMenu(item, anchor, first = [], at = null) {
@@ -2570,7 +2573,7 @@ function paintCardAuthor(author, item) {
     ? cardScroll.strikes.get(item.id) : item.struck;
   const changes = { struck, shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
     toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
-  paintAuthor(author, displayActor(item.author_id), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null, marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes);
+  paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null, marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
   paintWithdrawal(author, item, document);
   paintRemoval(author, item, document);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');

@@ -1,3 +1,4 @@
+import { creditedActor } from './message-attribution.mjs';
 export const TOOL_KINDS = [
   ['shell', 'Shell'], ['edit', 'Edits'], ['read', 'Reads'],
   ['web', 'Web'], ['mcp', 'MCP'], ['theseus', 'Theseus'],
@@ -47,7 +48,8 @@ export class StationTools {
   }
 
   receive(events, turns, animate) {
-    for (const { by } of events) {
+    for (const event of events) {
+      const by = creditedActor(event);
       this.commands.set(by, (this.commands.get(by) ?? 0) + 1);
       if (animate && this.pendingCommands.length < MAX_PENDING) this.pendingCommands.push(by);
     }
