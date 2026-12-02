@@ -9,8 +9,8 @@ import { revisionOf } from './message-edit-writing.mjs';
 export class Attention {
   // after: the newest delivery naming the reader that was waiting when the page
   // opened, as the server's bootstrap said. Without it, the first answer stands in.
-  constructor({ api, instanceId, after = null, doc = globalThis.document, notifications = globalThis.Notification, open, focus = () => globalThis.focus?.() }) {
-    Object.assign(this, { api, instanceId, doc, notifications, open, focus });
+  constructor({ api, instanceId, after = null, doc = globalThis.document, notifications = globalThis.Notification, open, focus = () => globalThis.focus?.(), current = () => true }) {
+    Object.assign(this, { api, instanceId, doc, notifications, open, focus, current });
     // after: the newest delivery number already known; only a later one is news.
     this.baseTitle = doc.title; this.after = Number.isSafeInteger(after) ? after : null; this.running = null; this.again = false; this.last = null; this.here = null;
     // lastHere: the outcome the last answer was read about, null when none.
@@ -35,7 +35,7 @@ export class Attention {
     const args = typeof this.here === 'string' ? { workspace_id: this.here } : {};
     try { answer = checkedView(await this.api.view('attention', args, { readClass: 'foreground' }), this.instanceId); }
     catch { return; } // A failed read keeps what is shown; the next commit asks again.
-    if (!Number.isSafeInteger(answer.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) return;
+    if (!this.current() || !Number.isSafeInteger(answer.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) return;
     this.unread = answer.unread; this.addressed = answer.addressed;
     this.doc.title = answer.unread > 0 ? `(${answer.unread}) ${this.baseTitle}` : this.baseTitle;
     // Delivery numbers only grow, so a message that was already waiting, even

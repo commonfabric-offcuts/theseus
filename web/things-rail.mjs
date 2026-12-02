@@ -297,8 +297,8 @@ export class ThingsRail {
       this.sections.set(key, part);
     }
     this.nothing = element(doc, 'p', { className: 'things-empty', hidden: true });
-    this.message = element(doc, 'p', { className: 'notice', hidden: true }); this.message.setAttribute('role', 'status');
-    this.retry = element(doc, 'button', { type: 'button', textContent: 'Try again', hidden: true });
+    this.message = element(doc, 'p', { className: 'notice things-read-status', hidden: true }); this.message.setAttribute('role', 'status');
+    this.retry = element(doc, 'button', { type: 'button', className: 'things-read-retry', textContent: 'Try again', hidden: true });
     this.retry.onclick = () => this.reload();
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
       this.selectionBar, holder, this.nothing, this.message, this.retry);

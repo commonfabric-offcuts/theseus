@@ -1140,8 +1140,8 @@ export class Reader {
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), state.sign ? this.callbacks.savedAt(editor) : null);
     // A blocked image dims Send rather than disabling it: a press says why
     // and opens that image's choices (send).
-    send.disabled = state.sendDisabled && !barrier;
-    send.ariaDisabled = barrier ? 'true' : null;
+    send.disabled = editor.peopleSignedOut === true || state.sendDisabled && !barrier;
+    send.ariaDisabled = barrier || editor.peopleSignedOut ? 'true' : null;
     const change = sourceChange(editor, this.source.source_ref);
     this.$('source-update').textContent = change;
     this.$('source-update').hidden = !change;
@@ -1161,6 +1161,7 @@ export class Reader {
     this.paintImages();
     this.paintOffer();
     this.paintAccess();
+    if (editor.peopleSignedOut) send.textContent = 'Sign in to send';
   }
 
   paintAccess() {
@@ -1403,6 +1404,7 @@ export class Reader {
   }
 
   async send(stay) {
+    if (this.sessions?.reply?.peopleSignedOut) return;
     if (!this.admits(this.sessions?.reply)) { if (this.writes(this.sessions?.reply)) this.notice(STEP_WAITS); return; }
     this.disarm();
     const editor = this.sessions.reply;

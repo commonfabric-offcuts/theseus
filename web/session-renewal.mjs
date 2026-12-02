@@ -23,8 +23,9 @@ export function sessionIn(html) {
 
 export class SessionRenewal {
   // adopted(token) is told each newer session the page takes, after api and live hold it.
-  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, fetcher = (...args) => globalThis.fetch(...args) }) {
-    Object.assign(this, { api, live, bootstrap, makeApi, adopted, fetcher });
+  constructor({ api, live = () => null, bootstrap, makeApi, adopted = () => {}, unavailable = () => {},
+    fetcher = (...args) => globalThis.fetch(...args), personChange = () => 0 }) {
+    Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
     this.running = null;
   }
   renew() {
@@ -32,13 +33,19 @@ export class SessionRenewal {
     return this.running;
   }
   async read() {
-    let token;
+    const change = this.personChange();
+    let token, html;
     try {
       const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) return null;
-      token = sessionIn(await response.text());
+      html = await response.text();
+      token = sessionIn(html);
     } catch { return null; }
-    if (!token) return null;
+    if (change !== this.personChange()) return null;
+    if (!token) {
+      if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
+      return null;
+    }
     // The server answered with its session (api.mjs contact).
     answered();
     if (token === this.api.token) return 'current';
@@ -46,7 +53,11 @@ export class SessionRenewal {
     // writing or read goes through it.
     let answer;
     try { answer = await this.makeApi(token).bootstrap(); } catch { return null; }
-    if (answer?.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor) return null;
+    if (change !== this.personChange()) return null;
+    if (answer?.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor) {
+      if (this.bootstrap.person && answer?.instance_id && answer.actor && !answer.error) this.unavailable('other-person');
+      return null;
+    }
     this.api.adoptReadFormats?.(answer);
     this.api.token = token;
     const live = this.live();

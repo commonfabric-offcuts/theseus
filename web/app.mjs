@@ -156,6 +156,8 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
+import { guardPeopleHistory, showPeopleSignedOut } from './people-signed-out.mjs';
+import { signalPeopleSession } from './people-session-change.mjs';
 import { showLine, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
@@ -4613,8 +4615,24 @@ function reached() { registry?.resumeHeld(); }
 // stay, the live feed opens again under the new session (a socket opened
 // under the old one can still read live, half-open), waiting saves and held
 // replies go out, and stopped updates resume once.
-let renewal = null, reconnectRetried = null;
+let renewal = null, reconnectRetried = null, personCheck = 0;
+const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
+async function pausePeopleSession(reason) {
+  if (!bootstrap?.person || retired) return;
+  const first = !api.signedOut;
+  api.signedOut = true;
+  showPeopleSignedOut(document, reason, () => peopleWriting('keepPeopleWriting'), location);
+  shell.pausePeopleMoves();
+  delete document.body.dataset.peopleChecking;
+  api.peopleChecking = false;
+  if (first) {
+    live?.stop();
+    freshness?.dispose();
+  }
+  await peopleWriting('parkPeopleWriting');
+}
 async function reconnect() {
+  if (api?.signedOut) return false;
   const result = await renewal?.renew();
   if (!result) return false;
   reached();
@@ -4722,7 +4740,33 @@ async function initialize() {
   paragraphSwitch=new ParagraphSwitch({doc:document,preferences:textDisplayPreferences,changed:redrawTextDisplay,current:()=>!retired&&shell.page===thisRun});
   // Every page, the phone check among them, takes the restarted server's session in place.
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
+    unavailable: reason => run(() => pausePeopleSession(reason)), personChange: () => personCheck,
     adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
+  if (bootstrap.person) {
+    guardPeopleHistory(document, window);
+    const checkPerson = async () => {
+      const check = personCheck;
+      if (await renewal.renew() && !retired && check === personCheck) {
+        delete document.body.dataset.peopleChecking;
+        api.peopleChecking = false;
+      }
+    };
+    window.addEventListener('focus', () => run(checkPerson));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && document.body.dataset.peopleChecking) run(checkPerson);
+    });
+    shell.watchPeopleSession(() => {
+      api.peopleChecking = true;
+      document.body.dataset.peopleChecking = 'true';
+      document.title = 'Theseus';
+      shell.pausePeopleMoves();
+      const change = ++personCheck;
+      run(async () => {
+        await renewal.running;
+        if (!retired && change === personCheck) await checkPerson();
+      });
+    });
+  }
   // The phone check is a page of its own: no topic, no live updates (docs/device-evidence.md).
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
@@ -4741,7 +4785,7 @@ async function initialize() {
   follow(live);
   if (!attention) {
     attention = new Attention({ api: { view: (...args) => api.view(...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
-      doc: document, open: openSent });
+      doc: document, open: openSent, current: () => !retired && !shell.peopleFenced });
     const ask = $('notify'), offer = () => { ask.hidden = !attention.canAsk; };
     ask.onclick = () => run(async () => { await attention.ask(); offer(); });
     offer();
@@ -4767,7 +4811,10 @@ async function initialize() {
   }
   $('instance-label').textContent = `${bootstrap.actor} · ${bootstrap.instance_id}`;
   personAccount($('instance-label'), bootstrap.person, async () => {
+    await peopleWriting('keepPeopleWriting');
     await endPeopleSession(api);
+    signalPeopleSession(window);
+    await pausePeopleSession('signed-out');
     location.replace('/');
   });
   guide.offer($('instance-label'));
@@ -4884,7 +4931,7 @@ async function initialize() {
   // Every independent read starts in this turn after the confirmed topic.
   // Join them at their first use; fatal lists/journal failures settle even
   // while optional reads are pending, with no early editor or source wiring.
-  const journalRead = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor });
+  const journalRead = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}) });
   let messageAnswer, memoryAnswer, workspace;
   try {
     if (opening) {
@@ -6656,7 +6703,7 @@ async function initializeCreationPage(route) {
   shell.guard(()=>outcomeCreation.writable&&Boolean(outcomeCreation.pending||outcomeCreation.dirty||outcomeCreation.storageError));
   await reload();document.body.dataset.ready='true';
 }
-window.addEventListener('pageshow', event => { if (event.persisted) shell.leave(); });
+window.addEventListener('pageshow', event => { if (event.persisted && !bootstrap?.person) shell.leave(); });
 // The feed and the pencil sheet share one hold, even when the sheet moves out
 // of the feed. Its capture handler consumes the hold's click before either tap.
 const cancelThumbHold = menuDoor($('main'), target => target.closest('[data-thumb-chip]'), chip => {

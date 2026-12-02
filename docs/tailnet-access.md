@@ -43,6 +43,12 @@ The person's name in the rail opens Sign out. `POST /api/auth/sign-out` takes
 an empty JSON object and the same cookie and bearer. It ends that session and
 clears its cookie.
 
+If a people session ends while a page is open, the sign-in bar stops live
+updates and new requests. The composer keeps its writing on the device under
+the original instance and actor. If the browser has a session for another
+person, the old page hides that person's protected content and leaves the
+sign-in action. Only the original author can restore the parked writing.
+
 The people WebSocket requires the session cookie, the session bearer in its
 offered subprotocols and the configured Origin. A stream checks its session
 on every wake and stops at idle or absolute expiry even with no new commits.
