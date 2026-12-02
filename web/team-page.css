@@ -1,0 +1,156 @@
+[data-team-page] .workspace-layout { grid-template-columns: minmax(0, 1fr); }
+[data-team-page] #main {
+  width: min(calc(100% - 2rem), 74rem);
+  max-width: none;
+  margin-inline: auto;
+  padding: clamp(1.1rem, 3vw, 2.4rem) clamp(1rem, 3vw, 2.6rem);
+}
+[data-team-page] #rail-open { display: none; }
+[data-team-page] #topic-title { font-size: clamp(1.85rem, 3.5vw, 2.55rem); }
+[data-team-page] .topic-header { margin: .8rem 0 .1rem; }
+.team-back {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-size: .88rem;
+}
+.team-back:hover { text-decoration: underline; }
+.team-summary, .team-note { color: var(--muted); font-size: .94rem; margin-bottom: 1rem; }
+.team-filters:not([hidden]) { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .85rem; }
+.team-filter {
+  min-height: 2.75rem;
+  padding: .3rem .7rem;
+  border-radius: 1.5rem;
+  color: var(--muted);
+  font-size: .82rem;
+  background: var(--panel);
+}
+.team-filter[aria-pressed=true] { background: var(--soft); color: var(--accent); border-color: var(--accent); }
+.outcome-team-link { display: inline-flex; align-items: center; min-height: 2rem; flex: none; color: var(--accent); font-size: .88rem; text-decoration: none; }
+.outcome-team-link:hover { text-decoration: underline; }
+.health-ways { display: flex; align-items: flex-start; flex-wrap: wrap; column-gap: 1rem; }
+.health-team-toggle { min-height: 2.75rem; border: 0; background: transparent; padding: 0; color: var(--accent); font-size: .88rem; }
+.health-team-toggle:hover { background: transparent; text-decoration: underline; }
+.health-team-toggle::before { content: '▸' / ''; margin-inline-end: .3rem; }
+.health-team-toggle[aria-expanded=true]::before { content: '▾' / ''; }
+.health-team { flex: 0 0 100%; min-width: 0; }
+.health-team-links { list-style: none; margin: 0; padding: 0; }
+.health-team-links a { display: inline-flex; align-items: center; min-height: 2.75rem; overflow-wrap: anywhere; }
+.team-grid { display: grid; gap: .9rem; grid-template-columns: minmax(0, 1fr); }
+.team-card {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: .65rem;
+  padding: .9rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .95rem;
+  background: var(--panel);
+  box-shadow: 0 2px 9px rgb(0 0 0 / .035);
+}
+.team-card[data-tone=stale] { border-color: color-mix(in srgb, var(--warn) 54%, var(--line)); }
+.team-card-heading { display: flex; gap: .5rem; align-items: center; min-width: 0; }
+.team-card-name {
+  min-width: 0;
+  margin: 0;
+  font-weight: 650;
+  letter-spacing: -.015em;
+  overflow-wrap: anywhere;
+}
+.team-role, .team-kind {
+  display: inline-flex;
+  font-size: .72rem;
+  line-height: 1.3;
+  background: color-mix(in srgb, var(--paper) 55%, var(--panel));
+  border: 1px solid var(--line);
+  color: var(--muted);
+  padding: .21rem .46rem;
+  border-radius: .9rem;
+  white-space: nowrap;
+}
+.team-more { width: 2.75rem; flex: 0 0 auto; margin-inline-start: auto; padding: 0; font-size: 1.2rem; }
+.team-roles { display: flex; flex-wrap: wrap; gap: .35rem; }
+.team-role:is(.owner, .coordinator) { color: var(--accent); background: var(--soft); border-color: transparent; }
+.team-status { font-size: .88rem; min-height: 2.6rem; }
+.team-status-line { display: flex; align-items: baseline; gap: .48rem; font-weight: 600; }
+.team-identity-dot, .team-status-dot {
+  display: inline-block;
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.team-identity-dot { background: var(--ink); }
+.team-identity-dot[data-team-agent] { background: color-mix(in srgb, var(--agent-tag) 72%, var(--ink)); }
+.team-status-detail { color: var(--muted); font-size: .81rem; margin-inline-start: .98rem; }
+.team-card[data-tone=working] .team-status-dot { background: #23805e; }
+.team-card:is([data-tone=waiting], [data-tone=stale]) .team-status-dot { background: #c5882d; }
+.team-card-facts {
+  display: grid;
+  grid-template-columns: minmax(3.5rem, max-content) minmax(0, 1fr);
+  gap: .15rem .8rem;
+  padding-top: .5rem;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  align-items: center;
+  font-size: .82rem;
+}
+.team-card-facts dt { color: var(--muted); font-weight: 550; }
+.team-card-facts dd { margin: 0; }
+.team-hold-links { display: flex; align-items: center; flex-wrap: wrap; column-gap: .65rem; }
+.team-link { border: 0; background: transparent; padding: 0; color: var(--accent); min-height: 2.75rem; }
+.team-link:hover { background: transparent; text-decoration: underline; }
+.team-sheet {
+  box-sizing: border-box;
+  width: min(32rem, calc(100% - 1.75rem));
+  height: auto;
+  max-height: min(46rem, 85dvh);
+  overflow: auto;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 0;
+  border-radius: .9rem;
+  box-shadow: 0 1.9rem 4rem rgb(0 0 0 / .34);
+}
+.team-sheet::backdrop { background: rgb(13 19 22 / .56); }
+.team-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .6rem;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: .55rem .9rem;
+}
+.team-sheet-header h2 { overflow-wrap: anywhere; }
+.team-sheet-content { display: grid; gap: .4rem; padding: .9rem; }
+.team-sheet-list { list-style: none; margin: 0; padding: 0; }
+.team-sheet-list a {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding-inline: .4rem;
+  overflow-wrap: anywhere;
+}
+.team-sheet-list li + li { border-top: 1px solid var(--line); }
+.team-sheet-choice { text-align: start; }
+@media (min-width: 48rem) {
+  .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 67rem) {
+  .team-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 43rem) {
+  [data-team-page] #main { width: calc(100% - .9rem); }
+  .team-sheet { position: fixed; inset: auto 0 0; width: 100%; max-width: none; margin: 0; border-radius: 1rem 1rem 0 0; }
+  .team-sheet-content { padding-bottom: max(.9rem, env(safe-area-inset-bottom)); }
+}
+@media (pointer: coarse) { .outcome-team-link { min-height: 2.75rem; } }
