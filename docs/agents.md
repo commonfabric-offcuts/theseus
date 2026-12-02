@@ -442,3 +442,10 @@ retiring agent's live memberships, participation, waits and original
 deliveries without consuming a replacement already seen by another agent.
 A source changed or closed during the minute keeps that later decision.
 An agent that still owns an outcome must hand it on before retiring.
+
+After that deadline the runner commits the handoff and starts End for the
+hosted seat. A turn that is already running can finish. Core refuses new
+acts from the retired actor as `INVALID_ACTOR`. The host confirms the
+current pinned destination is idle, then Core checks that pin, the
+destination and the seat version in the transaction that Ends the seat.
+If any changed, the host reads the new identity and confirms it again.

@@ -318,6 +318,7 @@ class HostedRecovery:
         probe, value['probe'] = value['probe'], None
         context = None
         if (probe and probe['thread_id'] == thread and probe['turn_id'] == turn and probe['capable']
+                and not self._retired_agent(db, actor)
                 and probe['runner_token'] == self._runner_state(db)['runner_token']):
             key = route_pins._key(self._recovery_binding(actor))
             pin = route_pins._stored(db, key)
