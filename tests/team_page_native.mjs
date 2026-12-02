@@ -170,6 +170,58 @@ try {
     await page.waitForURL('**/?team=w1');
     await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
+    const outside = page.locator('.team-additions');
+    assert.equal(await outside.evaluate(panel => Boolean(panel.previousElementSibling?.classList.contains('team-grid'))), true);
+    assert.equal(await outside.getAttribute('open'), null);
+    if (checkPaging) await page.route('**/api/view', async route => {
+      const envelope = route.request().postDataJSON();
+      if (envelope?.name === 'actors' && envelope.args.kind === 'agent') {
+        return route.continue({ postData: JSON.stringify({ ...envelope, args: { ...envelope.args, limit: 2 } }) });
+      }
+      return route.fallback();
+    });
+    await follow(outside.locator('summary'));
+    const visiting = outside.locator('.team-outside-card').filter({ hasText: 'Visiting agent' });
+    if (checkPaging) {
+      const moreAgents = outside.getByRole('button', { name: 'More agents', exact: true });
+      for (let index = 0; index < 4; index += 1) {
+        await moreAgents.waitFor({ state: 'visible' });
+        await page.waitForFunction(() => document.querySelector('.team-additions .quiet')?.getAttribute('aria-disabled') === null);
+        await moreAgents.press('Enter');
+      }
+      const additional = outside.getByRole('button', { name: 'Add Additional agent to team', exact: true });
+      await additional.waitFor();
+      assert.equal(await additional.evaluate(button => button === document.activeElement), true);
+    }
+    await visiting.getByText('Not on Release work’s team', { exact: true }).waitFor();
+    assert.equal(await outside.getByText(/Offline agent|Visiting person|Ended seat/).count(), 0);
+    await page.screenshot({ path: join(output, `add-team-${width}-${colorScheme}.png`), fullPage: true });
+    const add = visiting.getByRole('button', { name: 'Add Visiting agent to team', exact: true });
+    if (checkPaging) {
+      const operations = [];
+      await page.route('**/api/command', async route => {
+        const body = route.request().postDataJSON();
+        if (body?.kind !== 'workspace.member_set') return route.continue();
+        operations.push(body);
+        if (operations.length === 1) return route.abort();
+        return route.continue();
+      });
+      await add.press('Enter');
+      await page.getByText('Adding Visiting agent was not confirmed. Try again.', { exact: true }).waitFor();
+      await add.press('Enter');
+      await page.getByText('Visiting agent joined the team.', { exact: true }).waitFor();
+      assert.equal(operations.length, 2);
+      assert.deepEqual(operations[0], operations[1]);
+      assert.deepEqual(operations[1].args, { actor_id: 'visitor', present: true });
+    } else await follow(add);
+    await page.getByText('8 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.locator('[data-team-actor=visitor]').getByRole('heading', { name: 'Visiting agent', exact: true }).waitFor();
+    await visiting.waitFor({ state: 'detached' });
+    if (checkPaging) {
+      const joined = page.getByRole('button', { name: 'More for Visiting agent', exact: true });
+      assert.equal(await joined.evaluate(button => button === document.activeElement), true);
+    }
+    await fixture.control({ method: 'remove-visitor' });
     cases.push({ width, colorScheme, columns: geometry.columns, errors });
     assert.deepEqual(errors, []);
     await context.close();

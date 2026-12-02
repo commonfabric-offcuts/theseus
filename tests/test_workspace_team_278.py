@@ -33,6 +33,16 @@ class TeamCase(unittest.TestCase):
         with patch("aim_next.delivery._now_ms", return_value=ms):
             return self.command(kind, args, {"topic_id": topic} if topic else None, actor=actor)
 
+    def test_only_open_outcome_organisers_get_the_add_affordance(self):
+        self.workspace()
+        args = {"workspace_id": "w1"}
+        for actor, allowed in (("owner", True), ("agent-a", True), ("agent-b", False)):
+            view = self.store.view(actor, "workspace_team", args)
+            self.assertEqual(view["may_add_members"], allowed)
+            self.assertEqual(view["workspace_revision"], 1)
+        self.committed(self.command("outcome.end_set", {"state": "archived"}, args, {"workspace_revision": 1}))
+        self.assertFalse(self.store.view("owner", "workspace_team", args)["may_add_members"])
+
     def private_workspace(self, team=()):
         private = self.committed(self.command("workspace.create", {"id": "hidden-outcome", "title": "Hidden", "team": list(team)},
                                               actor="agent-a"))
