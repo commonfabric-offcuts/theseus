@@ -1372,7 +1372,9 @@ readable original and focuses the dossier when Unsend removed the original.
 ## Search by personal dossier tag
 
 The tag picker and outcome page use `dossier_tag_names` with `workspace_id`.
-It lists the reader's visible tag names and dossier counts in that outcome.
+It lists the reader's visible tag names and `shown_count` across things in
+that outcome. `dossier_count` is the dossier subtotal. Each saved link
+counts once in the outcome total and once in each topic's local count.
 The first read defaults to 10 names. Pass back `next_cursor` as `cursor` to
 read the following page, which defaults to 24 names. An explicit `limit` can
 request 1 to 24 names on any page. A null `next_cursor` means the list is
@@ -1396,7 +1398,7 @@ also names the words when the search included them. The existing search
 request carries the whole query.
 
 Entering `tag:` lists up to eight recent personal tag names and their
-counts in this outcome, together with Starred, Archived and Trash.
+counts in the chosen outcome or topic, together with Starred, Archived and Trash.
 Choosing an option fills the filter; the search field stays ready for
 matching words. These places use the reader’s existing acts and search
 visibility. Search everywhere seeks the same named tag in each readable
@@ -1405,8 +1407,10 @@ outcome and keeps the same candidate and time limits.
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name
 with the typed prefix wins. The seek uses the active tag-name index under
-the existing search time budget. A topic only offers names applied there.
-The suggestion uses the saved outcome count, or sums counts for the same
+the existing search time budget. A topic offers names and counts from its
+eligible things and the outcome's links, with local counts capped at 100+.
+Outcome search uses the saved total,
+and Search everywhere sums counts for the same
 name across outcomes in Search everywhere. Word matches and their paging
 stay the same. The pencil puts the suggestion above the word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
