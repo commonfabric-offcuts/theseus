@@ -690,6 +690,11 @@ writes the Release pipeline page from `tools/pipeline/items.json`, the edits eac
 
 `python3 tools/deploy.py admit SHA --config CONFIG` checks admission before a hosted judged run. The landing launcher calls `tools.deploy.admit(config, SHA)` before merge or combine. Direct-summary deployment checks again before its reporting and stop steps.
 
+The landing kit's `admission_preflight.py` command reports the proposed
+range and current approval snapshot before full CI. It reads local Git
+objects and the pipeline and exits 1 if current admission without completed
+producer evidence would refuse. See [the landing invocation](landing-on-dev.md#check-admission-before-full-ci).
+
 The config names `pipeline_outcome`, `pipeline_instance`, and one absolute `pipeline_broker` or `pipeline_profile`. A missing identity, unavailable or inconsistent pipeline read, approved piece without a freeze, or approved unshipped ordinary piece refuses judged admission. Each check reads current records.
 
 For an authenticated `--train` merge already on the release branch, deploy checks classification, ancestry and the one-item constraint. The waiting-piece check applies before merge and on direct-summary deployment.

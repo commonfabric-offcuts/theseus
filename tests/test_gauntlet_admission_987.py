@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 """Actual Git and executable read-only CLI stubs; no real dispatch or account."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import unittest
 
 from tools import deploy
+from tools.landing import admission_preflight as explain
 
 
 class Admission987(unittest.TestCase):
@@ -167,6 +169,201 @@ else:
         with self.assertRaisesRegex(deploy.Refused,'alone|bundl'):
             deploy.admit(self.config,head)
         self.assertFalse((self.root/'reads').exists())
+
+
+    def proposed_merge(self, predecessor, source, item):
+        self.git('checkout', '--detach', predecessor)
+        self.git('merge', '--no-ff', '-qm', 'Proposed release\n\nPipeline: %d' % item, source)
+        candidate = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '--detach', predecessor)
+        return candidate
+
+    def test_315_cli_explains_a_single_proposed_merge_and_its_frozen_approval(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        piece = self.piece(987, True)
+        piece['freeze'].update(base_commit=self.base, head_commit=self.head)
+        piece['approval'] = {'at_ms': 2, 'seq': 11}
+        self.pages({0: self.page([piece], [987])})
+        config = self.root / 'deploy.json'
+        config.write_text(json.dumps(dict(live=str(self.repo), instance=str(self.root),
+            server_profile='server.json', runner_profile='runner.json', routes='routes.json',
+            runner_id='scratch-runner', port=12345, pipeline_outcome='work987',
+            pipeline_instance='scratch987', pipeline_broker=str(self.root / 'core.sock'))))
+        guard_tool = Path(deploy.__file__).resolve()
+        manifest = self.root / 'installed.json'
+        guard_root = guard_tool.parents[1]
+        files = {name: hashlib.sha256((guard_root / name).read_bytes()).hexdigest()
+                 for name in explain.GUARD_POLICY_FILES if name != 'tools/deploy.py'}
+        record = dict(checkout=str(guard_root), tool=str(guard_tool),
+                      tool_sha256=hashlib.sha256(guard_tool.read_bytes()).hexdigest(), verified_file_sha256=files)
+        manifest.write_text(json.dumps(record))
+        command = ['/usr/bin/python3', '-I', '-B', str(Path(explain.__file__).resolve()),
+                   candidate, '--item', '987', '--repo', str(self.repo),
+                   '--guard', str(manifest), '--config', str(config)]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual((report['status'], report['count'], report['items']), ('ready for early checks', 'single', [987]))
+        self.assertEqual(report['pipeline_trailers'], [{'commit': candidate, 'items': [987]},
+                                                        {'commit': self.head, 'items': [987]}])
+        self.assertEqual(report['predecessor_tree'], self.git('rev-parse', self.base + '^{tree}'))
+        self.assertEqual(report['candidate_tree'], self.git('rev-parse', candidate + '^{tree}'))
+        self.assertEqual(report['pipeline_revision'], 1)
+        self.assertEqual(report['source_snapshot'][0]['freeze']['head_commit'], self.head)
+        self.assertEqual(report['source_snapshot'][0]['approval']['seq'], 11)
+        self.assertEqual(report['protected_verdict'], 'not required')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+        self.assertEqual((self.root / 'cursors').read_text().splitlines(), ['0'])
+        missing = dict(record, verified_file_sha256={})
+        stale = dict(record, tool_sha256='0' * 64)
+        for changed, words in [(missing, 'does not verify installed admission policies'),
+                               (stale, 'Installed guard bytes differ')]:
+            manifest.write_text(json.dumps(changed))
+            refused = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn(words, json.loads(refused.stdout)['refusal'])
+
+    def test_315_retire_merge_detects_stray_original_prompt_ancestor_even_with_the_same_tree(self):
+        def prompt_commit(subject):
+            (self.repo / 'first').write_text('prompt changes already shipped')
+            self.git('add', 'first')
+            self.git('commit', '-qm', subject + '\n\nPipeline: 297')
+            return self.git('rev-parse', 'HEAD')
+        live = prompt_commit('Dev carry of prompt changes')
+        self.git('checkout', '--detach', self.base)
+        original = prompt_commit('Original prompt changes')
+
+        def retirement_source(parent):
+            self.git('checkout', '--detach', parent)
+            (self.repo / 'tools').mkdir(exist_ok=True)
+            (self.repo / 'tools/deploy.py').write_text('# retirement record')
+            self.git('add', 'tools/deploy.py')
+            self.git('commit', '-qm', 'Retired agent records')
+            return self.git('rev-parse', 'HEAD')
+
+        clean = self.proposed_merge(live, retirement_source(live), 282)
+        stray = self.proposed_merge(live, retirement_source(original), 282)
+        self.assertEqual(self.git('rev-parse', clean + '^{tree}'), self.git('rev-parse', stray + '^{tree}'))
+        clean_report = explain.preflight(deploy, self.config, self.repo, clean, [282])
+        self.assertEqual(clean_report['items'], [282])
+        self.assertEqual(clean_report['status'], 'ready for early checks')
+        report = explain.preflight(deploy, self.config, self.repo, stray, [282])
+        self.assertEqual((report['count'], report['items']), ('bundle', [282, 297]))
+        self.assertEqual(report['pipeline_trailers'], [{'commit': stray, 'items': [282]},
+                                                        {'commit': original, 'items': [297]}])
+        self.assertEqual(report['protected_verdict'], 'pending')
+        with self.assertRaises(deploy.Refused) as actual:
+            deploy.admit(self.config, stray)
+        self.assertEqual(report['refusal'], str(actual.exception))
+
+    def test_315_approved_waiter_and_refusal_come_from_the_guard(self):
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        self.pages({0: self.page(approved=[42], cursor=20), 20: self.page([self.piece(42)], [42])})
+        report = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(report['observed_waiters'], [{'piece_id': 'p-42', 'items': [42], 'unclassified': False, 'approval': None}])
+        self.assertEqual(report['protected_verdict'], 'would read with producer context')
+        self.assertEqual((self.root / 'cursors').read_text().splitlines(), ['0', '20'])
+        with self.assertRaises(deploy.Refused) as actual:
+            deploy.admit(self.config, candidate)
+        self.assertEqual(report['refusal'], str(actual.exception))
+
+    def test_315_lookahead_fences_the_predicted_tree_and_uses_only_its_delta(self):
+        self.git('checkout', '--detach', self.head)
+        (self.repo / 'tools/deploy.py').write_text('# subsequent guarded change')
+        self.git('add', 'tools/deploy.py')
+        self.git('commit', '-qm', 'Prospective Roles source')
+        source = self.git('rev-parse', 'HEAD')
+        candidate = self.proposed_merge(self.head, source, 292)
+        self.git('checkout', '--detach', self.base)
+        tree = self.git('rev-parse', self.head + '^{tree}')
+        def inspect(expected):
+            return explain.preflight(deploy, self.config, self.repo, candidate, [292],
+                                     predecessor=self.head, predecessor_tree=expected)
+        mismatch = inspect(self.git('rev-parse', self.base + '^{tree}'))
+        self.assertEqual(mismatch['refusal'], 'The predecessor tree differs from the expected tree')
+        self.assertFalse((self.root / 'reads').exists())
+        report = inspect(tree)
+        self.assertEqual((report['predecessor_kind'], report['predecessor_commit'], report['predecessor_tree']),
+                         ('lookahead', self.head, tree))
+        self.assertEqual((report['status'], report['items']), ('ready for early checks', [292]))
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+
+
+    def test_315_keeps_all_trailers_on_one_commit_and_checks_the_frozen_sources(self):
+        self.git('checkout', '--detach', self.head)
+        (self.repo / 'tools/deploy.py').write_text('# later guarded work')
+        self.git('add', 'tools/deploy.py')
+        self.git('commit', '-qm', 'Second source\n\nPipeline: 987\nPipeline: 315')
+        source = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '--detach', self.base)
+        first, second = self.piece(987, True), self.piece(315, True)
+        first['freeze'].update(base_commit=self.base, head_commit=self.head)
+        second['freeze'].update(base_commit=self.head, head_commit=source)
+        first['approval'], second['approval'] = {'at_ms': 2, 'seq': 20}, {'at_ms': 3, 'seq': 30}
+        self.pages({0: self.page([first, second], [987, 315])})
+        candidate = self.proposed_merge(self.base, source, 315)
+        def inspect():
+            return explain.preflight(deploy, self.config, self.repo, candidate, [315])
+        report = inspect()
+        self.assertEqual(report['pipeline_trailers'][1], {'commit': source, 'items': [987, 315]})
+        self.assertEqual(report['items'], [315, 987])
+        self.assertEqual([piece['approval']['seq'] for piece in report['verified_sources']], [20, 30])
+        with self.assertRaisesRegex(deploy.Refused, 'bundle') as actual:
+            deploy.admit(self.config, source)
+        self.assertEqual(report['refusal'], str(actual.exception))
+        second['freeze']['at_ms'] = 4
+        self.pages({0: self.page([first, second], [987, 315])})
+        self.assertEqual(inspect()['source_refusal'], 'The approval predates the current frozen source')
+        second['freeze'].update(head_commit=self.ordinary, at_ms=1)
+        self.pages({0: self.page([first, second], [987, 315])})
+        self.assertIn('merge-base --is-ancestor', inspect()['source_refusal'])
+
+    def test_315_rejects_a_predicted_predecessor_on_a_different_fork(self):
+        self.git('checkout', '--detach', self.base)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Current live advanced independently')
+        live = self.git('rev-parse', 'HEAD')
+        answer = explain.preflight(deploy, self.config, self.repo, self.ordinary, [988],
+            predecessor=self.head, predecessor_tree=self.git('rev-parse', self.head + '^{tree}'))
+        self.assertEqual(answer['live_commit'], live)
+        self.assertEqual(answer['refusal'], 'The lookahead predecessor is not a fast-forward of current live')
+        self.assertFalse((self.root / 'reads').exists())
+
+    def test_315_malformed_pipeline_snapshot_returns_a_structured_refusal(self):
+        page = self.page()
+        page['facts'] = [1]
+        self.pages({0: page})
+        candidate = self.proposed_merge(self.base, self.head, 987)
+        answer = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertEqual(answer['status'], 'refused')
+        self.assertIn('has no attribute', answer['refusal'])
+
+
+    def test_315_folded_pipeline_values_stay_under_their_commit(self):
+        self.git('checkout', '--detach', self.head)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Folded\n\nPipeline: 987\n  315')
+        source = self.git('rev-parse', 'HEAD')
+        self.git('checkout', '--detach', self.base)
+        candidate = self.proposed_merge(self.base, source, 315)
+        report = explain.preflight(deploy, self.config, self.repo, candidate, [315])
+        self.assertEqual(report['pipeline_trailers'][1], {'commit': source, 'items': [987, 315]})
+        self.assertEqual(report['count'], 'bundle')
+        with self.assertRaisesRegex(deploy.Refused, 'bundle') as actual:
+            deploy.admit(self.config, source)
+        self.assertEqual(report['refusal'], str(actual.exception))
+
+
+    def test_315_requires_the_actual_merge_and_its_own_planned_trailer(self):
+        source = explain.preflight(deploy, self.config, self.repo, self.head, [987])
+        self.assertIn('source head is insufficient', source['refusal'])
+        candidate = self.proposed_merge(self.base, self.head, 282)
+        wrong_item = explain.preflight(deploy, self.config, self.repo, candidate, [987])
+        self.assertIn('does not name the planned Pipeline items in its own trailer', wrong_item['refusal'])
+        self.assertEqual(wrong_item['items'], [282, 987])
+        alternate_tree = self.git('commit-tree', self.base + '^{tree}', '-p', self.base, '-p', self.head,
+                                  '-m', 'Proposed release\n\nPipeline: 987')
+        wrong_tree = explain.preflight(deploy, self.config, self.repo, alternate_tree, [987])
+        self.assertEqual(wrong_tree['refusal'], 'The proposed merge tree differs from its source parent tree')
+        self.assertFalse((self.root / 'reads').exists())
 
 
 if __name__ == '__main__':unittest.main()
