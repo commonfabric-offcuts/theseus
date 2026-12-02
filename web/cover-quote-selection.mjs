@@ -16,6 +16,11 @@ const RETURN_CONTROL = CONTROL + ',summary,a[href]';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload' };
 
+function tableSectionHeading(row, control) {
+  const section = row?.closest('details.cover-section');
+  return section?.open && control.matches('summary') && section.firstElementChild === control;
+}
+
 function selectionSection(words, range) {
   const label = words.closest('.cover-structured-section')?.querySelector('summary > .cover-section-label') ??
     words.closest('.cover-criterion')?.querySelector('.cover-label');
@@ -128,6 +133,8 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     const hit = pointed(words, target, doc, event.clientX, event.clientY);
     if (!hit) return;
     const row = hit.span.row;
+    const control = row && doc.activeElement?.closest(RETURN_CONTROL);
+    if (control && !tableSectionHeading(row, control)) { clear(); return; }
     const anchor = event.shiftKey && row && lit?.words === words &&
       lit.anchor.row?.closest('.md-table') === row.closest('.md-table') ? lit.anchor : hit.span;
     if (pressing && anchor === hit.span) { clear(); return false; }
@@ -191,13 +198,16 @@ export function installCoverQuote({ host, template, available, quote, copy }) {
     if (returning && quoteChartReadout(target?.closest('.release-chart-stop'))) {
       event.preventDefault(); event.stopImmediatePropagation(); return;
     }
-    if (target?.closest(RETURN_CONTROL)) return;
+    const control = target?.closest(RETURN_CONTROL);
+    if (control && (!returning || !lit?.anchor.row?.classList.contains('light-table-row') ||
+        !tableSectionHeading(lit.anchor.row, control))) return;
     const selection = doc.getSelection(), words = entryOf(selection?.anchorNode);
     const field = returning && words && host.contains(words) && coverQuoteSource(words);
     const picked = field && selected(words, doc);
     const source = lit && coverQuoteSource(lit.words);
     const hover = lit && selection?.isCollapsed !== false && pointerLight(doc) && source?.revision === lit.excerpt.revision &&
       available(source) && host.contains(lit.words) && lit.range.getClientRects().length ? lit : null;
+    if (control && !hover) return;
     // The plot already indicates the pointed release. Return can use its
     // stored passage even when a browser cannot paint a text highlight.
     if (returning && !field && !hover && selection?.isCollapsed !== false && pointerLight(doc) &&

@@ -61,6 +61,12 @@ selects1. The rail menu uses the same choice writer.
   👍, Reply and ⋯, writing, a pop-up, the Reader) puts the light out, as in
   the Reader, and back on the card the pointer resting on the words lights a
   passage again.
+
+  In an open dossier cover section, a pointer-lit table row owns plain Return
+  while focus is on that section's heading. Return opens a reply to the
+  dossier's opening message with the entire authored Markdown row quoted.
+  Moving focus clears the light. A focused writing field, link or unrelated
+  control keeps its Return action, and table rows stay unlit while it does.
   A click or a tap in a message, or on its bar, moves the keys' place to that
   message, and one on a dossier's header to the dossier, so ↑ ↓, Return and the
   stack keys go on from there; the pointer moving onto a message or a header
