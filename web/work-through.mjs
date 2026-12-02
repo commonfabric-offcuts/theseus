@@ -1,7 +1,7 @@
 import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
 import { readFailure } from './freshness.mjs';
 import { arcPoint, MESSAGE_PULSE_MS, SHELF_LIMIT, workDay, WorkRun } from './work-through-run.mjs';
-import { SPARK_MS, StationTools, TOOL_KINDS, TOOL_STATIONS } from './work-through-tools.mjs';
+import { SPARK_MS, StationTools, TOOL_KINDS } from './work-through-tools.mjs';
 
 const STATIONS = {
   asks: 'Asks', design: 'Design', triage: 'Triage', filing: 'Filing',
@@ -26,6 +26,7 @@ const PALETTE = {
 const PAUSE = 8000;
 const WINDOW = 48 * 60 * 60 * 1000;
 const CATCH_MS = 600;
+const HOLDER_ROW = 32;
 
 function snapshotRevision(page) {
   const { pipeline, pipeline_facts } = page.relevant_versions;
@@ -34,10 +35,10 @@ function snapshotRevision(page) {
 
 function layout(width, seats) {
   const compact = width < 700;
-  const rows = Math.max(3, ...[...seats.values()].map(list => list.size));
+  const rows = Math.max(3, ...Object.values(seats).map(height => height / 14));
   const room = 1 + (rows - 3) * .16;
   const box = (x, y, w, h) => ({ x: x * width - w / 2, y: y * room, w, h });
-  const pill = (key, x, y) => box(x, y, compact ? 128 : 132, Math.max(68, (seats.get(key)?.size ?? 0) * 14 + 40));
+  const pill = (key, x, y) => box(x, y, compact ? 128 : 132, Math.max(68, seats[key] + 40));
   const tray = (x, y, h = 82) => box(x, y, compact ? 130 : 148, h);
   const shelf = (x, y) => box(x, y, 116, 70);
   const boxes = compact ? {
@@ -122,7 +123,7 @@ function track(ctx, source, destination, compact, held, theme) {
   ctx.setLineDash([]);
 }
 
-function station(ctx, box, name, seats, ring, theme) {
+function station(ctx, box, name, seats, stride, extra, ring, theme) {
   const { x, y, w, h } = box;
   const edge = seats[0]?.color ?? theme.edge;
   if (ring >= 0 && ring < 1) {
@@ -134,20 +135,18 @@ function station(ctx, box, name, seats, ring, theme) {
   rounded(ctx, box, 22, theme.station, edge, 2);
   label(ctx, name, x + 15, y + (seats.length ? 22 : 38), w - 30, theme.ink, true);
   for (const [index, seat] of seats.entries()) {
-    const line = y + 40 + index * 14;
+    const line = y + 40 + index * stride;
     dot(ctx, x + 17, line - 3, 3, seat.color);
     label(ctx, seat.name, x + 26, line, w - 37, theme.muted);
   }
+  if (extra) label(ctx, `+${extra}`, x + 26, y + 40 + seats.length * stride, w - 37, theme.muted);
 }
 
 function center(box) {
   return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
 }
 
-function toolStrip(ctx, box, tally, theme) {
-  const left = box.x + 12;
-  const width = box.w - 24;
-  const y = box.y + box.h + 5;
+function toolBar(ctx, left, y, width, tally, theme) {
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(left, y, width, 5, 2.5);
@@ -169,6 +168,13 @@ function toolStrip(ctx, box, tally, theme) {
     ctx.strokeRect(x + .5, y + .5, left + width - x - 1, 4);
   }
   ctx.restore();
+}
+
+function toolStrip(ctx, box, tally, theme) {
+  const left = box.x + 12;
+  const width = box.w - 24;
+  const y = box.y + box.h + 5;
+  toolBar(ctx, left, y, width, tally, theme);
   for (const [i, line] of tally.lines.entries()) label(ctx, line, left, y + 17 + i * 11, width, theme.muted, false, 9);
 }
 
@@ -507,6 +513,7 @@ export class WorkThroughPage {
     this.run.resetDay();
     this.tools.resetDay();
     this.tools.turns.clear();
+    this.tools.stations = {};
     this.seats.clear();
     this.pieceSeats.clear();
     this.topics.clear();
@@ -569,12 +576,18 @@ export class WorkThroughPage {
         this.pieceSeats.clear();
         for (const piece of this.topics.values()) delete piece.readAt;
       }
-      const events = await scoped('pipeline_events', {
-        limit: 100, include_tool_usage: true, ...(this.cursor ? { cursor: this.cursor } : {
-          window: { from_ms: today, until_ms: today + WINDOW }, include_writing: true, include_commands: true,
+      const [events, roleRoster] = await Promise.all([
+        scoped('pipeline_events', {
+          limit: 100, include_tool_usage: true, ...(this.cursor ? { cursor: this.cursor } : {
+            window: { from_ms: today, until_ms: today + WINDOW }, include_writing: true, include_commands: true,
+          }),
         }),
-      });
+        scoped('role_stations', {}),
+      ]);
       if (read.signal.aborted) return;
+      if (roleRoster.workspace_id !== this.scope) throw Error('The role assignments could not be confirmed.');
+      const stations = Object.fromEntries(Object.entries(roleRoster.stations).map(
+        ([station, indices]) => [station, indices.map(index => roleRoster.holders[index])]));
       const eventRevision = snapshotRevision(events);
       if (this.snapshotRevision !== eventRevision || now - this.lastSnapshot >= 30000) {
         const [pipeline, later, next] = await Promise.all([
@@ -630,7 +643,8 @@ export class WorkThroughPage {
         } while (cursor);
         this.choices = choices;
       }
-      if (!this.members.size) {
+      if (!this.members.size || Object.values(stations).flat().some(
+        holder => !this.members.has(holder.actor_id))) {
         const directory = new Map();
         let cursor;
         do {
@@ -641,6 +655,7 @@ export class WorkThroughPage {
         } while (cursor);
         this.members = directory;
       }
+      this.tools.stations = stations;
       for (const event of events.items) {
         if (event.kind === 'filed') this.record('filing', event.by, event.ms);
         if (event.kind === 'build') {
@@ -723,12 +738,12 @@ export class WorkThroughPage {
       }
     }
     const toolStation = this.toolHits?.find(box =>
-      x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h + 32);
-    this.selectBall(best ?? (toolStation && { kind: 'tools', id: toolStation.station }));
+      x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h);
+    this.selectBall(best ?? (toolStation && { kind: 'tools', id: toolStation.station, actor: toolStation.actor }));
   }
 
   selectBall(ball) {
-    if (this.selected?.kind === ball?.kind && this.selected?.id === ball?.id) return;
+    if (this.selected?.kind === ball?.kind && this.selected?.id === ball?.id && this.selected?.actor === ball?.actor) return;
     clearTimeout(this.detailTimer);
     this.detailRead?.abort();
     this.selected = ball;
@@ -769,7 +784,8 @@ export class WorkThroughPage {
     } else if (ball?.kind === 'release') {
       fields.push(ball.id === this.run.release ? `Live in release ${ball.id}` : `Release ${ball.id}`);
     } else if (ball?.kind === 'tools') {
-      fields.push(STATIONS[ball.id], this.tools.tally(ball.id)?.detail);
+      const tally = this.stationTally(ball.id, ball.actor);
+      fields.push(STATIONS[ball.id], tally && ball.actor ? name(ball.actor) : null, tally?.detail);
     } else if (ball) {
       const record = this.run.records.get(ball.id);
       if (record?.kind === 'message') {
@@ -801,8 +817,17 @@ export class WorkThroughPage {
     const briefItems = at => (places.get(at) ?? []).slice(0, 3)
       .map(({ number }) => `item ${number}${this.itemTitles.has(number) ? ' ' + this.itemTitles.get(number) : ''}`);
     const lines = Object.entries(STATIONS).map(([key, title]) => {
-      const seats = [...(this.seats.get(key)?.keys() ?? [])].slice(0, 3).map(actor => this.members.get(actor)?.name ?? actor);
-      return [title, [...seats, ...briefItems(key), this.stationTally(key)?.detail].filter(Boolean).join(' · ') || 'Empty'];
+      const current = this.run.mode === 'live' && Object.hasOwn(this.tools.stations, key);
+      const actors = this.stationPeople(key);
+      const name = actor => this.members.get(actor)?.name ?? actor;
+      const seated = (current ? actors : actors.slice(0, 3)).map(name).join(', ');
+      const empty = current && actors.length === 0 ? 'No assigned agent' : null;
+      const detail = [seated, empty, ...briefItems(key), this.stationTally(key)?.detail].filter(Boolean).join(' · ') || 'Empty';
+      const tallies = current && actors.length > 1 ? actors.slice(0, 2).flatMap(actor => {
+        const tally = this.stationTally(key, actor);
+        return tally ? [`${name(actor)} · ${tally.detail}`] : [];
+      }) : [];
+      return [title, detail, tallies];
     });
     const quantity = (count, unit) => `${count} ${unit}${count === 1 ? '' : 's'}`;
     lines.push(['Dossiers', quantity(this.run.shelves.dossiers.length, 'dossier')],
@@ -815,11 +840,17 @@ export class WorkThroughPage {
     const key = JSON.stringify(lines);
     if (this.holdingsKey !== key) {
       this.holdingsKey = key;
-      this.holdings.replaceChildren(...lines.map(([title, value]) => {
+      this.holdings.replaceChildren(...lines.map(([title, value, tallies]) => {
         const row = this.doc.createElement('li');
         const name = this.doc.createElement('strong');
         name.textContent = title;
         row.append(name, ` · ${value}`);
+        for (const tally of tallies ?? []) {
+          const detail = this.doc.createElement('small');
+          detail.className = 'work-through-holder-tally';
+          detail.textContent = tally;
+          row.append(detail);
+        }
         return row;
       }));
     }
@@ -841,23 +872,38 @@ export class WorkThroughPage {
         at = station;
       }
     }
-    return at;
+    const stations = Object.keys(this.tools.stations);
+    if (this.run.mode !== 'live' || !stations.length) return at;
+    const assigned = stations.filter(station => this.tools.stations[station].some(holder => holder.actor_id === actor));
+    return assigned.includes(at) ? at : assigned[0] ?? 'asks';
   }
 
-  toolStationFor(actor) {
-    return Object.keys(TOOL_STATIONS).find(station => TOOL_STATIONS[station].actor === actor) ?? this.stationFor(actor);
+  stationPeople(station) {
+    const current = this.tools.stations[station];
+    if (current && this.run.mode === 'live') return current.map(holder => holder.actor_id);
+    return [...(this.seats.get(station)?.keys() ?? [])];
   }
 
-  stationTally(station) {
-    const actor = TOOL_STATIONS[station]?.actor;
-    return this.members.has(actor) ? this.tools.tally(station) : null;
+  stationTally(station, actor) {
+    if (this.run.mode !== 'live') return null;
+    if (!actor && this.tools.stations[station]?.length === 1) actor = this.tools.stations[station][0].actor_id;
+    return this.members.has(actor) ? this.tools.tally(station, actor) : null;
   }
 
   paint() {
     if (this.doc.hidden) return;
     const width = this.host.clientWidth;
     if (!width) return;
-    const { boxes, compact, height } = layout(width, this.seats);
+    const rosters = Object.fromEntries(Object.keys(STATIONS).map(key => {
+      const actors = this.stationPeople(key);
+      const current = this.run.mode === 'live' && Object.hasOwn(this.tools.stations, key);
+      return [key, {
+        actors, shown: current ? actors.slice(0, 2) : actors, extra: current ? Math.max(0, actors.length - 2) : 0,
+        stride: current && actors.length > 1 ? HOLDER_ROW : 14,
+      }];
+    }));
+    const { boxes, compact, height } = layout(width, Object.fromEntries(Object.entries(rosters).map(
+      ([key, roster]) => [key, roster.stride * roster.shown.length + (roster.extra ? 14 : 0)])));
     const scale = Math.min(this.win.devicePixelRatio || 1, 2);
     const pixels = [Math.round(width * scale), Math.round(height * scale)];
     if (this.canvas.width !== pixels[0] || this.canvas.height !== pixels[1]) {
@@ -904,17 +950,25 @@ export class WorkThroughPage {
     const descriptions = [];
     this.toolHits = [];
     for (const [key, title] of Object.entries(STATIONS)) {
-      const seated = [...(this.seats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
+      const { actors, shown, extra, stride } = rosters[key], box = boxes[key];
+      const seated = shown.map(actor => this.seat(actor, theme));
       const ring = (now - (this.rings.get(key) ?? -CATCH_MS)) / CATCH_MS;
       if (ring >= 1) this.rings.delete(key);
       const arrival = 1 - (this.run.messagePulses.get(key) ?? 0) / MESSAGE_PULSE_MS;
-      station(ctx, boxes[key], title, seated, this.motion.matches ? -1 : Math.min(ring, arrival), theme);
+      station(ctx, box, title, seated, stride, extra, this.motion.matches ? -1 : Math.min(ring, arrival), theme);
+      if (stride === HOLDER_ROW) for (const [index, actor] of shown.entries()) {
+        const tally = this.stationTally(key, actor);
+        if (!tally) continue;
+        const y = box.y + 46 + index * stride;
+        toolBar(ctx, box.x + 26, y, box.w - 39, tally, theme);
+        this.toolHits.push({ x: box.x + 12, y: y - 20, w: box.w - 24, h: stride - 2, station: key, actor });
+      }
       const tally = this.stationTally(key);
       if (tally) {
-        toolStrip(ctx, boxes[key], tally, theme);
-        this.toolHits.push({ ...boxes[key], station: key });
+        toolStrip(ctx, box, tally, theme);
+        this.toolHits.push({ ...box, h: box.h + 32, station: key, actor: shown[0] });
       }
-      descriptions.push(seated.length ? `${title} (${seated.map(seat => seat.name).join(', ')})` : title);
+      descriptions.push(actors.length ? `${title} (${actors.map(actor => this.members.get(actor)?.name ?? actor).join(', ')})` : title);
     }
     for (const [key, title] of [['dossiers', 'Dossiers'], ['notebook', 'Notebook']]) {
       const box = boxes[key];
@@ -946,7 +1000,7 @@ export class WorkThroughPage {
     runBalls(ctx, this.run, positions, boxes, tops, compact ? 7 : 8, this.counts, theme, hit, this.motion.matches);
     writingBalls(ctx, this.run, boxes, theme, hit);
     if (!this.motion.matches && !this.run.paused) {
-      toolSparks(ctx, this.tools.sparks, now, boxes, actor => this.toolStationFor(actor), theme);
+      if (this.run.mode === 'live') toolSparks(ctx, this.tools.sparks, now, boxes, actor => this.stationFor(actor), theme);
     }
     if (this.pointerPoint && !this.pointerPoint.tap) this.pointAt(this.pointerPoint);
     this.showDetail();
