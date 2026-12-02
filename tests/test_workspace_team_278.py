@@ -131,6 +131,33 @@ class TeamCase(unittest.TestCase):
         self.assertEqual(self.team()["agent-a"]["last_recorded_act"],
                          {"recorded_ms": FUTURE, "source": {"kind": "workspace", "id": "w1"}})
 
+    def test_existing_trial_with_a_new_baseline_records_activity_once(self):
+        self.workspace()
+        workspace = {"workspace_id": "w1"}
+        self.committed(self.command("target.propose", {"text": "All checks pass"}, workspace,
+                                    {"target_revision": 0}, actor="owner"))
+        trial = {"commit_sha": "a" * 40, "started_at": 100, "finished_at": 200,
+                 "trial_of": "b" * 40, "without": {"items": [1]}}
+        baseline = {"commit_sha": "c" * 40, "started_at": 100, "finished_at": 200}
+
+        def report(recorded_ms, run):
+            with patch("aim_next.delivery._now_ms", return_value=recorded_ms):
+                return self.committed(self.command("check.report", {"run": run, "readings": []},
+                                                   workspace, actor="agent-a"))
+
+        self.assertTrue(report(FUTURE, trial)["recorded"])
+        old_trial_new_base = report(FUTURE + 1, dict(trial, base=baseline))
+        self.assertFalse(old_trial_new_base["recorded"])
+        self.assertEqual(self.sql("SELECT count(*) FROM check_runs WHERE base_for_commit=?", (trial["commit_sha"],)), [(1,)])
+        expected = {"recorded_ms": FUTURE + 1, "source": {"kind": "workspace", "id": "w1"}}
+        self.assertEqual(self.team()["agent-a"]["last_recorded_act"], expected)
+        self.assertTrue(old_trial_new_base["base_recorded"])
+
+        repeated = report(FUTURE + 2, dict(trial, base=baseline))
+        self.assertFalse(repeated["recorded"])
+        self.assertFalse(repeated["base_recorded"])
+        self.assertEqual(self.team()["agent-a"]["last_recorded_act"], expected)
+
     def set_pin(self, actor, thread=THREAD, foreign=False):
         destination = {"kind": route_pins.HOSTED_KIND, "protocol_version": 1, "codex_home": str(self.path.parent.resolve()),
                        "thread_id": thread}

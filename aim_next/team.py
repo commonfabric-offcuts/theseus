@@ -36,7 +36,8 @@ WRITE_CANDIDATES = """
       AND kind IN (SELECT value FROM json_each(:kinds))
       AND json_extract(outcome,'$.status')='committed' AND json_type(outcome,'$.result')='object'
       AND json_extract(outcome,'$.result.changed') IS NOT 0
-      AND (kind!='check.report' OR json_extract(outcome,'$.result.recorded')=1)
+      AND (kind!='check.report' OR json_extract(outcome,'$.result.recorded')=1
+          OR json_extract(outcome,'$.result.base_recorded')=1)
       AND (kind NOT IN ('workspace.update','workspace.member_set','workspace.owner_set','workspace.coordinator_set')
           OR json_array_length(outcome,'$.affected')>0)
       AND (kind!='pipeline.piece_move' OR json_extract(outcome,'$.result.from_topic_id')
