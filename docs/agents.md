@@ -419,3 +419,7 @@ path itself and reads a bounded regular file once per agent. A Notebook
 import uses the exact readable revision named by the editor. The command
 stores its own copy and remembers the source. The saved prompt may contain
 up to 16 KiB of UTF-8. An operation replay returns its original receipt.
+
+`agent_prompt` also gives `applied_version` for the current hosted thread,
+or null before a fresh turn on that thread confirms a prompt version.
+Saving a version and applying it are separate recorded facts.
