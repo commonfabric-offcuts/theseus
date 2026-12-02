@@ -15,6 +15,8 @@ import test_seat_end_boundaries_1015 as boundary_cases
 class ReviewCore(base.HostedSeatCore):
     end = end_cases.SeatEnd.end
     ended_intent = end_cases.SeatEnd.ended_intent
+    end_pin = end_cases.SeatEnd.end_pin
+    retire = end_cases.SeatEnd.retire
 
     def human(self):
         self.sql("INSERT INTO actors(id,kind,name) VALUES ('new-owner','human','New owner')")
@@ -31,7 +33,7 @@ class ReviewCore(base.HostedSeatCore):
             for stage in ('route','delivery','ready'):
                 seat=self.step(guard,token,seat,stage)
             ended=self.end(seat,actor='new-owner');self.assertEqual(ended['status'],'committed',ended)
-            retired=self.store.hosted_seat_retire(guard,token,seat['id'],ended['result']['seat']['version'])
+            retired=self.retire(guard,token,ended['result']['seat'])
             self.assertTrue(retired['retired'],retired)
         self.assertEqual(self.sql('SELECT owner_id,inviter_id,end_by FROM hosted_seats'),[('owner','owner','new-owner')])
 
@@ -56,7 +58,7 @@ class ReviewCore(base.HostedSeatCore):
             token=self.store.acquire_runner(guard)['runner_token'];sent=self.to_stage(guard,token,'starting')
             refused=self.step(guard,token,sent,'refused',{'reason':'thread_start_uncertain'})
             ending=self.ended_intent(refused)
-            self.store.hosted_seat_retire(guard,token,ending['id'],ending['version'])
+            self.retire(guard,token,ending)
             late=self.store.hosted_seat_late_thread(guard,token,sent['id'],sent['version'],'12345678-1234-4234-8234-000000000009')['seat']
             self.assertEqual((late['state'],late['thread_id']),('ended','12345678-1234-4234-8234-000000000009'))
             self.assertEqual(self.sql('SELECT count(*) FROM messages'),[(0,)])
@@ -77,7 +79,7 @@ class ReviewCore(base.HostedSeatCore):
             for identity,version in [([],1),(seat['id'],True),(seat['id'],-1)]:
                 with self.subTest(identity=identity,version=version):
                     with self.assertRaises(RunnerError) as caught:
-                        self.store.hosted_seat_retire(guard,token,identity,version)
+                        self.store.hosted_seat_retire(guard,token,identity,version,None)
                     self.assertEqual(caught.exception.code,'INVALID_ARGUMENT')
 
 
@@ -115,7 +117,7 @@ class ReviewHost(unittest.TestCase):
 
     def test_ownership_loss_stops_the_batch_before_a_second_seat(self):
         loop,now=self.loop()
-        rows=[{'id':name,'agent_id':name,'version':2,'first_message_id':None} for name in ('one','two')]
+        rows=[{'id':name,'agent_id':name,'version':2,'first_message_id':None,'end_pin':None} for name in ('one','two')]
         loop._core=Mock(side_effect=[{'status':'ok','seats':rows},{'status':'paused'},{'status':'ok','retired':True}])
         seats=SeatHost(loop,directory='/scratch/end-review')
         with self.assertRaises(HostFault) as caught:seats._endings()

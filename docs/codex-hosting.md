@@ -438,6 +438,28 @@ follow-up file task, posted/read-back replies and separate acknowledgments.
 These are native-runtime proofs, not claims of live migration or a complete
 agent control UI. Per-seat controls and live cutover remain separate work.
 
+#### Trusted prompt on a fresh turn
+
+On the reviewed runtime, a host-authored `additionalContext` entry of kind
+`application` in `turn/start` reaches the model as a developer message on
+that turn. Give it its own key and fill it only from a trusted source. The
+ordinary `theseus.previews.<attempt_id>` entry keeps kind `untrusted` and
+reaches the model as a separate user message marked as external context.
+Codex keeps the application message in later turn history, even when the
+entry is omitted. Prompt revision and replacement behavior are follow-up
+work.
+
+The opt-in check uses a fresh Codex home and captures the runtime's Responses
+requests at a loopback endpoint. It checks the message roles before and after
+the fixed prompt is sent, on the same thread, and checks that the original
+host instructions are still present. It uses no account or model service.
+
+```sh
+THESEUS_TEST_CODEX_EXECUTABLE=/absolute/path/to/reviewed/bin/codex PYTHONPATH="$PWD" \
+  /usr/bin/python3 -B tools/lane_lock.py run --label "fresh trusted prompt" -- \
+  /usr/bin/python3 -B -m unittest discover -s tests -p 'test_codex_fresh_prompt_299.py'
+```
+
 ### Event log
 
 `<host-dir>/events.jsonl`, one JSON object per line with `event` and `at_ms`:
@@ -503,3 +525,17 @@ Health also returns a readable source reference for current work or a waiting
 question, when that viewer can read it. The link never grants additional topic
 or whisper access. A first failed dispatch reports its recorded reason without
 waiting for repeated-failure alarms.
+
+### End a managed seat
+
+The runner's ending-seat page captures the seat version and its current
+authority-bound pin. A committed refresh can move that pin to a new thread in
+the same home. The seat's original thread remains in setup history.
+
+The host drains the captured destination for a seat that received its first
+delivery. Core rechecks that exact pin and seat version in the retirement
+transaction and waits for any live claim or open turn on the pinned thread.
+If the capture changed, the runner reads it again before trying to retire.
+An unconfirmed or unrelated pin leaves the seat ending and preserves the
+route and controls. A never-ready seat with no pin can still end without
+opening a native thread.

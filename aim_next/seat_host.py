@@ -265,14 +265,18 @@ class SeatHost:
             if self.current is not None and self.current['id'] == seat['id']:
                 self.current, self.deadline = None, None
             try:
+                if seat.get('end_pin_error'):
+                    self.loop._event('seat_end_wait', seat_id=seat['id'], reason=seat['end_pin_error'])
+                    continue
+                pin = seat['end_pin']
                 config = None
                 # A never-ready setup received no model turn. Unknown creation
                 # can be abandoned; only its original late receipt may be kept.
                 if seat['first_message_id'] is not None:
-                    config = self._config(seat)
+                    config = replace(self._config(seat), destination=dict(pin['destination']))
                     if self.loop.host is None or not self.loop.host.drain_seat(config):
                         continue
-                answer = self._core('hosted_seat_retire', seat['id'], seat['version'])
+                answer = self._core('hosted_seat_retire', seat['id'], seat['version'], pin)
                 if answer['retired']:
                     actor = seat['agent_id']
                     if config is not None:
