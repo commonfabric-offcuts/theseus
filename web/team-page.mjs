@@ -213,7 +213,7 @@ export class TeamPage {
       if (!this.current()) return false;
       const code = error?.details?.error?.code ?? error?.code;
       if (this.editor && !['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
-        this.editor.showTeamRead('The Team could not refresh. Your edits are still here.');
+        this.editor.showTeamRead('The Team could not be read. Your edits are still here.');
         return false;
       }
       this.closeSheet();
