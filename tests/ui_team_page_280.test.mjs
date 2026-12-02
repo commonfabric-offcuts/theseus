@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { routeHref, parseRoute } from '../web/topic-navigation.mjs';
 
 process.env.TZ = 'UTC';
-const { teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
+const { teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
 const ms = text => Date.parse(`2026-11-${text}:00Z`);
 const now = ms('26T08:23');
 
@@ -53,4 +53,14 @@ test('a Mac card gives its last write without claiming a working turn', () => {
     {tone:'idle',main:'Last wrote 2 min ago',detail:'Theseus sees only what it posts'});
   assert.equal(teamStatus({kind:'mac'}, now).main, 'No recorded writes yet');
   assert.equal(teamStatus({kind:'mac', stale:true}, now).tone, 'stale');
+});
+
+test('Team filters keep pending and ended hosted seats out of the Mac roster', () => {
+  const rows = [
+    {kind:'hosted', seat_state:'pending'}, {kind:'person'}, {kind:'mac'},
+    {kind:'hosted', seat_state:'ended'}, {kind:'hosted', seat_state:null},
+  ];
+  assert.deepEqual(teamFilterRows(rows, 'everyone'), rows);
+  assert.deepEqual(teamFilterRows(rows, 'hosted'), [rows[0], rows[3], rows[4]]);
+  assert.deepEqual(teamFilterRows(rows, 'mac'), [rows[2]]);
 });

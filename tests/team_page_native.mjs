@@ -34,13 +34,38 @@ try {
     await page.goto(origin + '/?workspace=w1');
     await page.locator('body[data-ready=true]').waitFor();
     assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
-    await page.goto(origin + '/?team=w1');
+    const follow = locator => width === 390 ? locator.tap() : locator.click();
+    if (width === 390) await follow(page.getByRole('tab', { name: /^Agents/ }));
+    const fromOutcome = page.locator('#outcome-team').getByRole('link', { name: 'Team page ›', exact: true });
+    await fromOutcome.waitFor();
+    await page.screenshot({ path: join(output, `outcome-${width}-${colorScheme}.png`), fullPage: true });
+    await follow(fromOutcome);
+    await page.waitForURL('**/?team=w1');
     await page.locator('body[data-ready=true]').waitFor();
     await page.getByRole('heading', { name: 'Team', exact: true }).waitFor();
-    await page.getByText('6 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.screenshot({ path: join(output, `team-${width}-${colorScheme}.png`), fullPage: true });
+    const filter = page.getByRole('group', { name: 'Filter Team' });
+    const hosted = filter.getByRole('button', { name: 'Hosted · 6', exact: true });
+    const mac = filter.getByRole('button', { name: "On Tony's Mac · 1", exact: true });
+    const everyone = filter.getByRole('button', { name: 'Everyone · 8', exact: true });
+    const beforeFilters = reads.filter(name => name === 'workspace_team').length;
+    assert.equal(await everyone.getAttribute('aria-pressed'), 'true');
+    if (width === 390) await hosted.tap(); else await hosted.press('Space');
+    assert.equal(await hosted.getAttribute('aria-pressed'), 'true');
+    await page.locator('.team-grid').getByRole('heading', { name: 'New seat', exact: true }).waitFor();
+    await page.locator('.team-grid').getByRole('heading', { name: 'Ended seat', exact: true }).waitFor();
+    assert.equal(await page.locator('.team-card').count(), 6);
+    await follow(mac);
+    assert.deepEqual(await page.locator('.team-card-name').allTextContents(), ['Relay']);
+    assert.equal(await mac.getAttribute('aria-pressed'), 'true');
+    await follow(everyone);
+    assert.equal(await page.locator('.team-card').count(), 8);
+    assert.equal(await filter.getByRole('button', { name: /retired/i }).count(), 0);
+    assert.equal(reads.filter(name => name === 'workspace_team').length, beforeFilters);
     assert.ok(reads.includes('workspace_team'), JSON.stringify(reads));
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(),
-      ['Tony', 'Builder', 'New seat', 'Relay', 'Reviewer', 'Scribe', 'Watcher']);
+      ['Tony', 'Builder', 'Ended seat', 'New seat', 'Relay', 'Reviewer', 'Scribe', 'Watcher']);
     await page.locator('[data-team-agent=agent-a].agent-violet').waitFor();
     await page.locator('[data-team-agent=agent-b].agent-olive').waitFor();
     const owner = page.locator('[data-team-actor=owner]');
@@ -48,7 +73,8 @@ try {
       await owner.locator('.team-card-name').evaluate(name => getComputedStyle(name).color));
     const roleColor = role => page.locator(`.team-role.${role}`).evaluate(chip => getComputedStyle(chip).backgroundColor);
     assert.equal(await roleColor('owner'), await roleColor('coordinator'));
-    await page.getByText('In its seat, not in Theseus yet', { exact: true }).waitFor();
+    await page.locator('.team-card').filter({ has: page.getByRole('heading', { name: 'New seat', exact: true }) })
+      .getByText('In its seat, not in Theseus yet', { exact: true }).waitFor();
     assert.match(await page.locator('[data-team-actor=agent-a]').innerText(), /Building item 230 · since/);
     assert.match(await page.locator('[data-team-actor=agent-b]').innerText(), /Waiting: 1 ask · oldest/);
     assert.match(await page.locator('[data-team-actor=watcher]').innerText(), /Idle · since/);
@@ -61,7 +87,6 @@ try {
     });
     assert.equal(geometry.columns, width === 390 ? 1 : 3);
     assert.equal(geometry.width, geometry.viewport);
-    await page.screenshot({ path: join(output, `team-${width}-${colorScheme}.png`), fullPage: true });
 
     const ask = page.locator('[data-team-actor=agent-b]').getByRole('button', { name: '1 ask', exact: true });
     if (width === 390) await ask.tap(); else await ask.click();
@@ -112,9 +137,9 @@ try {
         } else await route.continue();
       });
       await page.getByRole('button', { name: 'More for Builder', exact: true }).click();
-      await page.getByRole('button', { name: 'Team outcomes · 2' }).click();
+      await page.getByRole('button', { name: 'Team outcomes · 3' }).click();
       const teams = page.getByRole('dialog', { name: 'Team outcomes · Builder' });
-      const first = await teams.getByRole('link', { name: 'Hidden', exact: true }).elementHandle();
+      const first = await teams.getByRole('link', { name: 'Shared until removed', exact: true }).elementHandle();
       const nextPage = teams.getByRole('button', { name: 'More', exact: true });
       await nextPage.click();
       await held;
@@ -127,13 +152,14 @@ try {
       await firstPageRecheck;
       await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
 
-      const second = teams.getByRole('link', { name: 'Release work', exact: true });
+      const second = teams.getByRole('link', { name: 'Hidden', exact: true });
       const keptExpansion = await second.count() === 1;
       if (!keptExpansion) refreshFailures.push('A Team refresh lost the pending More click.');
       assert.ok(await first.evaluate(link => link.isConnected), 'The confirmed first page keeps its links');
       releasePage();
       if (!keptExpansion) await nextPage.click();
       const focused = await second.elementHandle();
+      await page.keyboard.press('Shift+Tab');
       assert.ok(await focused.evaluate(link => link === document.activeElement));
       const rechecked = page.waitForResponse(response => {
         const request = response.request().postDataJSON();
@@ -145,11 +171,56 @@ try {
       if (!checked || !await focused.evaluate(link => link.isConnected && link === document.activeElement)) {
         refreshFailures.push('An unchanged Team refresh dropped the second page or moved focus.');
       }
+      await nextPage.click();
+      await teams.getByRole('link', { name: 'Release work', exact: true }).waitFor();
       await fixture.control({ method: 'revoke-team' });
-      await teams.getByRole('link', { name: 'Hidden', exact: true }).waitFor({ state: 'detached' });
+      await second.waitFor({ state: 'detached' });
       await teams.getByRole('link', { name: 'Release work', exact: true }).waitFor();
       assert.equal(await page.locator('.team-sheet a[href="?workspace=hidden-outcome"]').count(), 0);
     }
+    const beforeHealth = reads.filter(name => name === 'workspace_team').length;
+    await page.goto(origin + '/?health=');
+    await page.locator('body[data-ready=true]').waitFor();
+    const checkPaging = width === 1280 && colorScheme === 'light';
+    if (checkPaging) await page.route('**/api/view', async route => {
+      const body = route.request().postDataJSON();
+      if (body?.name === 'workspaces') return route.continue({ postData: JSON.stringify({ ...body, args: { ...body.args, limit: 1 } }) });
+      return route.continue();
+    });
+    const teamToggle = page.getByRole('button', { name: 'Team', exact: true });
+    await follow(teamToggle);
+    assert.equal(await teamToggle.getAttribute('aria-expanded'), 'true');
+    const chooser = page.locator('.health-team');
+    const fromHealth = chooser.getByRole('link', { name: 'Release work', exact: true });
+    if (checkPaging) {
+      const soonPrivate = chooser.getByRole('link', { name: 'Shared until removed', exact: true });
+      await soonPrivate.waitFor();
+      await chooser.getByRole('button', { name: 'More outcomes' }).press('Enter');
+      await fromHealth.waitFor();
+      assert.equal(await fromHealth.evaluate(link => document.activeElement === link), true);
+      const healthRefreshed = page.waitForRequest(request => request.method() === 'POST' && request.postDataJSON()?.name === 'health');
+      await fixture.control({ method: 'unchanged-outcomes' });
+      await healthRefreshed;
+      assert.equal(await fromHealth.evaluate(link => document.activeElement === link), true);
+      assert.equal(await soonPrivate.count(), 1);
+      await fixture.control({ method: 'revoke-team', workspace: 'health-work' });
+      await soonPrivate.waitFor({ state: 'detached' });
+      await fromHealth.waitFor();
+    }
+    await fromHealth.waitFor();
+    const placement = await fromHealth.evaluate(link => {
+      const work = document.querySelector('.health-ways .work-through-link').getBoundingClientRect();
+      const team = link.getBoundingClientRect();
+      return { left: team.left - work.left, below: team.top >= work.bottom };
+    });
+    assert.ok(Math.abs(placement.left) <= 1 && placement.below, JSON.stringify(placement));
+    await page.screenshot({ path: join(output, `health-${width}-${colorScheme}.png`) });
+    assert.equal(await chooser.getByRole('link', { name: 'Private elsewhere', exact: true }).count(), 0);
+    assert.equal(reads.filter(name => name === 'workspace_team').length, beforeHealth);
+    await follow(fromHealth);
+    await page.waitForURL('**/?team=w1');
+    await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
     if (width === 390 && colorScheme === 'dark') {
       await fixture.control({ method: 'revoke-viewer' });
       await page.waitForFunction(() => document.querySelector('.team-grid').childElementCount === 0);

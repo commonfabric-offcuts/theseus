@@ -62,6 +62,8 @@ class TeamPreview(TeamCase):
         for actor_id, color in [("agent-a", "violet"), ("relay", "blue"), ("scribe", "rose"), ("watcher", "cyan")]:
             self.committed(self.command("color.set", {"color": color}, {"actor_id": actor_id}, {"color_revision": 0}))
         self.private_workspace(["owner"])
+        self.committed(self.command("workspace.create", {"id": "health-work", "title": "Shared until removed", "team": ["owner"]}, actor="agent-a"))
+        self.committed(self.command("workspace.create", {"id": "unreadable-outcome", "title": "Private elsewhere"}, actor="agent-a"))
 
         self.committed(self.on())
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
@@ -96,6 +98,10 @@ class TeamPreview(TeamCase):
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         self.committed(self.command("workspace.hosted_seat_add", {"name": "New seat", "role": "Review the handoff."},
                                     {"workspace_id": "w1"}, {"workspace_revision": version}))
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        ended = self.committed(self.command("workspace.hosted_seat_add", {"name": "Ended seat", "role": "Read the handoff."},
+                                           {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
+        self.sql("UPDATE hosted_seats SET end_state='ended',end_by='owner',end_ms=?,end_version=1 WHERE agent_id=?", (now, ended))
 
 
 def main():
@@ -124,9 +130,12 @@ def main():
                                                         {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
                                                         actor="agent-a"))
                 elif request["method"] == "revoke-team":
-                    version = case.store.view("agent-a", "workspace", {"workspace_id": "hidden-outcome"})["workspace"]["version"]
+                    workspace = request.get("workspace", "hidden-outcome")
+                    version = case.store.view("agent-a", "workspace", {"workspace_id": workspace})["workspace"]["version"]
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
-                                            {"workspace_id": "hidden-outcome"}, {"workspace_revision": version}, actor="agent-a"))
+                                            {"workspace_id": workspace}, {"workspace_revision": version}, actor="agent-a"))
+                elif request["method"] == "unchanged-outcomes":
+                    answer = case.post("An unrelated message", ms=int(time.time() * 1000))
                 else:
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)

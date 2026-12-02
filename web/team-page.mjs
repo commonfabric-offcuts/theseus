@@ -1,10 +1,15 @@
-import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { agentColor } from './author-colors.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
 const listTitles = { deliveries: 'Waiting deliveries', asks: 'Open asks', pieces: 'Build work', teams: 'Team outcomes' };
+const filters = [
+  { id: 'everyone', label: 'Everyone', empty: 'No team members to show.' },
+  { id: 'hosted', label: 'Hosted', empty: 'No hosted agents on this team.' },
+  { id: 'mac', label: "On Tony's Mac", empty: "No agents on Tony's Mac on this team." },
+];
 const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const names = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const dateAndTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -64,6 +69,10 @@ export function teamOrder(items, ownerId) {
     names.compare(a.name || a.actor_id, b.name || b.actor_id) || names.compare(a.actor_id, b.actor_id));
 }
 
+export function teamFilterRows(rows, filter) {
+  return filter === 'everyone' ? rows : rows.filter(row => row.kind === filter);
+}
+
 const el = (doc, tag, cls, words) => {
   const element = doc.createElement(tag);
   if (cls) element.className = cls;
@@ -90,6 +99,21 @@ export class TeamPage {
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
     this.summary = el(doc, 'p', 'team-summary');
+    this.filter = filters[0];
+    this.filterBar = el(doc, 'div', 'team-filters');
+    this.filterBar.setAttribute('role', 'group');
+    this.filterBar.setAttribute('aria-label', 'Filter Team');
+    this.filterBar.hidden = true;
+    this.filterButtons = filters.map(filter => {
+      const button = el(doc, 'button', 'team-filter', filter.label);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        this.filter = filter;
+        this.paint();
+      });
+      this.filterBar.append(button);
+      return button;
+    });
     this.note = el(doc, 'p', 'team-note', 'Opening Team…');
     this.note.setAttribute('role', 'status');
     this.grid = el(doc, 'div', 'team-grid');
@@ -112,7 +136,7 @@ export class TeamPage {
     });
     this.buttons = new Map();
     backHost.append(this.back);
-    host.append(this.summary, this.note, this.grid, this.sheet);
+    host.append(this.summary, this.filterBar, this.note, this.grid, this.sheet);
   }
 
   async load() {
@@ -124,6 +148,7 @@ export class TeamPage {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
+      this.filterBar.hidden = false;
       this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
       this.summary.textContent = teamSummary(answer);
       this.paint();
@@ -143,6 +168,7 @@ export class TeamPage {
       if (!this.current()) return false;
       this.closeSheet();
       this.answer = null;
+      this.filterBar.hidden = true;
       this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
@@ -154,12 +180,18 @@ export class TeamPage {
   }
 
   paint() {
-    const rows = teamOrder(this.answer?.items ?? [], this.answer?.owner_id);
+    const all = this.answer?.items ?? [];
+    for (const [index, filter] of filters.entries()) {
+      const button = this.filterButtons[index];
+      button.textContent = `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
+      button.setAttribute('aria-pressed', String(filter === this.filter));
+    }
+    const rows = teamOrder(teamFilterRows(all, this.filter.id), this.answer?.owner_id);
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset : null;
     this.buttons.clear();
     this.grid.replaceChildren(...rows.map(row => this.card(row)));
-    this.note.textContent = rows.length ? '' : 'No team members to show.';
+    this.note.textContent = rows.length ? '' : this.filter.empty;
     this.note.hidden = Boolean(rows.length);
     if (focused) this.buttons.get(focused.teamMember)?.get(focused.teamAction)?.focus({ preventScroll: true });
   }
@@ -341,5 +373,101 @@ export class TeamPage {
   clearListRows(state) {
     if (state.items.contains(this.doc.activeElement)) this.closeButton.focus({ preventScroll: true });
     state.items.replaceChildren();
+  }
+}
+
+// Health is instance-wide. Choose an outcome from the reader's existing
+// outcome list before asking Core for any roster or activity.
+export class HealthTeamLink {
+  constructor({ host, instanceId, read, key, doc = host.ownerDocument }) {
+    Object.assign(this, { instanceId, read, key, doc });
+    this.panel = el(doc, 'div', 'health-team');
+    this.panel.id = 'health-team-options';
+    this.panel.hidden = true;
+    this.toggle = el(doc, 'button', 'health-team-toggle', 'Team');
+    this.toggle.type = 'button';
+    this.toggle.setAttribute('aria-expanded', 'false');
+    this.toggle.setAttribute('aria-controls', this.panel.id);
+    this.links = el(doc, 'ul', 'health-team-links');
+    this.note = el(doc, 'p', 'muted');
+    this.note.setAttribute('role', 'status');
+    this.more = el(doc, 'button', 'quiet', 'More outcomes');
+    this.more.type = 'button';
+    this.more.hidden = true;
+    this.more.addEventListener('click', () => void this.load(this.pages));
+    this.panel.append(this.links, this.note, this.more);
+    host.append(this.toggle, this.panel);
+    this.toggle.addEventListener('click', () => {
+      this.panel.hidden = !this.panel.hidden;
+      this.toggle.setAttribute('aria-expanded', String(!this.panel.hidden));
+      if (!this.panel.hidden) void this.refresh();
+      else {
+        this.pages = null;
+        this.links.replaceChildren();
+      }
+    });
+  }
+
+  async refresh() {
+    if (this.panel.hidden) return true;
+    const key = this.key();
+    const previous = this.pages;
+    if (key !== null && key === previous?.key && (previous.loading || previous.confirmed)) return true;
+    const focused = this.doc.activeElement;
+    const link = this.links.contains(focused) ? focused : null;
+    const restore = link?.getAttribute('href') ?? (focused === this.toggle ? previous?.restore : null);
+    if (link) this.toggle.focus({ preventScroll: true });
+    this.links.replaceChildren();
+    this.pages = { data: new WorkspacePages(this.instanceId), key, loaded: 0, wanted: previous?.wanted ?? 1, restore };
+    return this.load(this.pages);
+  }
+
+  async load(pages) {
+    if (!pages || pages.loading || (pages.data.started && pages.data.next === null)) return true;
+    const { data } = pages;
+    const valid = () => this.pages === pages && !this.panel.hidden && this.key() === pages.key;
+    const count = Math.max(1, pages.wanted - pages.loaded);
+    pages.wanted = pages.loaded + count;
+    pages.loading = true;
+    this.more.setAttribute('aria-disabled', 'true');
+    this.note.textContent = 'Reading outcomes…';
+    try {
+      let firstNew = null;
+      for (let page = 0; page < count; page += 1) {
+        const cursor = data.next;
+        const result = await this.read(cursor === null ? {} : { cursor });
+        if (!valid()) return true;
+        if (!data.accept(result, cursor)) throw Error('The outcome list could not be confirmed.');
+        pages.loaded += 1;
+        for (const row of result.items) {
+          const li = el(this.doc, 'li');
+          const link = el(this.doc, 'a', '', row.title || row.id);
+          link.href = routeHref({ kind: 'team', id: row.id });
+          firstNew ??= link;
+          li.append(link);
+          this.links.append(li);
+          if (pages.restore === link.getAttribute('href') && this.doc.activeElement === this.toggle) link.focus({ preventScroll: true });
+        }
+        if (data.next === null) break;
+      }
+      pages.confirmed = true;
+      pages.wanted = pages.loaded;
+      pages.restore = null;
+      this.note.textContent = this.links.childElementCount ? '' : 'No active outcomes to show.';
+      this.more.textContent = 'More outcomes';
+      if (data.next === null && this.doc.activeElement === this.more) (firstNew ?? this.toggle).focus();
+      this.more.hidden = data.next === null;
+      return true;
+    } catch (error) {
+      if (!valid()) return true;
+      pages.confirmed = false;
+      this.note.textContent = error?.message || 'Outcomes could not be read.';
+      this.more.textContent = 'Retry outcomes';
+      this.more.hidden = false;
+      return false;
+    } finally {
+      pages.loading = false;
+      if (this.pages === pages) this.more.removeAttribute('aria-disabled');
+    }
   }
 }
