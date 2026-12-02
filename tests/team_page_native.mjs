@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+// Standalone native evidence against an isolated instance. The caller supplies
+// the test browser, Playwright and its own output directory.
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+const fixture = fixtureControl(child);
+let browser, releasePage;
+const cases = [];
+const refreshFailures = [];
+try {
+  const { origin } = await fixture.control({ method: 'ready' });
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
+  for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
+      colorScheme, hasTouch: width === 390, isMobile: width === 390, locale: 'en-US', reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const reads = [];
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/view') {
+        const value = request.postDataJSON();
+        reads.push(value.view ?? value.name);
+      }
+    });
+    await page.goto(origin + '/?workspace=w1');
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(reads.filter(name => name === 'workspace_team').length, 0);
+    const follow = locator => width === 390 ? locator.tap() : locator.click();
+    if (width === 390) await follow(page.getByRole('tab', { name: /^Agents/ }));
+    const fromOutcome = page.locator('#outcome-team').getByRole('link', { name: 'Team page ›', exact: true });
+    await fromOutcome.waitFor();
+    await page.screenshot({ path: join(output, `outcome-${width}-${colorScheme}.png`), fullPage: true });
+    await follow(fromOutcome);
+    await page.waitForURL('**/?team=w1');
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.getByRole('heading', { name: 'Team', exact: true }).waitFor();
+    await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.screenshot({ path: join(output, `team-${width}-${colorScheme}.png`), fullPage: true });
+    const filter = page.getByRole('group', { name: 'Filter Team' });
+    const hosted = filter.getByRole('button', { name: 'Hosted · 6', exact: true });
+    const mac = filter.getByRole('button', { name: "On Tony's Mac · 1", exact: true });
+    const everyone = filter.getByRole('button', { name: 'Everyone · 8', exact: true });
+    const beforeFilters = reads.filter(name => name === 'workspace_team').length;
+    assert.equal(await everyone.getAttribute('aria-pressed'), 'true');
+    if (width === 390) await hosted.tap(); else await hosted.press('Space');
+    assert.equal(await hosted.getAttribute('aria-pressed'), 'true');
+    await page.locator('.team-grid').getByRole('heading', { name: 'New seat', exact: true }).waitFor();
+    await page.locator('.team-grid').getByRole('heading', { name: 'Ended seat', exact: true }).waitFor();
+    assert.equal(await page.locator('.team-card').count(), 6);
+    await follow(mac);
+    assert.deepEqual(await page.locator('.team-card-name').allTextContents(), ['Relay']);
+    assert.equal(await mac.getAttribute('aria-pressed'), 'true');
+    await follow(everyone);
+    assert.equal(await page.locator('.team-card').count(), 8);
+    assert.equal(await filter.getByRole('button', { name: /retired/i }).count(), 0);
+    assert.equal(reads.filter(name => name === 'workspace_team').length, beforeFilters);
+    assert.ok(reads.includes('workspace_team'), JSON.stringify(reads));
+    assert.deepEqual(await page.locator('.team-card-name').allTextContents(),
+      ['Tony', 'Builder', 'Ended seat', 'New seat', 'Relay', 'Reviewer', 'Scribe', 'Watcher']);
+    await page.locator('[data-team-agent=agent-a].agent-violet').waitFor();
+    await page.locator('[data-team-agent=agent-b].agent-olive').waitFor();
+    const owner = page.locator('[data-team-actor=owner]');
+    assert.equal(await owner.locator('.team-identity-dot').evaluate(dot => getComputedStyle(dot).backgroundColor),
+      await owner.locator('.team-card-name').evaluate(name => getComputedStyle(name).color));
+    const roleColor = role => page.locator(`.team-role.${role}`).evaluate(chip => getComputedStyle(chip).backgroundColor);
+    assert.equal(await roleColor('owner'), await roleColor('coordinator'));
+    await page.locator('.team-card').filter({ has: page.getByRole('heading', { name: 'New seat', exact: true }) })
+      .getByText('In its seat, not in Theseus yet', { exact: true }).waitFor();
+    assert.match(await page.locator('[data-team-actor=agent-a]').innerText(), /Building item 230 · since/);
+    assert.match(await page.locator('[data-team-actor=agent-b]').innerText(), /Waiting: 1 ask · oldest/);
+    assert.match(await page.locator('[data-team-actor=watcher]').innerText(), /Idle · since/);
+    assert.match(await page.locator('[data-team-actor=relay]').innerText(), /Last wrote .* ago[\s\S]*Theseus sees only what it posts/);
+    assert.match(await page.locator('[data-team-actor=scribe]').innerText(), /4 waiting since [\s\S]*Last visible turn/);
+    const geometry = await page.evaluate(() => {
+      const grid = document.querySelector('.team-grid');
+      return { columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+        width: document.documentElement.scrollWidth, viewport: innerWidth };
+    });
+    assert.equal(geometry.columns, width === 390 ? 1 : 3);
+    assert.equal(geometry.width, geometry.viewport);
+
+    const ask = page.locator('[data-team-actor=agent-b]').getByRole('button', { name: '1 ask', exact: true });
+    if (width === 390) await ask.tap(); else await ask.click();
+    const sheet = page.getByRole('dialog', { name: 'Open asks · Reviewer' });
+    const link = sheet.getByRole('link');
+    await link.waitFor();
+    assert.match(await link.getAttribute('href'), /^\?topic=t1&message=m-/);
+    if (width === 390) {
+      const placement = await sheet.evaluate(dialog => ({
+        bottom: dialog.getBoundingClientRect().bottom,
+        viewport: visualViewport.offsetTop + visualViewport.height,
+      }));
+      assert.ok(Math.abs(placement.bottom - placement.viewport) <= 1, JSON.stringify(placement));
+      await sheet.getByRole('button', { name: 'Close' }).tap();
+    } else await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+    assert.equal(await ask.evaluate(button => button === document.activeElement), true);
+    const more = page.getByRole('button', { name: 'More for Reviewer', exact: true });
+    await more.click();
+    await page.keyboard.press('Tab');
+    const category = page.getByRole('button', { name: 'Waiting deliveries · 1' });
+    assert.equal(await category.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    const deliveries = page.getByRole('dialog', { name: 'Waiting deliveries · Reviewer' });
+    const close = deliveries.getByRole('button', { name: 'Close', exact: true });
+    assert.equal(await close.evaluate(button => button === document.activeElement), true);
+    await deliveries.getByRole('link').waitFor();
+    await page.keyboard.press('Tab');
+    assert.equal(await deliveries.getByRole('link').evaluate(link => link === document.activeElement), true);
+    await page.keyboard.press('Escape');
+    await deliveries.waitFor({ state: 'hidden' });
+    if (width === 1280 && colorScheme === 'light') {
+      let pageHeld;
+      const held = new Promise(resolve => { pageHeld = resolve; });
+      const resume = new Promise(resolve => { releasePage = resolve; });
+      let delayNext = true;
+      await page.route('**/api/view', async route => {
+        const request = route.request().postDataJSON();
+        if (request.name === 'workspace_team_holds' && request.args.category === 'teams') {
+          request.args.limit = 1;
+          if (request.args.cursor && delayNext) {
+            delayNext = false;
+            const response = await route.fetch({ postData: request });
+            pageHeld();
+            await resume;
+            await route.fulfill({ response });
+          } else await route.continue({ postData: request });
+        } else await route.continue();
+      });
+      await page.getByRole('button', { name: 'More for Builder', exact: true }).click();
+      await page.getByRole('button', { name: 'Team outcomes · 3' }).click();
+      const teams = page.getByRole('dialog', { name: 'Team outcomes · Builder' });
+      const first = await teams.getByRole('link', { name: 'Shared until removed', exact: true }).elementHandle();
+      const nextPage = teams.getByRole('button', { name: 'More', exact: true });
+      await nextPage.click();
+      await held;
+
+      const firstPageRecheck = page.waitForResponse(response => {
+        const request = response.request().postDataJSON();
+        return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && !request.args.cursor;
+      });
+      await fixture.control({ method: 'unrelated-commit', color: 'green', revision: 1 });
+      await firstPageRecheck;
+      await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
+
+      const second = teams.getByRole('link', { name: 'Hidden', exact: true });
+      const keptExpansion = await second.count() === 1;
+      if (!keptExpansion) refreshFailures.push('A Team refresh lost the pending More click.');
+      assert.ok(await first.evaluate(link => link.isConnected), 'The confirmed first page keeps its links');
+      releasePage();
+      if (!keptExpansion) await nextPage.click();
+      const focused = await second.elementHandle();
+      await page.keyboard.press('Shift+Tab');
+      assert.ok(await focused.evaluate(link => link === document.activeElement));
+      const rechecked = page.waitForResponse(response => {
+        const request = response.request().postDataJSON();
+        return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && request.args.cursor;
+      }, { timeout: 3500 }).then(response => response.finished().then(() => true), () => false);
+      await fixture.control({ method: 'unrelated-commit', color: 'peach', revision: 2 });
+      const checked = await rechecked;
+      if (checked) await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
+      if (!checked || !await focused.evaluate(link => link.isConnected && link === document.activeElement)) {
+        refreshFailures.push('An unchanged Team refresh dropped the second page or moved focus.');
+      }
+      await nextPage.click();
+      await teams.getByRole('link', { name: 'Release work', exact: true }).waitFor();
+      await fixture.control({ method: 'revoke-team' });
+      await second.waitFor({ state: 'detached' });
+      await teams.getByRole('link', { name: 'Release work', exact: true }).waitFor();
+      assert.equal(await page.locator('.team-sheet a[href="?workspace=hidden-outcome"]').count(), 0);
+    }
+    const beforeHealth = reads.filter(name => name === 'workspace_team').length;
+    await page.goto(origin + '/?health=');
+    await page.locator('body[data-ready=true]').waitFor();
+    const checkPaging = width === 1280 && colorScheme === 'light';
+    if (checkPaging) await page.route('**/api/view', async route => {
+      const body = route.request().postDataJSON();
+      if (body?.name === 'workspaces') return route.continue({ postData: JSON.stringify({ ...body, args: { ...body.args, limit: 1 } }) });
+      return route.continue();
+    });
+    const teamToggle = page.getByRole('button', { name: 'Team', exact: true });
+    await follow(teamToggle);
+    assert.equal(await teamToggle.getAttribute('aria-expanded'), 'true');
+    const chooser = page.locator('.health-team');
+    const fromHealth = chooser.getByRole('link', { name: 'Release work', exact: true });
+    if (checkPaging) {
+      const soonPrivate = chooser.getByRole('link', { name: 'Shared until removed', exact: true });
+      await soonPrivate.waitFor();
+      await chooser.getByRole('button', { name: 'More outcomes' }).press('Enter');
+      await fromHealth.waitFor();
+      assert.equal(await fromHealth.evaluate(link => document.activeElement === link), true);
+      const healthRefreshed = page.waitForRequest(request => request.method() === 'POST' && request.postDataJSON()?.name === 'health');
+      await fixture.control({ method: 'unchanged-outcomes' });
+      await healthRefreshed;
+      assert.equal(await fromHealth.evaluate(link => document.activeElement === link), true);
+      assert.equal(await soonPrivate.count(), 1);
+      await fixture.control({ method: 'revoke-team', workspace: 'health-work' });
+      await soonPrivate.waitFor({ state: 'detached' });
+      await fromHealth.waitFor();
+    }
+    await fromHealth.waitFor();
+    const placement = await fromHealth.evaluate(link => {
+      const work = document.querySelector('.health-ways .work-through-link').getBoundingClientRect();
+      const team = link.getBoundingClientRect();
+      return { left: team.left - work.left, below: team.top >= work.bottom };
+    });
+    assert.ok(Math.abs(placement.left) <= 1 && placement.below, JSON.stringify(placement));
+    await page.screenshot({ path: join(output, `health-${width}-${colorScheme}.png`) });
+    assert.equal(await chooser.getByRole('link', { name: 'Private elsewhere', exact: true }).count(), 0);
+    assert.equal(reads.filter(name => name === 'workspace_team').length, beforeHealth);
+    await follow(fromHealth);
+    await page.waitForURL('**/?team=w1');
+    await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
+    const outside = page.locator('.team-additions');
+    assert.equal(await outside.evaluate(panel => Boolean(panel.previousElementSibling?.classList.contains('team-grid'))), true);
+    assert.equal(await outside.getAttribute('open'), null);
+    if (checkPaging) await page.route('**/api/view', async route => {
+      const envelope = route.request().postDataJSON();
+      if (envelope?.name === 'actors' && envelope.args.kind === 'agent') {
+        return route.continue({ postData: JSON.stringify({ ...envelope, args: { ...envelope.args, limit: 2 } }) });
+      }
+      return route.fallback();
+    });
+    await follow(outside.locator('summary'));
+    const visiting = outside.locator('.team-outside-card').filter({ hasText: 'Visiting agent' });
+    if (checkPaging) {
+      const moreAgents = outside.getByRole('button', { name: 'More agents', exact: true });
+      for (let index = 0; index < 4; index += 1) {
+        await moreAgents.waitFor({ state: 'visible' });
+        await page.waitForFunction(() => document.querySelector('.team-additions .quiet')?.getAttribute('aria-disabled') === null);
+        await moreAgents.press('Enter');
+      }
+      const additional = outside.getByRole('button', { name: 'Add Additional agent to team', exact: true });
+      await additional.waitFor();
+      assert.equal(await additional.evaluate(button => button === document.activeElement), true);
+    }
+    await visiting.getByText('Not on Release work’s team', { exact: true }).waitFor();
+    assert.equal(await outside.getByText(/Offline agent|Visiting person|Ended seat/).count(), 0);
+    await page.screenshot({ path: join(output, `add-team-${width}-${colorScheme}.png`), fullPage: true });
+    const add = visiting.getByRole('button', { name: 'Add Visiting agent to team', exact: true });
+    if (checkPaging) {
+      const operations = [];
+      await page.route('**/api/command', async route => {
+        const body = route.request().postDataJSON();
+        if (body?.kind !== 'workspace.member_set') return route.continue();
+        operations.push(body);
+        if (operations.length === 1) return route.abort();
+        return route.continue();
+      });
+      await add.press('Enter');
+      await page.getByText('Adding Visiting agent was not confirmed. Try again.', { exact: true }).waitFor();
+      await add.press('Enter');
+      await page.getByText('Visiting agent joined the team.', { exact: true }).waitFor();
+      assert.equal(operations.length, 2);
+      assert.deepEqual(operations[0], operations[1]);
+      assert.deepEqual(operations[1].args, { actor_id: 'visitor', present: true });
+    } else await follow(add);
+    await page.getByText('8 agents and Tony · 1 of 8 hosted seats in use').waitFor();
+    await page.locator('[data-team-actor=visitor]').getByRole('heading', { name: 'Visiting agent', exact: true }).waitFor();
+    await visiting.waitFor({ state: 'detached' });
+    if (checkPaging) {
+      const joined = page.getByRole('button', { name: 'More for Visiting agent', exact: true });
+      assert.equal(await joined.evaluate(button => button === document.activeElement), true);
+    }
+    await fixture.control({ method: 'remove-visitor' });
+    if (width === 390 && colorScheme === 'dark') {
+      await fixture.control({ method: 'revoke-viewer' });
+      await page.waitForFunction(() => document.querySelector('.team-grid').childElementCount === 0);
+      if (await page.locator('.team-back').textContent() !== '← Outcome') {
+        refreshFailures.push('A denied Team refresh kept the former outcome title.');
+      }
+    }
+    cases.push({ width, colorScheme, columns: geometry.columns, errors });
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  assert.deepEqual(refreshFailures, []);
+} finally {
+  releasePage?.();
+  await browser?.close();
+  child.stdin.end();
+  const exited = await fixture.exit;
+  await writeFile(join(output, 'results.json'), JSON.stringify({ cases, fixtureExit: exited.code, refreshFailures }, null, 2));
+  assert.equal(exited.code, 0, fixture.errors());
+}

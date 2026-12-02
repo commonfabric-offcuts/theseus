@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+"""Isolated Team cards with real Core reads and synthetic hosted receipts."""
+
+import json
+from pathlib import Path
+import sys
+from threading import Thread
+import time
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+from aim_next.profile import write_profile
+from aim_next.serve import server_for_profile
+from test_build_topics import BuildTopicsCase
+from test_pipeline_steering import PipelineCase
+from test_workspace_team_278 import TeamCase, THREAD
+
+
+class TeamPreview(TeamCase):
+    topic = BuildTopicsCase.topic
+    on = PipelineCase.on
+    add = PipelineCase.add
+    stages = PipelineCase.stages
+
+    def member(self, identity, name):
+        self.sql("INSERT INTO actors(id,kind,name) VALUES (?,'agent',?)", (identity, name))
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": identity, "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+
+    def hand_in_topic(self, actor, thread_id, topic, ms, *, ended=None, captured=0):
+        identity = f"wake-{actor}"
+        self.sql("INSERT INTO wake_attempts(id,claim_token,runner_token,recipient_id,wake_generation,"
+                 "captured_seq,started_ms,lease_until_ms) VALUES (?,?, 'fixture-runner',?,1,?,?,?)",
+                 (identity, identity, actor, captured, ms - 1000, ms + 20000))
+        self.sql("INSERT INTO hosted_turns(attempt_id,recipient_id,thread_id,turn_id,mode,client_id,"
+                 "announced_seq,handed_ms,final_status,finished_ms) VALUES (?,?,?,?,'start',?,?,?,?,?)",
+                 (identity, actor, thread_id, f"turn-{actor}", identity, captured, ms,
+                  "completed" if ended is not None else None, ended))
+        self.sql("INSERT INTO hosted_turn_topics VALUES (?,?)", (identity, topic))
+
+    def post(self, body, *, ms, actor="owner", topic="t1", **fields):
+        with patch("aim_next.conversation._now_ms", return_value=ms):
+            return self.committed(self.timed_command(ms, "message.post", {"body": body, **fields}, topic, actor))["message_id"]
+
+    def prepare_team(self):
+        now = int(time.time() * 1000)
+        self.create_topic()
+        self.sql("UPDATE actors SET name='Tony' WHERE id='owner'")
+        self.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
+        self.sql("UPDATE actors SET name='Reviewer' WHERE id='agent-b'")
+        self.sql("UPDATE workspaces SET title='Release work' WHERE id='w1'")
+        self.sql("INSERT INTO actors(id,kind,name,enabled) VALUES ('visitor','agent','Visiting agent',1),"
+                 "('z-extra','agent','Additional agent',1),"
+                 "('offline-agent','agent','Offline agent',0),('visitor-person','human','Visiting person',1)")
+        self.committed(self.command('participation.set', {'actor_id': 'visitor', 'present': True}, {'topic_id': 't1'}))
+        self.member("relay", "Relay")
+        self.member("watcher", "Watcher")
+        self.member("scribe", "Scribe")
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.coordinator_set", {"actor_id": "agent-b"},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        for actor_id, color in [("agent-a", "violet"), ("relay", "blue"), ("scribe", "rose"), ("watcher", "cyan")]:
+            self.committed(self.command("color.set", {"color": color}, {"actor_id": actor_id}, {"color_revision": 0}))
+        self.private_workspace(["owner"])
+        self.committed(self.command("workspace.create", {"id": "health-work", "title": "Shared until removed", "team": ["owner"]}, actor="agent-a"))
+        self.committed(self.command("workspace.create", {"id": "unreadable-outcome", "title": "Private elsewhere"}, actor="agent-a"))
+
+        self.committed(self.on())
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"})
+        self.topic("build-topic", "Prepare the next build")
+        self.sql("INSERT INTO pipeline_items(workspace_id,number,title,description,section,position,version)"
+                 " VALUES ('w1',229,'Earlier work','','later',1,1)")
+        number = self.add("Prepare the next build", section="now")
+        self.committed(self.command("pipeline.piece_start",
+            {"numbers": [number], "topic_id": "build-topic", "stage_id": "build", "size": "small"},
+            {"workspace_id": "w1"}, actor="agent-a"))
+        self.set_pin("agent-a")
+        self.hand_in_topic("agent-a", THREAD, "build-topic", now - 180000)
+
+        self.set_pin("agent-b", thread=THREAD[:-1] + "2")
+        self.post("Check the release copy", ms=now - 180000, addressees=["agent-b"], intent="ask")
+
+        self.post("The Windows check is ready", ms=now - 120000, actor="relay")
+        idle_thread = THREAD[:-1] + "3"
+        self.set_pin("watcher", thread=idle_thread)
+        self.hand_in_topic("watcher", idle_thread, "t1", now - 1800000, ended=now - 1500000)
+
+        stale_thread = THREAD[:-1] + "4"
+        self.set_pin("scribe", thread=stale_thread)
+        earlier = now - 5 * 86400000
+        waiting = [self.post("Retain this result", ms=earlier, addressees=["scribe"], intent="tell") for _ in range(4)]
+        through, = self.sql("SELECT max(seq) FROM deliveries WHERE recipient_id='scribe' AND message_id=?",
+                            (waiting[-1],))[0]
+        self.hand_in_topic("scribe", stale_thread, "t1", earlier + 1000, ended=earlier + 2200, captured=through)
+        self.sql("INSERT INTO wake_facts(recipient_id,unanswered_wakes,unanswered_since_ms) VALUES ('scribe',1,?)",
+                 (earlier + 1000,))
+
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.hosted_seat_add", {"name": "New seat", "role": "Review the handoff."},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        ended = self.committed(self.command("workspace.hosted_seat_add", {"name": "Ended seat", "role": "Read the handoff."},
+                                           {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
+        self.sql("UPDATE hosted_seats SET end_state='ended',end_by='owner',end_ms=?,end_version=1 WHERE agent_id=?", (now, ended))
+
+
+def main():
+    case = TeamPreview("runTest")
+    case.setUp()
+    try:
+        case.prepare_team()
+        profile = case.path.parent / "team-owner.json"
+        write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
+        server = server_for_profile(profile, 0, ROOT / "web")
+        listener = Thread(target=server.serve_forever)
+        listener.start()
+        try:
+            for line in sys.stdin:
+                request = json.loads(line)
+                if request["method"] == "ready":
+                    answer = {"origin": server.origin}
+                elif request["method"] == "unrelated-commit":
+                    answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
+                                                        {"color_revision": request["revision"]}))
+                elif request["method"] == "revoke-viewer":
+                    version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                    transferred = case.committed(case.command("workspace.owner_set", {"owner_id": "agent-a"},
+                                                              {"workspace_id": "w1"}, {"workspace_revision": version}))
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
+                                                        {"workspace_id": "w1"}, {"workspace_revision": transferred["version"]},
+                                                        actor="agent-a"))
+                elif request["method"] == "revoke-team":
+                    workspace = request.get("workspace", "hidden-outcome")
+                    version = case.store.view("agent-a", "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": "owner", "present": False},
+                                            {"workspace_id": workspace}, {"workspace_revision": version}, actor="agent-a"))
+                elif request["method"] == "unchanged-outcomes":
+                    answer = case.post("An unrelated message", ms=int(time.time() * 1000))
+                elif request["method"] == "remove-visitor":
+                    version = case.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']['version']
+                    answer = case.committed(case.command('workspace.member_set', {'actor_id': 'visitor', 'present': False},
+                                            {'workspace_id': 'w1'}, {'workspace_revision': version}))
+                else:
+                    raise ValueError(request)
+                print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
+        finally:
+            server.shutdown()
+            server.server_close()
+            listener.join()
+    finally:
+        case.doCleanups()
+
+
+if __name__ == "__main__":
+    main()
