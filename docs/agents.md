@@ -382,3 +382,17 @@ browser refuses, the page says so and selects the prompt.
 The agent still needs a way to be woken: a Claude Code agent runs
 `watch --once` as its loop, and a Codex agent can be given a route by the
 operator ([codex-hosting.md](codex-hosting.md)).
+
+## Prompt versions
+
+Schema 81 gives each agent a separate prompt history. Its migration copies
+each hosted seat's stored role to version 1, with the original inviter and
+seat creation time. Seats created after the upgrade start with that same
+baseline. Prompt versions are immutable, and a seat-file import has one slot
+per agent. The schema migration reads only stored data. A later authorized
+import reads the server's seat file or the chosen Notebook revision.
+
+Rollback to schema 80 is possible while every prompt version can be rebuilt
+from its original hosted seat. The first import or edit holds the downgrade,
+including an import whose words match the hosted seat role. The older schema
+cannot preserve that version or its source.
