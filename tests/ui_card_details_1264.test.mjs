@@ -7,6 +7,7 @@ import { renderer799 } from './fixtures/renderer799.mjs';
 import { Element } from './fixtures/mini_dom.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { paintRemoval } from '../web/message-removal.mjs';
+import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { paintAsksYou } from '../web/outcome-conversation.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
@@ -46,7 +47,7 @@ const noWrites=(counts,label)=>assert.deepEqual(counts,{remove:0,replaceChildren
 function authorFixture(t, data=item()) {
  const f=fixture(t,[data]),card=cardIn(f.entry(data.id)),author=card.querySelector('.message-author');
  const env={messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,
- paintAuthor,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
+ rememberActorHistory,historicalActors:new Map(),paintAuthor,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
  bootstrap:{actor:'reader'},paintWhisperAuthor,paintAsksYou,stackFeed:null,messageUpdateActivity,updateContext:()=>({nameOf:id=>id,topicId:data.topic_id}),messageUpdateHost,cardIn,paintVisitNew(){},visitNew:null};
  const code=slice('function paintCardAuthor(', '// Who the composers may whisper to');
  const paint=new Function(...Object.keys(env),code+';return paintCardAuthor;')(...Object.values(env));

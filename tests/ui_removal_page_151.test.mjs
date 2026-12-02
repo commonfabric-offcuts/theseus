@@ -14,6 +14,7 @@ import { revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
 import { dropCardImages } from '../web/card-images.mjs';
 import { paintWithdrawal, withdrawalItem, Withdrawals } from '../web/question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from '../web/message-removal.mjs';
+import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { questionOf, questionPill, Resolutions } from '../web/question-state.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { Freshness, checkedView, bindingOf } from '../web/freshness.mjs';
@@ -50,7 +51,7 @@ const documentCleanupCode = section('function dropCardDocuments(', 'function pai
 function evaluate(env, code, returned) {
   // Execute the real cleanup dependency used by the extracted removal/head
   // owners. This fixture has no attachment strip unless a case supplies one.
-  const ports = { cardDocumentStates: new Map(), URL, dropCardImages, ...env };
+  const ports = { cardDocumentStates: new Map(), historicalActors: new Map(), rememberActorHistory, URL, dropCardImages, ...env };
   return new Function(...Object.keys(ports), documentCleanupCode + code + '\nreturn ' + returned + ';')(...Object.values(ports));
 }
 

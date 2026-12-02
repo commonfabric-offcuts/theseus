@@ -15,6 +15,7 @@ import { VisitNew, paintVisitNew } from '../web/visit-new.mjs';
 import { readNow, paintReading, paintAwaiting, learnAnswered, agentTalk } from '../web/card-reading.mjs';
 import { paintWithdrawal } from '../web/question-withdrawal.mjs';
 import { paintRemoval } from '../web/message-removal.mjs';
+import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { paintAsksYou } from '../web/outcome-conversation.mjs';
 import { revisionOf, wasEdited } from '../web/message-edit-writing.mjs';
@@ -44,7 +45,7 @@ function appFixture(t,options={}){
  visitNew:f.visit,marks,document:f.doc,bootstrap:{actor:'reader',actor_kind:'human',instance_id:'isolated'},queueMicrotask:fn=>queue.push(fn),keepListAnchor:fn=>fn(),
  $:id=>id==='messages'?f.list:id==='main'?main:id==='reader'?readerDialog:f.doc.byId(id),entries,cardIn,opened,reveal,stackState,stackFeed:f.feed,feedOf:()=>f.feed,feedMessages:()=>f.messages,
  paintReading,paintAwaiting,paintFold,paintOwnNoteFold,paintNoteCorner,learnAnswered,readNow,agentTalk,newestNew,readerItem:()=>null,whisperPeople:()=>({kindOf:()=> 'agent'}),goToMessage(){},run:fn=>fn(),openSource(){},
- messageEntries:new Map([...f.messages.keys()].map(id=>[id,f.entry(id)])),paintAuthor,displayActor:id=>id,wasEdited,carriesOf,paintWithdrawal,paintRemoval,paintWhisperAuthor,paintAsksYou,
+ rememberActorHistory,historicalActors:new Map(),messageEntries:new Map([...f.messages.keys()].map(id=>[id,f.entry(id)])),paintAuthor,displayActor:id=>id,wasEdited,carriesOf,paintWithdrawal,paintRemoval,paintWhisperAuthor,paintAsksYou,
  cardScroll:{showFull:async()=>true,revisions:new Map(),wholes:new Set(),strikes:new Map()},messageChanges:null,toggleMessageChanges(){},here:null,
  messageUpdateActivity,messageUpdateHost,updateContext:()=>({viewer:'reader',nameOf:id=>id}),paintVisitNew,reader:null,visitNew:f.visit,
  revisionOf,captureArchivedNew,attention:{refresh(){}},commitReload:null,paintReaderMark(){},marksWords:n=>String(n),

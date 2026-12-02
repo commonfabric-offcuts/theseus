@@ -222,7 +222,8 @@ try {
     await page.getByText('7 agents and Tony · 1 of 8 hosted seats in use').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Everyone · 8', exact: true }).getAttribute('aria-pressed'), 'true');
     const outside = page.locator('.team-additions');
-    assert.equal(await outside.evaluate(panel => Boolean(panel.previousElementSibling?.classList.contains('team-grid'))), true);
+    assert.equal(await outside.evaluate(panel => Boolean(
+      document.querySelector('.team-grid').compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
     assert.equal(await outside.getAttribute('open'), null);
     if (checkPaging) await page.route('**/api/view', async route => {
       const envelope = route.request().postDataJSON();
