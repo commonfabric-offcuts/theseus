@@ -79,7 +79,7 @@ def main():
                         assert request['method'] == 'end', request
                         ending = case.ended_intent(researcher)
                         assert 'failing:researcher' in facts(case)['red']
-                        retired = case.store.hosted_seat_retire(guard, token, ending['id'], ending['version'])
+                        retired = case.retire(guard, token, ending)
                         assert retired['retired'], retired
                         tell = case.command('message.post', {'body': 'A Tell retained for the ended researcher.',
                             'intent': 'tell', 'addressees': ['researcher']}, {'topic_id': 'seat-check'})

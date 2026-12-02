@@ -1,687 +1,247 @@
 {
- "about": "Item 666, 17 Nov 2026: maximum finished step minutes across Checks runs 44007172971, 44044963750 and 44099688612, supplied in the brief step-times.json (consecutive step-result timestamps). Each source sample is below. The cancelled run contributes only finished steps. Largest first onto the lightest of four shards; unmeasured modes use the upper median measured weight (1.1 minutes today), or 1 minute with no measurements, so new modes run. Refresh from full-run artifacts when modes change.",
+ "about": "Item 309: maximum measured browser mode time across complete attempt 1 of Checks runs 46799527199 (Dev 228, 73ad9730625bf062afe8754e11e948d53dfaa096) and 46804967134 (saved-link tag storage, tested merge 26b80537a79a38dc51b7c49629df3571e4a6a825). Durations come from each shard summary's mode start and finish timestamps. Each sample rounds up to tenths of a minute. Weights exclude runner queue, setup and artifact upload. The planner assigns whole modes largest first to the lightest of six shards.",
  "minutes": {
-  "native-asks": 0.2,
-  "native-card-marks": 1.7,
-  "native-cleanup": 0.4,
-  "native-colors": 7.0,
-  "native-compose": 18.3,
-  "native-connected": 0.5,
-  "native-conversation": 3.0,
-  "native-correction": 0.6,
-  "native-duties": 0.2,
-  "native-fence-copy": 6.8,
-  "native-forms": 0.9,
-  "native-freshness": 3.2,
-  "native-header": 3.6,
-  "native-health": 1.1,
-  "native-images": 3.2,
-  "native-inline": 1.3,
-  "native-journal": 0.1,
-  "native-light": 1.3,
-  "native-list": 0.3,
-  "native-live": 5.5,
-  "native-navigation": 1.9,
-  "native-notebook": 9.5,
-  "native-openings": 0.5,
-  "native-pipeline": 1.1,
-  "native-rail": 28.7,
+  "native-asks": 0.7,
+  "native-card-marks": 3.3,
+  "native-cleanup": 0.8,
+  "native-colors": 9.6,
+  "native-compose": 0.2,
+  "native-connected": 1.0,
+  "native-conversation": 3.7,
+  "native-correction": 2.4,
+  "native-duties": 0.3,
+  "native-fence-copy": 15.9,
+  "native-forms": 0.5,
+  "native-freshness": 4.3,
+  "native-header": 2.2,
+  "native-health": 1.4,
+  "native-images": 3.1,
+  "native-inline": 1.8,
+  "native-journal": 0.2,
+  "native-light": 1.7,
+  "native-list": 1.2,
+  "native-live": 5.2,
+  "native-navigation": 3.9,
+  "native-notebook": 24.0,
+  "native-openings": 0.1,
+  "native-pipeline": 0.4,
+  "native-rail": 36.3,
   "native-reader": 0.1,
   "native-reader-anchor-control": 0.1,
-  "native-reader-finished": 0.8,
+  "native-reader-finished": 0.2,
   "native-reader-keyboard": 0.1,
   "native-reader-mutations": 0.2,
-  "native-reader-review-gaps": 0.2,
-  "native-reading": 38.6,
-  "native-sources": 0.2,
+  "native-reader-review-gaps": 0.3,
+  "native-reading": 21.5,
+  "native-sources": 0.5,
   "native-targets": 1.4,
-  "native-wakes": 0.2,
-  "native-webkit-colors": 0.3,
-  "native-webkit-device": 0.1,
-  "native-webkit-health": 1.1,
-  "native-webkit-invite": 0.5,
-  "native-webkit-new-line": 1.7,
-  "native-webkit-notebook": 8.0,
-  "native-webkit-pipeline": 1.3,
-  "native-webkit-rail": 20.2,
-  "native-webkit-reading": 22.1,
-  "native-webkit-targets": 1.4,
-  "native-webkit-whispers": 0.5,
-  "native-whispers": 0.7,
-  "native-work": 0.2
+  "native-wakes": 0.3,
+  "native-webkit-colors": 8.5,
+  "native-webkit-device": 0.2,
+  "native-webkit-health": 1.2,
+  "native-webkit-invite": 0.4,
+  "native-webkit-new-line": 0.2,
+  "native-webkit-notebook": 26.3,
+  "native-webkit-pipeline": 0.3,
+  "native-webkit-rail": 34.9,
+  "native-webkit-reading": 22.2,
+  "native-webkit-targets": 1.0,
+  "native-webkit-whispers": 0.8,
+  "native-whispers": 0.8,
+  "native-work": 0.4
  },
  "sources": {
   "native-asks": [
-   {
-    "run": "44007172971",
-    "minutes": 0.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.2
-   }
+   {"run": "46799527199", "seconds": 36.32, "minutes": 0.7},
+   {"run": "46804967134", "seconds": 36.682, "minutes": 0.7}
   ],
   "native-card-marks": [
-   {
-    "run": "44007172971",
-    "minutes": 1.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.5
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.7
-   }
+   {"run": "46799527199", "seconds": 197.273, "minutes": 3.3},
+   {"run": "46804967134", "seconds": 185.831, "minutes": 3.1}
   ],
   "native-cleanup": [
-   {
-    "run": "44007172971",
-    "minutes": 0.3
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.4
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.3
-   }
+   {"run": "46799527199", "seconds": 45.129, "minutes": 0.8},
+   {"run": "46804967134", "seconds": 43.856, "minutes": 0.8}
   ],
   "native-colors": [
-   {
-    "run": "44007172971",
-    "minutes": 6.3
-   },
-   {
-    "run": "44044963750",
-    "minutes": 7.0
-   },
-   {
-    "run": "44099688612",
-    "minutes": 6.6
-   }
+   {"run": "46799527199", "seconds": 575.128, "minutes": 9.6},
+   {"run": "46804967134", "seconds": 568.347, "minutes": 9.5}
   ],
   "native-compose": [
-   {
-    "run": "44007172971",
-    "minutes": 18.3
-   },
-   {
-    "run": "44044963750",
-    "minutes": 18.3
-   },
-   {
-    "run": "44099688612",
-    "minutes": 17.6
-   }
+   {"run": "46799527199", "seconds": 9.499, "minutes": 0.2},
+   {"run": "46804967134", "seconds": 10.174, "minutes": 0.2}
   ],
   "native-connected": [
-   {
-    "run": "44007172971",
-    "minutes": 0.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.3
-   }
+   {"run": "46799527199", "seconds": 54.296, "minutes": 1.0},
+   {"run": "46804967134", "seconds": 57.182, "minutes": 1.0}
   ],
   "native-conversation": [
-   {
-    "run": "44007172971",
-    "minutes": 2.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 2.4
-   },
-   {
-    "run": "44099688612",
-    "minutes": 3.0
-   }
+   {"run": "46799527199", "seconds": 216.397, "minutes": 3.7},
+   {"run": "46804967134", "seconds": 220.659, "minutes": 3.7}
   ],
   "native-correction": [
-   {
-    "run": "44007172971",
-    "minutes": 0.6
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.6
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.6
-   }
+   {"run": "46799527199", "seconds": 138.205, "minutes": 2.4},
+   {"run": "46804967134", "seconds": 132.53, "minutes": 2.3}
   ],
   "native-duties": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.2
-   }
+   {"run": "46799527199", "seconds": 13.086, "minutes": 0.3},
+   {"run": "46804967134", "seconds": 10.248, "minutes": 0.2}
   ],
   "native-fence-copy": [
-   {
-    "run": "44007172971",
-    "minutes": 5.9
-   },
-   {
-    "run": "44044963750",
-    "minutes": 6.8
-   },
-   {
-    "run": "44099688612",
-    "minutes": 5.7
-   }
+   {"run": "46799527199", "seconds": 906.117, "minutes": 15.2},
+   {"run": "46804967134", "seconds": 951.168, "minutes": 15.9}
   ],
   "native-forms": [
-   {
-    "run": "44007172971",
-    "minutes": 0.8
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.9
-   }
+   {"run": "46799527199", "seconds": 27.282, "minutes": 0.5},
+   {"run": "46804967134", "seconds": 28.666, "minutes": 0.5}
   ],
   "native-freshness": [
-   {
-    "run": "44007172971",
-    "minutes": 2.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 3.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 2.4
-   }
+   {"run": "46799527199", "seconds": 225.995, "minutes": 3.8},
+   {"run": "46804967134", "seconds": 252.475, "minutes": 4.3}
   ],
   "native-header": [
-   {
-    "run": "44007172971",
-    "minutes": 2.9
-   },
-   {
-    "run": "44044963750",
-    "minutes": 3.6
-   },
-   {
-    "run": "44099688612",
-    "minutes": 2.8
-   }
+   {"run": "46799527199", "seconds": 131.401, "minutes": 2.2},
+   {"run": "46804967134", "seconds": 117.917, "minutes": 2.0}
   ],
   "native-health": [
-   {
-    "run": "44007172971",
-    "minutes": 0.8
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.0
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.1
-   }
+   {"run": "46799527199", "seconds": 78.021, "minutes": 1.4},
+   {"run": "46804967134", "seconds": 68.933, "minutes": 1.2}
   ],
   "native-images": [
-   {
-    "run": "44007172971",
-    "minutes": 2.7
-   },
-   {
-    "run": "44044963750",
-    "minutes": 3.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 2.6
-   }
+   {"run": "46799527199", "seconds": 181.522, "minutes": 3.1},
+   {"run": "46804967134", "seconds": 181.823, "minutes": 3.1}
   ],
   "native-inline": [
-   {
-    "run": "44007172971",
-    "minutes": 1.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.3
-   }
+   {"run": "46799527199", "seconds": 90.629, "minutes": 1.6},
+   {"run": "46804967134", "seconds": 102.065, "minutes": 1.8}
   ],
   "native-journal": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.1
-   }
+   {"run": "46799527199", "seconds": 8.807, "minutes": 0.2},
+   {"run": "46804967134", "seconds": 8.757, "minutes": 0.2}
   ],
   "native-light": [
-   {
-    "run": "44007172971",
-    "minutes": 1.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.3
-   }
+   {"run": "46799527199", "seconds": 96.169, "minutes": 1.7},
+   {"run": "46804967134", "seconds": 99.433, "minutes": 1.7}
   ],
   "native-list": [
-   {
-    "run": "44007172971",
-    "minutes": 0.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.3
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.3
-   }
+   {"run": "46799527199", "seconds": 64.178, "minutes": 1.1},
+   {"run": "46804967134", "seconds": 66.045, "minutes": 1.2}
   ],
   "native-live": [
-   {
-    "run": "44007172971",
-    "minutes": 4.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 5.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 5.5
-   }
+   {"run": "46799527199", "seconds": 311.924, "minutes": 5.2},
+   {"run": "46804967134", "seconds": 297.217, "minutes": 5.0}
   ],
   "native-navigation": [
-   {
-    "run": "44007172971",
-    "minutes": 1.9
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.8
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.8
-   }
+   {"run": "46799527199", "seconds": 223.993, "minutes": 3.8},
+   {"run": "46804967134", "seconds": 231.612, "minutes": 3.9}
   ],
   "native-notebook": [
-   {
-    "run": "44007172971",
-    "minutes": 7.4
-   },
-   {
-    "run": "44044963750",
-    "minutes": 7.9
-   },
-   {
-    "run": "44099688612",
-    "minutes": 9.5
-   }
+   {"run": "46799527199", "seconds": 1434.23, "minutes": 24.0},
+   {"run": "46804967134", "seconds": 1410.483, "minutes": 23.6}
   ],
   "native-openings": [
-   {
-    "run": "44007172971",
-    "minutes": 0.4
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.5
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.4
-   }
+   {"run": "46799527199", "seconds": 0.2, "minutes": 0.1},
+   {"run": "46804967134", "seconds": 0.392, "minutes": 0.1}
   ],
   "native-pipeline": [
-   {
-    "run": "44007172971",
-    "minutes": 1.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.1
-   }
+   {"run": "46799527199", "seconds": 12.206, "minutes": 0.3},
+   {"run": "46804967134", "seconds": 19.291, "minutes": 0.4}
   ],
   "native-rail": [
-   {
-    "run": "44007172971",
-    "minutes": 24.6
-   },
-   {
-    "run": "44044963750",
-    "minutes": 27.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 28.7
-   }
+   {"run": "46799527199", "seconds": 2081.011, "minutes": 34.7},
+   {"run": "46804967134", "seconds": 2177.327, "minutes": 36.3}
   ],
   "native-reader": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.1
-   }
+   {"run": "46799527199", "seconds": 5.543, "minutes": 0.1},
+   {"run": "46804967134", "seconds": 4.994, "minutes": 0.1}
   ],
   "native-reader-anchor-control": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.1
-   }
+   {"run": "46799527199", "seconds": 5.858, "minutes": 0.1},
+   {"run": "46804967134", "seconds": 5.533, "minutes": 0.1}
   ],
   "native-reader-finished": [
-   {
-    "run": "44007172971",
-    "minutes": 0.8
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.8
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.8
-   }
+   {"run": "46799527199", "seconds": 7.056, "minutes": 0.2},
+   {"run": "46804967134", "seconds": 6.291, "minutes": 0.2}
   ],
   "native-reader-keyboard": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.0
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.0
-   }
+   {"run": "46799527199", "seconds": 2.427, "minutes": 0.1},
+   {"run": "46804967134", "seconds": 4.439, "minutes": 0.1}
   ],
   "native-reader-mutations": [
-   {
-    "run": "44007172971",
-    "minutes": 0.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.2
-   }
+   {"run": "46799527199", "seconds": 7.652, "minutes": 0.2},
+   {"run": "46804967134", "seconds": 5.568, "minutes": 0.1}
   ],
   "native-reader-review-gaps": [
-   {
-    "run": "44007172971",
-    "minutes": 0.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.2
-   }
+   {"run": "46799527199", "seconds": 12.462, "minutes": 0.3},
+   {"run": "46804967134", "seconds": 14.38, "minutes": 0.3}
   ],
   "native-reading": [
-   {
-    "run": "44007172971",
-    "minutes": 27.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 29.4
-   },
-   {
-    "run": "44099688612",
-    "minutes": 38.6
-   }
+   {"run": "46799527199", "seconds": 1288.614, "minutes": 21.5},
+   {"run": "46804967134", "seconds": 1256.587, "minutes": 21.0}
   ],
   "native-sources": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.2
-   }
+   {"run": "46799527199", "seconds": 25.386, "minutes": 0.5},
+   {"run": "46804967134", "seconds": 24.666, "minutes": 0.5}
   ],
   "native-targets": [
-   {
-    "run": "44007172971",
-    "minutes": 1.0
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.4
-   }
+   {"run": "46799527199", "seconds": 60.545, "minutes": 1.1},
+   {"run": "46804967134", "seconds": 80.322, "minutes": 1.4}
   ],
   "native-wakes": [
-   {
-    "run": "44007172971",
-    "minutes": 0.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.1
-   }
+   {"run": "46799527199", "seconds": 13.14, "minutes": 0.3},
+   {"run": "46804967134", "seconds": 13.226, "minutes": 0.3}
   ],
   "native-webkit-colors": [
-   {
-    "run": "44007172971",
-    "minutes": 0.3
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.3
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.3
-   }
+   {"run": "46799527199", "seconds": 504.86, "minutes": 8.5},
+   {"run": "46804967134", "seconds": 405.119, "minutes": 6.8}
   ],
   "native-webkit-device": [
-   {
-    "run": "44007172971",
-    "minutes": 0.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.1
-   }
+   {"run": "46799527199", "seconds": 9.424, "minutes": 0.2},
+   {"run": "46804967134", "seconds": 10.67, "minutes": 0.2}
   ],
   "native-webkit-health": [
-   {
-    "run": "44007172971",
-    "minutes": 0.7
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.8
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.1
-   }
+   {"run": "46799527199", "seconds": 68.55, "minutes": 1.2},
+   {"run": "46804967134", "seconds": 54.119, "minutes": 1.0}
   ],
   "native-webkit-invite": [
-   {
-    "run": "44007172971",
-    "minutes": 0.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.5
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.5
-   }
+   {"run": "46799527199", "seconds": 20.335, "minutes": 0.4},
+   {"run": "46804967134", "seconds": 20.705, "minutes": 0.4}
   ],
   "native-webkit-new-line": [
-   {
-    "run": "44007172971",
-    "minutes": 1.7
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.7
-   },
-   {
-    "run": "44099688612",
-    "minutes": 1.7
-   }
+   {"run": "46799527199", "seconds": 4.173, "minutes": 0.1},
+   {"run": "46804967134", "seconds": 6.526, "minutes": 0.2}
   ],
   "native-webkit-notebook": [
-   {
-    "run": "44007172971",
-    "minutes": 7.3
-   },
-   {
-    "run": "44044963750",
-    "minutes": 8.0
-   },
-   {
-    "run": "44099688612",
-    "minutes": 6.9
-   }
+   {"run": "46799527199", "seconds": 1470.281, "minutes": 24.6},
+   {"run": "46804967134", "seconds": 1574.292, "minutes": 26.3}
   ],
   "native-webkit-pipeline": [
-   {
-    "run": "44007172971",
-    "minutes": 1.1
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.3
-   }
+   {"run": "46799527199", "seconds": 12.072, "minutes": 0.3},
+   {"run": "46804967134", "seconds": 14.067, "minutes": 0.3}
   ],
   "native-webkit-rail": [
-   {
-    "run": "44007172971",
-    "minutes": 17.6
-   },
-   {
-    "run": "44044963750",
-    "minutes": 18.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 20.2
-   }
+   {"run": "46799527199", "seconds": 2089.295, "minutes": 34.9},
+   {"run": "46804967134", "seconds": 2034.435, "minutes": 34.0}
   ],
   "native-webkit-reading": [
-   {
-    "run": "44007172971",
-    "minutes": 20.6
-   },
-   {
-    "run": "44044963750",
-    "minutes": 22.1
-   },
-   {
-    "run": "44099688612",
-    "minutes": 21.9
-   }
+   {"run": "46799527199", "seconds": 1212.667, "minutes": 20.3},
+   {"run": "46804967134", "seconds": 1328.298, "minutes": 22.2}
   ],
   "native-webkit-targets": [
-   {
-    "run": "44007172971",
-    "minutes": 0.9
-   },
-   {
-    "run": "44044963750",
-    "minutes": 1.4
-   }
+   {"run": "46799527199", "seconds": 53.338, "minutes": 0.9},
+   {"run": "46804967134", "seconds": 57.464, "minutes": 1.0}
   ],
   "native-webkit-whispers": [
-   {
-    "run": "44007172971",
-    "minutes": 0.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.5
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.5
-   }
+   {"run": "46799527199", "seconds": 39.157, "minutes": 0.7},
+   {"run": "46804967134", "seconds": 44.878, "minutes": 0.8}
   ],
   "native-whispers": [
-   {
-    "run": "44007172971",
-    "minutes": 0.5
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.7
-   }
+   {"run": "46799527199", "seconds": 36.734, "minutes": 0.7},
+   {"run": "46804967134", "seconds": 47.674, "minutes": 0.8}
   ],
   "native-work": [
-   {
-    "run": "44007172971",
-    "minutes": 0.2
-   },
-   {
-    "run": "44044963750",
-    "minutes": 0.2
-   },
-   {
-    "run": "44099688612",
-    "minutes": 0.2
-   }
+   {"run": "46799527199", "seconds": 18.319, "minutes": 0.4},
+   {"run": "46804967134", "seconds": 20.79, "minutes": 0.4}
   ]
  },
  "units": {

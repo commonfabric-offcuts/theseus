@@ -549,6 +549,8 @@ class Dispatch:
         # The turn this dispatch steers into is known running only from the thread's history.
         self.from_history = False
         self.client_id = CLIENT_PREFIX + claim["attempt_id"]
+        self.prompt_child = None
+        self.refused_steer = None
 
 
 class Host:
@@ -856,28 +858,100 @@ class Host:
             params["expectedTurnId"] = expected
             self._request(work, "turn/steer", params, lambda result, error: self._steered(work, expected, result, error))
         else:
-            # Observe before turn/start: a CLI may finish before its answer.
-            # A legacy executable cannot establish a fully observed zero.
-            capable = False
-            try:
-                probe = subprocess.run([config.cli, '--hosted-activity-version'],
-                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=2)
-                capable = probe.returncode == 0 and probe.stdout == b'1\n'
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            observation = self.core('begin_hosted_observation', thread.actor, config.destination,
-                                    work.claim['claim_token'], capable, recovery_fingerprint(config))
-            if observation.get('status') != 'observed':
+            self._fresh_prompt(work, params)
+
+    def _fresh_prompt(self, work, params):
+        thread = work.thread
+        child = self.children.get(thread.home)
+        if child is None or child.child_id is None:
+            return self._settle(work, 'unavailable', None, 'child_exited')
+
+        def proceed(prompt):
+            status = prompt.get('status')
+            if status == 'stale':
                 return self._settle(work, 'unavailable', None, 'observation_stale')
-            # Sent on every start, so nothing depends on overrides persisting (P2).
-            params.update(approvalPolicy="never")
-            if config.permission_mode == 'full':
-                params['sandboxPolicy'] = sandbox_policy(config)
-            else:
-                params['permissions'] = permission_profile(config, thread.bridge.path)[0]
-            if config.reasoning_effort is not None:
-                params["effort"] = config.reasoning_effort
-            self._request(work, "turn/start", params, lambda result, error: self._started(work, result, error))
+            if status == 'unconfirmed':
+                return self._settle(work, 'unavailable', None, 'prompt_start_unconfirmed')
+            if status == 'active':
+                return self._settle(work, 'busy', None, 'prompt_turn_active')
+            if status == 'prepared':
+                work.prompt_child = child.child_id
+                context = dict(params.get('additionalContext') or {})
+                context['theseus.agent.prompt'] = {'kind': 'application', 'value': hosted_notice.saved_prompt(prompt)}
+                params['additionalContext'] = context
+            elif status != 'current':
+                raise HostFault('invalid_prompt_start')
+            self._start(work, params)
+
+        subject = (thread.actor, thread.id, work.claim['claim_token'], child.child_id)
+        prompt = self.core('hosted_prompt_for_start', *subject)
+        if prompt.get('status') != 'inspect':
+            return proceed(prompt)
+
+        # Establish absence before asking for history so a late old start
+        # cannot land between the history read and the process check.
+        settled_client = None
+        pending = prompt.get('pending_start')
+        if pending is not None:
+            if pending['settled']:
+                settled_client = pending['client_id']
+            elif pending['prior_pid'] is not None:
+                try:
+                    os.kill(pending['prior_pid'], 0)
+                except ProcessLookupError:
+                    settled_client = pending['client_id']
+                except PermissionError:
+                    pass
+
+        def inspected(result, error):
+            if error is GONE:
+                return self._settle(work, 'unavailable', None, 'child_exited')
+            if error is not None:
+                return self._settle(work, 'unavailable', None, 'prompt_start_unconfirmed')
+            last = self._last_turn(thread, result)
+            items = last.get('items', []) if last else []
+            if not isinstance(items, list):
+                raise ProtocolError('invalid_turn_items')
+            clients = [item['clientId'] for item in items if type(item) is dict and item.get('type') == 'userMessage'
+                       and isinstance(item.get('clientId'), str) and item['clientId'].startswith(CLIENT_PREFIX)]
+            # The current dispatch already got a native steer refusal for
+            # this exact turn. Stale history must not cancel that fallback.
+            active = bool(last and last['status'] == 'inProgress' and last['id'] != work.refused_steer)
+            observed = {'turn_id': last['id'] if last else None, 'active': active, 'clients': clients[:128],
+                        'settled_client': settled_client}
+            proceed(self.core('hosted_prompt_for_start', *subject, observed))
+
+        return self._request(work, 'thread/turns/list', dict(LAST_TURN, threadId=thread.id, itemsView='summary'), inspected)
+
+    def _prompt_replied(self, work):
+        if work.prompt_child is not None:
+            self.core('hosted_prompt_start_replied', work.thread.actor, work.thread.id, work.client_id, work.prompt_child)
+
+    def _start(self, work, params):
+        thread, config = work.thread, work.thread.config
+        # Observe before turn/start: a CLI may finish before its answer.
+        # A legacy executable cannot establish a fully observed zero.
+        capable = False
+        try:
+            probe = subprocess.run([config.cli, '--hosted-activity-version'],
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=2)
+            capable = probe.returncode == 0 and probe.stdout == b'1\n'
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        observation = self.core('begin_hosted_observation', thread.actor, config.destination,
+                                work.claim['claim_token'], capable, recovery_fingerprint(config))
+        if observation.get('status') != 'observed':
+            self._prompt_replied(work)
+            return self._settle(work, 'unavailable', None, 'observation_stale')
+        # Sent on every start, so nothing depends on overrides persisting (P2).
+        params.update(approvalPolicy="never")
+        if config.permission_mode == 'full':
+            params['sandboxPolicy'] = sandbox_policy(config)
+        else:
+            params['permissions'] = permission_profile(config, thread.bridge.path)[0]
+        if config.reasoning_effort is not None:
+            params["effort"] = config.reasoning_effort
+        self._request(work, "turn/start", params, lambda result, error: self._started(work, result, error))
 
     def _recover_thread(self, work, intent):
         thread, config = work.thread, work.thread.config
@@ -994,6 +1068,7 @@ class Host:
             # any refusal of a steer into it means it is not running, so start one.
             if not work.fallback and (ended or work.from_history or STEER_REFUSAL.search(error["message"])):
                 work.fallback = True
+                work.refused_steer = expected
                 self.log.write("steer_refused", attempt=work.claim["attempt_id"], turn_ended=ended)
                 return self._send(work)
             return self._settle(work, "error", None, "steer_failed")
@@ -1020,6 +1095,7 @@ class Host:
         if error is GONE:
             return self._settle(work, "unavailable", None, "child_exited")
         if error is not None:
+            self._prompt_replied(work)
             if _not_steerable(error):
                 return self._settle(work, "busy", None, "not_steerable")
             return self._settle(work, "error", None, "start_failed")

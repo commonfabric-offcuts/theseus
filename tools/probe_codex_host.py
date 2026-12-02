@@ -15,16 +15,21 @@ import time
 
 
 class Client:
-    def __init__(self, executable, home):
+    def __init__(self, executable, home, *, environment=None, cwd=None):
+        environment = os.environ if environment is None else environment
         self.p = subprocess.Popen([executable, 'app-server', '--listen', 'stdio://'],
-                                  env=dict(os.environ, CODEX_HOME=home), stdin=subprocess.PIPE,
+                                  cwd=cwd, env=dict(environment, CODEX_HOME=home), stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
         self.buffer = b''
         self.serial = 0
         self.events = []
-        self.call('initialize', {'clientInfo': {'name': 'theseus_host', 'version': '1'},
-                                 'capabilities': {'experimentalApi': True}})
-        self.send({'method': 'initialized', 'params': {}})
+        try:
+            self.initialized = self.call('initialize', {'clientInfo': {'name': 'theseus_host', 'version': '1'},
+                                                       'capabilities': {'experimentalApi': True}})
+            self.send({'method': 'initialized', 'params': {}})
+        except BaseException:
+            self.close()
+            raise
 
     def send(self, message):
         self.p.stdin.write((json.dumps(message) + '\n').encode())
