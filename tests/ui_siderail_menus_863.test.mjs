@@ -561,6 +561,41 @@ function setMenuFixture(size = 2) {
   return { setMenu, handles, row, shown, calls, answer, selection, ids, notices, listeners };
 }
 
+test('249 the selected Links menu uses visible rows and retries an incomplete removal receipt', async () => {
+  const f = setMenuFixture(), requests = [], remembered = [];
+  const urls = ['https://example.test/a', 'https://example.test/b'];
+  f.selection.section = 'previews';
+  f.selection.ids = new Set(urls);
+  const records = new Map(urls.map((url, revision) => [url, { linkRecord: { url, revision } }]));
+  f.selection.rowFor = id => records.get(id);
+  f.handles.workspaceId = 'workspace';
+  f.setMenu.linksMayWrite = () => true;
+  f.setMenu.show = (session, items, label) => f.shown.push({ session, items, label });
+  f.handles.rememberDossierUndo = (undo, options) => { remembered.push({ undo, options }); return undo; };
+  f.handles.api = { command: async request => {
+    requests.push(request);
+    const rows = requests.length === 1 ? request.args.targets.slice(0, 1) : request.args.targets;
+    return { instance_id: 'instance', operation_id: request.operation_id, kind: request.kind, status: 'committed',
+      recorded: true, result: { workspace_id: 'workspace', changed: true, unchanged: [],
+        changes: rows.map(({ url, revision }) => ({ url, revision: revision + 1 })) } };
+  } };
+  await f.setMenu.open(f.row, null);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.shown[0].label, '2 links selected');
+  assert.deepEqual(f.shown[0].items.map(item => item.label), ['Copy links', 'Remove 2 from Links (for everyone)']);
+  await f.shown[0].items[1].act();
+  assert.equal(f.notices.at(-1).button.label, 'Retry');
+  assert.deepEqual(remembered, []);
+  await f.notices.at(-1).button.act();
+  assert.equal(requests[1], requests[0]);
+  assert.deepEqual(requests[0].args.targets, urls.map((url, revision) => ({ url, revision })));
+  assert.equal(f.notices.at(-1).button.label, 'Undo');
+  assert.equal(remembered[0].options.kind, 'workspace.link_batch_remove');
+  f.setMenu.linksMayWrite = () => false;
+  await f.setMenu.open(f.row, null);
+  assert.deepEqual(f.shown.at(-1).items.map(item => item.label), ['Copy links']);
+});
+
 test('863 a set menu reads one bound selection and drops the answer when membership changes', async () => {
   const f = setMenuFixture(), wait = deferred();
   const view = f.handles.view;

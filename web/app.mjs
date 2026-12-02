@@ -5331,6 +5331,7 @@ async function initialize() {
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
     undoNotebookBatch: () => stackFeed?.undoBatch('memory.batch'),
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
+    undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
     rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) });
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.

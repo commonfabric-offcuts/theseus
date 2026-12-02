@@ -33054,6 +33054,34 @@
    "check": {
     "node": "tests/ui_siderail_menus_863.test.mjs"
    }
+  },
+  {
+   "item": 249,
+   "act": "The saved Links capacity includes every new preview override in a set.",
+   "break": [
+    [
+     "aim_next/workspace_links.py",
+     "if count + added > LIMITS[\"workspace_links\"]:",
+     "if count + 1 > LIMITS[\"workspace_links\"]:"
+    ]
+   ],
+   "check": {
+    "python": "test_workspace_link_batch_249.py"
+   }
+  },
+  {
+   "item": 249,
+   "act": "An incomplete Links removal receipt retains the request and registers no Undo.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "return result.unchanged.every(url => requested.delete(url)) && requested.size === 0;",
+     "return result.unchanged.every(url => requested.delete(url));"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
   }
  ]
 }
