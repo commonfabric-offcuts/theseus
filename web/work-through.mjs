@@ -903,7 +903,8 @@ export class WorkThroughPage {
   }
 
   stationFor(actor) {
-    if (this.run.mode === 'live' && this.openLanes != null && this.visibleBuildSeats().has(actor)) return 'build';
+    const liveBuildLanes = this.run.mode === 'live' && this.openLanes != null;
+    if (liveBuildLanes && this.visibleBuildSeats().has(actor)) return 'build';
     let at = 'asks';
     let latest = -Infinity;
     for (const [station, seats] of this.seats) {
@@ -915,7 +916,8 @@ export class WorkThroughPage {
     }
     const stations = Object.keys(this.tools.stations);
     if (this.run.mode !== 'live' || !stations.length) return at;
-    const assigned = stations.filter(station => this.tools.stations[station].some(holder => holder.actor_id === actor));
+    const assigned = stations.filter(station => (!liveBuildLanes || station !== 'build')
+      && this.tools.stations[station].some(holder => holder.actor_id === actor));
     return assigned.includes(at) ? at : assigned[0] ?? 'asks';
   }
 

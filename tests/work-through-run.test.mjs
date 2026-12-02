@@ -312,6 +312,30 @@ test('Build tool credit follows the current lane when it differs from the role r
   assert.equal(page.stationTally('build', 'new-coder'), null);
 });
 
+test('a former lane holder cannot route sparks to Build through its retained role', () => {
+  const page = Object.create(WorkThroughPage.prototype);
+  page.run = { mode: 'live' };
+  page.openLanes = new Map([['p1', { piece_id: 'p1', stage_id: 'build', actor_id: 'coder' }]]);
+  page.pieceSeats = new Map();
+  page.seats = new Map([['build', new Map([['coder', 10]])]]);
+  page.tools = new StationTools();
+  const holder = { actor_id: 'coder', hosted: false };
+  page.tools.stations = { build: [holder], audit: [] };
+  page.tools.receive([{ by: 'coder' }], [], true);
+  page.tools.advance(0);
+  const spark = page.tools.sparks[0];
+
+  assert.equal(page.stationFor(spark.by), 'build');
+  page.openLanes.get('p1').actor_id = 'relief-coder';
+  assert.deepEqual(page.stationPeople('build'), ['relief-coder']);
+  assert.equal(page.stationFor('relief-coder'), 'build');
+  assert.equal(page.stationFor(spark.by), 'asks');
+  page.tools.stations.audit.push(holder);
+  assert.equal(page.stationFor(spark.by), 'audit');
+  page.openLanes = null;
+  assert.equal(page.stationFor(spark.by), 'build');
+});
+
 
 test('an unbound second Build round credits its writer', () => {
   const run = new WorkRun();
