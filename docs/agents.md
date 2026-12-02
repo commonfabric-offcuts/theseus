@@ -407,3 +407,34 @@ pages, topics, pipeline pieces or outcomes. Recorded refusals, private
 drafts, whispers, no-change receipts, and acts with no stored time or no
 readable destination are skipped. Message sources require topic access.
 The page uses “No recorded writes yet” when the value is null.
+
+Each Team member also has `holds`, with `deliveries`, `asks`, `pieces` and
+`teams` entries. Each entry contains the exact reader-visible `count` and a
+`view` and `args` that open the corresponding list. The delivery entry
+includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending delivery
+or null if it has none. These counts use current work across the outcomes
+the viewer can read. They omit whispers and cancelled, held or acknowledged
+deliveries. Public refresh, answer and retraction deliveries link to their
+readable source. Asks use the existing rule for what still waits on a member.
+Pieces count while an enabled pipeline's open Build stage names the member
+as the actor who entered it. Teams list only outcomes the viewer can read.
+
+`workspace_team_holds` takes `{workspace_id, actor_id, category, cursor?,
+limit?}`. It rechecks the viewer's access to the Team and the member's
+current inclusion in it. Its ordered `items` have a string `position`, and
+the response's `next_cursor` pages the same population used for the count.
+Deliveries and asks contain `message_id`, `topic_id` and `recorded_ms`.
+Pieces contain `piece_id`, `topic_id` and `workspace_id`. Teams contain
+`workspace_id`, `title` and `title_truncated`.
+
+`stale` is true while one of the unanswered wakes can be tied to a
+reader-visible pending delivery named in that wake. Core checks accepted
+wakes from the current runner and completed turns on the current hosted
+thread. Hosted turns need matching topic provenance, including the source
+topic of a public refresh request handed to the turn. A delivery released
+from Edit after the claim cannot witness that wake. The flag is false
+when Core has no wake with reader-visible evidence.
+The recorded owner of a managed hosted seat can see `prompt` setup state
+(`unversioned` or `missing` with `version: null`) even if the outcome changes
+owners. Other viewers receive null. Prompt wording and private outcome
+membership stay out of the response.

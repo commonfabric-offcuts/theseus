@@ -3,8 +3,11 @@ from __future__ import annotations
 """Reader-scoped Team snapshots."""
 
 import json
+from heapq import nsmallest
 
-from .contract import LIMITS, READABLE, Refusal, _json, _prefix
+from .blocking import WAITS_FROM_AN_ASK
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix
+from .delivery import _now_ms
 from .removal import VISIBLE
 from .route_pins import RoutePinError
 
@@ -91,6 +94,84 @@ VISIBLE_FINISHED_TURN = VISIBLE_TURN.format(
     first_finished="AND h.rowid=(SELECT ended.rowid FROM hosted_turns ended INDEXED BY hosted_turns_turn "
                    "WHERE ended.thread_id=h.thread_id AND ended.turn_id=h.turn_id AND ended.finished_ms IS NOT NULL "
                    "ORDER BY ended.rowid LIMIT 1)")
+
+# Team keeps links to readable sources, never another actor's inbox envelope.
+DELIVERY_HOLDS = """
+    SELECT d.seq AS position,m.id AS message_id,t.id AS topic_id,
+           coalesce(a.at_ms,r.created_ms,x.at_ms,edit.edited_ms,m.sent_ms) AS recorded_ms
+    FROM delivery_groups g INDEXED BY eligible_groups
+    CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending'
+    LEFT JOIN refresh_requests r ON r.id=d.request_id
+    LEFT JOIN answer_receipts a ON a.id=d.answer_id
+    LEFT JOIN message_removals x ON x.message_id=d.retraction_id
+    LEFT JOIN message_revisions edit ON edit.message_id=d.message_id AND edit.revision=d.revision
+    JOIN messages m ON m.id=coalesce(d.message_id,r.message_id,d.retraction_id)
+    JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
+    WHERE g.recipient_id=:member AND g.active=1 AND g.pending_count>0
+      AND m.private_to IS NULL AND """ + READABLE + " AND " + VISIBLE + """
+      AND NOT EXISTS (SELECT 1 FROM hosted_seats s WHERE s.agent_id=:member AND s.end_state='ended')
+"""
+
+TEAM_HOLDS = """
+    SELECT w.id AS position,w.id AS workspace_id,substr(CAST(w.title AS BLOB),1,1025) AS title_prefix
+    FROM workspace_members m INDEXED BY actor_workspaces
+    CROSS JOIN workspaces w ON w.id=m.workspace_id
+    WHERE m.actor_id=:member AND (w.owner_id=:actor OR EXISTS (
+        SELECT 1 FROM workspace_members viewer WHERE viewer.workspace_id=w.id AND viewer.actor_id=:actor
+    ))
+"""
+
+PIECE_HOLDS = """
+    SELECT e.seq AS position,p.id AS piece_id,p.topic_id,p.workspace_id
+    FROM (""" + TEAM_HOLDS + """) visible
+    CROSS JOIN pipeline_stage_entries e INDEXED BY open_entries
+        ON e.workspace_id=visible.workspace_id AND e.left_ms IS NULL
+    JOIN pipeline_pieces p ON p.id=e.piece_id
+    JOIN topics t ON t.id=p.topic_id
+    JOIN pipelines active ON active.workspace_id=e.workspace_id AND active.enabled=1
+    WHERE e.stage_id='build' AND e.entered_by=:member AND p.kind='piece' AND t.archived=0 AND t.state<>'done'
+"""
+
+ASK_TOPICS = """
+    SELECT t.id,t.kind,t.workspace_id
+    FROM topic_waiting INDEXED BY reader_waiting
+    CROSS JOIN topics t ON t.id=topic_waiting.topic_id JOIN workspaces w ON w.id=t.workspace_id
+    WHERE topic_waiting.actor_id=:member AND """ + WAITS_FROM_AN_ASK + " AND " + READABLE
+
+HOLD_ROWS = {"deliveries": DELIVERY_HOLDS, "pieces": PIECE_HOLDS, "teams": TEAM_HOLDS}
+HOLD_CATEGORIES = ("deliveries", "asks", "pieces", "teams")
+
+VISIBLE_UNANSWERED_WAKE = """
+    WITH wake_range AS (
+        SELECT a.handed_seq AS after,a.captured_seq AS through,r.finished_ms AS wake_ms,
+               a.started_ms AS began_ms,NULL AS hosted_attempt
+        FROM runner_state runner
+        CROSS JOIN wake_attempts a INDEXED BY runner_attempts ON a.runner_token=runner.runner_token
+        JOIN wake_results r ON r.attempt_id=a.id
+        WHERE runner.id=1 AND a.recipient_id=:member AND a.started_ms>=:earliest
+          AND r.outcome='accepted' AND r.finished_ms>=:since
+        UNION ALL
+        SELECT a.handed_seq,min(a.captured_seq,h.announced_seq),h.handed_ms,a.started_ms,h.attempt_id
+        FROM hosted_turns h INDEXED BY hosted_turns_turn JOIN wake_attempts a ON a.id=h.attempt_id
+        WHERE h.thread_id=:thread AND h.recipient_id=:member AND h.final_status='completed'
+          AND h.handed_ms>=:since
+    )
+    SELECT 1 FROM wake_range
+    WHERE EXISTS (
+        SELECT 1 FROM (""" + DELIVERY_HOLDS + """) pending
+        WHERE pending.position>coalesce(wake_range.after,0) AND pending.position<=wake_range.through
+          AND pending.recorded_ms<=wake_range.wake_ms
+          AND (wake_range.hosted_attempt IS NULL OR EXISTS (
+              SELECT 1 FROM hosted_turn_topics origin
+              WHERE origin.attempt_id=wake_range.hosted_attempt AND origin.topic_id=pending.topic_id
+          ))
+          AND NOT EXISTS (
+              SELECT 1 FROM message_edit_sessions edit
+              WHERE edit.message_id=pending.message_id AND edit.released_ms>=wake_range.began_ms
+          )
+    )
+    LIMIT 1
+"""
 
 
 class Team:
@@ -181,6 +262,81 @@ class Team:
                 "enabled": bool(row["enabled"]), "seat_state": lifecycle, "now": now,
                 "last_recorded_act": self._team_last_write(db, reader, identity)}
 
+    def _team_asks(self, db, scope):
+        for topic in db.execute(ASK_TOPICS, scope):
+            for ask in self._iter_waiting_asks(db, topic, scope["member"], after=scope.get("after", 0)):
+                if ask["private_to"] is None:
+                    yield {"position": ask["seq"], "message_id": ask["id"], "topic_id": topic["id"],
+                           "recorded_ms": ask["sent_ms"]}
+
+    def _team_stale(self, db, scope):
+        # The global unanswered fact says when the streak began. A visible
+        # pending delivery must belong to one of those exact wake ranges.
+        fact = db.execute(
+            "SELECT f.unanswered_since_ms FROM wake_facts f JOIN actors a ON a.id=f.recipient_id "
+            "WHERE f.recipient_id=:member AND f.unanswered_wakes>0 AND a.enabled=1",
+            scope).fetchone()
+        if fact is None or fact[0] is None:
+            return False
+        try:
+            thread = self._hosted_thread(db, scope["member"])
+        except RoutePinError:
+            thread = None
+        # Claims last at most the runner's maximum lease. Keep the queue
+        # search in the current runner's indexed range, even after years of history.
+        return db.execute(VISIBLE_UNANSWERED_WAKE, dict(scope, thread=thread, since=fact[0],
+                                                       earliest=fact[0] - 120000)).fetchone() is not None
+
+    def _team_prompt(self, db, scope):
+        role = db.execute("SELECT length(role)>0 FROM hosted_seats "
+                          "WHERE agent_id=:member AND owner_id=:actor", scope).fetchone()
+        if role is None:
+            return None
+        return {"state": "unversioned" if role[0] else "missing", "version": None}
+
+    def _team_holds(self, db, workspace, reader, member, now):
+        scope = {"actor": reader, "member": member}
+        count, oldest = db.execute("SELECT count(*),min(recorded_ms) FROM (" + DELIVERY_HOLDS + ")", scope).fetchone()
+        counts = {"deliveries": count, "asks": sum(1 for _ in self._team_asks(db, scope))}
+        for category in ("pieces", "teams"):
+            counts[category] = db.execute("SELECT count(*) FROM (" + HOLD_ROWS[category] + ")", scope).fetchone()[0]
+        holds = {category: {"count": counts[category], "view": "workspace_team_holds",
+                            "args": {"workspace_id": workspace, "actor_id": member, "category": category}}
+                 for category in HOLD_CATEGORIES}
+        holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
+        return holds, bool(count and self._team_stale(db, scope)), self._team_prompt(db, scope)
+
+    def _view_workspace_team_holds(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        member = _identifier(args.get("actor_id"), "actor_id")
+        if not db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
+                          (workspace["id"], member)).fetchone():
+            raise Refusal("FORBIDDEN", "No such member on this team")
+        category = args.get("category")
+        if category not in HOLD_CATEGORIES:
+            raise Refusal("INVALID_ARGUMENT", "Use a Team hold category")
+        cursor, limit = args.get("cursor", ""), _page_size(args)
+        if category != "teams" and cursor and (not cursor.isascii() or not cursor.isdecimal() or
+                                                  len(cursor) > 19 or int(cursor) > 9223372036854775807):
+            raise Refusal("INVALID_ARGUMENT", "Use the previous Team hold cursor")
+        after = cursor if category == "teams" else int(cursor or 0)
+        scope = {"actor": actor, "member": member, "after": after, "count": limit + 1}
+        if category == "asks":
+            rows = nsmallest(limit + 1, self._team_asks(db, scope), key=lambda row: row["position"])
+        else:
+            rows = db.execute("SELECT * FROM (" + HOLD_ROWS[category] + ") "
+                              "WHERE position>:after ORDER BY position LIMIT :count", scope).fetchall()
+
+        def item(row):
+            result = dict(row)
+            result["position"] = str(result["position"])
+            if category == "teams":
+                result["title"], result["title_truncated"] = _prefix(result.pop("title_prefix"))
+            return result
+
+        return _bounded_page({"instance_id": self.instance_id, "workspace_id": workspace["id"],
+                              "actor_id": member, "category": category}, rows, limit, item, "position")
+
     def _view_workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         rows = db.execute(
@@ -188,5 +344,11 @@ class Team:
             "coalesce(s.end_state,s.state) AS seat_state "
             "FROM workspace_members m JOIN actors a ON a.id=m.actor_id LEFT JOIN hosted_seats s ON s.agent_id=a.id "
             "WHERE m.workspace_id=? ORDER BY m.actor_id LIMIT ?", (workspace["id"], LIMITS["workspace_members"]))
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"],
-                "items": [self._team_member(db, actor, row) for row in rows]}
+        now = _now_ms()
+        items = []
+        for row in rows:
+            item = self._team_member(db, actor, row)
+            holds, stale, prompt = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
+            item.update(holds=holds, stale=stale, prompt=prompt)
+            items.append(item)
+        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "items": items}
