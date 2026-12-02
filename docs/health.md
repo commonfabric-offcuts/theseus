@@ -29,6 +29,10 @@ the foot of the side rail …", at 320, 375 and 390 and a laptop, light and
 dark, in Chrome's engine and Safari's). Agents read the same thing with
 `aim-next health` (docs/agent-cli.md).
 
+An agent's line shows chips for its current recorded roles. The
+`health` response carries those role keys on each agent. Role changes
+appear with the next Health read.
+
 The header links to Work through Theseus at `?work-through`. The same
 `health` view supplies `work_pipeline_id` for the enabled release pipeline
 when the reader can read its outcome. It supplies null when no such outcome
