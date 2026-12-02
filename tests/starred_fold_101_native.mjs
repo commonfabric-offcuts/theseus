@@ -4,8 +4,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const evidence = process.argv[2];
+const [evidence, ...options] = process.argv.slice(2);
+const engine = options.includes('--webkit') ? 'webkit' : 'chromium';
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const reason = 'Starred messages stay in view; unstar it to fold.';
 const body = 'Here are the field guide notes. Keep this message open while the map is in review.';
 const expectedPull = -24 * Math.expm1(-50 / 50);
@@ -27,11 +28,10 @@ async function gesture(page, surface, { phone, reduced = false, preview = true, 
       assert.equal(await translate(), 0);
       return;
     }
-    const handle = await page.waitForFunction(({ el, distance }) => Math.abs(parseFloat(el.style.translate) - distance) < 1,
-      { el: await dragSurface.elementHandle(), distance: expectedPull });
-    await handle.dispose();
+    await dragSurface.and(page.locator('[style*="translate:"]')).waitFor();
+    assert.ok(Math.abs(await translate() - expectedPull) < 1);
   };
-  if (phone) {
+  if (phone && engine === 'chromium') {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 50, y }] });
@@ -39,6 +39,21 @@ async function gesture(page, surface, { phone, reduced = false, preview = true, 
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 110, y }] });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await cdp.detach();
+  } else if (phone) {
+    // Playwright WebKit has taps but no native touch drag protocol.
+    const finger = (type, dx) => surface.evaluate((target, at) => {
+      const touch = { identifier: 1, target, clientX: at.x + at.dx, clientY: at.y };
+      const event = new Event(at.type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, {
+        touches: { value: at.type === 'touchend' ? [] : [touch] }, changedTouches: { value: [touch] },
+      });
+      target.dispatchEvent(event);
+    }, { type, dx, x, y });
+    await finger('touchstart', 0);
+    await finger('touchmove', 50);
+    await checkDrag();
+    await finger('touchmove', 110);
+    await finger('touchend', 110);
   } else {
     await page.mouse.move(x, y);
     await page.mouse.wheel(-50, 0);
@@ -52,9 +67,11 @@ try {
   const sent = await control({ method: 'agent_message', operation_id: 'starred-fold-101', sender: agent, body,
     whole_topic: true, post_args: { addressees: [actor], intent: 'tell', divergence_reason: 'Independent fixture subject' } });
   const id = sent.result.message_id;
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });
-  const cases = [390, 1280].flatMap(width => ['light', 'dark'].map(colorScheme => ({ width, colorScheme, reduced: false })));
-  cases.push({ width: 390, colorScheme: 'light', reduced: true });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  const cases = options.includes('--previews') ? [
+    { width: 1280, colorScheme: 'light' }, { width: 390, colorScheme: 'dark' },
+  ] : [390, 1280].flatMap(width => ['light', 'dark'].map(colorScheme => ({ width, colorScheme, reduced: false })));
+  if (!options.includes('--previews')) cases.push({ width: 390, colorScheme: 'light', reduced: true });
   for (const { width, colorScheme, reduced } of cases) {
     const phone = width === 390, suffix = width + '-' + colorScheme, faults = [];
     const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: phone, hasTouch: phone, colorScheme,
@@ -62,8 +79,7 @@ try {
     page.setDefaultTimeout(6000);
     page.on('pageerror', error => faults.push(error.message));
     const press = locator => phone ? locator.tap() : locator.click();
-    const awaitAttribute = (id, name, value) => page.waitForFunction(({ id, name, value }) =>
-      document.querySelector(id)?.getAttribute(name) === value, { id, name, value });
+    const awaitAttribute = (id, name, value) => page.locator(`${id}[${name}="${value}"]`).waitFor();
     await page.goto(origin + '/?topic=t1&message=' + id);
     const reader = page.locator('#reader[open]'), surface = reader.locator('#source-body'), star = reader.locator('#reader-star');
     const row = reader.locator('.starred-fold-feedback');
@@ -73,7 +89,7 @@ try {
     await gesture(page, surface, { phone, reduced });
     await row.waitFor();
     assert.match(await row.textContent(), /★ Starred, so it stays open/);
-    await page.waitForFunction(text => document.querySelector('#reader .starred-fold-feedback [role=status]')?.textContent === text, reason);
+    await row.getByText(reason, { exact: true }).waitFor({ state: 'attached' });
     const animation = await page.evaluate(() => {
       const times = id => document.getElementById(id).getAnimations().map(a => a.effect.getTiming().duration);
       return { spring: times('source-body'), pulse: times('reader-star') };
@@ -112,7 +128,7 @@ try {
       const feedRow = card.locator('.starred-fold-feedback');
       await gesture(page, preview, { phone, dragSurface: card });
       await feedRow.waitFor();
-      await page.waitForFunction(text => document.querySelector('#stack-said')?.textContent === text, reason);
+      await page.locator('#stack-said', { hasText: reason }).waitFor({ state: 'attached' });
       if (!phone) {
         await press(page.locator('#topic-title'));
         await feedRow.waitFor({ state: 'detached' });
@@ -140,13 +156,14 @@ try {
       await feedRow.waitFor({ state: 'detached' });
     }
     assert.deepEqual(faults, []);
-    results.push({ width, colorScheme, reduced, animation, foldedAfterUnstar: true });
+    const input = phone ? engine === 'chromium' ? 'Chromium touch' : 'WebKit TouchEvent' : 'browser wheel';
+    results.push({ width, colorScheme, reduced, input, animation, foldedAfterUnstar: true });
     await page.close();
   }
 } finally {
   if (browser) await browser.close();
   fixture.stdin.end();
   const fixtureExit = await exit;
-  await writeFile(join(evidence, 'results.json'), JSON.stringify({ results, fixtureExit, errors: errors(), browserClosed: !browser?.isConnected() }, null, 2));
+  await writeFile(join(evidence, 'results.json'), JSON.stringify({ engine, results, fixtureExit, errors: errors(), browserClosed: !browser?.isConnected() }, null, 2));
   assert.equal(fixtureExit.code, 0);
 }
