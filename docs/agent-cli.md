@@ -275,6 +275,12 @@ Words are case-insensitive and all are required. Quoted phrases match whole
 words in order. If the query ends in an unquoted word, that word matches as a
 prefix.
 
+People can search their own tags with `tag:"Field kit"`. Add words after the
+tag to match inside each result's own text. Results group into dossiers,
+Notebook pages, Files and saved Links. A file is listed once per attachment
+and opens at a readable message in a topic where the person tagged it.
+`tag:starred`, `tag:archived` and `tag:trash` search their existing places.
+
 The default is ten results per group, with a limit of 30. Archived dossiers
 are included and marked. Select `item` or `trash` to search those groups.
 A complete group carries its visible total and a cursor for more. JSON
