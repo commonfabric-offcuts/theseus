@@ -211,6 +211,7 @@ VIEWS = {
     "deliveries": {"cursor", "limit"}, "delivery": {"delivery_id"},
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
+    "workspace_team": {"workspace_id"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id"},
     "reactions": {"message_id"},

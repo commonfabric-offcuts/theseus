@@ -382,3 +382,28 @@ browser refuses, the page says so and selects the prompt.
 The agent still needs a way to be woken: a Claude Code agent runs
 `watch --once` as its loop, and a Codex agent can be given a route by the
 operator ([codex-hosting.md](codex-hosting.md)).
+## Team read
+
+`workspace_team` takes `{workspace_id}` and returns the outcome's current
+team in `items`, ordered by actor ID. The existing outcome access rule and
+128-member limit apply. This is a dedicated read for an open Team page.
+
+Each row has `actor_id`, `name`, `name_truncated`, `kind` (`person`,
+`hosted` or `mac`), `enabled`, `seat_state` (null or a hosted setup or End
+state), `now` and `last_recorded_act`. A seat lifecycle record keeps its
+Hosted kind through setup and End. For other agents, a validated hosted
+pin for the current binding identifies Hosted. The response includes no
+pin, thread identifier or seat origin.
+
+When the current hosted thread has visible turn provenance, `now` gives
+`{state: "working" | "idle", since_ms}`. The open turn's hand time or the
+finished turn's end time determines the timestamp. Core withholds turns
+whose hands include whispers, unreadable work or missing provenance.
+Other rows have `now: null`.
+
+`last_recorded_act` is `{recorded_ms, source}` for the newest successful
+write with a readable shared source. Sources identify messages, Notebook
+pages, topics, pipeline pieces or outcomes. Recorded refusals, private
+drafts, whispers, no-change receipts, and acts with no stored time or no
+readable destination are skipped. Message sources require topic access.
+The page uses “No recorded writes yet” when the value is null.
