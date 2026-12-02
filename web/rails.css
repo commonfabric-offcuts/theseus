@@ -104,7 +104,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .outline[data-only=new] .ol-topics :is(.topic-group,.one-line,.rail-heading,#outcome-empty){display:none!important}
 
 /* ---- The outcome's things ---- */
-.things{padding:1.3rem 1rem;background:var(--paper)}
+.things{--things-inline-inset:1rem;--things-top-inset:1.3rem;padding:var(--things-top-inset) var(--things-inline-inset) 1.3rem;background:var(--paper)}
 .things-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
 .things-head h2{margin:0;font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .things-close{min-height:2.5rem;color:var(--muted)}
@@ -223,9 +223,10 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
   [data-rails][data-things-open] .things{transform:none;transition:transform .16s ease-out}
 }
 @media(max-width:760px){
-  [data-rails] .things:has(.things-selection-bar:not([hidden])){padding-top:0}
+  [data-rails] .things:has(.things-selection-bar:not([hidden])){--things-top-inset:0rem}
   #things .things-selection-bar:not([hidden]){position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
     gap:.5rem;padding-inline:.25rem;background:var(--paper);border-bottom:1px solid var(--line)}
+  #things .rail-top-controls:has(.rail-tag-bar:not([hidden]))>.things-selection-bar:not([hidden]){position:static;margin-top:.35rem}
   #things .things-selection-count{color:var(--accent);font-weight:650;font-size:.85rem}
   #things .things-selection-done{min-width:44px;min-height:44px;color:var(--accent)}
   #things :is(button[data-open-dossier],.archive-shelf-row .shelf-dossier,a[data-tag-dossier],
@@ -355,7 +356,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 /* Docked beside the page: "In this topic" stays for screen readers, the sections' headings carry the rail, and the rail
    draws no edge of its own (in Paper that line stopped where the rail's contents did). */
 @media (pointer:fine) and (min-width:1181px){
-  [data-rails] .things{padding:1.15rem .95rem 1.4rem;border-left-color:transparent}
+  [data-rails] .things{--things-inline-inset:.95rem;--things-top-inset:1.15rem;padding-bottom:1.4rem;border-left-color:transparent}
   [data-rails] .things-head{min-height:0}
   [data-rails] .things-head h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 }

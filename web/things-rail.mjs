@@ -36,7 +36,8 @@ import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
 import { RailFiles } from './rail-files.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
-import { keyAction } from './pane-keys.mjs';
+import { keyAction, writing } from './pane-keys.mjs';
+import { dismissMenuIn } from './message-menu.mjs';
 import { revealSelection } from './reveal.mjs';
 import { nearest } from './arrow-reach.mjs';
 import { glyph, tagMark } from './glyphs.mjs';
@@ -239,7 +240,8 @@ export class ThingsRail {
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
-      if (this.dossierSetMenu.dismiss(true) || this.dossierSelection.clear()) {
+      if (!this.host.contains(event.target) && writing(event.target)) return;
+      if (this.dossierSetMenu.dismiss(true) || dismissMenuIn(this.host) || this.dossierSelection.clear()) {
         event.preventDefault();
       } else if (this.shows() && this.handles?.pickedTag?.()) {
         event.preventDefault(); this.clearPickedTag();
@@ -271,10 +273,15 @@ export class ThingsRail {
     this.tagName = element(doc, 'span', { className: 'rail-tag-name' });
     this.tagCount = element(doc, 'span', { className: 'rail-tag-count' });
     this.tagClear = element(doc, 'button', { type: 'button', className: 'quiet rail-tag-clear', textContent: '✕' });
-    this.tagClear.setAttribute('aria-label', 'Clear tag filter');
+    this.tagClear.setAttribute('aria-label', 'Clear tag');
     this.tagClear.onclick = () => this.clearPickedTag();
-    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true },
-      tagMark(doc, { 'aria-hidden': 'true' }), this.tagName, this.tagCount, this.tagClear);
+    const tagStatus = element(doc, 'span', { className: 'rail-tag-status' },
+      tagMark(doc, { 'aria-hidden': 'true' }), this.tagName, this.tagCount);
+    tagStatus.setAttribute('role', 'status');
+    tagStatus.setAttribute('aria-atomic', 'true');
+    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true }, tagStatus, this.tagClear);
+    const controls = element(doc, 'div', { className: 'rail-top-controls' }, this.tagBar, this.selectionBar);
+    controls.dataset.selectionOccluder = 'top';
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
     for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
@@ -315,7 +322,7 @@ export class ThingsRail {
     this.retry = element(doc, 'button', { type: 'button', textContent: 'Try again', hidden: true });
     this.retry.onclick = () => this.reload();
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
-      this.tagBar, this.selectionBar, holder, this.nothing, this.message, this.retry);
+      controls, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
   }
   // A disclosure is its own stop, like the outline's. Its ↑/↓ continue at

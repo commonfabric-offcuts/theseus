@@ -4080,28 +4080,16 @@ function canReadOpenDossiers() {
   return Boolean(registry) && !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed;
 }
 
-function railTagStorageKey(id) {
-  return JSON.stringify(['theseus.railTag', bootstrap.instance_id, bootstrap.actor, id]);
-}
-
-function storedRailTag(id) {
-  if (bootstrap.actor_kind !== 'human') return null;
-  try {
-    const tag = JSON.parse(sessionStorage.getItem(railTagStorageKey(id)));
-    return typeof tag?.name === 'string' && typeof tag.key === 'string' && tag.name && tag.key ? tag : null;
-  } catch { return null; }
-}
-
 function chooseRailTag(tag) {
   if (!canReadOpenDossiers() || railTag?.key === tag?.key) return;
+  const picks = shell.railTags(bootstrap);
+  if (!picks) return;
   railTag = tag;
-  try {
-    if (tag) sessionStorage.setItem(railTagStorageKey(topic.id), JSON.stringify(tag));
-    else sessionStorage.removeItem(railTagStorageKey(topic.id));
-  } catch { /* The current topic still has its filter. */ }
+  if (tag) picks.set(topic.id, tag);
+  else picks.delete(topic.id);
+  shell.tagChanged();
   openDossiers?.setTag(tag);
   stackFeed?.shelf?.tagChanged();
-  shell.tagChanged();
 }
 
 async function readOpenDossiers(args, current, tag) {
@@ -4891,8 +4879,8 @@ async function initialize() {
     changed: () => keepListAnchor(() => paintViews('messages')) });
   const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
-  railTag = storedRailTag(topic.id);
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
+  railTag = shell.railTags(bootstrap)?.get(topic.id) ?? null;
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   const dossierPaging = views.dossierPaging = topic.kind === 'topic' ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),

@@ -122,20 +122,23 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 
 .tag-switches{display:grid;gap:.16rem}
 .tag-switch{display:flex;align-items:center;gap:.45rem;width:100%;min-height:1.75rem;padding:.18rem .42rem;
-  border:1px solid transparent;border-radius:.4rem;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer}
-.tag-switch svg,.rail-tag-bar>svg{flex:none;color:var(--muted)}
+  border:1px solid transparent;border-radius:.4rem;background:transparent;color:var(--ink);text-align:left;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tag-switch svg,.rail-tag-status>svg{flex:none;color:var(--muted)}
 .tag-switch-name,.rail-tag-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tag-switch-count,.rail-tag-count{flex:none;margin-inline-start:auto;color:var(--muted);font-size:.78rem}
 .tag-switch:hover{background:var(--row-current)}
 .tag-switch[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 16%,transparent);font-weight:620}
-.tag-switch[aria-pressed=true] svg,.rail-tag-bar>svg{color:var(--accent)}
+.tag-switch[aria-pressed=true] svg,.rail-tag-status>svg{color:var(--accent)}
 .tag-switch[aria-pressed=true] .tag-switch-count{color:var(--ink)}
 .tag-switch:focus-visible,.rail-tag-clear:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.rail-tag-bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:.45rem;
-  margin:0 0 .68rem;padding:.12rem .18rem .12rem .46rem;border-radius:.5rem;
+.rail-top-controls{display:contents}
+.rail-top-controls:has(.rail-tag-bar:not([hidden])){display:block;position:sticky;top:calc(-1 * var(--things-top-inset));z-index:2;margin-inline:calc(-1 * var(--things-inline-inset));
+  padding:.36rem var(--things-inline-inset) .68rem;background:var(--paper)}
+.rail-tag-bar{display:flex;align-items:center;gap:.45rem;padding:.12rem .18rem .12rem .46rem;border-radius:.5rem;
   border:1px solid color-mix(in srgb,var(--accent) 32%,var(--line));
   background:color-mix(in srgb,var(--accent) 12%,var(--panel));color:var(--ink);font-size:.81rem}
 .rail-tag-bar[hidden]{display:none}
+.rail-tag-status{display:flex;flex:1;align-items:center;gap:.45rem;min-width:0}
 .rail-tag-clear{flex:none;min-width:1.75rem;min-height:1.75rem;padding:0}
 @media (pointer:coarse),(max-width:760px){
   .tag-switch,.rail-tag-clear{min-height:44px}
