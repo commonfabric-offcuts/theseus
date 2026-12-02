@@ -1014,9 +1014,7 @@ class MessageEdit:
                 lowest[row["recipient_id"]] = min(row["seq"], lowest.get(row["recipient_id"], row["seq"]))
             self._change(db, "actor", row["recipient_id"], "delivery", row["id"], 1)
         for recipient, seq in sorted(lowest.items()):
-            db.execute("UPDATE recipient_schedule SET handed_seq=CASE WHEN handed_seq>=? THEN NULL ELSE handed_seq END,named_seq=NULL,retry_count=0,"
-                       "next_due_ms=CASE WHEN claim_token IS NOT NULL AND claim_until_ms>? THEN claim_until_ms ELSE ? END "
-                       "WHERE recipient_id=? AND pending_count>0", (seq, now, now, recipient))
+            self._rearm_released_deliveries(db, recipient, seq, now)
         return released
 
     def _release_lapsed(self, db, now):

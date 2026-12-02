@@ -243,17 +243,17 @@ class RetirementUndo(RetirementHandoff):
             restored_signals.add(topic)
         return readable, restored_signals
 
-    def _restore_retired_deliveries(self, db, retirement):
+    def _restore_retired_deliveries(self, db, retirement, now):
         agent, identity = retirement['actor_id'], retirement['id']
         rows = db.execute("SELECT d.*,g.active FROM deliveries d INDEXED BY recipient_deliveries "
                           "JOIN delivery_groups g ON g.id=d.group_id WHERE d.recipient_id=? "
                           "AND d.state IN ('retired_pending','retired_held') AND d.retirement_id=? AND g.active=1 "
                           "AND (g.kind<>'subscription' OR g.topic_id=d.topic_id) ORDER BY d.seq",
                           (agent, identity)).fetchall()
-        return self._open_retirement_deliveries(db, rows, restore=True)
+        return self._open_retirement_deliveries(db, rows, now, restore=True)
 
-    def _open_retirement_deliveries(self, db, rows, *, restore):
-        groups, agents, count = Counter(), Counter(), 0
+    def _open_retirement_deliveries(self, db, rows, now, *, restore):
+        groups, agents, oldest, count = Counter(), Counter(), {}, 0
         for row in rows:
             actor = row['recipient_id']
             try:
@@ -281,6 +281,7 @@ class RetirementUndo(RetirementHandoff):
             if not held:
                 groups[row['group_id']] += 1
                 agents[actor] += 1
+                oldest.setdefault(actor, row['seq'])
                 self._change(db, 'actor', actor, 'delivery', row['id'], row['revision'])
             count += 1
         for group, added in groups.items():
@@ -291,6 +292,7 @@ class RetirementUndo(RetirementHandoff):
             last = db.execute("SELECT max(seq) FROM deliveries WHERE recipient_id=? AND state='pending'", (actor,)).fetchone()[0]
             high = db.execute('SELECT last_seq FROM recipient_schedule WHERE recipient_id=?', (actor,)).fetchone()[0]
             self._eligibility_changed(db, actor, added, max(high, last))
+            self._rearm_released_deliveries(db, actor, oldest[actor], now)
         return count
 
     def _undo_staged_handoff(self, db, retirement):
@@ -325,7 +327,7 @@ class RetirementUndo(RetirementHandoff):
         db.execute('UPDATE actors SET enabled=1 WHERE id=?', (agent,))
         self._restore_retirement_teams(db, retirement, snapshot)
         readable, restored_signals = self._restore_retirement_waits(db, retirement, snapshot, unchanged, signal_unchanged)
-        count = self._restore_retired_deliveries(db, retirement)
+        count = self._restore_retired_deliveries(db, retirement, _now_ms())
         self._undo_staged_handoff(db, retirement)
         for topic in snapshot['topics']:
             own_wait = topic['id'] in readable and db.execute(
@@ -367,7 +369,7 @@ class RetirementUndo(RetirementHandoff):
                 rows = db.execute("SELECT * FROM deliveries INDEXED BY recipient_deliveries "
                                   "WHERE recipient_id=? AND state='retirement_held' AND retirement_id=? ORDER BY seq",
                                   (successor, retirement['id'])).fetchall()
-                delivered = self._open_retirement_deliveries(db, rows, restore=False)
+                delivered = self._open_retirement_deliveries(db, rows, now, restore=False)
         counts = self._finalize_retired_asks_and_lanes(db, retirement)
         self._finish_retirement_hold(db, retirement, hold, 'finalized')
         return dict(counts, deliveries=delivered)

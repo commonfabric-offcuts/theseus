@@ -146,6 +146,15 @@ class Delivery:
         db.execute("UPDATE recipient_schedule SET pending_count=?,wake_generation=wake_generation+1,last_seq=?,next_due_ms=?,retry_count=?,handed_seq=? WHERE recipient_id=?",
                    (pending, last_seq if last_seq is not None else old["last_seq"], due, retry, handed, actor))
 
+    def _rearm_released_deliveries(self, db, recipient, oldest, now):
+        # A held row retains its sequence. A running turn or in-flight claim
+        # whose cursor includes that sequence may never have seen the row.
+        db.execute("UPDATE recipient_schedule SET handed_seq=CASE WHEN handed_seq>=? THEN NULL ELSE handed_seq END,"
+                   "captured_seq=CASE WHEN claim_token IS NOT NULL AND captured_seq>=? THEN NULL ELSE captured_seq END,"
+                   "named_seq=NULL,retry_count=0,"
+                   "next_due_ms=CASE WHEN claim_token IS NOT NULL AND claim_until_ms>? THEN claim_until_ms ELSE ? END "
+                   "WHERE recipient_id=? AND pending_count>0", (oldest, oldest, now, now, recipient))
+
     def _queue_delivery(self, db, message_id, recipient, topic_id, reasons, settled=False, revision=1, request_id=None, retraction_id=None, answer_id=None,
                         staged_retirement=None):
         """Queue a message delivery. A staged retirement copy waits for finalization.

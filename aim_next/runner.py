@@ -495,7 +495,8 @@ class Runner:
         late = ended is not None and (ended["final_status"] != "completed" or turn["mode"] in UNSEEN_REARM_MODES)
         # The notice named only deliveries above the claim's handed_seq. If that
         # work was handed back since the claim, this turn was never told of it.
-        stale_start = attempt["handed_seq"] is not None and row["handed_seq"] is None
+        stale_start = row["captured_seq"] is None or (
+            attempt["handed_seq"] is not None and row["handed_seq"] is None)
         # Work released from a hold since the claim was never named by its notice, though the claim captured past it
         # (the claim read last_seq while it was held): it is handled as a stale start. Wake attempts never change, so
         # only the release time can say so (docs/message-edit.md).

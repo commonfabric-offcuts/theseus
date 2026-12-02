@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from contextlib import closing
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from aim_next.retirement_undo import DUE_PREFIX, UNDO_MS
 from aim_next.store import Store, _connect
+from test_hosted_schedule import THREAD
 import test_retirement_message_handoff_285 as base
 
 
@@ -41,6 +43,64 @@ class RetirementUndoCase(unittest.TestCase):
             db.execute('BEGIN IMMEDIATE')
             item = db.execute('SELECT * FROM retirements WHERE id=?', (identity,)).fetchone()
             return self.store._finalize_retirement(db, item, self.now)
+
+    def test_finalization_rearms_an_older_delivery_during_the_successor_turn(self):
+        self.create_topic()
+        agent = self.invite()
+        older = self.post('Work saved for the handoff', intent='tell', addressees=[agent])
+        receipt = self.committed(self.handoff(agent))
+        newer = self.post('New work for the successor', intent='tell', addressees=['agent-b'])
+        staged_seq, = self.sql("SELECT seq FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (older,))[0]
+        handed_seq, = self.sql("SELECT seq FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (newer,))[0]
+        self.assertLess(staged_seq, handed_seq)
+        # A running turn has been told of the newer pending delivery.
+        self.sql("UPDATE recipient_schedule SET handed_seq=?,named_seq=?,next_due_ms=NULL "
+                 "WHERE recipient_id='agent-b'", (handed_seq, handed_seq))
+
+        self.now = receipt['undo_until_ms']
+        self.assertEqual(self.finalize(receipt['retirement_id'])['deliveries'], 1)
+        self.assertEqual(self.sql("SELECT pending_count,handed_seq,named_seq,last_seq,next_due_ms "
+                                  "FROM recipient_schedule WHERE recipient_id='agent-b'"),
+                         [(2, None, None, handed_seq, self.now)])
+        self.assertEqual(self.sql("SELECT state FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (older,)),
+                         [('pending',)])
+
+    def test_finalization_rearms_work_outside_an_in_flight_first_claim(self):
+        self.create_topic()
+        agent = self.invite()
+        older = self.post('Staged work', intent='tell', addressees=[agent])
+        receipt = self.committed(self.handoff(agent))
+        newer = self.post('Work already in the first claim', intent='tell', addressees=['agent-b'])
+        captured, = self.sql("SELECT seq FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (newer,))[0]
+        self.now = receipt['undo_until_ms']
+        home = Path(self.temp.name).resolve() / 'handoff-codex-home'
+        home.mkdir()
+        with patch('aim_next.delivery._now_ms', side_effect=lambda: self.now), self.store.runner_guard('handoff') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            pin = self.store.provision_route_pin(guard, 'agent-b', {
+                'kind': 'codex-hosted-stdio', 'protocol_version': 1,
+                'codex_home': str(home), 'thread_id': THREAD,
+            })
+            self.assertEqual(pin['status'], 'provisioned')
+            claim, = self.store.claim_wakes(guard, token, ['agent-b'])['claims']
+            self.assertEqual(claim['captured_seq'], captured)
+            self.assertIsNone(claim['handed_seq'])
+
+            self.assertEqual(self.finalize(receipt['retirement_id'])['deliveries'], 1)
+            deadline = claim['lease_until_ms']
+            self.assertEqual(self.sql("SELECT captured_seq,claim_token,claim_until_ms,last_seq,next_due_ms "
+                                      "FROM recipient_schedule WHERE recipient_id='agent-b'"),
+                             [(None, claim['claim_token'], deadline, captured, deadline)])
+            settled = self.store.finish_wake(guard, token, claim['claim_token'], 'handed', turn={
+                'thread_id': THREAD, 'turn_id': 'turn-handoff', 'mode': 'start',
+                'client_id': 'theseus:' + claim['attempt_id'], 'announced_seq': captured,
+            })
+            self.assertEqual((settled['status'], settled['handed_seq'], settled['next_due_ms']),
+                             ('settled', None, self.now))
+            next_claim, = self.store.claim_wakes(guard, token, ['agent-b'])['claims']
+            self.assertIsNone(next_claim['handed_seq'])
+        self.assertEqual(self.sql("SELECT state FROM deliveries WHERE message_id=? AND recipient_id='agent-b'", (older,)),
+                         [('pending',)])
 
     def test_undo_survives_a_restart_and_preserves_native_seat_and_later_writing(self):
         self.create_topic()

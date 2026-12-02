@@ -33314,6 +33314,18 @@
    "check": {"python": "test_retirement_undo_287.py"}
   },
   {
+   "item": 287,
+   "act": "Finalizing a staged delivery rearms a successor that was handed newer work.",
+   "break": [
+    [
+     "aim_next/retirement_undo.py",
+     "            self._rearm_released_deliveries(db, actor, oldest[actor], now)",
+     "            pass"
+    ]
+   ],
+   "check": {"python": "test_retirement_undo_287.py"}
+  },
+  {
    "item": 288,
    "act": "An expired retirement preserves a pin that changed after the host observed it.",
    "break": [
