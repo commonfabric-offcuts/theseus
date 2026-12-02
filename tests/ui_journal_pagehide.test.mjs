@@ -113,3 +113,29 @@ test('item 721 the real journal adapter stores binary once and reads exact bytes
   await assert.rejects(journal.readBytes(key, bytes.id), /retained image bytes are unavailable/, 'the physical representation never bypasses scope');
   await assert.rejects(journal.save({ ...snapshot(), misplaced: original }), /identity does not match/, 'binary bytes remain forbidden inside editor metadata');
 });
+
+test('the signed-out writer can reopen its journal only in the same confirmed actor and free tab', async t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: fakeLocks() } });
+  globalThis.indexedDB = fakeIndexedDB();
+  t.after(() => { Object.defineProperty(globalThis, 'navigator', saved); delete globalThis.indexedDB; });
+  const { openJournal } = await import('../web/journal.mjs');
+  const hints = new Map(), win = { ...fakeWindow(), sessionStorage: {
+    getItem: key => hints.get(key), setItem: (key, value) => hints.set(key, value),
+  } };
+  const options = { instanceId: 'i1', actor: 'person', person: true, win };
+  const first = await openJournal(options);
+  const writer = first.writerId;
+  first.keepForSignIn();
+  const clone = await openJournal(options);
+  assert.notEqual(clone.writerId, writer, 'an open tab retains its writer lock');
+  clone.close();
+  first.close();
+  await new Promise(resolve => setImmediate(resolve));
+  const different = await openJournal({ ...options, actor: 'somebody else' });
+  assert.notEqual(different.writerId, writer);
+  different.close();
+  const returning = await openJournal(options);
+  assert.equal(returning.writerId, writer, 'the confirmed returning actor can read the same journal');
+  returning.close();
+});

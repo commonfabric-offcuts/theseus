@@ -112,6 +112,8 @@ const out = new WeakMap();
 // Core read the request.
 export const sessionRefused = error => error instanceof AttemptError && error.status === 401 &&
   ['SESSION_REQUIRED', 'PERSON_SESSION_REQUIRED'].includes(error.details?.error?.code);
+const signInNeeded = () => new AttemptError('Sign in with a passkey.', 401,
+  { recorded: false, error: { code: 'PERSON_SESSION_REQUIRED' } });
 // Theseus was not reached: the attempt got no answer of Theseus's own (nothing
 // answered, only something in front of it did, or the page stopped waiting:
 // Deadline), or the server refused this page's session. A failure a caller put into words of its own carries the
@@ -231,6 +233,7 @@ const answerOf = response => response.json().catch(() => null);
 // it begins, and one that fails waits for the page to stay and is not judged.
 async function attempted(api, attempt, signal) {
   if (away) await stayed();
+  if (api.signedOut || api.peopleChecking) throw signInNeeded();
   const began = clock, entry = { began };
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
   try { const result = await attempt(); doubted = false; answered(); return result; }
@@ -326,9 +329,14 @@ export class Api {
     };
     return read ? this.retryBusy(send, options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
-    }) : send();
+    }).then(answer => this.acceptPeopleRead(answer)) : send();
+  }
+  acceptPeopleRead(answer) {
+    if (this.signedOut || this.peopleChecking) throw signInNeeded();
+    return answer;
   }
   async attempt(path, data, { signal, readClass, timing } = {}) {
+    if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
     timingCall(timing, 'count', 'requests');
@@ -440,9 +448,10 @@ export class Api {
   }
 
   media(instanceId, attachment, sourceRef, options) {
-    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options));
+    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options)).then(answer => this.acceptPeopleRead(answer));
   }
   openPdfPreview(instanceId, attachment, sourceRef, doc) {
+    if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const tab = doc.defaultView.open('about:blank', '_blank');
     if (!tab) throw Error('Allow pop-ups to open the PDF.');
     try {
