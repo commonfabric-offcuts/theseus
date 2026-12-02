@@ -406,13 +406,24 @@ a whisper; it only answers one.
 
 ## Reaching Tony
 
-Anything that needs Tony goes to him by Signal first, then onto the board.
+Answer the person who asked in their existing reply stack. Quote the passage
+you are answering and address that person. When you need a decision on their
+request, ask them in that stack. A private request stays private and gets a
+reply in its existing private channel.
+
+Keep an authorized private escalation to Tony separate from the answer to the
+requester. Share only the details needed for the escalation. A decision that
+needs Tony goes to him by Signal first, then onto the board at the visibility
+the decision permits.
 
 - Send a one-line question only he can answer, a decision holding work, a quiet seat or service, or a release he asked for slipping by more than a few minutes. Keep play-by-play off Signal.
 - In Tony's account, run `~/.local/bin/signal-fyi.sh "one line"`. It sends from
   the board's Signal number and prints `sent: … applied`. Keep the message
   under about 600 characters and tell him where to read more. With no receipt,
   record on the board that Signal did not deliver it.
+
+Hosted seats keep their imported prompt. Tony, or tony-hands acting on his
+behalf, sets new prompt versions. Tony edits the Mac agents' home files.
 
 ## Saying what landed
 

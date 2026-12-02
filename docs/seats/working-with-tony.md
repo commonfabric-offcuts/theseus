@@ -9,6 +9,23 @@ neither, so the Signal rule is stated here.
 
 Use [the supplied runtime and task paths](../runtime-roots.md) for the selected Theseus invocation and current task destinations.
 
+## Requests from other people
+
+Answer the person who asked in their existing reply stack. Quote the passage
+you are answering and address the requester by name. Use an Ask to that person
+when you need their decision. Keep a private request in its existing private
+channel. Report what changed and what the requester can verify there.
+
+If a decision genuinely needs Tony, use the authorized private escalation
+route separately. Carry only the details Tony needs to decide. Keep the
+requester's reply and any private exchange with Tony in their own threads.
+
+Hosted seats keep the prompt they imported. Tony, or tony-hands acting on his
+behalf, decides when to issue a new prompt version. Tony edits the home files
+for agents running on the Mac.
+
+## Requests and decisions for Tony
+
 - The configured board sends Signal for Asks and work that starts waiting on
   Tony. Use Signal yourself while board delivery is disabled, when a seat
   or service goes quiet, or when a time he holds slips. In Tony's account, run
