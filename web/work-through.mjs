@@ -451,6 +451,7 @@ export class WorkThroughPage {
     this.members = new Map();
     this.seats = new Map();
     this.pieceSeats = new Map();
+    this.openLanes = null;
     this.rings = new Map();
     this.topics = new Map();
     this.dark = this.win.matchMedia('(prefers-color-scheme: dark)');
@@ -510,6 +511,7 @@ export class WorkThroughPage {
     this.tools.turns.clear();
     this.seats.clear();
     this.pieceSeats.clear();
+    this.openLanes = null;
     this.topics.clear();
     this.rings.clear();
     this.paint();
@@ -571,11 +573,28 @@ export class WorkThroughPage {
         for (const piece of this.topics.values()) delete piece.readAt;
       }
       const events = await scoped('pipeline_events', {
-        limit: 100, include_tool_usage: true, ...(this.cursor ? { cursor: this.cursor } : {
+        limit: 100, include_tool_usage: true, include_lanes: true, ...(this.cursor ? { cursor: this.cursor } : {
           window: { from_ms: today, until_ms: today + WINDOW }, include_writing: true, include_commands: true,
         }),
       });
       if (read.signal.aborted) return;
+      const lanes = events.open_lanes;
+      if (lanes) {
+        const currentLanes = new Map(lanes.items.map(row => [row.piece_id, row]));
+        let after = lanes.after, complete = true;
+        while (after) {
+          const part = await scoped('pipeline_events', { cursor: events.cursor, limit: 1, include_lanes: true, lane_after: after });
+          if (read.signal.aborted) return;
+          if (part.open_lanes?.commit_seq !== lanes.commit_seq || part.open_lanes.after === after) {
+            complete = false;
+            break;
+          }
+          for (const row of part.open_lanes.items) currentLanes.set(row.piece_id, row);
+          after = part.open_lanes.after;
+        }
+        if (complete) this.openLanes = currentLanes;
+        else delay = 250;
+      }
       const eventRevision = snapshotRevision(events);
       if (this.snapshotRevision !== eventRevision || now - this.lastSnapshot >= 30000) {
         const [pipeline, later, next] = await Promise.all([
@@ -611,7 +630,7 @@ export class WorkThroughPage {
             if (piece.topic?.id && !this.topics.has(piece.topic.id)) {
               this.topics.set(piece.topic.id, { id: piece.id, ms: piece.started?.ms ?? now });
             }
-            if (piece.started) {
+            if (piece.started && !this.openLanes?.get(piece.id)?.actor_id) {
               this.record('build', creditedActor(piece.started), piece.started.ms);
               this.recordPieceSeat(piece.id, 'build', creditedActor(piece.started), piece.started.ms);
             }
@@ -645,8 +664,9 @@ export class WorkThroughPage {
       for (const event of events.items) {
         if (event.kind === 'filed') this.record('filing', creditedActor(event), event.ms);
         if (event.kind === 'build') {
-          this.record('build', creditedActor(event), event.ms);
-          if (event.round === 1) this.recordPieceSeat(event.piece_id, 'build', creditedActor(event), event.ms);
+          const builder = event.lane_actor_id ?? creditedActor(event);
+          this.record('build', builder, event.ms);
+          if (event.round === 1) this.recordPieceSeat(event.piece_id, 'build', builder, event.ms);
         }
         if (event.kind === 'release' && event.deployed_ms >= this.liveAt) {
           this.liveAt = event.deployed_ms;
@@ -662,7 +682,7 @@ export class WorkThroughPage {
         }
       }
       if (this.snapshotRevision === eventRevision) {
-        this.run.setSnapshot(this.pieces, this.latestRelease, this.queues, eventRevision);
+        this.run.setSnapshot(this.pieces, this.latestRelease, this.queues, eventRevision, this.openLanes);
       }
       // Untimed pages animate only after a poll in the current visible interval.
       const commands = events.items.filter(event => event.kind === 'command');
@@ -763,6 +783,7 @@ export class WorkThroughPage {
       const tray = TRAY_NAMES[place?.at];
       const seat = this.pieceSeats.get(place?.pieceId)?.get(place?.at);
       if (tray) fields.push(`in ${tray}`);
+      else if (place?.at === 'build' && place.laneActor) fields.push(`with ${name(place.laneActor)}`);
       else if (seat) fields.push(`with ${name(seat.actor)}`);
       const holds = Math.max(this.run.holdCounts.get(ball.id) ?? 0,
         this.run.mode === 'live' ? this.itemNotes.get(ball.id) ?? 0 : 0);
@@ -802,7 +823,7 @@ export class WorkThroughPage {
     const briefItems = at => (places.get(at) ?? []).slice(0, 3)
       .map(({ number }) => `item ${number}${this.itemTitles.has(number) ? ' ' + this.itemTitles.get(number) : ''}`);
     const lines = Object.entries(STATIONS).map(([key, title]) => {
-      const seats = [...(this.seats.get(key)?.keys() ?? [])].slice(0, 3).map(actor => this.members.get(actor)?.name ?? actor);
+      const seats = [...((key === 'build' ? this.visibleBuildSeats() : this.seats.get(key))?.keys() ?? [])].slice(0, 3).map(actor => this.members.get(actor)?.name ?? actor);
       return [title, [...seats, ...briefItems(key), this.stationTally(key)?.detail].filter(Boolean).join(' · ') || 'Empty'];
     });
     const quantity = (count, unit) => `${count} ${unit}${count === 1 ? '' : 's'}`;
@@ -832,11 +853,29 @@ export class WorkThroughPage {
     return { name: member?.name ?? actor, color: colorFor(theme.palette, color, theme.human) };
   }
 
+  visibleBuildSeats() {
+    if (this.openLanes === null) return this.seats.get('build') ?? new Map();
+    const seats = new Map();
+    if (this.run.mode === 'live') {
+      for (const { piece_id, stage_id, actor_id } of this.openLanes.values()) {
+        if (stage_id !== 'build') continue;
+        const fallback = this.pieceSeats.get(piece_id)?.get('build');
+        const actor = actor_id ?? fallback?.actor;
+        if (actor) seats.set(actor, fallback?.ms ?? 0);
+      }
+    } else {
+      for (const place of this.run.positions.values()) {
+        if (place.at === 'build' && place.laneActor) seats.set(place.laneActor, 0);
+      }
+    }
+    return seats;
+  }
+
   stationFor(actor) {
     let at = 'asks';
     let latest = -Infinity;
     for (const [station, seats] of this.seats) {
-      const seenAt = seats.get(actor);
+      const seenAt = (station === 'build' ? this.visibleBuildSeats() : seats).get(actor);
       if (seenAt > latest) {
         latest = seenAt;
         at = station;
@@ -859,7 +898,11 @@ export class WorkThroughPage {
     if (this.doc.hidden) return;
     const width = this.host.clientWidth;
     if (!width) return;
-    const { boxes, compact, height } = layout(width, this.seats);
+    const now = this.win.performance.now();
+    this.run.advance(now, this.motion.matches);
+    const visibleSeats = new Map(this.seats);
+    visibleSeats.set('build', this.visibleBuildSeats());
+    const { boxes, compact, height } = layout(width, visibleSeats);
     const scale = Math.min(this.win.devicePixelRatio || 1, 2);
     const pixels = [Math.round(width * scale), Math.round(height * scale)];
     if (this.canvas.width !== pixels[0] || this.canvas.height !== pixels[1]) {
@@ -887,8 +930,6 @@ export class WorkThroughPage {
     ctx.fillRect(0, 0, width, height);
     for (const [a, b] of TRACKS) track(ctx, boxes[a], boxes[b], compact, false, theme);
     track(ctx, boxes.audit, boxes.build, compact, true, theme);
-    const now = this.win.performance.now();
-    this.run.advance(now, this.motion.matches);
     if (this.motion.matches) this.tools.stopSparks();
     else if (!this.run.paused) this.tools.advance(now);
     for (const [mode, button] of this.buttons) {
@@ -906,7 +947,7 @@ export class WorkThroughPage {
     const descriptions = [];
     this.toolHits = [];
     for (const [key, title] of Object.entries(STATIONS)) {
-      const seated = [...(this.seats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
+      const seated = [...(visibleSeats.get(key)?.keys() ?? [])].map(actor => this.seat(actor, theme));
       const ring = (now - (this.rings.get(key) ?? -CATCH_MS)) / CATCH_MS;
       if (ring >= 1) this.rings.delete(key);
       const arrival = 1 - (this.run.messagePulses.get(key) ?? 0) / MESSAGE_PULSE_MS;
