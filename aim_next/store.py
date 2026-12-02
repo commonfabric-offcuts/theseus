@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 import hashlib
 import json
 import os
@@ -90,7 +91,8 @@ from .agent_roles import ROLE_SCHEMA
 from .retirements import Retirements, RETIREMENT_UP
 from .passkey_records import PASSKEY_RECORDS_UP
 from .passkey_setup import PasskeySetup
-from .passkey_sign_in import PasskeySessions
+from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
+from .passkey_end import PasskeyEnd
 SCHEMA_VERSION = "84"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -232,7 +234,7 @@ from .hosted_recovery import HostedRecovery
 from .team import Team
 
 
-class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -243,6 +245,7 @@ class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseC
         self._machine = machine
         self.instance_id = _identifier(expected_instance_id, "instance_id")
         self._authority = Authority(self.path, self.instance_id, expected_binding)
+        self._person_access = None
         opening_error = None
         try:
             with self._authority.shared() as fence:
@@ -350,8 +353,10 @@ class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseC
         self._operator_write(write, "imported", "checks import")
         return dict(found["report"], instance_id=self.instance_id)
 
-    def _operator_write(self, write, done, noun):
+    def _operator_write(self, write, done, noun, *, allow_person_session=False):
         """Run write(db) in one short write transaction; it returns whether it changed anything."""
+        if self._person_access is not None and not allow_person_session:
+            raise Refusal("FORBIDDEN", "This action requires the local operator")
         with self._authority.shared() as fence:
             db, _ = _connect(self.path, write=True)
             try:
@@ -388,6 +393,23 @@ class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseC
             finally:
                 db.close()
 
+    def for_person_session(self, token):
+        """Return a request-scoped Store and its authenticated session facts."""
+        if self._person_access is not None:
+            raise session_refusal()
+        session = self.read_person_session(token)
+        scoped = copy(self)
+        scoped._person_access = (token, session["person_id"])
+        return scoped, session
+
+    @property
+    def person_actor(self):
+        return self._person_access[1] if self._person_access is not None else None
+
+    def _require_session_actor(self, actor):
+        if self._person_access is not None and self.person_actor != actor:
+            raise session_refusal()
+
     def _check_instance(self, db):
         row = db.execute("SELECT value FROM metadata WHERE key='instance_id'").fetchone()
         if row is None or row[0] != self.instance_id:
@@ -417,6 +439,11 @@ class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseC
                           "finish it with bin/aim-next-admin migrate. Nothing was changed" % stored)
         if any(metadata.get(key) != value for key, value in self.binding.items()):
             raise AuthorityError("AUTHORITY_CHANGED", "Binding changed: activate a recovery copy at a new path")
+        if self._person_access is not None:
+            token, person = self._person_access
+            session = require_person_session(db, self.binding, token, _now_ms())
+            if session["person_id"] != person:
+                raise session_refusal()
 
     @staticmethod
     def _advance_commit_seq(db):
@@ -486,6 +513,7 @@ class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseC
             # pathname may have been replaced after the fence's first check.
             fence.verify()
             self._check_instance(db)
+            self._require_session_actor(actor)
             self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
@@ -573,6 +601,7 @@ class Store(PasskeySetup, PasskeySessions, Search, ScheduleDefinitions, ReleaseC
             db.execute("BEGIN")
             fence.verify()
             self._check_instance(db)
+            self._require_session_actor(actor)
             kind = self._actor(db, actor)["kind"]
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT

@@ -55,3 +55,19 @@ The session token contains an ID and a secret. Only the digest of that secret
 is stored. A session ends after 30 days or seven days of recorded inactivity,
 whichever comes first. The session lookup can record activity once per hour in
 its own transaction. A lookup records an expired session's end reason.
+
+## End access
+
+Signing out ends the current device's session. The local operator can use
+`aim-next-admin passkey-list --profile /absolute/operator.json --person ID`
+to find a credential, then `aim-next-admin passkey-revoke --profile /absolute/operator.json --credential ID`
+to revoke it and end every session made with it. To disable the person and
+end all their sessions, use `aim-next-admin person-disable --profile /absolute/operator.json --person ID`.
+Disabling a person also disables their Core actor.
+
+The people listener should use the Store returned by `for_person_session`
+for the whole request. The Store checks the same session inside each
+transaction, including the final transaction of a staged media write. The
+session result and transaction must agree on the acting person. Media can
+keep staged bytes for an authorized retry while its intent is pending. Only
+the final transaction can make the media available.
