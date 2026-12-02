@@ -2,12 +2,13 @@ from __future__ import annotations
 
 """Outcome-owned Links and title/removal overrides for message previews (1021)."""
 
+import json
 from ipaddress import IPv4Address, IPv6Address
 import stringprep
 import unicodedata
 from urllib.parse import quote, unquote, urlsplit
 
-from .contract import LIMITS, Refusal, _bounded_page, _page_size, _revision
+from .contract import LIMITS, Refusal, _bounded_page, _identifier, _page_size, _revision
 from .delivery import _now_ms
 
 
@@ -148,18 +149,100 @@ class WorkspaceLinks:
                 or len(title.encode("utf-8")) > LIMITS["link_title_utf8_bytes"] or type(args["removed"]) is not bool):
             raise Refusal("INVALID_ARGUMENT", "A link needs a bounded title and a true or false removal choice")
         title = title.strip()
-        old = db.execute("SELECT * FROM workspace_links WHERE workspace_id=? AND url=?", (workspace["id"], url)).fetchone()
+        old = self._stored_link(db, workspace["id"], url)
         revision = old["revision"] if old else 0
         _revision(envelope["expected"], "link_revision", revision)
         if old and (old["title"], bool(old["removed"])) == (title, args["removed"]):
             return {"workspace_id": workspace["id"], "link": link_item(old), "changed": False}, []
-        if old is None and db.execute("SELECT count(*) FROM workspace_links WHERE workspace_id=?", (workspace["id"],)).fetchone()[0] >= LIMITS["workspace_links"]:
-            raise Refusal("TOO_MANY_LINKS", "This outcome has reached its saved Links limit, including removed preview overrides")
+        self._check_link_capacity(db, workspace["id"], int(old is None))
+        row, change = self._store_link(db, actor, workspace["id"], url, title, args["removed"], revision + 1)
+        return {"workspace_id": workspace["id"], "link": link_item(row), "changed": True}, [change]
+
+    def _stored_link(self, db, workspace_id, url):
+        return db.execute("SELECT * FROM workspace_links WHERE workspace_id=? AND url=?", (workspace_id, url)).fetchone()
+
+    def _check_link_capacity(self, db, workspace_id, added):
+        if added:
+            count = db.execute("SELECT count(*) FROM workspace_links WHERE workspace_id=?", (workspace_id,)).fetchone()[0]
+            if count + added > LIMITS["workspace_links"]:
+                raise Refusal("TOO_MANY_LINKS", "This outcome has reached its saved Links limit, including removed preview overrides")
+
+    def _link_change(self, db, workspace_id, seq, revision):
+        self._change(db, "workspace", workspace_id, "workspace_link", str(seq), revision)
+        return {"kind": "workspace_link", "id": str(seq), "version": revision}
+
+    def _store_link(self, db, actor, workspace_id, url, title, removed, revision):
         db.execute("INSERT INTO workspace_links(workspace_id,url,title,revision,removed,by_actor,ms) VALUES (?,?,?,?,?,?,?) "
                    "ON CONFLICT(workspace_id,url) DO UPDATE SET title=excluded.title,revision=excluded.revision,"
                    "removed=excluded.removed,by_actor=excluded.by_actor,ms=excluded.ms",
-                   (workspace["id"], url, title, revision + 1, int(args["removed"]), actor, _now_ms()))
-        row = db.execute("SELECT * FROM workspace_links WHERE workspace_id=? AND url=?", (workspace["id"], url)).fetchone()
-        self._change(db, "workspace", workspace["id"], "workspace_link", str(row["seq"]), row["revision"])
-        return {"workspace_id": workspace["id"], "link": link_item(row), "changed": True}, [
-            {"kind": "workspace_link", "id": str(row["seq"]), "version": row["revision"]}]
+                   (workspace_id, url, title, revision, int(removed), actor, _now_ms()))
+        row = self._stored_link(db, workspace_id, url)
+        return row, self._link_change(db, workspace_id, row["seq"], revision)
+
+    def _command_workspace_link_batch_remove(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        targets = args.get("targets")
+        if (set(target) != {"workspace_id"} or set(args) != {"targets"} or not isinstance(targets, list)
+                or not 1 <= len(targets) <= LIMITS["dossier_batch_targets"]):
+            raise Refusal("INVALID_ARGUMENT", "Choose a bounded set of Links to remove from one outcome")
+        workspace_id = self._workspace(db, actor, target["workspace_id"])["id"]
+        self._refuse_if_closed(db, actor, workspace_id)
+        unique = {}
+        for each in targets:
+            if not isinstance(each, dict) or set(each) != {"url", "revision"}:
+                raise Refusal("INVALID_ARGUMENT", "Supply each Link address and revision")
+            url, revision = canonical_url(each["url"]), each["revision"]
+            if type(revision) is not int or revision < 0:
+                raise Refusal("INVALID_ARGUMENT", "An expected Link revision is required")
+            if unique.setdefault(url, revision) != revision:
+                raise Refusal("INVALID_ARGUMENT", "One Link address has two expected revisions")
+
+        plans, unchanged = [], []
+        for url, revision in unique.items():
+            old = self._stored_link(db, workspace_id, url)
+            _revision({"link_revision": revision}, "link_revision", old["revision"] if old else 0)
+            if old and old["removed"]:
+                unchanged.append(url)
+            else:
+                plans.append((url, revision, old))
+        self._check_link_capacity(db, workspace_id, sum(old is None for _, _, old in plans))
+
+        changes, affected = [], []
+        for url, revision, old in plans:
+            title = old["title"] if old else "Removed preview"
+            row, change = self._store_link(db, actor, workspace_id, url, title, True, revision + 1)
+            changes.append({"url": url, "seq": row["seq"], "revision": row["revision"], "created": old is None})
+            affected.append(change)
+        return {"workspace_id": workspace_id, "changes": changes, "unchanged": unchanged, "changed": bool(changes)}, affected
+
+    def _command_workspace_link_batch_undo(self, db, actor, envelope):
+        target = envelope["target"]
+        if set(target) != {"workspace_id", "operation_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Name one outcome and the Links removal to undo")
+        workspace_id = self._workspace(db, actor, target["workspace_id"])["id"]
+        self._refuse_if_closed(db, actor, workspace_id)
+        forward_id = _identifier(target["operation_id"], "operation_id")
+        operation = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=? AND kind='workspace.link_batch_remove'",
+                               (actor, forward_id)).fetchone()
+        receipt = json.loads(operation["outcome"]) if operation else {}
+        forward = receipt.get("result") or {}
+        if receipt.get("status") != "committed" or forward.get("workspace_id") != workspace_id:
+            raise Refusal("FORBIDDEN", "No committed Links removal of yours in this outcome")
+        plans = []
+        for each in forward["changes"]:
+            old = self._stored_link(db, workspace_id, each["url"])
+            if old is None or old["seq"] != each["seq"] or not old["removed"]:
+                raise Refusal("REVISION_CONFLICT", "The removed Links changed. Nothing was restored.")
+            _revision({"link_revision": each["revision"]}, "link_revision", old["revision"])
+            plans.append((each, old))
+
+        affected = []
+        for each, old in plans:
+            revision = old["revision"] + 1
+            if each["created"]:
+                db.execute("DELETE FROM workspace_links WHERE seq=?", (old["seq"],))
+                change = self._link_change(db, workspace_id, old["seq"], revision)
+            else:
+                _, change = self._store_link(db, actor, workspace_id, old["url"], old["title"], False, revision)
+            affected.append(change)
+        return {"workspace_id": workspace_id, "undo_of": forward_id, "urls": [each["url"] for each, _ in plans]}, affected

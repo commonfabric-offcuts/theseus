@@ -11,6 +11,9 @@ export function linkURL(raw) {
   if (typeof raw !== 'string' || /[\s\x00-\x1f\x7f\\]/u.test(raw)) throw Error('Use an HTTP or HTTPS address without spaces.');
   let url; try { url = new URL(raw); } catch { throw Error('Enter the whole HTTP or HTTPS address.'); }
   if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) throw Error('Use an HTTP or HTTPS address without a username or password.');
+  // Older URL implementations leave a literal caret in a path. Core's write
+  // identity encodes it, so a preview and its saved removal still share a key.
+  if (url.pathname.includes('^')) url.pathname = url.pathname.replaceAll('^', '%5E');
   return url.href;
 }
 // Navigation-equivalent spellings share one icon. Core's exact URL remains
@@ -211,6 +214,10 @@ export class WorkspaceLinks {
     if (!anchor?.isConnected || !this.current(this.rail.handles)) return;
     this.feedbackMessage('');
     if (this.touchDown) this.holdOpened = true;
+    if (anchor.getAttribute('aria-selected') === 'true') {
+      const request = new this.rail.win.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
+      if (!anchor.dispatchEvent(request)) return;
+    }
     const handles = this.rail.handles, url = anchor.dataset.outcomeLink;
     const act = task => async () => {
       if (!this.current(handles)) return;

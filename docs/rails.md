@@ -309,6 +309,16 @@ the same menu on each surface.
   a mockup, and GitHub pull requests. They come from the current topic's
   newest 50 messages. Core records no pull request's state, so the section says
   so and does not guess.
+- **Links** combines these previews with the outcome's saved Links. The
+  selected-links menu copies the URLs one per line. Remove applies to
+  everyone in the outcome and has one Undo in feed history. Core checks the
+  selected addresses and revisions together before applying any removal.
+  New preview removal overrides count toward the 500 saved Links limit.
+  `workspace.link_batch_remove` takes a `workspace_id` and up to 100
+  `{url, revision}` targets. Its receipt identifies the changed and already
+  removed URLs. `workspace.link_batch_undo` takes that outcome and the
+  actor's original `operation_id`. It restores the recorded rows if their
+  revisions still match and drops the preview overrides created by the batch.
 - **Files** uses the PDF option of `topic_images` for the current topic with
   the same message window and result limit. A PDF tile names the file. Activating it reads the
   verified bytes through the message and starts a download. Clicking a

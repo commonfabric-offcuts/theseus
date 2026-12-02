@@ -6,12 +6,13 @@ import { imageAddress } from './image-rail-menu.mjs';
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
 const fileCount = count => `${count} ${count === 1 ? 'file' : 'files'}`;
+const linkCount = count => `${count} ${count === 1 ? 'link' : 'links'}`;
 const tagChoice = tag => ({ ...tag, applied: tag.state === 'all', tag_revision: 0 });
 const batchTarget = ({ message_id }, revision, fields = {}) => ({ message_id, revision, ...fields });
 
 export class DossierSetMenu {
-  constructor({ host, selection, handles }) {
-    Object.assign(this, { host, selection, handles });
+  constructor({ host, selection, handles, linksMayWrite }) {
+    Object.assign(this, { host, selection, handles, linksMayWrite });
     this.pending = new Map();
   }
 
@@ -72,7 +73,8 @@ export class DossierSetMenu {
     }
     const doc = anchor.ownerDocument;
     const session = { handles, ids, anchor, at, version: this.selection.version,
-      notebook: this.selection.section === 'notebook', files: this.selection.section === 'images' };
+      notebook: this.selection.section === 'notebook', files: this.selection.section === 'images',
+      links: this.selection.section === 'previews' };
     this.session = session;
     session.sameSet = () => this.session === session && this.selection.version === session.version && this.current(handles);
     const current = session.current = () => session.sameSet() && anchor.isConnected;
@@ -86,6 +88,7 @@ export class DossierSetMenu {
       if (tags) this.tags(session, state, status);
       else if (session.notebook) this.notebookMenu(session, state, status, focusKey);
       else if (session.files) this.fileMenu(session, state, status, focusKey);
+      else if (session.links) this.linkMenu(session, state, status, focusKey);
       else this.menu(session, state, status, focusKey);
     } catch (error) {
       if (current()) this.message(error.message);
@@ -98,6 +101,16 @@ export class DossierSetMenu {
   async read(session, tagName) {
     if (!session.current()) return null;
     if (session.files) return this.readFiles(session);
+    if (session.links) {
+      const unavailable = [], targets = [];
+      for (const id of session.ids) {
+        const row = this.selection.rowFor(id)?.linkRecord;
+        if (row?.url === id && Number.isSafeInteger(row.revision) && row.revision >= 0) {
+          targets.push({ url: row.url, revision: row.revision });
+        } else unavailable.push(id);
+      }
+      return { unavailable, targets };
+    }
     const { handles, ids } = session, topic_id = handles.topic.id;
     const answer = session.notebook
       ? await handles.view('memory_selection', { topic_id, item_ids: ids }, 'foreground')
@@ -192,6 +205,20 @@ export class DossierSetMenu {
     this.show(session, items, `${fileCount(session.ids.length)} selected`, status, focusKey);
   }
 
+  linkMenu(session, { targets }, status, focusKey) {
+    const { handles, ids } = session;
+    const items = [{ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session, ids) }];
+    if (handles.workspaceId && this.linksMayWrite?.()) items.push({
+      key: 'remove', label: `Remove ${ids.length} from Links (for everyone)`, glyph: 'drop', place: 'danger',
+      act: () => {
+        if (!session.current() || !this.linksMayWrite()) return;
+        return this.send(handles, { kind: 'workspace.link_batch_remove', target: { workspace_id: handles.workspaceId },
+          args: { targets }, session });
+      },
+    });
+    this.show(session, items, `${linkCount(ids.length)} selected`, status, focusKey);
+  }
+
   menu(session, state, status, focusKey) {
     const { handles, ids, anchor, at } = session, size = ids.length;
     const starred = !state.items.every(item => item.starred);
@@ -262,6 +289,7 @@ export class DossierSetMenu {
     const copied = await copyText(links.join('\n'), anchor.ownerDocument.defaultView.navigator);
     if (session.current()) this.message(copied ? `Copied ${ids.length} ${ids.length === 1 ? 'link' : 'links'}.`
       : session.files ? 'Could not copy the file links.'
+        : session.links ? 'Could not copy the selected links.'
         : session.notebook ? 'Could not copy the page links.' : 'Could not copy the dossier links.');
   }
 
@@ -309,7 +337,7 @@ export class DossierSetMenu {
     const { anchor, at } = session;
     if (unavailable.length) this.selection.drop(unavailable);
     const size = this.selection.ids.size;
-    const label = (session.files ? fileCount : session.notebook ? pageCount : dossierCount)(count);
+    const label = (session.files ? fileCount : session.links ? linkCount : session.notebook ? pageCount : dossierCount)(count);
     const words = `Nothing changed. ${label} could not be used.`;
     this.message(size ? `${words} Choose the action again.` : words);
     const next = anchor.getAttribute('aria-selected') === 'true' && anchor.isConnected
@@ -324,19 +352,20 @@ export class DossierSetMenu {
       args: { act, ...options, targets }, session, key });
   }
 
-  remember(handles, operation_id, count, notebook = false, files = false) {
+  remember(handles, operation_id, count, { notebook, files, links } = {}) {
     const ready = () => {
       if (!this.current(handles)) return false;
       const pending = this.pending.get(this.scope(handles));
       if (pending && !pending.running) this.retryNotice(handles, pending);
       return !pending;
     };
+    const undoKind = links ? 'workspace.link_batch_undo' : notebook ? 'memory.batch_undo' : 'stack.batch_undo';
+    const undoTarget = links ? { workspace_id: handles.workspaceId, operation_id } : { topic_id: handles.topic.id, operation_id };
     const undo = handles.rememberDossierUndo?.(() => {
-      this.send(handles, { kind: notebook ? 'memory.batch_undo' : 'stack.batch_undo',
-        target: { topic_id: handles.topic.id, operation_id }, args: {} });
+      this.send(handles, { kind: undoKind, target: undoTarget, args: {} });
       return false;
-    }, { ready, kind: files ? 'file.archive' : notebook ? 'memory.batch' : 'stack.batch' });
-    this.message(`${files ? 'Archived' : 'Changed'} ${(notebook ? pageCount : dossierCount)(count)}.`,
+    }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' : 'stack.batch' });
+    this.message(`${links ? 'Removed' : files ? 'Archived' : 'Changed'} ${(links ? linkCount : notebook ? pageCount : dossierCount)(count)}.`,
       undo && { label: 'Undo', act: undo });
   }
 
@@ -353,6 +382,8 @@ export class DossierSetMenu {
     const request = operation.request ??= { v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
       expected: { authority: { authority_id, authority_epoch } } };
     const fileArchive = operation.session?.files && kind === 'stack.batch';
+    const linkRemoval = kind === 'workspace.link_batch_remove';
+    const linkUndo = kind === 'workspace.link_batch_undo';
     if (fileArchive && !operation.finishArchive) {
       operation.finishArchive = args.targets.map(({ message_id, through }) =>
         handles.captureArchiveReading?.(message_id, through, target.topic_id));
@@ -372,7 +403,9 @@ export class DossierSetMenu {
       if (this.current(handles)) this.retryNotice(handles, operation);
       return;
     }
-    if (fileArchive && receipt.status === 'committed' && !archiveFilesConfirmed(receipt, request)) {
+    if (receipt.status === 'committed' && (fileArchive && !archiveFilesConfirmed(receipt, request) ||
+        linkRemoval && !removedLinksConfirmed(receipt, request) ||
+        linkUndo && (receipt.result?.workspace_id !== target.workspace_id || receipt.result?.undo_of !== target.operation_id))) {
       if (this.current(handles)) this.retryNotice(handles, operation);
       return;
     }
@@ -389,14 +422,20 @@ export class DossierSetMenu {
             : refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code)).map(each => each.message_id);
           this.refresh(session, unavailable, { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key });
         } else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
-      } else this.message(problem?.message ?? 'Nothing changed.');
+      } else {
+        if (linkRemoval && (problem?.code === 'REVISION_CONFLICT' || problem?.code?.startsWith('OUTCOME_'))) handles.menuChanged();
+        this.message(problem?.message ?? 'Nothing changed.');
+      }
       return;
     }
     if (fileArchive) for (const finish of operation.finishArchive) finish?.();
     handles.menuChanged();
     if (kind === 'stack.batch_undo') this.message('Put back the dossier set.');
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
-    else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length, notebook, fileArchive);
+    else if (linkUndo) this.message('Put back the link set.');
+    else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length,
+      { notebook, files: fileArchive, links: linkRemoval });
+    else if (linkRemoval) this.message('The selected links were already removed.');
     else if (notebook) this.message('Pages were already up to date.');
     else this.message('Dossiers were already up to date.');
     return receipt.result;
@@ -417,4 +456,17 @@ function archiveFilesConfirmed(receipt, request) {
     return row?.through === through && Number.isSafeInteger(row.deliveries) && row.deliveries >= 0 &&
       Number.isSafeInteger(row.marks) && row.marks >= 0;
   });
+}
+
+function removedLinksConfirmed(receipt, request) {
+  const result = receipt.result;
+  if (!receipt.recorded || result?.workspace_id !== request.target.workspace_id ||
+      !Array.isArray(result.changes) || !Array.isArray(result.unchanged) ||
+      result.changed !== Boolean(result.changes.length)) return false;
+  const requested = new Map(request.args.targets.map(row => [row.url, row.revision]));
+  for (const row of result.changes) {
+    if (!requested.has(row?.url) || row.revision !== requested.get(row.url) + 1) return false;
+    requested.delete(row.url);
+  }
+  return result.unchanged.every(url => requested.delete(url)) && requested.size === 0;
 }

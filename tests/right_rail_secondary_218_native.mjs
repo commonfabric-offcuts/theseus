@@ -255,7 +255,8 @@ try {
     const selectedLink = links.first();
     await selectedLink.focus();
     await page.keyboard.press('Shift+F10');
-    await menu.getByRole('menuitem', { name: 'Open', exact: true }).waitFor();
+    await menu.getByText('99 links selected', { exact: true }).waitFor();
+    await menu.getByRole('menuitem', { name: 'Remove 99 from Links (for everyone)', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'detached' });
     assert.equal(await rail.getAttribute('aria-multiselectable'), 'true');
@@ -264,7 +265,7 @@ try {
     await (await middle).close();
     assert.equal(await rail.getAttribute('aria-multiselectable'), 'true');
     await clear();
-    assert.equal(selections.length, idleSelectionReads, 'secondary selection and its ordinary menu do not query dossier capabilities');
+    assert.equal(selections.length, idleSelectionReads, 'secondary selection and the Links menu do not query dossier capabilities');
     assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners, 'selection and menu teardown release document listeners');
     // WebKit can deliver the idle Shift windows after their click observer has
     // fired. Close those owned pages before the ordinary menu checks below.
@@ -1106,6 +1107,95 @@ try {
       await page.keyboard.press('Escape');
     }
     assert.deepEqual(await page.evaluate(() => window.menuListenerCount()), idleListeners);
+  }
+  {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    const rail = page.locator('#things');
+    const links = rail.locator('a[data-outcome-link]');
+    const selected = rail.locator('a[data-outcome-link][aria-selected=true]');
+    const notice = rail.locator('.dossier-set-notice');
+    const urls = ['river', 'field', 'trail%5Eguide'].map(path => origin + '/selected-links/' + path);
+    const rows = urls.map(url => links.and(rail.locator(`[href="${url}"]`)));
+    const { authority_id, authority_epoch } = boot.authority;
+    for (const [index, title] of ['River Notes', 'Field Journal'].entries()) {
+      const receipt = await api.command({ v: 1, instance_id, operation_id: '249-link-' + ++operation,
+        kind: 'workspace.link_set', target: { workspace_id: 'w1' },
+        expected: { authority: { authority_id, authority_epoch }, link_revision: 0 },
+        args: { url: urls[index], title, removed: false } });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    }
+    await post(`[Trail Guide](${origin}/selected-links/trail^guide)`);
+    const fold = await post('Earlier feed fold for selected Links Undo');
+    const foldCard = page.locator(`#messages .message-card[data-id="${fold.message_id}"]`);
+    const readFold = async () => (await view('topic_messages', { message_ids: [fold.message_id] })).items[0].acts.folded;
+    const removeAction = () => menu.getByRole('menuitem', { name: 'Remove 3 from Links (for everyone)', exact: true });
+    const openSet = async () => {
+      for (const row of rows) await row.waitFor();
+      if (await selected.count()) await page.keyboard.press('Escape');
+      await rows[0].focus();
+      await page.keyboard.press('Shift+ArrowDown');
+      for (const row of rows) if (await row.getAttribute('aria-selected') !== 'true')
+        await row.click({ modifiers: ['Meta'] });
+      for (const url of await selected.evaluateAll(nodes => nodes.map(row => row.dataset.outcomeLink))) {
+        if (!urls.includes(url)) await links.and(rail.locator(`[href="${url}"]`)).click({ modifiers: ['Meta'] });
+      }
+      assert.equal(await selected.count(), 3);
+      await rows[0].focus();
+      await page.keyboard.press('Shift+F10');
+      await menu.getByText('3 links selected', { exact: true }).waitFor();
+      await removeAction().waitFor();
+    };
+    await openSet();
+    await menu.getByRole('menuitem', { name: 'Copy links', exact: true }).click();
+    const copied = await page.evaluate(() => window.copiedDossierLinks);
+    assert.deepEqual(new Set(copied.split('\n')), new Set(urls));
+
+    for (const keyboard of [true, false]) {
+      await foldCard.focus();
+      await commandAfter(() => page.keyboard.press('x'), request => request.kind === 'message.fold');
+      await openSet();
+      const removed = await commandAfter(() => removeAction().click(), request => request.kind === 'workspace.link_batch_remove');
+      assert.deepEqual(new Set(removed.request.args.targets.map(row => row.url)), new Set(urls));
+      assert.equal(removed.receipt.result.changes.length, 3);
+      for (const row of rows) await row.waitFor({ state: 'detached' });
+      assert.equal(await selected.count(), 0);
+      if (keyboard) {
+        await links.first().focus();
+        await page.keyboard.press('Shift+ArrowDown');
+        assert.equal(await selected.count(), 2);
+      }
+      const restored = await commandAfter(() => keyboard ? page.keyboard.press('Meta+z')
+        : notice.getByRole('button', { name: 'Undo', exact: true }).click(),
+      request => ['workspace.link_batch_undo', 'message.fold'].includes(request.kind));
+      assert.equal(restored.request.kind, 'workspace.link_batch_undo');
+      assert.equal(restored.request.target.operation_id, removed.request.operation_id);
+      assert.equal(await readFold(), true);
+      for (const row of rows) await row.waitFor();
+      await foldCard.focus();
+      await commandAfter(() => page.keyboard.press('Meta+z'), request => request.kind === 'message.fold');
+      assert.equal(await readFold(), false);
+      report.observations.push({ surface: 'Selected Links', gesture: keyboard ? 'Command-Z' : 'Undo button', links: 3,
+        preview: true, nextFeedUndo: 'earlier fold' });
+    }
+    if (engine === 'chromium') {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        if (width === 390) await page.locator('#things-open').click();
+        await openSet();
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          await page.evaluate(light => {
+            if (light) document.documentElement.dataset.look = 'paper';
+            else delete document.documentElement.dataset.look;
+          }, colorScheme === 'light');
+          await page.screenshot({ path: `${output}/links-menu-${width}-${colorScheme}.png` });
+        }
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
   }
   // Native context menus can capture subsequent pointer input. Run this case last.
   if (!report.observations.some(entry => entry.error)) {

@@ -213,10 +213,10 @@ export class ThingsRail {
       offeredLimit: () => this.handles?.bootstrap?.limits?.dossier_batch_targets,
     });
     this.dossierSetMenu = new DossierSetMenu({
-      host: this.host, selection: this.dossierSelection, handles: () => this.handles,
+      host: this.host, selection: this.dossierSelection, handles: () => this.handles, linksMayWrite: () => this.links.mayWrite,
     });
     this.host.addEventListener('dossier-set-menu', event => {
-      if (!this.dossierSelection.dossierSet && !['notebook', 'images'].includes(this.dossierSelection.section)) return;
+      if (!this.dossierSelection.dossierSet && !['notebook', 'images', 'previews'].includes(this.dossierSelection.section)) return;
       event.preventDefault();
       this.dossierSetMenu.open(event.target, event.detail.at);
     });
@@ -446,6 +446,7 @@ export class ThingsRail {
       if (!this.dossierSelection?.has(row.el)) return false;
       if (this.dossierSelection.section === 'notebook') return this.handles?.undoNotebookBatch?.() ?? false;
       if (this.dossierSelection.section === 'images') return this.handles?.undoFileBatch?.() ?? false;
+      if (this.dossierSelection.section === 'previews') return this.handles?.undoLinkBatch?.() ?? false;
       if (!this.dossierSelection.dossierSet) return false;
       return this.handles?.undoFeed?.() ?? false;
     }
