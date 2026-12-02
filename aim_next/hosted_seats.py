@@ -9,6 +9,7 @@ import uuid
 from .contract import Refusal, _body, _identifier, _json, _revision
 from .delivery import _now_ms
 from . import invite, route_pins
+from .retirement_undo import DUE_PREFIX, HOLDING_PREFIX, held_retirement
 from .runner import RunnerError
 
 
@@ -67,6 +68,7 @@ SETTINGS_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM hosted_seats WHERE model IS NO
 SEAT_MODELS = ('gpt-6.2-sol', 'gpt-6.1-terra')
 TEMPLATE_KEY = 'hosted_seat_templates.v1'
 TEMPLATE_BYTES = 65536
+ROUTE_RESUME_KEY = 'hosted_seat_resume.v1'
 STAGES = ('profile', 'thread', 'starting', 'persist', 'persisting', 'pin', 'route', 'delivery', 'ready')
 REASONS = frozenset(('host_not_configured', 'host_template_ambiguous', 'host_template_unavailable', 'host_template_requires_full',
     'profile_conflict', 'profile_write_failed', 'path_conflict', 'auth_missing', 'incompatible', 'spawn_failed',
@@ -192,9 +194,53 @@ class HostedSeats:
         return items[0] if items else None
 
     def _seat_schedule(self, db):
-        return {'pending': bool(db.execute("SELECT EXISTS (SELECT 1 FROM hosted_seats INDEXED BY hosted_seats_setup WHERE end_state IS NULL AND state IN ('pending','preparing'))").fetchone()[0]),
+        schedule = {'pending': bool(db.execute("SELECT EXISTS (SELECT 1 FROM hosted_seats s INDEXED BY hosted_seats_setup "
+                         "WHERE s.end_state IS NULL AND s.state IN ('pending','preparing') "
+                         "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||s.agent_id))", (HOLDING_PREFIX,)).fetchone()[0]),
                 'ending': bool(db.execute("SELECT EXISTS (SELECT 1 FROM hosted_seats WHERE end_state='ending')").fetchone()[0]),
                 'ready_seq': db.execute("SELECT coalesce(max(s.ready_seq),0) FROM hosted_seats s INDEXED BY hosted_seats_adopt JOIN actors a ON a.id=s.agent_id AND a.enabled=1 JOIN workspace_members m ON m.workspace_id=s.workspace_id AND m.actor_id=s.agent_id WHERE s.state='ready' AND s.end_state IS NULL").fetchone()[0]}
+        due = self._next_retirement_due(db)
+        if due is not None:
+            schedule['retirement_due_ms'] = due
+        generation = self._seat_resume_generation(db)
+        if generation:
+            schedule['resume_generation'] = generation
+        return schedule
+
+    def _seat_resume_generation(self, db):
+        row = db.execute('SELECT value FROM metadata WHERE key=?', (ROUTE_RESUME_KEY,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def _resume_retired_seat(self, db, agent):
+        if db.execute("SELECT 1 FROM hosted_seats WHERE agent_id=? AND state='ready' AND end_state IS NULL", (agent,)).fetchone():
+            db.execute("INSERT INTO metadata(key,value) VALUES (?,'1') ON CONFLICT(key) "
+                       'DO UPDATE SET value=CAST(value AS INTEGER)+1', (ROUTE_RESUME_KEY,))
+
+    def _next_retirement_due(self, db):
+        row = db.execute('SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 1',
+                         (DUE_PREFIX, DUE_PREFIX[:-1] + ';')).fetchone()
+        return int(row[0][len(DUE_PREFIX):].split(':', 1)[0]) if row else None
+
+    def _begin_seat_end(self, db, row, actor, now):
+        db.execute("UPDATE hosted_seats SET end_state='ending',end_by=?,end_ms=?,end_version=version,version=version+1 WHERE id=?",
+                   (actor, now, row['id']))
+        row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (row['id'],)).fetchone()
+        self._seat_event(db, row)
+        return row
+
+    def _advance_retirement_holds(self, db, now):
+        due = db.execute('SELECT r.* FROM metadata m JOIN retirements r ON r.id=m.value '
+                         'WHERE m.key>=? AND m.key<? ORDER BY m.key LIMIT 8', (DUE_PREFIX, f'{DUE_PREFIX}{now + 1:020d}')).fetchall()
+        advanced = False
+        for retirement in due:
+            if self._finalize_retirement(db, retirement, now) is None:
+                continue
+            seat = db.execute('SELECT * FROM hosted_seats WHERE agent_id=? AND end_state IS NULL',
+                              (retirement['actor_id'],)).fetchone()
+            if seat is not None:
+                self._begin_seat_end(db, seat, retirement['retired_by'], now)
+            advanced = True
+        return advanced
 
     def _command_workspace_hosted_seat_end(self, db, actor, envelope):
         target = envelope['target']
@@ -209,10 +255,9 @@ class HostedSeats:
         affected = []
         if row['end_state'] is None:
             _revision(envelope['expected'], 'seat_revision', row['version'])
-            db.execute("UPDATE hosted_seats SET end_state='ending',end_by=?,end_ms=?,end_version=version,version=version+1 WHERE id=?",
-                       (actor, _now_ms(), row['id']))
-            row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (row['id'],)).fetchone()
-            self._seat_event(db, row)
+            if held_retirement(db, row['agent_id']) is not None:
+                raise Refusal('RETIREMENT_HOLDING', 'The seat will End after the retirement’s Undo minute', recorded=False)
+            row = self._begin_seat_end(db, row, actor, _now_ms())
             affected = [{'kind':'hosted_seat', 'id':row['id'], 'version':row['version']}]
         name = db.execute('SELECT name FROM actors WHERE id=?', (row['agent_id'],)).fetchone()[0]
         return self._seat_invitation(workspace, row, name), affected
@@ -379,7 +424,10 @@ class HostedSeats:
             ownership = self._seat_owned(db, guard, token, now)
             if ownership != 'running':
                 return {'status': ownership}, False
-            row = db.execute("SELECT * FROM hosted_seats INDEXED BY hosted_seats_setup WHERE end_state IS NULL AND state IN ('pending','preparing') ORDER BY id LIMIT 1").fetchone()
+            row = db.execute("SELECT s.* FROM hosted_seats s INDEXED BY hosted_seats_setup "
+                             "WHERE s.end_state IS NULL AND s.state IN ('pending','preparing') "
+                             "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||s.agent_id) ORDER BY s.id LIMIT 1",
+                             (HOLDING_PREFIX,)).fetchone()
             if row is None:
                 return {'status': 'ok', 'seat': None}, False
             if row['state'] == 'preparing' and row['runner_token'] == token:
@@ -519,16 +567,17 @@ class HostedSeats:
             return {'status': 'ok', 'seat': _record(row, private=True)}, True
         return self._effect(guard, action)
 
-    def hosted_seat_route_refuse(self, guard, token, identity, version, reason='route_conflict'):
+    def hosted_seat_route_refuse(self, guard, token, identity, version, reason='route_conflict', resume_generation=None):
         """Isolate an unadoptable confirmed route from the host's other seats."""
-        if reason not in REASONS:
+        if reason not in REASONS or resume_generation is not None and (type(resume_generation) is not int or resume_generation < 0):
             raise RunnerError('INVALID_ARGUMENT', 'Name the route refusal reason')
         def action(db, now):
             ownership = self._seat_owned(db, guard, token, now)
             if ownership != 'running':
                 return {'status': ownership}, False
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
-            if row is not None and row['end_state'] is not None:
+            if row is not None and (row['end_state'] is not None or held_retirement(db, row['agent_id']) is not None
+                                    or resume_generation is not None and resume_generation != self._seat_resume_generation(db)):
                 return {'status':'ok', 'seat':_record(row, private=True)}, False
             if row is None or row['version'] != version or row['state'] != 'ready':
                 raise RunnerError('REVISION_CONFLICT', 'The ready seat changed before route refusal')
@@ -568,7 +617,8 @@ class HostedSeats:
             row = db.execute("SELECT s.* FROM hosted_seats s INDEXED BY hosted_seats_adopt JOIN actors a ON a.id=s.agent_id AND a.enabled=1 "
                              "JOIN workspace_members m ON m.actor_id=s.agent_id AND m.workspace_id=s.workspace_id "
                              "WHERE s.state='ready' AND s.end_state IS NULL AND s.ready_seq>? ORDER BY s.ready_seq LIMIT 1", (after,)).fetchone()
-            return {'status': 'ok', 'seat': _record(row, private=True) if row else None}, False
+            return {'status': 'ok', 'seat': _record(row, private=True) if row else None,
+                    'resume_generation': self._seat_resume_generation(db)}, False
         return self._effect(guard, action)
 
     def _seat_end_pin(self, db, row):
@@ -595,19 +645,28 @@ class HostedSeats:
             owned = self._seat_owned(db, guard, token, now)
             if owned != 'running':
                 return {'status':owned}, False
+            advanced = self._advance_retirement_holds(db, now)
             rows = db.execute("SELECT * FROM hosted_seats WHERE end_state='ending' AND id>? ORDER BY id LIMIT 8", (after,)).fetchall()
             seats = []
             for row in rows:
                 seat = _record(row, private=True)
                 try:
-                    seat['end_pin'] = self._seat_end_pin(db, row)
+                    proof = self._seat_drain_proof(db, row)
+                    seat['end_pin'] = proof['pin']
+                    seat['drain'] = proof
                 except (route_pins.RoutePinError, Refusal, ValueError, TypeError, KeyError):
                     seat['end_pin_error'] = 'pin_conflict'
+                    seat['drain'] = None
                 seats.append(seat)
-            return {'status':'ok', 'seats':seats}, False
+            return {'status':'ok', 'seats':seats, 'retirement_due_ms': self._next_retirement_due(db)}, advanced
         return self._effect(guard, action)
 
-    def hosted_seat_retire(self, guard, token, identity, version, expected_pin):
+    def _seat_drain_proof(self, db, row):
+        pin = self._seat_end_pin(db, row)
+        self._hosted_control(db, row['agent_id'])
+        return {'pin': pin, 'destination': pin['destination'] if pin is not None else None, 'seat_version': row['version']}
+
+    def hosted_seat_retire(self, guard, token, identity, version, expected_pin=None):
         """Retire only the pin and seat version observed before the host drained."""
         if (not isinstance(identity, str) or not identity or len(identity) > 200 or
                 any(ord(c) < 32 for c in identity) or type(version) is not int or version < 1 or
@@ -631,19 +690,22 @@ class HostedSeats:
             if row['end_state'] != 'ending' or row['version'] != version:
                 return answer(False, 'seat_changed'), False
             try:
-                pin = self._seat_end_pin(db, row)
-                # The strict control reader proves this exact bound actor and
-                # authority. The human owner can differ after a transfer.
-                self._hosted_control(db, row['agent_id'])
+                current = self._seat_drain_proof(db, row)
             except (route_pins.RoutePinError, Refusal, ValueError, TypeError, KeyError):
                 return answer(False, 'pin_conflict'), False
-            if _json(pin) != capture:
+            if isinstance(expected_pin, dict) and expected_pin.keys() == current.keys():
+                if _json(current) != capture:
+                    return answer(False, 'pin_changed'), False
+            elif self._retired_agent(db, row['agent_id']):
+                return answer(False, 'drain_required'), False
+            elif _json(current['pin']) != capture:
                 return answer(False, 'pin_changed'), False
-            thread = pin['destination']['thread_id'] if pin is not None else row['thread_id']
+            destination = current['destination']
+            thread = destination['thread_id'] if destination is not None else None
             claim = db.execute('SELECT claim_token FROM recipient_schedule WHERE recipient_id=? AND claim_token IS NOT NULL AND claim_until_ms>?',
                                (row['agent_id'], now)).fetchone()
-            turns = db.execute('SELECT 1 FROM hosted_turns INDEXED BY hosted_turns_open WHERE thread_id=? AND final_status IS NULL LIMIT 1',
-                               (thread,)).fetchone()
+            turns = db.execute('SELECT 1 FROM hosted_turns INDEXED BY hosted_turns_open WHERE thread_id IN (?,?) AND final_status IS NULL LIMIT 1',
+                               (row['thread_id'], thread)).fetchone()
             if claim or turns:
                 return answer(False, 'turn_active'), False
             key = route_pins._key(self._recovery_binding(row['agent_id']))

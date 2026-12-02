@@ -27,7 +27,7 @@ class EndBoundaries(unittest.TestCase):
 
     def test_idle_confirmation_keeps_context_until_retirement_then_detaches_only_itself(self):
         host,thread,config=self.host()
-        peer=object();host.threads['peer']=peer
+        peer=NS(actor='other');host.threads['peer']=peer
         thread.bridge=NS(close=Mock())
         self.assertTrue(host.drain_seat(config))
         self.assertIs(host.threads['thread'],thread);thread.bridge.close.assert_not_called()

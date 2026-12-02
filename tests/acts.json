@@ -33312,6 +33312,30 @@
     ]
    ],
    "check": {"python": "test_retirement_undo_287.py"}
+  },
+  {
+   "item": 288,
+   "act": "An expired retirement preserves a pin that changed after the host observed it.",
+   "break": [
+    ["aim_next/hosted_seats.py", "if _json(current) != capture:", "if False:"]
+   ],
+   "check": {"python": "test_retirement_host_drain_288.py"}
+  },
+  {
+   "item": 288,
+   "act": "A disabled seat still drains through its exact bound profile.",
+   "break": [
+    ["aim_next/seat_host.py", "(read_binding if draining else load_profile)(plan['profile'])", "load_profile(plan['profile'])"]
+   ],
+   "check": {"python": "test_retirement_host_drain_288.py"}
+  },
+  {
+   "item": 288,
+   "act": "Undo reoffers a ready seat whose route the host skipped during the hold.",
+   "break": [
+    ["aim_next/retirement_undo.py", "        self._resume_retired_seat(db, agent)", "        pass"]
+   ],
+   "check": {"python": "test_retirement_host_drain_288.py"}
   }
  ]
 }

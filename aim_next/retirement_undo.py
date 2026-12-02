@@ -345,6 +345,7 @@ class RetirementUndo(RetirementHandoff):
             self._outcome_change(db, team['id'], version)
             self._change(db, 'actor', agent, 'workspace', team['id'], version)
         self._finish_retirement_hold(db, retirement, hold, 'undone')
+        self._resume_retired_seat(db, agent)
         return {'retirement_id': identity, 'state': 'undone', 'restored_deliveries': count}, [
             {'kind': 'retirement', 'id': identity, 'version': 2}]
 
