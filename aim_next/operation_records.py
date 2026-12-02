@@ -14,6 +14,10 @@ OPERATION_ACTOR_TIME_UP = ["CREATE INDEX operations_actor_recorded ON operations
 OPERATION_ACTOR_TIME_DOWN = ("DROP INDEX operations_actor_recorded",)
 
 
-def record_operation(db, actor, operation, fingerprint, kind, receipt, ms):
+def record_operation(db, actor, operation, fingerprint, kind, receipt, ms, *, writer=None):
+    if writer is not None:
+        db.execute("INSERT INTO operations(actor_id,id,fingerprint,kind,outcome,recorded_ms,writer_id) VALUES (?,?,?,?,?,?,?)",
+                   (actor, operation, fingerprint, kind, _json(receipt), ms, writer))
+        return
     db.execute("INSERT INTO operations(actor_id,id,fingerprint,kind,outcome,recorded_ms) VALUES (?,?,?,?,?,?)",
                (actor, operation, fingerprint, kind, _json(receipt), ms))
