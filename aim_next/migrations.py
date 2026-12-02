@@ -20,6 +20,7 @@ from .authority import Authority, AuthorityError, GuardBusy
 from .contract import StoreError, _identifier
 from .openings import OPENING_SCHEMA
 from .agent_prompts import PROMPT_SCHEMA, PROMPT_DOWN, PROMPT_OCCUPIED
+from .agent_roles import ROLE_DOWN, ROLE_OCCUPIED, ROLE_SCHEMA
 from .retirements import RETIREMENT_DOWN, RETIREMENT_OCCUPIED, RETIREMENT_UP
 from .operation_records import (OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED,
                                 OPERATION_ACTOR_TIME_UP, OPERATION_ACTOR_TIME_DOWN)
@@ -278,6 +279,7 @@ STEPS = (
     ("79", "80", OPERATION_ACTOR_TIME_UP, OPERATION_ACTOR_TIME_DOWN, "SELECT 0"),
     ("80", "81", PROMPT_SCHEMA, PROMPT_DOWN, PROMPT_OCCUPIED),
     ("81", "82", RETIREMENT_UP, RETIREMENT_DOWN, RETIREMENT_OCCUPIED),
+    ("82", "83", ROLE_SCHEMA, ROLE_DOWN, ROLE_OCCUPIED),
 )
 
 
