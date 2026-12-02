@@ -77,8 +77,9 @@ class TeamHoldsCase(unittest.TestCase):
         for delivery in self.pending():
             self.committed(self.command("delivery.ack", target={"delivery_id": delivery["id"]}, actor="agent-a"))
 
-    def test_public_refresh_delivery_links_to_its_visible_source_and_uses_request_time(self):
+    def test_public_refresh_delivery_links_to_its_source_and_becomes_stale_after_the_turn(self):
         self.clear_inbox()
+        self.set_pin("agent-a")
         source = self.post("Written by the teammate", actor="agent-a", ms=50)
         with patch("aim_next.cover_refresh._now_ms", return_value=150):
             self.committed(self.command("message.refresh", {}, {"message_id": source}, {"message_revision": 1}))
@@ -87,6 +88,15 @@ class TeamHoldsCase(unittest.TestCase):
         link, = self.links("deliveries")["items"]
         self.assertEqual((link["message_id"], link["topic_id"], link["recorded_ms"]), (source, "t1", 150))
         self.assertNotIn("delivery_id", link)
+        self.assertFalse(self.member()["stale"])
+
+        self.complete_hosted_turn_without_an_act()
+
+        self.assertEqual(self.sql(
+            "SELECT t.topic_id FROM hosted_turn_topics t JOIN hosted_turns h ON h.attempt_id=t.attempt_id "
+            "WHERE h.thread_id=? AND h.turn_id='fixture-turn'", (fixture.THREAD,)), [("t1",)])
+        self.assertEqual(self.member()["holds"]["deliveries"]["count"], 1)
+        self.assertTrue(self.member()["stale"])
 
     def test_private_only_wake_does_not_count_an_older_visible_delivery(self):
         self.clear_inbox()
@@ -116,10 +126,7 @@ class TeamHoldsCase(unittest.TestCase):
         self.committed(self.command("message.post", {"body": "Acted"}, {"topic_id": "t1"}, actor="agent-a"))
         self.assertFalse(self.member()["stale"])
 
-    def test_a_completed_hosted_wake_without_an_act_is_stale(self):
-        self.clear_inbox()
-        self.set_pin("agent-a")
-        self.post("Visible hosted work", intent="tell", addressees=["agent-a"])
+    def complete_hosted_turn_without_an_act(self):
         with self.store.runner_guard("fixture") as guard:
             runner = self.store.acquire_runner(guard)["runner_token"]
             claim, = self.store.claim_wakes(guard, runner, ["agent-a"])["claims"]
@@ -132,7 +139,13 @@ class TeamHoldsCase(unittest.TestCase):
             self.assertFalse(self.member()["stale"])
             ended = self.store.end_hosted_turn(guard, runner, fixture.THREAD, "fixture-turn", "completed")
             self.assertEqual(ended["status"], "ended")
-            self.assertTrue(self.member()["stale"])
+
+    def test_a_completed_hosted_wake_without_an_act_is_stale(self):
+        self.clear_inbox()
+        self.set_pin("agent-a")
+        self.post("Visible hosted work", intent="tell", addressees=["agent-a"])
+        self.complete_hosted_turn_without_an_act()
+        self.assertTrue(self.member()["stale"])
         self.committed(self.command("message.post", {"body": "Acted"}, {"topic_id": "t1"}, actor="agent-a"))
         self.assertFalse(self.member()["stale"])
 
@@ -194,3 +207,19 @@ class TeamHoldsCase(unittest.TestCase):
         denied = self.store.view("owner", "workspace_team_holds",
                                  {"workspace_id": "hidden-outcome", "actor_id": "agent-a", "category": "teams"})
         self.assertEqual(denied["error"]["code"], "FORBIDDEN")
+
+    def test_hosted_prompt_state_stays_with_the_seat_owner_after_an_outcome_transfer(self):
+        self.workspace()
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        added = self.committed(self.command("workspace.hosted_seat_add", {"name": "New seat", "role": "Private setup"},
+                                            {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
+        state = {"state": "unversioned", "version": None}
+        self.assertEqual(self.member(added)["prompt"], state)
+        self.assertIsNone(self.member(added, viewer="agent-b")["prompt"])
+
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.owner_set", {"owner_id": "agent-b"},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+
+        self.assertEqual(self.member(added)["prompt"], state)
+        self.assertIsNone(self.member(added, viewer="agent-b")["prompt"])
