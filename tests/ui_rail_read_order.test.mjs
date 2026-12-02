@@ -179,3 +179,29 @@ test('a picked tag whose topic loses access cannot fall through to ordinary sect
   assert.equal(await ThingsRail.prototype.load.call(rail), true);
   assert.equal(cleared, true);
 });
+
+
+test('tagged Files fill the requested page without borrowing from the next page', async () => {
+  const limits = [], tag = { key: 'keep', name: 'Keep' };
+  const query = { topic_id: 'topic', name: tag.name };
+  const view = async (_name, args) => {
+    limits.push(args.limit);
+    // Same message, in SQLite BINARY descending order across the BMP boundary.
+    const cursor = limits.length === 1 ? [3, '\u{10000}'] : [3, '\uE000'];
+    return { topic_id: 'topic', key: tag.key, items: [{ attachment: { id: cursor[1] } }], next_cursor: cursor };
+  };
+  const answer = await ThingsRail.prototype.readTaggedSection.call({}, view, 'topic_files_by_tag', query, tag, 2, 2);
+  assert.deepEqual(limits, [2, 1]);
+  assert.deepEqual(answer.items.map(row => row.attachment.id), ['\u{10000}', '\uE000']);
+  assert.deepEqual(answer.next_cursor, [3, '\uE000']);
+});
+
+test('tagged Links reject a foreign workspace or an unfinished outcome limit', async () => {
+  const tag = { key: 'keep', name: 'Keep' }, query = { topic_id: 'topic', name: tag.name };
+  const rail = { handles: { workspaceId: 'workspace' } };
+  const read = workspace => ThingsRail.prototype.readTaggedSection.call(rail,
+    async () => ({ topic_id: 'topic', workspace_id: workspace, key: tag.key, items: [{ seq: 2 }], next_cursor: 2 }),
+    'topic_links_by_tag', query, tag, 1, 1);
+  await assert.rejects(read('elsewhere'), /confirm the tagged section/);
+  await assert.rejects(read('workspace'), /exceeded the outcome limit/);
+});

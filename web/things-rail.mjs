@@ -21,7 +21,7 @@
 // read for a topic left behind draws nothing.
 import { DossierSelection } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
-import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
+import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
@@ -721,11 +721,11 @@ export class ThingsRail {
     return !failed.length;
   }
   async loadTagged(view, current, tag, topicId) {
-    const workspace = this.handles.workspaceId;
+    const linkLimit = this.handles.bootstrap?.limits?.workspace_links ?? 500;
     const query = { topic_id: topicId, name: tag.name };
     const [notes, links, files] = await Promise.all([
       settle(this.readTaggedSection(view, 'topic_pages_by_tag', query, tag, NOTEBOOK_PAGE, this.notebookWant)),
-      settle(this.readTaggedSection(view, 'topic_links_by_tag', query, tag, 24, Infinity)),
+      settle(this.readTaggedSection(view, 'topic_links_by_tag', query, tag, 24, linkLimit)),
       settle(this.readTaggedSection(view, 'topic_files_by_tag', query, tag, 24, this.filesWant)),
     ]);
     if (!current()) return true;
@@ -733,7 +733,7 @@ export class ThingsRail {
     this.paint({ topicId, tag, pipeline: null, tools: [], messages: [],
       notebook: notes.value?.items ?? (notes.error && !denied(notes.error) ? undefined : []),
       notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next_cursor ?? null,
-      links: links.value && links.value.workspace_id === workspace ? links.value : null,
+      links: links.value ?? (links.error && !denied(links.error) ? undefined : null),
       images: files.value?.items ?? (files.error && !denied(files.error) ? null : []), imagesNext: files.value?.next_cursor ?? null });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
@@ -742,18 +742,23 @@ export class ThingsRail {
     return failed.length === 0;
   }
   async readTaggedSection(view, name, query, tag, pageSize, want) {
-    const items = [], cursors = new Set();
+    const items = [];
+    const links = name === 'topic_links_by_tag', files = name === 'topic_files_by_tag';
     let cursor = null, first;
     do {
-      const answer = await view(name, { ...query, limit: pageSize, ...(cursor === null ? {} : { cursor }) });
-      const next = JSON.stringify(answer.next_cursor);
+      const limit = Math.min(pageSize, want - items.length);
+      const answer = await view(name, { ...query, limit, ...(cursor === null ? {} : { cursor }) });
+      const next = answer.next_cursor;
+      const valid = next === null || (files ? fileCursorBefore(next, cursor)
+        : Number.isSafeInteger(next) && next > 0 && (cursor === null || (links ? next < cursor : next > cursor)));
       if (answer.topic_id !== query.topic_id || answer.key !== tag.key || !Array.isArray(answer.items) ||
-          answer.items.length > pageSize || answer.next_cursor !== null && (!next || cursors.has(next)))
+          answer.items.length > limit || !valid || next !== null && !answer.items.length ||
+          links && answer.workspace_id !== this.handles.workspaceId)
         throw Error('Could not confirm the tagged section.');
       first ??= answer;
-      cursors.add(next);
-      items.push(...answer.items); cursor = answer.next_cursor;
+      items.push(...answer.items); cursor = next;
     } while (cursor !== null && items.length < want);
+    if (links && cursor !== null) throw Error('The tagged Links exceeded the outcome limit.');
     return { ...first, items, next_cursor: cursor };
   }
   // The open topic alone, at the version the page last read it at (it says when that moves: topicChanged).
@@ -852,7 +857,8 @@ export class ThingsRail {
       pipeline: found.pipeline === undefined ? undefined : this.pipelineSection(items, found, nowMs),
       waiting: items ? this.waitingSection(waitingFor({ reader, now: items.now, next: items.next, topic: found.topicId }), nowMs) : null,
       notebook: found.notebook === undefined ? undefined : this.notebookSection(found.notebook, found),
-      previews: this.links ? this.links.section(previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
+      previews: found.tag && found.links === undefined ? undefined : this.links
+        ? this.links.section(previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
       images: found.images === null ? undefined : this.imageSection(found.images, reader, found.imagesNext),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
@@ -870,7 +876,11 @@ export class ThingsRail {
         section = { sum: '', key: 'tag-empty:' + found.tag.key, node: () =>
           element(this.doc, 'p', { className: 'things-quiet', textContent: noTagMatches(found.tag) }) };
       }
-      if (section === undefined) continue; // not read this time: what showed stays
+      if (section === undefined) {
+        // An unavailable read keeps the last valid section in this scope.
+        any ||= !part.details.hidden && part.drawn !== 'note-none';
+        continue;
+      }
       const hidden = !section;
       const appears = part.details.hidden && !hidden;
       if (part.details.hidden !== hidden) part.details.hidden = hidden;
@@ -1144,5 +1154,10 @@ export class ThingsRail {
     };
     return link;
   }
+}
+function fileCursorBefore(next, previous) {
+  return Array.isArray(next) && next.length === 2 && Number.isSafeInteger(next[0]) && next[0] > 0 &&
+    typeof next[1] === 'string' && next[1] &&
+    (previous === null || next[0] < previous[0] || next[0] === previous[0] && afterId(previous[1], next[1]));
 }
 const denied = error => readFailure(error).kind === 'forbidden';
