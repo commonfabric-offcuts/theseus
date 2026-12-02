@@ -44,7 +44,8 @@ class DelegatedPost(unittest.TestCase):
 
     def request(self, operation, kind='message.post', topic='t1', **args):
         return {'v': 1, 'instance_id': 'test-instance', 'operation_id': operation, 'kind': kind,
-                'for_actor': 'owner', 'target': {'topic_id': topic}, 'expected': {'authority': self.pin}, 'args': args}
+                'for_actor': 'owner', 'for_workspace': 'w2' if topic == 't2' else 'w1',
+                'target': {'topic_id': topic}, 'expected': {'authority': self.pin}, 'args': args}
 
     def test_switch_holds_the_write_until_the_activation_slice(self):
         grant = self.grant(operation='grant-off')
@@ -71,11 +72,11 @@ class DelegatedPost(unittest.TestCase):
         identity = self.commit(receipt)['message_id']
         self.commit(self.grant(False))
         self.assertEqual(self.store.command('agent-a', request), receipt)
-        self.error(self.store.command('agent-b', request), 'OPERATION_PAYLOAD_MISMATCH')
+        self.error(self.store.command('agent-b', request), 'DELEGATION_REQUIRED')
         self.error(self.store.command('agent-a', self.request('after', body='No longer authorized')), 'DELEGATION_REQUIRED')
         self.assertEqual(self.sql('SELECT author_id,writer_id FROM messages WHERE id=?', (identity,)),
                          [('owner', 'agent-a')])
-        self.assertEqual(self.sql('SELECT actor_id,writer_id FROM operations WHERE id=?', ('delegated',)),
+        self.assertEqual(self.sql('SELECT actor_id,writer_id FROM operations WHERE id=?', (delegation.storage_id('agent-a', 'delegated'),)),
                          [('owner', 'agent-a')])
         self.assertEqual(self.sql("SELECT key FROM metadata WHERE key LIKE 'delegated-message-writer:%'"), [])
         source = self.store.view('agent-b', 'source', {'kind': 'message', 'id': identity})
@@ -117,10 +118,10 @@ class DelegatedPost(unittest.TestCase):
         self.commit(self.grant())
         self.commit(self.save_draft('draft', {'kind': 'topic', 'id': 't1'}, 't1', 'Saved by its author'))
         self.commit(self.prepare('draft', 't1', submission='prepared', send_op='reserved-send'))
-        self.error(self.store.command('agent-a', self.request('reserved-send', body='A public post')),
-                   'OPERATION_PAYLOAD_MISMATCH')
         self.error(self.store.command('agent-a', self.request('reserved-send', 'message.send', submission_id='prepared')),
-                   'DELEGATION_SCOPE')
+                   'FORBIDDEN')
+        # The writer's delegated operation and the person's direct prepared send have distinct namespaces.
+        self.commit(self.store.command('agent-a', self.request('reserved-send', body='A separate public post')))
         direct = self.command('message.send', {'submission_id': 'prepared'}, {'topic_id': 't1'}, op='reserved-send')
         identity = self.commit(direct)['message_id']
         self.assertEqual(self.sql('SELECT body,writer_id FROM messages WHERE id=?', (identity,)),

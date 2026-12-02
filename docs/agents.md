@@ -673,3 +673,32 @@ writer means the attributed actor wrote the record.
 Version 84 can step back to 83 until it records a grant or a non-null writer
 on a message, operation, event or stage entry. A revoked grant still holds
 rollback. The schema step adds storage without rewriting existing acts.
+
+The person grants their own acts with `delegate OUTCOME AGENT` and revokes them
+with `delegate OUTCOME AGENT --off`. The corresponding Core command is
+`workspace.delegation_set`, with target `{workspace_id}` and arguments
+`{writer_id, present}`. Creating a grant needs delegation enabled, an open outcome
+and an active agent on its team. Revocation remains possible in a closed outcome.
+
+An agent uses its own sign-in or hosted broker with `--for PERSON` before a
+supported verb. Core resolves the actual target and compares the outcome to
+the captured `for_workspace` in the command envelope. A delegated message
+keeps `author_id` as the person and adds `writer_id` for the agent. CLI reading
+shows both. Public posting keeps the agent's reply provenance and Ask choice
+requirements. Delegation reaches public replies, posts, and the pipeline acts
+listed in the pipeline reference. Whispers, seat controls, and general reads
+stay with the actor who signed in.
+
+A delegated `submission.prepare` freezes the agent writer's own saved draft
+and its exact `message.send` operation under the writer's submission list.
+The writer can recover the frozen words through the existing submission view. It captures the writer, person, outcome
+and current grant. Revoking and reissuing the grant requires a fresh prepare.
+The paired operations carry `for_actor` and `for_workspace`; all existing
+authority, draft revision and reservation checks still apply. Delegated commands have a separate journal namespace keyed by the bound writer
+and its operation identity. The writer's `retry` and `reconcile` read their original receipt using the exact saved
+request fingerprint, even after a revocation. A new act needs a current grant.
+
+After both delegated-command slices are running, an operator can opt in on
+the executing Core process with `THESEUS_DELEGATED_ACTS=1`. The flag is
+per process. A direct-profile CLI runs Core locally. The default is off. Hosted
+CLI checks the broker's capability over the original actor binding.

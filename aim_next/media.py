@@ -12,6 +12,7 @@ from types import MappingProxyType
 import uuid
 import zlib
 
+from .delegation import future_id_taken
 from .authority import AuthorityError
 from .contract import LIMITS, Refusal, _identifier, _revision
 from . import media_removal
@@ -255,10 +256,7 @@ class Media:
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise Refusal("INVALID_ARGUMENT", "Supply a SHA256 digest")
         publish_id = _identifier(args["publish_operation_id"], "publish_operation_id")
-        if (publish_id == envelope["operation_id"]
-                or db.execute("SELECT 1 FROM operations WHERE actor_id=? AND id=?", (actor, publish_id)).fetchone()
-                or db.execute("SELECT 1 FROM submissions WHERE actor_id=? AND send_operation_id=?", (actor, publish_id)).fetchone()
-                or db.execute("SELECT 1 FROM media_intents WHERE actor_id=? AND publish_operation_id=?", (actor, publish_id)).fetchone()):
+        if publish_id == envelope["operation_id"] or future_id_taken(db, actor, publish_id):
             raise Refusal("OPERATION_PAYLOAD_MISMATCH", "Publication needs an unused reserved operation", recorded=False)
         pin = envelope["expected"]["authority"]
         db.execute("INSERT INTO media_intents(id,actor_id,revision,state,publish_operation_id,authority_id,authority_epoch,name,content_type,size_bytes,sha256,blob_key) VALUES (?,?,1,'pending',?,?,?,?,?,?,?,?)",

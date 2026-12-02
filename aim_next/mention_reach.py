@@ -6,6 +6,7 @@ import json
 import re
 
 from .contract import Refusal, _identifier, _page_size, _prefix, organises
+from .delegation import submission_author
 from .invite import name_key
 from .retirement_undo import FINALIZED_AGENT
 
@@ -48,7 +49,7 @@ class MentionReach:
     def _view_submission_mention_reach(self, db, actor, args):
         row, snapshot = self._submission(db, actor, args.get('submission_id'))
         receipt = db.execute('SELECT outcome FROM operations WHERE actor_id=? AND id=?',
-                             (actor, row['send_operation_id'])).fetchone()
+                             (submission_author(row), row['send_operation_id'])).fetchone()
         receipt = json.loads(receipt[0]) if receipt else None
         if not receipt or receipt.get('status') != 'committed':
             raise Refusal('FORBIDDEN', 'No confirmed publication for this submission')
