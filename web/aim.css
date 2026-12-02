@@ -902,6 +902,9 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .health-line summary::marker{color:var(--muted)}.health-line .health-label{color:var(--muted)}
 .health-line.bad summary{color:var(--alert)}.health-line.bad .health-label{color:inherit}
 .health-line p{margin:0 0 .35rem 1.1rem;overflow-wrap:anywhere}
+.agent-role-chips{display:inline-flex;flex-wrap:wrap;gap:.25rem;max-width:100%;vertical-align:middle}
+.agent-role-chip{padding:.12rem .42rem;border-radius:.6rem;background:var(--agent-tag);color:var(--ink);font-size:.75rem;font-weight:600}
+.health-line summary>.agent-role-chips{max-width:calc(100% - .4rem);margin-inline-start:.4rem}
 /* The phone check (docs/device-evidence.md): one step at a time, each as wide as a phone, touch-sized controls. */.phone-check{max-width:40rem;margin:0 auto;padding:1.2rem 1rem 3rem;display:flex;flex-direction:column;gap:1rem}.phone-check>#check-start{align-self:flex-start}.phone-check-step{display:flex;flex-direction:column;align-items:flex-start;gap:.6rem;padding-top:1rem;border-top:1px solid var(--line)}.phone-check-step .message-card{margin:0}.phone-check-passage{padding:.4rem 0;width:100%}.phone-check-passage article{font-size:1.1rem;padding:.4rem 0}.phone-check-writing{width:100%;display:flex;flex-direction:column;gap:.5rem}.phone-check-writing textarea{font-size:16px}.phone-check-done{color:var(--accent);overflow-wrap:anywhere}.phone-check-question{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}#check-summary{margin:0;padding-left:1.1rem;overflow-wrap:anywhere}
 /* An outcome's target, its checks, the improvement loop and Measurements (items 14, 12, 104; docs/targets.md). */
 :root{--chart-1:#2f6db0;--chart-2:#c75a24;--chart-grid:#e6eaea;--chart-ink:#4d5960;--chart-forecast:#7a5a00}
