@@ -23,6 +23,12 @@ SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 UNNAMED = "(not shown: run inbox)"
 
 
+def saved_prompt(prompt):
+    return (f"Current Theseus standing role, version {prompt['version']}. "
+            "Use this role in place of earlier Theseus standing-role text. "
+            "Keep the seat's identity, binding, and operating instructions.\n\n" + prompt['body'])
+
+
 def queue_notice(number, announced_seq):
     text = (f"Theseus queue wake for first-steps. Next is item {number}. "
             "Read your bound inbox and pipeline, then continue the current queue order.")

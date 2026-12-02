@@ -56,6 +56,42 @@ class EndingHost(base.RunningSeatHost):
         self.assertEqual(len([r for r in wire if r['method']=='thread/start']), 2)
         self.assertFalse([r for r in wire if r['method']=='turn/interrupt'])
 
+    def test_offline_end_resumes_the_refreshed_thread_and_keeps_setup_history(self):
+        (self.home / 'fake-script.json').write_text(json.dumps({'turns': [
+            {'reply': 'Original greeting.', 'reply_to_delivery': True},
+            {'reply': 'Reply in the refreshed thread.', 'reply_to_delivery': True}]}))
+        first = self.runner('--seat-template', fixture.AGENT)
+        identity = self.add_seat()['seat_request_id']
+        first.event('seat_step', seat_id=identity, state='ready')
+        seat = self.seat(identity)
+        original = seat['thread_id']
+        agent = seat['agent_id']
+        first.event('host_turn_end', thread=original, status='completed')
+        snapshot = self.store.view('lead', 'hosted_seat_refresh', {'workspace_id': 'w1', 'actor_ids': [agent]})
+        selected = {key: snapshot['seats'][0][key] for key in ('actor_id', 'execution_revision', 'thread_id')}
+        self.act('workspace.hosted_seat_refresh', {'seats': [selected]}, {'workspace_id': 'w1'},
+                 {'workspace_revision': snapshot['workspace_revision']})
+        topic = self.store.view('lead', 'conversation', {'workspace_id': 'w1'})['conversation']['topic_id']
+        self.act('message.post', {'body': 'Use the refreshed context.', 'addressees': [agent], 'intent': 'tell'},
+                 {'topic_id': topic})
+        current = first.event('host_thread_replaced', actor=agent)['new_thread']
+        self.assertNotEqual(current, original)
+        first.event('host_turn_end', thread=current, status='completed')
+        self.stop_clean(first)
+
+        self.end_seat(self.seat(identity))
+        second = self.runner('--seat-template', fixture.AGENT)
+        resumed = second.until(lambda event: event.get('event') == 'host_resume' and event.get('thread') != self.thread,
+                               'managed seat resume')
+        self.assertEqual(resumed['thread'], current)
+        second.event('seat_ended', seat_id=identity)
+        self.assertEqual(self.seat(identity)['state'], 'ended')
+        self.assertEqual(self.seat(identity)['thread_id'], original)
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key LIKE 'hosted_recovery_receipt.v1:%'"), [(1,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM metadata WHERE key=?", ('hosted_control.v1:' + agent,)), [(0,)])
+        self.assertEqual(self.sql("SELECT count(*) FROM hosted_seat_events WHERE seat_id=? AND state='ended'", (identity,)), [(1,)])
+        self.stop_clean(second)
+
     def test_operator_map_keeps_ended_route_but_does_not_stop_other_seats_on_restart(self):
         (self.home / 'fake-script.json').write_text(json.dumps({'turns': [
             {'reply':'Retain the original seat reply.', 'reply_to_delivery':True},

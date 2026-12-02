@@ -201,6 +201,8 @@ WHY = {
     "deliveries_unavailable": "its waiting messages could not be read",
     "nothing_pending": "nothing was waiting by the time it was tried",
     "observation_stale": "its claim ran out, or another runner took over, before the turn could start",
+    "prompt_start_unconfirmed": "Codex has yet to confirm the fresh turn reserved for its prompt",
+    "prompt_turn_active": "its new prompt waits for a fresh turn because Codex is still working",
     "recovery_home_busy": "its new thread waits until the other seats sharing its Codex process are idle",
     "refresh_turn_open": "its requested fresh thread waits for the current turn to finish",
     "recovery_cancelled": "replacing its thread was called off",

@@ -397,6 +397,33 @@ from its original hosted seat. The first import or edit holds the downgrade,
 including an import whose words match the hosted seat role. The older schema
 cannot preserve that version or its source.
 
+The agent's own owner may read its prompt and history and save a new
+version. Core uses the recorded hosted seat owner, then the human who
+invited the agent from the page, then the reserved human owner. An agent
+invitation falls through to the reserved owner. Team membership and outcome ownership grant access to the outcome's
+work. The prompt uses the agent's own ownership record.
+
+`agent_prompt` takes `{actor_id, version?}`. It returns `prompt`, with
+`version`, `body`, `editor_id`, `recorded_ms` and `source_kind`, or null
+when there is no current prompt. `current_version` is zero before the first
+save. The response also gives `may_edit` and `seat_file_imported`.
+`agent_prompt_history` takes `{actor_id, cursor?, limit?}` and pages the same
+version metadata newest first, without bodies. A version can be opened by
+its exact number in `agent_prompt`.
+
+`agent_prompt.save` targets `{actor_id}` and requires `prompt_revision`
+in `expected`. Its arguments are one of `{body}`, `{seat_file: true}` or
+`{notebook: {item_id, revision}}`. A seat-file import reads the agent's
+`docs/seats/<id>.md` in the checkout running Core. The command resolves the
+path itself and reads a bounded regular file once per agent. A Notebook
+import uses the exact readable revision named by the editor. The command
+stores its own copy and remembers the source. The saved prompt may contain
+up to 16 KiB of UTF-8. An operation replay returns its original receipt.
+
+`agent_prompt` also gives `applied_version` for the current hosted thread,
+or null before a fresh turn on that thread confirms a prompt version.
+Saving a version and applying it are separate recorded facts.
+
 ## Instance-wide agent roles
 
 Schema 83 records the set of roles for an agent as an attributed revision.
@@ -445,3 +472,98 @@ agent's latest hosted turn even if the outcome changed coordinators.
 
 The owner Signal is addressed to the reserved human Tony identity. Agent
 role assignments leave that recipient fixed.
+
+## Team read
+
+`workspace_team` takes `{workspace_id}` and returns the outcome's current
+team in `items`, ordered by actor ID. The existing outcome access rule and
+128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
+or open Team in Health and choose an active outcome you can
+read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
+Everyone, Hosted and On Tony's Mac filter that snapshot in place. Hosted
+includes pending and ended hosted seats, whose kind is kept by Core.
+The snapshot includes the outcome title, owner and
+coordinator IDs, and the hosted seat limit with the number of in-use
+managed seats the viewer can see.
+
+Each row has `actor_id`, `name`, `name_truncated`, `kind` (`person`,
+`hosted` or `mac`), `enabled`, `seat_state` (null or a hosted setup or End
+state), `now` and `last_recorded_act`. A seat lifecycle record keeps its
+Hosted kind through setup and End. For other agents, a validated hosted
+pin for the current binding identifies Hosted. The response includes no
+pin, thread identifier or seat origin.
+
+When the current hosted thread has visible turn provenance, `now` gives
+`{state: "working" | "idle", since_ms}`. An open turn also names an
+`item_number` when its visible topics include the member's open Build work.
+The open turn's hand time or the
+finished turn's end time determines the timestamp. Core withholds turns
+whose hands include whispers, unreadable work or missing provenance.
+Other rows have `now: null`.
+
+`last_recorded_act` is `{recorded_ms, source}` for the newest successful
+write with a readable shared source. Sources identify messages, Notebook
+pages, topics, pipeline pieces or outcomes. Recorded refusals, private
+drafts, whispers, no-change receipts, and acts with no stored time or no
+readable destination are skipped. Message sources require topic access.
+The page uses “No recorded writes yet” when the value is null.
+
+Each Team member also has `holds`, with `deliveries`, `asks`, `pieces` and
+`teams` entries. Each entry contains the exact reader-visible `count` and a
+`view` and `args` that open the corresponding list. The delivery entry
+includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending delivery
+or null if it has none. The ask entry gives `oldest_ms` for its oldest timed
+open ask or null. These counts use current work across the outcomes
+the viewer can read. They omit whispers and cancelled, held or acknowledged
+deliveries. Public refresh, answer and retraction deliveries link to their
+readable source. Asks use the existing rule for what still waits on a member.
+Pieces count while an enabled pipeline's open Build stage names the member
+as the actor who entered it. Teams list only outcomes the viewer can read.
+
+`workspace_team_holds` takes `{workspace_id, actor_id, category, cursor?,
+limit?}`. It rechecks the viewer's access to the Team and the member's
+current inclusion in it. Its ordered `items` have a string `position`, and
+the response's `next_cursor` pages the same population used for the count.
+Deliveries and asks contain `message_id`, `topic_id` and `recorded_ms`.
+Pieces contain `piece_id`, `topic_id`, `workspace_id`, `recorded_ms` and
+`item_number` when the piece has a current item. Teams contain
+`workspace_id`, `title` and `title_truncated`.
+
+`stale` is true while one of the unanswered wakes can be tied to a
+reader-visible pending delivery named in that wake. Core checks accepted
+wakes from the current runner and completed turns on the current hosted
+thread. Hosted turns need matching topic provenance. A delivery released
+from Edit after the claim cannot witness that wake. The flag is false
+when Core has no wake with reader-visible evidence.
+An agent row includes its current `roles`, `role_revision` and
+`can_edit_roles`. Only its recorded owner sees `prompt` in the Team
+snapshot. This contains the saved version, editor name, recorded time
+and the version in use by the current hosted thread, or a missing state
+when the agent has no saved prompt. Prompt wording and history stay out
+of this snapshot.
+
+Choose Edit role and prompt in an agent's card menu. Anyone who can read
+the team can see the role chips. One Save in the sheet records whichever
+edits the recorded owner made. Roles and prompts retain their own versions,
+and the sheet reports each result if one save is refused. The prompt panel
+can bring in the seat file once
+or save the revision picked from the outcome's Notebook. History can
+compare an exact saved version with the current saved text. A hosted
+seat starts using a saved version on its next fresh delivery turn.
+
+The cards show three columns at 1280 pixels and one at 390 pixels. They
+use the same visible holds for activity wording and drill-down links.
+An ask includes its oldest known time. Build work includes the first
+current piece's item number when one can be shown. A Mac agent shows
+“Last wrote” and “Theseus sees only what it posts”. Hosted cards distinguish
+working, waiting, idle and stale, with separate setup and End states.
+The sheet opens from the card's holds or more button and sits at the
+bottom of the phone screen.
+
+On an open outcome, `workspace_team` gives its `workspace_revision` and
+`may_add_members` for its owner or coordinator. The “Agents outside this
+team” disclosure pages the enabled agent directory after it is opened.
+The outside cards show directory names and the absence of team membership.
+They offer “Add to team” through `workspace.member_set` with `present: true`
+and the confirmed outcome revision. The regular Team roster and its filter
+counts change only after Core confirms the updated snapshot.
