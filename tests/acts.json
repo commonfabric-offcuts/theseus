@@ -33110,6 +33110,20 @@
    "check": {
     "python": "test_operation_actor_time_277.py"
    }
+  },
+  {
+   "item": 278,
+   "act": "A visible whisper cannot become the actor's last recorded act on the Team page.",
+   "break": [
+    [
+     "aim_next/team.py",
+     "AND m.private_to IS NULL",
+     "AND 1=1"
+    ]
+   ],
+   "check": {
+    "python": "test_workspace_team_278.py"
+   }
   }
  ]
 }

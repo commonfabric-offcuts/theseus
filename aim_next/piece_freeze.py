@@ -83,7 +83,7 @@ class PieceFreezes:
         old = self._piece_freeze(db, piece["id"])
         same_source = old is not None and all(old[k] == args[k] for k in ("base_commit", "head_commit")) and old["files"] == files
         if same_source and old["judged"] == judged:
-            return {"changed": False, "freeze": old, "piece_revision": piece["version"]}, []
+            return {"changed": False, "piece_id": piece["id"], "freeze": old, "piece_revision": piece["version"]}, []
         stages = [s for s in self._stages(db, workspace["id"]) if s["scope"] == "piece"]
         if old is not None and not same_source and stages and entry["stage_id"] == stages[-1]["stage_id"]:
             raise Refusal("PIECE_APPROVED", "Return this approved piece to review before changing its frozen source")
@@ -93,5 +93,6 @@ class PieceFreezes:
                    "VALUES (?,?,?,?,?,?,?,?)", (piece["id"], version, args["base_commit"], args["head_commit"], _json(files),
                     int(judged), actor, _now_ms()))
         pipeline_version = self._bump(db, workspace["id"], piece["id"])
-        return {"changed": True, "freeze": self._piece_freeze(db, piece["id"]), "piece_revision": version,
+        return {"changed": True, "piece_id": piece["id"], "freeze": self._piece_freeze(db, piece["id"]),
+                "piece_revision": version,
                 "pipeline_revision": pipeline_version}, []
