@@ -24,3 +24,18 @@ Use the explicit migration command on a disposable copy for the upgrade and
 rollback rehearsal. A rollback discards setup links and challenges if there
 are no passkeys or sessions. Any passkey or session row stops rollback,
 including a suspended or revoked passkey or an ended or expired session.
+
+## Issue a setup link from the Mac
+
+Use `aim-next-admin add-actor --kind human` for a new person, then use
+`aim-next-admin passkey-setup-link --profile /absolute/operator.json --person ID --origin HTTPS_ORIGIN`.
+Copy the full HTTPS origin from the local people-listener configuration.
+The command validates the address format. The result includes a link
+with a secret after `#` and a one-hour expiry. Copy the link privately to
+the intended person. The same command can issue a link for an existing
+person, including the operator.
+
+Opening the link keeps it available. The setup challenge lasts up to five
+minutes and is bound to that link, ceremony and origin. A successful
+registration saves the credential and consumes both the link and the
+challenge together. People use a separate sign-in ceremony after setup.
