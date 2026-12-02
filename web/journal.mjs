@@ -118,10 +118,15 @@ export class RecoveryJournal {
   close() { return this.backend.close?.(); }
 }
 
-export async function openJournal({ instanceId, actor, win = globalThis } = {}) {
+export async function openJournal({ instanceId, actor, person = false, win = globalThis } = {}) {
   if (!instanceId || !actor) throw Error('Recovery needs the confirmed instance and actor.');
   if (!navigator.locks?.request) throw Error('Recovery ownership is unavailable in this browser. Keep this page open.');
-  const scope = JSON.stringify([instanceId, actor]), writerId = crypto.randomUUID();
+  const scope = JSON.stringify([instanceId, actor]);
+  const personReturnKey = 'aim-next-recovery-person-return:' + scope;
+  let returning = null;
+  try { if (person) returning = win.sessionStorage.getItem(personReturnKey); } catch { /* Recovery versions still work. */ }
+  if (!/^[0-9a-f-]{36}$/.test(returning ?? '')) returning = null;
+  let writerId = returning ?? crypto.randomUUID();
   const held = new Map(), leases = new Map(), releasing = new Map();
   let closed = false;
   const lockName = writer => 'aim-next-recovery-writer:' + JSON.stringify([instanceId, actor, writer]);
@@ -203,6 +208,7 @@ export async function openJournal({ instanceId, actor, win = globalThis } = {}) 
   // free() must not read its writer as held (item 67). Such a page reloads
   // when it is shown again (app.mjs), so nothing needs the locks back.
   win.addEventListener?.('pagehide', () => { database?.close(); release(); });
+  if (returning && !await lock(writerId)) writerId = crypto.randomUUID();
   if (!await lock(writerId)) throw Error('This document could not acquire recovery ownership.');
   try { database = await new Promise((resolve, reject) => {
     let failed = false;
@@ -545,5 +551,10 @@ export async function openJournal({ instanceId, actor, win = globalThis } = {}) 
     close: () => { database.close(); release(); },
   }, writerId);
   journal.previousWriter = previousWriter;
+  if (person) journal.keepForSignIn = () => {
+    // Retain only this tab's writer ID, never any words or credentials.
+    // Confirmed bootstrap and the original writer lock gate opening the rows.
+    try { win.sessionStorage.setItem(personReturnKey, writerId); } catch { /* Recovery versions still work. */ }
+  };
   return journal;
 }

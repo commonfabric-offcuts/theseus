@@ -294,8 +294,15 @@ export class EditorRegistry {
   }
 
   // The page reaches Theseus again: held replies go on (EditorSession.resumeHeld).
-  resumeHeld() { return Promise.all([...this.sessions.values()].map(session => this.resumeSession(session))); }
+  resumeHeld() {
+    if (this.peopleSignedOut) return Promise.resolve([]);
+    return Promise.all([...this.sessions.values()].map(session => this.resumeSession(session)));
+  }
   resumeSession(session) {
+    if (this.peopleSignedOut) {
+      session.editor.peopleSignedOut = true;
+      return Promise.resolve();
+    }
     return session.resumeHeld().catch(error => { session.editor.journalError = error.message; this.changed(session.editor); });
   }
 
@@ -321,6 +328,25 @@ export class EditorRegistry {
       editor.submissions.length || this.sessionFor(editor).attempts.length).map(editor => this.persistLocal(editor)));
     if (editors.some(editor => editor.imageBusy || editor.imageReservation ||
         editor.uploadState?.entries.some(e => e.selected && ['memory-only', 'capturing'].includes(e.bytes_state)))) throw new ImageHeld();
+  }
+
+  async keepPeopleWriting() {
+    const editors = [...this.sessions.values()].map(session => session.editor);
+    if (!editors.length) return;
+    await this.keepEditorsLocal(editors);
+    this.journal?.keepForSignIn?.();
+  }
+
+  parkPeopleWriting() {
+    if (!this.peopleSignedOut) {
+      this.peopleSignedOut = true;
+      for (const { editor } of this.sessions.values()) {
+        this.cancelSave(editor);
+        editor.peopleSignedOut = true;
+        this.changed(editor);
+      }
+    }
+    return this.keepPeopleWriting();
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null } = {}) {
@@ -420,6 +446,7 @@ export class EditorRegistry {
   }
 
   schedule(editor) {
+    if (this.peopleSignedOut) return;
     let pending = this.scheduled.get(editor.key);
     const save = () => { this.flush(editor).catch(error => { editor.journalError = error.message; this.changed(editor); }); };
     if (!pending) {
@@ -439,7 +466,7 @@ export class EditorRegistry {
 
   flush(editor) {
     this.cancelSave(editor);
-    if (editor.unavailable) return this.persistLocal(editor).then(() => null);
+    if (editor.unavailable || this.peopleSignedOut) return this.persistLocal(editor).then(() => null);
     // Saves to Theseus under way, for the saving sign.
     const saved = this.sessionFor(editor).save();
     this.serverSaves.set(editor.key, (this.serverSaves.get(editor.key) ?? 0) + 1); this.changed(editor);
@@ -465,6 +492,7 @@ export class EditorRegistry {
       !editor.authorityRecovery && !editor.conflict && editor.ackVersion >= version && !editor.dirty;
   }
   send(editor, options = {}) {
+    if (this.peopleSignedOut || this.api?.signedOut) throw Error('Sign in to send.');
     if (options.presentation && !this.isCurrent(options.presentation, editor)) throw Error('Return to this writing before sending.');
     if (editor.unavailable) throw Error('The source or destination is unavailable. Your writing is kept on this device.');
     const presentation = options.presentation ?? this.interactive, session = this.sessionFor(editor);

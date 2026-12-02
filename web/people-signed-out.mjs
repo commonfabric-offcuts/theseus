@@ -1,0 +1,67 @@
+import { safeDestination } from './people-session-change.mjs';
+
+export function showPeopleSignedOut(doc, reason, keep, location) {
+  if (doc.body.dataset.peopleSession !== 'other-person') doc.body.dataset.peopleSession = reason;
+  const main = doc.getElementById('main') ?? doc.body;
+  if (reason === 'other-person') {
+    doc.title = 'Theseus';
+    for (const dialog of doc.querySelectorAll('dialog[open]')) dialog.close();
+  }
+  const already = doc.getElementById('people-signed-out');
+  if (already) {
+    if (reason === 'other-person') main.prepend(already);
+    return;
+  }
+  const bar = doc.createElement('aside');
+  bar.id = 'people-signed-out';
+  const words = doc.createElement('p');
+  words.setAttribute('role', 'status');
+  words.textContent = 'You’re signed out, so nothing new loads or sends. What you’ve written stays on this page.';
+  const proceed = doc.createElement('button');
+  proceed.type = 'button';
+  proceed.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+    stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="m11 11 9 9m-5-5 2-2m1 5 2-2"/></svg><span>Sign in with a passkey</span>`;
+  const error = doc.createElement('p');
+  error.className = 'people-signed-out-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  proceed.onclick = async () => {
+    proceed.disabled = true;
+    error.hidden = true;
+    try {
+      await keep();
+      const address = new URLSearchParams(location.search);
+      const destination = new URLSearchParams();
+      for (const key of ['topic', 'message']) if (address.has(key)) destination.set(key, address.get(key));
+      location.replace(safeDestination('/?' + destination));
+    } catch {
+      error.textContent = 'This device could not keep your writing. Keep this page open.';
+      error.hidden = false;
+      proceed.disabled = false;
+    }
+  };
+  bar.append(words, proceed, error);
+  function place() {
+    const dialogs = doc.body.dataset.peopleSession === 'other-person' ? [] : [...doc.querySelectorAll('dialog[open]:modal')];
+    const focused = doc.activeElement?.closest?.('dialog:modal');
+    const dialog = dialogs.includes(focused) ? focused : dialogs.at(-1);
+    const host = dialog ?? main;
+    if (bar.parentElement !== host) host.prepend(bar);
+  }
+  place();
+  doc.addEventListener?.('toggle', event => {
+    if (event.target.matches?.('dialog')) place();
+  }, true);
+  doc.addEventListener?.('close', event => {
+    if (event.target.matches?.('dialog')) place();
+  }, true);
+}
+
+export function guardPeopleHistory(doc, win) {
+  win.addEventListener('pagehide', event => {
+    if (event.persisted) doc.body.dataset.peopleHistory = 'suspended';
+  });
+  win.addEventListener('pageshow', event => {
+    if (event.persisted) win.location.reload();
+  });
+}

@@ -48,7 +48,7 @@ export class OutcomePencil {
 
   open(mode, options) {
     const workspace = this.workspace();
-    if (this.disposed || !workspace || this.sheet.open) return;
+    if (this.disposed || this.api.signedOut || !workspace || this.sheet.open) return;
     this.composer ??= this.mount(workspace);
     this.composer.pop(mode, options);
     return this.composer;
@@ -107,8 +107,8 @@ export class OutcomePencil {
       const room = checkedView(await api.view('topic', { topic_id: topicId }), instanceId).topic;
       if (room?.id !== topicId || room.workspace_id !== workspace.id) throw Error('The Conversation identity could not be confirmed.');
       if (!matches()) return;
-      const journal = await openJournal({ instanceId, actor: bootstrap.actor });
-      if (!matches()) { journal.close(); return; }
+      const journal = await openJournal({ instanceId, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}) });
+      if (!matches() || api.signedOut) { journal.close(); return; }
       this.journal = journal;
       this.registry = new EditorRegistry({ api, bootstrap, journal, present: p => { if (matches()) composer.show(p, { keepOpen: true }); },
         changed: editor => { if (matches()) { composer.paintStatus(); this.recovery.changed(editor); } },
