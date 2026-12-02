@@ -61,7 +61,7 @@ try {
     assert.equal(await mac.getAttribute('aria-pressed'), 'true');
     await follow(everyone);
     assert.equal(await page.locator('.team-card').count(), 8);
-    assert.equal(await filter.getByRole('button', { name: /retired/i }).count(), 0);
+    assert.equal(await filter.getByRole('button', { name: 'Retired', exact: true }).getAttribute('aria-pressed'), 'false');
     assert.equal(reads.filter(name => name === 'workspace_team').length, beforeFilters);
     assert.ok(reads.includes('workspace_team'), JSON.stringify(reads));
     assert.deepEqual(await page.locator('.team-card-name').allTextContents(),
