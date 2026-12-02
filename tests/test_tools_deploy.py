@@ -196,7 +196,7 @@ class DeployCase(unittest.TestCase):
                 (self.instance / name / "stdout.log").write_text('{"event": "acquired"}\n' + last + "\n")
         (self.instance / "tony.profile.json").write_text(json.dumps({"instance_id": "i-1"}))
         self.raw = {"live": str(base / "live"), "instance": str(self.instance), "server_profile": "tony.profile.json",
-                    "port": 5192, "tailnet_origin": "https://host.example:5192", "runner_profile": "agent.profile.json",
+                    "port": 5192, "runner_profile": "agent.profile.json",
                     "runner_id": "runner-01", "routes": "routes.json",
                     "pipeline_outcome": "scratch-pipeline", "pipeline_instance": "i-1",
                     "pipeline_broker": str(self.instance / "admission.sock")}
@@ -271,9 +271,12 @@ class Config(DeployCase):
 
     def test_the_config_names_every_machine_path_and_the_argv_is_built_from_it(self):
         base = Path(self.raw["live"])
-        self.assertEqual(deploy.server_argv(self.config), [
+        self.raw.update(tailnet_origin="https://host.fixture.ts.net:5192", people_port=5193)
+        self.config_path.write_text(json.dumps(self.raw))
+        config = deploy.load_config(self.config_path)
+        self.assertEqual(deploy.server_argv(config), [
             "/usr/bin/python3", "-I", str(base / "bin/aim-next-server"), "--profile", str(self.instance / "tony.profile.json"),
-            "--port", "5192", "--tailnet-origin", "https://host.example:5192"])
+            "--port", "5192", "--people-port", "5193", "--tailnet-origin", "https://host.fixture.ts.net:5192"])
         self.assertEqual(deploy.runner_argv(self.config), [
             "/usr/bin/python3", "-I", str(base / "bin/aim-next-runner"), "--profile", str(self.instance / "agent.profile.json"),
             "--runner-id", "runner-01", "--routes", str(self.instance / "routes.json")])
@@ -281,12 +284,25 @@ class Config(DeployCase):
         self.assertEqual(deploy.supervisor_argv(self.config),
                          deploy.runner_argv(self.config)[:3] + ["supervise"] + deploy.runner_argv(self.config)[3:])
         del self.raw["tailnet_origin"]
+        del self.raw["people_port"]
         self.raw.update(python="/opt/python3", routes="/elsewhere/routes.json")
         self.config_path.write_text(json.dumps(self.raw))
         config = deploy.load_config(self.config_path)
         self.assertEqual(deploy.server_argv(config)[-2:], ["--port", "5192"])
         self.assertEqual(deploy.runner_argv(config)[0], "/opt/python3")
         self.assertEqual(deploy.runner_argv(config)[-1], "/elsewhere/routes.json")
+
+    def test_old_recorded_server_is_found_when_people_port_configuration_changes(self):
+        desired = self.config._replace(people_port=5193, tailnet_origin="https://fixture.ts.net")
+        prior = deploy.local_server_argv(desired) + ["--tailnet-origin", "https://fixture.ts.net"]
+        observed = [(111, 1, " ".join(prior)), (222, 1, " ".join(prior) + " --other-argument")]
+        self.assertEqual(deploy.running_servers(desired, observed), [111])
+        record = self.instance / 'run-server-03' / 'launch.json'
+        record.write_text(json.dumps({'argv': prior}))
+        self.assertEqual(deploy.running_servers(desired, observed), [111])
+        record.write_text(json.dumps({'argv': list(prior[:6]) + ['6999', *prior[7:]]}))
+        with self.assertRaisesRegex(deploy.Refused, 'different local listener'):
+            deploy.running_servers(desired, observed)
 
     def test_a_malformed_config_is_refused(self):
         for change in ({"port": "5192"}, {"port": 0}, {"live": "relative/live"}, {"python": "python3"},
