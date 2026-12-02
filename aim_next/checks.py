@@ -586,11 +586,15 @@ class Checks:
         source = "release-check" if trial else "reported"
         base = run.pop("base", None)
         identity, written = self._write_run(db, actor, workspace["id"], run, args["readings"], source)
+        result = {"workspace_id": workspace["id"], "run_id": identity, "recorded": written}
         if base is not None and trial:
-            self._write_run(db, actor, workspace["id"], {key: value for key, value in base.items() if key != "readings"},
-                            base.get("readings", []), "release-check", base_for=run.get("commit_sha"))
-        version = self._bump_checks(db, workspace["id"], identity) if written else self._target_revision(db, workspace["id"])
-        return {"workspace_id": workspace["id"], "run_id": identity, "recorded": written, "checks_revision": version}, []
+            _, base_written = self._write_run(
+                db, actor, workspace["id"], {key: value for key, value in base.items() if key != "readings"},
+                base.get("readings", []), "release-check", base_for=run.get("commit_sha"))
+            result["base_recorded"] = base_written
+        result["checks_revision"] = (self._bump_checks(db, workspace["id"], identity) if written
+                                     else self._target_revision(db, workspace["id"]))
+        return result, []
 
     def _command_check_accept_worse(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]

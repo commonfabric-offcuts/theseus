@@ -332,7 +332,11 @@ schema change.
 
 ## Light on cover words
 
-The topic cover uses the existing pointer Light setting and message colours.
+The topic cover shares the message and Reader palette for pointer Light.
+Middle is black in light appearance and grey in dark appearance. Vivid
+with Darker uses the dossier folder's assigned agent hue, including a
+reader's colour choice. Neutral folders use the shared neutral palette.
+The same palette paints cover prose and the full width of a lit table row.
 An authored passage under a mouse or trackpad can be copied with Command+C
 or quoted with Return in the dossier root's inline reply. Native selection
 and the Return action of a focused control retain priority. Folded peeks
