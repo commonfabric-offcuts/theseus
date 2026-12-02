@@ -20,6 +20,7 @@ from .authority import Authority, AuthorityError, GuardBusy
 from .contract import StoreError, _identifier
 from .openings import OPENING_SCHEMA
 from .agent_prompts import PROMPT_SCHEMA, PROMPT_DOWN, PROMPT_OCCUPIED
+from .retirements import RETIREMENT_DOWN, RETIREMENT_OCCUPIED, RETIREMENT_UP
 from .operation_records import (OPERATION_TIME_UP, OPERATION_TIME_DOWN, OPERATION_TIME_OCCUPIED,
                                 OPERATION_ACTOR_TIME_UP, OPERATION_ACTOR_TIME_DOWN)
 from .runner import HOSTED_DOWN, HOSTED_OCCUPIED, HOSTED_SCHEMA, TOOL_USAGE_DOWN, TOOL_USAGE_OCCUPIED, TOOL_USAGE_UP
@@ -276,6 +277,7 @@ STEPS = (
     # keep every receipt and time recorded after this upgrade.
     ("79", "80", OPERATION_ACTOR_TIME_UP, OPERATION_ACTOR_TIME_DOWN, "SELECT 0"),
     ("80", "81", PROMPT_SCHEMA, PROMPT_DOWN, PROMPT_OCCUPIED),
+    ("81", "82", RETIREMENT_UP, RETIREMENT_DOWN, RETIREMENT_OCCUPIED),
 )
 
 

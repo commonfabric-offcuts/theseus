@@ -10,7 +10,7 @@ from unittest import mock
 
 from aim_next import migrations
 from test_refresh_requests_829 import RequestCase
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import pre_retirement_delivery_rows, untimed_operation_fixture
 
 
 LEVEL_SCHEMA_BEFORE = next(step[0] for step in migrations.STEPS if step[2] is migrations.LEVEL_UP)
@@ -27,10 +27,11 @@ class DossierLevelReferences858(RequestCase):
     def test_858_step_keeps_acts_that_refresh_requests_reference_both_ways(self):
         self.committed(self.request("message", op="refresh-before-858-step"))
         before = self.kept()
+        earlier_rows = dict(before, deliveries=pre_retirement_delivery_rows(self.sql))
         self.assertTrue(before["refresh_requests"], "the fixture needs a real refresh request")
         untimed_operation_fixture(self.path)
         migrations.migrate(self.path, "test-instance", self.binding, LEVEL_SCHEMA_BEFORE)
-        self.assertEqual(self.kept(), before)
+        self.assertEqual(self.kept(), earlier_rows)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
         migrations.migrate(self.path, "test-instance", self.binding)
         self.assertEqual(self.kept(), before)

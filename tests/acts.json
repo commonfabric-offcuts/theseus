@@ -33152,6 +33152,20 @@
    "check": {
     "python": "test_agent_prompt_298.py"
    }
+  },
+  {
+   "item": 282,
+   "act": "The first retirement record prevents a downgrade that would erase it.",
+   "break": [
+    [
+     "aim_next/migrations.py",
+     "(\"81\", \"82\", RETIREMENT_UP, RETIREMENT_DOWN, RETIREMENT_OCCUPIED)",
+     "(\"81\", \"82\", RETIREMENT_UP, RETIREMENT_DOWN, \"SELECT 0\")"
+    ]
+   ],
+   "check": {
+    "python": "test_retirement_migration_282.py"
+   }
   }
  ]
 }

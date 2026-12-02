@@ -10,6 +10,7 @@ import sqlite3
 DIM_SCHEMA_VERSIONS = ("62", "63")  # Release 300, 571fdf8956b2
 LINK_SCHEMA_VERSIONS = ("65", "66")  # Release 348, 8bf0d830feeb
 OPERATION_ACTOR_TIME_VERSIONS = ("79", "80")  # Item 277 follows Dev 230.
+RETIREMENT_VERSIONS = ("81", "82")  # Item 282 follows prompt versions.
 
 
 _OBJECT = re.compile(r'^CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|TRIGGER|VIEW)\s+("[^"]+"|`[^`]+`|\[[^]]+\]|\w+)', re.I)
@@ -72,6 +73,12 @@ def untimed_operation_fixture(path):
         db.execute("DROP TRIGGER immutable_operations_update")
         db.execute("UPDATE operations SET recorded_ms=NULL")
         db.execute(trigger)
+
+
+def pre_retirement_delivery_rows(sql):
+    """Snapshot the full delivery row used before schema 82."""
+    return sql("SELECT seq,id,message_id,recipient_id,group_id,state,topic_id,revision,"
+               "request_id,answer_id,retraction_id FROM deliveries ORDER BY rowid")
 
 
 def _rebuild_table(db, name, sql, version):
