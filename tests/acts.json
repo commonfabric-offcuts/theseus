@@ -33372,6 +33372,18 @@
     ["aim_next/invite.py", "if _held(path, store, agent) == OTHER:", "if False:"]
    ],
    "check": {"python": "test_retirement_name_reuse_289.py"}
+  },
+  {
+   "item": 290,
+   "act": "Historical Team reads bound the legacy scan before checking its audience.",
+   "break": [["aim_next/retirements.py", "LEGACY_ROSTER_SCAN = 32", "LEGACY_ROSTER_SCAN = 32 * 2"]],
+   "check": {"python": "test_retired_read_290.py"}
+  },
+  {
+   "item": 290,
+   "act": "Past author links retain their original retired identity.",
+   "break": [["aim_next/conversation.py", "result['author_history'] = author_history", "result['author_history'] = None"]],
+   "check": {"python": "test_retired_read_290.py"}
   }
  ]
 }

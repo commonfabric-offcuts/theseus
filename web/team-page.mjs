@@ -2,6 +2,7 @@ import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { agentColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
+import { retiredName } from './retired-actors.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
@@ -10,6 +11,7 @@ const filters = [
   { id: 'everyone', label: 'Everyone', empty: 'No team members to show.' },
   { id: 'hosted', label: 'Hosted', empty: 'No hosted agents on this team.' },
   { id: 'mac', label: "On Tony's Mac", empty: "No agents on Tony's Mac on this team." },
+  { id: 'retired', label: 'Retired', empty: 'No retired agents on this team.' },
 ];
 const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const names = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -71,7 +73,8 @@ export function teamOrder(items, ownerId) {
 }
 
 export function teamFilterRows(rows, filter) {
-  return filter === 'everyone' ? rows : rows.filter(row => row.kind === filter);
+  if (filter === 'retired') return rows.filter(row => row.retired);
+  return rows.filter(row => !row.retired && (filter === 'everyone' || row.kind === filter));
 }
 
 const el = (doc, tag, cls, words) => {
@@ -101,6 +104,7 @@ export class TeamPage {
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
     this.summary = el(doc, 'p', 'team-summary');
     this.filter = filters[0];
+    this.retiredPage = { items: [], next: null, request: 0, revision: null, loading: false, error: '' };
     this.filterBar = el(doc, 'div', 'team-filters');
     this.filterBar.setAttribute('role', 'group');
     this.filterBar.setAttribute('aria-label', 'Filter Team');
@@ -111,6 +115,8 @@ export class TeamPage {
       button.addEventListener('click', () => {
         this.filter = filter;
         this.paint();
+        if (filter.id === 'retired' && (this.retiredPage.revision !== this.answer?.retired_revision || this.retiredPage.error))
+          void this.loadRetired(true);
       });
       this.filterBar.append(button);
       return button;
@@ -118,6 +124,10 @@ export class TeamPage {
     this.note = el(doc, 'p', 'team-note', 'Opening Team…');
     this.note.setAttribute('role', 'status');
     this.grid = el(doc, 'div', 'team-grid');
+    this.moreRetired = el(doc, 'button', 'quiet team-more-retired', 'More retired agents');
+    this.moreRetired.type = 'button';
+    this.moreRetired.hidden = true;
+    this.moreRetired.addEventListener('click', () => { void this.loadRetired(false); });
     this.sheet = el(doc, 'dialog', 'team-sheet');
     this.sheet.setAttribute('aria-labelledby', 'team-sheet-title');
     this.sheetTitle = el(doc, 'h2'); this.sheetTitle.id = 'team-sheet-title';
@@ -137,7 +147,7 @@ export class TeamPage {
     });
     this.buttons = new Map();
     backHost.append(this.back);
-    host.append(this.summary, this.filterBar, this.note, this.grid);
+    host.append(this.summary, this.filterBar, this.note, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
       focusMember: id => this.buttons.get(id)?.get('more') });
     host.append(this.sheet);
@@ -157,6 +167,7 @@ export class TeamPage {
       this.summary.textContent = teamSummary(answer);
       this.paint();
       this.additions.paint(answer);
+      if (this.filter.id === 'retired' && this.retiredPage.revision !== answer.retired_revision) await this.loadRetired(true);
       if (this.sheet.open) {
         const { member, action, category } = this.opener;
         const row = answer.items.find(item => item.actor_id === member);
@@ -173,11 +184,13 @@ export class TeamPage {
       if (!this.current()) return false;
       this.closeSheet();
       this.answer = null;
+      Object.assign(this.retiredPage, { request: this.retiredPage.request + 1, items: [], next: null, revision: null, loading: false, error: '' });
       this.filterBar.hidden = true;
       this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
       this.additions.paint(null);
+      this.moreRetired.hidden = true;
       this.summary.textContent = '';
       this.note.hidden = false;
       this.note.textContent = error?.message || 'Team could not be read.';
@@ -185,20 +198,55 @@ export class TeamPage {
     }
   }
 
+  async loadRetired(first) {
+    const page = this.retiredPage;
+    if (!first && (page.loading || page.next === null)) return;
+    const request = ++page.request;
+    page.loading = true;
+    page.error = '';
+    const cursor = first ? null : page.next;
+    this.paint();
+    try {
+      const answer = await this.read('workspace_retired', { workspace_id: this.workspace,
+        ...(cursor === null ? {} : { cursor }) });
+      if (!this.current() || page.request !== request) return;
+      if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items)) throw Error('Retired agents could not be confirmed.');
+      if (!first && answer.retired_revision !== page.revision) return this.loadRetired(true);
+      page.items = first ? answer.items : [...page.items, ...answer.items];
+      page.next = answer.next_cursor;
+      page.revision = answer.retired_revision;
+    } catch (error) {
+      if (!this.current() || page.request !== request) return;
+      page.items = [];
+      page.next = null;
+      page.error = error?.message || 'Retired agents could not be read.';
+    } finally {
+      if (this.current() && page.request === request) {
+        page.loading = false;
+        if (this.filter.id === 'retired') this.paint();
+      }
+    }
+  }
+
   paint() {
     const all = this.answer?.items ?? [];
     for (const [index, filter] of filters.entries()) {
       const button = this.filterButtons[index];
-      button.textContent = `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
+      button.textContent = filter.id === 'retired' ? filter.label : `${filter.label} · ${teamFilterRows(all, filter.id).length}`;
       button.setAttribute('aria-pressed', String(filter === this.filter));
     }
-    const rows = teamOrder(teamFilterRows(all, this.filter.id), this.answer?.owner_id);
+    const retired = this.filter.id === 'retired';
+    const page = this.retiredPage;
+    const rows = teamOrder(teamFilterRows(retired ? page.items : all, this.filter.id), this.answer?.owner_id);
     const active = this.doc.activeElement;
     const focused = this.grid.contains(active) ? active.dataset : null;
     this.buttons.clear();
     this.grid.replaceChildren(...rows.map(row => this.card(row)));
-    this.note.textContent = rows.length ? '' : this.filter.empty;
-    this.note.hidden = Boolean(rows.length);
+    this.note.textContent = retired && page.error ? page.error : rows.length ? ''
+      : retired && page.loading ? 'Reading retired agents…' : retired && page.next ? '' : this.filter.empty;
+    this.note.hidden = !this.note.textContent;
+    this.moreRetired.hidden = !retired || page.next === null;
+    this.moreRetired.disabled = page.loading;
     if (focused) this.buttons.get(focused.teamMember)?.get(focused.teamAction)?.focus({ preventScroll: true });
   }
 
@@ -220,6 +268,14 @@ export class TeamPage {
 
   card(row) {
     const { doc } = this;
+    if (row.retired) {
+      const card = el(doc, 'article', 'team-card');
+      card.dataset.teamActor = row.actor_id;
+      const date = textAt(day, row.retired_ms);
+      card.append(el(doc, 'h2', 'team-card-name', retiredName(row)));
+      if (date) card.append(el(doc, 'p', 'team-status-detail', `Retired ${date}`));
+      return card;
+    }
     const name = row.name || row.actor_id;
     const status = teamStatus(row);
     const card = el(doc, 'article', 'team-card');

@@ -333,6 +333,7 @@ class RetirementUndo(RetirementHandoff):
         self._restore_retirement_teams(db, retirement, snapshot)
         readable, restored_signals = self._restore_retirement_waits(db, retirement, snapshot, unchanged, signal_unchanged)
         count = self._restore_retired_deliveries(db, retirement, _now_ms())
+        self._remove_retired_teams(db, agent, snapshot)
         self._undo_staged_handoff(db, retirement)
         for topic in snapshot['topics']:
             own_wait = topic['id'] in readable and db.execute(
@@ -342,6 +343,7 @@ class RetirementUndo(RetirementHandoff):
                            (topic['state'], topic['state_note'], topic['state_by'], topic['state_ms'], topic['state_message_id'],
                             topic['id']))
             version = self._touch_topic(db, topic)
+            self._mark_retired_topic(db, topic['id'], version)
             if topic['id'] in readable:
                 self._change(db, 'actor', agent, 'waiting', topic['id'], version)
         for member in snapshot['participants']:

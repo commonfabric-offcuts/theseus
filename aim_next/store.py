@@ -1044,6 +1044,10 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         # A topic names the message that reopened or started it only to a reader who may see it (whispers.py).
         items = [redact_topic(db, actor, row) for row in rows]
         latest = latest_by_topic(db, [item["id"] for item in items])
+        history = {author: self._historical_agent(db, author) for author in {row['author_id'] for row in latest.values()}}
+        for row in latest.values():
+            if history[row['author_id']] is not None:
+                row['author_history'] = history[row['author_id']]
         counts = self._unread(db, actor, topics=[item["id"] for item in items])
         waits = self._waits_by_topic(db, [item["id"] for item in items], reader=actor)
         work = work_by_topic(db, waits, actor)

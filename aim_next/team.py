@@ -377,6 +377,7 @@ class Team:
             "AND (w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=?))",
             (actor, actor)).fetchone()[0]
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
+                "retired_revision": self._retired_roster_revision(db, workspace["id"]),
                 "owner_id": workspace["owner_id"], "coordinator_id": workspace["coordinator_id"],
                 "workspace_revision": workspace["version"],
                 "may_add_members": organises(workspace, actor) and self._closed(db, workspace["id"]) is None,

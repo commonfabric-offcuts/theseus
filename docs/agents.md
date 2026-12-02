@@ -572,3 +572,10 @@ with `-2`, then `-3` and so on, skipping every previously registered ID.
 The Undo hold reserves the display name. A fresh text `@mention` can
 find the enabled holder through the historic name. Existing addressees,
 invitation receipts and seat retries retain their original actor IDs.
+
+Team reads retired members through `workspace_retired`. The view checks
+current outcome access first and returns a bounded page of exact actor IDs,
+display names, and retirement times. Retirement records retain the teams
+that could see the agent at retirement. An older record can use its
+original invitation outcome. Readers of an old message see its original
+author's name with `(retired)` while that identity is retired.

@@ -3,6 +3,7 @@ import { timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
 import { waitsOn, stateLabel } from './topic-state.mjs';
 import { agentColor } from './author-colors.mjs';
+import { retiredName } from './retired-actors.mjs';
 
 // No read function or rail DOM: TopicRail.presentation() supplies values and
 // acts from the outline's one list owner, independent of its markup.
@@ -92,7 +93,9 @@ export class OutcomeTopicCards {
           }
           const line = this.node('span', 'outcome-topic-latest');
           if (latest?.opening && !latest.withheld && !latest.removed) {
-            const who = this.node('b', 'who', latest.author_id === presentation.reader ? 'You' : this.named(latest.author_id));
+            const person = latest.author_history;
+            const who = this.node('b', 'who', latest.author_id === presentation.reader ? 'You'
+              : person?.retired && person.actor_id === latest.author_id ? retiredName(person) : this.named(latest.author_id));
             if (latest.author_kind === 'agent') line.classList.add(`agent-${this.color(latest.author_id)}`);
             else line.classList.add('person');
             line.append(who, this.doc.createTextNode(' ' + latest.opening));
