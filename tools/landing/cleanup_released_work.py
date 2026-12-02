@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
@@ -94,6 +95,36 @@ def remove_evidence(folder):
     print('removed evidence', folder)
 
 
+def publication_confirmed(folder, release):
+    for receipt in folder.glob('publish-*/published-release'):
+        if not receipt.parent.is_symlink() and not receipt.is_symlink():
+            if receipt.is_file() and receipt.read_text().strip() == str(release):
+                return True
+    return False
+
+
+def retired_paths(folder):
+    receipt = folder / 'RETIRED-WORK.json'
+    if receipt.is_symlink():
+        raise ValueError('The retired work receipt must belong to its landing folder')
+    if receipt.is_file():
+        return json.loads(receipt.read_text())
+    return {'worktrees': [], 'evidence': []}
+
+
+def retire(folder, retired, kind, name):
+    retired[kind].append(name)
+    with tempfile.NamedTemporaryFile(mode='w', dir=folder, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(retired, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+            temporary.replace(folder / 'RETIRED-WORK.json')
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def clean(settings, item, release):
     root = Path(settings['cleanup_root']).resolve(strict=True)
     live = Path(settings['live']).resolve(strict=True)
@@ -110,39 +141,43 @@ def clean(settings, item, release):
     declared = []
     for folder, spec in specs:
         cleanup = spec['cleanup']
-        copies = [(owned_path(root, copy['path'], [*protected, work]), copy['head'])
-                  for copy in cleanup.get('worktrees', [])]
-        evidence = [owned_path(root, name, [*protected, work]) for name in cleanup.get('evidence', [])]
-        declared.append((folder, spec, copies, evidence))
-    targets = sorted(path for _, _, copies, evidence in declared
-                     for path in [*evidence, *(path for path, _ in copies)])
+        retired = retired_paths(folder)
+        copies = [(copy, owned_path(root, copy['path'], [*protected, work]))
+                  for copy in cleanup.get('worktrees', []) if copy['path'] not in retired['worktrees']]
+        evidence = [(name, owned_path(root, name, [*protected, work]))
+                    for name in cleanup.get('evidence', []) if name not in retired['evidence']]
+        declared.append((folder, spec, copies, evidence, retired))
+    targets = sorted(path for _, _, copies, evidence, _ in declared for _, path in [*copies, *evidence])
     if any(contains(left, right) for left, right in zip(targets, targets[1:])):
         raise ValueError('Cleanup declarations overlap')
 
     registered = registered_worktrees(live)
-    for _, _, _, evidence in declared:
-        if any(contains(path, tree) or contains(tree, path) for path in evidence for tree in registered):
+    for _, _, _, evidence, _ in declared:
+        if any(contains(path, tree) or contains(tree, path) for _, path in evidence for tree in registered):
             raise ValueError('Declared evidence overlaps a registered worktree')
     retained = []
-    for folder, spec, copies, evidence in declared:
+    for folder, spec, copies, evidence, retired in declared:
         number = spec.get('release')
         if number not in by_release or not set(spec['items']) <= set(by_release[number]['items']):
             continue
-        for path, head in copies:
-            if not path.exists():
-                continue
-            if registered.get(path) != head:
-                retained.append(str(path))
-                continue
-            try:
-                command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
-            except subprocess.CalledProcessError:
-                retained.append(str(path))
-            else:
+        for copy, path in copies:
+            if path.exists():
+                if registered.get(path) != copy['head']:
+                    retained.append(str(path))
+                    continue
+                try:
+                    command(['git', '-C', str(live), 'worktree', 'remove', str(path)])
+                except subprocess.CalledProcessError:
+                    retained.append(str(path))
+                    continue
                 print('removed worktree', path)
-        if number not in keep:
-            for path in [*evidence, folder / 'attempts', folder / 'realdata', *folder.glob('publish-*')]:
+            retire(folder, retired, 'worktrees', copy['path'])
+        if number != release and number not in keep and publication_confirmed(folder, number):
+            for name, path in evidence:
                 remove_evidence(path)
+                retire(folder, retired, 'evidence', name)
+            for name in ('attempts', 'realdata'):
+                remove_evidence(folder / name)
 
     command(['git', '-C', str(live), 'worktree', 'prune'])
     for path in retained:

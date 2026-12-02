@@ -45,10 +45,12 @@ Paths are relative to that seat’s work directory. The landing kit already
 removes its carry checkout after publication.
 
 The final publication step verifies the item’s release record through the
-bound CLI. It removes the declared clean checkouts and prunes the registrations
-in live. It keeps the newest two deployments’ evidence and removes expired
-declared evidence and disposable landing attempts. Release records, backups
-and the small landing specifications stay available.
+bound CLI. It removes the declared clean checkouts, records their removal and
+prunes the registrations in live. The newest two deployments keep their
+evidence. Older evidence and disposable landing attempts are removed only
+after that release’s own dossier and card publication is recorded. The
+currently publishing release’s receipts and attempt stay available through
+that run. Publication records, backups and landing specifications are retained.
 
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
 counts after each cleanup. Use the most recent sample for each of ten

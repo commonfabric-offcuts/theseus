@@ -22,6 +22,7 @@ step "$P" dossier "posted" bash "$K/post_dossier.sh" "$REL" "$ITEM" || finish "N
 step "$P" card "on the page:" /usr/bin/python3 -I "$K/cards_add.py" "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: card; see $P" 3
 ON_LIVE=$(cfg on_live)
 if [ -n "$ON_LIVE" ]; then step "$P" on-live "" bash -c "$ON_LIVE \"\$1\" \"live \$2\"" on-live "$ITEM" "$REL" || finish "NOT PUBLISHED $ITEM: on_live; see $P" 3; fi
+printf '%s\n' "$REL" > "$P/published-release" || finish "PUBLISHED $ITEM. Could not record publication in $P." 3
 if [ -n "$(cfg cleanup_root)" ]; then
   step "$P" cleanup "" /usr/bin/python3 -I "$K/cleanup_released_work.py" "$ITEM" "$REL" ||
     finish "PUBLISHED $ITEM. Cleanup needs attention in $P." 3
