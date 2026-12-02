@@ -39,6 +39,7 @@ export function openNotebookMenu(options) {
     } else {root.append(button);group=null;}
     groupName=name;
   }
+  if(menu.phoneSelectButton)root.append(menu.phoneSelectButton);
   root.addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
     event.preventDefault();event.stopPropagation();const enabled=buttons.filter(b=>!b.disabled),i=enabled.indexOf(doc.activeElement);

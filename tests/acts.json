@@ -33082,6 +33082,20 @@
    "check": {
     "node": "tests/ui_siderail_menus_863.test.mjs"
    }
+  },
+  {
+   "item": 247,
+   "act": "A tap on a phone adds or removes a row while selection is active.",
+   "break": [
+    [
+     "web/dossier-selection.mjs",
+     "if (this.ids.size && this.phone?.() && event.detail > 0",
+     "if (this.ids.size && this.phone?.() && event.detail < 0"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_links.test.mjs"
+   }
   }
  ]
 }
