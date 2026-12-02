@@ -85,6 +85,30 @@ def _exchange(python, mode, data, timeout):
         raise PasskeyHelperError("unavailable") from None
 
 
+def run_ceremony(db_path, request):
+    """Send a ceremony with Core's stored scope and return the helper's verified facts."""
+    operation = request.get("operation") if isinstance(request, dict) else None
+    if operation not in ("registration_options", "authentication_options", "verify_registration", "verify_authentication"):
+        raise PasskeyHelperError("refused")
+    try:
+        lock = (ROOT / LOCK_RELATIVE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise PasskeyHelperError("invalid-pin") from None
+    expected = pinned_version(lock)
+    answer = call(helper_python(db_path), ROOT / HELPER_RELATIVE, expected, request)
+    result = {key: value for key, value in answer.items() if key not in {"ok", "version", "python"}}
+    if operation in ("registration_options", "authentication_options"):
+        if set(result) != {"options"} or not isinstance(result["options"], dict) or not result["options"]:
+            raise PasskeyHelperError("invalid-reply")
+    else:
+        strings = {"credential_id", "public_key"} if operation == "verify_registration" else {"credential_id"}
+        count = result.get("sign_count")
+        if (set(result) != strings | {"sign_count"} or any(not isinstance(result[key], str) or not result[key] for key in strings)
+                or type(count) is not int or not 0 <= count <= 0xffffffff):
+            raise PasskeyHelperError("invalid-reply")
+    return result
+
+
 def call(python, script, expected, request, timeout=TIMEOUT):
     script = Path(script)
     try:
