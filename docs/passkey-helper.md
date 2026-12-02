@@ -31,3 +31,26 @@ Requests use one bounded JSON message on stdin and one JSON response on
 stdout. The Core call has a three-second timeout and treats missing helpers,
 wrong versions, unsuccessful exits and invalid responses as refusals. Operator
 probes report a short status and version without including request contents.
+
+## Registration and sign-in
+
+`aim_next.passkey_helper.run_ceremony` takes the bound database path and one
+request. Each request carries the server-issued 32-byte `challenge`, the exact
+HTTPS `origin`, and its full host as `rp_id`. Binary values use unpadded
+base64url.
+
+| Operation | Additional input | Result |
+| --- | --- | --- |
+| `registration_options` | `rp_name`, `user_name`, `user_display_name`, `user_handle` | Browser `options` with ES256, user verification required, and `none` attestation |
+| `authentication_options` | `credential_ids` for the selected person | Browser `options` with user verification required |
+| `verify_registration` | Browser `credential` JSON | Verified `credential_id`, COSE `public_key`, and `sign_count` |
+| `verify_authentication` | Browser `credential` JSON and stored `credential_id`, `public_key`, `user_handle` | Verified `credential_id` and signed `sign_count` |
+
+Core supplies the challenge and account values from its own records. The
+sign-in result is evidence for checking and updating the stored counter in
+the transaction that consumes the challenge and creates a session.
+Registration accepts `none` attestation and WebAuthn's non-identifying packed
+self-attestation, with signature verification and an all-zero AAGUID for the
+latter. The verifier accepts P-256 COSE keys with the two byte-string
+coordinates supported by py_webauthn. Compressed points are outside this
+implementation's supported key encodings.
