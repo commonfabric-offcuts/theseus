@@ -241,7 +241,7 @@ export class OpenDossiers {
     for (const row of this.items.values()) {
       const id = row.root_id;
       removed.delete(id);
-      if (!rows.has(id)) rows.set(id, this.makeRow(id));
+      if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
       paintDossierListRow(controls, row, this.current === row.root_id, { starInTitle: true });
       if (controls.item !== next) list.insertBefore(controls.item, next);
@@ -264,9 +264,9 @@ export class OpenDossiers {
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
   }
 
-  makeRow(id) {
+  makeRow(id, folder) {
     const item = element(this.doc, 'li');
-    const controls = makeDossierListRow(this.doc, 'button');
+    const controls = makeDossierListRow(this.doc, 'button', { folder });
     controls.button.type = 'button';
     controls.button.dataset.openDossier = id;
     controls.button.onclick = () => this.land(id).catch(this.failed);
