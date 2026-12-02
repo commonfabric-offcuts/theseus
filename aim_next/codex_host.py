@@ -444,8 +444,11 @@ def seat_role_file(config):
 
 def seat_bootstrap(config):
     seat_file = seat_role_file(config)
-    return ('Seat startup: first read ' + str(seat_file) + ' in the live repository rooted at the configured CLI. '
-            'Then recover current work from the board with your own actor and binding. '
+    instructions = ('Seat startup: first read ' + str(seat_file) + ' in the live repository rooted at the configured CLI. ')
+    work_copies = seat_file.parent / 'work-copies' / seat_file.name
+    if work_copies.is_file() and not work_copies.is_symlink() and not work_copies.parent.is_symlink():
+        instructions += 'Also read ' + str(work_copies) + ' for your own released work copies. '
+    return (instructions + 'Then recover current work from the board with your own actor and binding. '
             'This setup input is not a work request or restart authorization.')
 
 

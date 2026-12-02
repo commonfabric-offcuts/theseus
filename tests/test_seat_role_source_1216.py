@@ -63,6 +63,12 @@ class RoleSettings(unittest.TestCase):
         self.assertIn(str(self.seat_file), text)
         self.assertTrue(text.endswith('\n\nStanding role:\n' + STALE))
 
+    def test_released_work_instructions_do_not_replace_the_legacy_role(self):
+        cleanup = self.seat(self.seat_file.parent / 'work-copies' / self.seat_file.name)
+        text = self.settings()['developerInstructions']
+        self.assertIn(str(cleanup), text)
+        self.assertTrue(text.endswith('\n\nStanding role:\n' + STALE))
+
     def test_cwd_decoy_cannot_replace_the_selected_cli_role(self):
         decoy = self.work / 'docs' / 'seats' / 'fixture-agent.md'
         self.seat(decoy)

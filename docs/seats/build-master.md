@@ -73,9 +73,11 @@ only that page is.
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
   named risk. Don't repeat proofs of unchanged source.
-- Evidence for a landed item is kept for 3 days, then deleted. The release
-  record, the tests and the item's topic carry what matters. Remove a work copy
-  (worktree) once its item is live.
+- After verification, remove your own worktrees for the released item and prune
+  their registrations in live. Keep the two most recent releases’ evidence,
+  backups, release records and work for unreleased items. The landing kit
+  handles declared copies and evidence after publication. Record the paths as
+  described in [Landing on Dev](../landing-on-dev.md#released-work-copies).
 - Don't write per-change contracts, proof reports or rule documents into
   `docs/`. Docs describe how Dev works now. Change history lives in git.
 
