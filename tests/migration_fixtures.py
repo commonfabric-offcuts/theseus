@@ -442,6 +442,8 @@ class HistoricalMigrationCase(fixtures.StoreCase):
         for key in ("instance_id", "authority_id", "authority_path", "authority_epoch"):
             self.assertEqual(moved[key], metadata[key])
         self.assertEqual({k: v for k, v in after.items() if k != "metadata"}, {k: v for k, v in before.items() if k != "metadata"})
+        self.assertEqual(self.sql("SELECT recorded_ms FROM operations ORDER BY rowid"),
+                         [(None,)] * len(before["operations"]))
         fresh = Path(self.temp.name) / "fresh"
         fresh.mkdir()
         fixtures.initialize(fresh / "fresh.sqlite3", "fresh", [{"id": "owner"}], authority_path=fresh.resolve() / "control" / "a.json")

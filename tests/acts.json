@@ -33096,6 +33096,20 @@
    "check": {
     "node": "tests/ui_links.test.mjs"
    }
+  },
+  {
+   "item": 277,
+   "act": "Fresh and upgraded stores index the command journal by actor and recorded time.",
+   "break": [
+    [
+     "aim_next/operation_records.py",
+     "ON operations(actor_id, recorded_ms)",
+     "ON operations(recorded_ms, actor_id)"
+    ]
+   ],
+   "check": {
+    "python": "test_operation_actor_time_277.py"
+   }
   }
  ]
 }
