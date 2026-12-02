@@ -8,6 +8,7 @@ from heapq import nsmallest
 from .blocking import WAITS_FROM_AN_ASK
 from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
+from .hosted_seats import ACTIVE_LIMIT
 from .removal import VISIBLE
 from .route_pins import RoutePinError
 
@@ -57,7 +58,7 @@ WRITE_CANDIDATES = """
 # bounds also fence mixed hands, since provenance by itself omits whispers.
 # Unknown or unreadable origins are deliberately indistinguishable from no turn.
 VISIBLE_TURN = """
-    SELECT h.handed_ms, h.finished_ms
+    SELECT h.turn_id, h.handed_ms, h.finished_ms
     FROM hosted_turns h INDEXED BY {index}
     WHERE h.thread_id=:thread AND h.recipient_id=:member AND h.final_status IS {finished}
       {first_finished}
@@ -122,7 +123,8 @@ TEAM_HOLDS = """
 """
 
 PIECE_HOLDS = """
-    SELECT e.seq AS position,p.id AS piece_id,p.topic_id,p.workspace_id
+    SELECT e.seq AS position,p.id AS piece_id,p.topic_id,p.workspace_id,e.entered_ms AS recorded_ms,
+           (SELECT min(i.number) FROM pipeline_piece_members i WHERE i.piece_id=p.id AND i.left_ms IS NULL) AS item_number
     FROM (""" + TEAM_HOLDS + """) visible
     CROSS JOIN pipeline_stage_entries e INDEXED BY open_entries
         ON e.workspace_id=visible.workspace_id AND e.left_ms IS NULL
@@ -242,7 +244,17 @@ class Team:
         scope = {"actor": reader, "member": member, "thread": thread}
         row = db.execute(VISIBLE_OPEN_TURN, scope).fetchone()
         if row is not None:
-            return {"state": "working", "since_ms": row["handed_ms"]}
+            working = {"state": "working", "since_ms": row["handed_ms"]}
+            piece = db.execute("SELECT item_number FROM (" + PIECE_HOLDS + ") piece "
+                               "WHERE piece.item_number IS NOT NULL AND EXISTS ("
+                               " SELECT 1 FROM hosted_turns hand INDEXED BY hosted_turns_turn "
+                               " JOIN hosted_turn_topics origin ON origin.attempt_id=hand.attempt_id "
+                               " WHERE hand.thread_id=:thread AND hand.turn_id=:turn "
+                               " AND origin.topic_id=piece.topic_id) ORDER BY piece.position LIMIT 1",
+                               dict(scope, turn=row["turn_id"])).fetchone()
+            if piece is not None:
+                working["item_number"] = piece["item_number"]
+            return working
         row = db.execute(VISIBLE_FINISHED_TURN, scope).fetchone()
         return {"state": "idle", "since_ms": row["finished_ms"]} if row is not None else None
 
@@ -297,13 +309,20 @@ class Team:
     def _team_holds(self, db, workspace, reader, member, now):
         scope = {"actor": reader, "member": member}
         count, oldest = db.execute("SELECT count(*),min(recorded_ms) FROM (" + DELIVERY_HOLDS + ")", scope).fetchone()
-        counts = {"deliveries": count, "asks": sum(1 for _ in self._team_asks(db, scope))}
-        for category in ("pieces", "teams"):
-            counts[category] = db.execute("SELECT count(*) FROM (" + HOLD_ROWS[category] + ")", scope).fetchone()[0]
+        asks, earliest = 0, None
+        for ask in self._team_asks(db, scope):
+            at = ask["recorded_ms"]
+            if at is not None and (earliest is None or at < earliest):
+                earliest = at
+            asks += 1
+        counts = {"deliveries": count, "asks": asks}
+        counts["pieces"] = db.execute("SELECT count(*) FROM (" + PIECE_HOLDS + ")", scope).fetchone()[0]
+        counts["teams"] = db.execute("SELECT count(*) FROM (" + TEAM_HOLDS + ")", scope).fetchone()[0]
         holds = {category: {"count": counts[category], "view": "workspace_team_holds",
                             "args": {"workspace_id": workspace, "actor_id": member, "category": category}}
                  for category in HOLD_CATEGORIES}
         holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
+        holds["asks"]["oldest_ms"] = earliest
         return holds, bool(count and self._team_stale(db, scope)), self._team_prompt(db, scope)
 
     def _view_workspace_team_holds(self, db, actor, args):
@@ -351,4 +370,12 @@ class Team:
             holds, stale, prompt = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
             item.update(holds=holds, stale=stale, prompt=prompt)
             items.append(item)
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "items": items}
+        title, _ = _prefix(workspace["title"].encode("utf-8")[:1025])
+        in_use = db.execute(
+            "SELECT count(*) FROM hosted_seats s INDEXED BY hosted_seats_active JOIN workspaces w ON w.id=s.workspace_id "
+            "WHERE s.end_state IS NOT 'ended' AND s.state IN ('pending','preparing','ready') "
+            "AND (w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=?))",
+            (actor, actor)).fetchone()[0]
+        return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
+                "owner_id": workspace["owner_id"], "coordinator_id": workspace["coordinator_id"],
+                "hosted_seats": {"in_use": in_use, "limit": ACTIVE_LIMIT}, "items": items}
