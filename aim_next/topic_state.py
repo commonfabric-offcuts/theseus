@@ -312,6 +312,8 @@ class TopicState:
             raise Refusal("TOO_MANY_RECIPIENTS", "A topic waits on at most %d people or agents" % LIMITS["recipients"])
         members = self._recipients(db, members, require_enabled=False)
         for member in members:
+            if self._retired_agent(db, member):
+                raise Refusal("INVALID_RECIPIENT", "%s has retired, so this topic cannot wait on them" % member)
             if not db.execute("SELECT 1 FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic AND " + READABLE,
                               {"topic": topic["id"], "actor": member}).fetchone():
                 raise Refusal("INVALID_RECIPIENT", "%s cannot read this topic, so it cannot wait on them" % member)
