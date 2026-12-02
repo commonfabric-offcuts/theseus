@@ -95,6 +95,29 @@ class OwnerSignalCase(ReaderCase):
         return self.committed(self.command("topic.update", args, target=target,
                                            expected={"topic_revision": revision}, actor=actor))
 
+    def test_reserved_id_must_still_be_human_before_queuing_or_claiming(self):
+        with patch("aim_next.delivery._now_ms", return_value=10000) as clock:
+            queued = self.ask("A question for the reserved human")
+            self.assertEqual(self.notices(), [("t1", queued, "owner")])
+            self.sql("UPDATE actors SET kind='agent' WHERE id='tony'")
+            self.ask("An ordinary board question to an agent")
+            waiting = self.set_state({"state": "waiting", "note": "Waiting on this agent", "waiting_on": ["tony"]})
+            self.assertIsNone(waiting.get("wait_message_id"))
+            self.assertEqual(self.notices(), [("t1", queued, "owner")])
+            clock.return_value += 60000
+            with self.store.runner_guard("signal-human-fixture") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120000)["runner_token"]
+                self.assertEqual(self.claim(guard, token)["status"], "idle")
+
+    def test_coordinate_role_leaves_signal_with_the_reserved_human(self):
+        self.committed(self.command("agent_roles.set", {"roles": ["coordinate"]}, {"actor_id": "agent-a"},
+                                    {"role_revision": 0}, actor="tony"))
+        self.committed(self.command("message.post", {"body": "An ordinary question", "intent": "ask",
+                                                    "addressees": ["agent-a"]}, target={"topic_id": "t1"}))
+        self.assertEqual(self.notices(), [])
+        message = self.ask("A question for the reserved human")
+        self.assertEqual(self.notices(), [("t1", message, "owner")])
+
     def test_no_sender_preserves_asks_and_waits_without_queuing_or_showing_signal(self):
         self.sender_config.unlink()
         waiting = self.set_state({"state": "waiting", "note": "May we ship?", "waiting_on": ["tony"]})
