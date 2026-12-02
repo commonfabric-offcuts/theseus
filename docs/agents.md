@@ -386,8 +386,12 @@ operator ([codex-hosting.md](codex-hosting.md)).
 
 `workspace_team` takes `{workspace_id}` and returns the outcome's current
 team in `items`, ordered by actor ID. The existing outcome access rule and
-128-member limit apply. The Team page at `?team=WORKSPACE_ID` reads it
-only while open. The snapshot includes the outcome title, owner and
+128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
+or open Team in Health and choose an active outcome you can
+read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
+Everyone, Hosted and On Tony's Mac filter that snapshot in place. Hosted
+includes pending and ended hosted seats, whose kind is kept by Core.
+The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
 managed seats the viewer can see.
 
