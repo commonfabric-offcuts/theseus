@@ -167,3 +167,15 @@ test('a visible read for the previous tag cannot repaint after a switch', async 
   await first;
   assert.deepEqual(paints, ['second']);
 });
+
+
+test('a picked tag whose topic loses access cannot fall through to ordinary sections', async () => {
+  let cleared = false;
+  const rail = {
+    handles: { pickedTag: () => ({ key: 'keep', name: 'Keep' }), readable: () => false,
+      view: () => assert.fail('no old or ordinary reads after access is lost') },
+    clear: () => { cleared = true; },
+  };
+  assert.equal(await ThingsRail.prototype.load.call(rail), true);
+  assert.equal(cleared, true);
+});

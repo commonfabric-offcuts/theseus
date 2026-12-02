@@ -35,7 +35,7 @@ import { firstCoverMenuItem } from './cover-refresh.mjs';
 import { foldInMotion, closeUp } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
-import { confirmTagPage } from './dossier-tag-folds.mjs';
+import { confirmTagPage } from './dossier-tag-panel.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
 // first message, else who wrote it, else its folded or earlier row.
