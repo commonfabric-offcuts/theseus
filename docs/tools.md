@@ -692,6 +692,11 @@ writes the Release pipeline page from `tools/pipeline/items.json`, the edits eac
 
 The [installed guard](../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
 
+The landing kit's `admission_preflight.py` command reports the proposed
+range and current approval snapshot before full CI. It reads local Git
+objects and the pipeline and exits 1 if current admission without completed
+producer evidence would refuse. See [the landing invocation](landing-on-dev.md#check-admission-before-full-ci).
+
 The config names `pipeline_outcome`, `pipeline_instance`, and one absolute `pipeline_broker` or `pipeline_profile`. A missing identity, unavailable or inconsistent pipeline read, approved piece without a freeze, or blocking waiter that the guard does not permit to pass refuses judged admission. Each check reads current records.
 
 For an authenticated `--train` merge already on the release branch, deploy checks classification, ancestry and the one-item constraint. The waiting-piece check applies before merge and on direct-summary deployment.
