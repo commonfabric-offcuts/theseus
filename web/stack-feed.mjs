@@ -525,9 +525,9 @@ export class StackFeed {
     if (this.undos.length > 50) this.undos.shift();
     return () => this.undo(null, entry);
   }
-  undoNotebookBatch() {
+  undoBatch(kind) {
     const entry = this.undos.at(-1);
-    return entry?.kind === 'memory.batch' && this.undo(null, entry);
+    return entry?.kind === kind && this.undo(null, entry);
   }
   // ⌘Z, or Undo in ⋯ (at: the line of the message whose menu it was, where a
   // refusal is said when that message is of the dossier the undo acts on). An

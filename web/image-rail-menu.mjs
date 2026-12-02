@@ -100,9 +100,9 @@ export class ImageRailMenu {
   constructor(rail) {
     this.rail = rail; this.serial = 0; this.archive = new ImageArchive();
     this.cancelDoor = menuDoor(rail.holder, target => {
-      const row = target.closest?.('[data-rail-image]');
+      const row = target.closest?.('[data-rail-image], [data-rail-file][aria-selected=true]');
       return rail.handles && row && rail.holder.contains(row) ? row : null;
-    }, (row, at) => this.open(row, at), { clearSecondarySelection: true });
+    }, (row, at) => { if (row.railImage) this.open(row, at); }, { clearSecondarySelection: true });
     rail.doc.addEventListener('pointerdown', event => {
       this.holdOpened = false;
       this.touchDown = event.pointerType === 'touch' && rail.holder.contains(event.target);
