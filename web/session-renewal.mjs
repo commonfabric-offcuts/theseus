@@ -13,6 +13,8 @@ const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
 // The server writes the token HTML-escaped (Python's html.escape with quotes).
 const ESCAPED = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
 
+export const peopleSignInPage = html => html.includes('<meta name="theseus-sign-in" content="required">');
+
 export function sessionIn(html) {
   const found = /<meta name="aim-next-session" content="([^"]*)">/.exec(html);
   const token = found?.[1].replace(/&(?:amp|lt|gt|quot|#x27);/g, entity => ESCAPED[entity]);

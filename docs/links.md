@@ -125,6 +125,11 @@ its words. In a message's words such a link opens the message in the Reader: in
 place when it is in the open topic (from the Reader's own text, stepping as
 the arrows do), else by opening its topic.
 
+On the people listener, this also applies after signing in with a passkey.
+The full address survives a reload until the Reader opens. While it is
+opening, the page shows **Opening the linked message…** in place of the
+message list.
+
 A copied link names the instance's tailnet origin when it has one (the
 bootstrap's `links.origin`), so a link copied on the Mac opens on a phone. A
 link naming either that origin or the page's own is one of this Theseus's

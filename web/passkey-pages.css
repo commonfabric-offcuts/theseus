@@ -1,0 +1,55 @@
+.passkey-page {
+  width: min(26rem, calc(100% - 2.5rem));
+  margin: 5.5rem auto 3rem;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.passkey-mark { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .875rem; }
+.passkey-mark strong { color: var(--ink); font-size: 1.0625rem; }
+.passkey-mark .presence-dot { flex: none; width: .4375rem; height: .4375rem; }
+.passkey-page h1 { font-size: 1.65rem; line-height: 1.22; overflow-wrap: anywhere; }
+.passkey-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  width: 100%;
+  min-height: 3rem;
+  border: 0;
+  border-radius: .7rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  white-space: normal;
+}
+.passkey-primary:hover { background: var(--accent); filter: brightness(1.08); }
+.passkey-primary[aria-busy="true"] { opacity: .8; }
+.passkey-primary[aria-busy="true"] svg { visibility: hidden; }
+.passkey-primary[aria-busy="true"]::before {
+  content: "";
+  width: .8rem;
+  height: .8rem;
+  margin-right: -1.675rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: passkey-spin 1s linear infinite;
+}
+@keyframes passkey-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .passkey-primary::before { animation: none; } }
+.passkey-note { color: var(--muted); font-size: .88rem; }
+.passkey-error {
+  padding: .7rem .85rem;
+  border-radius: .7rem;
+  background: color-mix(in srgb, var(--alert) 9%, var(--paper));
+  color: var(--alert);
+  font-size: .88rem;
+}
+.passkey-facts { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .9rem; margin: 0 0 1rem; font-size: .9rem; }
+.passkey-facts dt { color: var(--muted); }
+.passkey-facts dd { margin: 0; }
+.passkey-before { padding: .85rem .95rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--panel); font-size: .9rem; }
+.passkey-before p { margin-top: .35rem; }
+#passkey-already { justify-self: start; }
+@media (max-width: 760px) { .passkey-page { margin-top: 3rem; } }

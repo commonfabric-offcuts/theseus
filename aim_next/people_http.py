@@ -70,7 +70,8 @@ def bearer(key, session_id):
 
 
 def session_cookie(token, max_age):
-    token_parts(token)
+    if max_age != 0 or token:
+        token_parts(token)
     return f'{COOKIE_NAME}={token}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Lax'
 
 
