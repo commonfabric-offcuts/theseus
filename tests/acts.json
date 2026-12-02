@@ -33124,6 +33124,20 @@
    "check": {
     "python": "test_retirement_migration_282.py"
    }
+  },
+  {
+   "item": 292,
+   "act": "A saved agent role revision prevents a downgrade that would erase it.",
+   "break": [
+    [
+     "aim_next/migrations.py",
+     "(\"82\", \"83\", ROLE_SCHEMA, ROLE_DOWN, ROLE_OCCUPIED)",
+     "(\"82\", \"83\", ROLE_SCHEMA, ROLE_DOWN, \"SELECT 0\")"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_role_migration_292.py"
+   }
   }
  ]
 }
