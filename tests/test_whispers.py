@@ -896,6 +896,7 @@ VIEW_PATHS = {
     "assessment": "request/report metadata scoped by readable topic; all cited messages validated public in that topic",
     "assessments": "paged readable-topic or own-assessor metadata; private citations refused before recording",
     "topic_messages": "VISIBLE in each of its queries; a hidden parent's excerpt is blanked",
+    "topic_author_history": "bounded named messages and reply sources pass _message_access before returning only actor labels",
     "topic_images": "VISIBLE in its window over each topic's newest messages",
     "source": "_message_access applies visible(); quotes are redacted",
     "media": "goes through _source",
@@ -943,6 +944,7 @@ VIEW_PATHS = {
     "opening": "the reader's own opening", "openings": "the reader's own openings", "workspace_members": "no message",
     "workspace_team": "outcome-scoped roster, public readable activity and holds; current turns reject private or unproven hands",
     "workspace_team_holds": "authorized team member; delivery links require readable public messages and ask links use the existing visible waiting rule",
+    "workspace_retired": "outcome membership and recorded team or invitation scope; no message or whisper words",
     "actors": "no message", "colors": "no message", "releases": "no message",
     "conversation": "counts items and lists asks, and a whisper is never an item or an ask; unread from the reader's own deliveries",
     "pipeline_events": "writer metadata under outcome reach and VISIBLE; only a public reply to a public root opens a dossier",
@@ -981,7 +983,7 @@ MESSAGE_READS = {
                                  "and the messages a page names to refresh, each reached through _message_access and read under VISIBLE; "
                                  "the newly published root read by id to record its initial cover inside the same command transaction, never shown; "
                                  "the scoped dossier page admits its canonical root only after _message_access and walks stacks.MEMBERS, "
-                                 "which applies whispers.VISIBLE to every member", 24),
+                                 "which applies whispers.VISIBLE to every member; author-history reply IDs are read after _message_access", 25),
     "aim_next/root_posts.py": ("candidate roots in the destination topic under VISIBLE before LIMIT; effective parent existence "
                                "in that same topic checked for visibility (public, author or private recipient) before suppressing a root; "
                                "only readable current root ids, sequences and bounded names are returned, no bodies or hidden counts", 2),

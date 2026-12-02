@@ -76,6 +76,7 @@ import { paintTopicHeader } from './topic-header.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
+import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton, firstSentence } from './quick-create.mjs';
 import { PurposeLine } from './outcome-purpose.mjs';
@@ -2061,9 +2062,46 @@ const cardImageBytes = id => async attachment => (await api.media(
 // The color the reader sees an agent in: their choice, or the agent's own.
 const agentShown = id => colors?.color(id) ?? agentColor(id);
 // Only the label changes; all record lookup, color and routing keep the ID.
+const historicalActors = new Map();
+let paintedRetiredRevision = 0;
 function displayActor(id) {
+  const historical = historicalActors.get(id);
+  if (historical?.retired) return retiredName(historical);
   const known = [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople];
-  return known.find(person => (person.actor_id ?? person.id) === id && person.name)?.name || id;
+  return known.find(person => (person.actor_id ?? person.id) === id && person.name)?.name || historical?.name || id;
+}
+
+async function refreshHistoricalActors(read, current) {
+  const source = registry.current?.source;
+  const identities = new Map();
+  const sources = new Set();
+  if (source?.source_ref?.kind === 'message') sources.add(source.source_ref.id);
+  const messages = feedMessages();
+  for (const item of messages.values()) {
+    identities.set(item.author_id, item.id);
+    if (item.reply_to_author) identities.set(item.reply_to_author, item.id);
+  }
+  for (const id of identities.values()) sources.add(id);
+  const ids = [...sources], updates = new Map();
+  for (let start = 0; start < ids.length; start += 32) {
+    const answer = checkedView(await read('topic_author_history', { topic_id: topic.id, message_ids: ids.slice(start, start + 32) }), bootstrap.instance_id);
+    if (!current() || answer.topic_id !== topic.id) return false;
+    for (const item of answer.items) updates.set(item.actor_id, item.history);
+  }
+  for (const [id, history] of updates) rememberActorStatus(historicalActors, id, history);
+  for (const [id, entry] of messageEntries) {
+    const item = messages.get(id);
+    if (!item) continue;
+    const card = cardIn(entry);
+    const author = card?.querySelector('.message-author');
+    if (author && updates.has(item.author_id)) paintCardAuthor(author, item);
+    if (card && updates.has(item.reply_to_author)) paintReplyContext(card, item);
+  }
+  if (source && registry.current?.source === source && updates.has(source.author)) {
+    source.author_history = historicalActors.get(source.author);
+    reader.paintOrigin(source);
+  }
+  return true;
 }
 // Where someone chooses a recipient, equal display names must remain distinguishable.
 function actorLabel(id) {
@@ -2547,7 +2585,7 @@ function paintReplyContext(card, item, messages = feedMessages()) {
   if (!answers) { line?.remove(); return; }
   if (!line) { line = node('span', undefined, 'message-reply-to'); card.insertBefore(line, card.querySelector(':scope > .message-preview')); }
   // The excerpt is cut, so an address at its end remains words.
-  paintReplyLine(line, item, context);
+  paintReplyLine(line, item, { ...context, authorHistory: historicalActors });
 }
 function paintCardChoiceRows(card, item) {
   const rows = !item.withheld && !item.withdrawal && !item.removal ? questionOf(item)?.choice_rows ?? [] : [];
@@ -2566,6 +2604,7 @@ function paintCardChoiceRows(card, item) {
     { showQuestion: rows.length > 1 || item.preview || rows[0].text !== item.body.trim() });
 }
 function paintCardAuthor(author, item) {
+  rememberActorHistory(historicalActors, item);
   const retained = messageEntries.get(item.id), entry = retained ?? author, previousUpdate = entry.querySelector('.message-update');
   const struck = cardScroll?.revisions.get(item.id) === revisionOf(item) && cardScroll.wholes.has(item.id)
     ? cardScroll.strikes.get(item.id) : item.struck;
@@ -4488,6 +4527,11 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
       if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing.sessionChanged(version); return true; }
       if (key !== 'neighbors') {
         const done = await views.refresh(key, version, read, current);
+        const retiredRevision = views.topic?.retired_revision ?? 0;
+        if (key === 'topic' && done !== false && current() && paintedRetiredRevision !== retiredRevision) {
+          if (!await refreshHistoricalActors(read, current)) return false;
+          paintedRetiredRevision = retiredRevision;
+        }
         if (key.startsWith('yours:') && done !== false && current()) {
           const result = await registry.refreshSharedReply(key.slice(6), read, current);
           if (result === false) return false;
@@ -4949,6 +4993,7 @@ async function initialize() {
     sourceRedrawn: paintReaderThumb$,
     cardSelection: card => menu?.passages.chosen(messageEntries.get(card.dataset.id)) ?? null,
     actorName: displayActor,
+    observeActorHistory: source => rememberActorHistory(historicalActors, source),
     actorLabel,
     admits: (p, editor) => registry?.isCurrent(p, editor),
     writes: (p, editor) => registry?.isWritable(p, editor),

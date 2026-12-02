@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { routeHref, parseRoute } from '../web/topic-navigation.mjs';
+import { replyLine } from '../web/replies.mjs';
+import { rememberActorHistory } from '../web/retired-actors.mjs';
 
 process.env.TZ = 'UTC';
 const { teamFilterRows, teamOrder, teamStatus, teamSummary } = await import('../web/team-page.mjs');
@@ -57,4 +59,26 @@ test('Team filters keep pending and ended hosted seats out of the Mac roster', (
   assert.deepEqual(teamFilterRows(rows, 'everyone'), rows);
   assert.deepEqual(teamFilterRows(rows, 'hosted'), [rows[0], rows[3], rows[4]]);
   assert.deepEqual(teamFilterRows(rows, 'mac'), [rows[2]]);
+});
+
+test('the Retired filter keeps the old identity separate from its replacement', () => {
+  const historic = {actor_id: 'scribe', name: 'Scribe', retired: true};
+  const replacement = {actor_id: 'scribe-2', name: 'Scribe', kind: 'hosted'};
+  assert.deepEqual(teamFilterRows([historic, replacement], 'everyone'), [replacement]);
+  assert.deepEqual(teamFilterRows([historic, replacement], 'retired'), [historic]);
+});
+
+test('historical labels preserve exact reply identity across a stale author repaint', () => {
+  const history = {actor_id: 'scribe', name: 'Scribe', retired: true, revision: 1};
+  const item = {reply_to: 'm-old', reply_to_author: 'scribe', reply_to_author_history: history, reply_to_excerpt: 'First draft'};
+  const authorHistory = new Map();
+  rememberActorHistory(authorHistory, item);
+  rememberActorHistory(authorHistory, {author_id: 'scribe', author_history: null});
+  assert.equal(replyLine(item, {authorHistory}), 'Replying to Scribe (retired): First draft');
+  assert.equal(item.reply_to, 'm-old');
+  authorHistory.set('scribe', {...history, retired: false, revision: 2});
+  rememberActorHistory(authorHistory, item);
+  assert.equal(replyLine(item, {authorHistory}), 'Replying to scribe: First draft');
+  rememberActorHistory(authorHistory, {...item, reply_to_author_history: {...history, revision: 3}});
+  assert.equal(replyLine(item, {authorHistory}), 'Replying to Scribe (retired): First draft');
 });

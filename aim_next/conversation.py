@@ -617,6 +617,9 @@ class Conversation:
                 "allowed_actions": ["quote", "note.save"], "dossier": self._source_dossier(db, actor, row),
                 "acts": self._source_acts(db, actor, row),
                 **whispers.whisper_fields(row), **self._source_reactions(db, actor, row)}
+        author_history = self._historical_agent(db, row['author_id'])
+        if author_history is not None:
+            result['author_history'] = author_history
         if echo is not None:
             result["edit_echo"] = echo
         self._removal_fields(db, actor, [result])
@@ -698,11 +701,39 @@ class Conversation:
         # The message that reopened or started it is named only to a reader who may see it (whispers.py).
         topic = dict(whispers.redact_topic(db, actor, topic), archived=bool(topic["archived"]), waiting_on=waiting_on, asks=asks, work=work_by_topic(db, waits, actor)[topic["id"]],
                      reader_may_say=self._may_say(db, topic, actor), build=topic["id"] in self._build_topics(db, topic["workspace_id"]))
+        retired_revision = self._retired_label_revision(db, topic)
+        if retired_revision is not None:
+            topic['retired_revision'] = retired_revision
         topic = derived_conversation(topic, asks)
         # D10: the outcome's target, closed, above the conversation; None for an outcome to keep with no target and no checks.
         target = self._outcome_target_line(db, actor, topic["workspace_id"])
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
                 "outcome_target": target, "relevant_versions": {"topic": topic["version"]}, "allowed_actions": ["draft.save", "message.send"]}
+
+    def _view_topic_author_history(self, db, actor, args):
+        topic = self._topic(db, actor, args.get('topic_id'))
+        messages = args.get('message_ids')
+        if not isinstance(messages, list) or not 1 <= len(messages) <= 32:
+            raise Refusal('INVALID_ARGUMENT', 'Name up to 32 visible messages')
+        identities = dict.fromkeys(_identifier(identity, 'message_id') for identity in messages)
+        authors = set()
+        for identity in identities:
+            try:
+                source = self._message_access(db, actor, identity)
+            except Refusal:
+                continue
+            if source['topic_id'] != topic['id']:
+                continue
+            authors.add(source['author_id'])
+            reply = db.execute('SELECT reply_to FROM messages WHERE id=?', (identity,)).fetchone()[0]
+            if reply is not None:
+                try:
+                    authors.add(self._message_access(db, actor, reply)['author_id'])
+                except Refusal:
+                    continue
+        return {'instance_id': self.instance_id, 'topic_id': topic['id'],
+                'items': [{'actor_id': identity, 'history': self._historical_agent(db, identity)}
+                          for identity in sorted(authors)]}
 
     def _view_topic_opening(self, db, actor, args):
         header = self._view_topic(db, actor, args)
@@ -853,6 +884,7 @@ class Conversation:
         else:
             rows = db.execute("SELECT " + columns + " FROM messages m" + parent + " WHERE m.topic_id=:topic AND m.seq" + relation + ":cursor AND " + whispers.VISIBLE + " ORDER BY m.seq " + order + " LIMIT :limit", values).fetchall()
         items, size, last = [], 1024, None
+        histories = {}
         for row in rows[:limit]:
             item = dict(row)
             # A reply says how its parent begins only to a reader who may see the parent.
@@ -870,6 +902,13 @@ class Conversation:
                     item.pop(key)
             else:
                 item["reply_to_withdrawn"] = bool(item["reply_to_withdrawn"])
+            for actor_field, history_field in (('author_id', 'author_history'), ('reply_to_author', 'reply_to_author_history')):
+                identity = item[actor_field]
+                if identity is not None:
+                    if identity not in histories:
+                        histories[identity] = self._historical_agent(db, identity)
+                    if histories[identity] is not None:
+                        item[history_field] = histories[identity]
             item['reply_to_removal'] = (removal_value(db, item['reply_to'])
                                         if item['reply_to'] and not hidden and not item['reply_to_withheld'] else None)
             cover_section = item.pop("reply_cover_section")

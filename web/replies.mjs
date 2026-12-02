@@ -3,6 +3,7 @@
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { linkWords } from './links.mjs';
 import { paintRemoval } from './message-removal.mjs';
+import { retiredName } from './retired-actors.mjs';
 
 const EXCERPT = 60;
 const paintedReplies = new WeakMap();
@@ -13,10 +14,17 @@ function excerpt(item, { parent = null, viewer = null } = {}) {
   return first.length > EXCERPT ? first.slice(0, EXCERPT).trimEnd() + '…' : first;
 }
 
+function parentName(item, context) {
+  const id = item?.reply_to_author;
+  if (!id) return 'an earlier message';
+  const history = context?.authorHistory?.has(id) ? context.authorHistory.get(id) : item.reply_to_author_history;
+  return history?.retired && history.actor_id === id ? retiredName(history) : id;
+}
+
 export function replyLine(item, context) {
   if (!item?.reply_to) return '';
   if (item.reply_cover_section) return `Replying to the cover · ${item.reply_cover_section}`;
-  const prefix = `Replying to ${item.reply_to_author ?? 'an earlier message'}`, words = excerpt(item, context);
+  const prefix = `Replying to ${parentName(item, context)}`, words = excerpt(item, context);
   return words ? `${prefix}: ${words}` : prefix;
 }
 
@@ -24,7 +32,8 @@ export function replyLine(item, context) {
 export function paintReplyLine(line, item, context) {
   const words = item?.reply_to ? excerpt(item, context) : '';
   const section = item?.reply_cover_section;
-  const key = JSON.stringify([item?.reply_to ?? null, item?.reply_to_author ?? null, words, section,
+  const author = parentName(item, context);
+  const key = JSON.stringify([item?.reply_to ?? null, item?.reply_to_author ?? null, author, words, section,
     item?.reply_to_removal?.kind ?? null, item?.reply_to_removal?.at_ms ?? null]);
   if (paintedReplies.get(line) === key) return line;
   paintedReplies.set(line, key);
@@ -32,7 +41,7 @@ export function paintReplyLine(line, item, context) {
   if (!item?.reply_to) return line;
   if (section) { line.textContent = replyLine(item, context); return line; }
   const doc = line.ownerDocument;
-  line.append(`Replying to ${item.reply_to_author ?? 'an earlier message'}`);
+  line.append(`Replying to ${author}`);
   if (words) {
     const original = doc.createElement('span');
     original.className = 'reply-parent-words';
