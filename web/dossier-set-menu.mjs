@@ -125,12 +125,8 @@ export class DossierSetMenu {
     const sources = [...new Set(files.filter(({ id, file }) => file?.attachment.id === id &&
       file.topic_id === topic_id).map(({ file }) => file.source_ref.id))];
     if (!sources.length) return { unavailable: ids, links: [], targets: [] };
-    const answer = await handles.view('topic_messages', { topic_id, message_ids: sources }, 'foreground');
-    if (!session.current()) return null;
-    if (answer.instance_id !== handles.bootstrap.instance_id || answer.items?.some(row => row.topic_id !== topic_id)) {
-      throw Error('The selected files could not be confirmed.');
-    }
-    const messages = new Map(answer.items?.map(row => [row.id, row]));
+    const messages = await this.readFileSources(session, sources);
+    if (!messages || !session.current()) return null;
     const roots = new Map(), links = [], unavailable = [];
     let latestSource = 0;
     for (const { id, file, image } of files) {
@@ -154,6 +150,37 @@ export class DossierSetMenu {
         !Number.isSafeInteger(through) || through < latestSource) throw Error('The file archive boundary could not be confirmed.');
     const targets = [...roots].map(([message_id, revision]) => ({ message_id, revision, through }));
     return { unavailable, links, targets };
+  }
+
+  async readFileSources(session, sources) {
+    const { handles } = session, topic_id = handles.topic.id;
+    const pending = [sources], messages = new Map();
+    while (pending.length) {
+      if (!session.current()) return null;
+      const ids = pending.pop();
+      let answer;
+      try {
+        answer = await handles.view('topic_messages', { topic_id, message_ids: ids }, 'foreground');
+      } catch (error) {
+        if (!session.current()) return null;
+        if ((error?.details?.error?.code ?? error?.code) !== 'VIEW_TOO_LARGE' || ids.length < 2) throw error;
+        // A named read is complete or refused. Keep both halves in selection order.
+        const middle = Math.floor(ids.length / 2);
+        pending.push(ids.slice(middle), ids.slice(0, middle));
+        continue;
+      }
+      if (!session.current()) return null;
+      const requested = new Set(ids);
+      if (answer?.instance_id !== handles.bootstrap.instance_id || answer.next_cursor !== null ||
+          !Array.isArray(answer.items) || answer.items.length !== ids.length) {
+        throw Error('The selected files could not be confirmed.');
+      }
+      for (const item of answer.items) {
+        if (item?.topic_id !== topic_id || !requested.delete(item.id)) throw Error('The selected files could not be confirmed.');
+        messages.set(item.id, item);
+      }
+    }
+    return messages;
   }
 
   fileMenu(session, state, status, focusKey) {

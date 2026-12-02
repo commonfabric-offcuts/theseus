@@ -319,6 +319,8 @@ the same menu on each surface.
   when several selected files belong to it. Core checks the dossier's
   placement revision and clears New through the observed topic boundary
   for those dossiers. The archive batch has one Undo in feed history.
+  If a named source read exceeds Core's response limit, the menu checks the
+  same sources in smaller reads before it takes one archive boundary.
 - **Skills and tools** come from `topic_tools` (the tools linked to this
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).

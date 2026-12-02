@@ -33040,6 +33040,20 @@
    "check": {
     "node": "tests/ui_siderail_menus_863.test.mjs"
    }
+  },
+  {
+   "item": 246,
+   "act": "An oversized selected-file read keeps every source before reading the archive boundary.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "pending.push(ids.slice(middle), ids.slice(0, middle));",
+     "pending.push(ids.slice(0, middle));"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
   }
  ]
 }

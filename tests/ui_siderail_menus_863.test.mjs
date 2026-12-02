@@ -757,7 +757,7 @@ test('246 the selected-files menu confirms three attachments and archives their 
   f.handles.view = async (name, args, readClass) => {
     f.calls.push([name, args, readClass]);
     if (!args.message_ids) return { instance_id: 'instance', items: [{ topic_id: 't-topic', seq: 15 }] };
-    return { instance_id: 'instance', items: args.message_ids.map((id, index) => ({
+    return { instance_id: 'instance', next_cursor: null, items: args.message_ids.map((id, index) => ({
       id, topic_id: 't-topic', seq: index + 1, attachments: [{ id: f.ids[index] }],
       stack_position: { root_id: index < 2 ? 'm-root' : 'm-other', aside_revision: index < 2 ? 1 : 2 },
     })) };
@@ -815,5 +815,46 @@ test('246 a file set accepts 100 distinct targets and refuses 101 before reading
       await f.setMenu.batch({ handles: f.handles, current: () => true }, 'stack.aside', { clear_new: true }, targets, 'archive');
       assert.deepEqual(sent, []);
     }
+  }
+});
+
+test('246 splits an oversized file source read and confirms every source before taking one archive boundary', async t => {
+  shareLinksFrom('http://127.0.0.1:5193');
+  t.after(() => shareLinksFrom(null));
+  for (const retire of [false, true]) {
+    const f = setMenuFixture(5), sources = f.ids.map(id => 'source-' + id);
+    f.selection.section = 'images';
+    f.selection.rowFor = id => ({ railImage: { attachment: { id }, topic_id: 't-topic',
+      source_ref: { kind: 'message', id: sources[f.ids.indexOf(id)] } } });
+    f.handles.view = async (_name, { message_ids }) => {
+      f.calls.push(message_ids ?? 'archive boundary');
+      if (message_ids?.length === 5) throw Object.assign(Error('The named messages cannot fit in one bounded response'), {
+        details: { error: { code: 'VIEW_TOO_LARGE' } },
+      });
+      if (!message_ids) return { instance_id: 'instance', items: [{ topic_id: 't-topic', seq: 20 }] };
+      if (retire) f.selection.version++;
+      return { instance_id: 'instance', next_cursor: null, items: message_ids.map(id => ({
+        id, topic_id: 't-topic', seq: sources.indexOf(id) + 1, attachments: [{ id: f.ids[sources.indexOf(id)] }],
+        stack_position: { root_id: 'm-shared', aside_revision: 3, cover: { stands: 'a'.repeat(28319) } },
+      })) };
+    };
+    f.setMenu.show = (session, items, label) => f.shown.push({ session, items, label });
+    f.setMenu.copy = (_session, links) => f.copied = links;
+    f.setMenu.send = (_handles, op) => f.sent = op.args.targets;
+    await f.setMenu.open(f.row, null);
+    const reads = [sources, sources.slice(0, 2)];
+    if (retire) {
+      assert.deepEqual(f.calls, reads);
+      assert.deepEqual(f.shown, []);
+      continue;
+    }
+    assert.deepEqual(f.calls, [...reads, sources.slice(2), 'archive boundary']);
+    const { items, label } = f.shown[0];
+    assert.equal(label, '5 files selected');
+    assert.deepEqual(items.map(item => item.label), ['Copy links', 'Archive 1 dossier']);
+    items[0].act();
+    assert.deepEqual(f.copied.map(url => new URL(url).searchParams.get('message')), sources);
+    items[1].act();
+    assert.deepEqual(f.sent, [{ message_id: 'm-shared', revision: 3, through: 20 }]);
   }
 });
