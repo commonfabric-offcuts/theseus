@@ -702,6 +702,34 @@ class Conversation:
         return {"instance_id": self.instance_id, "topic": topic, "participants": participants, "summary": summary,
                 "outcome_target": target, "relevant_versions": {"topic": topic["version"]}, "allowed_actions": ["draft.save", "message.send"]}
 
+    def _view_topic_opening(self, db, actor, args):
+        header = self._view_topic(db, actor, args)
+        topic = header["topic"]
+        if topic["kind"] != "topic":
+            raise Refusal("INVALID_ARGUMENT", "Opening snapshots require a canonical topic")
+        topic_id = topic["id"]
+        answer = {
+            "instance_id": self.instance_id,
+            "topic_id": topic_id,
+            "header": header,
+            "feed": self._view_topic_dossiers(db, actor, args),
+            "topic_changes": self._view_changes(db, actor, {"scope": {"kind": "topic", "id": topic_id}}),
+            "actor_changes": self._view_changes(db, actor, {"scope": {"kind": "actor", "id": actor}}),
+            "editor": None,
+        }
+        left = LIMITS["summary_utf8_bytes"] - len(_json(plain(answer)).encode("utf-8"))
+        if left < 0:
+            raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+        try:
+            answer["editor"] = self._view_editor_state(db, actor, {
+                "source_ref": {"kind": "topic", "id": topic_id},
+                "topic_id": topic_id, "limit": 20, "unsent": True,
+            }, submission_budget=left + len("null"))
+        except Refusal as exc:
+            if exc.code != "VIEW_TOO_LARGE":
+                raise
+        return answer
+
     def _view_topic_dossier_counts(self, db, actor, args):
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))

@@ -48,6 +48,7 @@ import { TopicViews, followEdits } from './topic-views.mjs';
 import { visitNewFor, paintVisitNew } from './visit-new.mjs';
 import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
+import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readTopicList, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
@@ -1270,12 +1271,13 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // More keeps its existing landing rule. A card no longer drawn hands the hold
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
+let savedDossierHold = null, readingGesture = 0;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-  document.addEventListener(kind, () => { listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
+  document.addEventListener(kind, () => { readingGesture++; savedDossierHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
 }
 function actedListCard(mark) {
   if (!mark || mark.list !== $('messages') || mark.views !== views) return null;
@@ -1483,6 +1485,25 @@ function keepListAnchor(paint, act = null, revised = []) {
 
     // Nested stack arrangements belong to the same repaint and the same hold.
     if (anchorDepth || anchorActing && !act) return paint();
+    const landing = act ? null : savedDossierHold;
+    if (landing) {
+      const anchor = dossierSection(landing.root);
+      if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && anchor?.isConnected) {
+        anchorDepth++;
+        try { return paint(); }
+        finally {
+          anchorDepth--;
+          const held = savedDossierHold === landing && dossierSection(landing.root);
+          if (held) {
+            const delta = holdRoom(list, held, landing.offset, undefined, true, true);
+            if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
+            landing.y = window.scrollY;
+            rememberListAnchor();
+          }
+        }
+      }
+      savedDossierHold = null;
+    }
     // A new paint starts from the current place, never a previous hold's top.
     anchorHold = null;
     const saved = captureListAnchor();
@@ -1614,7 +1635,8 @@ function watchListAnchor() {
 // sheet's --hold-room, aim.css), at the list's top for a card, or at the
 // list's end for a hold below it. The
 // next hold gives that room back, and keeps only what it needs.
-function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false) {
+function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect().top, acted = false, retainRoom = false) {
+  const previous = retainRoom ? roomy : null;
   const keep = (room, side, value) => {
     const before = room.style.getPropertyValue(side), priority = room.style.getPropertyPriority(side);
     room.style.setProperty(side, value);
@@ -1624,6 +1646,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
           room.style.getPropertyPriority(side) !== installedPriority) return;
       if (before) room.style.setProperty(side, before, priority);
       else room.style.removeProperty(side);
+      if (previous) { roomy = previous; previous(); }
     };
     roomy = release;
   };
@@ -3024,7 +3047,9 @@ async function replyToChoice(row, opener) {
 }
 // Reply and the first body click open a message's own composer. A second
 // click opens the Reader with that same registered writing.
+let holdCardReplyRestores = false;
 function syncCardReplies() {
+  if (holdCardReplyRestores) return;
   cardReplies?.sync(feedMessages().values(), id => { const entry = messageEntries.get(id); return entry && opened(entry); });
 }
 async function openMessageReader(id, card) {
@@ -3963,7 +3988,7 @@ async function unreadDossier(wanted) {
   if (!openDossierPage(paging, access) || source.topic_id !== topic.id) return null;
   return source.dossier?.root_id ?? null;
 }
-async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal = false } = {}) {
+async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal = false, keepSaved = false } = {}) {
   if (!root) return false;
   if (!(dossierSection(root) || reveal && views.messages.has(root)) || wanted && !views.messages.has(wanted)) {
     try {
@@ -3982,6 +4007,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
   window.scrollBy({ top: holdRoom(list, anchor, top, undefined, true), behavior: 'instant' });
+  if (keepSaved) savedDossierHold = { root, offset: top, y: window.scrollY, serial: landingSerial };
   rememberListAnchor(true);
   return true;
 }
@@ -4304,8 +4330,8 @@ async function checkInlineAvailability(read, current) {
     }
   }
 }
-async function initializeInlineComposer() {
-  try { await registry.initializeInline(topic); }
+async function initializeInlineComposer(openingState = null) {
+  try { await registry.initializeInline(topic, openingState); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
   catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retryInline); return; }
@@ -4607,7 +4633,12 @@ async function initialize() {
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
   const cachedRun = shell.cachedRun;
-  try { bootstrap = await api.bootstrap(); }
+  const preparedOpening = shell.claimOpening(thisRun, shell.begun, token);
+  try {
+    const preparedBootstrap = await preparedOpening?.bootstrap;
+    bootstrap = preparedBootstrap ?? await api.bootstrap();
+    if (preparedBootstrap) api.adoptReadFormats(preparedBootstrap);
+  }
   catch (error) {
     if (sessionRefused(error)) {
       if (!shell.inPlaceRun) throw error;
@@ -4700,6 +4731,7 @@ async function initialize() {
     if (list === 'addressable-names') refreshMembers();
   });
   let route = parseRoute(new URL(location.href));
+  const openingId = openingTopic(route);
   const arrivalNavigation = landingSerial, quotedNotebook = notebookQuoteRoute(route);
   if(route.page && !quotedNotebook) {
     try {
@@ -4713,12 +4745,11 @@ async function initialize() {
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
     return;
   }
-  // Keep the existing early color read independent of topic confirmation.
   if (!colors) {
     colors = new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => registry?.runtime.current ?? bootstrap.authority });
     colors.listen(paintAgentColors);
   }
-  const colorsRead = colors.load('foreground').catch(() => {});
+  const colorsRead = openingId ? null : colors.load('foreground').catch(() => {});
   if (!quotedNotebook && topicLinkNeedsLookup(route)) {
     try { route = await resolveTopicLink(route, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id }) ?? route; }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
@@ -4750,9 +4781,12 @@ async function initialize() {
     route = { kind: 'topic', id: topicId };
     shell.rename(route, location.hash);
   }
-  // The saved feed position precedes topic, messages and Notebook startup reads.
-  const checkpoint = await initialViews({ api, bootstrap, topicId, load: async () => {} });
-  const actorCheckpoint = await actorBaseline({ api, bootstrap });
+  const opening = openingId === topicId && !notebookReturning() ?
+    (await preparedOpening?.snapshot(bootstrap)) ?? await readTopicOpening(api, bootstrap, topicId) : null;
+  if (retired) return;
+  // Both saved checkpoints precede the separate view reads on other routes.
+  const checkpoint = opening ? opening.checkpoint : await initialViews({ api, bootstrap, topicId, load: async () => {} });
+  const actorCheckpoint = opening ? opening.actorCheckpoint : await actorBaseline({ api, bootstrap });
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
   views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => stackFeed?.shelf?.refresh() });
@@ -4775,7 +4809,7 @@ async function initialize() {
     read: (name, args) => api.view(name, args, { readClass: 'background' }).then(answer => checkedView(answer, bootstrap.instance_id)),
     current: () => views === headViews && !registry?.disposed && !topicUnavailable && !authorityReviewPending(),
     changed: () => keepListAnchor(() => paintViews('messages')) });
-  const result = validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
+  const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
@@ -4801,12 +4835,15 @@ async function initialize() {
   const journalRead = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor });
   let messageAnswer, memoryAnswer, workspace;
   try {
-    [messageAnswer, memoryAnswer, , journal, workspace, , outcomeMembers] = await Promise.all([
+    if (opening) {
+      messageAnswer = opening.feed;
+      journal = await journalRead;
+    } else [messageAnswer, memoryAnswer, , journal, workspace, , outcomeMembers] = await Promise.all([
       (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId }) :
         api.view('topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
         .then(answer => checkedView(answer, bootstrap.instance_id)),
       api.view('memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
-      colorsRead,
+      colorsRead ?? colors.load('foreground').catch(() => {}),
       journalRead,
       api.view('workspace', { workspace_id: topic.workspace_id }).then(answer => validate(answer).workspace).catch(() => null),
       wakeLights.load(),
@@ -4818,11 +4855,13 @@ async function initialize() {
     journalRead.then(opened => opened.close()).catch(() => {});
     throw error;
   }
-  try {
+  const paintWorkspace = workspace => {
+    if (!workspace) { $('workspace-name').textContent = topic.workspace_id; return; }
     $('workspace-name').hidden=false;$('workspace-name').textContent = workspace.title;enableNewTopic(workspace.id);here.title = workspace.title;
     // A reached, archived or completed outcome's messages are kept to read: none offers Edit. Read in the background; Core
     // refuses an edit there anyway. Archived or completed (item 404), the header says so, with Bring back for its owner.
     const readKept = () => api.view('outcome_light', { workspace_id: workspace.id }, { readClass: 'background' }).then(answer => {
+      if (retired) return;
       const light = checkedView(answer, bootstrap.instance_id);
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
@@ -4841,7 +4880,8 @@ async function initialize() {
       } : null);
     });
     readKept().catch(() => {});
-  } catch { $('workspace-name').textContent = topic.workspace_id; }
+  };
+  paintWorkspace(workspace);
   // Those who can be added: the outcome's team, or everyone when the team cannot be read.
   participantsPanel = new PeoplePanel({ host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     candidates: () => outcomeMembers ? outcomeMembers.filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })) : directoryPeople,
@@ -4874,10 +4914,11 @@ async function initialize() {
   // verified bytes, read through the message that carries it.
   const topicImages = async editor => checkedView(await registry.cleanup.list(options => api.view('topic_images', { topic_id: editor.context.topicId }, options)), bootstrap.instance_id);
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
+  const composerNotebook = { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
+    pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) };
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id,
-    notebook: { api, bootstrap, mayWrite: memoryAnswer.reader_may_write === true, open: (id, options) => openNotebook(id, options),
-      pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
+    notebook: composerNotebook,
     search: {
       scopeName: () => here.title,
       read: (...args) => readPencilSearch(topic.workspace_id, ...args),
@@ -5002,6 +5043,7 @@ async function initialize() {
   mentionNotices = new MentionNotices({ host: $('page-notices'), api, instanceId: bootstrap.instance_id,
     authority: () => registry.runtime.current, current: () => !retired && !registry.disposed && !authorityReviewPending() });
   cardReplies = new CardReplies({ template: $('inline-composer'), registry, topic: () => topic,
+    mount: paint => savedDossierHold ? keepListAnchor(paint) : paint(),
     callbacks: { ...inline.callbacks, notebook: null, recipientsPainted: null, retry: retryCard,
       sent: (result, current) => landOnMessage(result.receipt.result.message_id, ++landingSerial, current) }, offer: offerAuthor, discover, say: status,
     changed: id => {
@@ -5224,14 +5266,16 @@ async function initialize() {
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread && !hasSavedPlace &&
     !notebookReturning() ? $('messages') : null;
+  holdCardReplyRestores = Boolean(earlyFeed);
   try {
     if (earlyFeed) {
       // Paint the admitted first window while the composer checks saved writing.
       earlyFeed.inert = true;
       admitDossierPage(messageAnswer, dossierPaging, true);
     }
-    await initializeInlineComposer();
+    await initializeInlineComposer(opening?.editor);
   } finally {
+    holdCardReplyRestores = false;
     if (earlyFeed) earlyFeed.inert = false;
   }
   if (retired) return;
@@ -5306,7 +5350,7 @@ async function initialize() {
   if (earlyFeed) stackFeed?.arrange(); // Mount the feed's rail shelf at the usual point.
   else if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
-  views.memoryPage(memoryAnswer, { initial: true });
+  if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
   // What is drawn above the messages after they paint, in their column: the
   // marks line ("1 marked unread · Read it") and, on a conversation page, its
   // Show row and header, which land with the conversation's first read. The
@@ -5316,12 +5360,44 @@ async function initialize() {
   // card the page has already counted.
   const initialLanding = async () => {
     if (!dossierPaging || anchored || pageAnchor || route.act || atUnread || notebookReturning()) return;
-    if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset)) return;
+    const gesture = readingGesture, landing = landingSerial;
+    const current = () => !retired && !topicUnavailable && gesture === readingGesture && landing === landingSerial;
+    if (hasSavedPlace && await landAtDossierHeader(place.root, place.offset, null, { current, keepSaved: true })) return;
+    if (hasSavedPlace && !current()) return;
     if (messageAnswer.oldest_unread)
       await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id);
   };
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
   document.body.dataset.ready = 'true'; enableFreshness(checkpoint, actorCheckpoint);
+  if (opening) {
+    const cancel = new AbortController(), access = listAccessEpoch;
+    const current = () => !cancel.signal.aborted && !retired && !registry.disposed && !topicUnavailable &&
+      !authorityReviewPending() && listAccessEpoch === access;
+    window.addEventListener('pagehide', () => cancel.abort(), { once: true });
+    const optional = { view: (name, args) => api.view(name, args, {
+      signal: cancel.signal, readClass: 'background', whileBusy: current,
+    }) };
+    // These reads can make their own controls useful after the first card.
+    // Use one optional request at a time and stop with its page.
+    run(async () => {
+      const memory = await optional.view('memory_items', { owner_scope: views.scope, limit: 20 })
+        .then(answer => checkedView(answer, bootstrap.instance_id)).catch(() => null);
+      if (!current()) return;
+      if (memory) {
+        composerNotebook.mayWrite = memory.reader_may_write === true;
+        if (!views.memoryTail) keepListAnchor(() => views.memoryPage(memory, { initial: true }));
+        inline.paintStatus();
+      }
+      const workspace = await optional.view('workspace', { workspace_id: topic.workspace_id })
+        .then(answer => validate(answer).workspace).catch(() => null);
+      if (!current()) return;
+      keepListAnchor(() => paintWorkspace(workspace));
+      await refreshMembers(optional);
+      if (!current()) return;
+      await colors.load().catch(() => {});
+      if (current()) await wakeLights.load();
+    });
+  }
   // The rails beside the page read through this run from now on (rails.mjs).
   readyRails(topic.workspace_id, { topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
@@ -5447,11 +5523,11 @@ async function setPresence(kind, target, field, revision, args) {
 // read that fails (busy, offline) keeps the team the page had; only a refusal
 // to list it says the reader can no longer know who is in it.
 let membersRead = null;
-function refreshMembers() {
+function refreshMembers(memberApi = api) {
   if (!topic) return null;
-  membersRead ??= readMembers(api, bootstrap.instance_id, topic.workspace_id)
+  membersRead ??= readMembers(memberApi, bootstrap.instance_id, topic.workspace_id)
     .catch(error => error.details?.error?.code === 'FORBIDDEN' ? null : outcomeMembers)
-    .then(members => { outcomeMembers = members; if (views?.participants) paintParticipants(topic, views.participants); })
+    .then(members => { if (!retired) { outcomeMembers = members; if (views?.participants) paintParticipants(topic, views.participants); } })
     .finally(() => { membersRead = null; });
   return membersRead;
 }

@@ -12,9 +12,55 @@ from unittest import mock
 
 import reader_fixture as fixtures
 from tests.historical_fixture import post_fields
+from aim_next.contract import LIMITS, _json
 
 
 class TopicReadingCase(fixtures.ReaderCase):
+    def test_topic_opening_reuses_ordinary_views_and_refuses_unreadable_scope(self):
+        roots = [self.post("Dossier %s" % number) for number in range(10)]
+        for number in range(4):
+            self.post("Reply %s" % number, actor="owner", reply_to=roots[-1])
+        self.participation("other-reader", True)
+        secret = self.post("Only for agent-b", actor="other-reader", addressees=["agent-b"], whisper=True)
+        args = {"topic_id": "t1"}
+        editor_args = dict(args, source_ref={"kind": "topic", "id": "t1"}, limit=20, unsent=True)
+        self.committed(self.command("draft.save", dict(
+            args, source_ref=editor_args["source_ref"], generation="opening-draft", body="My topic draft",
+            attachments=[], quotes=[], addressees=[]), target={"draft_id": "topic-draft"},
+            expected={"draft_revision": 0}))
+        view = lambda name, query: self.store.view("owner", name, query)
+        opening = view("topic_opening", args)
+        self.assertNotIn("error", opening, opening)
+        self.assertEqual(opening["header"], view("topic", args))
+        self.assertEqual(opening["feed"], view("topic_dossiers", args))
+        self.assertEqual(opening["editor"], view("editor_state", editor_args))
+        self.assertEqual(opening["editor"]["draft"]["body"], "My topic draft")
+        self.assertEqual(len(opening["feed"]["dossiers"]), 8)
+        self.assertIsNotNone(opening["feed"]["next_cursor"])
+        self.assertNotIn(secret, _json(opening))
+        for field, scope in (("topic_changes", {"kind": "topic", "id": "t1"}),
+                             ("actor_changes", {"kind": "actor", "id": "owner"})):
+            self.assertEqual(opening[field], view("changes", {"scope": scope}))
+        self.assertEqual(opening["topic_changes"]["checkpoint"]["after_seq"],
+                         opening["actor_changes"]["checkpoint"]["after_seq"])
+        self.assertEqual(set(self.store.view("outsider", "topic_opening", args)), {"instance_id", "error"})
+        self.assertEqual(self.store.view("outsider", "topic_opening", args)["error"]["code"], "FORBIDDEN")
+        bad = view("topic_opening", dict(args, actor="agent-a"))
+        self.assertEqual(bad["error"]["code"], "INVALID_ARGUMENT")
+        self.assertNotIn("editor", bad)
+
+        # The optional editor falls away before any other view is truncated.
+        self.assertLessEqual(len(_json(opening).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+        self.committed(self.command("draft.save", dict(
+            args, source_ref=editor_args["source_ref"], generation="opening-draft", body="é" * LIMITS["summary_utf8_bytes"],
+            attachments=[], quotes=[], addressees=[]), target={"draft_id": "topic-draft"},
+            expected={"draft_revision": 1}))
+        bounded = view("topic_opening", args)
+        self.assertIsNone(bounded["editor"])
+        self.assertEqual(bounded["feed"], view("topic_dossiers", args))
+        self.assertGreater(len(view("editor_state", editor_args)["draft"]["body"].encode("utf-8")), LIMITS["summary_utf8_bytes"])
+        self.assertLessEqual(len(_json(bounded).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+
     def post(self, body="Words", actor="agent-a", **args):
         return self.committed(self.command("message.post", post_fields(self, actor, dict({"body": body}, **args)), target={"topic_id": "t1"}, actor=actor))["message_id"]
 

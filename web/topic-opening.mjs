@@ -1,0 +1,45 @@
+import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
+import { topicLinkNeedsLookup } from './topic-link-route.mjs';
+
+export function openingTopic(route) {
+  return route?.kind === 'topic' && !topicLinkNeedsLookup(route) &&
+    Object.keys(route).every(key => ['kind', 'id', 'at'].includes(key)) ? route.id : null;
+}
+
+export async function readTopicOpening(api, bootstrap, topicId, options) {
+  if (!topicId || !supportsAdmission(bootstrap)) return null;
+  let answer;
+  try {
+    answer = checkedView(await api.view('topic_opening', { topic_id: topicId }, options), bootstrap.instance_id);
+  } catch (error) {
+    // An earlier server, unsupported topic kind or full page can still open
+    // through the ordinary reads. An access refusal follows the page's guard.
+    const code = error.details?.error?.code ?? error.code;
+    if (['UNKNOWN_VIEW', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE', 'INVALID_FRESHNESS_VIEW'].includes(code)) return null;
+    throw error;
+  }
+  return confirmTopicOpening(answer, bootstrap, topicId);
+}
+
+export function confirmTopicOpening(answer, bootstrap, topicId) {
+  try {
+    checkedView(answer, bootstrap.instance_id);
+    const header = checkedView(answer.header, bootstrap.instance_id);
+    const feed = checkedView(answer.feed, bootstrap.instance_id);
+    const checkpoint = scopedChangesPage(answer.topic_changes, bootstrap, { kind: 'topic', id: topicId });
+    const actor = scopedChangesPage(answer.actor_changes, bootstrap, { kind: 'actor', id: bootstrap.actor });
+    if (answer.topic_id !== topicId || header.topic?.id !== topicId || header.topic.kind !== 'topic' ||
+        typeof header.topic.workspace_id !== 'string' || header.summary?.topic_id !== topicId ||
+        !Array.isArray(header.participants) || feed.topic_id !== topicId ||
+        !Array.isArray(feed.dossiers) || feed.dossiers.length > 8 || !Array.isArray(feed.items) || feed.items.length > 24 ||
+        feed.items.some(item => item?.topic_id !== topicId) ||
+        header.topic.version !== checkpoint.covered_versions.topic ||
+        header.topic.version !== feed.relevant_versions?.topic || checkpoint.checkpoint.after_seq !== actor.checkpoint.after_seq) return null;
+    const editor = answer.editor;
+    if (editor !== null && (editor?.instance_id !== bootstrap.instance_id || editor.source_ref?.kind !== 'topic' ||
+        editor.source_ref.id !== topicId || editor.destination?.topic_id !== topicId)) return null;
+    return { header, feed, checkpoint: checkpoint.checkpoint, actorCheckpoint: actor.checkpoint, editor };
+  } catch {
+    return null;
+  }
+}

@@ -350,7 +350,7 @@ class Drafts:
     # list however many went. through is the last seq this read could see, so
     # once every page is read, a reply whose prepare answered a seq up to it
     # and that is not listed is recorded sent (docs/replies-in-doubt.md).
-    def _view_submissions(self, db, actor, args):
+    def _view_submissions(self, db, actor, args, *, byte_budget=None):
         limit = _page_size(args)
         unsent = args.get("unsent", False)
         if not isinstance(unsent, bool):
@@ -380,13 +380,21 @@ class Drafts:
             # with its words and whether they went back into the writing: a
             # page keeps them in reach on their lines (item 548), after a
             # reload and on another device too.
-            page["aside"] = [dict(json.loads(row["snapshot"]), restored=bool(row["restored"])) for row in db.execute(
+            page["aside"] = []
+            used = len(_json(page).encode("utf-8")) if byte_budget is not None else 0
+            for row in db.execute(
                 "SELECT s.snapshot,json_extract(" + ASIDE_LATEST + ",'$.result.restored') AS restored FROM submissions s"
                 " LEFT JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id WHERE " + writing +
-                " AND " + NOT_SENT + " AND " + ASIDE + " ORDER BY s.seq", writing_values)]
+                    " AND " + NOT_SENT + " AND " + ASIDE + " ORDER BY s.seq", writing_values):
+                item = dict(json.loads(row["snapshot"]), restored=bool(row["restored"]))
+                if byte_budget is not None:
+                    used += len(_json(item).encode("utf-8")) + bool(page["aside"])
+                    if used > byte_budget:
+                        raise Refusal("VIEW_TOO_LARGE", "The editor's submissions do not fit in this projection")
+                page["aside"].append(item)
         return page
 
-    def _view_editor_state(self, db, actor, args):
+    def _view_editor_state(self, db, actor, args, *, submission_budget=None):
         key = _source_key(args.get("source_ref"))
         topic_composition = _topic_composition(args["source_ref"], args.get("topic_id"))
         note_only = args["source_ref"]["kind"] != "new_topic" and args.get("topic_id") is None
@@ -410,7 +418,8 @@ class Drafts:
                 if exc.code != "FORBIDDEN":
                     raise
                 destination_available = False
-        submissions = {"instance_id": self.instance_id, "items": [], "next_cursor": None} if note_only else self._view_submissions(db, actor, args)
+        submissions = ({"instance_id": self.instance_id, "items": [], "next_cursor": None} if note_only
+                       else self._view_submissions(db, actor, args, byte_budget=submission_budget))
         # A message the person can mark carries its mark; any other source has none.
         mark = self._mark_state(db, actor, args["source_ref"]["id"]) if source_available and args["source_ref"]["kind"] == "message" else None
         return {"instance_id": self.instance_id, "source_ref": args["source_ref"], "destination": {"topic_id": args.get("topic_id")},
