@@ -40,6 +40,7 @@ KEYS = {
 }
 # A command run with the item and the release once a release is live, for the seat's own bookkeeping.
 OPTIONAL = {'on_live': 'a command run as: on_live ITEM "live RELEASE"',
+            'cleanup_root': 'the landing seat work directory for declared released copies',
             'rehearsal_topic': "restrict the rehearsal's search for the newest readable root to this topic"}
 
 

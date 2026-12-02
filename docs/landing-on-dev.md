@@ -35,6 +35,26 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+## Released work copies
+
+Set `cleanup_root` to the build-master seat’s work directory. In each
+`SPEC.json`, declare the seat’s own source and control checkout paths with
+their registered heads in `cleanup.worktrees`. Entries have `path` and
+`head` fields. List any separate evidence directories in `cleanup.evidence`.
+Paths are relative to that seat’s work directory. The landing kit already
+removes its carry checkout after publication.
+
+The final publication step verifies the item’s release record through the
+bound CLI. It removes the declared clean checkouts and prunes the registrations
+in live. It keeps the newest two deployments’ evidence and removes expired
+declared evidence and disposable landing attempts. Release records, backups
+and the small landing specifications stay available.
+
+The seat’s `.released-work.jsonl` records free bytes and registered worktree
+counts after each cleanup. Use the most recent sample for each of ten
+consecutive releases to check disk use. Inspect the retained paths when a
+declared checkout has changed.
+
 ## Start a detached landing
 
 Use the launcher from the seat's checkout with the same Dev configuration.

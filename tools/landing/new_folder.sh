@@ -14,7 +14,8 @@ mkdir -p "$F" || exit 2
 /usr/bin/python3 -I - "$F/SPEC.json" "$ITEM" "$(cfg worktrees)/$(cfg seat)-land-$ITEM" "$(cfg guard)" <<'PY' || exit 2
 import json, sys
 path, item, wt, guard = sys.argv[1:5]
-spec = {'items': [int(item)], 'wt': wt, 'guard': guard, 'kind': 'ordinary', 'execution_changes': []}
+spec = {'items': [int(item)], 'wt': wt, 'guard': guard, 'kind': 'ordinary', 'execution_changes': [],
+        'cleanup': {'worktrees': [], 'evidence': []}}
 spec.update({k: None for k in ('piece', 'topic', 'release', 'title', 'review', 'review_head', 'approved_head', 'pr')})
 open(path, 'w').write(json.dumps(spec, indent=1) + '\n')
 PY
