@@ -33,8 +33,10 @@ scheduling checks and catch up when visible again.
 When the server offers it (`transport.live` in `/api/bootstrap`, version 2), the
 page keeps one WebSocket open to `/api/live`. A browser cannot set an
 Authorization header on a WebSocket, so the page offers two subprotocols,
-`theseus-live.v1` and `bearer.<session token>`; the server requires the page's
-own Origin and that token, and answers with `theseus-live.v1` alone. It is a
+`theseus-live.v1` and `bearer.<session token>`. The server requires the page's
+Origin and answers with `theseus-live.v1` alone. The Mac sends the local
+bearer. The people listener requires a valid session cookie and its bearer.
+It is a
 WebSocket rather than a streamed response because a browser holds only six HTTP
 connections per host: with a streamed response in each of six open pages, no
 page could read at all. WebSockets are kept apart from those six.
@@ -49,6 +51,10 @@ Create, rename, end, access and personal ordering changes advance that key in
 their transaction; ordinary messages do not. Pages use a changed key to reread
 the list, including a rename elsewhere, without rereading it for every commit.
 Old stores begin at `"0"`; this uses existing metadata and needs no migration.
+Each people stream checks the session and reads the person's key in the same
+snapshot on every wake. Sign-out, passkey revocation, switch-off and expiry
+end that stream. A busy database or authority pauses sending until the next
+check succeeds. A stream's own traffic does not extend its idle lifetime.
 The stream names no records: the page reads the open topic's changes through
 the usual views, and what is red is what every page may read already, so the
 stream adds no new way to see anything.
@@ -85,9 +91,9 @@ ways resets the back-off, so a later ending backs off from one second again;
 one that ends or closes soon after only its first number keeps counting. A
 quiet instance announces nothing after the first number, so the thirty seconds
 keep a healthy idle socket that drops from being counted as broken. A server without a native watch offers no stream and refuses one with
-`LIVE_UNAVAILABLE`, after the same Origin and session checks as any stream. The
-server holds at most eight streams; a ninth is refused `SERVER_BUSY` and retried
-with the same back-off.
+`LIVE_UNAVAILABLE`, after the same Origin and session checks as any stream. Both
+listeners share sixteen stream slots. A seventeenth request is refused with
+`SERVER_BUSY` and retried with the same back-off.
 
 Every page reloads the topic and outcome lists it shows after each commit, the
 new-topic and new-outcome pages included. When the stream comes back it reloads
