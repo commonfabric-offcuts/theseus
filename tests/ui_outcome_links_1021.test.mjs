@@ -106,3 +106,13 @@ test('1021 adding an equivalent address updates its kept identity, and stale rem
   await links.write(handles,{url:'https://example.test/work',title:'New'});assert.equal(sent.args.url,kept.url);assert.equal(sent.expected.link_revision,3);
   await links.write(handles,{url:'https://example.test/work',title:'Old',revision:0},true);assert.equal(sent.args.url,kept.url);assert.equal(sent.expected.link_revision,0);assert.equal(sent.args.removed,true);
 });
+
+test('saved-link marks follow the latest equivalent address and a removed winner hides its aliases', () => {
+  const initial = { ...row(1, 'https://example.test/work'), ms: 10, tags: [{ key: 'first' }] };
+  const alias = { ...row(2, 'https://example.test/guide/%2e./work'), ms: 10, tags: [{ key: 'second' }] };
+  const previews = [row(3, 'https://preview.test/'), row(4, initial.url)];
+  const visible = outcomeLinks(previews, [initial, alias]);
+  assert.equal(visible.find(link => link.seq === 2).tags[0].key, 'second');
+  assert.equal(visible.find(link => link.url === 'https://preview.test/').tags, undefined);
+  assert.equal(outcomeLinks(previews, [initial, { ...alias, removed: true }]).length, 1);
+});

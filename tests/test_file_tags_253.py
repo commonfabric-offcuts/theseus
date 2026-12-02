@@ -4,6 +4,7 @@ from pathlib import Path
 
 from aim_next import media_removal
 from aim_next.migrations import MigrationError, migrate
+from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
 import test_media
 
@@ -121,6 +122,7 @@ class FileTagsCase(ReaderCase):
         up = migrate(self.path, "test-instance", self.binding, "87")
         self.assertEqual(up["schema_version"], "87")
         self.assertEqual(self.sql("SELECT topic_id FROM message_file_carriers"), [("t1",)])
+        migrate(self.path, "test-instance", self.binding, SCHEMA_VERSION)
         self.committed(self.tag())
         self.committed(self.tag(revision=1, applied=False))
         with self.assertRaises(MigrationError) as blocked:
