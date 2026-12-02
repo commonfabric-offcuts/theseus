@@ -4781,6 +4781,7 @@ async function initialize() {
     route = { kind: 'topic', id: topicId };
     shell.rename(route, location.hash);
   }
+  // The saved feed position precedes topic, messages and Notebook startup reads.
   const opening = openingId === topicId && !notebookReturning() ?
     (await preparedOpening?.snapshot(bootstrap)) ?? await readTopicOpening(api, bootstrap, topicId) : null;
   if (retired) return;
@@ -4914,11 +4915,10 @@ async function initialize() {
   // verified bytes, read through the message that carries it.
   const topicImages = async editor => checkedView(await registry.cleanup.list(options => api.view('topic_images', { topic_id: editor.context.topicId }, options)), bootstrap.instance_id);
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
-  const composerNotebook = { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
-    pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) };
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id,
-    notebook: composerNotebook,
+    notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
+      pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
     search: {
       scopeName: () => here.title,
       read: (...args) => readPencilSearch(topic.workspace_id, ...args),
@@ -5384,7 +5384,7 @@ async function initialize() {
         .then(answer => checkedView(answer, bootstrap.instance_id)).catch(() => null);
       if (!current()) return;
       if (memory) {
-        composerNotebook.mayWrite = memory.reader_may_write === true;
+        inline.callbacks.notebook.mayWrite = memory.reader_may_write === true;
         if (!views.memoryTail) keepListAnchor(() => views.memoryPage(memory, { initial: true }));
         inline.paintStatus();
       }

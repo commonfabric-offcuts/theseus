@@ -32,11 +32,13 @@ export function replyNeedsWide(field, draft, win = window) {
 // Independent DOM adapters, one per message. All durable writing, uploads,
 // uncertain sends and recovery still belong to the page's EditorRegistry.
 export class CardReplies {
-  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount = paint => paint() }) {
-    Object.assign(this, { template: template.cloneNode(true), registry, topic, callbacks, offer, discover, say, changed, mount });
+  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount }) {
+    Object.assign(this, { template: template.cloneNode(true), registry, topic, callbacks, offer, discover, say, changed });
+    if (mount) this.mount = mount;
     this.rows = new Map(); this.closed = new Set(); this.loads = new Map(); this.queue = new Map(); this.loading = 0;
     this.readerHandoffs = new WeakMap();
   }
+  mount(paint) { return paint(); }
   surface(p) { return this.rows.get(p?.source?.source_ref?.id)?.ui; }
   retire(id) {
     this.loads.delete(id); this.queue.delete(id);
