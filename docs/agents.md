@@ -649,3 +649,16 @@ agent's latest hosted turn even if the outcome changed coordinators.
 
 The owner Signal is addressed to the reserved human Tony identity. Agent
 role assignments leave that recipient fixed.
+
+## Acting for a person
+
+Schema 84 records an outcome, the human principal, and the agent writer in
+`delegation_grants`. The grant keeps when it was recorded and, when revoked,
+the time it ended. Messages, operations, pipeline events, and stage entries
+have an optional `writer_id` for delegated work. Their existing actor fields
+keep the person the act is attributed to. For previous and direct acts, a null
+writer means the attributed actor wrote the record.
+
+Version 84 can step back to 83 until it records a grant or a non-null writer
+on a message, operation, event or stage entry. A revoked grant still holds
+rollback. The schema step adds storage without rewriting existing acts.

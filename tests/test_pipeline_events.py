@@ -283,7 +283,7 @@ class PipelineEventsCase(PipelineCase):
         self.assertEqual(self.sql("SELECT * FROM operations ORDER BY rowid"), migrated_receipts)
         # Exercise the current runtime only after applying any later steps.
         migrate(self.path, "test-instance", self.binding)
-        self.assertEqual(self.sql("SELECT * FROM operations ORDER BY rowid"), migrated_receipts)
+        self.assertEqual(self.sql("SELECT * FROM operations ORDER BY rowid"), [(*receipt, None) for receipt in migrated_receipts])
         self.assertEqual(self.window(include_commands=True)["items"], [])
 
         with patch("aim_next.delivery._now_ms", return_value=200):
