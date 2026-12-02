@@ -155,6 +155,7 @@ import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
+import { endPeopleSession, personAccount } from './person-account.mjs';
 import { showLine, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
@@ -788,7 +789,7 @@ function noteRead() {
     if (source.author !== bootstrap.actor) { readThrough.seen(topic.id, source.seq, source.seq); openedHere(source.source_ref.id); }
     return;
   }
-  if (!laidOut) return;
+  if (!laidOut || $('messages').dataset.openingLink) return;
   const shown = new Set(), arrivals = [];
   for (const entry of seenEntries.values()) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
@@ -4765,6 +4766,10 @@ async function initialize() {
     run(() => healthLight.load());
   }
   $('instance-label').textContent = `${bootstrap.actor} · ${bootstrap.instance_id}`;
+  personAccount($('instance-label'), bootstrap.person, async () => {
+    await endPeopleSession(api);
+    location.replace('/');
+  });
   guide.offer($('instance-label'));
   refreshDirectory();
   document.addEventListener('focusin', event => {
@@ -4807,6 +4812,7 @@ async function initialize() {
   const anchored = route.kind === 'topic' ? route.message ?? null : null;
   const anchoredLand = route.land, anchoredDossier = anchoredLand === 'dossier';
   const menuArrival = route.act ? { ...route } : null;
+  const openingPeopleLink = Boolean(bootstrap.person && anchored && !anchoredLand && !menuArrival);
   // So does a Notebook page's link, the page and perhaps its revision.
   const pageAnchor = route.kind === 'topic' && route.page ? { id: route.page, revision: route.revision ?? null } : null;
   // A topic's unread count opens it at its oldest unread message (item 613).
@@ -4815,7 +4821,10 @@ async function initialize() {
     const linked = checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } }, { readClass: 'foreground' }), bootstrap.instance_id);
     topicId = linked.topic_id;
   }
-  if (anchored || pageAnchor || atUnread) { route = { kind: 'topic', id: topicId }; if (!menuArrival) shell.rename(route, location.hash); }
+  if (anchored || pageAnchor || atUnread) {
+    route = { kind: 'topic', id: topicId };
+    if (!menuArrival && !openingPeopleLink) shell.rename(route, location.hash);
+  }
   if (route.kind === 'conversation') {
     const found = validate(await api.view('conversation', { workspace_id: route.id })).conversation;
     if (!found) throw Error('This outcome has no conversation yet.');
@@ -5390,6 +5399,12 @@ async function initialize() {
   shell.guard(() => registry.hasUnprotectedWriting);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
+  const linkedFeed = openingPeopleLink ? $('messages') : null;
+  const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
+  if (linkedFeed) {
+    linkedFeed.dataset.openingLink = 'true';
+    linkedNotice.hidden = false;
+  }
   if (earlyFeed) stackFeed?.arrange(); // Mount the feed's rail shelf at the usual point.
   else if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
@@ -5441,8 +5456,24 @@ async function initialize() {
       if (current()) await wakeLights.load();
     });
   }
+  const showLinkedReader = async () => {
+    const entry = entries($('messages')).find(child => child.dataset.id === anchored), card = entry && cardIn(entry);
+    try {
+      const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true });
+      // A reload before the Reader opens must still have the full link.
+      if (shown && openingPeopleLink && !retired) shell.rename(route, location.hash);
+      if (!retired && notebookReturning()) notebookSheetOf().resume();
+    } finally {
+      if (linkedFeed) {
+        delete linkedFeed.dataset.openingLink;
+        linkedNotice.hidden = true;
+        noteRead();
+      }
+    }
+  };
   // The rails beside the page read through this run from now on (rails.mjs).
-  readyRails(topic.workspace_id, { topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
+  readyRails(topic.workspace_id, { ...(openingPeopleLink ? { route } : {}),
+    topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
       !registry.inline.editors.reply.unavailable,
     readingNavigation: () => releaseTopArrivals(),
@@ -5462,10 +5493,7 @@ async function initialize() {
   freshness.invalidate('dossier_move', 0); freshness.request();
   if (anchored) {
     if (anchoredLand) run(async () => { const arrival = menuArrival && consumeMenuRoute(menuArrival); if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return; if (retired || topicUnavailable) return; if (arrival) openDossierMenuRoute(anchored, menuArrival); else if (notebookReturning()) notebookSheetOf().resume(); });
-    else {
-      const entry = entries($('messages')).find(child => child.dataset.id === anchored), card = entry && cardIn(entry);
-      run(async () => { await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true }); if (notebookReturning()) notebookSheetOf().resume(); });
-    }
+    else run(showLinkedReader);
   } else if (!pageAnchor && notebookReturning()) {
     // Back from a card's reply stack in another topic, by the way back its Reader showed (notebook-sheet.mjs).
     notebookSheetOf().resume();

@@ -7,14 +7,17 @@ database read lanes and command slots.
 
 Keep external access closed until Multi-user 1a passes its security tests and
 phone rehearsal. Nobody else joins the tailnet for Theseus before that gate.
-Without a people session, `/` serves a sign-in document with no bearer.
-The full sign-in and setup pages are a separate slice. Public assets have no
-session data. The four JSON POST endpoints require the configured people
+Without a people session, `/` serves the sign-in page with no bearer. Setup
+opens at `/setup` with the secret in the fragment. Both pages fetch the
+challenge before the tap, so the browser can start the passkey prompt from the
+person's gesture. Making a passkey leaves the browser signed out until the
+person chooses Continue with your passkey. Public assets have no session data.
+The four JSON POST endpoints require the configured people
 Origin and have listener-wide rate limits.
 
 | Path | Request | Response |
 | --- | --- | --- |
-| `/api/auth/setup/options` | `setup_token` from the link fragment | `challenge_id` and WebAuthn `options` |
+| `/api/auth/setup/options` | `setup_token` from the link fragment | `challenge_id`, WebAuthn `options`, `person_name` and `expires_ms` |
 | `/api/auth/setup/verify` | `setup_token`, `challenge_id`, `credential` | `enrolled` |
 | `/api/auth/sign-in/options` | Empty JSON object | `challenge_ticket` and WebAuthn `options` |
 | `/api/auth/sign-in/verify` | `challenge_ticket`, `credential`, optional `return` | Session cookie and a relative `location` |
@@ -36,6 +39,9 @@ The PDF form carries its bearer in the form and still needs the same cookie.
 The verified actor is used for bootstrap, views, commands, agent invitations,
 attachments and phone check. Shared reads are keyed by actor and session.
 Health, Releases and the tools list retain their instance-wide scope in 1a.
+The person's name in the rail opens Sign out. `POST /api/auth/sign-out` takes
+an empty JSON object and the same cookie and bearer. It ends that session and
+clears its cookie.
 
 The people WebSocket requires the session cookie, the session bearer in its
 offered subprotocols and the configured Origin. A stream checks its session

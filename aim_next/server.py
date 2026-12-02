@@ -984,6 +984,7 @@ class Handler(BaseHTTPRequestHandler):
                 result["links"] = {"origin": self.server.legacy_tailnet_origin}
             elif self.person_request is not None:
                 result["links"] = {"origin": self.server.origin}
+                result['person'] = {'name': capabilities['actor_name']}
             if self.server.read_admission is not None:
                 result["transport"] = {"read_admission": self.server.read_admission.capability()}
             # Offered only while the feed runs: an ended feed would only say so.
@@ -1263,7 +1264,7 @@ def _stderr(event):
 
 def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.1", port=0,
                   token=None, max_json_bytes=2 * 1024 * 1024, max_reads=2,
-                  live=None, sign_in_folder=None, legacy_tailnet_origin=None):
+                  live=None, sign_in_folder=None, legacy_tailnet_origin=None, operator_name=None):
     external_authority = tailnet_authority(legacy_tailnet_origin)
     if host != "127.0.0.1":
         raise ValueError("The first instance binds explicit IPv4 loopback only")
@@ -1277,6 +1278,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.store_factory = store_factory
     server.instance_id = instance_id
     server.actor = actor
+    server.operator_name = next(iter((operator_name or '').split()), '')
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
     script_src = " ".join(["'self'"] + ["'%s'" % digest for digest in server.build.script_hashes])
@@ -1390,6 +1392,12 @@ class PeopleHandler(Handler):
                     b'<meta name="viewport" content="width=device-width, initial-scale=1">'
                     b'<meta name="color-scheme" content="light dark"><title>Theseus</title>'
                     b'<main><h1>' + title + b'</h1></main></html>')
+        owner = self.server.operator_name
+        values = {'__THESEUS_OPERATOR__': owner or 'the person running Theseus',
+                  '__THESEUS_MAC__': f'{owner}’s Mac' if owner else 'the host Mac',
+                  '__THESEUS_BUILD__': self.server.build.stamp}
+        for key, value in values.items():
+            body = body.replace(key.encode(), html.escape(value, quote=True).encode())
         self._send(200, body, 'text/html; charset=utf-8')
 
     def _require_session(self, authorization):
@@ -1432,6 +1440,13 @@ class PeopleHandler(Handler):
         path = urlsplit(self.path).path
         if path in AUTH_FIELDS:
             return self._auth_endpoint(path)
+        if path == '/api/auth/sign-out':
+            self._authorize(write=True)
+            if self._body(AUTH_REQUEST_BYTES):
+                raise RequestError(400, 'INVALID_ARGUMENT', 'Sign out of this session with an empty object.')
+            receipt = self._store_call(lambda store: store.sign_out_person(self.person_request.cookie), command=True)
+            self.response_cookie = session_cookie('', 0)
+            return self._json_response(200, receipt)
         return super()._post()
 
 
@@ -1455,6 +1470,7 @@ def create_people_listener(local, people_port, origin):
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
         setattr(people, name, getattr(local, name))
     people.sign_in_folder = local.sign_in_folder
+    people.operator_name = local.operator_name
     people.live_feed = local.live_feed
     local.people_listener = people
     return people

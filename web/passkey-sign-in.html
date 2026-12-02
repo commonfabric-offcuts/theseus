@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theseus-sign-in" content="required">
+  <meta name="theseus-operator" content="__THESEUS_OPERATOR__">
+  <title>Sign in · Theseus</title>
+  <link rel="stylesheet" href="/b/__THESEUS_BUILD__/aim.css">
+  <link rel="stylesheet" href="/b/__THESEUS_BUILD__/passkey-pages.css">
+  <script type="module" src="/b/__THESEUS_BUILD__/passkey-pages.mjs"></script>
+</head>
+<body>
+  <main class="passkey-page" data-passkey-page="sign-in">
+    <p class="passkey-mark"><span class="presence-dot" aria-hidden="true"></span><strong>Theseus</strong><span>· on __THESEUS_MAC__</span></p>
+    <h1 id="passkey-title">Sign in</h1>
+    <p id="passkey-lead">Use your passkey. Face ID or Touch ID confirms it’s you.</p>
+    <p id="passkey-error" class="passkey-error" role="alert" hidden></p>
+    <button id="passkey-action" class="passkey-primary" type="button" disabled>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="m11 11 9 9m-5-5 2-2m1 5 2-2"/></svg>
+      <span>Sign in with a passkey</span>
+    </button>
+    <p id="passkey-return-note" class="passkey-note" hidden>Then you’ll go to the message you opened.</p>
+    <p class="passkey-note">No passkey yet? Open the setup link __THESEUS_OPERATOR__ sent you.</p>
+  </main>
+</body>
+</html>

@@ -33,6 +33,7 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
     local = create_server(profile.store, profile.instance_id, profile.actor_id, web_root,
                           port=port, max_json_bytes=capabilities["limits"]["http_envelope_bytes"],
                           legacy_tailnet_origin=tailnet_origin if people_port is None else None,
+                          operator_name=capabilities.get('actor_name'),
                           live=(profile.db_path, (profile.authority_path,)),
                           # An invited agent's sign-in file goes beside this one (docs/agents.md, "Inviting an agent").
                           sign_in_folder=Path(profile_path).resolve().parent)
