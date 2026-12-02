@@ -10,7 +10,7 @@ from aim_next.health import FAILING_AFTER
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.schedule_definitions import SCHEDULE_UP
 from reader_fixture import ReaderCase
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import pre_retirement_delivery_rows, untimed_operation_fixture
 
 
 class ScheduleFixture(ReaderCase):
@@ -126,11 +126,12 @@ class ScheduleDefinitionCase(ScheduleFixture):
     def test_upgrade_downgrade_and_guard_preserve_existing_records(self):
         before, after, *_ = next(step for step in STEPS if step[2] is SCHEDULE_UP)
         state = self.public_state()
+        earlier_state = dict(state, deliveries=pre_retirement_delivery_rows(self.sql))
         untimed_operation_fixture(self.path)
         for target in (before, after, before, after):
             result = migrate(self.path, "test-instance", self.binding, target)
             self.assertEqual(result["schema_version"], target)
-            self.assertEqual(self.public_state(), state)
+            self.assertEqual(self.public_state(), earlier_state)
             self.assertEqual(len(self.sql("SELECT name FROM sqlite_schema WHERE name IN "
                                           "('schedule_definitions','schedule_revisions','schedule_runs')")),
                              3 if target == after else 0)
