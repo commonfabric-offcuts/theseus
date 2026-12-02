@@ -262,7 +262,9 @@ class Team:
         identity = row["actor_id"]
         name, truncated = _prefix(row["name_prefix"])
         kind, lifecycle, now = "person", row["seat_state"], None
+        roles = {}
         if row["kind"] == "agent":
+            roles = self._team_roles(db, reader, identity)
             try:
                 thread = self._hosted_thread(db, identity)
             except RoutePinError:
@@ -272,7 +274,7 @@ class Team:
                 now = self._team_now(db, reader, identity, thread)
         return {"actor_id": identity, "name": name, "name_truncated": truncated, "kind": kind,
                 "enabled": bool(row["enabled"]), "seat_state": lifecycle, "now": now,
-                "last_recorded_act": self._team_last_write(db, reader, identity)}
+                "last_recorded_act": self._team_last_write(db, reader, identity), **roles}
 
     def _team_asks(self, db, scope):
         for topic in db.execute(ASK_TOPICS, scope):

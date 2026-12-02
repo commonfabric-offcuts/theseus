@@ -12,6 +12,7 @@ COMMANDS = {
     **{"assessment."+name: "_command_assessment_"+name for name in ("request","attach","finish","renew","abandon")},
     "agent.execution": "_command_agent_execution",
     "agent_prompt.save": "_command_agent_prompt_save",
+    "agent_roles.set": "_command_agent_roles_set",
     "agent.retire": "_command_agent_retire",
     "agent.retire_undo": "_command_agent_retire_undo",
     "workspace.create": "_command_workspace_create",
@@ -175,11 +176,14 @@ EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
+EXPECTED["agent_roles.set"] = {"role_revision"}
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
+REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
+    "agent_roles": {"actor_id", "before_version", "limit"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
     "agent_prompt": {"actor_id", "version"},
     "agent_prompt_history": {"actor_id", "cursor", "limit"},

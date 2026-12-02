@@ -2,9 +2,14 @@ from __future__ import annotations
 
 """Instance-wide agent role revisions."""
 
+from .contract import Refusal, _identifier, _page_size, _revision
+from .delivery import _now_ms
+from .owner_signal import RECIPIENT as RESERVED_OWNER
+
 
 # Positions are persisted by schema 83. Preserve the meaning of existing bits.
 AGENT_ROLES = ('design', 'triage', 'filing', 'build', 'preview', 'audit', 'coordinate')
+ROLE_BITS = {role: 1 << position for position, role in enumerate(AGENT_ROLES)}
 
 ROLE_SCHEMA = [
     "CREATE TABLE agent_role_versions ("
@@ -28,3 +33,98 @@ ROLE_SCHEMA = [
 
 ROLE_DOWN = ("DROP TABLE agent_role_versions",)
 ROLE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM agent_role_versions)"
+
+
+def recorded_agent_owner(db, agent):
+    row = db.execute(
+        "SELECT coalesce(s.owner_id,inviter.id,(SELECT id FROM actors WHERE id=? AND kind='human')) "
+        "FROM actors a LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+        "LEFT JOIN agent_invitations i ON i.agent_id=a.id "
+        "LEFT JOIN actors inviter ON inviter.id=i.inviter_id AND inviter.kind='human' "
+        "WHERE a.id=? AND a.kind='agent'",
+        (RESERVED_OWNER, agent)).fetchone()
+    return row[0] if row else None
+
+
+def _roles(mask):
+    return [role for role, bit in ROLE_BITS.items() if mask & bit]
+
+
+def _latest(db, agent):
+    return db.execute('SELECT version,role_mask,editor_id,recorded_ms FROM agent_role_versions '
+                      'WHERE actor_id=? ORDER BY version DESC LIMIT 1', (agent,)).fetchone()
+
+
+def _record(row):
+    return {'version': row['version'], 'roles': _roles(row['role_mask']),
+            'editor_id': row['editor_id'], 'recorded_ms': row['recorded_ms']}
+
+
+def resolve_role(db, workspace, role):
+    """Resolve a role within the team where the work occurs."""
+    holders = db.execute(
+        "SELECT a.id FROM workspace_members m JOIN actors a ON a.id=m.actor_id "
+        "LEFT JOIN hosted_seats s ON s.agent_id=a.id "
+        "WHERE m.workspace_id=? AND a.kind='agent' AND a.enabled=1 "
+        "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL)) AND "
+        "(SELECT v.role_mask FROM agent_role_versions v WHERE v.actor_id=a.id ORDER BY v.version DESC LIMIT 1) & ? "
+        "ORDER BY m.actor_id LIMIT 2", (workspace, ROLE_BITS[role])).fetchall()
+    if len(holders) == 1:
+        return {'status': 'assigned', 'actor_id': holders[0][0]}
+    return {'status': 'ambiguous' if holders else 'unassigned', 'actor_id': None}
+
+
+class AgentRoles:
+    def _role_access(self, db, actor, agent):
+        agent = _identifier(agent, 'actor_id')
+        if recorded_agent_owner(db, agent) != actor:
+            raise Refusal('FORBIDDEN', 'Agent roles can be edited and their history read by the recorded owner')
+        return agent
+
+    def _team_roles(self, db, reader, agent):
+        current = _latest(db, agent)
+        return {'roles': _roles(current['role_mask']) if current else [],
+                'role_revision': current['version'] if current else 0,
+                'can_edit_roles': reader == recorded_agent_owner(db, agent)}
+
+    def _command_agent_roles_set(self, db, actor, envelope):
+        target, args = envelope['target'], envelope['args']
+        if set(target) != {'actor_id'} or set(args) != {'roles'}:
+            raise Refusal('INVALID_ARGUMENT', 'Name an agent and its complete role set')
+        agent = self._role_access(db, actor, target['actor_id'])
+        roles = args['roles']
+        if (not isinstance(roles, list) or len(roles) > len(AGENT_ROLES)
+                or any(type(role) is not str or role not in ROLE_BITS for role in roles)
+                or len(set(roles)) != len(roles)):
+            raise Refusal('INVALID_ARGUMENT', 'Choose distinct roles from the agent role catalog')
+        current = _latest(db, agent)
+        version, old_mask = (current['version'], current['role_mask']) if current else (0, 0)
+        _revision(envelope['expected'], 'role_revision', version)
+        mask = sum(ROLE_BITS[role] for role in roles)
+        if mask == old_mask:
+            return {'actor_id': agent, 'role_revision': version, 'roles': _roles(mask), 'unchanged': True}, []
+        version += 1
+        db.execute('INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) VALUES(?,?,?,?,?)',
+                   (agent, version, mask, actor, _now_ms()))
+        self._change(db, 'actor', actor, 'agent_roles', agent, version)
+        return {'actor_id': agent, 'role_revision': version, 'roles': _roles(mask)}, [
+            {'kind': 'agent_roles', 'id': agent, 'version': version}]
+
+    def _view_agent_roles(self, db, actor, args):
+        agent = self._role_access(db, actor, args.get('actor_id'))
+        limit = _page_size(args)
+        before = args.get('before_version')
+        if 'before_version' in args and (type(before) is not int or not 1 <= before <= 9223372036854775807):
+            raise Refusal('INVALID_ARGUMENT', 'Use a positive role version to page history')
+        current = _latest(db, agent)
+        if before is None:
+            rows = db.execute('SELECT version,role_mask,editor_id,recorded_ms FROM agent_role_versions '
+                              'WHERE actor_id=? ORDER BY version DESC LIMIT ?', (agent, limit + 1)).fetchall()
+        else:
+            rows = db.execute('SELECT version,role_mask,editor_id,recorded_ms FROM agent_role_versions '
+                              'WHERE actor_id=? AND version<? ORDER BY version DESC LIMIT ?', (agent, before, limit + 1)).fetchall()
+        items = [_record(row) for row in rows[:limit]]
+        return {'instance_id': self.instance_id, 'actor_id': agent, 'catalog': list(AGENT_ROLES),
+                'roles': _roles(current['role_mask']) if current else [],
+                'role_revision': current['version'] if current else 0,
+                'history': items, 'next_before_version': items[-1]['version'] if len(rows) > limit else None}
