@@ -6,9 +6,9 @@ import json
 import re
 import uuid
 
-from .contract import Refusal, _body, _identifier, _revision
+from .contract import Refusal, _body, _identifier, _json, _revision
 from .delivery import _now_ms
-from . import invite
+from . import invite, route_pins
 from .runner import RunnerError
 
 
@@ -571,6 +571,22 @@ class HostedSeats:
             return {'status': 'ok', 'seat': _record(row, private=True) if row else None}, False
         return self._effect(guard, action)
 
+    def _seat_end_pin(self, db, row):
+        binding = self._recovery_binding(row['agent_id'])
+        pin = route_pins._stored(db, route_pins._key(binding))
+        if pin is None and row['first_message_id'] is None:
+            return None
+        if pin is None or pin['binding'] != binding or not row['plan']:
+            raise route_pins.RoutePinError('ROUTE_PIN_MISMATCH', 'The ending seat has no matching hosted pin')
+        plan = json.loads(row['plan'])
+        origin = {'kind': route_pins.HOSTED_KIND, 'protocol_version': 1,
+                  'codex_home': plan['codex_home'], 'thread_id': row['thread_id']}
+        if pin['destination'] == origin:
+            return pin
+        if pin['destination'] != dict(origin, thread_id=pin['destination']['thread_id']):
+            raise route_pins.RoutePinError('ROUTE_PIN_MISMATCH', 'The ending seat has a different hosted destination')
+        return self._resolve_recovered_pin(db, row['agent_id'], dict(v=1, binding=binding, destination=origin), pin)
+
     def hosted_seat_endings(self, guard, token, after=''):
         """One indexed page, including disabled/departed seats; no membership adoption."""
         if not isinstance(after, str) or len(after) > 200 or any(ord(c) < 32 for c in after):
@@ -580,15 +596,27 @@ class HostedSeats:
             if owned != 'running':
                 return {'status':owned}, False
             rows = db.execute("SELECT * FROM hosted_seats WHERE end_state='ending' AND id>? ORDER BY id LIMIT 8", (after,)).fetchall()
-            return {'status':'ok', 'seats':[_record(row, private=True) for row in rows]}, False
+            seats = []
+            for row in rows:
+                seat = _record(row, private=True)
+                try:
+                    seat['end_pin'] = self._seat_end_pin(db, row)
+                except (route_pins.RoutePinError, Refusal, ValueError, TypeError, KeyError):
+                    seat['end_pin_error'] = 'pin_conflict'
+                seats.append(seat)
+            return {'status':'ok', 'seats':seats}, False
         return self._effect(guard, action)
 
-    def hosted_seat_retire(self, guard, token, identity, version):
-        """The host confirmed this context idle; retire its exact authority only."""
-        from .route_pins import _key, _stored, RoutePinError, HOSTED_KIND
+    def hosted_seat_retire(self, guard, token, identity, version, expected_pin):
+        """Retire only the pin and seat version observed before the host drained."""
         if (not isinstance(identity, str) or not identity or len(identity) > 200 or
-                any(ord(c) < 32 for c in identity) or type(version) is not int or version < 1):
-            raise RunnerError('INVALID_ARGUMENT', 'Use a seat identity and exact positive version')
+                any(ord(c) < 32 for c in identity) or type(version) is not int or version < 1 or
+                (expected_pin is not None and type(expected_pin) is not dict)):
+            raise RunnerError('INVALID_ARGUMENT', 'Use a seat identity, exact positive version and captured pin')
+        try:
+            capture = _json(expected_pin)
+        except (TypeError, ValueError, RecursionError) as error:
+            raise RunnerError('INVALID_ARGUMENT', 'Use a serializable captured pin') from error
         def action(db, now):
             owned = self._seat_owned(db, guard, token, now)
             if owned != 'running':
@@ -602,27 +630,23 @@ class HostedSeats:
                 return answer(True), False
             if row['end_state'] != 'ending' or row['version'] != version:
                 return answer(False, 'seat_changed'), False
+            try:
+                pin = self._seat_end_pin(db, row)
+                # The strict control reader proves this exact bound actor and
+                # authority. The human owner can differ after a transfer.
+                self._hosted_control(db, row['agent_id'])
+            except (route_pins.RoutePinError, Refusal, ValueError, TypeError, KeyError):
+                return answer(False, 'pin_conflict'), False
+            if _json(pin) != capture:
+                return answer(False, 'pin_changed'), False
+            thread = pin['destination']['thread_id'] if pin is not None else row['thread_id']
             claim = db.execute('SELECT claim_token FROM recipient_schedule WHERE recipient_id=? AND claim_token IS NOT NULL AND claim_until_ms>?',
                                (row['agent_id'], now)).fetchone()
             turns = db.execute('SELECT 1 FROM hosted_turns INDEXED BY hosted_turns_open WHERE thread_id=? AND final_status IS NULL LIMIT 1',
-                               (row['thread_id'],)).fetchone()
+                               (thread,)).fetchone()
             if claim or turns:
                 return answer(False, 'turn_active'), False
-            binding = dict(instance_id=self.instance_id, db_path=str(self.path), actor_id=row['agent_id'],
-                           authority_id=self.binding['authority_id'], authority_epoch=self.binding['authority_epoch'])
-            key = _key(binding)
-            try:
-                pin = _stored(db, key)
-                plan = json.loads(row['plan']) if row['plan'] else None
-                if pin is not None and (plan is None or pin != {'v':1, 'binding':binding, 'destination':{
-                        'kind':HOSTED_KIND, 'protocol_version':1, 'codex_home':plan['codex_home'], 'thread_id':row['thread_id']}}):
-                    return answer(False, 'pin_conflict'), False
-                # The strict control reader proves this exact bound actor and
-                # authority. Its human owner may legitimately differ from the
-                # immutable original owner after a transfer before pinning.
-                self._hosted_control(db, row['agent_id'])
-            except (RoutePinError, Refusal, ValueError, KeyError):
-                return answer(False, 'pin_conflict'), False
+            key = route_pins._key(self._recovery_binding(row['agent_id']))
             db.execute('DELETE FROM metadata WHERE key IN (?,?)', (key, 'hosted_control.v1:' + row['agent_id']))
             db.execute("UPDATE hosted_seats SET end_state='ended',version=version+1 WHERE id=?", (identity,))
             row = db.execute('SELECT * FROM hosted_seats WHERE id=?', (identity,)).fetchone()
