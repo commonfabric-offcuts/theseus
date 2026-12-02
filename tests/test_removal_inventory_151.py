@@ -13,10 +13,10 @@ import test_message_removal_151 as removal_fixture
 # cross _hand_over; these owners can return message words or attached media.
 CONTENT_VIEWS = {'release_card', 'attention', 'check_readings', 'conversation', 'deliveries', 'delivery', 'media',
     'outcome_checks', 'pipeline', 'pipeline_item', 'source', 'stars',
-    'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag'}
+    'topic_images', 'topic_messages', 'topic_open_dossiers_by_tag', 'dossier_archive_by_tag', 'topic_files_by_tag'}
 REFERENCE_OR_PRIVATE_VIEWS = {'assessment', 'assessments', 'dossier_cover', 'dossier_move_targets', 'dossier_moves',
     'editor_state', 'memory_current', 'memory_items', 'memory_stars', 'memory_status', 'message_acts',
-    'opening', 'openings', 'workspace_links', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
+    'opening', 'openings', 'workspace_links', 'topic_pages_by_tag', 'topic_links_by_tag', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'health', 'health_light', 'marks', 'onboarding_prompt',
     'opening', 'openings', 'source_topics', 'stack_namer', 'stack_positions', 'submission', 'submissions', 'topic_membership'}
 METADATA_VIEWS = {'actors', 'changes', 'colors', 'current_rule', 'work_context', 'health', 'health_light', 'hosted_seat_templates', 'hosted_seat_refresh', 'marks', 'onboarding_prompt',
