@@ -11,6 +11,7 @@ import { rememberActorHistory } from '../web/retired-actors.mjs';
 import { paintWhisperAuthor } from '../web/whisper-choice.mjs';
 import { paintAsksYou } from '../web/outcome-conversation.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
+import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
 import { paintWithdrawal } from '../web/question-withdrawal.mjs';
 import { wasEdited, revisionOf } from '../web/message-edit-writing.mjs';
 import { messageUpdateActivity, messageUpdateHost } from '../web/cover-refresh.mjs';
@@ -47,7 +48,7 @@ const noWrites=(counts,label)=>assert.deepEqual(counts,{remove:0,replaceChildren
 function authorFixture(t, data=item()) {
  const f=fixture(t,[data]),card=cardIn(f.entry(data.id)),author=card.querySelector('.message-author');
  const env={messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,
- rememberActorHistory,historicalActors:new Map(),paintAuthor,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
+ rememberActorHistory,historicalActors:new Map(),paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
  bootstrap:{actor:'reader'},paintWhisperAuthor,paintAsksYou,stackFeed:null,messageUpdateActivity,updateContext:()=>({nameOf:id=>id,topicId:data.topic_id}),messageUpdateHost,cardIn,paintVisitNew(){},visitNew:null};
  const code=slice('function paintCardAuthor(', '// Who the composers may whisper to');
  const paint=new Function(...Object.keys(env),code+';return paintCardAuthor;')(...Object.values(env));
