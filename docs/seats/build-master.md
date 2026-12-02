@@ -29,6 +29,14 @@ only that page is.
 - For a change that touches web/app.mjs or another shared page module, run the
   whole Node comparison on the frozen head before asking Designer or the
   auditor, and cite its result in the ask.
+- When passing a piece to coder, bind the `coder` lane in the same `piece`
+  command that starts Build. Pass `--clock FILE` with `lane: "coder"`, the
+  `work_class` (`page`, `core` or `database`), the current public assignment
+  `source` (`{kind: "message", id, revision}`), and `forecasts: []` until coder
+  has written an estimate. Any initial forecast must be a typed forecast event
+  citing coder's current public estimate. Check `result.clock.lane` in the
+  `--json` receipt before handing over the piece. The owner or coordinator
+  binds the lane.
 - Freeze the exact candidate and ask the auditor once. Fix what a hold names;
   ask again with only the delta.
 - Land each item as soon as the auditor approves it. Hold approved items in
