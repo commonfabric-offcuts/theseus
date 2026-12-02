@@ -2,9 +2,10 @@ from __future__ import annotations
 
 """Instance-wide agent role revisions."""
 
-from .contract import Refusal, _identifier, _page_size, _revision
+from .contract import LIMITS, Refusal, _identifier, _page_size, _revision
 from .delivery import _now_ms
 from .owner_signal import RECIPIENT as RESERVED_OWNER
+from .route_pins import RoutePinError
 
 
 # Positions are persisted by schema 83. Preserve the meaning of existing bits.
@@ -58,20 +59,43 @@ def _record(row):
             'editor_id': row['editor_id'], 'recorded_ms': row['recorded_ms']}
 
 
-def resolve_role(db, workspace, role):
-    """Resolve a role within the team where the work occurs."""
-    holders = db.execute(
+def role_holders(db, workspace, role, limit=LIMITS['workspace_members']):
+    """The eligible holders within the team where the work occurs."""
+    return [row[0] for row in db.execute(
         "SELECT a.id FROM workspace_members m JOIN actors a ON a.id=m.actor_id "
         "LEFT JOIN hosted_seats s ON s.agent_id=a.id "
         "WHERE m.workspace_id=? AND a.kind='agent' AND a.enabled=1 AND s.end_state IS NULL AND "
         "(SELECT v.role_mask FROM agent_role_versions v WHERE v.actor_id=a.id ORDER BY v.version DESC LIMIT 1) & ? "
-        "ORDER BY m.actor_id LIMIT 2", (workspace, ROLE_BITS[role])).fetchall()
+        "ORDER BY m.actor_id LIMIT ?", (workspace, ROLE_BITS[role], limit))]
+
+
+def resolve_role(db, workspace, role):
+    """Resolve a role to one agent for work that needs one target."""
+    holders = role_holders(db, workspace, role, 2)
     if len(holders) == 1:
-        return {'status': 'assigned', 'actor_id': holders[0][0]}
+        return {'status': 'assigned', 'actor_id': holders[0]}
     return {'status': 'ambiguous' if holders else 'unassigned', 'actor_id': None}
 
 
 class AgentRoles:
+    def _view_role_stations(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))["id"]
+        holders, positions, stations = [], {}, {}
+        for role in AGENT_ROLES:
+            if role == "coordinate":
+                continue
+            stations[role] = []
+            for member in role_holders(db, workspace, role):
+                if member not in positions:
+                    try:
+                        hosted = bool(self._hosted_thread(db, member))
+                    except RoutePinError:
+                        hosted = False
+                    positions[member] = len(holders)
+                    holders.append({"actor_id": member, "hosted": hosted})
+                stations[role].append(positions[member])
+        return {"instance_id": self.instance_id, "workspace_id": workspace, "holders": holders, "stations": stations}
+
     def _role_access(self, db, actor, agent):
         agent = _identifier(agent, 'actor_id')
         if recorded_agent_owner(db, agent) != actor:

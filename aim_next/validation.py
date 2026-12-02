@@ -179,6 +179,7 @@ REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     "agent_roles": {"actor_id", "before_version", "limit"},
+    "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
     "schedule_definition": {"schedule_id", "schedule_revision"},
     "release_card": {"message_id", "workspace_id", "release"},

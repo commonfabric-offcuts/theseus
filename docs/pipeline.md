@@ -128,6 +128,13 @@ the visible tally in place. The delivery ranges can include previously
 settled deliveries, so Core skips a candidate when its scope remains uncertain.
 The response includes no thread IDs or individual command details.
 
+The Work through Theseus canvas also reads `role_stations` with
+`workspace_id`. The view lists eligible team holders once with their actor
+IDs and hosted-route flags. Each station lists its indices into that
+roster. This read updates independently of the event cursor. Live shows
+two holders and an overflow count in the canvas and names every holder
+in the readable summary. Replay keeps the actors recorded in the work.
+
 The snapshot is independent of the event cursor and time window. For
 an opt-in read, Core scans recorded hosted turns once and orders the
 candidate starts by seat and recorded turn order. Wall-clock corrections
