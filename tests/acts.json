@@ -33454,6 +33454,20 @@
    "check": {
     "python": "test_agent_roles_293.py"
    }
+  },
+  {
+   "item": 294,
+   "act": "The live Run places agents by their current role and replay keeps the actors in the record.",
+   "break": [
+    [
+     "web/work-through.mjs",
+     "if (current && this.run.mode === 'live') return current.map(holder => holder.actor_id);",
+     "if (false) return current.map(holder => holder.actor_id);"
+    ]
+   ],
+   "check": {
+    "node": "tests/work-through-tools.test.mjs"
+   }
   }
  ]
 }
