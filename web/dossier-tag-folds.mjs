@@ -38,7 +38,7 @@ export class DossierTagPanel {
     const selected = this.picked();
     const rows = page?.items ?? [];
     const count = page?.selected_count;
-    this.rows = selected && count?.key === selected.key && count.count > 0 && !rows.some(row => row.key === selected.key)
+    this.rows = selected && count?.key === selected.key && !rows.some(row => row.key === selected.key)
       ? [...rows, { ...selected, ...count }] : rows;
     this.cursor = page?.next_cursor ?? null;
     this.busy = false;

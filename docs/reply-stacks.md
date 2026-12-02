@@ -1390,6 +1390,12 @@ The tag name is exact, with the same case and spacing rules as the tag picker.
 Archived dossiers can match. Trash, inaccessible dossiers, and other readers’
 tags are absent. Only a person can use the tag filter.
 
+The rail remembers a pick while this tab's document moves between topics.
+Reloading, opening a new tab, or changing the reader starts with an empty
+pick. The bar announces the selected tag and its count. Escape closes the
+menu or picker, then clears a set selection, then clears the tag, then
+closes the phone rail.
+
 Core seeks the reader’s tag index with a 1,536-dossier cap. It then reads
 search documents for those dossiers’ visible members under the existing
 search time and result limits. The sheet marks a partial answer and names

@@ -4,6 +4,7 @@ import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
 import { OpenDossiers } from '../web/open-dossiers.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
 
 const pending = () => {
   let resolve;
@@ -133,4 +134,36 @@ test('a detached filtered Open list cannot start a queued read', () => {
   assert.equal(OpenDossiers.prototype.seen.call(filter), true);
   rowBox.isConnected = false;
   assert.equal(OpenDossiers.prototype.seen.call(filter), false);
+});
+
+
+test('a rail tag pick stays in this document by topic and is dropped when the reader changes', () => {
+  const shell = new Shell({ doc: null, win: null });
+  const alice = { instance_id: 'one', actor: 'alice', actor_kind: 'human' };
+  const tag = { key: 'garden', name: 'Garden' };
+  shell.railTags(alice).set('first', tag);
+  assert.equal(shell.railTags(alice).get('first'), tag);
+  assert.equal(shell.railTags(alice).has('second'), false);
+  assert.equal(new Shell({ doc: null, win: null }).railTags(alice).has('first'), false);
+  assert.equal(shell.railTags({ ...alice, actor: 'bob' }).has('first'), false);
+  assert.equal(shell.railTags(alice).has('first'), false);
+  assert.equal(shell.railTags({ ...alice, actor_kind: 'agent' }), null);
+});
+
+
+test('a visible read for the previous tag cannot repaint after a switch', async () => {
+  const held = pending(), paints = [];
+  const rail = {
+    handles: { workspaceId: 'workspace' }, paint: found => paints.push(found.tag.key),
+    holder: { removeAttribute() {} }, message: { hidden: true }, retry: { hidden: true },
+    readTaggedSection: async (_view, _name, _query, tag) => tag.key === 'first' ? held.promise : { items: [] },
+  };
+  let selected = 'first';
+  const begin = key => ThingsRail.prototype.loadTagged.call(rail, null, () => key === selected, { key, name: key }, 'topic');
+  const first = begin('first');
+  selected = 'second';
+  await begin('second');
+  held.resolve({ items: [] });
+  await first;
+  assert.deepEqual(paints, ['second']);
 });

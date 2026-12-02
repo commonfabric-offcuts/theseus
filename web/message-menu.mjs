@@ -651,6 +651,12 @@ export class MessageMenu {
 // One is open at a time.
 let open = null;
 
+export function dismissMenuIn(host) {
+  if (!open?.root.isConnected || open.rail !== host && !host.contains(open.anchor)) return false;
+  open.close(true);
+  return true;
+}
+
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
 // Place a surface at the message's menu anchor or point. Use the bottom sheet
@@ -774,7 +780,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('pointerdown', outside, true);
   doc.addEventListener('scroll', scrolled, true);
-  const menu = { anchor, root, phoneSelectButton: select && buttons[items.indexOf(select)], settle(confirmed, words = '') {
+  const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons[items.indexOf(select)], settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));

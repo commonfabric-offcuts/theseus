@@ -18,6 +18,9 @@ try {
   const topic = 'garden-tags';
   await control({ method: 'light_outcome', outcome: 'garden', title: 'Garden notes',
     topic: { id: topic, title: 'Spring planting' } });
+  const otherTopic = 'garden-weather';
+  await control({ method: 'light_outcome', outcome: 'garden', exists: true,
+    topic: { id: otherTopic, title: 'Weather notes' } });
   let operation = 0;
   const command = async words => {
     const receipt = await control({ operation_id: 'tag-rail-' + ++operation, sender: actor, topic_id: topic, ...words });
@@ -53,9 +56,13 @@ try {
     report.cases.push(current);
     try {
       page.setDefaultTimeout(8500);
+      const inflight = new Set();
       page.on('pageerror', error => current.errors.push(error.stack ?? error.message));
+      page.on('requestfinished', request => inflight.delete(request));
+      page.on('requestfailed', request => inflight.delete(request));
       page.on('request', request => {
         if (new URL(request.url()).pathname !== '/api/view') return;
+        inflight.add(request);
         const read = request.postDataJSON();
         if (read) current.reads.push(read);
       });
@@ -83,6 +90,7 @@ try {
       await bar.getByText('2 here', { exact: true }).waitFor();
       assert.equal(await tag.getAttribute('aria-pressed'), 'true');
       assert.equal(await bar.locator('.rail-tag-name').textContent(), 'Tagged “Garden”');
+      assert.equal(await bar.locator('.rail-tag-status').getAttribute('role'), 'status');
       assert.equal(await headerCount.textContent(), originalOpenCount);
       await rail.locator('[data-key=dossiers]').getByText('Open seed beds', { exact: true }).waitFor();
       await shelf.locator('.shelf-dossier[data-id="' + archived + '"]').waitFor();
@@ -97,10 +105,104 @@ try {
       assert.ok(firstTagged >= start);
       assert.ok(current.reads.slice(firstTagged).every(read => !untagged.has(read.name)));
       await page.screenshot({ path: join(output, label + '-count-bar.png'), animations: 'disabled' });
-      await shown();
+      assert.equal(await tag.evaluate(node => getComputedStyle(node).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)');
+      await page.setViewportSize({ width, height: 550 });
+      await rail.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      const band = rail.locator('.rail-top-controls');
+      await band.waitFor();
+      const cover = await band.evaluate(node => {
+        const rail = node.closest('#things'), box = node.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+        const left = bounds.left + rail.clientLeft, top = bounds.top + rail.clientTop;
+        const right = left + rail.clientWidth;
+        const paint = getComputedStyle(node).backgroundColor;
+        const railPaint = getComputedStyle(rail).backgroundColor;
+        const z = [left + 4, right - 4].every(x =>
+          document.elementFromPoint(x, box.bottom - 4)?.closest('.rail-top-controls') === node);
+        return { left: box.left - left, right: box.right - right, top: box.top - top,
+          samePaint: paint === railPaint, coversRows: z, scrollTop: rail.scrollTop };
+      });
+      assert.ok(cover.scrollTop > 0, JSON.stringify(cover));
+      assert.ok([cover.left, cover.right, cover.top].every(edge => Math.abs(edge) <= 1), JSON.stringify(cover));
+      assert.ok(cover.samePaint && cover.coversRows, JSON.stringify(cover));
+      await page.screenshot({ path: join(output, label + '-scrolled-bar.png'), animations: 'disabled' });
+      if (phone) {
+        const row = rail.locator('[data-open-dossier="' + opened + '"]');
+        await row.focus();
+        await page.keyboard.press('Shift+F10');
+        await activate(page.getByRole('menuitem', { name: 'Select', exact: true }));
+        const done = rail.getByRole('button', { name: 'Done', exact: true });
+        await done.waitFor();
+        await rail.evaluate(node => { node.scrollTop = node.scrollHeight; });
+        assert.equal(await band.evaluate(node => {
+          const row = node.querySelector('.rail-tag-bar').getBoundingClientRect();
+          const picked = node.querySelector('.things-selection-bar').getBoundingClientRect();
+          const clear = node.querySelector('.rail-tag-clear').getBoundingClientRect();
+          return picked.top >= row.bottom &&
+            Boolean(document.elementFromPoint(clear.x + clear.width / 2, clear.y + clear.height / 2)?.closest('.rail-tag-clear'));
+        }), true, 'both sticky controls remain separately usable');
+        await row.evaluate(node => node.focus({ preventScroll: true }));
+        await page.keyboard.press('ArrowDown');
+        await page.waitForFunction(() => {
+          const focused = document.activeElement, band = document.querySelector('.rail-top-controls');
+          const rect = focused?.getBoundingClientRect();
+          return focused?.closest('details[data-key=notebook]') && rect.top >= band.getBoundingClientRect().bottom - 1 &&
+            focused.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        });
+        await activate(done);
+      }
+      await page.setViewportSize({ width, height: 860 });
+      await rail.evaluate(node => { node.scrollTop = 0; });
+      if (!phone) {
+        const settings = page.locator('#topic-settings[open]');
+        await page.locator('#settings-open').click();
+        await settings.waitFor();
+        await page.keyboard.press('Escape');
+        await settings.waitFor({ state: 'hidden' });
+        await bar.getByText('2 here', { exact: true }).waitFor();
+        const archivedRow = shelf.locator('.shelf-dossier[data-id="' + archived + '"]');
+        await archivedRow.click({ button: 'right' });
+        const rowMenu = page.locator('.message-menu-list[role=menu]');
+        await rowMenu.waitFor();
+        await page.evaluate(() => document.activeElement.blur());
+        await page.keyboard.press('Escape');
+        await rowMenu.waitFor({ state: 'detached' });
+        await bar.getByText('2 here', { exact: true }).waitFor();
+        await archivedRow.click({ modifiers: ['Shift'] });
+        await archivedRow.click({ button: 'right' });
+        const menu = page.getByRole('menu', { name: '1 dossier selected' });
+        await menu.waitFor();
+        const another = panel.locator('.tag-switch[data-tag-key=herbs]');
+        await another.focus();
+        assert.equal(await menu.count(), 1);
+        await page.keyboard.press('Enter');
+        await menu.waitFor({ state: 'detached' });
+        assert.equal(await rail.locator('[aria-selected=true]').count(), 0);
+        await bar.getByText('1 here', { exact: true }).waitFor();
+        await activate(tag);
+        await bar.getByText('2 here', { exact: true }).waitFor();
+      }
+      await page.evaluate(() => { window.tagTestDocument = true; });
+      const openTopic = async id => {
+        if (phone) {
+          if (await page.locator('#things-close').isVisible()) await activate(page.locator('#things-close'));
+          await activate(page.locator('#rail-open'));
+        }
+        const outcome = page.locator('#outline .ol-outcome[data-workspace-id=garden]');
+        const row = outcome.locator('a[data-topic-id=' + id + ']');
+        if (!await row.isVisible()) await activate(outcome.locator('.ol-disclosure').first());
+        await activate(row);
+        await page.waitForURL('**/?topic=' + id);
+        await page.locator('body[data-ready=true]').waitFor();
+        if (phone) await activate(page.locator('#things-open'));
+      };
+      await openTopic(otherTopic);
+      await bar.waitFor({ state: 'hidden' });
+      await openTopic(topic);
       await bar.getByText('2 here', { exact: true }).waitFor();
-      if (phone) await activate(bar.getByRole('button', { name: 'Clear tag filter' }));
-      else { await tag.focus(); await page.keyboard.press('Escape'); }
+      assert.equal(await page.evaluate(() => window.tagTestDocument), true, 'the topic move kept this document');
+      if (phone) await page.evaluate(() => document.activeElement.blur());
+      else await tag.focus();
+      await page.keyboard.press('Escape');
       await bar.waitFor({ state: 'hidden' });
       assert.equal(await tag.getAttribute('aria-pressed'), 'false');
       const dossiers = rail.locator('[data-key=dossiers]');
@@ -108,16 +210,36 @@ try {
         await activate(dossiers.locator('.things-disclosure'));
       await page.waitForFunction(() => !document.querySelector('#things details[data-key=dossiers]').open);
       const more = panel.locator('.tag-switch-more');
-      assert.equal(await more.textContent(), 'More tags');
-      await activate(more);
       const moreTag = panel.locator('.tag-switch[data-tag-key=mulch]');
+      assert.equal(await more.textContent(), 'More tags');
+      if (!await moreTag.isVisible()) await activate(more);
       await moreTag.waitFor();
       await activate(moreTag);
       await bar.getByText('1 here', { exact: true }).waitFor();
       assert.equal(await moreTag.getAttribute('aria-pressed'), 'true');
-      await activate(bar.getByRole('button', { name: 'Clear tag filter' }));
+      await act('stack.tag', unrelated, { name: 'Mulch', applied: false });
+      await bar.getByText('0 here', { exact: true }).waitFor();
+      assert.equal(await moreTag.getAttribute('aria-pressed'), 'true');
+      assert.equal(await panel.locator('.tag-shelf-count').textContent(), '6');
+      await activate(bar.getByRole('button', { name: 'Clear tag' }));
+      await tags(unrelated, 'Mulch');
       await bar.waitFor({ state: 'hidden' });
       assert.equal(await dossiers.getAttribute('open'), null);
+      await activate(tag);
+      await bar.getByText('2 here', { exact: true }).waitFor();
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-rails-reading'));
+      while (inflight.size) {
+        await Promise.race([
+          page.waitForEvent('requestfinished', { predicate: request => new URL(request.url()).pathname === '/api/view' }),
+          page.waitForEvent('requestfailed', { predicate: request => new URL(request.url()).pathname === '/api/view' }),
+        ]);
+      }
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      if (phone) await activate(page.locator('#things-open'));
+      await tag.waitFor();
+      await bar.waitFor({ state: 'hidden' });
+      assert.equal(await tag.getAttribute('aria-pressed'), 'false');
       assert.deepEqual(current.errors, []);
       current.ok = true;
     } catch (error) {
