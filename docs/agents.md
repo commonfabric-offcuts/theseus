@@ -513,3 +513,56 @@ up to 16 KiB of UTF-8. An operation replay returns its original receipt.
 `agent_prompt` also gives `applied_version` for the current hosted thread,
 or null before a fresh turn on that thread confirms a prompt version.
 Saving a version and applying it are separate recorded facts.
+
+## Retiring an agent
+
+`agent.retire` takes an `actor_id` target and optional `handoff_to`. The recorded
+hosted seat owner can retire its agent. Without a hosted seat, Core uses
+the human inviter or the reserved human owner. An agent invitation falls
+through to the reserved owner. An identity used by a fixed runtime route
+refuses retirement.
+
+Core records instance-wide retirement in one transaction. It disables
+the agent's sign-in, ends all team memberships and topic participation,
+clears its coordinator position and waits, and marks pending and held
+deliveries with the retirement ID. The delivery marks retain their
+previous states for recovery. When the runner has a live dispatch claim,
+the owner can retry the same command after that claim is handed or settled. The retirement does not rewrite messages
+or the seat's native history.
+
+A hand-off chooses another enabled agent. Core stages a copy of a waiting
+message revision only when the successor can read its source topic and
+outcome, and does not already have that revision. Whispers, requests,
+answers, removals, and Asks addressed to the retiring agent keep their
+original records. An addressed Ask needs a fresh question. Staged copies
+keep the retirement ID and wait for finalization before they count for
+the successor or wake it. Releasing an Edit does not publish these copies.
+
+The hand-off also records open public questions and eligible piece lanes.
+Core keeps the original question and closes the retired recipient’s wait.
+At finalization it can ask the successor afresh as the retiring owner,
+quoting the exact source revision or linking to an attachment-only
+question. When a Conversation item is handed on and has no remaining
+recipient wait, its fresh question carries the work. A changed, removed
+or unreadable source stays closed. A lane can move only while it still belongs to the retiring
+agent, the piece remains open, and the successor is on that outcome’s team.
+A move appends to the clock’s lane history.
+
+Retirement, hand-off and Undo ship together. The separate PRs remain
+in Wait to combine until Core can both finalize and undo a retirement.
+
+The retirement receipt gives `undo_until_ms`, the absolute Core deadline
+one minute after retirement. The owner can read `retirement` with its
+`retirement_id` and send `agent.retire_undo` on that ID before the deadline.
+Undo and finalization share a Core transaction boundary. Undo restores the
+retiring agent's live memberships, participation, waits and original
+deliveries without consuming a replacement already seen by another agent.
+A source changed or closed during the minute keeps that later decision.
+An agent that still owns an outcome must hand it on before retiring.
+
+After that deadline the runner commits the handoff and starts End for the
+hosted seat. A turn that is already running can finish. Core refuses new
+acts from the retired actor as `INVALID_ACTOR`. The host confirms the
+current pinned destination is idle, then Core checks that pin, the
+destination and the seat version in the transaction that Ends the seat.
+If any changed, the host reads the new identity and confirms it again.

@@ -86,7 +86,7 @@ from .piece_clock import PieceClock
 from .search import Search
 from .search_index import SEARCH_FRESH
 from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
-from .retirements import RETIREMENT_UP
+from .retirements import Retirements, RETIREMENT_UP
 SCHEMA_VERSION = "82"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -227,7 +227,7 @@ from .team import Team
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentPrompts, HostedPrompts):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -887,12 +887,14 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         result = {"workspace_id": workspace["id"], "actor_id": member, "present": present, "version": version}
         if bool(db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
                            (workspace["id"], member)).fetchone()) == present:
+            if not present:
+                self._retirement_team_removed(db, member, workspace['id'])
             return result, []
         if present:
             if db.execute("SELECT 1 FROM actors AS a WHERE a.id=? AND " + ACTOR_SEAT_ENDED, (member,)).fetchone():
                 raise Refusal("INVALID_RECIPIENT", "This hosted seat has ended")
             count = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
-            if count >= LIMITS["workspace_members"]:
+            if count + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
             db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], member))
         else:

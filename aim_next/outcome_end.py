@@ -83,7 +83,8 @@ class OutcomeEnd:
     def _refuse_closed(self, db, actor, kind, since_seq):
         """After a command wrote: refuse it when it wrote in a closed outcome, unless it only touches the sender's own
         record, or is this act; outcome.reach is refused by a reached outcome only before it writes (D42, item 404)."""
-        if kind in REACHED_EXEMPT or kind == "outcome.end_set":
+        # Retire changes access to the agent's instance-wide work, including archived outcome membership.
+        if kind in REACHED_EXEMPT or kind in ("outcome.end_set", "agent.retire", "agent.retire_undo"):
             return
         if not db.execute("SELECT EXISTS (SELECT 1 FROM outcome_reached) OR EXISTS (SELECT 1 FROM outcome_ends)").fetchone()[0]:
             return

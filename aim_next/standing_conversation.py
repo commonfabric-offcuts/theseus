@@ -255,6 +255,7 @@ class StandingConversation:
             if not db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?", (workspace["id"], chosen)).fetchone():
                 raise Refusal("INVALID_RECIPIENT", "The coordinator must belong to the outcome's team")
         result = {"workspace_id": workspace["id"], "coordinator_id": chosen, "version": workspace["version"]}
+        self._retirement_coordinator_changed(db, workspace['id'])
         if chosen == workspace["coordinator_id"]:
             return result, []
         db.execute("UPDATE workspaces SET coordinator_id=?,version=version+1 WHERE id=?", (chosen, workspace["id"]))

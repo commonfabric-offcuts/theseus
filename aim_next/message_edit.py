@@ -794,7 +794,8 @@ class MessageEdit:
             result["session_revision"] = self._end_session(db, message, session, "saved")
             self._release(db, message["id"], edited_ms)
         readers = self._message_readers(db, message, actor)
-        reader_agents = [reader for reader in readers if reader != actor and self._actor_kind(db, reader) == "agent"]
+        reader_agents = [reader for reader in readers if reader != actor and self._actor_kind(db, reader) == "agent"
+                         and not self._retired_agent(db, reader)]
         # Only an agent that was handed the old words is corrected: one with an exposure of the message, or any reader
         # of a message that counts as handed with no record (a person's at or below the horizon, before exposures were
         # kept; an agent's from before agents' messages were recorded, item 614).
@@ -997,10 +998,14 @@ class MessageEdit:
         is told again, and it is due now, or when a live claim ends. Returns how many rows it released."""
         if db.execute("UPDATE message_edit_sessions SET released_ms=? WHERE message_id=? AND released_ms IS NULL", (now, message_id)).rowcount == 0:
             return 0
-        rows = db.execute("SELECT d.id,d.seq,d.recipient_id,d.group_id,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
+        rows = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
                           "WHERE d.message_id=? AND d.state='held' ORDER BY d.seq", (message_id,)).fetchall()
-        lowest = {}
+        lowest, released = {}, 0
         for row in rows:
+            if not self._retirement_copy_readable(db, row):
+                self._cancel_retirement_copy(db, row)
+                continue
+            released += 1
             db.execute("UPDATE deliveries SET state='pending' WHERE id=?", (row["id"],))
             if row["active"]:
                 db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
@@ -1009,10 +1014,8 @@ class MessageEdit:
                 lowest[row["recipient_id"]] = min(row["seq"], lowest.get(row["recipient_id"], row["seq"]))
             self._change(db, "actor", row["recipient_id"], "delivery", row["id"], 1)
         for recipient, seq in sorted(lowest.items()):
-            db.execute("UPDATE recipient_schedule SET handed_seq=CASE WHEN handed_seq>=? THEN NULL ELSE handed_seq END,named_seq=NULL,retry_count=0,"
-                       "next_due_ms=CASE WHEN claim_token IS NOT NULL AND claim_until_ms>? THEN claim_until_ms ELSE ? END "
-                       "WHERE recipient_id=? AND pending_count>0", (seq, now, now, recipient))
-        return len(rows)
+            self._rearm_released_deliveries(db, recipient, seq, now)
+        return released
 
     def _release_lapsed(self, db, now):
         """Release every session that is holding and has lapsed by now. Returns how many it released."""
@@ -1062,5 +1065,13 @@ class MessageEdit:
         for row in rows:
             if not self._retraction_readable(db, actor, row):
                 self._acknowledge(db, actor, row)
+                settled += 1
+        copies = db.execute("SELECT d.*,g.active FROM deliveries d INDEXED BY recipient_deliveries "
+                            "JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='retirement' "
+                            "JOIN delivery_groups g ON g.id=d.group_id WHERE d.recipient_id=? "
+                            "AND d.state IN ('pending','held') AND g.active=1", (actor,)).fetchall()
+        for row in copies:
+            if not self._retirement_copy_readable(db, row):
+                self._cancel_retirement_copy(db, row)
                 settled += 1
         return settled

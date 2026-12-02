@@ -285,6 +285,17 @@ class EffectsLoop:
         self.dirty_at = None
         if self.seats is not None and self.token is not None:
             self.seats.read(value['hosted_seats'])
+        elif self.token is not None and not self.watch.stopped:
+            # A Mac-only runner can finalize Core holds even though it has no
+            # seat provisioner. A configured host will handle any native End.
+            due = value.get('hosted_seats', {}).get('retirement_due_ms')
+            wall = self.clock.wall_ms()
+            if due is not None and due <= wall:
+                answer = self._core('hosted_seat_endings')
+                due = answer.get('retirement_due_ms')
+                self.read_needed = answer.get('status') == 'ok'
+            if due is not None:
+                self.reconcile_at = min(self.reconcile_at, self.clock.monotonic() + max(0, due - wall) / 1000)
 
     def _finish(self, claim, outcome, turn=None, reason=None, from_turn=None):
         try:

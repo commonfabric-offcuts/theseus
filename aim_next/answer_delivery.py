@@ -65,8 +65,10 @@ class AnswerDelivery:
         identity = 'a-' + uuid.uuid4().hex
         db.execute("INSERT INTO answer_receipts VALUES (?,?,?,?,?,?,?,?)",
                    (identity, message['id'], actor, kind, value, revision, reaction['at_ms'], reply_id))
-        if reply_id is not None:
-            return None  # The existing decision reply already has its delivery.
+        if reply_id is not None or self._retired_agent(db, message['author_id']):
+            # The reply already has its delivery. A retired asker keeps the
+            # receipt in history without a new notification or wake.
+            return None
         queued = self._queue_delivery(db, message['id'], message['author_id'], message['topic_id'],
                                       {'answer': None}, answer_id=identity)
         self._change(db, 'actor', message['author_id'], 'delivery', queued, 1)

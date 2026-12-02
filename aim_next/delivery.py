@@ -10,6 +10,7 @@ from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_siz
 from .marks import MARKED
 from .topic_reading import ADDRESSED, SUBSCRIBED, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
+from .removal import ACTIVE
 
 
 DELIVERY_SCHEMA = [
@@ -145,8 +146,18 @@ class Delivery:
         db.execute("UPDATE recipient_schedule SET pending_count=?,wake_generation=wake_generation+1,last_seq=?,next_due_ms=?,retry_count=?,handed_seq=? WHERE recipient_id=?",
                    (pending, last_seq if last_seq is not None else old["last_seq"], due, retry, handed, actor))
 
-    def _queue_delivery(self, db, message_id, recipient, topic_id, reasons, settled=False, revision=1, request_id=None, retraction_id=None, answer_id=None):
-        """Queue one delivery of a message; settled, it is recorded already acknowledged and waits on nobody.
+    def _rearm_released_deliveries(self, db, recipient, oldest, now):
+        # A held row retains its sequence. A running turn or in-flight claim
+        # whose cursor includes that sequence may never have seen the row.
+        db.execute("UPDATE recipient_schedule SET handed_seq=CASE WHEN handed_seq>=? THEN NULL ELSE handed_seq END,"
+                   "captured_seq=CASE WHEN claim_token IS NOT NULL AND captured_seq>=? THEN NULL ELSE captured_seq END,"
+                   "named_seq=NULL,retry_count=0,"
+                   "next_due_ms=CASE WHEN claim_token IS NOT NULL AND claim_until_ms>? THEN claim_until_ms ELSE ? END "
+                   "WHERE recipient_id=? AND pending_count>0", (oldest, oldest, now, now, recipient))
+
+    def _queue_delivery(self, db, message_id, recipient, topic_id, reasons, settled=False, revision=1, request_id=None, retraction_id=None, answer_id=None,
+                        staged_retirement=None):
+        """Queue a message delivery. A staged retirement copy waits for finalization.
 
         A correction (reason `correction`, docs/message-edit.md) delivers the message again at a later revision,
         in the recipient's one correction group, which nothing counts as unread or addressed."""
@@ -159,14 +170,21 @@ class Delivery:
         # A message its author has open in Edit is holding (docs/message-edit.md): an agent's unsettled delivery of it
         # waits in the state 'held', counted nowhere, and its release counts it as an arrival. The one session row's
         # primary key answers whether it is holding.
-        held = message_id is not None and request_id is None and answer_id is None and not settled and holding(db, message_id) and db.execute("SELECT kind FROM actors WHERE id=?", (recipient,)).fetchone()[0] == "agent"
-        seq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,request_id,retraction_id,answer_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                         (delivery_id, message_id, recipient, group, topic_id, "acknowledged" if settled else "held" if held else "pending", revision, request_id, retraction_id, answer_id)).lastrowid
+        held = (staged_retirement is None and message_id is not None and request_id is None and answer_id is None
+                and not settled and holding(db, message_id)
+                and db.execute("SELECT kind FROM actors WHERE id=?", (recipient,)).fetchone()[0] == "agent")
+        state = "acknowledged" if settled else "held" if held else "pending"
+        if staged_retirement is not None:
+            state = "retirement_held"
+        seq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,request_id,retraction_id,answer_id,retirement_id)"
+                         " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                         (delivery_id, message_id, recipient, group, topic_id, state, revision, request_id, retraction_id,
+                          answer_id, staged_retirement)).lastrowid
         db.executemany("INSERT INTO delivery_reasons VALUES (?,?,?,?)", [(delivery_id, reason, topic_id, epoch) for reason, epoch in reasons.items()])
         if held:
             # Its release counts it and reads the recipient's schedule, so the schedule row exists from now (it counts nothing).
             self._ensure_recipient_schedule(db, recipient)
-        if settled or held:
+        if state != "pending":
             return delivery_id
         db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=COALESCE(first_pending_seq,?) WHERE id=?", (seq, group))
         self._ensure_recipient_schedule(db, recipient)
@@ -184,7 +202,7 @@ class Delivery:
             raise Refusal("INVALID_ARGUMENT", "Acknowledge exactly one delivery identity")
         delivery_id = _identifier(envelope["target"]["delivery_id"], "delivery_id")
         row = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.id=? AND d.recipient_id=?", (delivery_id, actor)).fetchone()
-        if row is None:
+        if row is None or not self._retirement_copy_readable(db, row):
             raise Refusal("FORBIDDEN", "No readable delivery")
         result = {"delivery_id": delivery_id, "acknowledged": row["state"] == "acknowledged"}
         if result["acknowledged"]:
@@ -212,6 +230,23 @@ class Delivery:
         self._acknowledged_group(db, row["group_id"], 1)
         self._eligibility_changed(db, actor, -1)
         self._change(db, "actor", actor, "delivery", row["id"], 2)
+
+    def _retirement_copy_readable(self, db, row):
+        # Copies retain the recipient's current outcome access requirement.
+        # The reason survives a later retirement and Undo of that recipient.
+        if not db.execute("SELECT 1 FROM delivery_reasons WHERE delivery_id=? AND reason='retirement'",
+                          (row['id'],)).fetchone():
+            return True
+        return db.execute(
+            'SELECT 1 FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id '
+            'WHERE m.id=? AND m.private_to IS NULL AND ' + ACTIVE + ' AND (w.owner_id=? OR EXISTS '
+            '(SELECT 1 FROM workspace_members WHERE workspace_id=w.id AND actor_id=?))',
+            (row['message_id'], row['recipient_id'], row['recipient_id'])).fetchone() is not None
+
+    def _cancel_retirement_copy(self, db, row):
+        if row['state'] == 'pending' and row['active']:
+            self._acknowledge(db, row['recipient_id'], row)
+        db.execute("UPDATE deliveries SET state='cancelled' WHERE id=?", (row['id'],))
 
     def _acknowledged_group(self, db, group_id, count):
         head = db.execute("SELECT seq FROM deliveries INDEXED BY pending_group_deliveries WHERE group_id=? "
@@ -464,7 +499,7 @@ class Delivery:
         delivery_id = _identifier(args.get("delivery_id"), "delivery_id")
         row = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.id=? AND d.recipient_id=?",
                          (delivery_id, actor)).fetchone()
-        if row is None:
+        if row is None or row["state"] == "retirement_held" or not self._retirement_copy_readable(db, row):
             raise Refusal("FORBIDDEN", "No readable delivery")
         # The item carries the message and its topic, so it is readable only
         # while the message itself is: topic access, or an addressed delivery.
@@ -503,7 +538,8 @@ class Delivery:
                         return answer
                     if ((row["retraction_id"] is not None and not self._retraction_readable(db, actor, row))
                             or (row["request_id"] is not None and not self._request_readable(db, actor, row))
-                            or not self._correction_readable(db, actor, row)):
+                            or not self._correction_readable(db, actor, row)
+                            or not self._retirement_copy_readable(db, row)):
                         # A correction of a message the actor can no longer read is never shown, even in a preview.
                         last = (group_id, row["seq"])
                         continue

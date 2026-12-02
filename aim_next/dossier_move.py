@@ -206,6 +206,9 @@ class DossierMove:
                           "WHERE d.message_id IN (%s)" % marks, ids).fetchall()
         for row in rows:
             group = row["group_id"]
+            lost_copy = row['state'] in ('pending', 'held') and not self._retirement_copy_readable(db, row)
+            if lost_copy:
+                self._cancel_retirement_copy(db, row)
             if row["kind"] == "subscription":
                 participant = db.execute("SELECT epoch FROM topic_participants WHERE topic_id=? AND actor_id=? AND active=1",
                                          (destination["id"], row["recipient_id"])).fetchone()
@@ -230,7 +233,10 @@ class DossierMove:
                 self._acknowledge(db, row["recipient_id"], row)
             db.execute("UPDATE deliveries SET topic_id=?,group_id=? WHERE id=?", (destination["id"], group, row["id"]))
             db.execute("UPDATE delivery_reasons SET topic_id=? WHERE delivery_id=?", (destination["id"], row["id"]))
-            self._change(db, "actor", row["recipient_id"], "delivery", row["id"], row["revision"])
+            if lost_copy:
+                continue
+            if row["state"] != "retirement_held":
+                self._change(db, "actor", row["recipient_id"], "delivery", row["id"], row["revision"])
 
     def _move_waits(self, db, found, source, destination, waiting, removed):
         ids = {item["id"] for item in found}

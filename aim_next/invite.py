@@ -152,7 +152,8 @@ class Invites:
             other = _free(db, name)
             raise Refusal("NAME_TAKEN", "There is already someone called %s here. Choose another name%s." % (
                 holders[0]["name"], ", such as %s" % other if other else ""))
-        if db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0] >= LIMITS["workspace_members"]:
+        members = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
+        if members + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
             raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "This outcome's team is full: it has %d members, its owner included." % LIMITS["workspace_members"])
         db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (agent, "agent", name))
         db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], agent))
