@@ -291,11 +291,18 @@ export class OpenDossiers {
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }
+    const active = this.doc.activeElement;
+    let lostFocus = false;
     for (const id of removed) {
       const { item, button } = rows.get(id);
-      if (this.activeMenu?.anchor === button) this.activeMenu.close(false);
+      const menu = this.activeMenu?.anchor === button ? this.activeMenu : null;
+      lostFocus ||= this.tag && (item.contains(active) || menu?.root.contains(active));
+      menu?.close(false);
       item.remove();
       rows.delete(id);
+    }
+    if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body) {
+      (list.querySelector('button') ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
     }
     const remaining = Math.max(0, (this.listCount ?? 0) - this.items.size);
     const loadingMore = Boolean(this.moreRequest) && !this.error;
