@@ -33180,6 +33180,20 @@
    "check": {
     "python": "test_agent_roles_293.py"
    }
+  },
+  {
+   "item": 295,
+   "act": "A claimed queue wake rechecks the Build role before starting.",
+   "break": [
+    [
+     "aim_next/queue_wake.py",
+     "if build_actor(db) != actor or previous.get('actor_id', actor) != actor:",
+     "if previous.get('actor_id', actor) != actor:"
+    ]
+   ],
+   "check": {
+    "python": "test_queue_wake.py"
+   }
   }
  ]
 }

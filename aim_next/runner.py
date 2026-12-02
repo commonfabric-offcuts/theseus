@@ -320,7 +320,7 @@ class Runner:
             end += LIMITS["edit_hold_ms"]
             due = end if due is None else min(due, end)
         if queue_started_ms is not None:
-            offer = queue_wake.offer(self, db, queue_started_ms)
+            offer = queue_wake.offer(self, db, queue_started_ms, json.loads(routed or '[]'))
             if offer is not None:
                 due = offer[0] if due is None else min(due, offer[0])
         return due
@@ -344,14 +344,14 @@ class Runner:
             # Each routed recipient is one primary-key probe; people and agents
             # without a route are never read, claimed or attempted here.
             rows = db.execute("SELECT * FROM recipient_schedule INDEXED BY sqlite_autoindex_recipient_schedule_1 WHERE recipient_id IN (SELECT value FROM json_each(?)) AND enabled=1 AND pending_count>0 AND next_due_ms<=? AND " + ANSWERING + " AND " + self._execution_allowed(db) + " ORDER BY next_due_ms,recipient_id LIMIT ?", (routed, now, limit)).fetchall()
-            queue_started = (state["runner_started_ms"] if queue_hint and queue_wake.ACTOR in json.loads(routed) else None)
+            queue_started = state["runner_started_ms"] if queue_hint else None
             queue_item = None
             if not rows and queue_started is not None:
-                offer = queue_wake.offer(self, db, queue_started)
+                offer = queue_wake.offer(self, db, queue_started, json.loads(routed))
                 if offer is not None and offer[0] <= now:
-                    _, queue_item, placement = offer
-                    self._ensure_recipient_schedule(db, queue_wake.ACTOR)
-                    rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (queue_wake.ACTOR,)).fetchall()
+                    _, queue_item, placement, actor = offer
+                    self._ensure_recipient_schedule(db, actor)
+                    rows = db.execute("SELECT * FROM recipient_schedule WHERE recipient_id=?", (actor,)).fetchall()
             claims, settled = [], False
             for row in rows:
                 # A correction whose message its agent can no longer read is settled here, before any work is
@@ -381,7 +381,7 @@ class Runner:
                                "route_binding": {"instance_id": self.instance_id, "actor_id": row["recipient_id"], "db_path": str(self.path),
                                                  "authority_id": self.binding["authority_id"], "authority_epoch": self.binding["authority_epoch"]}})
                 if queue_item is not None:
-                    queue_wake.record_claim(db, queue_item, placement, attempt, claim, now)
+                    queue_wake.record_claim(db, row["recipient_id"], queue_item, placement, attempt, claim, now)
                     claims[-1]["queue_item"] = queue_item
             due = self._next_due(db, routed, queue_started_ms=queue_started)
             return {"status": "ok", "claims": claims, "scanned": len(rows), "next_due_ms": due}, bool(claims) or settled or released
@@ -587,8 +587,7 @@ class Runner:
         unseen = any(row["mode"] in UNSEEN_REARM_MODES and row["seen_ms"] is None for row in rows)
         db.execute("UPDATE hosted_turns SET final_status=?,error_code=?,finished_ms=? WHERE thread_id=? AND turn_id=? AND final_status IS NULL",
                    (status, error_code, now, thread_id, turn_id))
-        if any(row["recipient_id"] == queue_wake.ACTOR for row in rows):
-            queue_wake.record_turn_end(db, now)
+        queue_wake.record_turn_end(db, now, {row["recipient_id"] for row in rows})
         if counts:
             # Usage is the turn's, so it lands once: on the first handed row.
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",
@@ -876,7 +875,7 @@ class Runner:
                     fence.verify()
                     self._check_instance(db)
                     state = self._runner_state(db)
-                    queue_started = (state["runner_started_ms"] if queue_hint and queue_wake.ACTOR in json.loads(routed) else None)
+                    queue_started = state["runner_started_ms"] if queue_hint else None
                     result = {"instance_id": self.instance_id, "state": state["state"],
                               "version": state["version"], "lease_until_ms": state["lease_until_ms"],
                               "next_due_ms": self._next_due(db, routed, queue_started_ms=queue_started),

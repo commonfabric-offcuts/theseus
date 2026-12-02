@@ -1,14 +1,18 @@
-"""The Dev build seat's wake when its existing pipeline has a next item."""
+from __future__ import annotations
+
+"""Wake the Build holder when the Dev pipeline has a next item."""
 
 import json
 
+from .agent_roles import resolve_role
 
-ACTOR = "build-master"
+
 WORKSPACE = "first-steps"
 QUIET_MS = 5 * 60 * 1000
 CLAIM_KEY = "build_queue_wake.v1"
 PLACEMENT_PREFIX = "build_queue_wake_placement.v1:"
 TURN_KEY = "build_queue_wake_last_turn.v1"
+TURN_ACTOR_PREFIX = "build_queue_wake_last_turn_actor.v1:"
 
 
 def _record(db, key):
@@ -31,31 +35,35 @@ def _shipped(store, db):
     return cached[1]
 
 
-def _waiting_for_reply(db, owner):
-    recipients = (owner, "auditor", "designer")
-    if db.execute(
-        "SELECT 1 FROM topic_waiting q INDEXED BY reader_waiting JOIN topics t ON t.id=q.topic_id "
-        "LEFT JOIN messages m ON m.id=q.ask_message_id "
-        "WHERE q.actor_id IN (?,?,?) AND q.archived=0 AND t.workspace_id=? "
-        "AND (m.author_id=? OR (q.ask_message_id IS NULL AND t.creator_id=?)) LIMIT 1",
-        (*recipients, WORKSPACE, ACTOR, ACTOR),
-    ).fetchone():
-        return True
-    # The conversation's topic_waiting row shows only the oldest Ask for each recipient.
-    return db.execute(
-        "SELECT 1 FROM conversation_waits q JOIN messages m ON m.id=q.ask_id "
-        "JOIN topics t ON t.id=m.topic_id "
-        "WHERE q.actor_id IN (?,?,?) AND t.workspace_id=? AND t.archived=0 AND m.author_id=? LIMIT 1",
-        (*recipients, WORKSPACE, ACTOR),
-    ).fetchone() is not None
+def build_actor(db):
+    return resolve_role(db, WORKSPACE, 'build')['actor_id']
 
 
-def _candidate(store, db):
+def _waiting_for_reply(store, db, owner, actor):
+    reviewers = [owner, *(resolve_role(db, WORKSPACE, role)['actor_id'] for role in ('audit', 'preview'))]
+    waits = db.execute(
+        "SELECT t.id,t.workspace_id,t.kind,t.creator_id,q.actor_id,q.said,q.ask_message_id "
+        "FROM topic_waiting q INDEXED BY reader_waiting JOIN topics t ON t.id=q.topic_id "
+        "WHERE q.actor_id IN (SELECT actor_id FROM workspace_members WHERE workspace_id=?) "
+        "AND q.archived=0 AND t.workspace_id=?",
+        (WORKSPACE, WORKSPACE),
+    )
+    for wait in waits:
+        if wait['said'] and wait['creator_id'] == actor and wait['actor_id'] in reviewers:
+            return True
+        # The waiting row points at one Ask. Check other open Asks from the
+        # current Build holder as well, including after reviewer reassignment.
+        if wait['ask_message_id'] and next(store._iter_waiting_asks(db, wait, wait['actor_id'], author=actor), None):
+            return True
+    return False
+
+
+def _candidate(store, db, actor):
     pipeline = db.execute(
         "SELECT p.*,w.owner_id FROM pipelines p JOIN workspaces w ON w.id=p.workspace_id "
-        "WHERE p.workspace_id=? AND p.enabled=1 AND w.coordinator_id=?", (WORKSPACE, ACTOR),
+        "WHERE p.workspace_id=? AND p.enabled=1 AND w.coordinator_id=?", (WORKSPACE, actor),
     ).fetchone()
-    if pipeline is None or store._closed(db, WORKSPACE) is not None or _waiting_for_reply(db, pipeline["owner_id"]):
+    if pipeline is None or store._closed(db, WORKSPACE) is not None or _waiting_for_reply(store, db, pipeline["owner_id"], actor):
         return None
     releases = _shipped(store, db) if pipeline["ships_in_releases"] else {}
     item = next(store._unshipped_section_items(db, pipeline, "next", releases), None)
@@ -67,16 +75,16 @@ def _candidate(store, db):
     return item["number"], placement["seq"], placement["ms"]
 
 
-def _available(store, db):
+def _available(store, db, actor):
     schedule = db.execute(
         "SELECT s.claim_token,s.claim_until_ms FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id "
         "WHERE a.id=? AND a.kind='agent' AND a.enabled=1 AND coalesce(s.enabled,1)=1 AND coalesce(s.pending_count,0)=0",
-        (ACTOR,),
+        (actor,),
     ).fetchone()
-    control = store._hosted_control_read(db, ACTOR) or {"desired": "running"}
+    control = store._hosted_control_read(db, actor) or {"desired": "running"}
     if schedule is None or control["desired"] != "running" or control.get("ending"):
         return None
-    thread = store._hosted_thread(db, ACTOR)
+    thread = store._hosted_thread(db, actor)
     if thread is None or db.execute(
         "SELECT 1 FROM hosted_turns INDEXED BY hosted_turns_open WHERE thread_id=? AND final_status IS NULL LIMIT 1",
         (thread,),
@@ -85,11 +93,14 @@ def _available(store, db):
     return schedule
 
 
-def offer(store, db, started_ms):
-    schedule = _available(store, db)
+def offer(store, db, started_ms, routed):
+    actor = build_actor(db)
+    if actor is None or actor not in routed:
+        return None
+    schedule = _available(store, db, actor)
     if schedule is None:
         return None
-    candidate = _candidate(store, db)
+    candidate = _candidate(store, db, actor)
     if candidate is None:
         return None
     number, placement, placed_ms = candidate
@@ -100,26 +111,31 @@ def offer(store, db, started_ms):
         if turn is not None and turn[0] in (None, "completed"):
             return None
         last_attempt_ms = previous["at_ms"]
-    quiet_since = max(placed_ms, _record(db, TURN_KEY) or 0, started_ms or 0, last_attempt_ms)
+    quiet_since = max(placed_ms, _record(db, TURN_ACTOR_PREFIX + actor) or 0, _record(db, TURN_KEY) or 0,
+                      started_ms or 0, last_attempt_ms)
     due = max(quiet_since + QUIET_MS, schedule["claim_until_ms"] or 0)
-    return due, number, placement
+    return due, number, placement, actor
 
 
-def record_claim(db, number, placement, attempt, token, now):
-    _save(db, CLAIM_KEY, dict(number=number, placement=placement, token=token))
+def record_claim(db, actor, number, placement, attempt, token, now):
+    _save(db, CLAIM_KEY, dict(actor_id=actor, number=number, placement=placement, token=token))
     _save(db, PLACEMENT_PREFIX + str(placement), dict(attempt=attempt, at_ms=now))
 
 
-def still_current(store, db, token):
+def still_current(store, db, actor, token):
     previous = _record(db, CLAIM_KEY)
     if previous is None or previous["token"] != token:
         return True
-    schedule = _available(store, db)
+    if build_actor(db) != actor or previous.get('actor_id', actor) != actor:
+        return False
+    schedule = _available(store, db, actor)
     if schedule is None or schedule["claim_token"] != token:
         return False
-    candidate = _candidate(store, db)
+    candidate = _candidate(store, db, actor)
     return candidate is not None and candidate[:2] == (previous["number"], previous["placement"])
 
 
-def record_turn_end(db, now):
-    _save(db, TURN_KEY, now)
+def record_turn_end(db, now, recipients):
+    # A handoff or role change during the turn cannot erase the actor's quiet period.
+    for actor in recipients:
+        _save(db, TURN_ACTOR_PREFIX + actor, now)

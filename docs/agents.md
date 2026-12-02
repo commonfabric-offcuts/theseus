@@ -432,3 +432,16 @@ ambiguous. Both states leave the target empty. Consumers can show the
 state and wait for the owner to configure one holder when work needs a
 specific agent. Saved roles stay in history when an agent is disabled
 or its seat ends.
+
+The Dev queue wake uses the Build role on its outcome. The holder must
+also be the outcome's coordinator and have a routed hosted thread. An
+existing queue needs its coordinator's Build role set before this change
+goes live. Zero or several Build holders
+leave the queue without an automatic wake. Audit and Preview identify
+the role-specific waits. Existing Asks by the Build holder remain tied to
+the people they addressed. The host checks the selected holder again
+before starting a claimed wake. The quiet period uses the selected
+agent's latest hosted turn even if the outcome changed coordinators.
+
+The owner Signal is addressed to the reserved human Tony identity. Agent
+role assignments leave that recipient fixed.
