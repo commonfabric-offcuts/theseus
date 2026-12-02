@@ -29,7 +29,7 @@ import { pipelineHref } from './pipeline.mjs';
 import { reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { railTagShortcut } from './dossier-tag-picker.mjs';
+import { paintRailTileTags, railTagRowSelector, railTagShortcut, railTileTagNames } from './dossier-tag-picker.mjs';
 import { noTagMatches, tagCount, tagPanelRows } from './dossier-tag-folds.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
@@ -229,8 +229,7 @@ export class ThingsRail {
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
     this.host.addEventListener('keydown', event => {
-      const row = event.target.closest?.('[data-page-id]');
-      if (railTagShortcut(event) && this.handles?.tagRailResource?.(row)) {
+      if (railTagShortcut(event) && this.handles?.tagRailResource?.(event.target.closest?.(railTagRowSelector), event.target)) {
         event.preventDefault(); event.stopPropagation();
         return;
       }
@@ -847,6 +846,8 @@ export class ThingsRail {
       images: found.images === null ? undefined : this.imageSection(found.images, reader, found.imagesNext),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
     };
+    const focusedImage = this.doc.activeElement?.matches?.('img.image-thumb')
+      ? this.doc.activeElement.closest('[data-rail-image]')?.dataset.railImage : null;
     const linkFocus = this.links?.focusKey();
     let any = false;
     for (const [key] of SECTIONS) {
@@ -892,6 +893,11 @@ export class ThingsRail {
     if (builtFrom) {
       this.buildFrom = null;
       if (!this.doc.activeElement || this.doc.activeElement === this.doc.body) builtFrom.focus();
+    }
+    if (focusedImage && this.doc.activeElement === this.doc.body) {
+      const row = [...this.sections.get('images').body.querySelectorAll('[data-rail-image]')]
+        .find(tile => tile.dataset.railImage === focusedImage);
+      (row?.querySelector('img.image-thumb:not([hidden])') ?? row)?.focus({ preventScroll: true });
     }
     this.links?.restoreFocus(linkFocus);
     if (this.nothing.hidden !== any) this.nothing.hidden = any;
@@ -1041,6 +1047,13 @@ export class ThingsRail {
     if (!images.length) return this.files?.available()
       ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
       : null;
+    const markFile = (link, image) => {
+      if (bootstrap.actor_kind !== 'human') return link;
+      const { attachment, topic_id, tags = [] } = image;
+      link.railTagResource = { target: { media_id: attachment.id, topic_id }, title: attachment.name ?? 'Attachment', tags };
+      paintRailTileTags(link, tags);
+      return link;
+    };
     return { sum: String(images.length), key: JSON.stringify(['img', next, images.map(image => [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags])]), node: () => {
       const grid = element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
         const attachment = image.attachment;
@@ -1072,7 +1085,7 @@ export class ThingsRail {
               notice('');
             } catch (error) { notice(error); }
           };
-          return link;
+          return markFile(link, image);
         }
         if (image.download) {
           const name = attachment.name ?? 'Attachment';
@@ -1082,16 +1095,17 @@ export class ThingsRail {
           link.className = 'thumb file-tile'; link.title = name;
           link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
           link.railFile = image;
-          return link;
+          return markFile(link, image);
         }
         const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
         const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
         link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
         link.dataset.railImage = image.attachment.id; link.railImage = image;
+        const names = bootstrap.actor_kind === 'human' && image.tags?.length ? railTileTagNames(image.tags) : '';
         paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
           () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
-          undefined, { linkModifiers: true });
-        return link;
+          undefined, { linkModifiers: true, alt: names ? `Open image in a new tab, tags: ${names}` : undefined });
+        return markFile(link, image);
       }));
       if (next === null) return grid;
       const more = element(doc, 'button', { type: 'button', className: 'things-more', textContent: 'Show more' });

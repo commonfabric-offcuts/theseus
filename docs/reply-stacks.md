@@ -1415,6 +1415,10 @@ name across outcomes in Search everywhere. Word matches and their paging
 stay the same. The pencil puts the suggestion above the word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
 
+Use **Tags…** in an image, PDF or other file tile's menu, or press Alt+T
+on the tile. The glyph shows the number when there is more than one tag.
+The tile's accessible label and menu list all the names.
+
 Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`
 and the expected `tag_revision` for that name. Read the revision with
 `dossier_tag_names` using the same `media_id` and `topic_id`. A tag belongs to

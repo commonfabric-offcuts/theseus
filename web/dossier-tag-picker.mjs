@@ -1,5 +1,6 @@
 import { reach, WAYS } from './arrow-reach.mjs';
 import { placeMessageOverlay } from './message-menu.mjs';
+import { tagMark } from './glyphs.mjs';
 
 const visibleWords = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
 const focus = control => control.focus({ preventScroll: true, focusVisible: true });
@@ -9,12 +10,36 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 const nameProblem = name => [...name].length > 40 ? 'A tag name is at most 40 characters.' : reserved(name);
 
+export const railTagRowSelector = '[data-page-id], [data-rail-image], [data-rail-file], [data-outcome-link]';
+
+export const railTileTagNames = tags => tags.map(tag => tag.name).join(', ');
+
+export function paintRailTileTags(tile, tags) {
+  if (!tags?.length) return;
+  const doc = tile.ownerDocument;
+  const mark = doc.createElement('span');
+  mark.className = 'rail-tile-tags';
+  mark.setAttribute('aria-hidden', 'true');
+  mark.append(tagMark(doc));
+  if (tags.length > 1) mark.append(String(tags.length));
+  tile.classList.add('rail-tagged-tile');
+  tile.setAttribute('aria-label', `${tile.getAttribute('aria-label')}, tags: ${railTileTagNames(tags)}`);
+  tile.append(mark);
+}
+
+export function railTileTagChoice(row, act) {
+  const resource = row.railTagResource;
+  if (!resource || resource.writable === false && !resource.tags.length) return [];
+  return [{ label: 'Tags…', glyph: 'dossier', description: railTileTagNames(resource.tags),
+    disabled: resource.writable === false, act }];
+}
+
 export function railTagShortcut(event) {
   return !event.defaultPrevented && !event.isComposing && event.altKey &&
     !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.code === 'KeyT' || event.key === 't');
 }
 
-export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, resolveAnchor = () => anchor, watchAnchor, focusFallback, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
+export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, resolveAnchor = () => anchor, resolveFocus = () => focusTarget, watchAnchor, focusFallback, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const root = doc.createElement('section');
   root.className = 'message-menu-list dossier-tag-picker';
@@ -89,7 +114,8 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     trigger?.setAttribute('aria-expanded', 'false');
     const present = resolveAnchor();
     if (!restore || !isCurrent()) return;
-    const target = present?.isConnected ? (focusTarget?.isConnected ? focusTarget : present) : focusFallback?.();
+    const resolved = present?.isConnected ? resolveFocus(present) : null;
+    const target = resolved?.isConnected ? resolved : present?.isConnected ? present : focusFallback?.();
     if (target?.isConnected) focus(target);
   }
 

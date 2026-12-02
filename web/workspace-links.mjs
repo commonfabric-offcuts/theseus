@@ -3,6 +3,7 @@ import { glyph } from './glyphs.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
+import { paintRailTileTags, railTileTagChoice } from './dossier-tag-picker.mjs';
 
 const node = (doc, tag, props = {}, ...children) => {
   const el = Object.assign(doc.createElement(tag), props); el.append(...children); return el;
@@ -142,7 +143,7 @@ export class WorkspaceLinks {
     if (!this.mayWrite && !this.form.hidden) this.close(false);
     const rows = outcomeLinks(previews, this.records), handles = this.rail.handles;
     if (!rows.length && !this.mayWrite) return null;
-    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.revision, row.tags]), this.mayWrite]), node: () => {
+    return { sum: rows.length ? String(rows.length) : '', key: JSON.stringify(['outcome-links', rows.map(row => [row.url, row.title, row.seq, row.revision, row.tags]), this.mayWrite]), node: () => {
       if (!rows.length) return node(this.doc, 'p', { className: 'things-quiet', textContent: 'No links yet.' });
       const grid = node(this.doc, 'div', { className: 'things-thumbs links-grid' });
       for (const row of rows) {
@@ -153,6 +154,12 @@ export class WorkspaceLinks {
         const anchor = node(this.doc, 'a', { href: row.url, target: '_blank', rel: 'noopener noreferrer', className: 'outcome-link', title: `${row.title}\n${row.url}` },
           icon, node(this.doc, 'span', { className: 'link-title', textContent: row.title }));
         anchor.dataset.outcomeLink = row.url; anchor.linkRecord = row; anchor.setAttribute('aria-label', row.title);
+        if (handles?.bootstrap?.actor_kind === 'human' && row.revision > 0 && Number.isSafeInteger(row.seq)) {
+          const tags = row.tags ?? [];
+          anchor.railTagResource = { target: { workspace_id: handles.workspaceId, link_seq: row.seq },
+            title: row.title, tags, writable: this.mayWrite };
+          paintRailTileTags(anchor, tags);
+        }
         anchor.onclick = event => { if (!this.current(handles)) { event.preventDefault(); return; } if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) this.rail.close(false); };
         const more = node(this.doc, 'button', { type: 'button', className: 'link-menu', textContent: '⋯' });
         more.dataset.linkMenu = ''; more.setAttribute('aria-label', `Menu for ${row.title}`);
@@ -233,6 +240,11 @@ export class WorkspaceLinks {
         if (!await copyText(row.url, this.rail.win.navigator)) throw Error('Could not copy this link.');
         if (this.current(handles)) this.feedbackMessage('Link copied.');
       }) },
+      ...railTileTagChoice(anchor, act((attached, row) => {
+        if (row.seq !== anchor.linkRecord.seq || !attached.railTagResource?.writable)
+          throw Error('This saved Link has changed. Open its menu again.');
+        handles.tagRailResource?.(attached);
+      })),
       { label: 'Rename', glyph: 'pencil', disabled: !this.mayWrite, act: act((attached, row) => this.edit(row, attached)) },
       { label: 'Remove', glyph: 'drop', disabled: !this.mayWrite, act: act(async (_attached, row) => {
         const urls = [...this.rail.sections.get('previews').body.querySelectorAll('a[data-outcome-link]')].map(el => el.dataset.outcomeLink), index = urls.indexOf(row.url);
