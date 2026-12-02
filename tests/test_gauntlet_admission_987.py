@@ -223,6 +223,52 @@ else:
             self.assertEqual(refused.returncode, 1)
             self.assertIn(words, json.loads(refused.stdout)['refusal'])
 
+    def test_316_preflight_records_and_compares_an_exact_dev_freeze(self):
+        files = {'aim_next/store.py': 'SCHEMA_VERSION = "83"\n',
+                 '.github/workflows/checks.yml': 'name: Checks\n',
+                 '.github/check-baseline.json': '{}\n', '.github/check-weights.json': '{}\n'}
+        for name, contents in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+        self.git('add', *files)
+        self.git('commit', '-qm', 'Predicted predecessor')
+        predicted = self.git('rev-parse', 'HEAD')
+        tree = self.git('rev-parse', 'HEAD^{tree}')
+        (self.repo / 'tools').mkdir()
+        (self.repo / 'tools/deploy.py').write_text('# synthetic guarded work')
+        self.git('add', 'tools/deploy.py')
+        self.git('commit', '-qm', 'Reviewed source\n\nPipeline: 316')
+        source = self.git('rev-parse', 'HEAD')
+        proposed = self.proposed_merge(predicted, source, 316)
+        self.git('checkout', '--detach', self.base)
+        self.config.release_branch = 'release/first-01'
+        piece = self.piece(316, True)
+        piece['freeze'].update(base_commit=predicted, head_commit=source)
+        piece['approval'] = {'by': 'auditor', 'at_ms': 2, 'seq': 11}
+        self.pages({0:self.page([piece], [316])})
+
+        report = explain.preflight(deploy, self.config, self.repo, proposed, [316],
+                                   predecessor=predicted, predecessor_tree=tree, freeze_lookahead=True)
+        self.assertIsNone(report['refusal'], report)
+        self.assertEqual(report['freeze']['source_head'], source)
+        self.assertEqual(report['freeze']['predecessor'], {'tree': tree, 'schema': '83'})
+
+        actual = self.git('commit-tree', tree, '-p', self.base, '-m', 'Actual predecessor')
+        rebuilt = self.proposed_merge(actual, source, 316)
+        self.assertNotEqual(rebuilt, proposed)
+        matched = explain.preflight(deploy, self.config, self.repo, rebuilt, [316],
+                                    frozen_lookahead=report['freeze'])
+        self.assertIsNone(matched['refusal'], matched)
+        self.assertTrue(matched['freeze_matches'])
+
+        piece['approval'] = {'by': 'auditor', 'at_ms': 3, 'seq': 12}
+        self.pages({0:self.page([piece], [316])})
+        refused = explain.preflight(deploy, self.config, self.repo, rebuilt, [316],
+                                    frozen_lookahead=report['freeze'])
+        self.assertEqual(refused['status'], 'refused')
+        self.assertIn('sources changed', refused['refusal'])
+
     def test_315_retire_merge_detects_stray_original_prompt_ancestor_even_with_the_same_tree(self):
         def prompt_commit(subject):
             (self.repo / 'first').write_text('prompt changes already shipped')
