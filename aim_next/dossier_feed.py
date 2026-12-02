@@ -33,6 +33,11 @@ def key(row):
     return (row["rank"], row["tie"], row["seq"])
 
 
+def open_row_order(row, place_revision):
+    return {"root_id": row["id"], "order_key": row["rank"], "order_tie": row["tie"],
+            "seq": row["seq"], "place_revision": place_revision}
+
+
 def window_scope(value):
     if not isinstance(value, dict) or set(value) != {"root_ids", "through"}:
         raise Refusal("INVALID_ARGUMENT", "Name retained dossier roots and the window boundary")
@@ -238,7 +243,7 @@ def _row_members(db, actor, topic, root, groups):
         {"root": root, "actor": actor, "topic": topic["id"], "groups": groups})
 
 
-def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False):
+def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False, include_order=False):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
@@ -251,7 +256,8 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         " WHERE m.id IN (SELECT value FROM json_each(:ids)) AND " + VISIBLE,
         {"ids": json.dumps(ids), "actor": actor})}
     items = []
-    for root in ids:
+    for row in rows:
+        root = row["id"]
         current = acts.get(root, {})
         source = first[root]
         cover = current.get("cover")
@@ -288,6 +294,8 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
                 stage = "Working" if cover.get("sections") else "Open"
         item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
+        if include_order:
+            item.update(open_row_order(row, current.get("place_revision", 0)))
         through = current.get("aside")
         aside = through is not None and newest_other <= through
         kept = aside and starred and topic["kind"] == "topic"

@@ -532,8 +532,12 @@ the same order, up to 40 per read. It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A row kept outside the feed carries
-`kept: true`. Titles use the dossier's name or a bounded
-opening line. Replies, attachments and cover contents stay out of the list.
+`kept: true`. Each row also carries the reader's `order_key`,
+`order_tie`, `seq` and `place_revision`. When a page continues, `next_order`
+gives the first following Open root's `root_id` and those four order fields
+from the same read. The final page returns `next_order: null`. Titles use the
+dossier's name or a bounded opening line. Replies, attachments and cover
+contents stay out of the list.
 The list and its count buttons use Core's Open dossiers total. Opening a row
 outside the loaded feed uses the same named dossier read as a direct jump.
 
