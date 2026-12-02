@@ -143,6 +143,28 @@ Verdict. The lookahead report uses the pipeline as observed now. At landing,
 use the current live predecessor and run the existing final landing checks
 with completed evidence and current approvals.
 
+### Protected lookahead on Dev
+
+One frozen candidate can get full Checks ahead of the current Dev landing.
+Its freeze records the predicted predecessor tree and schema, the candidate
+tree, the item numbers and exact approved sources, and the effective changes.
+The comparison binds the producer and control run numbers, attempts, and
+the inputs that determine which checks run. An existing authenticated run can
+be the control when its tested tree and comparison inputs match.
+
+On the actual Dev branch, the protected controller rebuilds the candidate
+and records a fresh branch Verdict for the original producer evidence. The
+installed guard independently reads current approvals and checks the actual
+predecessor and rebuilt candidate against the protected record. Both trees,
+the predecessor schema, approved sources, effective changes and check inputs
+must match. The generated merge commit can have a different ID. A changed
+input requires a fresh verification run.
+
+The Dev lookahead path has its own branch binding. Production keeps its
+existing approved refs and Verdict path. The disposable pilot exercises
+both the matching rebuild and a changed predecessor, and records completion
+and landing times, runner load, and disk use.
+
 ## When the machine stops
 
 The machine retries GitHub reads that hit HTTP 502, HTTP 504, or a connection
