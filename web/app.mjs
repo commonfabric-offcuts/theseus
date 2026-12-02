@@ -106,6 +106,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
+import { TeamPage } from './team-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
@@ -5862,6 +5863,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='opening')return initializeOpeningPage(route);
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
+  if(route.kind==='team')return initializeTeamPage(route);
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -6167,6 +6169,23 @@ async function initializeWorkThroughPage() {
   await page.refresh();
   readClass='background';
   document.body.dataset.ready='true';
+}
+
+async function initializeTeamPage(route) {
+  status('');
+  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
+  document.querySelector('.rail').hidden = true;
+  $('topic-people').hidden = true;
+  $('topic-title').textContent = 'Team';
+  document.body.dataset.teamPage = '';
+  const host = $('team-page');
+  host.hidden = false;
+  colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
+  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: agentShown,
+    read: (name, args) => pipelineView(name, args) });
+  colors.listen(() => { if (!retired) page.paintIdentityColors(); });
+  await Promise.all([colors.load('foreground').catch(() => {}), followCommits(() => page.load())()]);
+  document.body.dataset.ready = 'true';
 }
 // A copied image address rechecks its source before showing verified bytes.
 async function initializeImagePage(route) {

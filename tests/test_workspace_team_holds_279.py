@@ -21,6 +21,7 @@ class TeamHoldsCase(unittest.TestCase):
     committed = fixture.TeamCase.committed
     private_workspace = fixture.TeamCase.private_workspace
     set_pin = fixture.TeamCase.set_pin
+    hand = fixture.TeamCase.hand
     topic = build_fixture.BuildTopicsCase.topic
     on = pipeline_fixture.PipelineCase.on
     add = pipeline_fixture.PipelineCase.add
@@ -163,6 +164,12 @@ class TeamHoldsCase(unittest.TestCase):
             {"workspace_id": "w1"}, actor="agent-a"))["piece_id"]
         self.assertEqual(self.member()["holds"]["pieces"]["count"], 1)
         self.assertEqual(self.links("pieces")["items"][0]["piece_id"], piece)
+        self.set_pin("agent-a")
+        self.topic("other-work")
+        self.hand("working", ["other-work"])
+        self.assertEqual(self.member()["now"], {"state": "working", "since_ms": 50})
+        self.hand("continued", ["builder-topic"], steered="working")
+        self.assertEqual(self.member()["now"], {"state": "working", "since_ms": 50, "item_number": number})
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
                                     {"piece_id": piece}, actor="agent-a"))
         self.assertEqual(self.member()["holds"]["pieces"]["count"], 0)
