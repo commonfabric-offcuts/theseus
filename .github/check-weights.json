@@ -523,12 +523,12 @@
   },
   "minutes": {
    "node-units": 12.3,
-   "deploy-refusals": 1.088172
+   "deploy-refusals": 2.0
   },
   "sources": {
    "python": "https://github.com/commonfabric-offcuts/theseus/actions/runs/44112970996; python-units summary timing.files (seconds / 60)",
    "node-units": "Budget estimate for a 20-minute cap. Runs 46373791285 and 46375241477 exhausted the previous eight-minute cap. The second run reached TAP case 6416 before cancellation.",
-   "deploy-refusals": "train 30 https://github.com/commonfabric-offcuts/theseus/actions/runs/44007172971; 2026-11-17T03:35:34.654631+00:00 to 03:36:39.944916+00:00 = 65.290s (control was cancelled before completion)",
+   "deploy-refusals": "Rounded up from the complete 119s release-check step in https://github.com/commonfabric-offcuts/theseus/actions/runs/46911341800/job/143567625802 (189s job, cancelled). The successful control in https://github.com/commonfabric-offcuts/theseus/actions/runs/46922961892/job/143609659285 took 107s for the step and 165s for the job.",
    "setup_minutes": "pool Node job 15:19:27 to step start 15:20:10.477288 + step finish 15:22:15.364724 to job end 15:22:26 = 54.113s; rounded up to 0.902 minutes",
    "timeout": "ceil((sum of measured file minutes, or measured step minutes, + setup_minutes) * 1.5) for each unit job; browser/replay keep their existing limits"
   },
