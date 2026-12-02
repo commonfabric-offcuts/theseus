@@ -579,3 +579,14 @@ display names, and retirement times. Retirement records retain the teams
 that could see the agent at retirement. An older record can use its
 original invitation outcome. Readers of an old message see its original
 author's name with `(retired)` while that identity is retired.
+
+The Team Retire sheet checks `agent_retirement_preview` before offering the
+recorded owner a successor or Close option. The preview counts requests and
+answer receipts that settle either way. The confirmed retirement's receipt
+supplies the exact Undo identity and deadline.
+
+Team Add uses the existing Mac invitation or hosted Add. Roles and prompt
+enter the initial setup instructions. Mac invitation receipts retain the
+submitted setup instructions so the exact replay returns the same prompt.
+`workspace_retired_name` shows a previous retirement date when that name
+can be reused and the retirement is visible on this outcome's team.

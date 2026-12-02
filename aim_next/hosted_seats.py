@@ -297,8 +297,10 @@ class HostedSeats:
 
     def _command_workspace_hosted_seat_add(self, db, actor, envelope):
         target, args = envelope['target'], envelope['args']
-        if set(target) != {'workspace_id'} or not {'name', 'role'} <= set(args) or set(args) - {'name', 'role', 'template_id', 'model', 'reasoning_effort'}:
+        if set(target) != {'workspace_id'} or not {'name', 'role'} <= set(args) or set(args) - {'name', 'role', 'template_id', 'model', 'reasoning_effort', 'create_only'}:
             raise Refusal('INVALID_ARGUMENT', 'Name one outcome, a seat name and its role')
+        if type(args.get('create_only', False)) is not bool:
+            raise Refusal('INVALID_ARGUMENT', 'create_only is true or false')
         if 'template_id' in args:
             _template_id(args['template_id'])
         if 'model' in args and args['model'] not in SEAT_MODELS:
@@ -325,6 +327,8 @@ class HostedSeats:
             'WHERE s.workspace_id=? AND actor_name_key(a.name)=? AND NOT ' + FINALIZED_AGENT,
             (workspace['id'], invite.name_key(name))).fetchone()
         if existing is not None:
+            if args.get('create_only', False):
+                raise Refusal('NAME_TAKEN', 'That name already belongs to an active invitation. Choose another name.')
             member = db.execute('SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
                                 (workspace['id'], existing['agent_id'])).fetchone()
             if existing['inviter_id'] != actor or not existing['enabled'] or not member or existing['end_state'] is not None:

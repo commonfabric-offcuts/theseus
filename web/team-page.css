@@ -150,6 +150,35 @@
 }
 .team-sheet-list li + li { border-top: 1px solid var(--line); }
 .team-sheet-choice { text-align: start; }
+.team-management-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; }
+.team-management-controls .team-summary { margin-inline-end: auto; }
+.team-retirement-toast { flex-basis: 100%; }
+.team-retirement-toast > p { margin: 0; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: .5rem; }
+.team-management-form { display: grid; align-content: start; gap: .85rem; }
+.team-management-form p { margin: 0; }
+.team-management-form > label { display: grid; gap: .35rem; }
+.team-management-form > label[hidden] { display: none; }
+.team-management-form :is(input:not([type=checkbox], [type=radio]), select, textarea), .team-invite-prompt {
+  box-sizing: border-box; width: 100%; min-height: 2.75rem; padding: .55rem .65rem;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: .45rem; font: inherit;
+}
+.team-management-form fieldset { margin: 0; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: .45rem; }
+.team-management-form label:has(input:is([type=checkbox], [type=radio])) { display: flex; align-items: center; gap: .45rem; }
+.team-handling { display: grid; gap: .55rem; }
+.team-add-roles { display: flex; flex-wrap: wrap; gap: .4rem; }
+.team-editor-role-toggle { border-radius: 1rem; }
+.team-editor-role-toggle[aria-pressed=true] { color: var(--ink); background: var(--agent-tag); border-color: var(--agent-tag); }
+.team-management-sheet[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.team-management-sheet .team-sheet-content { min-height: 0; overflow: auto; }
+.team-management-footer {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem;
+  padding: .55rem .9rem max(.55rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: var(--panel);
+}
+.team-management-footer > button { min-height: 2.75rem; }
+.team-retire-confirm { padding: .55rem .9rem; border: 1px solid #962417; border-radius: .5rem; background: #b32d21; color: white; }
+.team-management-footer > .team-note { flex-basis: 100%; margin: 0; }
+.team-management-footer > .team-note:empty { display: none; }
 @media (min-width: 48rem) {
   .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -6239,7 +6239,7 @@ async function initializeTeamPage(route) {
   host.hidden = false;
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
   const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: agentShown,
-    read: (name, args) => pipelineView(name, args), reload: () => refresh(),
+    read: (name, args) => pipelineView(name, args), reload: () => refresh(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
   const refresh = followCommits(() => page.load());

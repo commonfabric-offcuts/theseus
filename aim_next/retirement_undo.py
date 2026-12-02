@@ -147,7 +147,8 @@ class RetirementUndo(RetirementHandoff):
         retirement = self._retirement_for_owner(db, actor, identity)
         state = retirement_state(db, identity)
         return {'instance_id': self.instance_id, 'retirement_id': identity, 'actor_id': retirement['actor_id'],
-                'state': state['state'], 'undo_until_ms': state['undo_until_ms']}
+                'state': state['state'], 'undo_until_ms': state['undo_until_ms'],
+                'remaining_ms': max(0, state['undo_until_ms'] - _now_ms()) if state['state'] == 'holding' else 0}
 
     def _restore_retirement_teams(self, db, retirement, snapshot):
         agent = retirement['actor_id']

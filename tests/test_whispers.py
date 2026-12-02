@@ -945,6 +945,8 @@ VIEW_PATHS = {
     "workspace_team": "outcome-scoped roster, public readable activity and holds; current turns reject private or unproven hands",
     "workspace_team_holds": "authorized team member; delivery links require readable public messages and ask links use the existing visible waiting rule",
     "workspace_retired": "outcome membership and recorded team or invitation scope; no message or whisper words",
+    "workspace_retired_name": "organizer lookup of a retired team name; no message or whisper words",
+    "agent_retirement_preview": "retirement owner reads successor eligibility and aggregate counts; no message or whisper words",
     "actors": "no message", "colors": "no message", "releases": "no message",
     "conversation": "counts items and lists asks, and a whisper is never an item or an ask; unread from the reader's own deliveries",
     "pipeline_events": "writer metadata under outcome reach and VISIBLE; only a public reply to a public root opens a dossier",

@@ -33,6 +33,7 @@ from .retirement_undo import FINALIZED_AGENT
 
 # The programs an invited agent runs in, as the page names them.
 HARNESSES = {"codex": "Codex", "claude-code": "Claude Code"}
+SETUP_ROLES = frozenset(('design', 'triage', 'filing', 'build', 'preview', 'audit', 'coordinate'))
 NAME_MAX = 60
 ID_MAX = 40
 CODE_ROOT = Path(__file__).resolve().parents[1]
@@ -149,9 +150,20 @@ def _given_back(db, workspace, actor, name):
 class Invites:
     def _command_workspace_agent_invite(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if (set(target) != {"workspace_id"} or set(args) != {"name", "harness"} or not isinstance(args["name"], str)
+        if (set(target) != {"workspace_id"} or not {"name", "harness"} <= set(args) or set(args) - {"name", "harness", "setup"}
+                or not isinstance(args["name"], str)
                 or args["harness"] not in HARNESSES):
             raise Refusal("INVALID_ARGUMENT", "Name one outcome, the agent's name, and codex or claude-code")
+        setup = {}
+        if 'setup' in args:
+            detail = args['setup']
+            if not isinstance(detail, dict) or set(detail) != {'roles', 'prompt'} or not isinstance(detail['roles'], list):
+                raise Refusal('INVALID_ARGUMENT', 'Give the setup roles and prompt')
+            roles, writing = detail['roles'], _body(detail['prompt'])
+            if (len(roles) > len(SETUP_ROLES) or any(not isinstance(role, str) or role not in SETUP_ROLES for role in roles)
+                    or len(set(roles)) != len(roles) or len(writing.encode('utf-8')) > 16 * 1024 or '\0' in writing):
+                raise Refusal('INVALID_ARGUMENT', 'Choose the named setup roles and use a prompt up to 16 KiB')
+            setup = {'setup': {'roles': roles, 'prompt': writing}}
         workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (_identifier(target["workspace_id"], "workspace_id"),)).fetchone()
         # Core decides who may invite, whatever the page showed: the outcome's owner or its coordinator.
         if workspace is None or not organises(workspace, actor):
@@ -165,11 +177,11 @@ class Invites:
         agent = agent_id(name)
         if not agent:
             raise Refusal("NAME_UNUSABLE", "An agent's name needs a letter from a to z or a digit, for the name people address it by.")
-        given = _given_back(db, workspace["id"], actor, name)
+        given = _given_back(db, workspace["id"], actor, name) if not setup else None
         if given is not None:
             # The same invitation asked again as a new request: its agent, as recorded, and nothing changes.
             return {"workspace_id": workspace["id"], "title": workspace["title"], "version": workspace["version"],
-                    "harness": args["harness"], "agent": {"id": given["id"], "name": given["name"], "kind": "agent"}}, []
+                    "harness": args["harness"], "agent": {"id": given["id"], "name": given["name"], "kind": "agent"}, **setup}, []
         holders = _holders(db, name, agent)
         if holders:
             other = _free(db, name)
@@ -189,7 +201,7 @@ class Invites:
         self._outcome_change(db, workspace["id"], version)
         self._change(db, "actor", agent, "workspace", workspace["id"], version)
         return {"workspace_id": workspace["id"], "title": workspace["title"], "version": version, "harness": args["harness"],
-                "agent": {"id": agent, "name": name, "kind": "agent"}}, [
+                "agent": {"id": agent, "name": name, "kind": "agent"}, **setup}, [
             {"kind": "workspace", "id": workspace["id"], "version": version}]
 
     def invitation_place(self, actor, envelope):
@@ -207,7 +219,8 @@ class Invites:
 
     def _invitation_place(self, db, actor, envelope):
         name = _name(envelope["args"].get("name"))
-        given = _given_back(db, _identifier(envelope["target"].get("workspace_id"), "workspace_id"), actor, name)
+        workspace = _identifier(envelope["target"].get("workspace_id"), "workspace_id")
+        given = _given_back(db, workspace, actor, name) if "setup" not in envelope["args"] else None
         if given is not None:
             return given['id']
         base = agent_id(name)
@@ -286,6 +299,12 @@ def prompt(result, path, database):
     room = {"codex": "Your sandbox must let that command write in %s and %s; run with that access, or ask for it." % (
                 Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
             "claude-code": "Allow Bash to run that command."}[harness]
+    setup = result.get('setup') or {}
+    instructions = []
+    if setup.get('roles'):
+        instructions.append('Your roles on this outcome are ' + ', '.join(setup['roles']) + '.')
+    if setup.get('prompt'):
+        instructions.append(setup['prompt'])
     return "\n".join([
         "You are %s, an agent in Theseus, where people and agents work on outcomes together. You run in %s." % (agent["name"], HARNESSES[harness]),
         "Your Theseus ID is %s; people address you as @%s. You are on the team of the outcome “%s”." % (agent["id"], agent["id"], result["title"]),
@@ -295,6 +314,7 @@ def prompt(result, path, database):
         room,
         "",
         "Before anything else, read the agent guide: %s" % (CODE_ROOT / "docs" / "agent-guide.md"),
+        *instructions,
         assignment_text(harness),
     ])
 
