@@ -181,3 +181,57 @@ sign-out and renewal across a listener restart. It also holds real verifier
 answers until the competing transaction has committed, to check one-use
 setup links, revocation during verification, and nonzero sign counters.
 Physical Safari passkey evidence is recorded separately.
+
+## Physical-device passkey rehearsal
+
+On 2026-12-02, the operator used an isolated tailnet-only candidate at
+`2fe3da6192a2176e8c912e0e7deaae36f547d362`. The candidate issued a separate
+one-use setup link for each device. Its store records both links consumed,
+two distinct new credentials, and a first session under each credential.
+
+| Check | iPhone | Mac |
+| --- | --- | --- |
+| Set up a passkey | Link consumed and credential created. Browser unrecorded. | Link consumed and credential created. Operator confirmed Touch ID. Browser unrecorded. |
+| Continue with the passkey | First session recorded. Browser unrecorded. | First session recorded. Browser unrecorded. |
+| Sign out and sign in again | Operator reported success. Browser unrecorded. | Operator reported success. Browser unrecorded. |
+| Open the Signal message while signed in | Screenshot shows the expected message and the Chrome for iOS toolbar. The operator reported that Signal opened the link directly. | Unverified. |
+| Open the Signal link while signed out, then sign in and return to its message | Initial Safari run opened the topic list first. The operator confirmed the exact message opened first on the Safari retest at 2:13 p.m. Pacific. | Unverified. |
+| Sign out after the linked-message retest | The operator confirmed Safari returned to **Sign in** at 2:14 p.m. Pacific. | iPhone retest. |
+| Send the phone check and read back the result | Exact match in Chrome for iOS `158.0.8127.35` (user agent reports iPhone OS `27.0.1`). | iPhone check. |
+
+At the initial phone-check readback, the store held two sign-outs and four
+later sign-ins under the credential enrolled with the iPhone link. The first
+session under the Mac-enrolled credential had no recorded end. Session
+records identify the credential and the result. The listener keeps no HTTP
+access log, and the setup and session records retain neither user-agent
+headers nor Signal return URLs.
+
+The phone-check page recorded an HTTPS tailnet session under the test
+identity and a touch on **Start**. The test-copy message body matched the
+report reconstructed from its JSON, and the phone showed **Sent, and read
+back from Theseus exactly**. The picker, selection, keyboard, notification
+and colour checks were skipped. The screenshot and message reference are
+held with the private rehearsal record.
+
+The operator accepted the Chrome for iOS run as evidence for the iPhone
+check. A separate iPhone Safari attempt started signed out and used a passkey
+from the Signal link. Its first screen showed the newest card in the topic,
+with the linked message still unopened. The phone-width regression on the
+isolated candidate reproduced the early topic list and the address losing its
+message ID while the Reader was waiting for a response. Item 355 fixed this
+in `7fa0a8e74b5eb597e85613aef8e3b554791f5b84`. The address keeps the message
+ID across a reload during that wait and the exact message opens first.
+
+At 2:13 p.m. Pacific on December 2, the operator confirmed the retest on the
+iPhone in Safari. Starting signed out, they copied the ordinary message link
+from Signal into Safari, signed in with a passkey, and saw the exact linked
+message in the Reader as the first screen. The isolated rehearsal was running
+`63d1e84f2083b1262ff946db23872398ce4605b0`. At 2:14 p.m., the operator
+confirmed that the final sign-out returned Safari to **Sign in**. The
+coordinator closed the device rehearsal after this retest.
+
+During the rehearsal, a fresh, signed-out Chrome for Testing context opened
+one of the consumed setup links on the same candidate. The setup endpoint
+returned HTTP 409 (`SETUP_LINK_USED`). The page showed **This setup link has
+been used** and offered **Sign in with a passkey**. The browser stayed signed
+out, and the setup fragment stayed out of request URLs.
