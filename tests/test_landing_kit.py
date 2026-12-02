@@ -66,10 +66,10 @@ class Seat(unittest.TestCase):
         self.env = dict(os.environ, THESEUS_LANDING_CONFIG=str(path), THESEUS_LOCK_DIR=str(self.root / 'locks'))
         self.env.pop('THESEUS_INSTANCE', None)
 
-    def run_kit(self, *argv):
+    def run_kit(self, *argv, umask=-1):
         script = self.kit / argv[0]
         command = (['bash'] if script.suffix == '.sh' else [sys.executable, '-I']) + [str(script)] + [str(a) for a in argv[1:]]
-        return subprocess.run(command, env=self.env, capture_output=True, text=True)
+        return subprocess.run(command, env=self.env, capture_output=True, text=True, umask=umask)
 
     def folder(self, item='1300'):
         made = self.run_kit('new_folder.sh', item)
@@ -1242,7 +1242,7 @@ class BackupAndRehearsal(Seat):
         proposed = git(live, 'commit-tree', tree, '-p', base, '-p', candidate, '-m', 'Proposed landing')
         out = folder / 'timing'
         proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live,
-                             '--round-trip', '--base', base, '--proposed-merge', proposed)
+                             '--round-trip', '--base', base, '--proposed-merge', proposed, umask=0o022)
         result = json.loads((out / 'RESULT.json').read_text())
         measured = result['versions']['rehearse']
         diagnostic = "\n".join(path.read_text() for path in sorted((out / 'runs').glob('*.stderr')))
