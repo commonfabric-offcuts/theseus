@@ -74,6 +74,23 @@ class DelegationMigrationCase(unittest.TestCase):
         self.assertEqual(refused.exception.code, 'RECORDS_WOULD_BE_LOST')
         self.assertEqual(self.path.read_bytes(), before)
 
+    def test_reusing_an_operation_rowid_cannot_erase_its_writer(self):
+        self.write_as_agent('operations', None)
+        recorded = self.sql("SELECT rowid,actor_id,id,fingerprint,kind,outcome,recorded_ms,writer_id "
+                            "FROM operations WHERE id='delegated'")[0]
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("INSERT OR REPLACE INTO operations(rowid,actor_id,id,fingerprint,kind,outcome) "
+                     "VALUES (?,'agent-b','other-operation','other-fingerprint','message.post','{}')",
+                     (recorded[0],))
+        self.assertEqual(self.sql("SELECT rowid,actor_id,id,fingerprint,kind,outcome,recorded_ms,writer_id "
+                                  "FROM operations WHERE rowid=?", (recorded[0],)), [recorded])
+        self.assertEqual(self.sql("SELECT * FROM delegation_grants"), [])
+        before = self.path.read_bytes()
+        with self.assertRaises(MigrationError) as refused:
+            self.migrate(BEFORE)
+        self.assertEqual(refused.exception.code, 'RECORDS_WOULD_BE_LOST')
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_fresh_grant_fences_scope_types_and_keeps_revoked_history(self):
         stage = self.pipeline()
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(AFTER,)])

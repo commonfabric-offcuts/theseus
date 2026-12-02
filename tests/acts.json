@@ -33555,6 +33555,15 @@
      "old.seq=NEW.seq OR old.id=NEW.id"]
    ],
    "check": {"python": "test_delegation_migration_302.py"}
+  },
+  {
+   "item": 302,
+   "act": "A replacing insert cannot erase an operation’s delegated writer by reusing its rowid.",
+   "break": [
+    ["aim_next/delegation.py", "old.rowid=NEW.rowid OR (old.actor_id=NEW.actor_id AND old.id=NEW.id)",
+     "old.actor_id=NEW.actor_id AND old.id=NEW.id"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
   }
  ]
 }

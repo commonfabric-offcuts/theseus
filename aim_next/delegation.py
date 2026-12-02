@@ -4,7 +4,7 @@ from __future__ import annotations
 
 WRITE_TABLES = ('operations', 'pipeline_events', 'pipeline_stage_entries', 'messages')
 WRITER_COLLISIONS = (
-    'old.actor_id=NEW.actor_id AND old.id=NEW.id',
+    'old.rowid=NEW.rowid OR (old.actor_id=NEW.actor_id AND old.id=NEW.id)',
     'old.seq=NEW.seq',
     'old.seq=NEW.seq OR (old.piece_id=NEW.piece_id AND old.left_ms IS NULL AND NEW.left_ms IS NULL)',
     'old.seq=NEW.seq OR old.id=NEW.id OR (old.author_id=NEW.author_id AND old.operation_id=NEW.operation_id)',
