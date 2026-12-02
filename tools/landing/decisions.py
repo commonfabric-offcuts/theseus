@@ -7,7 +7,7 @@ def clock(ms):
     return datetime.datetime.fromtimestamp(ms / 1000).strftime('%-I:%M %p')
 
 
-def admission_options(kind, admit, judgment):
+def admission_options(kind, admit, judgment, pr=None):
     """Ordinary preflight uses the original API. Judged admission needs explicit support."""
     if kind == 'ordinary':
         if judgment is not None:
@@ -15,12 +15,20 @@ def admission_options(kind, admit, judgment):
         return {}
     if kind != 'judged-first':
         raise ValueError('Unrecognized landing kind: %s' % kind)
-    parameter = inspect.signature(admit).parameters.get('judgment')
+    parameter = inspect.signature(admit).parameters.get('producer')
     if parameter is None or parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
-        raise ValueError('The installed deploy tool does not support judged preflight (admit judgment)')
-    if judgment is None:
-        raise ValueError('Judged preflight needs its deterministic judgment')
-    return {'judgment': judgment}
+        raise ValueError('The installed deploy tool does not support judged preflight (admit producer)')
+    if not isinstance(judgment, dict) or set(judgment) != {'producer_runs', 'verdict_checks', 'audit'}:
+        raise ValueError('Judged preflight needs producer_runs, verdict_checks and audit')
+    if type(pr) is not int or pr < 1:
+        raise ValueError('Judged preflight needs a GitHub pull request number')
+    selectors = {'pr': pr}
+    for field, key in (('producer_runs', 'run'), ('verdict_checks', 'check')):
+        ids = judgment[field]
+        if not isinstance(ids, list) or not ids or any(type(i) is not int or i < 1 for i in ids):
+            raise ValueError(f'Judged preflight needs positive GitHub IDs in {field}')
+        selectors[key] = max(ids)
+    return {'producer': selectors}
 
 
 def carry_refusal(spec, source_parents):

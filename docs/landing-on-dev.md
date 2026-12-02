@@ -74,11 +74,14 @@ proceed only when the rehearsal confirms all three checks.
 Report the row counts and downtime in the release post. If any check fails,
 stop the change and report the failure so tony-hands can reach Tony.
 
-Supply the actual proposed merge, complete required judgment and
-authenticated evidence before deploying. The auditor checks the exact
-source and evidence. `tools/deploy.py admit SHA --config CONFIG`
-reads current admission. The deploy's `--train` and judgment fields are
-described in [the deploy reference](tools.md#deploy-toolsdeploypy).
+Set `kind` to `judged-first` in `SPEC.json` and give its `judgment` the
+`producer_runs` and `verdict_checks` GitHub ID lists and the `audit` message ID.
+The launcher builds the proposed merge, checks that the completed GitHub
+records belong to the audited head, and passes their IDs to the installed
+deploy guard. The guard applies its producer and protected Verdict requirements.
+Run `land.py FOLDER --preflight` to check admission before merging. A successful
+check writes `JUDGED-PREFLIGHT.json` in the landing folder. The deploy's `--train` and judgment fields are described in
+[the deploy reference](tools.md#deploy-toolsdeploypy).
 
 ## When the machine stops
 

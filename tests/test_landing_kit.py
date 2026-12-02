@@ -327,7 +327,8 @@ class Landing(Seat):
         gh = bin_dir / 'gh'
         gh.write_text(f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n")
         gh.chmod(0o755)
-        self.env.update(PATH=str(bin_dir) + os.pathsep + self.env['PATH'], FIXTURE_BASE=base, FIXTURE_TREE=tree)
+        self.env.update(PATH=str(bin_dir) + os.pathsep + self.env['PATH'],
+                        FIXTURE_LIVE=str(live), FIXTURE_BASE=base, FIXTURE_HEAD=head, FIXTURE_TREE=tree)
 
         # Use a deploy Config without .get(), as the installed deploy tool does.
         guard_dir = self.root / 'guard'
@@ -336,13 +337,22 @@ class Landing(Seat):
         (modules / '__init__.py').touch()
         deploy = modules / 'deploy.py'
         deploy.write_text(
-            "import json, os, sys\n"
+            "import json, os, subprocess, sys\n"
             "from collections import namedtuple\n"
             "from pathlib import Path\n"
             "def load_config(path): return namedtuple('Config', 'path')(path)\n"
             "def runner_policy(config, source):\n"
             "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'keep'), 'reason': 'fixture'}\n"
-            "def admit(config, source, judgment=None): assert judgment is not None\n"
+            "def admit(config, source, *, producer=None, github=None):\n"
+            "    assert producer == {'pr': 1, 'run': 11, 'check': 12} and github is not None\n"
+            "    folder = Path(os.environ['FIXTURE_FOLDER'])\n"
+            "    assert source == json.loads((folder / 'PRE-MERGE.json').read_text())['candidate']\n"
+            "    parents = subprocess.check_output(['git', '-C', os.environ['FIXTURE_LIVE'],\n"
+            "                                       'rev-parse', source+'^1', source+'^2', source+'^{tree}'], text=True)\n"
+            "    assert parents.split() == [os.environ['FIXTURE_BASE'], os.environ['FIXTURE_HEAD'], os.environ['FIXTURE_TREE']]\n"
+            "    (folder / 'fixture-admission-called').touch()\n"
+            "    if os.environ.get('FIXTURE_REFUSE_GUARD'): raise RuntimeError('fixture guard refused admission')\n"
+            "    return {'judged': True}\n"
             "def supervisor_argv(config): return ['python', 'fixture-supervisor']\n"
             "def processes(): return [(4242, 1, 'python fixture-supervisor --resume-version 7')]\n"
             "def find(rows, argv): return [pid for pid, _, cmd in rows if cmd.endswith(' '.join(argv))]\n"
@@ -368,28 +378,26 @@ class Landing(Seat):
             'def shipped(log): return [1300], []\n'
         )
         (modules / 'train.py').write_text(
-            "def guarded(paths): return []\n"
+            "def guarded(paths): return paths\n"
             "class GhCli: pass\n"
             "class Unreadable(Exception): pass\n"
-            "class deterministic_admission:\n"
-            "    @staticmethod\n"
-            "    def shape(judgment): pass\n"
+            "def on_commit(github, repo, judgment, head, whose):\n"
+            "    import os\n"
+            "    assert head == os.environ['FIXTURE_HEAD']\n"
+            "    assert judgment == {'producer_runs': [11], 'verdict_checks': [12], 'audit': 'm-audit'}\n"
+            "    return {'head': head, 'audit': judgment['audit'], 'verdict_checks': [{'conclusion': 'failure'}]}\n"
         )
-        (modules / 'gauntlet_admission.py').write_text('def approved(config, run): return [], [], 0\n')
         (Path(self.settings['coordinator']) / self.settings['guard']).write_text(json.dumps({
             'checkout': str(guard_dir), 'tool': str(deploy), 'tool_sha256': hashlib.sha256(deploy.read_bytes()).hexdigest(),
             'verified_file_sha256': {}, 'head': base,
         }))
         folder = self.folder()
         self.env['FIXTURE_FOLDER'] = str(folder)
-        cohort = folder / 'cohort.json'
-        cohort.write_text('{"pieces": []}\n')
         (folder / 'SPEC.json').write_text(json.dumps({
             'kind': 'judged-first', 'wt': str(candidate), 'base': base, 'source': head, 'tree': tree, 'pr': 1,
             'items': [1300], 'piece': 'p', 'topic': 't', 'release': 2, 'review': 'Fixture review', 'title': 'Fixture',
             'files': 1, 'guard': self.settings['guard'], 'review_head': head, 'approved_head': head,
-            'judgment': {'carry': {'head': head, 'tree': tree},
-                         'core_cohort': {'path': str(cohort), 'sha256': hashlib.sha256(cohort.read_bytes()).hexdigest()}},
+            'judgment': {'producer_runs': [11], 'verdict_checks': [12], 'audit': 'm-audit'},
         }))
         (folder / 'MERGE-BODY.txt').write_text('Fixture\n\nPipeline: 1300\n')
         profile = Path(self.settings['profile'])
@@ -452,6 +460,21 @@ class Landing(Seat):
                 self.assertIn(f'RUNNER POLICY {policy}', preview.stdout)
                 (folder / 'PRE-MERGE.json').unlink()
         self.env['FIXTURE_RUNNER_POLICY'] = 'keep'
+        receipt = json.loads((folder / 'JUDGED-PREFLIGHT.json').read_text())
+        self.assertEqual(receipt['judgment']['head'], head)
+        self.assertEqual(receipt['judgment']['verdict_checks'], [{'conclusion': 'failure'}])
+        self.assertEqual(receipt['admission'], {'judged': True})
+        marker = folder / 'fixture-admission-called'
+        marker.unlink()
+        self.env['FIXTURE_REFUSE_GUARD'] = '1'
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        del self.env['FIXTURE_REFUSE_GUARD']
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout + blocked.stderr)
+        self.assertIn('fixture guard refused admission', blocked.stdout)
+        self.assertNotIn('PREFLIGHT OK', blocked.stdout)
+        self.assertTrue(marker.exists())
+        for name in ('JUDGED-PREFLIGHT.json', 'fixture-combined', 'MERGED.json', 'fixture-deploy.json'):
+            self.assertFalse((folder / name).exists(), name)
         (self.kit / 'runner_visible.py').write_text(
             'from contextlib import nullcontext\n'
             'def ensure(path): return "fixture visible"\n'
@@ -1062,22 +1085,24 @@ class AdmissionCompatibility(unittest.TestCase):
         options = decisions.admission_options('ordinary', admit, None)
         self.assertEqual(admit('config', A, **options), ('config', A))
 
-    def test_judged_refuses_a_deploy_tool_without_explicit_judgment_support(self):
-        def old_admit(config, candidate, **extra):
+    def test_judged_refuses_a_deploy_tool_without_explicit_producer_support(self):
+        def old_admit(config, candidate, *, judgment=None, **extra):
             self.fail('An unrecognized deploy API must never be called for judged work')
 
         with self.assertRaisesRegex(ValueError, 'does not support judged preflight'):
-            decisions.admission_options('judged-first', old_admit, {'version': 1131})
+            decisions.admission_options('judged-first', old_admit, {}, 1)
 
-    def test_supported_judgment_reaches_the_deploy_tool_intact(self):
-        def admit(config, candidate, *, judgment=None):
-            return judgment
+    def test_judgment_supplies_the_deploy_producer_selectors(self):
+        def admit(config, candidate, *, producer=None):
+            return producer
 
-        judgment = {'version': 1131}
-        options = decisions.admission_options('judged-first', admit, judgment)
-        self.assertIs(admit(None, A, **options), judgment)
-        with self.assertRaisesRegex(ValueError, 'needs its deterministic judgment'):
-            decisions.admission_options('judged-first', admit, None)
+        judgment = {'producer_runs': [11, 9], 'verdict_checks': [10, 12], 'audit': 'm-audit'}
+        options = decisions.admission_options('judged-first', admit, judgment, 1)
+        self.assertEqual(admit(None, A, **options), {'pr': 1, 'run': 11, 'check': 12})
+        with self.assertRaisesRegex(ValueError, 'needs producer_runs'):
+            decisions.admission_options('judged-first', admit, None, 1)
+        with self.assertRaisesRegex(ValueError, 'positive GitHub IDs'):
+            decisions.admission_options('judged-first', admit, dict(judgment, producer_runs=[True]), 1)
         with self.assertRaisesRegex(ValueError, 'cannot carry a judgment'):
             decisions.admission_options('ordinary', admit, judgment)
 
