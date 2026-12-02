@@ -312,9 +312,10 @@ def serve(wt, home, copy, instance, binding, *, stop_only=False, stop_requested_
 
 def prepare(name, wt):
     home = SCRATCH / name
+    # The disposable backup requires its destination's parent to be private.
+    home.mkdir(mode=0o700)
     for sub in ('home', 'tmp', 'pyc', 'authority'):
-        (home / sub).mkdir(parents=True, exist_ok=True)
-    os.chmod(home / 'authority', 0o700)
+        (home / sub).mkdir(mode=0o700)
     copy = home / 'copy.sqlite3'
     shutil.copyfile(BACKUP / 'data.sqlite3', copy)
     os.chmod(copy, 0o600)

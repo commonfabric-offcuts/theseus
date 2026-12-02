@@ -525,3 +525,17 @@ Health also returns a readable source reference for current work or a waiting
 question, when that viewer can read it. The link never grants additional topic
 or whisper access. A first failed dispatch reports its recorded reason without
 waiting for repeated-failure alarms.
+
+### End a managed seat
+
+The runner's ending-seat page captures the seat version and its current
+authority-bound pin. A committed refresh can move that pin to a new thread in
+the same home. The seat's original thread remains in setup history.
+
+The host drains the captured destination for a seat that received its first
+delivery. Core rechecks that exact pin and seat version in the retirement
+transaction and waits for any live claim or open turn on the pinned thread.
+If the capture changed, the runner reads it again before trying to retire.
+An unconfirmed or unrelated pin leaves the seat ending and preserves the
+route and controls. A never-ready seat with no pin can still end without
+opening a native thread.

@@ -85,6 +85,8 @@ def wait_boundary(ship, limit=120.0):
 phase='preflight'
 try:
     assert not (OUT/'MERGED.json').exists(), 'Read the existing attempt before proceeding'
+    if KIND == 'judged-first':
+        (OUT/'JUDGED-PREFLIGHT.json').unlink(missing_ok=True)
     assert git('rev-parse','HEAD') == SOURCE and git('rev-parse','HEAD^{tree}') == TREE
     assert not git('status','--porcelain')
     # The review was written of one head; the landing merges exactly that head, or live merged into it.
@@ -111,7 +113,7 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
-    admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT)
+    admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR)
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
     # piece that changes only them as ordinary. The installed guard's guarded list is read through live's rule for this
@@ -133,34 +135,6 @@ try:
             print('LANDED ON READS: live classifies', dropped_, 'as planning inputs', flush=True)
         return [p for p in kept_ if p not in _live_planning]
     train.guarded=_guarded_on_live_rule
-    # LANDED ON READS (Tony, Nov 23 6:42): Core's combine records no candidate commit for a one-item judged release, and
-    # the installed admission refuses every judged release without one; that is the tool's own failure (item 1141). The
-    # candidate this release was combined for is the carry the accepted judgment names, so it is supplied here, for this
-    # release piece only, and only while Core's field is empty and the release's sources are exactly the judgment's
-    # cohort. The guard's files are unchanged and verified above. Receipt: LAND-ON-READS.json. 1141 removes this.
-    # An ordinary landing has no judgment, so nothing is supplied on reads for it.
-    if JUDGMENT is not None:
-        from tools import gauntlet_admission
-        _cohort_ref=JUDGMENT['core_cohort']
-        assert hashlib.sha256(Path(_cohort_ref['path']).read_bytes()).hexdigest()==_cohort_ref['sha256'], 'core cohort record changed'
-        _cohort_pairs=sorted((row['piece_id'],row['head']) for row in json.loads(Path(_cohort_ref['path']).read_text())['pieces'])
-        assert JUDGMENT['carry']['head']==SOURCE and JUDGMENT['carry']['tree']==TREE, 'judgment carry is not this landing'
-        _approved_from_core=gauntlet_admission.approved
-        def _approved_on_reads(config_, run_):
-            pieces_, waiting_, version_ = _approved_from_core(config_, run_)
-            for value in pieces_:
-                if value.get('id')==PIECE and value.get('release')==RELEASE and value.get('train_candidate') is None:
-                    sources_=value.get('train_sources')
-                    assert isinstance(sources_,list) and sorted((s['id'],s['freeze']['head_commit']) for s in sources_)==_cohort_pairs, \
-                        ('release sources differ from the accepted judgment', sources_, _cohort_pairs)
-                    value['train_candidate']=SOURCE
-                    with open(OUT/'LAND-ON-READS.json','a') as receipt:
-                        receipt.write(json.dumps({'at':now(),'release_piece':PIECE,'release':RELEASE,'supplied_train_candidate':SOURCE,
-                            'core_train_candidate':None,'sources':_cohort_pairs,'judgment_digest':train.deterministic_admission.evidence_digest(JUDGMENT),
-                            'rule':'Tony Nov 23 6:42: land on reads, fix the tool after','tool_item':1141})+'\n')
-                    print('LANDED ON READS: candidate', SOURCE[:8], 'supplied for', PIECE, flush=True)
-            return pieces_, waiting_, version_
-        gauntlet_admission.approved=_approved_on_reads
     trailer=run(['git','interpret-trailers','--parse',str(OUT/'MERGE-BODY.txt')]).strip()
     assert trailer.startswith('Pipeline:') and releases.trailer_items(trailer.split(':',1)[1].strip())==ITEMS,trailer
     changed=git('diff','--name-only',BASE,SOURCE).splitlines()
@@ -168,9 +142,6 @@ try:
     kept=train.guarded(changed); additions=[]
     assert len(changed)==FILES, len(changed)
     if KIND == 'ordinary': assert not kept, kept
-    else:
-        assert KIND == 'judged-first', ('judged-first needs its deterministic evidence', kept)
-        train.deterministic_admission.shape(JUDGMENT)
     spec=importlib.util.spec_from_file_location('ship_warp',SHIP)
     ship=importlib.util.module_from_spec(spec);spec.loader.exec_module(ship)
     current=item('ITEM-PRELAND.json');assert (current.get('piece') or {}).get('id')==PIECE, current.get('piece')
@@ -195,7 +166,6 @@ try:
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
-    print('PREFLIGHT OK: stage', current['stage'] and current['stage']['stage_id'], 'changed', len(changed), 'guard', guard['head'][:8], flush=True)
     # 987: the admission read before any boundary, merge or allocation; refuses a judged candidate while an ordinary approved head is unshipped.
     # The pre-merge admission reads the candidate's own commits for their Pipeline trailers; the carry's commits carry
     # none and the merge commit carries them, so the candidate admitted here is the exact merge this landing makes:
@@ -204,7 +174,15 @@ try:
     pre=git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
-    deployment.admit(deploy_config, pre, **admission_options)
+    if KIND == 'judged-first':
+        github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
+        judgment = train.on_commit(github, REPO, JUDGMENT, SOURCE, 'the audited pull request head')
+        admission_options['github'] = github
+    admission = deployment.admit(deploy_config, pre, **admission_options)
+    if KIND == 'judged-first':
+        save('JUDGED-PREFLIGHT.json', {'candidate': pre, 'judgment': judgment,
+                                      'admission': admission})
+    print('PREFLIGHT OK: stage', current['stage'] and current['stage']['stage_id'], 'changed', len(changed), 'guard', guard['head'][:8], flush=True)
     save('RUNNER-POLICY-PREMERGE.json',host_policy)
     print('RUNNER POLICY',host_policy['kind'],host_policy['reason'],flush=True)
     if PREFLIGHT:
