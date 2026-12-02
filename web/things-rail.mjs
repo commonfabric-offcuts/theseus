@@ -216,7 +216,7 @@ export class ThingsRail {
       host: this.host, selection: this.dossierSelection, handles: () => this.handles,
     });
     this.host.addEventListener('dossier-set-menu', event => {
-      if (!this.dossierSelection.dossierSet) return;
+      if (!this.dossierSelection.dossierSet && this.dossierSelection.section !== 'notebook') return;
       event.preventDefault();
       this.dossierSetMenu.open(event.target, event.detail.at);
     });
@@ -443,7 +443,9 @@ export class ThingsRail {
   }
   act(action, row, rows) {
     if (action === 'undo') {
-      if (!this.dossierSelection?.dossierSet || !this.dossierSelection.has(row.el)) return false;
+      if (!this.dossierSelection?.has(row.el)) return false;
+      if (this.dossierSelection.section === 'notebook') return this.handles?.undoNotebookBatch?.() ?? false;
+      if (!this.dossierSelection.dossierSet) return false;
       return this.handles?.undoFeed?.() ?? false;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');

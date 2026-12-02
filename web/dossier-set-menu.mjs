@@ -1,8 +1,9 @@
 import { openDossierTagPicker } from './dossier-tag-picker.mjs';
-import { placeLink } from './links.mjs';
+import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
+const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
 const tagChoice = tag => ({ ...tag, applied: tag.state === 'all', tag_revision: 0 });
 const batchTarget = ({ message_id }, revision, fields = {}) => ({ message_id, revision, ...fields });
 
@@ -68,7 +69,7 @@ export class DossierSetMenu {
       this.notice = null;
     }
     const doc = anchor.ownerDocument;
-    const session = { handles, ids, anchor, at, version: this.selection.version };
+    const session = { handles, ids, anchor, at, version: this.selection.version, notebook: this.selection.section === 'notebook' };
     this.session = session;
     session.sameSet = () => this.session === session && this.selection.version === session.version && this.current(handles);
     const current = session.current = () => session.sameSet() && anchor.isConnected;
@@ -80,6 +81,7 @@ export class DossierSetMenu {
       if (!state) return;
       if (state.unavailable.length) return this.refresh(session, state.unavailable, { tags });
       if (tags) this.tags(session, state, status);
+      else if (session.notebook) this.notebookMenu(session, state, status, focusKey);
       else this.menu(session, state, status, focusKey);
     } catch (error) {
       if (current()) this.message(error.message);
@@ -92,15 +94,18 @@ export class DossierSetMenu {
   async read(session, tagName) {
     if (!session.current()) return null;
     const { handles, ids } = session, topic_id = handles.topic.id;
-    const answer = await handles.view('dossier_selection', {
-      topic_id, message_ids: ids, ...(tagName === undefined ? {} : { tag_name: tagName }),
-    }, 'foreground');
+    const answer = session.notebook
+      ? await handles.view('memory_selection', { topic_id, item_ids: ids }, 'foreground')
+      : await handles.view('dossier_selection', {
+        topic_id, message_ids: ids, ...(tagName === undefined ? {} : { tag_name: tagName }),
+      }, 'foreground');
     if (!session.current()) return null;
-    const admitted = new Set(answer.items?.map(item => item.message_id)), unavailable = new Set(answer.unavailable);
+    const admitted = new Set(answer.items?.map(item => session.notebook ? item.item_id : item.message_id));
+    const unavailable = new Set(answer.unavailable);
     if (answer.instance_id !== handles.bootstrap.instance_id || answer.topic_id !== topic_id ||
         admitted.size !== answer.items?.length || unavailable.size !== answer.unavailable?.length ||
         admitted.size + unavailable.size !== ids.length || ids.some(id => admitted.has(id) === unavailable.has(id))) {
-      throw Error('The dossier selection could not be confirmed.');
+      throw Error(session.notebook ? 'The page selection could not be confirmed.' : 'The dossier selection could not be confirmed.');
     }
     return answer;
   }
@@ -129,8 +134,36 @@ export class DossierSetMenu {
       key: 'trash', label: `Move ${size} to Trash`, glyph: 'trash',
       act: run('stack.trash', { trashed: true }, item => batchTarget(item, item.trash_revision, { through: item.through }), 'trash'),
     });
+    this.show(session, items, `${dossierCount(size)} selected`, status, focusKey);
+  }
+
+  notebookMenu(session, state, status, focusKey) {
+    const count = session.ids.length;
+    const starred = !state.items.every(item => item.starred);
+    const deletable = state.items.filter(item => item.reader_may_delete);
+    const run = (act, value, rows, revision, key) => () => {
+      const { handles } = session;
+      if (!session.current() || !rows.length || rows.length > this.selection.limit) return;
+      const targets = rows.map(item => ({ item_id: item.item_id, revision: item[revision] }));
+      return this.send(handles, { kind: 'memory.batch', target: { topic_id: handles.topic.id },
+        args: { act, value, targets }, session, key });
+    };
+    const items = [{
+      key: 'star', label: `${starred ? 'Star' : 'Unstar'} ${count}`, glyph: starred ? 'star' : 'starred',
+      act: run('memory.star', starred, state.items, 'star_revision', 'star'),
+    }, {
+      key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session),
+    }];
+    if (deletable.length) items.push({
+      key: 'delete', label: `Delete ${deletable.length}${deletable.length === count ? '' : ` of ${count}`}`,
+      glyph: 'drop', place: 'danger', act: run('memory.delete', true, deletable, 'revision', 'delete'),
+    });
+    this.show(session, items, `${pageCount(count)} selected`, status, focusKey);
+  }
+
+  show(session, items, label, status, focusKey) {
+    const { handles, anchor, at } = session;
     const pending = this.pending.get(this.scope(handles));
-    const label = `${dossierCount(size)} selected`;
     session.overlay = openMessageMenu({ anchor, at, sheet: true, label, heading: label, status, focusKey,
       items: pending ? [{ key: 'retry', label: 'Retry pending action', glyph: 'reply', disabled: pending.running,
         act: () => this.send(handles, pending) }] : items,
@@ -140,9 +173,13 @@ export class DossierSetMenu {
   async copy(session) {
     if (!session.current()) return;
     const { handles, ids, anchor } = session;
-    const links = ids.map(message => placeLink({ kind: 'topic', id: handles.topic.id, message, land: 'dossier' }));
+    const scope = { kind: 'topic', id: handles.topic.id };
+    const links = session.notebook
+      ? ids.map(item => pageLink(scope, item))
+      : ids.map(message => placeLink({ ...scope, message, land: 'dossier' }));
     const copied = await copyText(links.join('\n'), anchor.ownerDocument.defaultView.navigator);
-    if (session.current()) this.message(copied ? `Copied ${ids.length} ${ids.length === 1 ? 'link' : 'links'}.` : 'Could not copy the dossier links.');
+    if (session.current()) this.message(copied ? `Copied ${ids.length} ${ids.length === 1 ? 'link' : 'links'}.`
+      : session.notebook ? 'Could not copy the page links.' : 'Could not copy the dossier links.');
   }
 
   tags(session, state, status = null) {
@@ -189,7 +226,7 @@ export class DossierSetMenu {
     const { anchor, at } = session;
     if (unavailable.length) this.selection.drop(unavailable);
     const size = this.selection.ids.size;
-    const label = dossierCount(count);
+    const label = (session.notebook ? pageCount : dossierCount)(count);
     const words = `Nothing changed. ${label} could not be used.`;
     this.message(size ? `${words} Choose the action again.` : words);
     const next = anchor.getAttribute('aria-selected') === 'true' && anchor.isConnected
@@ -204,7 +241,7 @@ export class DossierSetMenu {
       args: { act, ...options, targets }, session, key });
   }
 
-  remember(handles, operation_id, count) {
+  remember(handles, operation_id, count, notebook = false) {
     const ready = () => {
       if (!this.current(handles)) return false;
       const pending = this.pending.get(this.scope(handles));
@@ -212,10 +249,11 @@ export class DossierSetMenu {
       return !pending;
     };
     const undo = handles.rememberDossierUndo?.(() => {
-      this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id }, args: {} });
+      this.send(handles, { kind: notebook ? 'memory.batch_undo' : 'stack.batch_undo',
+        target: { topic_id: handles.topic.id, operation_id }, args: {} });
       return false;
-    }, { ready });
-    this.message(`Changed ${dossierCount(count)}.`, undo && { label: 'Undo', act: undo });
+    }, { ready, kind: notebook ? 'memory.batch' : 'stack.batch' });
+    this.message(`Changed ${(notebook ? pageCount : dossierCount)(count)}.`, undo && { label: 'Undo', act: undo });
   }
 
   async send(handles, operation) {
@@ -247,20 +285,25 @@ export class DossierSetMenu {
     }
     this.pending.delete(scope);
     if (!this.current(handles)) return;
+    const notebook = kind.startsWith('memory.');
     if (receipt.status !== 'committed') {
       const problem = receipt.error, session = operation.session;
       if (problem?.code === 'BATCH_REFUSED') {
         const refused = problem.details.refusals;
         if (session?.sameSet()) {
-          this.refresh(session, refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code))
-            .map(each => each.message_id), { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key });
-        } else this.message(`Nothing changed. ${dossierCount(refused.length)} could not be used.`);
+          const unavailable = notebook
+            ? refused.filter(each => each.code === 'PAGE_DELETED').map(each => each.item_id)
+            : refused.filter(each => ['FORBIDDEN', 'STACK_CHANGED'].includes(each.code)).map(each => each.message_id);
+          this.refresh(session, unavailable, { count: refused.length, tags: operation.key === 'tags', focusKey: operation.key });
+        } else this.message(`Nothing changed. ${(notebook ? pageCount : dossierCount)(refused.length)} could not be used.`);
       } else this.message(problem?.message ?? 'Nothing changed.');
       return;
     }
     handles.menuChanged();
     if (kind === 'stack.batch_undo') this.message('Put back the dossier set.');
-    else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length);
+    else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
+    else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length, notebook);
+    else if (notebook) this.message('Pages were already up to date.');
     else this.message('Dossiers were already up to date.');
     return receipt.result;
   }

@@ -32963,8 +32963,8 @@
    "break": [
     [
      "web/things-rail.mjs",
-     "if (!this.dossierSelection?.dossierSet || !this.dossierSelection.has(row.el)) return false;",
-     "if (!this.dossierSelection?.has(row.el)) return false;"
+     "if (this.dossierSelection.section === 'notebook') return this.handles?.undoNotebookBatch?.() ?? false;",
+     "if (this.dossierSelection.section === 'notebook') return this.handles?.undoFeed?.() ?? false;"
     ]
    ],
    "check": {
@@ -32983,6 +32983,34 @@
    ],
    "check": {
     "node": "tests/ui_links.test.mjs"
+   }
+  },
+  {
+   "item": 245,
+   "act": "Delete shows and sends only the permitted Notebook pages.",
+   "break": [
+    [
+     "web/dossier-set-menu.mjs",
+     "const deletable = state.items.filter(item => item.reader_may_delete);",
+     "const deletable = state.items;"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_siderail_menus_863.test.mjs"
+   }
+  },
+  {
+   "item": 245,
+   "act": "A newer page revision refuses the whole batch before any page is deleted.",
+   "break": [
+    [
+     "aim_next/memory.py",
+     "if value is None or not existing:",
+     "if value is None:"
+    ]
+   ],
+   "check": {
+    "python": "test_memory_batch.py"
    }
   }
  ]

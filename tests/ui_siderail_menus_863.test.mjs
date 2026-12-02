@@ -626,6 +626,7 @@ function dossierUndoFixture() {
   Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
   f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
   f.handles.undoFeed = () => feed.undo();
+  f.handles.undoNotebookBatch = () => feed.undoNotebookBatch();
   f.handles.api = { command: async request => {
     actions.push(request);
     return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
@@ -694,5 +695,49 @@ test('863 a Notebook row keeps keyboard Undo available with an older feed fold',
     assert.equal(event.defaultPrevented, false, `Notebook Undo receives the event with selection in ${section ?? 'no section'}`);
     assert.deepEqual(f.actions.map(action => action.folded), [true], 'the feed fold is still in place');
     assert.equal(f.feed.undos.length, 1, 'the earlier feed action is still available');
+  }
+});
+
+test('245 a page set counts and sends exactly the permitted Delete targets', async () => {
+  const f = setMenuFixture(3), requests = [];
+  f.selection.section = 'notebook';
+  const rows = f.ids.map((item_id, index) => ({ item_id, revision: index + 1,
+    reader_may_delete: index !== 1, starred: true, star_revision: index + 4 }));
+  f.answer.items = rows;
+  f.handles.api = { command: async envelope => {
+    requests.push(envelope);
+    return { instance_id: 'instance', operation_id: envelope.operation_id, kind: envelope.kind, status: 'committed',
+      recorded: true, result: { changed: false, changes: [] } };
+  } };
+  f.setMenu.show = (session, items, label) => f.shown.push({ session, items, label });
+  await f.setMenu.open(f.row, null);
+  assert.deepEqual(f.calls, [['memory_selection', { topic_id: 't-topic', item_ids: f.ids }, 'foreground']]);
+  const { items, label } = f.shown[0];
+  assert.equal(label, '3 pages selected');
+  assert.deepEqual(items.map(item => item.label), ['Unstar 3', 'Copy links', 'Delete 2 of 3']);
+  await items[2].act();
+  assert.equal(requests[0].kind, 'memory.batch');
+  assert.deepEqual(requests[0].args, { act: 'memory.delete', value: true,
+    targets: [{ item_id: f.ids[0], revision: 1 }, { item_id: f.ids[2], revision: 3 }] });
+  f.selection.version++;
+  await items[0].act();
+  assert.equal(requests.length, 1, 'a changed selection cannot send a stale choice');
+});
+
+test('245 a selected Notebook row and the explicit Undo button use feed history once', async () => {
+  for (const keyboard of [true, false]) {
+    const f = dossierUndoFixture();
+    f.selection.section = 'notebook';
+    f.selection.ids = new Set([notebookUndoRow.dataset.pageId]);
+    f.fold();
+    await f.setMenu.send(f.handles, { kind: 'memory.batch', target: { topic_id: 't-topic' }, args: {} });
+    const button = f.notices.at(-1).button;
+    if (keyboard) assert.equal(f.railUndo(notebookUndoRow).defaultPrevented, true);
+    else assert.equal(button.act(), true);
+    assert.equal(button.act(), false);
+    f.feed.undo();
+    assert.deepEqual(f.actions.map(action => action.kind), ['message.fold', 'memory.batch', 'memory.batch_undo', 'message.fold']);
+    assert.equal(f.actions[2].target.operation_id, f.actions[1].operation_id);
+    assert.equal(f.actions.at(-1).folded, false);
   }
 });
