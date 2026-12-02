@@ -37,6 +37,7 @@ only that page is.
   in the group is still in Build or Review.
 - Land through the landing machine and report Live in the item's topic.
   A database change takes the judged path described in Landing on Dev.
+  The [installed guard](../../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
   Rehearse the migration up and back down on a disposable copy of the verified
   backup. Proceed when rollback restores every table's row count, the measured
   stop-to-ready downtime is under one minute, and the migration deletes or
