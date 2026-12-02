@@ -170,8 +170,9 @@ their heading as `WRITER for AUTHOR`.
 
 The posting path requires public sources readable to the writer in that
 outcome. Whispers and seat changes are outside its scope. Delegated posting
-stays disabled until the pipeline acts and the paired prepare/send and
-recovery checks are in place.
+and grant creation stay disabled until the pipeline acts and the paired
+prepare/send and recovery checks are in place. Existing grants can still be
+revoked while delegation is disabled.
 
 ## Everyday verbs
 

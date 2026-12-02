@@ -56,6 +56,8 @@ class DelegatedActs:
         writer = _identifier(args['writer_id'], 'writer_id')
         if self._actor(db, actor)['kind'] != 'human':
             raise Refusal('FORBIDDEN', 'Only a person can grant their own acts')
+        if args['present'] and not ENABLED:
+            raise Refusal('DELEGATION_DISABLED', 'Delegated commands are unavailable', recorded=False)
         row = db.execute("SELECT seq,granted_ms FROM delegation_grants WHERE workspace_id=? AND principal_id=? "
                          "AND writer_id=? AND revoked_ms IS NULL", (workspace['id'], actor, writer)).fetchone()
         if args['present']:

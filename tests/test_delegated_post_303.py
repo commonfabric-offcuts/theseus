@@ -38,17 +38,29 @@ class DelegatedPost(unittest.TestCase):
     def error(self, answer, code):
         self.assertEqual(answer.get('error', {}).get('code'), code, answer)
 
-    def grant(self, present=True, actor='owner', writer='agent-a'):
-        return self.command('workspace.delegation_set', {'writer_id': writer, 'present': present}, {'workspace_id': 'w1'}, actor=actor)
+    def grant(self, present=True, actor='owner', writer='agent-a', operation=None):
+        return self.command('workspace.delegation_set', {'writer_id': writer, 'present': present},
+                            {'workspace_id': 'w1'}, actor=actor, op=operation)
 
     def request(self, operation, kind='message.post', topic='t1', **args):
         return {'v': 1, 'instance_id': 'test-instance', 'operation_id': operation, 'kind': kind,
                 'for_actor': 'owner', 'target': {'topic_id': topic}, 'expected': {'authority': self.pin}, 'args': args}
 
     def test_switch_holds_the_write_until_the_activation_slice(self):
-        self.commit(self.grant())
-        self.error(self.store.command('agent-a', self.request('off', body='Kept unsent')), 'DELEGATION_DISABLED')
-        self.assertEqual(self.sql("SELECT id FROM operations WHERE id='off'"), [])
+        grant = self.grant(operation='grant-off')
+        self.error(grant, 'DELEGATION_DISABLED')
+        self.assertFalse(grant['recorded'])
+        post = self.store.command('agent-a', self.request('off', body='Kept unsent'))
+        self.error(post, 'DELEGATION_DISABLED')
+        self.assertFalse(post['recorded'])
+        self.assertEqual(self.sql('SELECT * FROM delegation_grants'), [])
+        self.assertEqual(self.sql("SELECT id FROM operations WHERE id IN ('off', 'grant-off')"), [])
+
+    def test_revocation_remains_available_with_delegation_disabled(self):
+        with patch.object(delegation, 'ENABLED', True):
+            self.commit(self.grant())
+        self.commit(self.grant(False))
+        self.assertEqual(self.sql('SELECT revoked_ms IS NOT NULL FROM delegation_grants'), [(1,)])
 
     @patch.object(delegation, 'ENABLED', True)
     def test_persisted_author_and_writer_survive_revocation(self):
@@ -148,6 +160,7 @@ class DelegatedPost(unittest.TestCase):
         self.assertEqual((source['author'], source['writer_id']), ('owner', 'agent-a'))
         self.assertEqual(source['question']['choice_rows'][0]['options'], ['Yes', 'Later'])
 
+    @patch.object(delegation, 'ENABLED', True)
     def test_closed_outcome_can_revoke_but_cannot_create_a_grant(self):
         self.commit(self.grant())
         workspace = self.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']
