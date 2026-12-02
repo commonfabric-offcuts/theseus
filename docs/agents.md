@@ -513,3 +513,22 @@ up to 16 KiB of UTF-8. An operation replay returns its original receipt.
 `agent_prompt` also gives `applied_version` for the current hosted thread,
 or null before a fresh turn on that thread confirms a prompt version.
 Saving a version and applying it are separate recorded facts.
+
+## Retiring an agent
+
+`agent.retire` takes an `actor_id` target and empty arguments. The recorded
+hosted seat owner can retire its agent. Without a hosted seat, Core uses
+the human inviter or the reserved human owner. An agent invitation falls
+through to the reserved owner. An identity used by a fixed runtime route
+refuses retirement.
+
+Core records instance-wide retirement in one transaction. It disables
+the agent's sign-in, ends all team memberships and topic participation,
+clears its coordinator position and waits, and marks pending and held
+deliveries with the retirement ID. The delivery marks retain their
+previous states for recovery. When the runner has a live dispatch claim,
+the owner can retry the same command after that claim is handed or settled. The retirement does not rewrite messages
+or the seat's native history.
+
+Retirement, hand-off and Undo ship together. The separate PRs remain
+in Wait to combine until Core can both finalize and undo a retirement.

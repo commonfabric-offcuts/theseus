@@ -33166,6 +33166,48 @@
    "check": {
     "python": "test_retirement_migration_282.py"
    }
+  },
+  {
+   "item": 284,
+   "act": "Retiring an agent settles held and pending deliveries without reviving a cancelled subscription.",
+   "break": [
+    [
+     "aim_next/retirements.py",
+     "WHERE recipient_id=? AND state IN ('pending','held') ",
+     "WHERE recipient_id=? AND state='pending' "
+    ]
+   ],
+   "check": {
+    "python": "test_retire_agent_284.py"
+   }
+  },
+  {
+   "item": 284,
+   "act": "Retirement leaves a live dispatch claim with the shared runner until it settles.",
+   "break": [
+    [
+     "aim_next/retirements.py",
+     "'AND claim_token IS NOT NULL AND claim_until_ms>?'",
+     "'AND claim_token IS NOT NULL AND claim_until_ms<?'"
+    ]
+   ],
+   "check": {
+    "python": "test_retire_agent_284.py"
+   }
+  },
+  {
+   "item": 284,
+   "act": "Retirement does not notify its owner about a cover the owner cannot read.",
+   "break": [
+    [
+     "aim_next/retirements.py",
+     "recipient, message['id'], False, by=actor, notify_writer=False",
+     "recipient, message['id'], False, by=actor"
+    ]
+   ],
+   "check": {
+    "python": "test_retire_agent_284.py"
+   }
   }
  ]
 }
