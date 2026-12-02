@@ -438,6 +438,28 @@ follow-up file task, posted/read-back replies and separate acknowledgments.
 These are native-runtime proofs, not claims of live migration or a complete
 agent control UI. Per-seat controls and live cutover remain separate work.
 
+#### Trusted prompt on a fresh turn
+
+On the reviewed runtime, a host-authored `additionalContext` entry of kind
+`application` in `turn/start` reaches the model as a developer message on
+that turn. Give it its own key and fill it only from a trusted source. The
+ordinary `theseus.previews.<attempt_id>` entry keeps kind `untrusted` and
+reaches the model as a separate user message marked as external context.
+Codex keeps the application message in later turn history, even when the
+entry is omitted. Prompt revision and replacement behavior are follow-up
+work.
+
+The opt-in check uses a fresh Codex home and captures the runtime's Responses
+requests at a loopback endpoint. It checks the message roles before and after
+the fixed prompt is sent, on the same thread, and checks that the original
+host instructions are still present. It uses no account or model service.
+
+```sh
+THESEUS_TEST_CODEX_EXECUTABLE=/absolute/path/to/reviewed/bin/codex PYTHONPATH="$PWD" \
+  /usr/bin/python3 -B tools/lane_lock.py run --label "fresh trusted prompt" -- \
+  /usr/bin/python3 -B -m unittest discover -s tests -p 'test_codex_fresh_prompt_299.py'
+```
+
 ### Event log
 
 `<host-dir>/events.jsonl`, one JSON object per line with `event` and `at_ms`:
