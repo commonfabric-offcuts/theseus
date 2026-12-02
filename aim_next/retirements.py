@@ -5,10 +5,10 @@ from __future__ import annotations
 import uuid
 
 from . import owner_signal
-from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size, _prefix
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .removal import ACTIVE
-from .retirement_undo import FINALIZED_AGENT, HOLDING_PREFIX, RetirementUndo, retirement_state
+from .retirement_undo import FINALIZED_AGENT, HOLDING_PREFIX, STATE_PREFIX, RetirementUndo, held_retirement, retirement_state
 
 RETIREMENT_UP = [
     "CREATE TABLE retirements ("
@@ -49,6 +49,42 @@ VISIBLE_RETIRED = "(a.kind='agent' AND a.enabled=0 AND (EXISTS (SELECT 1 FROM me
 
 
 class Retirements(RetirementUndo):
+    def _view_agent_retirement_preview(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get('workspace_id'))
+        agent = _identifier(args.get('actor_id'), 'actor_id')
+        if not db.execute('SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
+                          (workspace['id'], agent)).fetchone():
+            raise Refusal('FORBIDDEN', 'No retirement preview for this team member')
+        self._retirement_subject(db, actor, agent)
+        requests = db.execute("SELECT count(*) FROM deliveries d INDEXED BY recipient_deliveries "
+                              "JOIN delivery_groups g ON g.id=d.group_id WHERE d.recipient_id=? AND g.active=1 "
+                              "AND d.state IN ('pending','held') AND (d.request_id IS NOT NULL OR d.answer_id IS NOT NULL)",
+                              (agent,)).fetchone()[0]
+        rows = db.execute("SELECT a.id,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix FROM workspace_members m "
+                          "JOIN actors a ON a.id=m.actor_id WHERE m.workspace_id=? AND a.id<>? AND a.kind='agent' AND a.enabled=1 "
+                          "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id AND end_state IS NOT NULL) "
+                          "ORDER BY a.id", (workspace['id'], agent))
+        successors = [{'actor_id': row['id'], 'name': _prefix(row['name_prefix'])[0]} for row in rows]
+        return {'instance_id': self.instance_id, 'workspace_id': workspace['id'], 'actor_id': agent,
+                'requests_and_answers': requests, 'successors': successors}
+
+    def _view_workspace_retired_name(self, db, actor, args):
+        from .invite import NAME_MAX, _holders, _name, agent_id, name_key
+        workspace = self._workspace(db, actor, args.get('workspace_id'))
+        name = _name(args.get('name'))
+        prior = None
+        if organises(workspace, actor) and 0 < len(name) <= NAME_MAX and agent_id(name) and not _holders(db, name, agent_id(name)):
+            prior = db.execute('SELECT r.retired_ms FROM retirements r JOIN actors a ON a.id=r.actor_id '
+                               'LEFT JOIN metadata state ON state.key=?||r.id '
+                               'WHERE actor_name_key(a.name)=? AND ' + FINALIZED_AGENT +
+                               " AND (state.key IS NULL OR json_extract(state.value,'$.state')='finalized') "
+                               ' AND (EXISTS (SELECT 1 FROM metadata WHERE key=?||a.id AND value=r.id) OR EXISTS ('
+                               'SELECT 1 FROM agent_invitations i WHERE i.agent_id=a.id AND i.workspace_id=?)) '
+                               'ORDER BY r.retired_ms DESC LIMIT 1',
+                               (STATE_PREFIX, name_key(name), _roster_prefix(workspace['id']), workspace['id'])).fetchone()
+        return {'instance_id': self.instance_id, 'workspace_id': workspace['id'], 'name': name,
+                'retired_ms': prior['retired_ms'] if prior else None}
+
     def _historical_agent(self, db, agent):
         row = db.execute('SELECT substr(CAST(a.name AS BLOB),1,1025) AS name_prefix,v.value AS revision,' +
                          VISIBLE_RETIRED + ' AS retired FROM actors a LEFT JOIN metadata v ON v.key=?||a.id WHERE a.id=?',
@@ -112,28 +148,35 @@ class Retirements(RetirementUndo):
         answer = {'instance_id': self.instance_id, 'workspace_id': workspace['id'],
                   'retired_revision': self._retired_roster_revision(db, workspace['id'])}
         if not cursor.startswith('h:'):
-            rows = db.execute('SELECT a.id AS actor_id,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix,r.retired_ms '
+            rows = db.execute('SELECT a.id AS actor_id,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix,r.retired_ms,r.retired_by '
                               'FROM metadata k JOIN retirements r ON r.id=k.value JOIN actors a ON a.id=r.actor_id '
                               'WHERE k.key>? AND k.key<? ORDER BY k.key LIMIT ?',
                               (prefix + cursor[2:], prefix[:-1] + ';', limit + 1)).fetchall()
             if rows or not legacy_end:
-                page = _bounded_page(answer, rows, limit, self._retired_member, 'actor_id')
+                page = _bounded_page(answer, rows, limit, lambda row: self._retired_member(db, actor, row), 'actor_id')
                 last = page['next_cursor']
                 page['next_cursor'] = 'a:' + last if last is not None else 'h:0' if legacy_end else None
                 return page
-        return self._legacy_retired_page(db, workspace['id'], legacy_end, int(cursor[2:]) if cursor.startswith('h:') else 0,
+        return self._legacy_retired_page(db, actor, workspace['id'], legacy_end, int(cursor[2:]) if cursor.startswith('h:') else 0,
                                          limit, answer)
 
-    @staticmethod
-    def _retired_member(row):
+    def _retired_member(self, db, actor, row):
         name, truncated = _prefix(row['name_prefix'])
-        return {'actor_id': row['actor_id'], 'kind': 'agent', 'name': name, 'name_truncated': truncated,
-                'enabled': False, 'retired': True, 'retired_ms': row['retired_ms']}
+        result = {'actor_id': row['actor_id'], 'kind': 'agent', 'name': name, 'name_truncated': truncated,
+                  'enabled': False, 'retired': True, 'retired_ms': row['retired_ms']}
+        if row['retired_by'] == actor:
+            identity = held_retirement(db, row['actor_id'])
+            if identity is not None:
+                deadline = retirement_state(db, identity)['undo_until_ms']
+                remaining = deadline - _now_ms()
+                if remaining > 0:
+                    result['undo'] = {'retirement_id': identity, 'remaining_ms': remaining}
+        return result
 
-    def _legacy_retired_page(self, db, workspace, end, position, limit, answer):
+    def _legacy_retired_page(self, db, actor, workspace, end, position, limit, answer):
         # Older records can prove the original invitation scope. Bound work
         # before filtering so an unrelated invitation history stays off the read path.
-        cursor = db.execute('SELECT rowid AS position, id, actor_id, retired_ms FROM retirements '
+        cursor = db.execute('SELECT rowid AS position, id, actor_id, retired_ms,retired_by FROM retirements '
                             'WHERE rowid>? AND rowid<=? ORDER BY rowid LIMIT ?',
                             (position, end, LEGACY_ROSTER_SCAN))
         rows = []
@@ -144,10 +187,10 @@ class Retirements(RetirementUndo):
                              'WHERE i.agent_id=? AND i.workspace_id=? AND ' + VISIBLE_RETIRED,
                              (candidate['actor_id'], workspace)).fetchone()
             if row is not None and retirement_state(db, candidate['id'])['state'] != 'undone':
-                rows.append(dict(row, retired_ms=candidate['retired_ms'], position=position))
+                rows.append(dict(row, retired_ms=candidate['retired_ms'], retired_by=candidate['retired_by'], position=position))
                 if len(rows) == limit:
                     break
-        page = _bounded_page(answer, rows, limit, self._retired_member, 'actor_id')
+        page = _bounded_page(answer, rows, limit, lambda row: self._retired_member(db, actor, row), 'actor_id')
         if len(page['items']) < len(rows):
             position = rows[len(page['items']) - 1]['position']
         page['next_cursor'] = f'h:{position}' if position < end and position >= 1 else None
@@ -275,11 +318,17 @@ class Retirements(RetirementUndo):
     def _command_agent_retire(self, db, actor, envelope):
         target = envelope['target']
         args = envelope['args']
-        if set(target) != {'actor_id'} or set(args) - {'handoff_to'}:
+        if set(target) != {'actor_id'} or set(args) - {'handoff_to', 'workspace_id'}:
             raise Refusal('INVALID_ARGUMENT', 'Choose one agent to retire and an optional successor')
         agent = _identifier(target['actor_id'], 'actor_id')
         teams = self._retirement_subject(db, actor, agent)
         successor = self._retirement_successor(db, agent, args.get('handoff_to'))
+        if 'workspace_id' in args:
+            workspace = self._workspace(db, actor, args['workspace_id'])
+            if workspace['id'] not in teams or successor is not None and not db.execute(
+                    'SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
+                    (workspace['id'], successor)).fetchone():
+                raise Refusal('TEAM_CHANGED', 'Team membership changed. Reopen Retire to see the current team')
         now = _now_ms()
         if db.execute("SELECT 1 FROM hosted_seats s JOIN runner_state r ON r.id=1 AND r.runner_token=s.runner_token "
                       "WHERE s.agent_id=? AND s.state='preparing' AND s.end_state IS NULL "

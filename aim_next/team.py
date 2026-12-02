@@ -6,7 +6,7 @@ import json
 from heapq import nsmallest
 
 from .blocking import WAITS_FROM_AN_ASK
-from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix
+from .contract import LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .hosted_seats import ACTIVE_LIMIT
 from .removal import VISIBLE
@@ -369,6 +369,13 @@ class Team:
             item = self._team_member(db, actor, row)
             holds, stale, prompt = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
             item.update(holds=holds, stale=stale, prompt=prompt)
+            if row['kind'] == 'agent' and row['enabled']:
+                try:
+                    self._retirement_subject(db, actor, row['actor_id'])
+                except Refusal:
+                    pass
+                else:
+                    item['can_retire'] = True
             items.append(item)
         title, _ = _prefix(workspace["title"].encode("utf-8")[:1025])
         in_use = db.execute(
@@ -377,6 +384,8 @@ class Team:
             "AND (w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=?))",
             (actor, actor)).fetchone()[0]
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
+                'workspace_revision': workspace['version'], 'can_add_agent': organises(workspace, actor),
+                'can_add_hosted': workspace['owner_id'] == actor and self._actor_kind(db, actor) == 'human',
                 "retired_revision": self._retired_roster_revision(db, workspace["id"]),
                 "owner_id": workspace["owner_id"], "coordinator_id": workspace["coordinator_id"],
                 "hosted_seats": {"in_use": in_use, "limit": ACTIVE_LIMIT}, "items": items}

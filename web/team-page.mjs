@@ -2,6 +2,7 @@ import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { agentColor } from './author-colors.mjs';
 import { retiredName } from './retired-actors.mjs';
+import { TeamManagement } from './team-management.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
@@ -97,7 +98,7 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
-  constructor({ host, workspace, read, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
+  constructor({ host, workspace, read, send, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
     Object.assign(this, { host, workspace, read, current, doc, color });
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
@@ -146,7 +147,10 @@ export class TeamPage {
     });
     this.buttons = new Map();
     backHost.append(this.back);
-    host.append(this.summary, this.filterBar, this.note, this.grid, this.moreRetired, this.sheet);
+    const controls = el(doc, 'div', 'team-management-controls');
+    controls.append(this.summary);
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload: () => this.load(), current});
+    host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired, this.sheet);
   }
 
   async load() {
@@ -165,6 +169,7 @@ export class TeamPage {
         throw Error('Team could not be confirmed.');
       }
       this.answer = answer;
+      this.management?.paint(answer);
       this.filterBar.hidden = false;
       this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
       this.summary.textContent = teamSummary(answer);
@@ -182,6 +187,7 @@ export class TeamPage {
       if (!this.current()) return false;
       this.closeSheet();
       this.answer = null;
+      this.management?.paint(null);
       Object.assign(this.retiredPage, { request: this.retiredPage.request + 1, items: [], next: null, revision: null, loading: false, error: '' });
       this.filterBar.hidden = true;
       this.buttons.clear();
@@ -208,7 +214,10 @@ export class TeamPage {
       if (!this.current() || page.request !== request) return;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items)) throw Error('Retired agents could not be confirmed.');
       if (!first && answer.retired_revision !== page.revision) return this.loadRetired(true);
-      page.items = first ? answer.items : [...page.items, ...answer.items];
+      const now = performance.now();
+      const items = answer.items.map(item => item.undo
+        ? {...item, undo: {...item.undo, expiresAt: now + item.undo.remaining_ms}} : item);
+      page.items = first ? items : [...page.items, ...items];
       page.next = answer.next_cursor;
       page.revision = answer.retired_revision;
     } catch (error) {
@@ -270,6 +279,15 @@ export class TeamPage {
       const date = textAt(day, row.retired_ms);
       card.append(el(doc, 'h2', 'team-card-name', retiredName(row)));
       if (date) card.append(el(doc, 'p', 'team-status-detail', `Retired ${date}`));
+      const remaining = row.undo?.expiresAt - performance.now();
+      if (this.management && remaining > 0) {
+        const undo = el(doc, 'button', 'quiet', 'Undo');
+        undo.type = 'button';
+        undo.onclick = () => this.management.showUndo(row.name || row.actor_id, row.undo.retirement_id,
+          Math.max(0, Math.ceil(row.undo.expiresAt - performance.now())), row.actor_id, true);
+        setTimeout(() => { undo.hidden = true; }, remaining);
+        card.append(undo);
+      }
       return card;
     }
     const name = row.name || row.actor_id;
@@ -344,6 +362,16 @@ export class TeamPage {
       const button = el(this.doc, 'button', 'team-sheet-choice', `${listTitles[category]} · ${entry.count}`);
       button.type = 'button';
       button.addEventListener('click', () => this.openList(row, category, 'more'));
+      this.sheetContent.append(button);
+    }
+    if (row.can_retire && this.management) {
+      const button = el(this.doc, 'button', 'team-sheet-choice team-retire-choice', `Retire ${row.name || row.actor_id}`);
+      button.type = 'button';
+      button.onclick = () => {
+        const opener = this.buttons.get(row.actor_id)?.get('more');
+        this.closeSheet();
+        void this.management.openRetire(row, opener || this.back);
+      };
       this.sheetContent.append(button);
     }
     if (!this.sheetContent.childElementCount) this.sheetContent.append(el(this.doc, 'p', 'muted', 'Nothing waiting'));
