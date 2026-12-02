@@ -57,8 +57,13 @@ def matching_sender(db_path, instance_id, revision):
     return sender if sender and sender.revision == revision else None
 
 
+def enabled_recipient(db):
+    return db.execute("SELECT 1 FROM actors WHERE id=? AND kind='human' AND enabled=1", (RECIPIENT,)).fetchone() is not None
+
+
 def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
-    if author != RECIPIENT and RECIPIENT in recipients and active_sender(db_path, instance_id) is not None:
+    if (author != RECIPIENT and RECIPIENT in recipients and enabled_recipient(db)
+            and active_sender(db_path, instance_id) is not None):
         _record(db, "ask:" + message_id, topic_id, message_id, author, now)
 
 
@@ -139,6 +144,8 @@ def next_due(db, now):
 
 def _visible_notices(db, ids, is_actionable, cutoff):
     """Read the current, actionable sources in original batch order."""
+    if not enabled_recipient(db):
+        return []
     rows = db.execute(
         "SELECT m.id,m.topic_id,m.seq,m.intent,m.addressees,m.author_id,m.go_ahead,"
         "a.name AS author_name,t.kind AS topic_kind,t.workspace_id,n.value AS notice,"
@@ -146,8 +153,7 @@ def _visible_notices(db, ids, is_actionable, cutoff):
         "FROM json_each(:ids) i JOIN metadata n ON n.key=:notice||i.value "
         "JOIN messages m ON m.id=json_extract(n.value,'$.message_id') JOIN actors a ON a.id=m.author_id "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
-        "WHERE m.private_to IS NULL AND t.archived=0 AND t.replaced_by IS NULL "
-        "AND EXISTS (SELECT 1 FROM actors WHERE id=:actor AND enabled=1) AND " + READABLE
+        "WHERE m.private_to IS NULL AND t.archived=0 AND t.replaced_by IS NULL AND " + READABLE
         + " AND " + VISIBLE + " AND json_extract(n.value,'$.queued_ms')>=:cutoff ORDER BY i.key",
         {"ids": _json(ids), "notice": NOTICE, "actor": RECIPIENT, "cutoff": cutoff},
     )

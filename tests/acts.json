@@ -33468,6 +33468,52 @@
    "check": {
     "node": "tests/work-through-tools.test.mjs"
    }
+  },
+  {
+   "item": 295,
+   "act": "A claimed queue wake rechecks the Build role before starting.",
+   "break": [
+    [
+     "aim_next/queue_wake.py",
+     "if selected != actor or previous.get('actor_id', actor) != actor:",
+     "if previous.get('actor_id', actor) != actor:"
+    ]
+   ],
+   "check": {
+    "python": "test_queue_wake.py"
+   }
+  },
+  {
+   "item": 295,
+   "act": "Queue wakes prefer an eligible Build coordinator when several agents hold Build.",
+   "break": [
+    [
+     "aim_next/queue_wake.py",
+     "if coordinator in holders:",
+     "if coordinator in holders and len(holders) == 1:"
+    ]
+   ],
+   "check": {
+    "python": "test_queue_wake.py"
+   }
+  },
+  {
+   "item": 295,
+   "act": "Queue fallback preserves the legacy builder's explicit review waits.",
+   "break": [["aim_next/queue_wake.py", "reviewers.update(('auditor', 'designer'))", "pass"]],
+   "check": {"python": "test_queue_wake.py"}
+  },
+  {
+   "item": 295,
+   "act": "Queue selection excludes a Build holder without a hosted route.",
+   "break": [["aim_next/queue_wake.py", "return actor in routes and _has_hosted_route(store, db, actor)", "return actor in routes"]],
+   "check": {"python": "test_queue_wake.py"}
+  },
+  {
+   "item": 295,
+   "act": "Queue wakes ignore saved pins outside the current runner's hosted routes.",
+   "break": [["aim_next/queue_wake.py", "return actor in routes and _has_hosted_route(store, db, actor)", "return _has_hosted_route(store, db, actor)"]],
+   "check": {"python": "test_queue_wake.py"}
   }
  ]
 }

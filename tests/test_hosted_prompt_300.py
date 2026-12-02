@@ -10,7 +10,7 @@ import test_hosted_schedule as schedule_fixture
 import test_queue_wake as queue_fixture
 from test_wake_contract import own_cases
 
-from aim_next import hosted_notice, queue_wake
+from aim_next import hosted_notice
 from aim_next.codex_host import Dispatch, Host, HostedThread
 
 
@@ -161,15 +161,14 @@ class PromptInspection(unittest.TestCase):
 @own_cases
 class QueuePromptRecovery(queue_fixture.QueueWakeCase):
     def test_idle_resume_allows_a_queue_start_with_the_saved_prompt(self):
-        self.store.register_actor('tony', 'human', 'Reserved owner')
         self.committed(self.command('agent_prompt.save', {'body': 'Saved queue instructions'},
-                                    {'actor_id': queue_wake.ACTOR}, {'prompt_revision': 0}, actor='tony'))
+                                    {'actor_id': self.builder}, {'prompt_revision': 0}, actor='tony'))
         for _ in range(14):
             self.assertEqual(self.claims(20000), [])
         claim, = self.claims(20000)
         child = SimpleNamespace(child_id=self.store.record_hosted_child(
             self.guard, self.token, self.destination['codex_home'], 1001, 'fixture-start')['child_id'])
-        thread = HostedThread(queue_wake.ACTOR, SimpleNamespace(destination=self.destination, permission_mode='full'))
+        thread = HostedThread(self.builder, SimpleNamespace(destination=self.destination, permission_mode='full'))
         thread.status, thread.applied_mode = 'idle', 'full'
         stale_turn = {'id': 'stale-turn', 'status': 'inProgress',
                       'items': [{'type': 'userMessage', 'clientId': 'theseus:old-client'}]}

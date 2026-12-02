@@ -633,3 +633,19 @@ ambiguous. Both states leave the target empty. Consumers can show the
 state and wait for the owner to configure one holder when work needs a
 specific agent. Saved roles stay in history when an agent is disabled
 or its seat ends.
+
+The Dev queue wake considers Build holders on the active runner's hosted
+route list with a valid route pin. The guarded runner publishes that list
+when it acquires the lease and when it adopts or removes hosted routes.
+Scheduling, the host's claim recheck, and Health use the same list.
+The wake prefers the outcome's coordinator, then the only eligible Build holder. With no
+eligible holder or several without a Build coordinator, Health warns and
+the previous target remains eligible under its existing coordinator and
+route checks. Audit and Preview identify the role-specific waits. The old
+reviewer waits still apply during fallback. Existing Asks by the Build holder remain tied to
+the people they addressed. The host checks the selected holder again
+before starting a claimed wake. The quiet period uses the selected
+agent's latest hosted turn even if the outcome changed coordinators.
+
+The owner Signal is addressed to the reserved human Tony identity. Agent
+role assignments leave that recipient fixed.
