@@ -207,7 +207,8 @@ class TeamHoldsCase(unittest.TestCase):
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         added = self.committed(self.command("workspace.hosted_seat_add", {"name": "New agent", "role": "Private setup words"},
                                              {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
-        self.assertEqual(self.member(added)["prompt"], {"state": "unversioned", "version": None})
+        prompt = self.member(added)["prompt"]
+        self.assertEqual((prompt["state"], prompt["version"]), ("saved", 1))
         self.assertIsNone(self.member(added, viewer="agent-b")["prompt"])
         self.assertNotIn("Private setup words", json.dumps(self.team()))
 
@@ -220,8 +221,8 @@ class TeamHoldsCase(unittest.TestCase):
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
         added = self.committed(self.command("workspace.hosted_seat_add", {"name": "New seat", "role": "Private setup"},
                                             {"workspace_id": "w1"}, {"workspace_revision": version}))["agent"]["id"]
-        state = {"state": "unversioned", "version": None}
-        self.assertEqual(self.member(added)["prompt"], state)
+        state = self.member(added)["prompt"]
+        self.assertEqual((state["state"], state["version"], state["editor_name"]), ("saved", 1, "owner"))
         self.assertIsNone(self.member(added, viewer="agent-b")["prompt"])
 
         version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]

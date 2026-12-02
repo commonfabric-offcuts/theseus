@@ -4,7 +4,7 @@ from aim_next.stacks import TRASH_SCHEMA
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import SCHEMA_VERSION, Store, StoreOpenError
 from reader_fixture import ReaderCase
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import pre_delegation_message_rows, untimed_operation_fixture
 
 
 BEFORE, AFTER, *_ = next(step for step in STEPS if step[2] is TRASH_SCHEMA)
@@ -23,7 +23,7 @@ class TrashMigrationCase(ReaderCase):
         }, target={"topic_id": "t1"}, actor="agent-a"))["message_id"]
         self.committed(self.command("message.refresh", target={"message_id": reply},
                                     expected={"message_revision": 1}))
-        messages = self.sql("SELECT * FROM messages ORDER BY seq")
+        messages = pre_delegation_message_rows(self.sql)
         acts = self.sql("SELECT * FROM message_acts ORDER BY id")
         requests = self.sql("SELECT * FROM refresh_requests")
         sequence = self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'")
@@ -36,7 +36,7 @@ class TrashMigrationCase(ReaderCase):
         self.assertEqual(self.sql("SELECT name FROM sqlite_master WHERE name='reader_trash_recent'"), [])
         up = self.migrate_to(AFTER)
         self.assertEqual((up["from_version"], up["schema_version"]), (BEFORE, AFTER))
-        self.assertEqual(self.sql("SELECT * FROM messages ORDER BY seq"), messages)
+        self.assertEqual(pre_delegation_message_rows(self.sql), messages)
         self.assertEqual(self.sql("SELECT * FROM message_acts ORDER BY id"), acts)
         self.assertEqual(self.sql("SELECT * FROM refresh_requests"), requests)
         self.assertEqual(self.sql("SELECT seq FROM sqlite_sequence WHERE name='message_acts'"), sequence)

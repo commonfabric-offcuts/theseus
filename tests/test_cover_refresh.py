@@ -14,7 +14,7 @@ from aim_next.contract import StoreError
 from aim_next.migrations import MigrationError, STEPS, WRITER_SCHEMA, migrate
 from aim_next.store import SCHEMA_VERSION
 from reader_fixture import ReaderCase
-from tests.historical_fixture import untimed_operation_fixture
+from tests.historical_fixture import pre_delegation_message_rows, untimed_operation_fixture
 
 
 class CoverRefreshCase(ReaderCase):
@@ -233,7 +233,7 @@ class CoverRefreshCase(ReaderCase):
         before, after = next(step[:2] for step in STEPS if WRITER_SCHEMA[0] in step[2])
         self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": self.answer}, expected={"thumb_revision": 0}))
         acts = self.sql("SELECT * FROM message_acts ORDER BY id")
-        messages = self.sql("SELECT * FROM messages ORDER BY seq")
+        messages = pre_delegation_message_rows(self.sql)
         # This fixture exercises 738's 47->48 step. The later 731 positions
         # have their own preservation/refusal proof in test_dossier_order.py.
         with sqlite3.connect(str(self.path)) as db:
@@ -245,7 +245,7 @@ class CoverRefreshCase(ReaderCase):
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(before,)])
         self.assertEqual(migrate(self.path, "test-instance", self.binding, after)["schema_version"], after)
         self.assertEqual(self.sql("SELECT * FROM message_acts ORDER BY id"), acts)
-        self.assertEqual(self.sql("SELECT * FROM messages ORDER BY seq"), messages)
+        self.assertEqual(pre_delegation_message_rows(self.sql), messages)
         self.assertEqual(self.sql("SELECT actor_id,revision FROM cover_writers WHERE message_id=?", (self.root,)), [("agent-b", 1)])
         # This old guard is about a kept48 refresh act. Seed that old shape
         # while still at48; a new request now correctly occupies56 instead.
@@ -259,5 +259,7 @@ class CoverRefreshCase(ReaderCase):
         self.assertEqual(refused.exception.code, "RECORDS_WOULD_BE_LOST")
         self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(after,)])
         self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(pre_delegation_message_rows(self.sql), messages)
+        self.assertEqual(self.sql("SELECT writer_id FROM messages ORDER BY seq"), [(None,)] * len(messages))
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
         self.pending()

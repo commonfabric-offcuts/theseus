@@ -444,10 +444,21 @@ thread. Hosted turns need matching topic provenance, including the source
 topic of a public refresh request handed to the turn. A delivery released
 from Edit after the claim cannot witness that wake. The flag is false
 when Core has no wake with reader-visible evidence.
-The recorded owner of a managed hosted seat can see `prompt` setup state
-(`unversioned` or `missing` with `version: null`) even if the outcome changes
-owners. Other viewers receive null. Prompt wording and private outcome
-membership stay out of the response.
+An agent row includes its current `roles`, `role_revision` and
+`can_edit_roles`. Only its recorded owner sees `prompt` in the Team
+snapshot. This contains the saved version, editor name, recorded time
+and the version in use by the current hosted thread, or a missing state
+when the agent has no saved prompt. Prompt wording and history stay out
+of this snapshot.
+
+Choose Edit role and prompt in an agent's card menu. Anyone who can read
+the team can see the role chips. One Save in the sheet records whichever
+edits the recorded owner made. Roles and prompts retain their own versions,
+and the sheet reports each result if one save is refused. The prompt panel
+can bring in the seat file once
+or save the revision picked from the outcome's Notebook. History can
+compare an exact saved version with the current saved text. A hosted
+seat starts using a saved version on its next fresh delivery turn.
 
 The cards show three columns at 1280 pixels and one at 390 pixels. They
 use the same visible holds for activity wording and drill-down links.

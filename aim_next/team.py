@@ -301,12 +301,16 @@ class Team:
         return db.execute(VISIBLE_UNANSWERED_WAKE, dict(scope, thread=thread, since=fact[0],
                                                        earliest=fact[0] - 120000)).fetchone() is not None
 
-    def _team_prompt(self, db, scope):
-        role = db.execute("SELECT length(role)>0 FROM hosted_seats "
-                          "WHERE agent_id=:member AND owner_id=:actor", scope).fetchone()
-        if role is None:
-            return None
-        return {"state": "unversioned" if role[0] else "missing", "version": None}
+    def _team_prompt(self, db, member):
+        row = db.execute(
+            "SELECT p.version,p.recorded_ms,substr(CAST(a.name AS BLOB),1,81) AS editor_name "
+            "FROM agent_prompt_versions p JOIN actors a ON a.id=p.editor_id "
+            "WHERE p.actor_id=? ORDER BY p.version DESC LIMIT 1", (member,)).fetchone()
+        applied = self._applied_hosted_prompt_version(db, member)
+        if row is None:
+            return {"state": "missing", "version": None, "applied_version": applied}
+        return {"state": "saved", "version": row["version"], "recorded_ms": row["recorded_ms"],
+                "editor_name": _prefix(row["editor_name"], 80)[0], "applied_version": applied}
 
     def _team_holds(self, db, workspace, reader, member, now):
         scope = {"actor": reader, "member": member}
@@ -325,7 +329,7 @@ class Team:
                  for category in HOLD_CATEGORIES}
         holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
         holds["asks"]["oldest_ms"] = earliest
-        return holds, bool(count and self._team_stale(db, scope)), self._team_prompt(db, scope)
+        return holds, bool(count and self._team_stale(db, scope))
 
     def _view_workspace_team_holds(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
@@ -369,7 +373,8 @@ class Team:
         items = []
         for row in rows:
             item = self._team_member(db, actor, row)
-            holds, stale, prompt = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
+            holds, stale = self._team_holds(db, workspace["id"], actor, row["actor_id"], now)
+            prompt = self._team_prompt(db, row["actor_id"]) if item.get("can_edit_roles") else None
             item.update(holds=holds, stale=stale, prompt=prompt)
             if row['kind'] == 'agent' and row['enabled']:
                 try:
