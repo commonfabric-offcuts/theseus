@@ -186,14 +186,14 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
-    earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null,
+    earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagSelection = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
     this.readNamed = readNamed; this.archiveTopic = archiveTopic; this.landArchive = landArchive;
-    this.menuTagged = menuTagged;
+    this.tagSelection = tagSelection;
     this.archiveAvailable = true; this.headerStars = new Set();
     this.coordinationChoice = new CoordinationChoice({ instanceId, viewer, view: doc.defaultView ?? globalThis.window });
     this.state.showCoordination = this.coordinationChoice.on;
@@ -1357,16 +1357,14 @@ export class StackFeed {
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
-      readTags: this.archiveTopic && this.readNamed ? async (tag, cursor) => {
+      tagSelection: this.tagSelection,
+      readTags: this.archiveTopic && this.readNamed && this.tagSelection ? async cursor => {
         const topicId = this.archiveTopic;
-        const page = checkedView(await this.readNamed(tag ? 'dossier_tagged' : 'dossier_topic_tags', {
-          topic_id: topicId, ...(tag ? { name: tag.name } : {}), ...(cursor === null ? {} : { cursor }),
-        }), this.instanceId);
-        if (page.topic_id !== topicId || tag && page.key !== tag.key) throw Error('Could not confirm the tagged dossiers.');
-        return confirmTagPage(page, { dossier: Boolean(tag), previous: cursor });
+        const page = checkedView(await this.readNamed('dossier_topic_tags', { topic_id: topicId, cursor }), this.instanceId);
+        if (page.topic_id !== topicId) throw Error('Could not confirm the Tags panel.');
+        return confirmTagPage(page, { previous: cursor });
       } : null,
-      openTagged: id => this.landArchive(id, false),
-      menuTagged: this.menuTagged, tagFailed: this.status,
+      tagFailed: this.status,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = TRASH_PAGE_SIZE;
         const page = checkedView(await this.readNamed('dossier_trash', {
@@ -1392,16 +1390,18 @@ export class StackFeed {
           throw Error('Could not confirm unread counts for the trashed dossiers.');
         return answer.items;
       } : null,
-      read: this.archiveTopic && this.readNamed ? async cursor => {
+      read: this.archiveTopic && this.readNamed ? async (cursor, tag) => {
         const topicId = this.archiveTopic;
-        const page = checkedView(await this.readNamed('dossier_archive', {
-          topic_id: topicId, limit: 24, ...(cursor ? { cursor } : {}),
+        const page = checkedView(await this.readNamed(tag ? 'dossier_archive_by_tag' : 'dossier_archive', {
+          topic_id: topicId, limit: 24, ...(cursor ? { cursor } : {}), ...(tag ? { name: tag.name } : {}),
         }), this.instanceId);
         if (page.topic_id !== topicId || !Array.isArray(page.items) || page.items.length > 24 ||
             page.next_cursor !== null && !Array.isArray(page.next_cursor) ||
             page.remaining !== null && (!Number.isSafeInteger(page.remaining) || page.remaining < 0))
           throw Error('Could not confirm the archived dossiers.');
         if (page.tag_folds !== undefined) confirmTagPage(page.tag_folds, { limit: 6 });
+        if (tag && (page.key !== tag.key || !cursor && page.tag_folds?.selected_count?.key !== tag.key))
+          throw Error('Could not confirm the archived dossiers for this tag.');
         return page;
       } : null,
       moveToTrash: stack => this.trashStack(stack),

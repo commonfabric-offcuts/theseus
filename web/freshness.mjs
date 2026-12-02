@@ -208,6 +208,10 @@ export class Freshness {
         if (['file_tags', 'file_carriers'].includes(item.resource_kind) && item.resource_id === this.topicId && integer(item.version)) {
           this.invalidate('files', item.version);
         }
+        if (item.resource_kind === 'memory_tags' && item.resource_id === this.topicId && integer(item.version))
+          this.invalidate('memory_tags', item.version);
+        if (item.resource_kind === 'link_tags' && integer(item.version))
+          this.invalidate('link_tags:' + item.resource_id, item.version);
         // The edit session of one of the person's messages moved: a page editing it learns another device took it.
         if (item.resource_kind === 'edit_session' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('edit_session:' + item.resource_id, item.version);
       }
