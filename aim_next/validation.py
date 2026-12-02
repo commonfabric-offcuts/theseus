@@ -202,6 +202,9 @@ VIEWS = {
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
     "topic_images": {"topic_id", "limit", "include_pdfs"},
+    "topic_files_by_tag": {"topic_id", "name", "cursor", "limit"},
+    "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
+    "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
     "memory_selection": {"topic_id", "item_ids"},
@@ -348,6 +351,9 @@ def _view_arguments(name, args):
         elif name in ("topic_dossiers", "topic_open_dossiers", "topic_open_dossiers_by_tag"):
             from .dossier_feed import cursor_key
             cursor_key(cursor)
+        elif name == "topic_files_by_tag":
+            from .file_tags import file_cursor
+            file_cursor(cursor)
         elif name in ("dossier_archive", "dossier_archive_by_tag"):
             from .archive_projection import _cursor
             _cursor(args)
