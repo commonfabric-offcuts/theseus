@@ -1436,3 +1436,12 @@ rows for the person's tag. An Archived row carries its current `through`
 and `aside_revision` for Bring back. Open dossiers has no rows in the
 outcome Conversation. Pass the same tag name and the cursor from that
 section to read its next page.
+
+`topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
+`topic_id`, `name` and optional `limit` and `cursor`. The first page
+returns the total before pagination. Pass the section's last `next_cursor`
+back with the same tag to continue. Files uses the newest eligible carrier
+in that topic and returns up to 24 files by default. Its cursor carries
+the message sequence and attachment ID. Notebook pages use their ordinary
+Notebook order and row shape. Saved Links use the outcome's visible saved
+rows and require outcome access.

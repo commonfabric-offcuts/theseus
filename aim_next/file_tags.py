@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 
-from .contract import READABLE, Refusal, _identifier
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
-from .dossier_tags import _act_version
+from .dossier_tags import _act_version, _tag_name
 from .resource_tags import set_resource_tag, settle_resource_tag
 from .whispers import VISIBLE
 
@@ -96,7 +96,60 @@ def file_marks(db, actor, topic, media_ids):
     return marks
 
 
+def file_cursor(value):
+    if value is None:
+        return None, None
+    if (not isinstance(value, list) or len(value) != 2 or type(value[0]) is not int
+            or not 0 < value[0] < 2**63):
+        raise Refusal("INVALID_ARGUMENT", "Invalid Files cursor")
+    return value[0], _identifier(value[1], "media_id")
+
+
 class FileTags:
+    def _view_topic_files_by_tag(self, db, actor, args):
+        self._tag_reader(db, actor)
+        topic = self._topic(db, actor, args.get("topic_id"))
+        _, tag = _tag_name(args.get("name"))
+        before_seq, before_media = file_cursor(args.get("cursor"))
+        limit = min(50, _page_size(dict(args, limit=args.get("limit", 24))))
+        rows = db.execute(
+            "WITH carriers AS MATERIALIZED ("
+            " SELECT g.target_id AS media_id,(SELECT m.seq FROM message_file_carriers s "
+            " CROSS JOIN messages m ON m.id=s.message_id"
+            " WHERE s.media_id=g.target_id AND s.topic_id=:topic AND m.topic_id=s.topic_id AND "
+            + FILE_CARRIER_VISIBLE + " ORDER BY m.seq DESC LIMIT 1) AS seq"
+            " FROM resource_tags g INDEXED BY resource_tags_shown"
+            " CROSS JOIN media_intents i ON i.id=g.target_id"
+            " WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id=:topic"
+            " AND g.name_key=:tag AND g.target_kind='file' AND g.state='applied' AND " + FILE_AVAILABLE + "),"
+            " page AS MATERIALIZED (SELECT media_id,seq FROM carriers WHERE seq IS NOT NULL"
+            " AND (:before IS NULL OR (seq,media_id)<(:before,:media)) ORDER BY seq DESC,media_id DESC LIMIT :limit)"
+            " SELECT p.media_id,p.seq,m.id,m.author_id,m.sent_ms,a.value AS attachment,"
+            " (SELECT count(*) FROM carriers WHERE seq IS NOT NULL) AS total"
+            " FROM page p CROSS JOIN messages m ON m.seq=p.seq"
+            " CROSS JOIN json_each(m.attachments) a WHERE json_extract(a.value,'$.id')=p.media_id"
+            " GROUP BY p.seq,p.media_id ORDER BY p.seq DESC,p.media_id DESC",
+            dict(actor=actor, workspace=topic["workspace_id"], topic=topic["id"], tag=tag,
+                 before=before_seq, media=before_media, limit=limit + 1),
+        ).fetchall()
+        marks = file_marks(db, actor, topic["id"], [row["media_id"] for row in rows])
+
+        def project(row):
+            attachment = json.loads(row["attachment"])
+            return {"attachment": attachment, "tags": marks.get(row["media_id"], []),
+                    "download": not attachment.get("inline") and attachment.get("content_type") != "application/pdf",
+                    "source_ref": {"kind": "message", "id": row["id"]},
+                    "topic_id": topic["id"], "author_id": row["author_id"], "sent_ms": row["sent_ms"],
+                    "cursor": [row["seq"], row["media_id"]]}
+
+        answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "key": tag}
+        if before_seq is None:
+            answer["total"] = rows[0]["total"] if rows else 0
+        answer = _bounded_page(answer, rows, limit, project, "cursor")
+        for item in answer["items"]:
+            del item["cursor"]
+        return answer
+
     def _tag_file(self, db, actor, topic_id, media_id):
         topic = self._topic(db, actor, topic_id)
         carrier = visible_file_carrier(db, actor, topic_id, _identifier(media_id, "media_id"))
