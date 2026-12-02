@@ -22,7 +22,6 @@ from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, _now_ms
 from . import initialization
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
-from .retirements import RETIREMENT_UP
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
 from .memory_transfer import MEMORY_TRANSFER_SCHEMA
 from .media import Media, MEDIA_SCHEMA
@@ -31,6 +30,7 @@ from .onboarding import Onboarding
 from .mention_reach import MentionReach
 from .route_pins import RoutePins
 from .hosted_control import HostedControl
+from .hosted_prompts import HostedPrompts
 from .assessments import Assessments
 from .changes import Changes
 from .topic_state import ACTIVITY_SCHEMA, ASK_WAIT_SCHEMA, TopicState, TOPIC_STATE_SCHEMA, WAITING_ORDER_SCHEMA, derived_conversation, order_cursor, order_position
@@ -85,7 +85,8 @@ from .workspace_links import WorkspaceLinks, LINK_SCHEMA
 from .piece_clock import PieceClock
 from .search import Search
 from .search_index import SEARCH_FRESH
-from .agent_prompts import PROMPT_SCHEMA
+from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
+from .retirements import RETIREMENT_UP
 SCHEMA_VERSION = "82"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -222,10 +223,11 @@ _TOPIC_SUMMARY = "LEFT JOIN topic_summaries s ON s.topic_id=t.id LEFT JOIN messa
 
 from .current_rule import CurrentRule
 from .hosted_recovery import HostedRecovery
+from .team import Team
 
 
 class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentPrompts, HostedPrompts):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
@@ -430,6 +432,10 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         return self._receipt(envelope, "rejected", recorded, error=error)
 
     def command(self, actor, envelope):
+        if isinstance(envelope, dict) and envelope.get('kind') == 'agent_prompt.save':
+            args = envelope.get('args')
+            if isinstance(args, dict) and set(args) == {'seat_file'} and args['seat_file'] is True:
+                return self._import_seat_prompt(actor, envelope)
         return self._execute_command(actor, envelope)
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
@@ -883,6 +889,8 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
                            (workspace["id"], member)).fetchone()) == present:
             return result, []
         if present:
+            if db.execute("SELECT 1 FROM actors AS a WHERE a.id=? AND " + ACTOR_SEAT_ENDED, (member,)).fetchone():
+                raise Refusal("INVALID_RECIPIENT", "This hosted seat has ended")
             count = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
             if count >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
