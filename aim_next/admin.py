@@ -33,6 +33,10 @@ def _parser():
     actor.add_argument("--id", required=True)
     actor.add_argument("--kind", required=True)
     actor.add_argument("--name", required=True)
+    setup = verbs.add_parser("passkey-setup-link", add_help=False)
+    setup.add_argument("--profile", required=True)
+    setup.add_argument("--person", required=True)
+    setup.add_argument("--origin", required=True)
     release = verbs.add_parser("record-release", add_help=False)
     release.add_argument("--profile", required=True)
     release.add_argument("--record", required=True)
@@ -79,6 +83,8 @@ def _run(options):
             raise Refusal("BINDING_MISMATCH", "The profile binds another database or instance")
         return migrate(profile.db_path, options.instance, profile.binding, options.to)
     profile = load_profile(options.profile)
+    if options.verb == "passkey-setup-link":
+        return profile.store().make_passkey_setup_link(options.person, profile.actor_id, options.origin)
     if options.verb == "record-release":
         return profile.store().record_release(_record(options.record))
     if options.verb == "attach-judgment":
@@ -112,6 +118,7 @@ def main(argv=None, *, stdout=None, stderr=None):
     except ValueError:
         stderr.write("usage: aim-next-admin migrate --db /abs/db --instance ID --binding /abs/profile.json [--to VERSION]\n"
                      "       aim-next-admin add-actor --profile /abs/profile.json --id ID --kind human|agent --name NAME\n"
+                     "       aim-next-admin passkey-setup-link --profile /abs/profile.json --person ID --origin HTTPS_ORIGIN\n"
                      "       aim-next-admin record-release --profile /abs/profile.json --record /abs/release.json\n"
                      "       aim-next-admin attach-judgment --profile /abs/profile.json --release N --judgment /abs/judgment.json\n"
                      "       aim-next-admin conversation-start --profile /abs/profile.json --outcome W [--coordinator NAME] [--replaces T1,T2]\n"
