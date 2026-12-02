@@ -6,8 +6,9 @@ from heapq import merge
 from itertools import islice, repeat
 import json
 
-from .contract import LIMITS, Refusal, _json, _page_size
+from .contract import LIMITS, Refusal, _identifier, _json, _page_size
 from .delegation import DELEGATED_OPERATION
+from .piece_clock import PREFIX as CLOCK_PREFIX
 from .stacks import MEMBERS, StackRoots
 from .validation import COMMANDS
 from .whispers import VISIBLE
@@ -329,6 +330,111 @@ def _members_at(db, row):
     return [member["number"] for member in members if member["number"] not in dropped]
 
 
+def _open_lanes(db, workspace, after, remaining):
+    if after is not None:
+        _identifier(after, 'lane_after')
+    cap = LIMITS['page_max']
+    rows = db.execute(
+        "SELECT p.id AS piece_id,e.stage_id,json_extract(c.value,'$.lane') AS actor_id "
+        "FROM pipeline_stage_entries e INDEXED BY open_entries "
+        "JOIN pipeline_pieces p ON p.id=e.piece_id AND p.kind='piece' "
+        "LEFT JOIN metadata c ON c.key=?||p.id "
+        "WHERE e.workspace_id=? AND e.left_ms IS NULL AND e.piece_id>? "
+        "ORDER BY e.piece_id LIMIT ?", (CLOCK_PREFIX, workspace, after or '', cap + 1)).fetchall()
+    version = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
+    # Actor IDs are bounded in code points. Leave room for event records
+    # even if the same answer includes the latest tool tallies.
+    budget = min(24 * 1024, remaining)
+    items, size = [], 64
+    for row in rows[:cap]:
+        item = dict(row)
+        size += len(_json(item).encode('utf-8')) + 1
+        if size > budget:
+            if not items:
+                raise Refusal('VIEW_TOO_LARGE', 'Read the open lanes without tool tallies')
+            break
+        items.append(item)
+    return {'items': items, 'commit_seq': version,
+            'after': items[-1]['piece_id'] if len(rows) > len(items) else None}
+
+
+def _piece_lanes(db, piece_id):
+    row = db.execute("SELECT json_extract(value,'$.lanes') FROM metadata WHERE key=?",
+                     (CLOCK_PREFIX + piece_id,)).fetchone()
+    if row is None or row[0] is None:
+        return None, []
+    lanes = json.loads(row[0])
+    first = None
+    if any('from_entry' not in lane for lane in lanes):
+        first = db.execute("SELECT seq,entered_by FROM pipeline_stage_entries "
+                           "WHERE piece_id=? ORDER BY seq LIMIT 1", (piece_id,)).fetchone()
+        for lane in lanes:
+            if 'from_entry' in lane:
+                continue
+            operation = lane['operation_id']
+            receipt = db.execute("SELECT rowid FROM operations WHERE actor_id=? AND id=? "
+                                 "AND kind='pipeline.clock_record' AND json_extract(outcome,'$.result.piece_id')=?",
+                                 (lane['by'], operation, piece_id)).fetchone()
+            if receipt:
+                lane['ordinal'] = receipt[0]
+                continue
+            if first is None or first['entered_by'] != lane['by']:
+                continue
+            # An old start receipt proves its lane was set with the first
+            # entry, regardless of how the wall clock moved.
+            receipt = db.execute("SELECT 1 FROM operations WHERE actor_id=? AND id=? "
+                                 "AND kind='pipeline.piece_start' AND json_extract(outcome,'$.result.piece_id')=?",
+                                 (lane['by'], operation, piece_id)).fetchone()
+            if receipt:
+                lane['from_entry'] = first['seq']
+    return first['seq'] if first is not None else None, lanes
+
+
+def _legacy_entry_order(db, seq, near):
+    entry = db.execute("SELECT piece_id,stage_id,round,entered_by FROM pipeline_stage_entries WHERE seq=?",
+                       (seq,)).fetchone()
+    # A legacy entry had no journal key. Only a unique stage/round and a
+    # nearby matching receipt prove its order. Bound the search by rowid
+    # so unrelated actor history cannot dominate opening the work run.
+    same = db.execute("SELECT seq FROM pipeline_stage_entries WHERE piece_id=? AND stage_id=? AND round=? LIMIT 2",
+                      (entry['piece_id'], entry['stage_id'], entry['round'])).fetchall()
+    if len(same) != 1:
+        return None
+    rows = db.execute(
+        "SELECT rowid FROM operations NOT INDEXED WHERE rowid BETWEEN ? AND ? AND actor_id=? AND kind='pipeline.stage_enter' "
+        "AND json_extract(outcome,'$.result.piece_id')=? AND json_extract(outcome,'$.result.stage_id')=? "
+        "AND json_extract(outcome,'$.result.round')=? LIMIT 2",
+        (max(1, near - 256), min(MAX_MS, near + 256), entry['entered_by'],
+         entry['piece_id'], entry['stage_id'], entry['round'])).fetchall()
+    return rows[0][0] if len(rows) == 1 else None
+
+
+def _event_lane(db, row, histories):
+    piece_id = row['piece_id']
+    if piece_id not in histories:
+        histories[piece_id] = _piece_lanes(db, piece_id)
+    first, lanes = histories[piece_id]
+    if first == row['position']:
+        return next((lane['lane'] for lane in lanes if lane.get('from_entry') == first), None)
+    ordinal = None
+    checked = False
+    for lane in reversed(lanes):
+        start = lane.get('from_entry')
+        if start is not None and row['position'] >= start:
+            return lane['lane']
+        if start is None:
+            if 'ordinal' not in lane:
+                return None
+            if not checked:
+                ordinal = _legacy_entry_order(db, row['position'], lane['ordinal'])
+                checked = True
+            if ordinal is None:
+                return None
+            if lane['ordinal'] < ordinal:
+                return lane['lane']
+    return None
+
+
 def _event(db, row, rank, workspace):
     event = {"id": "%d:%d" % (rank, row["seq"]), "ms": row["ms"]}
     if rank in (0, 1, 3, 5) and row["writer_id"] is not None:
@@ -371,11 +477,18 @@ def read_pipeline_events(db, args, identity, ships, versions):
     workspace = identity["workspace_id"]
     params = dict(window, workspace=workspace, actor=identity["actor_id"], count=limit + 1)
     base = dict(instance_id=identity["instance_id"], workspace_id=identity["workspace_id"], relevant_versions=versions)
+    include_lanes = args.get("include_lanes", False)
+    if type(include_lanes) is not bool or ('lane_after' in args and not include_lanes):
+        raise Refusal('INVALID_ARGUMENT', 'include_lanes must be true to continue an open lane page')
+    histories = {}
     include_tool_usage = args.get("include_tool_usage", False)
     if type(include_tool_usage) is not bool:
         raise Refusal("INVALID_ARGUMENT", "include_tool_usage must be true or false")
     if include_tool_usage:
         base["tool_turns"] = _tool_turn_snapshot(db, workspace, identity["actor_id"])
+    if include_lanes:
+        remaining = LIMITS['summary_utf8_bytes'] - len(_json(base).encode('utf-8')) - 8192
+        base['open_lanes'] = _open_lanes(db, workspace, args.get('lane_after'), remaining)
     cursor = dict(identity, window=window, v=version)
     placements = _source(db, PLACEMENT_ROWS, after[0], params)
     stages = merge(*(_source(db, select, after[1], params)
@@ -400,6 +513,10 @@ def read_pipeline_events(db, args, identity, ships, versions):
                          cursor=dict(cursor, after=[[MAX_MS, step] for step in STEPS_BY_VERSION[version]]))).encode("utf-8"))
     for rank, row in rows[:limit]:
         item = _event(db, row, rank, workspace)
+        if include_lanes and rank == 1:
+            lane = _event_lane(db, row, histories)
+            if lane is not None:
+                item['lane_actor_id'] = lane
         item_size = len(_json(item).encode("utf-8")) + 1
         if size + item_size > LIMITS["summary_utf8_bytes"]:
             if not items:

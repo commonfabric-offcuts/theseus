@@ -1,3 +1,5 @@
+import { WorkThroughPage } from '../web/work-through.mjs';
+import { StationTools } from '../web/work-through-tools.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { arcPoint, WorkRun } from '../web/work-through-run.mjs';
@@ -235,4 +237,112 @@ test('the run counts displayed writing and distinct work without double-counting
   assert.deepEqual(run.totals, { message: 0, dossier: 0, page: 0, release: 0 });
   run.advance(80, true);
   assert.equal(run.totals.message, 1);
+});
+
+test('replay keeps the lane of each Build entry and live can show an unchanged stage with a new lane', () => {
+  const run = new WorkRun();
+  const first = { id: 'build-one', kind: 'build', ms: 1, items: [7], piece_id: 'p1', lane_actor_id: 'coder' };
+  run.receive([first], false, 0, 1);
+  run.advance(0, true);
+  assert.equal(run.positions.get(7).laneActor, 'coder');
+  run.setSnapshot([{ id: 'p1', items: [7], stage: { stage_id: 'build' } }], null, null, 1,
+    new Map([['p1', { actor_id: 'relief-coder' }]]));
+  run.advance(1, true);
+  assert.equal(run.positions.get(7).laneActor, 'relief-coder');
+  assert.equal(run.records.get('build-one').lane_actor_id, 'coder');
+
+  const rounds = new WorkRun();
+  rounds.receive([first, { ...first, id: 'build-two', ms: 2, lane_actor_id: 'relief-coder' }], false, 0, 2);
+  rounds.advance(0, true);
+  assert.equal(rounds.positions.get(7).laneActor, 'relief-coder');
+  assert.equal(rounds.records.get('build-one').lane_actor_id, 'coder');
+});
+
+test('starting the same item on a different piece replaces the replay credit', () => {
+  const run = new WorkRun();
+  run.receive([
+    { id: 'first', kind: 'build', ms: 1, items: [7], piece_id: 'p1', lane_actor_id: 'coder' },
+    { id: 'second', kind: 'build', ms: 2, items: [7], piece_id: 'p2', by: 'coordinator' },
+  ], false, 0, 1);
+  run.advance(0, true);
+  assert.deepEqual(run.positions.get(7), { at: 'build', held: false, pieceId: 'p2', laneActor: 'coordinator' });
+});
+
+test('live Build seating changes on a handoff without rewriting replay seats', () => {
+  const page = {
+    openLanes: new Map([['p1', { piece_id: 'p1', stage_id: 'build', actor_id: 'relief-coder' }]]),
+    pieceSeats: new Map(), seats: new Map(),
+    run: { mode: 'replay', positions: new Map([[7, { at: 'build', laneActor: 'coder' }]]) },
+  };
+  const show = () => Array.from(WorkThroughPage.prototype.visibleBuildSeats.call(page).keys());
+  assert.deepEqual(show(), ['coder']);
+  page.run.mode = 'live';
+  assert.deepEqual(show(), ['relief-coder']);
+  page.openLanes.clear();
+  assert.deepEqual(show(), []);
+});
+
+test('Build tool credit follows the current lane when it differs from the role roster', () => {
+  const page = Object.create(WorkThroughPage.prototype);
+  page.run = { mode: 'live' };
+  page.openLanes = new Map([['p1', { piece_id: 'p1', stage_id: 'build', actor_id: 'coder' }]]);
+  page.pieceSeats = new Map();
+  page.members = new Map();
+  page.tools = new StationTools();
+  page.tools.stations = {
+    build: [{ actor_id: 'coder', hosted: false }],
+    audit: [{ actor_id: 'relief-coder', hosted: true }],
+  };
+  page.tools.receive([
+    { by: 'tony', writer_id: 'coder' },
+    { by: 'tony', writer_id: 'extra-coder' },
+  ], [{ by: 'relief-coder', kinds: { read: 2 } }], false);
+
+  assert.match(page.stationTally('build')?.detail ?? '', /^1 Theseus command\b/);
+  page.openLanes.get('p1').actor_id = 'relief-coder';
+  assert.equal(page.stationTally('build')?.detail, '2 tool calls last turn · 2 reads');
+  assert.equal(page.stationTally('build', 'coder'), null);
+  page.openLanes.set('p2', { piece_id: 'p2', stage_id: 'build', actor_id: 'extra-coder' });
+  assert.equal(page.stationTally('build'), null);
+  assert.match(page.stationTally('build', 'extra-coder')?.detail ?? '', /^1 Theseus command\b/);
+  assert.equal(page.stationTally('audit')?.detail, '2 tool calls last turn · 2 reads');
+  page.members.set('new-coder', { name: 'New coder' });
+  page.openLanes.get('p2').actor_id = 'new-coder';
+  assert.ok(page.stationPeople('build').includes('new-coder'));
+  assert.equal(page.stationTally('build', 'new-coder'), null);
+});
+
+test('a former lane holder cannot route sparks to Build through its retained role', () => {
+  const page = Object.create(WorkThroughPage.prototype);
+  page.run = { mode: 'live' };
+  page.openLanes = new Map([['p1', { piece_id: 'p1', stage_id: 'build', actor_id: 'coder' }]]);
+  page.pieceSeats = new Map();
+  page.seats = new Map([['build', new Map([['coder', 10]])]]);
+  page.tools = new StationTools();
+  const holder = { actor_id: 'coder', hosted: false };
+  page.tools.stations = { build: [holder], audit: [] };
+  page.tools.receive([{ by: 'coder' }], [], true);
+  page.tools.advance(0);
+  const spark = page.tools.sparks[0];
+
+  assert.equal(page.stationFor(spark.by), 'build');
+  page.openLanes.get('p1').actor_id = 'relief-coder';
+  assert.deepEqual(page.stationPeople('build'), ['relief-coder']);
+  assert.equal(page.stationFor('relief-coder'), 'build');
+  assert.equal(page.stationFor(spark.by), 'asks');
+  page.tools.stations.audit.push(holder);
+  assert.equal(page.stationFor(spark.by), 'audit');
+  page.openLanes = null;
+  assert.equal(page.stationFor(spark.by), 'build');
+});
+
+
+test('an unbound second Build round credits its writer', () => {
+  const run = new WorkRun();
+  run.receive([
+    { id: 'round-1', kind: 'build', ms: 1, items: [7], piece_id: 'p1', by: 'alice' },
+    { id: 'round-2', kind: 'build', ms: 2, items: [7], piece_id: 'p1', by: 'tony', writer_id: 'bob' },
+  ], false, 0, 1);
+  run.advance(0, true);
+  assert.equal(run.positions.get(7).laneActor, 'bob');
 });

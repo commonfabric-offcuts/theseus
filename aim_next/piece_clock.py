@@ -215,7 +215,13 @@ class PieceClock:
             self._workspace(db, lane, workspace["id"])
             if args.get("work_class") not in CLASSES:
                 raise Refusal("INVALID_ARGUMENT", "The work class is page, core or database")
-            state["lanes"].append(dict(event, lane=lane, previous=state["lane"], work_class=args["work_class"]))
+            entry = db.execute("SELECT max(seq) FROM pipeline_stage_entries WHERE piece_id=?",
+                               (piece["id"],)).fetchone()[0]
+            # Starting and binding in one act counts for that entry. A later
+            # hand-off takes effect at the next recorded entry or decision.
+            starts = (entry or 0) + int(not at_build)
+            event.update(lane=lane, from_entry=starts)
+            state["lanes"].append(dict(event, previous=state["lane"], work_class=args["work_class"]))
             state["lane"], state["work_class"] = lane, args["work_class"]
         elif kind == "segment":
             identity = _identifier(args.get("id"), "segment id")
@@ -339,7 +345,8 @@ class PieceClock:
         piece, _ = self._piece(db, actor, result["piece_id"])
         state = empty(piece["id"])
         self._clock_event(db, actor, piece, workspace, state,
-                          {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": clock["source"]}, envelope["operation_id"])
+                          {"kind": "lane", "lane": clock["lane"], "work_class": clock["work_class"], "source": clock["source"]},
+                          envelope["operation_id"], at_build=True)
         for forecast in clock["forecasts"]:
             if not isinstance(forecast, dict) or forecast.get("kind") != "forecast":
                 raise Refusal("INVALID_ARGUMENT", "Initial forecasts are typed forecast events")
