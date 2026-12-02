@@ -462,3 +462,13 @@ finishes any active More request using the refreshed cursor. Unchanged
 rows keep their place and focus. A denial clears the sheet's rows, and a
 denied Team read clears the roster and outcome title. Stale status names
 the last visible turn or says when a turn time is unavailable.
+
+On an open outcome, `workspace_team` gives its `workspace_revision` and
+`may_add_members` for its owner or coordinator. The “Agents outside this
+team” disclosure pages the enabled agent directory after it is opened.
+The outside cards show directory names and the absence of team membership.
+They offer “Add to team” through `workspace.member_set` with `present: true`
+and the confirmed outcome revision. If a hosted seat ended after the
+directory was read, Core refuses the new membership and the page removes
+its outside card. The regular Team roster and its filter counts change
+only after Core confirms the updated snapshot.

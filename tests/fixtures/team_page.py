@@ -53,6 +53,10 @@ class TeamPreview(TeamCase):
         self.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
         self.sql("UPDATE actors SET name='Reviewer' WHERE id='agent-b'")
         self.sql("UPDATE workspaces SET title='Release work' WHERE id='w1'")
+        self.sql("INSERT INTO actors(id,kind,name,enabled) VALUES ('visitor','agent','Visiting agent',1),"
+                 "('z-extra','agent','Additional agent',1),"
+                 "('offline-agent','agent','Offline agent',0),('visitor-person','human','Visiting person',1)")
+        self.committed(self.command('participation.set', {'actor_id': 'visitor', 'present': True}, {'topic_id': 't1'}))
         self.member("relay", "Relay")
         self.member("watcher", "Watcher")
         self.member("scribe", "Scribe")
@@ -122,6 +126,14 @@ def main():
                 elif request["method"] == "unrelated-commit":
                     answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
                                                         {"color_revision": request["revision"]}))
+                elif request["method"] == "create-outsider-seat":
+                    workspace = {"workspace_id": "end-seat-source"}
+                    case.committed(case.command("workspace.create", {"id": "end-seat-source", "title": "Ending seat fixture"}))
+                    answer = case.committed(case.command("workspace.hosted_seat_add",
+                                                         {"name": "Outside hosted seat", "role": "Read work."},
+                                                         workspace, {"workspace_revision": 1}))
+                elif request["method"] == "end-outsider-seat":
+                    answer = case.end_hosted_seat("end-seat-source", request["seat"])
                 elif request["method"] == "revoke-viewer":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     transferred = case.committed(case.command("workspace.owner_set", {"owner_id": "agent-a"},
@@ -136,6 +148,10 @@ def main():
                                             {"workspace_id": workspace}, {"workspace_revision": version}, actor="agent-a"))
                 elif request["method"] == "unchanged-outcomes":
                     answer = case.post("An unrelated message", ms=int(time.time() * 1000))
+                elif request["method"] == "remove-visitor":
+                    version = case.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']['version']
+                    answer = case.committed(case.command('workspace.member_set', {'actor_id': 'visitor', 'present': False},
+                                            {'workspace_id': 'w1'}, {'workspace_revision': version}))
                 else:
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)

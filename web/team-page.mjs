@@ -1,6 +1,7 @@
 import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { agentColor } from './author-colors.mjs';
+import { TeamAdditions } from './team-additions.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
@@ -94,7 +95,7 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
-  constructor({ host, workspace, read, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
+  constructor({ host, workspace, read, reload, add, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
     Object.assign(this, { host, workspace, read, current, doc, color });
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
@@ -136,7 +137,10 @@ export class TeamPage {
     });
     this.buttons = new Map();
     backHost.append(this.back);
-    host.append(this.summary, this.filterBar, this.note, this.grid, this.sheet);
+    host.append(this.summary, this.filterBar, this.note, this.grid);
+    this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
+      focusMember: id => this.buttons.get(id)?.get('more') });
+    host.append(this.sheet);
   }
 
   async load() {
@@ -152,6 +156,7 @@ export class TeamPage {
       this.back.textContent = answer.title ? `← ${answer.title}` : '← Outcome';
       this.summary.textContent = teamSummary(answer);
       this.paint();
+      this.additions.paint(answer);
       if (this.sheet.open) {
         const { member, action, category } = this.opener;
         const row = answer.items.find(item => item.actor_id === member);
@@ -172,6 +177,7 @@ export class TeamPage {
       this.back.textContent = '← Outcome';
       this.buttons.clear();
       this.grid.replaceChildren();
+      this.additions.paint(null);
       this.summary.textContent = '';
       this.note.hidden = false;
       this.note.textContent = error?.message || 'Team could not be read.';
@@ -197,7 +203,7 @@ export class TeamPage {
   }
 
   paintIdentityColors() {
-    for (const dot of this.grid.querySelectorAll('[data-team-agent]')) {
+    for (const dot of this.host.querySelectorAll('[data-team-agent]')) {
       dot.className = `team-identity-dot agent-${this.color(dot.dataset.teamAgent)}`;
     }
   }
