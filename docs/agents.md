@@ -577,7 +577,9 @@ Team reads retired members through `workspace_retired`. The view checks
 current outcome access first and returns a bounded page of exact actor IDs,
 display names, and retirement times. Retirement records retain the teams
 that could see the agent at retirement. An older record can use its
-original invitation outcome. Readers of an old message see its original
+original invitation outcome. Cards count the public waiting messages in
+that outcome by where the retirement left them and show whether the display
+name is available for reuse. Readers of an old message see its original
 author's name with `(retired)` while that identity is retired.
 
 The Team Retire sheet checks `agent_retirement_preview` before offering the

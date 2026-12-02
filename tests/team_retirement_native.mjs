@@ -49,6 +49,8 @@ try {
 
       await activate(page.getByRole('button', {name: 'Retired', exact: true}));
       await page.locator('.team-grid').getByRole('heading', {name: 'Scribe (retired)', exact: true}).waitFor();
+      await page.getByText('Retired Nov 24 · its 1 waiting message went to Release helper · its name is free', {exact: true}).waitFor();
+      await page.screenshot({path: join(output, `retired-${width}-${colorScheme}.png`)});
       await activate(page.getByRole('button', {name: 'Add agent', exact: true}));
       await sheet.getByLabel('Name', {exact: true}).fill('Scribe');
       await activate(sheet.getByRole('button', {name: 'Build', exact: true}));
@@ -64,6 +66,7 @@ try {
       assert.match(await setup.inputValue(), /Check the release notes and record the result/);
       const records = await fixture.control({method: 'actors'});
       assert.deepEqual(records.filter(row => row[1] === 'Scribe'), [['scribe', 'Scribe', 0], ['scribe-2', 'Scribe', 1]]);
+      await page.getByText('Retired Nov 24 · its 1 waiting message went to Release helper', {exact: true}).waitFor({state: 'attached'});
       assert.deepEqual(errors, []);
       evidence.push({width, colorScheme, retired: true, undo: true, reused: 'scribe-2', errors});
     } finally {

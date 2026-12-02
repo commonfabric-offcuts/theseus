@@ -22,6 +22,7 @@ class RetiredReads(unittest.TestCase):
     finalize = base.RetirementUndoCase.finalize
     undo = base.RetirementUndoCase.undo
     handoff = base.RetirementUndoCase.handoff
+    quiet_topic = base.RetirementUndoCase.quiet_topic
 
     def setUp(self):
         base.RetirementUndoCase.setUp(self)
@@ -32,6 +33,37 @@ class RetiredReads(unittest.TestCase):
 
     def roster(self, actor='owner', workspace='w1', **args):
         return self.store.view(actor, 'workspace_retired', dict(workspace_id=workspace, **args))
+
+    def test_retired_cards_report_only_this_teams_public_work_and_current_name_availability(self):
+        agent = self.invite(name='Old reviewer')
+        self.committed(self.command('workspace.create', {'id': 'other', 'title': 'Another team'}))
+        self.committed(self.command('workspace.member_set', {'actor_id': agent, 'present': True},
+                                    {'workspace_id': 'other'},
+                                    {'workspace_revision': self.workspace_revision(workspace='other')}))
+        self.quiet_topic('other-topic', workspace='other')
+        self.post('Visible handoff', intent='tell', addressees=[agent])
+        self.post('Already with both recipients', intent='tell', addressees=[agent, 'agent-b'])
+        self.post('Private message', whisper=True, addressees=[agent])
+        self.post('Other team’s work', topic='other-topic', intent='tell', addressees=[agent])
+        receipt = self.committed(self.handoff(agent))
+        before = self.roster()
+        pending, = before['items']
+        self.assertEqual(pending['waiting_messages'], {'held': 2, 'handed': 0, 'closed': 0, 'successor': None})
+        self.assertFalse(pending['name_free'])
+
+        self.now = receipt['undo_until_ms']
+        self.assertEqual(self.finalize(receipt['retirement_id'])['deliveries'], 1)
+        finalized = self.roster(actor='agent-b')
+        self.assertGreater(finalized['retired_revision'], before['retired_revision'])
+        row, = finalized['items']
+        self.assertEqual(row['waiting_messages'], {'held': 0, 'handed': 1, 'closed': 1, 'successor': 'agent-b'})
+        self.assertTrue(row['name_free'])
+        foreign, = self.roster(workspace='other')['items']
+        self.assertEqual(foreign['waiting_messages'], {'held': 0, 'handed': 0, 'closed': 1, 'successor': None})
+        self.invite(workspace='other', name='Old reviewer')
+        reused = self.roster()
+        self.assertGreater(reused['retired_revision'], finalized['retired_revision'])
+        self.assertFalse(reused['items'][0]['name_free'])
 
     def test_existing_messages_keep_the_old_actor_and_its_display_name(self):
         actor = self.invite(name='Review Lead')

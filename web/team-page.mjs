@@ -20,6 +20,17 @@ const dateAndTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'n
 const textAt = (format, ms) => Number.isFinite(ms) ? format.format(ms) : null;
 const since = (ms, now) => Number.isFinite(ms) ? ` · since ${spokenTime(ms, 'since', now)}` : '';
 const plural = (count, singular) => `${count} ${singular}${count === 1 ? '' : 's'}`;
+
+function retiredDetails(row, date) {
+  const words = date ? [`Retired ${date}`] : [];
+  const {held, handed, closed, successor} = row.waiting_messages ?? {};
+  if (held) words.push(`its ${plural(held, 'waiting message')} ${held === 1 ? 'is' : 'are'} held for Undo`);
+  if (handed) words.push(successor ? `its ${plural(handed, 'waiting message')} went to ${successor}`
+    : `its ${plural(handed, 'waiting message')} ${handed === 1 ? 'was' : 'were'} handed on`);
+  if (closed) words.push(`its ${plural(closed, 'waiting message')} ${closed === 1 ? 'was' : 'were'} closed`);
+  if (row.name_free) words.push('its name is free');
+  return words.join(' · ');
+}
 const age = (ms, now) => {
   if (!Number.isFinite(ms)) return null;
   const minutes = Math.max(0, Math.floor((now - ms) / 60000));
@@ -282,7 +293,8 @@ export class TeamPage {
       card.dataset.teamActor = row.actor_id;
       const date = textAt(day, row.retired_ms);
       card.append(el(doc, 'h2', 'team-card-name', retiredName(row)));
-      if (date) card.append(el(doc, 'p', 'team-status-detail', `Retired ${date}`));
+      const details = retiredDetails(row, date);
+      if (details) card.append(el(doc, 'p', 'team-status-detail', details));
       const remaining = row.undo?.expiresAt - performance.now();
       if (this.management && remaining > 0) {
         const undo = el(doc, 'button', 'quiet', 'Undo');

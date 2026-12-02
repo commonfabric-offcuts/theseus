@@ -32,9 +32,10 @@ def main():
         report = case.post('Review the release notes before sending.', actor=reviewer)
         case.committed(case.command('message.refresh', target={'message_id': report}, expected={'message_revision': 1}))
         case.post('Keep the original handoff.', actor=old)
+        case.post('One waiting note for the retirement handoff.', intent='tell', addressees=[old])
         retired_at = int(datetime(2026, 11, 24, 12, tzinfo=timezone.utc).timestamp() * 1000)
         with patch('aim_next.retirements._now_ms', return_value=retired_at):
-            result = case.committed(case.retire(old))
+            result = case.committed(case.command('agent.retire', {'handoff_to': 'agent-b'}, {'actor_id': old}))
         with closing(_connect(case.path, write=True)[0]) as db, db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM retirements WHERE id=?', (result['retirement_id'],)).fetchone()
