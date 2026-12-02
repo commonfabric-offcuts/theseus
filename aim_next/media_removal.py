@@ -274,6 +274,7 @@ def remove(store, actor, record):
             db.executemany("INSERT INTO attachment_removals VALUES (?,?,?,?)",
                            [(media_id, actor, removed_at, operation) for media_id in ids])
             store._refresh_file_tags(db, ids, removed=True)
+            store._announce_removed_files(db, ids)
             result = {"media_ids": ids, "affected_outcomes": affected, "removed_by": actor, "removed_at_ms": removed_at}
             receipt = store._receipt(dict(record, kind="media.remove"), "committed", True, result)
             record_operation(db, actor, operation, fingerprint, "media.remove", receipt, removed_at)

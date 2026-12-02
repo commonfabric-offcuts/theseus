@@ -66,6 +66,36 @@ def visible_file_carrier(db, actor, topic, media):
     ).fetchone()
 
 
+def file_carrier_pairs(db, actor, pairs):
+    """Check just the attachment/message pairs in an already bounded read."""
+    if not pairs:
+        return set()
+    rows = db.execute(
+        "SELECT m.id,i.id FROM json_each(:pairs) a CROSS JOIN messages m ON m.id=json_extract(a.value,'$[0]') "
+        "JOIN media_intents i ON i.id=json_extract(a.value,'$[1]') "
+        "JOIN message_file_carriers s ON s.media_id=i.id AND s.topic_id=m.topic_id AND s.message_id=m.id "
+        "WHERE " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE,
+        dict(pairs=json.dumps(pairs), actor=actor),
+    )
+    return {tuple(row) for row in rows}
+
+
+def file_marks(db, actor, topic, media_ids):
+    if not media_ids:
+        return {}
+    marks = {}
+    for target, key, name, revision in db.execute(
+        "SELECT g.target_id,g.name_key,n.name,g.revision FROM json_each(?) a "
+        "CROSS JOIN resource_tags g INDEXED BY resource_file_marks ON g.target_id=a.value "
+        "JOIN tag_names n USING(actor_id,workspace_id,name_key) "
+        "WHERE g.target_kind='file' AND g.state='applied' AND g.topic_id=? AND g.actor_id=? "
+        "ORDER BY g.name_key",
+        (json.dumps(sorted(set(media_ids))), topic, actor),
+    ):
+        marks.setdefault(target, []).append(dict(key=key, name=name, tag_revision=revision))
+    return marks
+
+
 class FileTags:
     def _tag_file(self, db, actor, topic_id, media_id):
         topic = self._topic(db, actor, topic_id)
@@ -119,6 +149,44 @@ class FileTags:
         ).fetchall()
         self._refresh_file_tags(db, [row["media_id"] for row in rows],
                                 topics=topics if topics is not None else {row["topic_id"] for row in rows})
+
+    def _announce_file_carriers(self, db, messages):
+        touched = set()
+        for topic, author, recipient in messages:
+            if recipient is None:
+                readers = db.execute(
+                    "SELECT a.id FROM ("
+                    "SELECT w.owner_id AS id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic "
+                    "UNION SELECT creator_id FROM topics WHERE id=:topic "
+                    "UNION SELECT m.actor_id FROM topics t JOIN workspace_members m ON m.workspace_id=t.workspace_id "
+                    "WHERE t.id=:topic UNION SELECT actor_id FROM topic_participants WHERE topic_id=:topic AND active=1"
+                    ") r CROSS JOIN actors a ON r.id=a.id WHERE a.kind='human'", {"topic": topic},
+                )
+            else:
+                readers = db.execute(
+                    "SELECT a.id FROM actors a JOIN topics t ON t.id=:topic JOIN workspaces w ON w.id=t.workspace_id "
+                    "WHERE a.id IN (:author,:recipient) AND a.kind='human' AND " + READABLE.replace(":actor", "a.id"),
+                    dict(topic=topic, author=author, recipient=recipient),
+                )
+            touched.update((actor, topic) for (actor,) in readers)
+        if touched:
+            version = _act_version(db)
+            for actor, topic in sorted(touched):
+                self._change(db, "actor", actor, "file_carriers", topic, version)
+
+    def _announce_held_files(self, db, message_id):
+        self._announce_file_carriers(db, db.execute(
+            "SELECT topic_id,author_id,private_to FROM messages WHERE id=? AND attachments!='[]'", (message_id,),
+        ))
+
+    def _announce_removed_files(self, db, ids):
+        self._announce_file_carriers(db, db.execute(
+            "SELECT DISTINCT m.topic_id,CASE WHEN m.private_to IS NOT NULL THEN m.author_id END,m.private_to "
+            "FROM json_each(?) a "
+            "CROSS JOIN message_file_carriers s ON s.media_id=a.value CROSS JOIN messages m ON m.id=s.message_id "
+            "WHERE NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
+            (json.dumps(ids),),
+        ))
 
     def _refresh_file_tag_access(self, db, actor, *, workspace=None, topic=None):
         if self._actor_kind(db, actor) != "human":
