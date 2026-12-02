@@ -19,7 +19,7 @@ function event(target, extra = {}) {
     preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; },
     stopImmediatePropagation() { this.immediate = this.stopped = true; }, ...extra };
 }
-function fixture() {
+function fixture(actorKind) {
   const doc = events(miniDocument()), make = doc.createElement;
   doc.createElement = tag => {
     const el = events(make(tag)); el.style = {}; el.ownerDocument = doc;
@@ -37,10 +37,10 @@ function fixture() {
   const win = doc.defaultView = { matchMedia: () => ({ matches: true }), getComputedStyle: () => ({ zIndex: '5' }), navigator: { clipboard: { writeText: async () => {} } } };
   const details = doc.createElement('details'), summary = doc.createElement('summary'), body = doc.createElement('div');
   details.append(summary, body); doc.body.append(details); const part = { details, summary, body };
-  const handles = { workspaceId: 'w1' }, rail = { doc, win, handles, sections: new Map([['previews', part]]), host: details,
+  const handles = { workspaceId: 'w1', bootstrap: { actor_kind: actorKind } }, rail = { doc, win, handles, sections: new Map([['previews', part]]), host: details,
     message: doc.createElement('p'), changed() {}, close() { this.closed = true; } };
   const links = new WorkspaceLinks(rail), record = { seq: 1, url: 'https://example.test/work', title: 'Old title', revision: 1, removed: false };
-  const paint = rows => { body.replaceChildren(links.section([], { items: rows, reader_may_write: true }).node()); return body.querySelector('a[data-outcome-link]'); };
+  const paint = (rows, writable = true) => { body.replaceChildren(links.section([], { items: rows, reader_may_write: writable }).node()); return body.querySelector('a[data-outcome-link]'); };
   const anchor = paint([record]);
   const press = async label => { const button = links.openMenu.root.children.find(node => node.textContent === label); assert.ok(button, label); button.onclick(event(button)); await new Promise(resolve => setImmediate(resolve)); };
   return { doc, win, rail, part, links, record, anchor, paint, press, cleanup: () => links.openMenu?.close(false) };
@@ -115,4 +115,16 @@ for (const failure of ['REVISION_CONFLICT', 'TOO_MANY_LINKS', 'Copy failure']) t
 test('1021 a tile removed while its sheet is open cannot perform an old Remove', async t => {
   const f = fixture(); t.after(f.cleanup); let writes = 0; f.links.write = async () => { writes++; };
   f.links.menu(f.anchor); f.paint([]); await f.press('Remove'); assert.equal(writes, 0);
+});
+
+
+test('a tagged saved Link explains its current names in the menu of a closed outcome', t => {
+  const f = fixture('human'); t.after(f.cleanup);
+  const tagged = f.paint([{ ...f.record, tags: [{ name: 'Reading notes' }, { name: 'For next week' }] }], false);
+  assert.equal(tagged.getAttribute('aria-label'), 'Old title, tags: Reading notes, For next week');
+  f.links.menu(tagged);
+  const choice = f.links.openMenu.root.children.find(node => node.textContent.startsWith('Tags…'));
+  assert.ok(choice);
+  assert.equal(choice.disabled, true);
+  assert.equal(choice.querySelector('small').textContent, 'Reading notes, For next week');
 });

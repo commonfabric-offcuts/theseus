@@ -255,6 +255,10 @@ only the smaller one.
 
 ## Personal tags on saved Links
 
+Use **Tags…** in a saved Link's tile menu or press Alt+T on the tile.
+The tag glyph shows the number when there is more than one tag. The
+tile's accessible label and its menu list all the names.
+
 A person can call `stack.tag` with `target: {workspace_id, link_seq}`,
 `args: {name, applied}` and the expected `tag_revision`. Use the `seq`
 from `workspace_links` as `link_seq`. The same scope and sequence in

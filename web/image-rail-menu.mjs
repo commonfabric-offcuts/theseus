@@ -6,9 +6,10 @@ import { routeHref } from './topic-navigation.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { stackActEnvelope } from './stack-feed.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
+import { railTileTagChoice } from './dossier-tag-picker.mjs';
 
 const TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-const still = current => { if (!current()) throw Error('The page changed. Open the image menu again.'); };
+const still = current => { if (!current()) throw Error('The page changed. Open the file menu again.'); };
 export const imageAddress = (image, origin = null) => origin
   ? new URL(routeHref({ kind: 'image', id: image.attachment.id, message: image.source_ref.id }), origin).href
   : placeLink({ kind: 'image', id: image.attachment.id, message: image.source_ref.id });
@@ -58,7 +59,7 @@ export class ImageArchive {
     const item = answer.items?.[0], position = item?.stack_position;
     if (answer.instance_id !== handles.bootstrap.instance_id || answer.items?.length !== 1 || item.id !== image.source_ref.id ||
         item.topic_id !== image.topic_id || !item.attachments?.some(a => a.id === image.attachment.id) ||
-        !position?.root_id || !Number.isSafeInteger(position.aside_revision) || !Number.isSafeInteger(position.at?.messages)) throw Error('The image’s message could not be confirmed.');
+        !position?.root_id || !Number.isSafeInteger(position.aside_revision) || !Number.isSafeInteger(position.at?.messages)) throw Error('The file’s message could not be confirmed.');
     const key = JSON.stringify([handles.bootstrap.instance_id, handles.bootstrap.actor, handles.bootstrap.authority, position.root_id]);
     if (this.pending.has(key)) return { ...this.pending.get(key), label: 'Retry ' + this.pending.get(key).label };
     const below = Boolean(position.below), label = below ? 'Bring back its message' : 'Archive its message';
@@ -103,9 +104,9 @@ export class ImageRailMenu {
     this.cancelDoor = menuDoor(rail.holder, target => {
       const row = target.closest?.('[data-rail-image], [data-rail-file]');
       return rail.handles && row && rail.holder.contains(row) &&
-        (row.railImage || row.getAttribute('aria-selected') === 'true' || phoneRailSelection(row)) ? row : null;
+        (row.railImage || row.railFile || row.getAttribute('aria-selected') === 'true' || phoneRailSelection(row)) ? row : null;
     }, (row, at) => {
-      if (row.railImage) this.open(row, at);
+      if (row.railImage || row.railFile) this.open(row, at);
       else if (phoneRailSelection(row)) {
         if (this.touchDown) this.holdOpened = true;
         this.menu = openMessageMenu({ anchor: row, at, label: 'File', items: [], sheet: true, doc: rail.doc, win: rail.win });
@@ -142,14 +143,17 @@ export class ImageRailMenu {
     }
   }
   async open(row, at) {
-    const rail = this.rail, handles = rail.handles, image = row.railImage, serial = ++this.serial;
+    const rail = this.rail, handles = rail.handles, image = row.railImage ?? row.railFile, serial = ++this.serial;
+    const inline = Boolean(row.railImage), label = inline ? 'Image' : image.download ? 'File' : 'PDF';
     if (this.touchDown) this.holdOpened = true;
     this.menu?.close(false); this.pending = row;
-    const current = () => rail.handles === handles && handles?.readable?.() !== false && handles?.current?.() !== false && row.isConnected !== false && row.railImage === image;
+    const current = () => rail.handles === handles && handles?.readable?.() !== false && handles?.current?.() !== false && row.isConnected !== false && (row.railImage ?? row.railFile) === image;
     try {
       still(current);
-      const plan = await this.archive.prepare(handles, image, () => current() && serial === this.serial);
-      if (serial !== this.serial) return;
+      let archiveError;
+      const plan = await this.archive.prepare(handles, image, () => current() && serial === this.serial)
+        .catch(error => { archiveError = error; return null; });
+      if (!current() || serial !== this.serial) return;
       const perform = action => {
         if (!current() || serial !== this.serial) return;
         try { Promise.resolve(action()).catch(error => { if (current()) this.notice(error.message); }); }
@@ -158,12 +162,14 @@ export class ImageRailMenu {
       const read = () => verifiedImage(handles, image, current);
       const anchor = row.querySelector('img') ?? row;
       this.pending = null;
-      this.menu = openMessageMenu({ anchor, at, label: 'Image', sheet: true, doc: rail.doc, win: rail.win, items: [
+      const items = [
+        ...(!inline ? [{ label: 'Open', glyph: 'openpage', act: () => perform(() => row.click()) }] : []),
         { label: 'Copy link', glyph: 'link', act: () => perform(async () => {
-          const copied = await copyText(imageAddress(image), rail.win.navigator);
-          if (current()) this.notice(copied ? 'Image link copied.' : 'The image link could not be copied.');
+          const address = inline ? imageAddress(image) : placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id });
+          const copied = await copyText(address, rail.win.navigator);
+          if (current()) this.notice(copied ? `${label} link copied.` : `The ${label.toLowerCase()} link could not be copied.`);
         }) },
-        { label: 'Copy image', glyph: 'copy', act: () => perform(() => writeImage(async () => {
+        ...(inline ? [{ label: 'Copy image', glyph: 'copy', act: () => perform(() => writeImage(async () => {
           const media = await read(), png = await pngImage(media.blob, rail.win, rail.doc); still(current); return png;
         }, { nav: rail.win.navigator, Item: rail.win.ClipboardItem }).then(() => { if (current()) this.notice('Image copied.'); })) },
         { label: 'Download', glyph: 'image', act: () => perform(async () => {
@@ -171,12 +177,15 @@ export class ImageRailMenu {
           const url = URL.createObjectURL(media.blob), link = rail.doc.createElement('a');
           link.href = url; link.download = media.attachment.name; rail.doc.body.append(link); link.click(); link.remove();
           rail.win.setTimeout(() => URL.revokeObjectURL(url), 1000); this.notice('Download started.');
-        }) },
-        { label: plan.label, glyph: 'archive', description: 'For you, including replies in its dossier', act: () => perform(async () => {
+        }) }] : []),
+        ...railTileTagChoice(row, () => perform(() => handles.tagRailResource?.(row, anchor))),
+        ...(plan ? [{ label: plan.label, glyph: 'archive', description: 'For you, including replies in its dossier', act: () => perform(async () => {
           const undo = await this.archive.perform(handles, plan, current);
           if (current()) { this.notice(plan.undo ? 'Message action undone.' : plan.request.args.through === null ? 'Message brought back.' : 'Message archived, for you only.', undo); handles.menuChanged?.(); }
-        }) },
-      ] });
+        }) }] : []),
+      ];
+      this.menu = openMessageMenu({ anchor, at, label, items, sheet: true, status: archiveError?.message ?? null,
+        doc: rail.doc, win: rail.win });
       // The rail is itself a phone overlay. Keep its shared menu above that
       // actual layer; the page's ordinary menu layer is underneath the rail.
       if (this.menu) this.menu.root.style.zIndex = String(Math.max(
