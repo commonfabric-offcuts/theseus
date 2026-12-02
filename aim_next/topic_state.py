@@ -245,7 +245,7 @@ class TopicState:
             elif (operation_id is not None and actor != owner_signal.RECIPIENT
                   and owner_signal.RECIPIENT in waiting and not args.get("archived", topic["archived"])
                   and not wait_source
-                  and db.execute("SELECT 1 FROM actors WHERE id=? AND enabled=1", (owner_signal.RECIPIENT,)).fetchone()):
+                  and owner_signal.enabled_recipient(db)):
                 question = db.execute("SELECT ask_message_id FROM topic_waiting WHERE topic_id=? AND actor_id=?",
                                       (topic["id"], owner_signal.RECIPIENT)).fetchone()[0]
                 if question is not None:
@@ -356,7 +356,7 @@ class TopicState:
                 newly.append(member)
         return newly
 
-    def _iter_waiting_asks(self, db, topic, actor, include_archived=False):
+    def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, author=None):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -368,7 +368,8 @@ class TopicState:
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
             "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
-            + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor})
+            + (" AND m.author_id=:author" if author is not None else "")
+            + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "author": author})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
                 yield row
