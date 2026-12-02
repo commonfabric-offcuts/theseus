@@ -141,3 +141,8 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
   .tag-switch,.rail-tag-clear{min-height:44px}
   .rail-tag-clear{min-width:44px}
 }
+
+.rail-notebook-tags{display:flex;flex-wrap:wrap;align-items:center;gap:.28rem;margin-top:.24rem;min-width:0}
+.rail-notebook-tag,.rail-notebook-tag-more{font-size:.7rem;line-height:1.35;color:var(--muted)}
+.rail-notebook-tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:.08rem .32rem;
+  border-radius:.28rem;background:color-mix(in srgb,var(--accent) 10%,transparent)}

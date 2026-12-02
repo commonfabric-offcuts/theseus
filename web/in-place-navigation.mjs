@@ -382,6 +382,9 @@ export class Shell {
   topicChanged() { if (this.handles) for (const listener of this.listeners) listener.topicChanged?.(); }
   // A message was edited (docs/message-edit.md): an edit moves no topic's version, so what a rail keeps of a
   // topic by its version is read again where it holds the message.
+  tagResourcesChanged() {
+    if (this.handles) for (const listener of this.listeners) listener.tagResourcesChanged?.();
+  }
   tagChanged() { if (this.handles) for (const listener of this.listeners) listener.tagChanged?.(); }
   tagCountChanged(tag, count) { if (this.handles) for (const listener of this.listeners) listener.tagCountChanged?.(tag, count); }
   filesChanged() { if (this.handles) for (const listener of this.listeners) listener.filesChanged?.(); }
