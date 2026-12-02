@@ -526,6 +526,7 @@ class Runner:
                     turn["announced_seq"], now, ended["final_status"] if ended else None, ended["error_code"] if ended else None,
                     now if ended else None))
         self._recovery_handed(db, attempt, turn)
+        self._record_hosted_prompt_hand(db, attempt['recipient_id'], turn)
         if not ended:
             # The turn and every hand it takes are one attempt to reach the agent, settled when it ends
             # (health.py); a hand to a turn that had already ended joins an attempt already settled.
