@@ -998,10 +998,14 @@ class MessageEdit:
         is told again, and it is due now, or when a live claim ends. Returns how many rows it released."""
         if db.execute("UPDATE message_edit_sessions SET released_ms=? WHERE message_id=? AND released_ms IS NULL", (now, message_id)).rowcount == 0:
             return 0
-        rows = db.execute("SELECT d.id,d.seq,d.recipient_id,d.group_id,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
+        rows = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
                           "WHERE d.message_id=? AND d.state='held' ORDER BY d.seq", (message_id,)).fetchall()
-        lowest = {}
+        lowest, released = {}, 0
         for row in rows:
+            if not self._retirement_copy_readable(db, row):
+                self._cancel_retirement_copy(db, row)
+                continue
+            released += 1
             db.execute("UPDATE deliveries SET state='pending' WHERE id=?", (row["id"],))
             if row["active"]:
                 db.execute("UPDATE delivery_groups SET pending_count=pending_count+1,first_pending_seq=min(coalesce(first_pending_seq,?),?) WHERE id=?",
@@ -1013,7 +1017,7 @@ class MessageEdit:
             db.execute("UPDATE recipient_schedule SET handed_seq=CASE WHEN handed_seq>=? THEN NULL ELSE handed_seq END,named_seq=NULL,retry_count=0,"
                        "next_due_ms=CASE WHEN claim_token IS NOT NULL AND claim_until_ms>? THEN claim_until_ms ELSE ? END "
                        "WHERE recipient_id=? AND pending_count>0", (seq, now, now, recipient))
-        return len(rows)
+        return released
 
     def _release_lapsed(self, db, now):
         """Release every session that is holding and has lapsed by now. Returns how many it released."""
@@ -1063,5 +1067,13 @@ class MessageEdit:
         for row in rows:
             if not self._retraction_readable(db, actor, row):
                 self._acknowledge(db, actor, row)
+                settled += 1
+        copies = db.execute("SELECT d.*,g.active FROM deliveries d INDEXED BY recipient_deliveries "
+                            "JOIN delivery_reasons r ON r.delivery_id=d.id AND r.reason='retirement' "
+                            "JOIN delivery_groups g ON g.id=d.group_id WHERE d.recipient_id=? "
+                            "AND d.state IN ('pending','held') AND g.active=1", (actor,)).fetchall()
+        for row in copies:
+            if not self._retirement_copy_readable(db, row):
+                self._cancel_retirement_copy(db, row)
                 settled += 1
         return settled

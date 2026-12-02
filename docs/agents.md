@@ -433,3 +433,12 @@ A move appends to the clock’s lane history.
 
 Retirement, hand-off and Undo ship together. The separate PRs remain
 in Wait to combine until Core can both finalize and undo a retirement.
+
+The retirement receipt gives `undo_until_ms`, the absolute Core deadline
+one minute after retirement. The owner can read `retirement` with its
+`retirement_id` and send `agent.retire_undo` on that ID before the deadline.
+Undo and finalization share a Core transaction boundary. Undo restores the
+retiring agent's live memberships, participation, waits and original
+deliveries without consuming a replacement already seen by another agent.
+A source changed or closed during the minute keeps that later decision.
+An agent that still owns an outcome must hand it on before retiring.

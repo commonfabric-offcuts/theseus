@@ -158,7 +158,7 @@ class Conversation:
         old = db.execute("SELECT * FROM topic_participants WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
         if present and (not old or not old["active"]):
             count = db.execute("SELECT count(*) FROM topic_participants WHERE topic_id=? AND active=1", (topic["id"],)).fetchone()[0]
-            if count >= LIMITS["topic_participants"]:
+            if count + self._retirement_reservations(db, topic['id']) >= LIMITS["topic_participants"]:
                 raise Refusal("TOO_MANY_PARTICIPANTS", "Topic participant limit includes its creator")
         # Every actual transition advances this member's fence. Re-adding them
         # cannot make an earlier subscription reason eligible again.
@@ -167,6 +167,8 @@ class Conversation:
             epoch += 1
             if old is not None and old["active"]:
                 self._cancel_subscription(db, member, topic["id"], old["epoch"])
+        elif not present:
+            self._retirement_topic_removed(db, member, topic['id'])
         responsibility = responsibility_note(args.get("responsibility", old["responsibility"] if old else ""))
         # A changed note takes a new revision, so a request built on the old one is refused.
         revision = (old["responsibility_revision"] if old else 0) + (responsibility != (old["responsibility"] if old else ""))
