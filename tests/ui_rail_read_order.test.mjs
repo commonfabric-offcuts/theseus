@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { OpenDossiers } from '../web/open-dossiers.mjs';
 
 const pending = () => {
   let resolve;
@@ -108,4 +109,28 @@ test('a file change supersedes a cached image and message read at the same topic
   filesChanged();
   await readPlace(view, place, 24);
   assert.equal(reads, 4);
+});
+
+test('picking another tag drops the previous rail rows before any new reads finish', () => {
+  const sections = new Map(['notebook', 'prs', 'images', 'waiting', 'previews', 'tools', 'pipeline'].map(id => {
+    const body = { children: ['previous row'], replaceChildren() { this.children = []; } };
+    return [id, { body, sum: { textContent: '1' }, details: { hidden: false }, drawn: 'previous' }];
+  }));
+  const rail = { sections, serial: 4, paintTagBar() {}, changed() {} };
+  ThingsRail.prototype.tagChanged.call(rail);
+  assert.equal(rail.serial, 5);
+  for (const part of sections.values()) {
+    assert.equal(part.details.hidden, true);
+    assert.equal(part.drawn, null);
+    assert.deepEqual(part.body.children, []);
+  }
+});
+
+test('a detached filtered Open list cannot start a queued read', () => {
+  const rowBox = { isConnected: true };
+  const filter = { railOnly: true, readCurrent: () => true, doc: { visibilityState: 'visible' },
+    rail: { list: { box: rowBox }, part: { details: { open: true } }, visible: () => true } };
+  assert.equal(OpenDossiers.prototype.seen.call(filter), true);
+  rowBox.isConnected = false;
+  assert.equal(OpenDossiers.prototype.seen.call(filter), false);
 });

@@ -9,7 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
-import { DossierTagFolds, tagFoldRows } from './dossier-tag-folds.mjs';
+import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-folds.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
 
@@ -53,9 +53,9 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, openTagged = null, menuTagged = null, tagFailed = () => {},
+    readTags = null, tagSelection = null, tagFailed = () => {},
     allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
-    this.moveToTrash = moveToTrash;
+    this.moveToTrash = moveToTrash; this.tagSelection = tagSelection;
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
     this.read = read; this.allows = allows; this.afterRead = afterRead; this.projected = new Map(); this.given = [];
     this.suppress = new Set(); this.cursor = null; this.remaining = null; this.epoch = 0;
@@ -77,8 +77,9 @@ export class ArchiveShelf {
     this.notice = element(doc, 'span', 'archive-shelf-notice');
     this.notice.setAttribute('role', 'status');
     this.root.append(head, this.row, this.more, this.notice);
-    if (readTags) {
-      this.tags = new DossierTagFolds({ doc, read: readTags, open: openTagged, menu: menuTagged, failed: tagFailed, afterRead });
+    if (readTags && tagSelection) {
+      this.tags = new DossierTagPanel({ doc, read: readTags, choose: tagSelection.choose,
+        picked: tagSelection.picked, failed: tagFailed, afterRead });
       this.tagPanel = element(doc, 'section', 'tag-shelf');
       this.tagPanel.hidden = true;
       const tagHead = element(doc, 'div', 'tag-shelf-head');
@@ -109,7 +110,6 @@ export class ArchiveShelf {
   // Gone with its page: a feed left behind that still hears Core draws nothing in the rail.
   leave() {
     this.cancelDoor();
-    this.tags?.show(false);
     this.tagPanel?.remove();
     this.trash?.show(false); this.closeMenu?.(false);
     this.gone = true; this.root.remove(); this.watching?.disconnect(); this.panelWatching?.disconnect(); this.wide?.removeEventListener?.('change', this.recheck);
@@ -125,6 +125,14 @@ export class ArchiveShelf {
     this.tags?.learn(null);
     this.projected.clear(); this.cursor = null; this.remaining = null;
     this.paint([], new Set(), true);
+  }
+  tagChanged() {
+    this.epoch++;
+    this.projected.clear(); this.cursor = null; this.remaining = null;
+    this.archiveReady = false; this.pageError = false;
+    this.tags?.paint();
+    this.paint(this.given, this.suppress, true);
+    this.refresh();
   }
   removed(id, removal) {
     this.trash?.learnRemoval(id, removal);
@@ -169,21 +177,20 @@ export class ArchiveShelf {
   // everywhere else the feed keeps Archived (N), as before the shelf.
   inPanel() { return Boolean(this.read && this.doc.documentElement?.hasAttribute?.('data-things-open')); }
   update(notify) {
-    const hasRows = !this.unavailable && Boolean(this.list.length || this.cursor || this.pageError);
+    const tag = this.tagSelection?.picked();
+    const hasRows = !this.unavailable && Boolean(tag || this.list.length || this.cursor || this.pageError);
     const beside = this.beside(), drawn = hasRows && beside, was = this.drawn;
     const panel = this.inPanel();
     const visible = !this.unavailable && (beside || panel);
     const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
-    const showTrash = this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
+    const showTrash = !tag && this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
     this.drawn = drawn; this.root.hidden = !(visible && (hasRows || showTrash));
     this.head.hidden = !hasRows;
     if (hasRows) this.root.setAttribute('aria-labelledby', this.heading.id);
     else this.root.removeAttribute('aria-labelledby');
     this.viewGroup.hidden = !hasRows;
-    if (this.tagPanel) {
-      this.tagPanel.hidden = !(visible && this.tags.hasRows);
-      this.tags.show(visible);
-    }
+    if (this.tagPanel) this.tagPanel.hidden = !(visible && this.tags.hasRows);
+    if (this.trash) this.trash.root.hidden = Boolean(tag);
     this.trash?.show(visible && Boolean(showTrash));
     if (drawn) this.doc.body.dataset.archiveShelf = 'on'; else delete this.doc.body.dataset.archiveShelf;
     if (notify && drawn !== was) this.changed(drawn);
@@ -199,7 +206,7 @@ export class ArchiveShelf {
       const rail = this.root.parentElement;
       const sections = rail?.querySelectorAll('.things-sec:not([hidden]) > summary') ?? [];
       const tagRows = [];
-      if (this.tagPanel && !this.tagPanel.hidden) tagFoldRows(this.tags.root, tagRows);
+      if (this.tagPanel && !this.tagPanel.hidden) tagPanelRows(this.tags.root, tagRows);
       (tagRows.at(-1)?.el ?? Array.from(sections).at(-1) ?? rail?.querySelector('#things-close'))?.focus({ preventScroll: true });
     }
   }
@@ -229,7 +236,7 @@ export class ArchiveShelf {
   // so the flight down always lands where the shelf begins. The first drawing keeps Core's order.
   refresh() {
     if (!this.read || !this.started || this.gone || this.unavailable) return;
-    this.trash?.invalidate();
+    if (!this.tagSelection?.picked()) this.trash?.invalidate();
     this.refreshPending = true;
     if (!this.pending && (this.beside() || this.inPanel())) queueMicrotask(() => {
       if (this.refreshPending && (this.beside() || this.inPanel())) this.readPage(true);
@@ -245,13 +252,15 @@ export class ArchiveShelf {
     this.pending = true; this.pageError = false;
     this.paintPaging();
     try {
-      const answer = await this.read(reset ? null : this.cursor);
+      const tag = this.tagSelection?.picked();
+      const answer = await this.read(reset ? null : this.cursor, tag);
       await this.afterRead();
       if (this.gone || this.refreshPending || epoch !== this.epoch) return;
       if (reset) {
         this.projected.clear();
         this.archiveReady = true; this.trashEmpty = answer.trash_empty === true;
         this.tags?.learn(answer.tag_folds);
+        if (tag) this.tagSelection.count(tag, answer.tag_folds?.selected_count);
         const total = answer.tag_folds?.total;
         if (this.tagCount) this.tagCount.textContent = Number.isSafeInteger(total) && total >= 0 ? String(total) : '';
       }
@@ -286,13 +295,16 @@ export class ArchiveShelf {
     this.more.textContent = this.pageError ? 'Retry archives' : count == null ? 'Show more' : `Show ${count} more`;
     this.more.setAttribute('aria-label', this.pageError ? 'Retry loading archived dossiers'
       : count == null ? 'Show more archived dossiers' : `Show ${count} more archived dossiers`);
-    this.notice.textContent = this.pending ? 'Loading archives…' : this.pageError ? 'Could not load archived dossiers.' : '';
+    const tag = this.tagSelection?.picked();
+    this.notice.textContent = this.pending ? 'Loading archives…' : this.pageError ? 'Could not load archived dossiers.'
+      : tag && this.archiveReady && !this.list.length && !this.cursor ? noTagMatches(tag) : '';
   }
   paint(given, suppress = new Set(), notify = false) {
     if (this.gone) return;
     if (this.unavailable) given = [];
     this.given = given; this.suppress = suppress;
     this.place();
+    if (this.tagSelection?.picked()) given = [];
     if (this.projected.size) {
       const current = new Set(given.map(each => dossierOf(each.stack)));
       const extra = [...this.projected].filter(([id, entry]) => !suppress.has(id) && !current.has(id) && this.allows(entry.projected))
@@ -338,7 +350,7 @@ export class ArchiveShelf {
     }
     this.list = list; this.paintPaging(); this.update(notify);
     const fresh = looks.reduce((sum, look) => sum + look.fresh, 0);
-    const total = this.dossierCount ?? (!this.read ? list.length : this.remaining === null ? null :
+    const total = (this.tagSelection?.picked() ? null : this.dossierCount) ?? (!this.read ? list.length : this.remaining === null ? null :
       [...this.projected.keys()].filter(id => !suppress.has(id)).length + this.remaining);
     this.count.textContent = [total || '', fresh ? `${fresh} new` : ''].filter(Boolean).join(' · ');
     this.showView();

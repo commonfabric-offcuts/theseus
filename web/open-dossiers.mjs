@@ -1,6 +1,7 @@
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { showLine } from './lines.mjs';
+import { noTagMatches } from './dossier-tag-folds.mjs';
 
 const PAGE = 40;
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
@@ -14,8 +15,8 @@ function element(doc, tag, className) {
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, menu, failed, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, menu, failed, doc, win });
+  constructor({ title, read, readCurrent, jump, menu, failed, doc = title.ownerDocument, win = doc.defaultView, railOnly = false }) {
+    Object.assign(this, { read, readCurrent, jump, menu, failed, doc, win, railOnly });
     this.items = new Map();
     this.sections = new Map();
     this.atLine = new Set();
@@ -25,6 +26,7 @@ export class OpenDossiers {
     this.moreRequest = null;
     this.epoch = 0;
     this.dirty = true;
+    if (railOnly) return;
     this.media = win.matchMedia('(max-width: 760px)');
     this.button = element(doc, 'button', 'open-dossiers-count');
     this.button.id = 'open-dossiers-count';
@@ -90,8 +92,25 @@ export class OpenDossiers {
     part.details.hidden = false;
     part.details.open = open;
     part.paintDisclosure();
+    if (this.railTag) this.mountFilteredRail();
     this.paint();
     this.shown();
+  }
+
+  mountFilteredRail() {
+    if (!this.rail || !this.railTag) return;
+    const { part, visible, list } = this.rail;
+    list.box.remove();
+    if (!this.filtered) {
+      const { read, readCurrent, jump, menu, failed, doc, win } = this;
+      this.filtered = new OpenDossiers({ read, readCurrent, jump, menu, failed, doc, win, railOnly: true });
+      this.filtered.tag = this.railTag;
+      this.filtered.current = this.current;
+      this.filtered.mountRail(part, true, visible);
+    } else {
+      this.filtered.setTag(this.railTag);
+      if (this.filtered.rail?.list.box.parentElement !== part.body) this.filtered.mountRail(part, true, visible);
+    }
   }
 
   open(heading) {
@@ -111,7 +130,7 @@ export class OpenDossiers {
   }
 
   close(focus) {
-    if (!this.popup.open) return;
+    if (!this.popup?.open) return;
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
     this.popList.cancelMenu();
     this.popup.close();
@@ -120,27 +139,52 @@ export class OpenDossiers {
   }
 
   seen() {
+    if (this.railOnly && !this.rail?.list.box.isConnected) return false;
     return this.readCurrent() && this.doc.visibilityState === 'visible' &&
-      (this.popup.open || this.rail?.part.details.open && this.rail.visible());
+      (this.popup?.open || !this.filtered && this.rail?.part.details.open && this.rail.visible());
+  }
+
+  setTag(tag) {
+    if (!this.railOnly) {
+      if (this.railTag?.key === tag?.key) return;
+      this.railTag = tag;
+      if (tag) this.mountFilteredRail();
+      else if (this.filtered) {
+        this.filtered.dispose();
+        this.filtered = null;
+        this.rail.part.body.append(this.rail.list.box);
+        this.paint();
+        this.shown();
+      }
+      return;
+    }
+    if (this.tag?.key === tag?.key) return;
+    this.clear();
+    this.tag = tag;
+    if (tag && this.rail) this.rail.part.details.open = true;
+    if (!tag && this.unfiltered) this.setCount(...this.unfiltered);
+    this.shown();
   }
 
   setCount(count, at) {
     if (at < this.countAt) return;
     this.countAt = at;
     this.count = count;
-    this.button.hidden = false;
+    if (this.button) this.button.hidden = false;
     const words = `(${count})`, label = `${count} ${noun(count)}, show them`;
-    if (this.button.textContent !== words) this.button.textContent = words;
-    if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
+    if (this.button && this.button.textContent !== words) this.button.textContent = words;
+    if (this.button && this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
     this.paint();
   }
 
   invalidate() {
+    this.filtered?.invalidate();
     this.dirty = true;
     this.shown();
   }
 
   shown() {
+    this.filtered?.shown();
     const needsRead = () => this.dirty || this.moreRequest && !this.error;
     if (!needsRead() || this.queued || this.busy || !this.seen()) return;
     this.queued = true;
@@ -167,7 +211,7 @@ export class OpenDossiers {
     try {
       let answer;
       do {
-        answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current);
+        answer = await this.read({ limit: PAGE, ...(cursor && { cursor }) }, current, this.tag);
         if (!current()) return;
         if (this.dirty) return;
         if (answer.commit_seq < this.countAt) {
@@ -222,14 +266,14 @@ export class OpenDossiers {
   }
 
   paint() {
-    if (this.rail) {
+    if (this.rail && !this.filtered) {
       const { part } = this.rail;
       const count = this.count ?? '';
       if (part.sum.textContent !== String(count)) part.sum.textContent = count;
     }
-    this.paintList(this.popList);
-    if (this.rail) this.paintList(this.rail.list);
-    if (this.popup.open && !this.media.matches) this.position();
+    if (this.popList) this.paintList(this.popList);
+    if (this.rail && !this.filtered) this.paintList(this.rail.list);
+    if (this.popup?.open && !this.media.matches) this.position();
   }
 
   paintList(view) {
@@ -257,7 +301,7 @@ export class OpenDossiers {
     const loadingMore = Boolean(this.moreRequest) && !this.error;
     const loadingFirst = !this.items.size && this.count !== 0 && (this.busy || this.count === undefined);
     const words = this.error ? 'Could not load open dossiers.' : loadingMore ? `Loading ${remaining} more…` :
-      loadingFirst ? 'Loading open dossiers…' : !this.items.size && this.count === 0 ? 'No open dossiers.' : '';
+      loadingFirst ? 'Loading open dossiers…' : !this.items.size && this.count === 0 ? (this.tag ? noTagMatches(this.tag) : 'No open dossiers.') : '';
     if (view.words !== words) { view.words = words; showLine(note, words); }
     more.hidden = loadingMore || !this.error && this.cursor === null;
     const moreWords = this.error ? 'Try again' : `Show ${remaining} more`;
@@ -275,6 +319,7 @@ export class OpenDossiers {
   }
 
   setCurrent(id) {
+    this.filtered?.setCurrent(id);
     if (!id || this.current === id) return;
     for (const view of [this.popList, this.rail?.list]) {
       view?.rows.get(this.current)?.button.removeAttribute('aria-current');
@@ -310,6 +355,7 @@ export class OpenDossiers {
   }
 
   clear() {
+    this.filtered?.clear();
     this.close(false);
     this.activeMenu?.close(false);
     this.menuRequest = null;
@@ -323,14 +369,16 @@ export class OpenDossiers {
     this.busy = false;
     this.dirty = true;
     this.error = null;
-    this.button.hidden = true;
+    if (this.button) this.button.hidden = true;
     this.paint();
   }
 
   dispose() {
     this.clear();
     this.observer?.disconnect();
+    this.filtered?.dispose();
     this.rail?.list.cancelMenu();
+    if (this.railOnly) { this.rail?.list.box.remove(); return; }
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
     this.doc.removeEventListener('keydown', this.onKey);
     this.doc.removeEventListener('visibilitychange', this.onVisibility);

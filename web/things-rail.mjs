@@ -29,7 +29,7 @@ import { pipelineHref } from './pipeline.mjs';
 import { reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { tagFoldRows } from './dossier-tag-folds.mjs';
+import { noTagMatches, tagCount, tagPanelRows } from './dossier-tag-folds.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
@@ -38,7 +38,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { revealSelection } from './reveal.mjs';
 import { nearest } from './arrow-reach.mjs';
-import { glyph } from './glyphs.mjs';
+import { glyph, tagMark } from './glyphs.mjs';
 import { lineText } from './lines.mjs';
 
 // A Notebook page's first words: its body's lines without Markdown marks, joined, after its own title when it opens with
@@ -188,7 +188,7 @@ export class ThingsRail {
     // How many of the outcome's Build topics the person has asked to see, and the rows shown when More topics was pressed.
     this.buildWant = BUILD_PAGE; this.buildFrom = null;
     // Each place's messages and images, with the version of the topic they were read at (readPlace).
-    this.kept = new Map(); this.filesEpoch = 0;
+    this.kept = new Map(); this.filesEpoch = 0; this.filesWant = 24;
     this.reload = reloader(() => {
       const order = this.handles?.railReadOrder;
       return order ? order.whileVisible(() => this.load()) : this.load();
@@ -236,6 +236,8 @@ export class ThingsRail {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
       if (this.dossierSetMenu.dismiss(true) || this.dossierSelection.clear()) {
         event.preventDefault();
+      } else if (this.shows() && this.handles?.pickedTag?.()) {
+        event.preventDefault(); this.clearPickedTag();
       } else if (this.isOpen()) {
         event.preventDefault(); this.close(true);
       }
@@ -261,6 +263,13 @@ export class ThingsRail {
       this.closer.focus({ preventScroll: true });
     };
     this.selectionBar = element(doc, 'div', { className: 'things-selection-bar', hidden: true }, this.selectionCount, done);
+    this.tagName = element(doc, 'span', { className: 'rail-tag-name' });
+    this.tagCount = element(doc, 'span', { className: 'rail-tag-count' });
+    this.tagClear = element(doc, 'button', { type: 'button', className: 'quiet rail-tag-clear', textContent: '✕' });
+    this.tagClear.setAttribute('aria-label', 'Clear tag filter');
+    this.tagClear.onclick = () => this.clearPickedTag();
+    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true },
+      tagMark(doc, { 'aria-hidden': 'true' }), this.tagName, this.tagCount, this.tagClear);
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
     for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
@@ -290,7 +299,7 @@ export class ThingsRail {
       // What the person folds or opens is kept; the rail sets a fold only as its section appears (paint).
       details.addEventListener('toggle', () => {
         paintDisclosure();
-        if (this.folds) this.folds.set(key, details.open);
+        if (this.folds && !this.handles?.pickedTag?.()) this.folds.set(key, details.open);
         if (key === 'dossiers') this.handles?.openDossiers?.shown();
       });
       holder.append(details);
@@ -301,7 +310,7 @@ export class ThingsRail {
     this.retry = element(doc, 'button', { type: 'button', textContent: 'Try again', hidden: true });
     this.retry.onclick = () => this.reload();
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
-      this.selectionBar, holder, this.nothing, this.message, this.retry);
+      this.tagBar, this.selectionBar, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
   }
   // A disclosure is its own stop, like the outline's. Its ↑/↓ continue at
@@ -430,7 +439,7 @@ export class ThingsRail {
       }
     }
     const tags = this.host.querySelector('.tag-shelf');
-    if (this.drawnOnce && tags && !tags.hidden) tagFoldRows(tags.querySelector('.tag-folds'), rows);
+    if (this.drawnOnce && tags && !tags.hidden) tagPanelRows(tags.querySelector('.tag-switches'), rows);
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
       for (const el of shelf.querySelectorAll('.shelf-dossier')) {
@@ -439,7 +448,7 @@ export class ThingsRail {
       const archiveMore = shelf.querySelector(':scope > .archive-shelf-more:not([hidden])');
       if (archiveMore) rows.push({ el: archiveMore, level: 1, set: shelf, key: 'archive:more', parent: null });
       const trash = shelf.querySelector(':scope > .archive-trash');
-      if (trash) {
+      if (trash && !trash.hidden) {
         const summary = trash.querySelector(':scope > summary');
         rows.push({ el: summary, level: 1, set: shelf, key: 'trash', parent: null, expanded: trash.open });
         if (trash.open) {
@@ -464,8 +473,6 @@ export class ThingsRail {
       return this.handles?.undoFeed?.() ?? false;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
-    if (action === 'left' && row.key?.startsWith('tag:') &&
-        this.tree.stepOut(row, rows, each => { each.el.parentElement.open = false; })) return;
     // A plain Left always crosses the pane; folding is an explicit action.
     if (action === 'left') { panes.step('things', 'left', this.doc); return; }
     if (action === 'right') { this.tree.stepIn(row, rows, each => { each.el.parentElement.open = true; }); return; }
@@ -515,7 +522,7 @@ export class ThingsRail {
     this.host.hidden = !shown;
     this.unlisten?.(); this.unlisten = null; this.handles = null;
     for (const creator of this.creators.values()) creator.remove();
-    this.creators.clear(); this.notebookWant = NOTEBOOK_PAGE; this.buildWant = BUILD_PAGE;
+    this.creators.clear(); this.notebookWant = NOTEBOOK_PAGE; this.buildWant = BUILD_PAGE; this.filesWant = 24;
     this.serial += 1;
     this.clear();
     if (!shown) { this.control()?.remove(); return; }
@@ -534,8 +541,9 @@ export class ThingsRail {
     this.kept.delete(handles.topic.id);
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
+    this.paintTagBar();
     const dossiers = this.sections.get('dossiers');
-    if (dossiers) handles.openDossiers?.mountRail(dossiers, this.folds.isOpen('dossiers'),
+    if (dossiers) handles.openDossiers?.mountRail(dossiers, Boolean(handles.pickedTag?.()) || this.folds.isOpen('dossiers'),
       () => this.shows() && dossiers.details.getClientRects().length > 0);
     this.unlisten = handles.live?.listen(event => { if (event.kind === 'commit' || event.state === 'live') this.changed(); }) ?? null;
     // A new Notebook page starts from the pencil beside this section's heading
@@ -571,6 +579,46 @@ export class ThingsRail {
     if (held) this.changed();
     return held;
   }
+  clearPickedTag() {
+    const key = this.handles?.pickedTag?.()?.key;
+    this.handles?.clearTag?.();
+    const switches = [...this.host.querySelectorAll('.tag-switch')];
+    const control = switches.find(button => button.dataset.tagKey === key) ?? switches[0];
+    if (control) control.focus({ preventScroll: true });
+    else if (this.isOpen()) this.closer.focus({ preventScroll: true });
+    else this.tree.focus();
+  }
+  paintTagBar() {
+    const tag = this.handles?.pickedTag?.();
+    this.tagBar.hidden = !tag;
+    if (tag) {
+      this.tagName.textContent = `Tagged “${tag.name}”`;
+      this.tagCountChanged(tag, tag.count);
+    }
+  }
+  tagCountChanged(tag, count) {
+    if (tag?.key !== this.handles?.pickedTag?.()?.key) return;
+    this.tagCount.textContent = count ? `${tagCount(count)} here` : '';
+  }
+  tagChanged() {
+    this.serial++;
+    this.notebookWant = NOTEBOOK_PAGE; this.notebookFrom = null; this.filesWant = 24; this.filesFrom = null;
+    this.tagReveal = true;
+    this.dossierSelection?.clear();
+    this.links?.reset();
+    const dossiers = this.sections.get('dossiers')?.details;
+    if (dossiers && !dossiers.hidden)
+      dossiers.open = Boolean(this.handles?.pickedTag?.()) || this.folds.isOpen('dossiers');
+    for (const [key] of SECTIONS) {
+      const part = this.sections.get(key);
+      part.drawn = null;
+      part.body.replaceChildren();
+      part.details.hidden = true;
+      part.sum.textContent = '';
+    }
+    this.paintTagBar();
+    this.changed();
+  }
   filesChanged() {
     this.filesEpoch += 1;
     this.serial += 1;
@@ -587,7 +635,7 @@ export class ThingsRail {
     this.files?.paint();
     for (const part of this.sections.values()) { part.drawn = null; part.details.hidden = true; part.body.replaceChildren(); part.sum.textContent = ''; }
     for (const creator of this.creators.values()) creator.setAvailable(false);
-    this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
+    this.tagBar.hidden = true; this.nothing.hidden = true; this.message.hidden = true; this.retry.hidden = true;
     this.drawnOnce = false; this.holder.setAttribute('aria-busy', 'true');
   }
   get topicId() { return this.handles?.topic?.id ?? null; }
@@ -613,6 +661,8 @@ export class ThingsRail {
       return next;
     };
     this.stale = false;
+    const tag = handles.pickedTag?.();
+    if (tag && handles.readable?.() !== false) return this.loadTagged(view, current, tag, topicId);
     // A topic the page can no longer read (its updates refused) is not read here either.
     const readable = id => id !== handles.topic?.id || handles.readable?.() !== false;
     const pipeline = settle(this.readPipeline(view, workspace));
@@ -652,6 +702,42 @@ export class ThingsRail {
     if (this.retry.hidden !== hideError) this.retry.hidden = hideError;
     if (failed.length) setWords(this.message, 'Some of this could not be read just now; what shows is what was read last.');
     return !failed.length;
+  }
+  async loadTagged(view, current, tag, topicId) {
+    const workspace = this.handles.workspaceId;
+    const query = { topic_id: topicId, name: tag.name };
+    const [notes, links, files] = await Promise.all([
+      settle(this.readTaggedSection(view, 'topic_pages_by_tag', query, tag, NOTEBOOK_PAGE, this.notebookWant)),
+      settle(this.readTaggedSection(view, 'topic_links_by_tag', query, tag, 24, Infinity)),
+      settle(this.readTaggedSection(view, 'topic_files_by_tag', query, tag, 24, this.filesWant)),
+    ]);
+    if (!current()) return true;
+    const failed = [notes, links, files].filter(read => read.error && !denied(read.error));
+    this.paint({ topicId, tag, pipeline: null, tools: [], messages: [],
+      notebook: notes.value?.items ?? (notes.error && !denied(notes.error) ? undefined : []),
+      notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next_cursor ?? null,
+      links: links.value && links.value.workspace_id === workspace ? links.value : null,
+      images: files.value?.items ?? (files.error && !denied(files.error) ? null : []), imagesNext: files.value?.next_cursor ?? null });
+    this.drawnOnce = true;
+    this.holder.removeAttribute('aria-busy');
+    this.message.hidden = this.retry.hidden = failed.length === 0;
+    if (failed.length) setWords(this.message, 'Some of this could not be read just now; try again.');
+    return failed.length === 0;
+  }
+  async readTaggedSection(view, name, query, tag, pageSize, want) {
+    const items = [], cursors = new Set();
+    let cursor = null, first;
+    do {
+      const answer = await view(name, { ...query, limit: pageSize, ...(cursor === null ? {} : { cursor }) });
+      const next = JSON.stringify(answer.next_cursor);
+      if (answer.topic_id !== query.topic_id || answer.key !== tag.key || !Array.isArray(answer.items) ||
+          answer.items.length > pageSize || answer.next_cursor !== null && (!next || cursors.has(next)))
+        throw Error('Could not confirm the tagged section.');
+      first ??= answer;
+      cursors.add(next);
+      items.push(...answer.items); cursor = answer.next_cursor;
+    } while (cursor !== null && items.length < want);
+    return { ...first, items, next_cursor: cursor };
   }
   // The open topic alone, at the version the page last read it at (it says when that moves: topicChanged).
   topicPlace(handles) {
@@ -751,13 +837,19 @@ export class ThingsRail {
       notebook: found.notebook === undefined ? undefined : this.notebookSection(found.notebook, found),
       previews: this.links ? this.links.section(previews, found.links) : this.linkSection(previews, nowMs, reader, preview => preview.url),
       prs: this.linkSection(prs, nowMs, reader, pr => pr.href, 'Whether each is open or merged is not recorded here.'),
-      images: this.imageSection(found.images, reader),
+      images: found.images === null ? undefined : this.imageSection(found.images, reader, found.imagesNext),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
     };
     const linkFocus = this.links?.focusKey();
     let any = false;
     for (const [key] of SECTIONS) {
-      const part = this.sections.get(key), section = shown[key];
+      const part = this.sections.get(key);
+      let section = shown[key];
+      if (found.tag && ['notebook', 'images', 'previews'].includes(key) && section !== undefined &&
+          (key === 'notebook' ? !found.notebook?.length : key === 'images' ? !found.images?.length : !found.links?.items?.length)) {
+        section = { sum: '', key: 'tag-empty:' + found.tag.key, node: () =>
+          element(this.doc, 'p', { className: 'things-quiet', textContent: noTagMatches(found.tag) }) };
+      }
       if (section === undefined) continue; // not read this time: what showed stays
       const hidden = !section;
       const appears = part.details.hidden && !hidden;
@@ -774,13 +866,20 @@ export class ThingsRail {
         part.drawn = section.key;
         part.body.replaceChildren(section.node());
       }
-      if (appears) part.details.open = this.folds.isOpen(key);
+      if (appears || this.tagReveal) part.details.open = Boolean(found.tag) || this.folds.isOpen(key);
     }
+    this.tagReveal = false;
     // More pages and More topics, pressed with the focus on them, hand the focus to the first row they brought once they have gone.
     const brought = this.notebookFrom === null ? null : this.sections.get('notebook').body.querySelectorAll('.things-list a.row')[this.notebookFrom];
     if (brought) {
       this.notebookFrom = null;
       if (!this.doc.activeElement || this.doc.activeElement === this.doc.body) brought.focus();
+    }
+    const broughtFile = this.filesFrom == null ? null :
+      this.sections.get('images').body.querySelectorAll('[data-rail-image], [data-rail-file]')[this.filesFrom];
+    if (broughtFile) {
+      this.filesFrom = null;
+      if (this.doc.activeElement === this.doc.body) broughtFile.focus({ preventScroll: true });
     }
     const builtFrom = this.buildFrom === null ? null : [...this.sections.get('pipeline').body.querySelectorAll('.pipe-builds a.row')].find(row => !this.buildFrom.has(row.getAttribute('href')));
     if (builtFrom) {
@@ -915,62 +1014,72 @@ export class ThingsRail {
     };
     return link;
   }
-  imageSection(images, reader) {
+  imageSection(images, reader, next = null) {
     const doc = this.doc, handles = this.handles, { api, bootstrap, inTurn } = handles;
     if (!images.length) return this.files?.available()
       ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
       : null;
-    return { sum: String(images.length), key: JSON.stringify(['img', images.map(image => [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags])]), node: () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
-      const attachment = image.attachment;
-      if (attachment.content_type === 'application/pdf') {
-        const name = attachment.name;
-        const link = element(doc, 'a', { className: 'thumb file-tile', title: name,
-          href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }) },
-          element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'PDF'),
-          element(doc, 'span', { className: 'file-name' }, name.replace(/\.pdf$/i, '')));
-        link.setAttribute('aria-label', name);
-        link.dataset.railFile = attachment.id;
-        link.railFile = image;
-        const current = () => link.isConnected && this.handles === handles &&
-          handles.current?.() !== false && handles.readable?.() !== false;
-        let last;
-        const notice = failure => {
-          if (failure) {
-            last = lineText([`${name}:`, failure]);
-            setWords(this.message, last);
-            this.message.hidden = false;
-          } else if (last && this.message.textContent === last) this.message.hidden = true;
-        };
-        link.onclick = event => {
-          if (!plainClick(event)) return;
-          event.preventDefault();
-          if (!current()) return;
-          try {
-            api.openPdfPreview(bootstrap.instance_id, attachment, image.source_ref, doc);
-            notice('');
-          } catch (error) { notice(error); }
-        };
+    return { sum: String(images.length), key: JSON.stringify(['img', next, images.map(image => [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags])]), node: () => {
+      const grid = element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
+        const attachment = image.attachment;
+        if (attachment.content_type === 'application/pdf') {
+          const name = attachment.name;
+          const link = element(doc, 'a', { className: 'thumb file-tile', title: name,
+            href: '?' + new URLSearchParams({ topic: image.topic_id, message: image.source_ref.id }) },
+            element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'PDF'),
+            element(doc, 'span', { className: 'file-name' }, name.replace(/\.pdf$/i, '')));
+          link.setAttribute('aria-label', name);
+          link.dataset.railFile = attachment.id;
+          link.railFile = image;
+          const current = () => link.isConnected && this.handles === handles &&
+            handles.current?.() !== false && handles.readable?.() !== false;
+          let last;
+          const notice = failure => {
+            if (failure) {
+              last = lineText([`${name}:`, failure]);
+              setWords(this.message, last);
+              this.message.hidden = false;
+            } else if (last && this.message.textContent === last) this.message.hidden = true;
+          };
+          link.onclick = event => {
+            if (!plainClick(event)) return;
+            event.preventDefault();
+            if (!current()) return;
+            try {
+              api.openPdfPreview(bootstrap.instance_id, attachment, image.source_ref, doc);
+              notice('');
+            } catch (error) { notice(error); }
+          };
+          return link;
+        }
+        if (image.download) {
+          const name = attachment.name ?? 'Attachment';
+          const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '',
+            element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'FILE'),
+            element(doc, 'span', { className: 'file-name' }, name));
+          link.className = 'thumb file-tile'; link.title = name;
+          link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
+          link.railFile = image;
+          return link;
+        }
+        const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
+        const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
+        link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
+        link.dataset.railImage = image.attachment.id; link.railImage = image;
+        paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
+          () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
+          undefined, { linkModifiers: true });
         return link;
-      }
-      if (image.download) {
-        const name = attachment.name ?? 'Attachment';
-        const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '',
-          element(doc, 'span', { className: 'file-kind' }, fileGlyph(doc), 'FILE'),
-          element(doc, 'span', { className: 'file-name' }, name));
-        link.className = 'thumb file-tile'; link.title = name;
-        link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
-        link.railFile = image;
-        return link;
-      }
-      const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
-      const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
-      link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
-      link.dataset.railImage = image.attachment.id; link.railImage = image;
-      paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
-        () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
-        undefined, { linkModifiers: true });
-      return link;
-    })) };
+      }));
+      if (next === null) return grid;
+      const more = element(doc, 'button', { type: 'button', className: 'things-more', textContent: 'Show more' });
+      more.setAttribute('aria-label', 'Show more tagged files');
+      more.onclick = () => {
+        this.filesFrom = this.doc.activeElement === more ? images.length : null;
+        this.filesWant = images.length + 24; this.reload();
+      };
+      return element(doc, 'div', {}, grid, more);
+    } };
   }
   // A place inside the outcome: a link that opens it through the page, so
   // writing not yet saved still asks first, and a message in the open topic
