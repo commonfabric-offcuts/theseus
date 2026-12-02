@@ -889,6 +889,7 @@ class WhisperCLICase(verbs.AgentVerbCase):
 # view is classified here before it ships; until then this audit fails.
 VIEW_PATHS = {
     "agent_roles": "recorded agent owner reads paged role revisions, with no message or whisper references",
+    "role_stations": "outcome membership before eligible Team holder IDs and hosted flags, with no message or whisper references",
     "search": "FTS matches are admitted through topic reach and VISIBLE before snippets, grouping and totals; active Edit words are withheld from agents",
     "release_card": "current metadata index; _source/_message_access checks message visibility before any typed words, with shared exposure and removal boundary",
     "current_rule": "outcome membership before current or exact-operation policy history; stored public source references contain no whisper words",
