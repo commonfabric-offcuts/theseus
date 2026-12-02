@@ -2,6 +2,8 @@ import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
 import { agentColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
+import { TeamAgentEditor } from './team-agent-editor.mjs';
+import { roleChips } from './role-chips.mjs';
 
 const labels = { person: 'Person', hosted: 'Hosted', mac: "On Tony's Mac" };
 const holdWords = { deliveries: 'message', asks: 'ask', pieces: 'piece', teams: 'outcome' };
@@ -95,8 +97,8 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
-  constructor({ host, workspace, read, reload, add, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
-    Object.assign(this, { host, workspace, read, current, doc, color });
+  constructor({ host, workspace, read, reload, add, send, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
+    Object.assign(this, { host, workspace, read, reload, send, current, doc, color });
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
     this.summary = el(doc, 'p', 'team-summary');
@@ -127,15 +129,20 @@ export class TeamPage {
     sheetHeader.append(this.sheetTitle, this.closeButton);
     this.sheetContent = el(doc, 'div', 'team-sheet-content');
     this.sheet.append(sheetHeader, this.sheetContent);
+    this.sheet.addEventListener('cancel', event => {
+      if (this.editor?.saving) event.preventDefault();
+    });
     this.sheet.addEventListener('close', () => {
       const { member, action } = this.opener ?? {};
       if (this.sheet.open) return;
       this.list = null;
+      this.clearEditor();
       this.sheetContent.replaceChildren();
       const actions = this.buttons.get(member);
       (actions?.get(action) ?? actions?.get('more') ?? this.back).focus({ preventScroll: true });
     });
     this.buttons = new Map();
+    this.editAttempts = new Map();
     backHost.append(this.back);
     host.append(this.summary, this.filterBar, this.note, this.grid);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
@@ -145,7 +152,7 @@ export class TeamPage {
 
   async load() {
     if (!this.current()) return false;
-    if (this.sheet.open) {
+    if (this.sheet.open && !this.editor) {
       this.list = null;
       if (this.sheetContent.contains(this.doc.activeElement)) this.closeButton.focus({ preventScroll: true });
       const note = el(this.doc, 'p', 'muted', 'Refreshing…');
@@ -168,12 +175,23 @@ export class TeamPage {
         const { member, action, category } = this.opener;
         const row = answer.items.find(item => item.actor_id === member);
         if (!row || (category && !row.holds?.[category]?.count)) this.closeSheet();
-        else if (category) this.openList(row, category, action);
+        else if (this.editor) {
+          if (!this.canEdit(row)) this.closeSheet();
+          else {
+            this.editor.showTeamRead('');
+            this.editor.showApplied(row.prompt?.applied_version);
+          }
+        } else if (category) this.openList(row, category, action);
         else this.menu(row);
       }
       return true;
     } catch (error) {
       if (!this.current()) return false;
+      const code = error?.details?.error?.code ?? error?.code;
+      if (this.editor && !['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) {
+        this.editor.showTeamRead('The Team could not refresh. Your edits are still here.');
+        return false;
+      }
       this.closeSheet();
       this.answer = null;
       this.filterBar.hidden = true;
@@ -245,6 +263,9 @@ export class TeamPage {
     const roles = el(doc, 'div', 'team-roles');
     if (row.actor_id === this.answer.owner_id) roles.append(el(doc, 'span', 'team-role owner', 'Owner'));
     if (row.actor_id === this.answer.coordinator_id) roles.append(el(doc, 'span', 'team-role coordinator', 'Coordinator'));
+    if (Array.isArray(row.roles)) {
+      roles.append(row.roles.length ? roleChips(doc, row.roles) : el(doc, 'span', 'team-role', 'No role yet'));
+    }
     if (roles.childElementCount) card.append(roles);
     const activity = el(doc, 'div', 'team-status');
     const line = el(doc, 'p', 'team-status-line');
@@ -265,14 +286,32 @@ export class TeamPage {
     }
     if (!links.childElementCount) links.append(el(doc, 'span', 'muted', 'Nothing waiting'));
     facts.append(links);
-    if (row.prompt) facts.append(el(doc, 'dt', '', 'Prompt'),
-      el(doc, 'dd', 'team-prompt', row.prompt.state === 'missing' ? 'None yet' : 'In its seat, not in Theseus yet'));
+    if (row.prompt) {
+      const prompt = row.prompt.state === 'saved'
+        ? ['v' + row.prompt.version, row.prompt.editor_name, textAt(dateAndTime, row.prompt.recorded_ms)].filter(Boolean).join(' · ')
+        : 'None yet';
+      const words = el(doc, 'dd', 'team-prompt', prompt);
+      if (this.canEdit(row)) {
+        const edit = this.button(row, 'prompt', row.prompt.state === 'saved' ? 'Edit' : 'Bring it in',
+          () => this.openEditor(row, 'prompt'));
+        edit.setAttribute('aria-label', row.prompt.state === 'saved' ? `Edit prompt for ${name}` : `Bring in a prompt for ${name}`);
+        words.append(' ', edit);
+      }
+      facts.append(el(doc, 'dt', '', 'Prompt'), words);
+    }
     card.append(facts);
     return card;
   }
 
+  clearEditor() {
+    this.editor?.footer.remove();
+    this.editor = null;
+    delete this.sheet.dataset.agentEditor;
+  }
+
   showSheet(row, action, title, category = null) {
     this.list = null;
+    this.clearEditor();
     this.opener = { member: row.actor_id, action, category };
     this.sheetTitle.textContent = title;
     this.sheetContent.replaceChildren();
@@ -282,12 +321,19 @@ export class TeamPage {
 
   closeSheet() {
     this.list = null;
+    this.clearEditor();
     if (this.sheet.open) this.sheet.close();
     this.sheetContent.replaceChildren();
   }
 
   menu(row) {
     this.showSheet(row, 'more', row.name || row.actor_id);
+    if (this.canEdit(row)) {
+      const edit = el(this.doc, 'button', 'team-sheet-choice', 'Edit role and prompt…');
+      edit.type = 'button';
+      edit.addEventListener('click', () => this.openEditor(row));
+      this.sheetContent.append(edit);
+    }
     for (const category of ['deliveries', 'asks', 'pieces', 'teams']) {
       const entry = row.holds?.[category];
       if (!entry?.count) continue;
@@ -297,6 +343,27 @@ export class TeamPage {
       this.sheetContent.append(button);
     }
     if (!this.sheetContent.childElementCount) this.sheetContent.append(el(this.doc, 'p', 'muted', 'Nothing waiting'));
+  }
+
+  canEdit(row) {
+    return Boolean(this.send && row.can_edit_roles && row.enabled && !['ending', 'ended'].includes(row.seat_state));
+  }
+
+  openEditor(row, action = 'more') {
+    this.showSheet(row, action, `Edit ${row.name || row.actor_id}`);
+    if (!this.editAttempts.has(row.actor_id)) this.editAttempts.set(row.actor_id, {});
+    const editor = new TeamAgentEditor({
+      host: this.sheetContent, actor: row.actor_id, name: row.name || row.actor_id,
+      workspace: this.workspace, hosted: row.kind === 'hosted',
+      attempts: this.editAttempts.get(row.actor_id), read: this.read, send: this.send,
+      current: () => this.current() && this.sheet.open && this.editor === editor,
+      cancel: () => this.closeSheet(), updated: () => this.reload(),
+    });
+    this.editor = editor;
+    this.sheet.append(editor.footer);
+    this.sheet.dataset.agentEditor = '';
+    editor.cancelButton.focus({ preventScroll: true });
+    void editor.load();
   }
 
   openList(row, category, action) {
