@@ -8,7 +8,7 @@ from . import owner_signal
 from .contract import READABLE, Refusal, _identifier
 from .delivery import _now_ms
 from .removal import ACTIVE
-from .retirement_handoff import RetirementHandoff
+from .retirement_undo import RetirementUndo
 
 RETIREMENT_UP = [
     "CREATE TABLE retirements ("
@@ -37,7 +37,7 @@ RETIREMENT_OCCUPIED = (
 ROUTED_AGENTS = frozenset({'build-master', 'auditor', 'designer'})
 
 
-class Retirements(RetirementHandoff):
+class Retirements(RetirementUndo):
     def _retired_agent(self, db, agent):
         return db.execute("SELECT 1 FROM actors a JOIN retirements r ON r.actor_id=a.id "
                           "WHERE a.id=? AND a.enabled=0 LIMIT 1", (agent,)).fetchone() is not None
@@ -56,6 +56,8 @@ class Retirements(RetirementHandoff):
             raise Refusal('AGENT_UNAVAILABLE', 'This agent is already unavailable')
         if agent in ROUTED_AGENTS:
             raise Refusal('AGENT_HAS_FIXED_ROUTE', 'This agent has a fixed runtime role')
+        if db.execute('SELECT 1 FROM workspaces WHERE owner_id=? LIMIT 1', (agent,)).fetchone():
+            raise Refusal('AGENT_OWNS_OUTCOME', 'Hand on the agent’s outcomes before retiring it')
         return [team['workspace_id'] for team in db.execute(
             'SELECT workspace_id FROM workspace_members INDEXED BY actor_workspaces '
             'WHERE actor_id=? ORDER BY workspace_id', (agent,))]
@@ -71,11 +73,14 @@ class Retirements(RetirementHandoff):
             raise Refusal('INVALID_RECIPIENT', 'Choose another available agent to take the work')
         return successor
 
-    def _stage_retired_messages(self, db, agent, successor, retirement_id):
+    def _stage_retired_messages(self, db, agent, successor, retirement_id, *, finalize=False):
         rows = db.execute(
-            "SELECT d.message_id,d.topic_id,d.revision FROM deliveries d INDEXED BY recipient_deliveries "
+            "SELECT d.message_id,d.topic_id,d.revision,received.id AS existing FROM deliveries d INDEXED BY recipient_deliveries "
             "JOIN messages m ON m.id=d.message_id JOIN topics t ON t.id=m.topic_id "
-            "JOIN workspaces w ON w.id=t.workspace_id WHERE d.recipient_id=:retiring "
+            "JOIN workspaces w ON w.id=t.workspace_id "
+            "LEFT JOIN deliveries received INDEXED BY ordinary_message_delivery ON received.answer_id IS NULL "
+            "AND received.message_id=d.message_id AND received.recipient_id=:actor AND received.revision=d.revision "
+            "WHERE d.recipient_id=:retiring "
             "AND d.state IN ('retired_pending','retired_held') AND d.retirement_id=:retirement "
             "AND d.request_id IS NULL AND d.answer_id IS NULL AND d.retraction_id IS NULL "
             "AND m.private_to IS NULL AND " + ACTIVE + " AND " + READABLE + " "
@@ -83,13 +88,16 @@ class Retirements(RetirementHandoff):
             "WHERE member.workspace_id=w.id AND member.actor_id=:actor)) "
             "AND NOT (m.intent='ask' AND EXISTS (SELECT 1 FROM message_addressees asked "
             "WHERE asked.topic_id=m.topic_id AND asked.actor_id=:retiring AND asked.seq=m.seq)) "
-            "AND NOT EXISTS (SELECT 1 FROM deliveries received INDEXED BY ordinary_message_delivery "
-            "WHERE received.answer_id IS NULL AND received.message_id=d.message_id "
-            "AND received.recipient_id=:actor AND received.revision=d.revision) ORDER BY d.seq",
-            {'actor': successor, 'retiring': agent, 'retirement': retirement_id}).fetchall()
+            "AND (received.id IS NULL OR (:finalize AND received.state='retirement_held')) ORDER BY d.seq",
+            {'actor': successor, 'retiring': agent, 'retirement': retirement_id, 'finalize': finalize}).fetchall()
         for row in rows:
-            self._queue_delivery(db, row['message_id'], successor, row['topic_id'], {'retirement': None},
-                                 revision=row['revision'], staged_retirement=retirement_id)
+            if row['existing'] is None:
+                self._queue_delivery(db, row['message_id'], successor, row['topic_id'], {'retirement': None},
+                                     revision=row['revision'], staged_retirement=retirement_id)
+            else:
+                # Two overlapping retirements can share one staged copy. The
+                # first one to finalize owns it, even if the other is undone.
+                db.execute('UPDATE deliveries SET retirement_id=? WHERE id=?', (retirement_id, row['existing']))
         return len(rows)
 
     def _retire_deliveries(self, db, agent, retirement_id):
@@ -110,6 +118,13 @@ class Retirements(RetirementHandoff):
             'WHERE recipient_id=?', (agent,))
         return count
 
+    def _retirement_signal_sources(self, db, agent):
+        return db.execute(
+            "SELECT m.id,m.seq,m.topic_id,m.author_id,k.key,k.value FROM metadata k "
+            "JOIN messages m ON m.id=json_extract(k.value,'$.message_id') "
+            "JOIN topics t ON t.id=m.topic_id WHERE k.key>=? AND k.key<? AND (m.author_id=? OR t.state_by=?)",
+            (*owner_signal._range(owner_signal.WAIT_SOURCE), agent, agent)).fetchall()
+
     def _retire_waits(self, db, actor, agent):
         waiting = {row[0] for row in db.execute('SELECT topic_id FROM topic_waiting WHERE actor_id=?', (agent,))}
         waiting.update(row[0] for row in db.execute(
@@ -122,11 +137,7 @@ class Retirements(RetirementHandoff):
         db.execute('DELETE FROM conversation_waits WHERE actor_id=?', (agent,))
         db.execute('DELETE FROM topic_waiting WHERE actor_id=?', (agent,))
 
-        explicit = db.execute(
-            "SELECT m.id,m.seq,m.topic_id,m.author_id FROM metadata k "
-            "JOIN messages m ON m.id=json_extract(k.value,'$.message_id') "
-            "JOIN topics t ON t.id=m.topic_id WHERE k.key>=? AND k.key<? AND (m.author_id=? OR t.state_by=?)",
-            (*owner_signal._range(owner_signal.WAIT_SOURCE), agent, agent)).fetchall()
+        explicit = self._retirement_signal_sources(db, agent)
         signal_topics = set()
         for message in explicit:
             topic = db.execute('SELECT * FROM topics WHERE id=?', (message['topic_id'],)).fetchone()
@@ -160,6 +171,7 @@ class Retirements(RetirementHandoff):
             # The runner owns an admitted claim. Revoking it during dispatch can
             # stop the shared runner rather than settle just this seat's work.
             raise Refusal('AGENT_BUSY', 'Retire after the agent’s current wake is handed or settled', recorded=False)
+        snapshot = self._retirement_snapshot(db, agent, teams)
         retirement_id = 'ret-' + uuid.uuid4().hex
         db.execute("INSERT INTO retirements(id,actor_id,retired_ms,retired_by,scope,handoff_to) "
                    "VALUES (?,?,?,?,'instance',?)", (retirement_id, agent, now, actor, successor))
@@ -197,7 +209,10 @@ class Retirements(RetirementHandoff):
             version = db.execute('SELECT version FROM workspaces WHERE id=?', (identity,)).fetchone()[0]
             self._outcome_change(db, identity, version)
             self._change(db, 'actor', agent, 'workspace', identity, version)
+        deadline = self._save_retirement_hold(db, retirement_id, agent, now, snapshot)
         self._change(db, 'actor', agent, 'retirement', retirement_id, 1)
+        self._change(db, 'actor', actor, 'retirement', retirement_id, 1)
         return {'retirement_id': retirement_id, 'actor_id': agent, 'deliveries_closed': deliveries,
+                'undo_until_ms': deadline,
                 'handoff_to': successor, 'deliveries_staged': staged, 'asks_staged': asks, 'lanes_staged': lanes}, [
             {'kind': 'retirement', 'id': retirement_id, 'version': 1}]

@@ -33222,6 +33222,54 @@
    "check": {
     "python": "test_retirement_work_handoff_286.py"
    }
+  },
+  {
+   "item": 287,
+   "act": "Only finalization can win at the retirement deadline.",
+   "break": [
+    [
+     "aim_next/retirement_undo.py",
+     "_now_ms() >= hold['undo_until_ms']",
+     "_now_ms() > hold['undo_until_ms']"
+    ]
+   ],
+   "check": {"python": "test_retirement_undo_287.py"}
+  },
+  {
+   "item": 287,
+   "act": "Undo leaves a later withdrawal settled.",
+   "break": [
+    [
+     "aim_next/retirement_undo.py",
+     "AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id)",
+     "AND 1"
+    ]
+   ],
+   "check": {"python": "test_retirement_undo_287.py"}
+  },
+  {
+   "item": 287,
+   "act": "Delivered copies still require the recipient to belong to the source outcome.",
+   "break": [
+    [
+     "aim_next/delivery.py",
+     "WHERE workspace_id=w.id AND actor_id=?))",
+     "WHERE workspace_id=w.id AND actor_id=? OR 1))"
+    ]
+   ],
+   "check": {"python": "test_retirement_undo_287.py"}
+  },
+  {
+   "item": 287,
+   "act": "One Undo never erases a different retirement’s handoff.",
+   "break": [
+    [
+     "aim_next/retirements.py",
+     "(:finalize AND received.state='retirement_held')",
+     "(:finalize AND received.state='cancelled')"
+    ]
+   ],
+   "check": {"python": "test_retirement_undo_287.py"}
   }
  ]
 }
