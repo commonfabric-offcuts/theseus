@@ -459,6 +459,7 @@ class Media:
                 db.execute("BEGIN")
                 fence.verify()
                 self._check_instance(db)
+                self._require_session_actor(actor)
                 kind = self._actor(db, actor)['kind']
                 def projected(connection, reader, arguments):
                     record = dict(self._media_access(connection, reader, arguments))

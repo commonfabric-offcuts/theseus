@@ -145,6 +145,8 @@ def plan(store, actor, record):
     from .store import _connect
     from .validation import _valid_json
 
+    if store.person_actor is not None:
+        raise Refusal("FORBIDDEN", "This action requires the local operator")
     _valid_json(record)
     if not isinstance(record, dict) or set(record) != {"media_ids"}:
         raise Refusal("INVALID_ARGUMENT", "The proposed list must contain only media_ids")
