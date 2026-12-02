@@ -728,7 +728,7 @@ def current_legacy_rows(path):
                   "outcome_color_choices", "pipeline_piece_freezes", "rail_dimming",
                   "hosted_seats", "hosted_seat_events", "workspace_links", "memory_transfer_acts",
                   "schedule_definitions", "schedule_revisions", "schedule_runs", "tag_names", "target_tags",
-                  "attachment_removals", "attachment_sources", "resource_tags", "agent_prompt_versions"):
+                  "attachment_removals", "attachment_sources", "resource_tags", "agent_prompt_versions", "retirements"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     with sqlite3.connect(str(path)) as db:
         release_items = db.execute("SELECT number,items FROM releases").fetchall()
@@ -738,8 +738,8 @@ def current_legacy_rows(path):
     maximum = max((row[0] for row in rows["messages"]), default=0)
     assert rows.pop("message_removal_horizon") == [(maximum,)], "removal backfill retains the last old message"
     for row in rows["deliveries"]:
-        assert row[-3:] == (None, None, None), "old deliveries are not requests, answers or retractions"
-    rows["deliveries"] = [row[:-3] for row in rows["deliveries"]]
+        assert row[-4:] == (None, None, None, None), "old deliveries have no later delivery metadata"
+    rows["deliveries"] = [row[:-4] for row in rows["deliveries"]]
     for row in rows["memory_revisions"]:
         assert row[-1] == 0, "every old Notebook revision remains undeleted"
     rows["memory_revisions"] = [row[:-1] for row in rows["memory_revisions"]]
