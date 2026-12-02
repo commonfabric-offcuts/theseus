@@ -10,6 +10,7 @@ from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_siz
 from .marks import MARKED
 from .topic_reading import ADDRESSED, SUBSCRIBED, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
+from .removal import ACTIVE
 
 
 DELIVERY_SCHEMA = [
@@ -192,7 +193,7 @@ class Delivery:
             raise Refusal("INVALID_ARGUMENT", "Acknowledge exactly one delivery identity")
         delivery_id = _identifier(envelope["target"]["delivery_id"], "delivery_id")
         row = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.id=? AND d.recipient_id=?", (delivery_id, actor)).fetchone()
-        if row is None:
+        if row is None or not self._retirement_copy_readable(db, row):
             raise Refusal("FORBIDDEN", "No readable delivery")
         result = {"delivery_id": delivery_id, "acknowledged": row["state"] == "acknowledged"}
         if result["acknowledged"]:
@@ -220,6 +221,23 @@ class Delivery:
         self._acknowledged_group(db, row["group_id"], 1)
         self._eligibility_changed(db, actor, -1)
         self._change(db, "actor", actor, "delivery", row["id"], 2)
+
+    def _retirement_copy_readable(self, db, row):
+        # Copies retain the recipient's current outcome access requirement.
+        # The reason survives a later retirement and Undo of that recipient.
+        if not db.execute("SELECT 1 FROM delivery_reasons WHERE delivery_id=? AND reason='retirement'",
+                          (row['id'],)).fetchone():
+            return True
+        return db.execute(
+            'SELECT 1 FROM messages m JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id '
+            'WHERE m.id=? AND m.private_to IS NULL AND ' + ACTIVE + ' AND (w.owner_id=? OR EXISTS '
+            '(SELECT 1 FROM workspace_members WHERE workspace_id=w.id AND actor_id=?))',
+            (row['message_id'], row['recipient_id'], row['recipient_id'])).fetchone() is not None
+
+    def _cancel_retirement_copy(self, db, row):
+        if row['state'] == 'pending' and row['active']:
+            self._acknowledge(db, row['recipient_id'], row)
+        db.execute("UPDATE deliveries SET state='cancelled' WHERE id=?", (row['id'],))
 
     def _acknowledged_group(self, db, group_id, count):
         head = db.execute("SELECT seq FROM deliveries INDEXED BY pending_group_deliveries WHERE group_id=? "
@@ -472,7 +490,7 @@ class Delivery:
         delivery_id = _identifier(args.get("delivery_id"), "delivery_id")
         row = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.id=? AND d.recipient_id=?",
                          (delivery_id, actor)).fetchone()
-        if row is None or row["state"] == "retirement_held":
+        if row is None or row["state"] == "retirement_held" or not self._retirement_copy_readable(db, row):
             raise Refusal("FORBIDDEN", "No readable delivery")
         # The item carries the message and its topic, so it is readable only
         # while the message itself is: topic access, or an addressed delivery.
@@ -511,7 +529,8 @@ class Delivery:
                         return answer
                     if ((row["retraction_id"] is not None and not self._retraction_readable(db, actor, row))
                             or (row["request_id"] is not None and not self._request_readable(db, actor, row))
-                            or not self._correction_readable(db, actor, row)):
+                            or not self._correction_readable(db, actor, row)
+                            or not self._retirement_copy_readable(db, row)):
                         # A correction of a message the actor can no longer read is never shown, even in a preview.
                         last = (group_id, row["seq"])
                         continue

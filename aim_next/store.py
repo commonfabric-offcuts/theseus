@@ -887,12 +887,14 @@ class Store(Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, Curren
         result = {"workspace_id": workspace["id"], "actor_id": member, "present": present, "version": version}
         if bool(db.execute("SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
                            (workspace["id"], member)).fetchone()) == present:
+            if not present:
+                self._retirement_team_removed(db, member, workspace['id'])
             return result, []
         if present:
             if db.execute("SELECT 1 FROM actors AS a WHERE a.id=? AND " + ACTOR_SEAT_ENDED, (member,)).fetchone():
                 raise Refusal("INVALID_RECIPIENT", "This hosted seat has ended")
             count = db.execute("SELECT count(*) FROM workspace_members WHERE workspace_id=?", (workspace["id"],)).fetchone()[0]
-            if count >= LIMITS["workspace_members"]:
+            if count + self._retirement_reservations(db, workspace['id'], team=True) >= LIMITS["workspace_members"]:
                 raise Refusal("TOO_MANY_WORKSPACE_MEMBERS", "Workspace team limit includes its owner")
             db.execute("INSERT INTO workspace_members VALUES (?,?)", (workspace["id"], member))
         else:
