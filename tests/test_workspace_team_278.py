@@ -5,9 +5,11 @@ import unittest
 from unittest.mock import patch
 
 from aim_next import route_pins
+import test_pipeline_steering as pipeline_fixture
 import test_store as fixture
 
 
+FUTURE = 4_000_000_000_000
 THREAD = "12345678-1234-4234-8234-000000000001"
 
 
@@ -19,6 +21,10 @@ class TeamCase(unittest.TestCase):
     create_topic = fixture.StoreCase.create_topic
     save_draft = fixture.StoreCase.save_draft
     prepare = fixture.StoreCase.prepare
+    on = pipeline_fixture.PipelineCase.on
+    stages = pipeline_fixture.PipelineCase.stages
+    add = pipeline_fixture.PipelineCase.add
+    build_topic = pipeline_fixture.PipelineCase.build_topic
 
     def committed(self, receipt):
         self.assertEqual(receipt["status"], "committed", receipt)
@@ -74,6 +80,93 @@ class TeamCase(unittest.TestCase):
                 {"item_revision": 0}, actor="agent-a"))
         self.assertEqual(self.team()["agent-a"]["last_recorded_act"],
                          {"recorded_ms": 600, "source": {"kind": "memory", "id": page["item_id"], "revision": 1}})
+
+    def build_piece(self, topic):
+        number = self.add("Index records", section="now", size="small")
+        self.build_topic(topic)
+        result = self.committed(self.command("pipeline.piece_start", {
+            "numbers": [number], "topic_id": topic, "stage_id": "build"}, {"workspace_id": "w1"}))
+        return result["piece_id"]
+
+    def freeze_piece(self, piece, recorded_ms):
+        version = self.sql("SELECT version FROM pipeline_pieces WHERE id=?", (piece,))[0][0]
+        with patch("aim_next.delivery._now_ms", return_value=recorded_ms), \
+                patch("aim_next.piece_freeze._now_ms", return_value=FUTURE):
+            return self.committed(self.command("pipeline.freeze", {
+                "base_commit": "a" * 40, "head_commit": "b" * 40, "files": ["aim_next/team.py"]},
+                {"piece_id": piece}, {"piece_revision": version}, actor="agent-a"))
+
+    def setup_frozen_piece(self):
+        self.create_topic()
+        self.committed(self.on())
+        self.stages({"stage_id": "build", "name": "Build"})
+        return self.build_piece("index-work")
+
+    def test_freeze_names_the_piece_and_unchanged_freeze_does_not_count(self):
+        piece = self.setup_frozen_piece()
+        self.assertEqual(self.freeze_piece(piece, FUTURE)["piece_id"], piece)
+        self.assertFalse(self.freeze_piece(piece, FUTURE + 1)["changed"])
+        self.assertEqual(self.team()["agent-a"]["last_recorded_act"],
+                         {"recorded_ms": FUTURE, "source": {"kind": "piece", "id": piece}})
+
+    def test_legacy_freeze_requires_one_matching_durable_fact(self):
+        first = self.setup_frozen_piece()
+        second = self.build_piece("other-index-work")
+        visible = self.committed(self.timed_command(FUTURE - 1, "message.post", {"body": "Visible work"}, "t1"))
+        original = type(self.store)._command_pipeline_freeze
+
+        def legacy(store, db, actor, envelope):
+            result, affected = original(store, db, actor, envelope)
+            result.pop("piece_id", None)
+            return result, affected
+
+        with patch.object(type(self.store), "_command_pipeline_freeze", legacy):
+            self.freeze_piece(first, FUTURE)
+            self.assertEqual(self.team()["agent-a"]["last_recorded_act"],
+                             {"recorded_ms": FUTURE, "source": {"kind": "piece", "id": first}})
+            self.freeze_piece(second, FUTURE + 1)
+            self.assertEqual(self.team()["agent-a"]["last_recorded_act"],
+                             {"recorded_ms": FUTURE - 1, "source": {"kind": "message", "id": visible["message_id"]}})
+
+    def test_duplicate_check_report_is_not_a_new_write(self):
+        self.workspace()
+        workspace = {"workspace_id": "w1"}
+        self.committed(self.command("target.propose", {"text": "All checks pass"}, workspace,
+                                    {"target_revision": 0}, actor="owner"))
+        args = {"run": {"started_at": 100, "finished_at": 200}, "readings": []}
+        with patch("aim_next.delivery._now_ms", return_value=FUTURE):
+            self.assertTrue(self.committed(self.command("check.report", args, workspace, actor="agent-a"))["recorded"])
+        with patch("aim_next.delivery._now_ms", return_value=FUTURE + 1):
+            self.assertFalse(self.committed(self.command("check.report", args, workspace, actor="agent-a"))["recorded"])
+        self.assertEqual(self.team()["agent-a"]["last_recorded_act"],
+                         {"recorded_ms": FUTURE, "source": {"kind": "workspace", "id": "w1"}})
+
+    def test_existing_trial_with_a_new_baseline_records_activity_once(self):
+        self.workspace()
+        workspace = {"workspace_id": "w1"}
+        self.committed(self.command("target.propose", {"text": "All checks pass"}, workspace,
+                                    {"target_revision": 0}, actor="owner"))
+        trial = {"commit_sha": "a" * 40, "started_at": 100, "finished_at": 200,
+                 "trial_of": "b" * 40, "without": {"items": [1]}}
+        baseline = {"commit_sha": "c" * 40, "started_at": 100, "finished_at": 200}
+
+        def report(recorded_ms, run):
+            with patch("aim_next.delivery._now_ms", return_value=recorded_ms):
+                return self.committed(self.command("check.report", {"run": run, "readings": []},
+                                                   workspace, actor="agent-a"))
+
+        self.assertTrue(report(FUTURE, trial)["recorded"])
+        old_trial_new_base = report(FUTURE + 1, dict(trial, base=baseline))
+        self.assertFalse(old_trial_new_base["recorded"])
+        self.assertEqual(self.sql("SELECT count(*) FROM check_runs WHERE base_for_commit=?", (trial["commit_sha"],)), [(1,)])
+        expected = {"recorded_ms": FUTURE + 1, "source": {"kind": "workspace", "id": "w1"}}
+        self.assertEqual(self.team()["agent-a"]["last_recorded_act"], expected)
+        self.assertTrue(old_trial_new_base["base_recorded"])
+
+        repeated = report(FUTURE + 2, dict(trial, base=baseline))
+        self.assertFalse(repeated["recorded"])
+        self.assertFalse(repeated["base_recorded"])
+        self.assertEqual(self.team()["agent-a"]["last_recorded_act"], expected)
 
     def set_pin(self, actor, thread=THREAD, foreign=False):
         destination = {"kind": route_pins.HOSTED_KIND, "protocol_version": 1, "codex_home": str(self.path.parent.resolve()),
