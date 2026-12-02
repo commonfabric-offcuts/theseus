@@ -14,14 +14,17 @@ export function menuDoor(root, locate, open, {
   const samePointer = (press, event) => event.pointerId == null || event.pointerId === press.pointerId;
   const followsContext = (row, event) => secondary?.contextMenu && secondary.row === row &&
     samePointer(secondary, event) && event.button === 0 && event.detail > 0 && row.contains(event.target);
+  const setMenu = (row, at) => {
+    const request = new doc.defaultView.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
+    return !row.dispatchEvent(request);
+  };
   const show = (event, row, at) => {
     event.preventDefault();
     event.stopPropagation();
     cancel();
     if (/^(contextmenu|keydown)$/.test(event.type) && row.getAttribute('aria-selected') === 'true') {
       if (secondary?.row === row) selectedMenuPresses.set(row, click => followsContext(row, click));
-      const request = new doc.defaultView.CustomEvent('dossier-set-menu', { bubbles: true, cancelable: true, detail: { at } });
-      if (!row.dispatchEvent(request)) return;
+      if (setMenu(row, at)) return;
     }
     open(row, at);
   };
@@ -48,19 +51,26 @@ export function menuDoor(root, locate, open, {
     const row = locate(event.target); if (row) show(event, row, null);
   });
   root.addEventListener('pointerdown', event => {
-    cancel(); suppress = null; secondary = null;
+    cancel();
+    if (suppress) selectedMenuPresses.delete(suppress);
+    suppress = null; secondary = null;
     if (context && event.pointerType === 'mouse' && (event.button === 2 || event.button === 0 && event.ctrlKey)) {
       const row = locate(event.target);
       if (row) secondary = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY,
         clearSelection: clearSecondarySelection && doc.getSelection?.()?.isCollapsed === true };
     }
-    if (!touchHold || event.pointerType !== 'touch' || event.isPrimary === false) return;
+    if (event.pointerType !== 'touch' || event.isPrimary === false ||
+        !(typeof touchHold === 'function' ? touchHold(event) : touchHold)) return;
     const row = locate(event.target); if (!row) return;
     hold = { row, x: event.clientX, y: event.clientY };
     timer = clock.setTimeout(() => {
       const pending = hold; cancel();
       if (!pending || pending.row.isConnected === false || doc.getSelection?.()?.isCollapsed === false) return;
-      suppress = pending.row; open(pending.row, { x: pending.x, y: pending.y });
+      const row = suppress = pending.row, at = { x: pending.x, y: pending.y };
+      selectedMenuPresses.set(row, event => suppress === row && row.contains(event.target));
+      if (row.getAttribute('aria-selected') === 'true' &&
+          doc.defaultView.matchMedia?.('(max-width: 760px)').matches && setMenu(row, at)) return;
+      open(row, at);
     }, 500);
   });
   root.addEventListener('pointermove', event => { if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancel(); });
@@ -72,8 +82,13 @@ export function menuDoor(root, locate, open, {
     if (secondary) selectedMenuPresses.delete(secondary.row);
     secondary = null;
     if (trailing || suppress?.contains(event.target)) {
+      if (suppress) selectedMenuPresses.delete(suppress);
       event.preventDefault(); event.stopPropagation(); suppress = null;
     }
   }, true);
-  return () => { cancel(); suppress = null; secondary = null; };
+  return () => {
+    cancel();
+    if (suppress) selectedMenuPresses.delete(suppress);
+    suppress = null; secondary = null;
+  };
 }

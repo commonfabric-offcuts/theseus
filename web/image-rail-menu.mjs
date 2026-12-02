@@ -1,4 +1,5 @@
 import { menuDoor } from './outline-menus.mjs';
+import { phoneRailSelection } from './dossier-selection.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
 import { placeLink } from './links.mjs';
 import { routeHref } from './topic-navigation.mjs';
@@ -100,9 +101,16 @@ export class ImageRailMenu {
   constructor(rail) {
     this.rail = rail; this.serial = 0; this.archive = new ImageArchive();
     this.cancelDoor = menuDoor(rail.holder, target => {
-      const row = target.closest?.('[data-rail-image], [data-rail-file][aria-selected=true]');
-      return rail.handles && row && rail.holder.contains(row) ? row : null;
-    }, (row, at) => { if (row.railImage) this.open(row, at); }, { clearSecondarySelection: true });
+      const row = target.closest?.('[data-rail-image], [data-rail-file]');
+      return rail.handles && row && rail.holder.contains(row) &&
+        (row.railImage || row.getAttribute('aria-selected') === 'true' || phoneRailSelection(row)) ? row : null;
+    }, (row, at) => {
+      if (row.railImage) this.open(row, at);
+      else if (phoneRailSelection(row)) {
+        if (this.touchDown) this.holdOpened = true;
+        this.menu = openMessageMenu({ anchor: row, at, label: 'File', items: [], sheet: true, doc: rail.doc, win: rail.win });
+      }
+    }, { clearSecondarySelection: true });
     rail.doc.addEventListener('pointerdown', event => {
       this.holdOpened = false;
       this.touchDown = event.pointerType === 'touch' && rail.holder.contains(event.target);

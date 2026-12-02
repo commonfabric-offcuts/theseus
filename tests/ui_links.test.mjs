@@ -90,6 +90,44 @@ test('244 rail link gestures belong to the browser until selection starts, and m
   assert.ok(rows.every(({ el }) => el.getAttribute('aria-selected') === null));
 });
 
+test('247 a phone tap toggles only an active set and refuses the 101st target', () => {
+  const host = new Element('aside'), counter = new Element('span');
+  host.contains = el => host.children.includes(el);
+  host.querySelector = () => counter;
+  const rows = Array.from({ length: 101 }, (_, index) => {
+    const el = new Element('a');
+    el.isConnected = true;
+    el.dataset.outcomeLink = 'https://example.test/' + index;
+    el.matches = selector => selector === 'a[data-outcome-link]';
+    el.closest = selector => selector.split(', ').some(part => el.matches(part)) ? el : null;
+    host.append(el);
+    return { key: String(index), el };
+  });
+  for (const el of [host, counter, ...rows.map(row => row.el)]) {
+    el.getAttribute = name => el.attributes[name] ?? null;
+    el.removeAttribute = name => { delete el.attributes[name]; };
+  }
+  const shown = [], tree = { list: () => rows, say() {} };
+  const selection = new DossierSelection(host, () => tree, {
+    changed() {}, offeredLimit: () => 100, phone: () => true, paintPhone: words => shown.push(words),
+  });
+  for (const { el } of rows) el.addEventListener('click', event => selection.click(Object.assign(event, { target: el })));
+  assert.equal(click(rows[0].el, { detail: 1 }).prevented, false);
+  assert.equal(host.getAttribute('aria-multiselectable'), null);
+  assert.deepEqual(shown, []);
+  selection.phoneItem(rows[0].el).act();
+  assert.equal(shown.at(-1), '1 selected');
+  for (const row of rows.slice(1)) assert.equal(click(row.el, { detail: 1 }).prevented, true);
+  assert.equal(selection.ids.size, 100);
+  assert.equal(shown.at(-1), '100 selected · limit 100');
+  assert.equal(rows.at(-1).el.getAttribute('aria-selected'), 'false');
+  assert.equal(click(rows[0].el, { detail: 1 }).prevented, true);
+  assert.equal(shown.at(-1), '99 selected');
+  selection.clear();
+  assert.equal(shown.at(-1), '');
+  assert.equal(click(rows[0].el, { detail: 1 }).prevented, false);
+});
+
 test('only an http or https address is a link, and one written inside a word is not', () => {
   assert.deepEqual(words('see https://a.example/x and http://b.example'), ['https://a.example/x', 'http://b.example']);
   assert.deepEqual(words('HTTPS://A.EXAMPLE/Path'), ['HTTPS://A.EXAMPLE/Path'], 'the scheme in capitals is still a web address');

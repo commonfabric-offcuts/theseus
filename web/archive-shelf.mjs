@@ -11,6 +11,7 @@ import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
 import { DossierTagFolds, tagFoldRows } from './dossier-tag-folds.mjs';
 import { menuDoor } from './menu-door.mjs';
+import { phoneRailSelection } from './dossier-selection.mjs';
 
 const VIEW_KEY = 'theseus-archive-view', AUTO_LIST = 18;
 // Grid: four replicas; List: three rows, each a dot and a line, as the rail's topics.
@@ -94,7 +95,7 @@ export class ArchiveShelf {
     }
     const replicaOf = target => target.closest?.('.shelf-dossier') ?? null;
     this.cancelDoor = menuDoor(this.row, replicaOf, (replica, at) => this.menu(replica, at),
-      { touchHold: false, clearSecondarySelection: true });
+      { touchHold: event => phoneRailSelection(replicaOf(event.target)), clearSecondarySelection: true });
     this.root.addEventListener('keydown', event => {
       // The undo that worked at More works at the replica the focus went to after Archive.
       if (keyAction(event) === 'undo' && (replicaOf(event.target) || event.target.closest?.('.archive-trash'))) {

@@ -335,6 +335,11 @@ the same menu on each surface.
   topic), each opening its page; one linked to a topic whose record is gone
   is named, with no page ([skills-and-tools.md](skills-and-tools.md)).
 
+On the phone rail sheet, hold a selectable dossier, Notebook page, file or
+link and choose Select. Taps then add or remove rows from one section. Hold a
+selected row to open its set menu. Done ends selection and leaves the rail
+open. Escape closes the menu, then clears selection, then closes the sheet.
+
 Folds are kept per section on this browser. A section takes its kept fold as
 it appears, and stays as the person leaves it after that. The rail reads only while it is
 on screen, and reads a place's messages and images again only when that topic

@@ -20,6 +20,12 @@ const COUNTERS = {
   previews: '.things-sec[data-key=previews] .sum',
 };
 const LINK_NOUNS = { notebook: 'Notebook page', images: 'file', previews: 'link' };
+const phoneRails = new WeakMap();
+
+export function phoneRailSelection(anchor) {
+  const selection = phoneRails.get(anchor?.closest?.('#things'));
+  return selection?.phone() && anchor.isConnected && selection.target({ target: anchor }) ? selection : null;
+}
 
 function itemFor(el) {
   const match = ROWS.find(([selector]) => el.matches(selector));
@@ -50,7 +56,7 @@ function consume(event) {
 }
 
 export class DossierSelection {
-  constructor(host, tree, { changed, offeredLimit }) {
+  constructor(host, tree, { changed, offeredLimit, phone, paintPhone }) {
     this.host = host;
     this.tree = tree;
     this.changed = changed;
@@ -58,6 +64,11 @@ export class DossierSelection {
     this.version = 0;
     this.ids = new Set();
     this.marked = new Set();
+    if (phone) {
+      this.phone = phone;
+      this.paintPhone = paintPhone;
+      phoneRails.set(host, this);
+    }
   }
 
   get limit() { return this.offeredLimit() ?? DOSSIER_SELECTION_LIMIT; }
@@ -85,6 +96,14 @@ export class DossierSelection {
     const el = this.target(event);
     if (!el || followsRailMenuPress(el, event)) return;
     const target = itemFor(el);
+    if (this.ids.size && this.phone?.() && event.detail > 0 && !event.shiftKey && !event.metaKey) {
+      const rows = this.tree().list();
+      const row = rows.find(row => row.el === el);
+      if (!row) return;
+      consume(event);
+      this.toggle(target, rows);
+      return;
+    }
     if (!this.ids.size && LINK_NOUNS[target.section] && (event.shiftKey || event.metaKey)) return;
     const tree = this.tree(), rows = tree.list();
     const row = rows.find(row => row.el === el);
@@ -103,6 +122,17 @@ export class DossierSelection {
     this.pressed = row.key;
     this.keyboardAnchor = null;
     tree.go(row);
+  }
+
+  phoneItem(anchor) {
+    const el = this.target({ target: anchor });
+    if (!el || this.has(el)) return null;
+    return { label: 'Select', key: 'select', glyph: 'select', act: () => {
+      if (!this.phone() || !el.isConnected) return;
+      const tree = this.tree(), rows = tree.list();
+      if (!rows.some(row => row.el === el) || this.has(el)) return;
+      this.toggle(itemFor(el), rows);
+    } };
   }
 
   key(event) {
@@ -203,6 +233,7 @@ export class DossierSelection {
     this.marked.clear();
     this.counter?.removeAttribute('data-dossier-selection-count');
     this.counter = null;
+    this.paintPhone?.('');
     this.tree().say(noun[0].toUpperCase() + noun.slice(1) + ' selection cleared');
     return true;
   }
@@ -233,6 +264,7 @@ export class DossierSelection {
     }
     const size = this.ids.size, limit = this.limit;
     const words = `${size} selected${size === limit ? ` · limit ${limit}` : ''}`;
+    this.paintPhone?.(words);
     if (counter?.getAttribute('data-dossier-selection-count') !== words) {
       counter?.setAttribute('data-dossier-selection-count', words);
       const noun = LINK_NOUNS[this.section] ?? 'dossier';

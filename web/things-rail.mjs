@@ -211,6 +211,11 @@ export class ThingsRail {
     this.dossierSelection = new DossierSelection(this.host, () => this.tree, {
       changed: () => this.dossierSetMenu.dismiss(),
       offeredLimit: () => this.handles?.bootstrap?.limits?.dossier_batch_targets,
+      phone: () => this.isOpen() && this.win.matchMedia?.('(max-width: 760px)').matches,
+      paintPhone: words => {
+        if (this.selectionBar.hidden !== !words) this.selectionBar.hidden = !words;
+        if (this.selectionCount.textContent !== words) this.selectionCount.textContent = words;
+      },
     });
     this.dossierSetMenu = new DossierSetMenu({
       host: this.host, selection: this.dossierSelection, handles: () => this.handles, linksMayWrite: () => this.links.mayWrite,
@@ -249,6 +254,13 @@ export class ThingsRail {
     this.closer = element(doc, 'button', { type: 'button', className: 'quiet things-close', id: 'things-close', textContent: '✕' });
     this.closer.setAttribute('aria-label', 'Close');
     this.closer.onclick = () => this.close(true);
+    this.selectionCount = element(doc, 'span', { className: 'things-selection-count' });
+    const done = element(doc, 'button', { type: 'button', textContent: 'Done', className: 'quiet things-selection-done' });
+    done.onclick = () => {
+      this.dossierSelection.clear();
+      this.closer.focus({ preventScroll: true });
+    };
+    this.selectionBar = element(doc, 'div', { className: 'things-selection-bar', hidden: true }, this.selectionCount, done);
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
     for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
@@ -288,7 +300,8 @@ export class ThingsRail {
     this.message = element(doc, 'p', { className: 'notice', hidden: true }); this.message.setAttribute('role', 'status');
     this.retry = element(doc, 'button', { type: 'button', textContent: 'Try again', hidden: true });
     this.retry.onclick = () => this.reload();
-    this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer), holder, this.nothing, this.message, this.retry);
+    this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
+      this.selectionBar, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
   }
   // A disclosure is its own stop, like the outline's. Its ↑/↓ continue at

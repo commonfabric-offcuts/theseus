@@ -41,6 +41,7 @@ import { glyph } from './glyphs.mjs';
 import {renderMessagePalette} from './message-palette.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
+import { phoneRailSelection } from './dossier-selection.mjs';
 
 // How the page's last press was made, kept for the whole page past its moves
 // (in-place-navigation.mjs): the light a move makes afresh knows that a
@@ -677,6 +678,9 @@ export function placeMessageOverlay(root, box, { at = null, sheet = false, win =
 export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
+  const railSelection = sheet && phoneRailSelection(anchor);
+  const select = railSelection && railSelection.phoneItem(anchor);
+  if (select) items = [...items, select];
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
   const glyphs = items.map(item => glyph(item.glyph, doc));
   open?.close(false);
@@ -685,11 +689,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.setAttribute('role', 'menu'); root.setAttribute('aria-label', label);
   if (heading) root.append(element(doc, 'div', { className: 'menu-heading', textContent: heading }));
   let blockedPress = null;
+  let pressedInMenu = !railSelection;
+  if (railSelection) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
   const blockedKeys = new Set();
   const bindAction = (button, item) => {
     button.onclick = event => {
       event.stopPropagation();
-      if (button.disabled || button.getAttribute('aria-disabled') === 'true' || event.detail > 0 && blockedPress === button) return;
+      if (button.disabled || button.getAttribute('aria-disabled') === 'true' ||
+          event.detail > 0 && (!pressedInMenu || blockedPress === button)) return;
       menu.close(true);
       return item.act();
     };
@@ -767,10 +774,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   root.addEventListener('click', event => event.stopPropagation());
   doc.addEventListener('pointerdown', outside, true);
   doc.addEventListener('scroll', scrolled, true);
-  const menu = { anchor, root, settle(confirmed, words = '') {
+  const menu = { anchor, root, phoneSelectButton: select && buttons[items.indexOf(select)], settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
     if (confirmed) {
       const byKey = new Map(confirmed.map(item => [item.key, item]));
+      if (select) byKey.set(select.key, select);
       let changed = false;
       items.forEach((item, index) => {
         const next = byKey.get(item.key), button = buttons[index];
