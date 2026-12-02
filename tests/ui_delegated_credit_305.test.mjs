@@ -29,7 +29,10 @@ test('the run counts a delegated command for its writer, with original native cr
   assert.equal(tools.commands.get('architect'), 1);
   assert.equal(tools.sparks[0].by, 'tony-hands');
   tools.stations = { filing: [{ actor_id: 'tony-hands', hosted: false }] };
-  const members = new Map([['tony-hands', { id: 'tony-hands' }]]);
-  const tally = WorkThroughPage.prototype.stationTally.call({ tools, members, run: { mode: 'live' } }, 'filing');
-  assert.match(tally.detail, /^1 Theseus command\b/);
+  const live = { tools, members: new Map(), run: { mode: 'live' } };
+  const tally = WorkThroughPage.prototype.stationTally;
+  assert.match(tally.call(live, 'filing')?.detail ?? '', /^1 Theseus command\b/);
+  tools.stations.filing.push({ actor_id: 'hosted-writer', hosted: true });
+  tools.turns.set('hosted-writer', { kinds: { edit: 2 } });
+  assert.match(tally.call(live, 'filing', 'hosted-writer')?.detail ?? '', /^2 tool calls last turn\b/);
 });

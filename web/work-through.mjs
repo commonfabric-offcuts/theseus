@@ -888,7 +888,8 @@ export class WorkThroughPage {
   stationTally(station, actor) {
     if (this.run.mode !== 'live') return null;
     if (!actor && this.tools.stations[station]?.length === 1) actor = this.tools.stations[station][0].actor_id;
-    return this.members.has(actor) ? this.tools.tally(station, actor) : null;
+    const hasActivity = this.tools.commands.has(actor) || this.tools.turns.has(actor);
+    return this.members.has(actor) || hasActivity ? this.tools.tally(station, actor) : null;
   }
 
   paint() {
