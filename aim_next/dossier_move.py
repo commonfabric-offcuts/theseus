@@ -230,7 +230,8 @@ class DossierMove:
                 self._acknowledge(db, row["recipient_id"], row)
             db.execute("UPDATE deliveries SET topic_id=?,group_id=? WHERE id=?", (destination["id"], group, row["id"]))
             db.execute("UPDATE delivery_reasons SET topic_id=? WHERE delivery_id=?", (destination["id"], row["id"]))
-            self._change(db, "actor", row["recipient_id"], "delivery", row["id"], row["revision"])
+            if row["state"] != "retirement_held":
+                self._change(db, "actor", row["recipient_id"], "delivery", row["id"], row["revision"])
 
     def _move_waits(self, db, found, source, destination, waiting, removed):
         ids = {item["id"] for item in found}

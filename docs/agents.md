@@ -516,7 +516,7 @@ Saving a version and applying it are separate recorded facts.
 
 ## Retiring an agent
 
-`agent.retire` takes an `actor_id` target and empty arguments. The recorded
+`agent.retire` takes an `actor_id` target and optional `handoff_to`. The recorded
 hosted seat owner can retire its agent. Without a hosted seat, Core uses
 the human inviter or the reserved human owner. An agent invitation falls
 through to the reserved owner. An identity used by a fixed runtime route
@@ -529,6 +529,14 @@ deliveries with the retirement ID. The delivery marks retain their
 previous states for recovery. When the runner has a live dispatch claim,
 the owner can retry the same command after that claim is handed or settled. The retirement does not rewrite messages
 or the seat's native history.
+
+A hand-off chooses another enabled agent. Core stages a copy of a waiting
+message revision only when the successor can read its source topic and
+outcome, and does not already have that revision. Whispers, requests,
+answers, removals, and Asks addressed to the retiring agent keep their
+original records. An addressed Ask needs a fresh question. Staged copies
+keep the retirement ID and wait for finalization before they count for
+the successor or wake it. Releasing an Edit does not publish these copies.
 
 Retirement, hand-off and Undo ship together. The separate PRs remain
 in Wait to combine until Core can both finalize and undo a retirement.

@@ -33208,6 +33208,34 @@
    "check": {
     "python": "test_retire_agent_284.py"
    }
+  },
+  {
+   "item": 285,
+   "act": "Retirement handoff requires access to the topic and its outcome.",
+   "break": [
+    [
+     "aim_next/retirements.py",
+     "AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members member ",
+     "AND (1 OR EXISTS (SELECT 1 FROM workspace_members member "
+    ]
+   ],
+   "check": {
+    "python": "test_retirement_message_handoff_285.py"
+   }
+  },
+  {
+   "item": 285,
+   "act": "Moving a dossier does not announce a staged retirement delivery ID.",
+   "break": [
+    [
+     "aim_next/dossier_move.py",
+     "if row[\"state\"] != \"retirement_held\":",
+     "if True:"
+    ]
+   ],
+   "check": {
+    "python": "test_retirement_message_handoff_285.py"
+   }
   }
  ]
 }
