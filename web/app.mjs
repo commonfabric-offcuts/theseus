@@ -4130,6 +4130,28 @@ async function jumpOpenDossier(root) {
   openDossiers?.setCurrent(root);
 }
 
+async function jumpOpenDossierUnread(root) {
+  const serial = ++landingSerial, topicId = topic.id, gesture = readingGesture, access = listAccessEpoch;
+  const current = () => canReadOpenDossiers() && landingSerial === serial && topic.id === topicId &&
+    readingGesture === gesture && listAccessEpoch === access;
+  panes.things?.leave();
+  let answer;
+  try {
+    answer = await registry.cleanup.list(options => api.view('dossier_oldest_unread', { topic_id: topicId, root_id: root }, options));
+  } catch (error) {
+    if (current()) throw error;
+    return;
+  }
+  if (!current()) return;
+  checkedView(answer, bootstrap.instance_id);
+  const wanted = answer.oldest_unread;
+  if (answer.topic_id !== topicId || answer.root_id !== root ||
+      wanted !== null && (typeof wanted?.id !== 'string' || !Number.isSafeInteger(wanted.seq) || wanted.seq < 1))
+    throw Error('The dossier’s oldest unread message could not be confirmed.');
+  if (!wanted) return jumpOpenDossier(root);
+  if (!await landUnreadMessage(wanted, { root, still: current }) && current()) return jumpOpenDossier(root);
+}
+
 function canReadOpenDossiers() {
   return !retired && !topicUnavailable && !authorityReviewPending() && !registry?.disposed;
 }
@@ -4256,11 +4278,11 @@ let unreadLanding = 0, unreadLandingBusy = false;
 // Both explicit ways to read the oldest unread message earn the same view
 // and the same revision-fenced mark clear. Capture before any page loads:
 // another device renewing the mark while they run must keep its newer mark.
-async function landUnreadMessage(wanted) {
+async function landUnreadMessage(wanted, { root: dossier = null, still = () => true } = {}) {
   const request = ++unreadLanding, act = wanted && marks.capture(wanted.id);
   const accessEpoch = listAccessEpoch, generation = registry.generation;
   const current = () => request === unreadLanding && !registry.disposed && !retired && !topicUnavailable &&
-    accessEpoch === listAccessEpoch && generation === registry.generation;
+    accessEpoch === listAccessEpoch && generation === registry.generation && still();
   // Pagination can briefly put another unread card on screen on the way to
   // this one. Those transient positions are not a person's reading place.
   unreadLandingBusy = true;
@@ -4268,8 +4290,8 @@ async function landUnreadMessage(wanted) {
     if (!wanted) return;
     const id = wanted.id;
     if (views.dossierPaging) {
-      const root = await unreadDossier(wanted);
-      if (!current() || !await landAtDossierHeader(root, null, id)) return;
+      const root = dossier ?? await unreadDossier(wanted);
+      if (!current() || !await landAtDossierHeader(root, null, id, { current, reveal: Boolean(dossier) })) return;
     } else {
       const found = await loadUntil(() => wanted);
       if (!current() || !found) return;
@@ -4277,6 +4299,8 @@ async function landUnreadMessage(wanted) {
       if (root) await loadUntil(() => ({ id: root }));
     }
     if (!current()) return;
+    const inDossier = () => !dossier || views.messages.get(id)?.stack_position?.root_id === dossier;
+    if (!inDossier()) return;
     const entry = entries($('messages')).find(child => child.dataset.id === id);
     if (!entry) return;
     releaseTopArrivals();
@@ -4285,7 +4309,9 @@ async function landUnreadMessage(wanted) {
     const card = opened(entry);
     revealSelection(card);
     card.focus({ preventScroll: true });
-    marks.read(act, () => current() && card.isConnected && document.activeElement === card && onScreen(card));
+    marks.read(act, () => current() && inDossier() && card.isConnected && document.activeElement === card && onScreen(card));
+    if (dossier) openDossiers?.setCurrent(dossier);
+    return true;
   } finally {
     if (request === unreadLanding) { unreadLandingBusy = false; if (!registry.disposed) noteRead(); }
   }
@@ -4974,7 +5000,7 @@ async function initialize() {
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
-      jump: jumpOpenDossier, menu: menuOpenDossier, failed });
+      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier, failed });
   }
   paintHeader(topic);
   // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
