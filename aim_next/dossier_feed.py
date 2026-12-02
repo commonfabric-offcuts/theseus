@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _identifier
+from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, topic_stars
+from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, dossier_starred, topic_stars
 from .topic_preview import opening
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
@@ -48,26 +49,30 @@ def _archived(db, actor, root, through):
     return newest_other is None or newest_other <= through
 
 
-def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None):
+def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None, tag=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
+    params = {"actor": actor, "topic": topic["id"]}
+    source, narrowed = "messages m INDEXED BY topic_messages", ""
+    if tag is not None:
+        source, narrowed = TAGGED_ROOTS_SOURCE, TAGGED_ROOTS_SCOPE
+        params["workspace"], params["tag"] = tag
     rows = db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_extract(a.value,'$.through') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS through"
-        " FROM messages m INDEXED BY topic_messages"
+        " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
-        " WHERE m.topic_id=:topic AND " + VISIBLE +
+        " WHERE m.topic_id=:topic AND " + VISIBLE + narrowed +
         " AND NOT EXISTS (SELECT 1 FROM messages parent"
         "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
         "   WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY a.revision DESC LIMIT 1),''),m.reply_to)"
         "  AND parent.topic_id=:topic AND " + parent_visible + ")"
         " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
-        " ORDER BY rank DESC,tie DESC,m.seq DESC",
-        {"actor": actor, "topic": topic["id"]})
+        " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
     context = {} if context is None else context
     selected, open_count, archived, kept_count = [], 0, 0, 0
     stars = None if topic["kind"] == "topic" else {}
@@ -77,9 +82,14 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         if in_feed:
             open_count += 1
         else:
-            if stars is None:
-                stars = topic_stars(db, actor, topic["id"], context)
-            if row["id"] not in stars:
+            if tag is not None and topic["kind"] == "topic":
+                is_starred = db.execute("SELECT " + dossier_starred("SELECT :root"),
+                                        {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
+            else:
+                if stars is None:
+                    stars = topic_stars(db, actor, topic["id"], context)
+                is_starred = row["id"] in stars
+            if not is_starred:
                 archived += 1
                 continue
             kept_count += 1

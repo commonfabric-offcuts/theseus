@@ -834,13 +834,21 @@ class Conversation:
         return answer
 
     def _view_topic_open_dossiers(self, db, actor, args):
-        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, page_roots
         topic = self._topic(db, actor, args.get("topic_id"))
+        return self._open_dossier_page(db, actor, topic, args)
+
+    def _open_dossier_page(self, db, actor, topic, args, *, tag=None):
+        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, page_roots
+
         limit = min(OPEN_LIST_SIZE, _page_size(args))
+        before = cursor_key(args.get("cursor"))
         context = {}
-        roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
-                                     include_kept=True, context=context)
-        stars = topic_stars(db, actor, topic["id"], context) if roots and topic["kind"] == "topic" else None
+        if tag is not None and topic["kind"] == "conversation":
+            roots, counts = [], {"open": 0, "archived": 0}
+        else:
+            roots, counts, _ = page_roots(db, actor, topic, limit, before,
+                                         include_kept=True, context=context, tag=tag)
+        stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
         items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits, stars=stars)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,

@@ -126,6 +126,14 @@ TAG_NAME_PAGE = 24
 TAG_FOLD_HEADS = 6
 TAG_FOLD_PAGE = 24
 TAG_FOLD_COUNT = 100
+TAGGED_ROOTS_SOURCE = (
+    "target_tags g INDEXED BY target_tags_applied CROSS JOIN messages m ON m.id=g.target_id AND m.topic_id=g.topic_id"
+)
+TAGGED_ROOTS_SCOPE = (
+    " AND g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id=:topic "
+    "AND g.target_kind='dossier' AND g.name_key=:tag AND g.state='applied' "
+    "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)"
+)
 PLACE_NAMES = {"star": "Starred", "starred": "Starred", "archive": "Archived",
                "archived": "Archived", "trash": "Trash"}
 DOSSIER_LIMIT_WORDS = "A dossier holds up to 20 tags. Remove one to add another."
@@ -318,6 +326,23 @@ class DossierTags:
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "key": key, "items": items,
                 "commit_seq": self._commit_seq(db),
                 "next_cursor": items[-1]["seq"] if next_count else None, "next_count": next_count}
+
+    def _view_topic_open_dossiers_by_tag(self, db, actor, args):
+        self._tag_reader(db, actor)
+        topic = self._topic(db, actor, args.get("topic_id"))
+        _, key = _tag_name(args.get("name"))
+        page = self._open_dossier_page(db, actor, topic, args, tag=(topic["workspace_id"], key))
+        return dict(page, key=key)
+
+    def _view_dossier_archive_by_tag(self, db, actor, args):
+        from .archive_projection import archive_page
+
+        self._tag_reader(db, actor)
+        topic = self._topic(db, actor, args.get("topic_id"))
+        _, key = _tag_name(args.get("name"))
+        page = archive_page(db, actor, topic["id"], self.instance_id, args,
+                            keep_starred=topic["kind"] == "topic", tag=(topic["workspace_id"], key))
+        return dict(page, key=key)
 
     def _tag_root(self, db, actor, message_id):
         from .stacks import StackRoots

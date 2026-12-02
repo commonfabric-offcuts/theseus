@@ -694,6 +694,15 @@ NOT_THE_NAMER = {"named": ("ALREADY_NAMED", "This dossier already has a name; a 
                  "no_agent": ("NOT_THE_NAMER", "No agent has replied in this dossier, so it keeps its first line")}
 
 
+def dossier_starred(seed):
+    return ("EXISTS (" + dossier_members(seed)
+            + " SELECT 1 FROM members p CROSS JOIN message_acts s ON s.message_id=p.id"
+            " WHERE s.kind='star' AND s.owner=:actor AND s.topic_id=:topic"
+            " AND s.revision=(SELECT max(b.revision) FROM message_acts b"
+            " WHERE b.message_id=s.message_id AND b.kind='star' AND b.owner=:actor)"
+            " AND json_extract(s.value,'$.starred')=1)")
+
+
 def starred_in(db, actor, topic, roots):
     """{root: [message ids]}: the messages of topic the reader starred and can see, oldest first, by the dossier each is
     in (roots: a StackRoots for the reader). Their own stars only, read through their index, never another reader's."""
