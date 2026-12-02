@@ -111,7 +111,7 @@ const out = new WeakMap();
 // The server refused this page's session, as a restarted server does, before
 // Core read the request.
 export const sessionRefused = error => error instanceof AttemptError && error.status === 401 &&
-  error.details?.error?.code === 'SESSION_REQUIRED';
+  ['SESSION_REQUIRED', 'PERSON_SESSION_REQUIRED'].includes(error.details?.error?.code);
 // Theseus was not reached: the attempt got no answer of Theseus's own (nothing
 // answered, only something in front of it did, or the page stopped waiting:
 // Deadline), or the server refused this page's session. A failure a caller put into words of its own carries the
