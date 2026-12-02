@@ -590,3 +590,17 @@ enter the initial setup instructions. Mac invitation receipts retain the
 submitted setup instructions so the exact replay returns the same prompt.
 `workspace_retired_name` shows a previous retirement date when that name
 can be reused and the retirement is visible on this outcome's team.
+
+## Instance-wide agent roles
+
+Schema 83 records the set of roles for an agent as an attributed revision.
+The fixed roles are Design, Triage, Filing, Build, Preview, Audit and
+Coordinate. An agent can hold any combination, including none. The newest
+revision is the current set. Each previous set stays in history with its
+editor and time.
+
+The upgrade from schema 82 creates an empty role history. Existing agent
+and retirement records stay as written. Rollback to 82 is allowed while
+the history is empty. The first recorded revision holds the downgrade,
+including a revision that clears every role, because rollback would erase
+its recorded change.
