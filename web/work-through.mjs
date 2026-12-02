@@ -885,7 +885,7 @@ export class WorkThroughPage {
   }
 
   visibleBuildSeats() {
-    if (this.openLanes === null) return this.seats.get('build') ?? new Map();
+    if (this.openLanes == null) return this.seats.get('build') ?? new Map();
     const seats = new Map();
     if (this.run.mode === 'live') {
       for (const { piece_id, stage_id, actor_id } of this.openLanes.values()) {
@@ -903,7 +903,7 @@ export class WorkThroughPage {
   }
 
   stationFor(actor) {
-    if (this.run.mode === 'live' && this.openLanes !== null && this.visibleBuildSeats().has(actor)) return 'build';
+    if (this.run.mode === 'live' && this.openLanes != null && this.visibleBuildSeats().has(actor)) return 'build';
     let at = 'asks';
     let latest = -Infinity;
     for (const [station, seats] of this.seats) {
@@ -920,7 +920,7 @@ export class WorkThroughPage {
   }
 
   stationPeople(station) {
-    if (station === 'build' && this.openLanes !== null) return [...this.visibleBuildSeats().keys()];
+    if (station === 'build' && this.openLanes != null) return [...this.visibleBuildSeats().keys()];
     const current = this.tools.stations[station];
     if (current && this.run.mode === 'live') return current.map(holder => holder.actor_id);
     return [...(this.seats.get(station)?.keys() ?? [])];
@@ -928,9 +928,16 @@ export class WorkThroughPage {
 
   stationTally(station, actor) {
     if (this.run.mode !== 'live') return null;
-    if (!actor && this.tools.stations[station]?.length === 1) actor = this.tools.stations[station][0].actor_id;
+    const fromLane = station === 'build' && this.openLanes != null;
+    if (fromLane) {
+      const actors = this.stationPeople(station);
+      if (!actor && actors.length === 1) [actor] = actors;
+      if (!actors.includes(actor)) return null;
+    } else if (!actor && this.tools.stations[station]?.length === 1) {
+      actor = this.tools.stations[station][0].actor_id;
+    }
     const hasActivity = this.tools.commands.has(actor) || this.tools.turns.has(actor);
-    return this.members.has(actor) || hasActivity ? this.tools.tally(station, actor) : null;
+    return this.members.has(actor) || hasActivity ? this.tools.tally(station, actor, { fromLane }) : null;
   }
 
   paint() {

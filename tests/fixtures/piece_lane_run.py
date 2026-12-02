@@ -36,6 +36,7 @@ def main():
                     answer = {'origin': server.origin}
                 elif request['method'] == 'handoff':
                     answer = case.bind(piece, assignment, 'agent-b')
+                    case.add('Queued after the handoff', section='next', size='small')
                 else:
                     raise ValueError(request)
                 print(json.dumps({'id': request['id'], 'answer': answer}), flush=True)

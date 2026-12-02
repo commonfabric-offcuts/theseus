@@ -1,4 +1,5 @@
 import { WorkThroughPage } from '../web/work-through.mjs';
+import { StationTools } from '../web/work-through-tools.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { arcPoint, WorkRun } from '../web/work-through-run.mjs';
@@ -279,6 +280,32 @@ test('live Build seating changes on a handoff without rewriting replay seats', (
   assert.deepEqual(show(), ['relief-coder']);
   page.openLanes.clear();
   assert.deepEqual(show(), []);
+});
+
+test('Build tool credit follows the current lane when it differs from the role roster', () => {
+  const page = Object.create(WorkThroughPage.prototype);
+  page.run = { mode: 'live' };
+  page.openLanes = new Map([['p1', { piece_id: 'p1', stage_id: 'build', actor_id: 'coder' }]]);
+  page.pieceSeats = new Map();
+  page.members = new Map();
+  page.tools = new StationTools();
+  page.tools.stations = {
+    build: [{ actor_id: 'coder', hosted: false }],
+    audit: [{ actor_id: 'relief-coder', hosted: true }],
+  };
+  page.tools.receive([
+    { by: 'tony', writer_id: 'coder' },
+    { by: 'tony', writer_id: 'extra-coder' },
+  ], [{ by: 'relief-coder', kinds: { read: 2 } }], false);
+
+  assert.match(page.stationTally('build')?.detail ?? '', /^1 Theseus command\b/);
+  page.openLanes.get('p1').actor_id = 'relief-coder';
+  assert.equal(page.stationTally('build')?.detail, '2 tool calls last turn · 2 reads');
+  assert.equal(page.stationTally('build', 'coder'), null);
+  page.openLanes.set('p2', { piece_id: 'p2', stage_id: 'build', actor_id: 'extra-coder' });
+  assert.equal(page.stationTally('build'), null);
+  assert.match(page.stationTally('build', 'extra-coder')?.detail ?? '', /^1 Theseus command\b/);
+  assert.equal(page.stationTally('audit')?.detail, '2 tool calls last turn · 2 reads');
 });
 
 

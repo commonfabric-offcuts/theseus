@@ -70,10 +70,14 @@ export class StationTools {
     }
   }
 
-  tally(station, actor) {
+  tally(station, actor, { fromLane = false } = {}) {
     const holders = this.stations[station] ?? [];
-    const seat = actor ? holders.find(holder => holder.actor_id === actor)
+    let seat = actor ? holders.find(holder => holder.actor_id === actor)
       : holders.length === 1 ? holders[0] : null;
+    if (!seat && actor && fromLane) {
+      seat = Object.values(this.stations).flat().find(holder => holder.actor_id === actor)
+        ?? { actor_id: actor, hosted: this.turns.has(actor) };
+    }
     if (!seat) return null;
     if (!seat.hosted) {
       const count = this.commands.get(seat.actor_id) ?? 0;
