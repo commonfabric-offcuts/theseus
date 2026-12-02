@@ -33398,6 +33398,62 @@
    "check": {
     "python": "test_agent_role_migration_292.py"
    }
+  },
+  {
+   "item": 293,
+   "act": "Only an agent's recorded owner can save its roles or read their history.",
+   "break": [
+    [
+     "aim_next/agent_roles.py",
+     "if recorded_agent_owner(db, agent) != actor:",
+     "if False:"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_roles_293.py"
+   }
+  },
+  {
+   "item": 293,
+   "act": "A role selects one enabled agent only when it has exactly one holder.",
+   "break": [
+    [
+     "aim_next/agent_roles.py",
+     "if len(holders) == 1:",
+     "if holders:"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_roles_293.py"
+   }
+  },
+  {
+   "item": 293,
+   "act": "A hosted agent cannot take or block role routing until its seat is ready.",
+   "break": [
+    [
+     "aim_next/agent_roles.py",
+     "AND (s.id IS NULL OR (s.state='ready' AND s.end_state IS NULL)) AND ",
+     "AND s.end_state IS NULL AND "
+    ]
+   ],
+   "check": {
+    "python": "test_agent_roles_293.py"
+   }
+  },
+  {
+   "item": 293,
+   "act": "An agent cannot gain authority over another agent's roles by inviting it.",
+   "break": [
+    [
+     "aim_next/agent_roles.py",
+     "inviter.id=i.inviter_id AND inviter.kind='human'",
+     "inviter.id=i.inviter_id"
+    ]
+   ],
+   "check": {
+    "python": "test_agent_roles_293.py"
+   }
   }
  ]
 }
