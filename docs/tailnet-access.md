@@ -29,6 +29,12 @@ the session cookie. Browsers send host-only cookies to HTTPS ports on the same
 hostname. A separate port beside a different application on that host still
 shares the cookie boundary.
 
+The people API checks both the cookie and the bearer for each read and write.
+The PDF form carries its bearer in the form and still needs the same cookie.
+The verified actor is used for bootstrap, views, commands, agent invitations,
+attachments and phone check. Shared reads are keyed by actor and session.
+Health, Releases and the tools list retain their instance-wide scope in 1a.
+
 When the people listener is ready, select a separate loopback port and a
 tailnet HTTPS port. Keep each existing Serve route in place. Use the HTTPS
 port in the origin when it differs from 443.

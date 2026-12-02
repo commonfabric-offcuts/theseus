@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import http.client
+import json
+import socket
+from threading import Event
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from aim_next import Store
+from aim_next.people_http import COOKIE_NAME, bearer
+import test_people_http_352 as fixtures
+import test_store as storage_fixtures
+
+
+class PeopleIdentityCase(unittest.TestCase):
+    setUp = fixtures.PeopleHTTPCase.setUp
+    call = fixtures.PeopleHTTPCase.call
+    request = fixtures.PeopleHTTPCase.request
+    stop = fixtures.PeopleHTTPCase.stop
+    sql = storage_fixtures.StoreCase.sql
+    seed_session = fixtures.PeopleHTTPCase.seed_session
+    command = storage_fixtures.StoreCase.command
+
+    def signed(self, actor, seed):
+        token = self.seed_session(actor, seed)
+        return dict(cookie=token, authorization=bearer(self.people.people_bearer_key, token.partition('.')[0]))
+
+    def view(self, name, args, **session):
+        status, _, raw = self.call('/api/view', payload={'name': name, 'args': args}, **session)
+        self.assertEqual(status, 200, raw)
+        return json.loads(raw)
+
+    def envelope(self, kind, operation, args, target=None, expected=None):
+        return {'v': 1, 'instance_id': self.store.instance_id, 'kind': kind, 'operation_id': operation,
+                'args': args, 'target': target or {}, 'expected': dict(expected or {}, authority=dict(self.pin))}
+
+    def post(self, value, **session):
+        status, _, raw = self.call('/api/command', payload=value, **session)
+        self.assertEqual(status, 200, raw)
+        return json.loads(raw)
+
+    def raw_post(self, path, data, content_type, session, extras=None, *, form=False):
+        headers = {'Host': fixtures.HOST, 'Origin': fixtures.ORIGIN, 'Content-Type': content_type,
+                   'Cookie': f'{COOKIE_NAME}={session["cookie"]}', **(extras or {})}
+        if not form:
+            headers['Authorization'] = 'Bearer ' + session['authorization']
+        conn = http.client.HTTPConnection(*self.people.server_address, timeout=3)
+        try:
+            conn.request('POST', path, data, headers)
+            response = conn.getresponse()
+            return response.status, response.read()
+        finally:
+            conn.close()
+
+    def test_only_the_cookie_and_its_own_bearer_bind_a_person(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
+        for session in ({'cookie': alice['cookie']}, {'authorization': alice['authorization']},
+                        dict(alice, authorization=bob['authorization']), dict(alice, authorization='fixture-session'),
+                        dict(alice, extra=[('Authorization', 'Bearer ' + alice['authorization'])])):
+            self.assertEqual(self.call('/api/bootstrap', **session)[0], 401)
+            self.assertEqual(self.call('/api/view', payload={'name': 'capabilities', 'args': {}}, **session)[0], 401)
+        for name, session in (('alice', alice), ('bob', bob)):
+            status, _, raw = self.call('/api/bootstrap', **session)
+            self.assertEqual(status, 200, raw)
+            self.assertEqual(json.loads(raw)['actor'], name)
+        self.store.sign_out_person(alice['cookie'])
+        self.assertEqual(self.call('/api/bootstrap', **alice)[0], 401)
+        self.assertEqual(self.call('/api/bootstrap', **bob)[0], 200)
+
+    def test_core_session_refusal_uses_the_http_renewal_path(self):
+        alice = self.signed('alice', 10)
+        refused = {'recorded': False, 'error': {'code': 'PERSON_SESSION_REQUIRED'}}
+        with patch.object(Store, 'view', return_value=refused):
+            for path, body in (('/api/bootstrap', None), ('/api/view', {'name': 'capabilities', 'args': {}})):
+                status, _, raw = self.call(path, payload=body, **alice)
+                self.assertEqual((status, json.loads(raw)['error']['code']), (401, 'PERSON_SESSION_REQUIRED'))
+        value = self.envelope('workspace.create', 'spent-session', {'id': 'never', 'title': 'Never'})
+        with patch.object(Store, 'command', return_value=refused):
+            self.assertEqual(self.call('/api/command', payload=value, **alice)[0], 401)
+
+    def test_authenticating_a_command_does_not_wait_on_the_view_lane(self):
+        alice = self.signed('alice', 10)
+        admission = self.people.read_admission
+        ticket = admission.acquire('foreground', admission.clock() + 3, lambda: False)
+        try:
+            value = self.envelope('workspace.create', 'write-with-busy-read-lane', {'id': 'independent', 'title': 'Independent'})
+            try:
+                self.assertEqual(self.post(value, **alice)['status'], 'committed')
+            except socket.timeout:
+                self.fail('The command waited on the occupied view lane')
+        finally:
+            admission.release(ticket)
+
+    def test_concurrent_views_do_not_share_another_persons_result(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
+        self.assertEqual(self.command('workspace.create', {'id': 'alice-room', 'title': 'Alice only'}, actor='alice')['status'], 'committed')
+        admission = self.people.read_admission
+        waiting = [Event(), Event()]
+        queued = []
+        core_view = Store.view
+
+        def observe(event):
+            if event['event'] == 'queued':
+                waiting[len(queued)].set()
+                queued.append(event['request_id'])
+
+        def scoped_view(store, actor, name, args):
+            if name == 'workspace':
+                self.assertEqual(store.person_actor, actor)
+            return core_view(store, actor, name, args)
+
+        admission.observer = observe
+        ticket = admission.acquire('foreground', admission.clock() + 3)
+        with patch.object(Store, 'view', scoped_view), ThreadPoolExecutor(max_workers=2) as pool:
+            try:
+                request = {'workspace_id': 'alice-room'}
+                first = pool.submit(self.view, 'workspace', request, **alice)
+                self.assertTrue(waiting[0].wait(1))
+                second = pool.submit(self.view, 'workspace', request, **bob)
+                self.assertTrue(waiting[1].wait(1), 'The second person was joined to the first person’s queued read')
+            finally:
+                admission.release(ticket)
+            self.assertEqual(first.result(timeout=3)['workspace']['title'], 'Alice only')
+            self.assertEqual(second.result(timeout=3)['error']['code'], 'FORBIDDEN')
+
+    def test_command_invitation_and_phone_check_keep_the_signed_in_actor(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
+        result = self.post(self.envelope('workspace.create', 'make-space', {'id': 'owned-by-alice', 'title': 'Alice'}), **alice)
+        self.assertEqual(result['status'], 'committed', result)
+        self.assertEqual(self.sql("SELECT owner_id FROM workspaces WHERE id='owned-by-alice'"), [('alice',)])
+        forged = self.envelope('workspace.create', 'actor-override', {'id': 'override', 'title': 'No'})
+        self.assertEqual(self.call('/api/command', payload={**forged, 'actor': 'owner'}, **alice)[0], 400)
+        sign_ins = self.path.parent / 'test-sign-ins'
+        sign_ins.mkdir(mode=0o700)
+        self.people.sign_in_folder = sign_ins
+        revision = self.view('workspace', {'workspace_id': 'owned-by-alice'}, **alice)['workspace']['version']
+        args = {'name': 'Fixture Helper', 'harness': 'codex'}
+        invite = self.envelope('workspace.agent_invite', 'invited-by-alice', args,
+                               {'workspace_id': 'owned-by-alice'}, {'workspace_revision': revision})
+        invited = self.post(invite, **alice)
+        self.assertEqual(invited['status'], 'committed', invited)
+        self.assertEqual(self.sql('SELECT inviter_id FROM agent_invitations'), [('alice',)])
+        denied = self.post(invite, **bob)
+        self.assertEqual(denied['error']['code'], 'FORBIDDEN')
+        status, _, html = self.call('/?phone-check=' + fixtures.TOPIC, cookie=alice['cookie'])
+        self.assertEqual(status, 200)
+        self.assertIn(alice['authorization'].encode(), html)
+        self.assertEqual(json.loads(self.call('/api/bootstrap', **alice)[2])['actor'], 'alice')
+
+    def test_binary_upload_read_and_pdf_form_require_the_same_session(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
+        data = b'fixture data'
+        digest = hashlib.sha256(data).hexdigest()
+        target = {'media_id': 'personal-file'}
+        opened = self.envelope('media.begin', 'begin-file', {'name': 'fixture.txt', 'content_type': 'text/plain',
+                               'size_bytes': len(data), 'sha256': digest, 'publish_operation_id': 'file-publication'},
+                               target, {'media_revision': 0})
+        started = self.post(opened, **alice)
+        self.assertEqual(started['status'], 'committed', started)
+        publish = self.envelope('media.publish', 'file-publication', {}, target, {'media_revision': 1})
+        header = {'X-AIM-Command': json.dumps(publish)}
+        mismatch = dict(alice, authorization=bob['authorization'])
+        status, _ = self.raw_post('/api/media/upload', data, 'application/octet-stream', mismatch, header)
+        self.assertEqual(status, 401)
+        status, receipt = self.raw_post('/api/media/upload', data, 'application/octet-stream', alice, header)
+        self.assertEqual(status, 200, receipt)
+        self.assertEqual(json.loads(receipt)['status'], 'committed', receipt)
+        self.assertEqual(self.call('/api/media/read', payload=target, **alice)[2], data)
+        self.assertEqual(self.call('/api/media/read', payload=target, **bob)[0], 403)
+        form = {'instance_id': self.store.instance_id, 'media_id': 'personal-file', 'message_id': fixtures.MESSAGE,
+                'sha256': digest, 'token': alice['authorization']}
+        path, content = '/api/media/pdf-preview', 'application/x-www-form-urlencoded'
+        self.assertEqual(self.raw_post(path, urlencode(form).encode(), content, bob, form=True)[0], 401)
+        # A matching form reaches the person-scoped media read. This fixture has no attached PDF.
+        self.assertEqual(self.raw_post(path, urlencode(form).encode(), content, alice, form=True)[0], 403)
+
+    def test_instance_wide_phase_1a_views_are_named_exceptions(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
+        team = self.command('workspace.create', {'id': 'shared-room', 'title': 'Shared room', 'team': ['bob']}, actor='alice')
+        self.assertEqual(team['status'], 'committed', team)
+        for view, args in (('health', {}), ('releases', {}), ('tools', {'workspace_id': 'shared-room'})):
+            for session in (alice, bob):
+                answer = self.view(view, args, **session)
+                self.assertNotIn('error', answer, (view, answer))
