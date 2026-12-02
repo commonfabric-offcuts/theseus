@@ -66,6 +66,18 @@ piece, topic and round. Review uses the time the round ended and reports
 the outcome as `held` (including sent back) or `approved`. Release uses
 the time Core recorded it and includes `release` and `deployed_ms`.
 
+With `include_lanes: true`, stage events also carry the lane bound when that
+entry or Review decision was recorded, when known. An initial lane bound in
+the piece-start command counts from the first entry. A hand-off counts from
+the next recorded entry or decision. Older hand-offs carry event credit
+when the retained receipts can identify their order in a bounded read.
+The `open_lanes.items` page gives `piece_id`, `stage_id` and `actor_id`
+for each open item piece. An unassigned lane has a null `actor_id`.
+Pass `open_lanes.after` as `lane_after` to continue the snapshot independently
+of the event cursor. The reader only combines
+lane pages from the same `commit_seq`. The run uses the current assignment
+for the live Build trays and the recorded lane when replaying a stage.
+
 Core verifies outcome access on each read. Cursors are scoped to the
 reader, outcome and authority. Item, stage and release records each
 keep their existing sequence. Core merges the next records in timestamp
