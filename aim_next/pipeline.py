@@ -25,6 +25,7 @@ import re
 import sqlite3
 import uuid
 
+from . import delegation
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _prefix
 from .delivery import _now_ms
 from . import outcome_rules, owner_signal, pipeline_state
@@ -523,8 +524,9 @@ class Pipeline(PieceFreezes):
         return version
 
     def _event(self, db, workspace_id, number, kind, actor, payload, ms=None):
-        cursor = db.execute("INSERT INTO pipeline_events(workspace_id,number,kind,by,ms,payload) VALUES (?,?,?,?,?,?)",
-                            (workspace_id, number, kind, actor, _now_ms() if ms is None else ms, _json(payload)))
+        cursor = db.execute("INSERT INTO pipeline_events(workspace_id,number,kind,by,ms,payload,writer_id) VALUES (?,?,?,?,?,?,?)",
+                            (workspace_id, number, kind, actor, _now_ms() if ms is None else ms, _json(payload),
+                             delegation.writer_for(actor)))
         return cursor.lastrowid
 
     def _touch_item(self, db, workspace_id, number):
@@ -542,6 +544,7 @@ class Pipeline(PieceFreezes):
         if len(sources) > 256:
             raise Refusal("INVALID_ARGUMENT", "At most 256 sources at once")
         rows = []
+        writer = delegation.writer_for(actor)
         for source in sources:
             if not isinstance(source, dict) or len(source) != 1:
                 raise Refusal("INVALID_ARGUMENT", "A source is {message_id}, {message_seq}, {memory_item_id} or {note}")
@@ -553,6 +556,8 @@ class Pipeline(PieceFreezes):
                     raise Refusal("FORBIDDEN", "No readable source")
                 source = {"message_id": row[0]}
             if "message_id" in source:
+                if writer is not None:
+                    delegation.public_message(self, db, writer, delegation.current_act.get().workspace, source["message_id"])
                 message = self._message_access(db, actor, source["message_id"])
                 # The whole outcome reads the pipeline: an agent's whisper is never where an item came from, and a
                 # person's shows to anyone outside it as a message they cannot open (_sources_view).
@@ -563,7 +568,14 @@ class Pipeline(PieceFreezes):
                 if item is None:
                     raise Refusal("FORBIDDEN", "No readable source")
                 try:
-                    self._memory_scope(db, actor, {"kind": item["scope_kind"], "id": item["scope_id"]})
+                    scope = {"kind": item["scope_kind"], "id": item["scope_id"]}
+                    self._memory_scope(db, actor, scope)
+                    if writer is not None:
+                        self._memory_scope(db, writer, scope)
+                        workspace = delegation.current_act.get().workspace
+                        if not (scope == {"kind": "workspace", "id": workspace}
+                                or scope["kind"] == "topic" and self._topic(db, writer, scope["id"])["workspace_id"] == workspace):
+                            raise Refusal("FORBIDDEN", "The source belongs outside the delegated outcome")
                 except Refusal:
                     raise Refusal("FORBIDDEN", "No readable source")
                 rows.append((None, item["id"], None, None))
@@ -1111,8 +1123,9 @@ class Pipeline(PieceFreezes):
         """Opens a piece's entry in a stage; one that waits on the owner keeps the ask that entered it."""
         ask = _identifier(ask, "ask_message_id") if ask is not None and stage["gate"].get("owner") else None
         self._entry_write(db, piece["workspace_id"],
-                          "INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,size,entered_ms,entered_by,ask_message_id,note) "
-                          "VALUES (?,?,?,?,?,?,?,?,?)", (piece["id"], piece["workspace_id"], stage["stage_id"], round_number, size, ms, actor, ask, note))
+                          "INSERT INTO pipeline_stage_entries(piece_id,workspace_id,stage_id,round,size,entered_ms,entered_by,ask_message_id,note,writer_id) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?)", (piece["id"], piece["workspace_id"], stage["stage_id"], round_number, size, ms,
+                                                          actor, ask, note, delegation.writer_for(actor)))
         if ask is not None:
             source = db.execute("SELECT m.topic_id,w.owner_id FROM messages m JOIN topics t ON t.id=m.topic_id "
                                 "JOIN workspaces w ON w.id=t.workspace_id WHERE m.id=?", (ask,)).fetchone()
@@ -1463,7 +1476,8 @@ class Pipeline(PieceFreezes):
             return {"stage_id": entry["stage_id"], "name": outcome_rules.stage_name(stage["name"], stage["rounds"], entry["round"]),
                     "round": entry["round"], "entered_ms": entry["entered_ms"], "entered_by": entry["entered_by"],
                     "left_ms": entry["left_ms"], "left_outcome": "set aside" if aside else entry["left_outcome"], "left_note": entry["left_note"],
-                    "note": entry["note"], "progress": _loads(entry["progress"], None)}
+                    "note": entry["note"], "progress": _loads(entry["progress"], None),
+                    **({"writer_id": entry["writer_id"]} if entry["writer_id"] is not None else {})}
         current = next((entry for entry in entries if entry["left_ms"] is None), None)
         members = self._members(db, piece["id"])
         view = {"id": piece["id"], "kind": piece["kind"], "release_number": piece["release_number"],
@@ -1568,7 +1582,8 @@ class Pipeline(PieceFreezes):
                 "from_section": (payload.get("before") or {}).get("section"), "undo_of": payload.get("undo_of"),
                 "progress": payload.get("progress"), "because": because if because and because["readable"] else None,
                 "go_ahead": payload.get("go_ahead"), "set_aside": payload.get("set_aside"),
-                "set_aside_stays": payload.get("set_aside_stays")}
+                "set_aside_stays": payload.get("set_aside_stays"),
+                **({"writer_id": row["writer_id"]} if row["writer_id"] is not None else {})}
 
     def _because_view(self, db, actor, message_id):
         """The message a move was made on, as the reader may see it: where it is, or only that they cannot open it."""
@@ -1586,6 +1601,8 @@ class Pipeline(PieceFreezes):
         """One event of an item's record; a move names the message it was made on only to a reader who can open it."""
         payload = json.loads(event["payload"])
         view = dict(kind=event["kind"], by=event["by"], ms=event["ms"], seq=event["seq"], payload=payload)
+        if event["writer_id"] is not None:
+            view["writer_id"] = event["writer_id"]
         because = self._because_view(db, actor, payload.get("because_message_id"))
         if because is not None:
             view["because"] = because

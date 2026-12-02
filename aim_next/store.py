@@ -466,23 +466,26 @@ class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerf
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
             writer = None
-            workspace = None
+            act = None
             if "for_actor" in envelope:
-                if not delegation.ENABLED or preflight is not None or effect is not None:
+                if not delegation.enabled() or preflight is not None or effect is not None:
                     raise Refusal('DELEGATION_DISABLED', 'Delegated commands are unavailable', recorded=False)
                 writer, actor = actor, envelope['for_actor']
+            delegation.check_identity(db, writer, actor, envelope)
+            stored_op = delegation.storage_id(writer, op_id)
             previous = db.execute("SELECT fingerprint,outcome,writer_id FROM operations WHERE actor_id=? AND id=?",
-                                  (actor, op_id)).fetchone()
+                                  (actor, stored_op)).fetchone()
+            if writer is not None and previous is None:
+                act = self._delegation_scope(db, writer, actor, envelope)
             if previous is not None:
                 if previous["fingerprint"] != fingerprint or previous["writer_id"] != writer:
                     raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This operation already names different content")
                 db.rollback()
                 hold.released()
                 return json.loads(previous["outcome"])
-            if writer is not None:
-                workspace = self._delegation_scope(db, writer, actor, envelope)
-            self._check_send_reservation(db, actor, envelope)
-            self._check_media_reservation(db, actor, envelope)
+            self._check_send_reservation(db, actor, envelope, delegated=act)
+            if writer is None:
+                self._check_media_reservation(db, actor, envelope)
             if preflight is not None:
                 value = preflight(db, actor, envelope)
                 db.rollback()
@@ -493,7 +496,7 @@ class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerf
                 if handler is None:
                     raise Refusal("UNKNOWN_COMMAND", "Unsupported command kind")
                 since = db.execute("SELECT coalesce(max(seq),0) FROM changes").fetchone()[0]
-                token = delegation.current_act.set((writer, actor, workspace) if writer is not None else None)
+                token = delegation.current_act.set(act)
                 try:
                     result, affected = (effect if effect is not None else handler)(db, actor, envelope)
                 finally:
@@ -511,7 +514,9 @@ class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerf
             now = _delivery._now_ms()
             self._sign_of_life(db, writer or actor, now)
             self._health_acted(db, writer or actor, now)
-            record_operation(db, actor, op_id, fingerprint, kind, receipt, now, writer=writer)
+            record_operation(db, actor, stored_op, fingerprint, kind, receipt, now, writer=writer)
+            if act is not None:
+                delegation.record(db, act, op_id)
             # What is red may have changed with this act (health.py); the last step before the commit.
             self._health_commit(db, now)
             db.commit()
@@ -561,14 +566,21 @@ class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerf
                 from .dossier_positions import FORMAT
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
-                        "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind}
+                        "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind, **({"delegated_acts": True} if delegation.enabled() else {})}
             if view_name == "operation":
                 op_id = _identifier(args.get("operation_id"), "operation_id")
                 expected = args.get('expected_fingerprint')
                 if 'expected_fingerprint' in args and (type(expected) is not str or len(expected) != 64
                                                        or any(char not in '0123456789abcdef' for char in expected)):
                     raise Refusal('INVALID_ARGUMENT', 'Use an exact saved-request fingerprint')
-                row = db.execute("SELECT outcome,fingerprint FROM operations WHERE actor_id=? AND id=?", (actor, op_id)).fetchone()
+                if 'for_actor' in args or 'for_workspace' in args:
+                    principal = _identifier(args.get('for_actor'), 'for_actor')
+                    workspace = _identifier(args.get('for_workspace'), 'for_workspace')
+                    if expected is None:
+                        raise Refusal('INVALID_ARGUMENT', 'Use the fingerprint of the writer’s exact saved operation')
+                    row = delegation.recover(db, actor, principal, workspace, op_id)
+                else:
+                    row = db.execute("SELECT outcome,fingerprint FROM operations WHERE actor_id=? AND id=?", (actor, op_id)).fetchone()
                 if row is not None and expected is not None and row['fingerprint'] != expected:
                     raise Refusal('OPERATION_PAYLOAD_MISMATCH', 'This operation already names different content')
                 return json.loads(row['outcome']) if row else {"instance_id": self.instance_id, "operation_id": op_id,

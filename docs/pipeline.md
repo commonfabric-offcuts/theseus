@@ -198,6 +198,13 @@ menu item has, docs/links.md "A message's menu"). Only the owner gives a stage t
 it off, or removes a stage that waits on it (`FORBIDDEN`); a retired stage keeps
 the word it had.
 
+Delegation can file, edit, source and move items, start and move pieces,
+enter and note stages, finish pieces, and combine them. The event's `by` and
+entry's `entered_by` are the person credited. Delegated events and new
+entries also record the agent's `writer_id`. A later edit of an entry keeps
+its original writer and records the edit in the operation journal.
+Pipeline settings and freeze attestations retain their direct-actor paths.
+
 ### Setting a piece aside
 
 Work that misses lands, or goes to Later while its spec or tests are rethought.
