@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from aim_next.retirements import LEGACY_ROSTER_END, _roster_prefix
+from aim_next.retirements import LEGACY_ROSTER_END, MESSAGE_OUTCOMES_PREFIX, _roster_prefix
 import test_retirement_undo_287 as base
 
 
@@ -90,6 +90,51 @@ class RetiredReads(unittest.TestCase):
         self.assertEqual({item['actor_id']: item['history'] for item in summary['items']},
                          {actor: historic, replacement: None, 'owner': None})
         self.assertNotIn(actor, [item['id'] for item in self.store.view('owner', 'actors', {})['items']])
+
+    def test_handed_count_survives_the_successors_retirement_and_undo(self):
+        first = self.invite(name='Original reviewer')
+        successor = self.invite(name='Next reviewer')
+        message = self.post('Work still waiting', intent='tell', addressees=[first])
+        initial = self.committed(self.handoff(first, successor=successor))
+        self.now = initial['undo_until_ms']
+        self.assertEqual(self.finalize(initial['retirement_id'])['deliveries'], 1)
+        self.assertEqual(self.sql("SELECT json_extract(value,'$[1]') FROM metadata WHERE key=?",
+                                  (MESSAGE_OUTCOMES_PREFIX + initial['retirement_id'] + ':w1',)), [(1,)])
+        self.assertEqual(self.sql('SELECT state FROM deliveries WHERE message_id=? AND recipient_id=?',
+                                  (message, successor)), [('pending',)])
+
+        def first_summary():
+            return next(row['waiting_messages'] for row in self.roster()['items'] if row['actor_id'] == first)
+
+        handed = {'held': 0, 'handed': 1, 'closed': 0, 'successor': 'Next reviewer'}
+        self.assertEqual(first_summary(), handed)
+        second = self.retire(successor)
+        hidden = dict(handed, successor=None)
+        self.assertEqual(first_summary(), hidden)
+        self.committed(self.undo(second['retirement_id']))
+        self.assertEqual(first_summary(), handed)
+
+        second = self.retire(successor)
+        self.now = second['undo_until_ms']
+        self.finalize(second['retirement_id'])
+        self.assertEqual(first_summary(), hidden)
+
+    def test_legacy_handoff_is_preserved_before_a_successor_retires(self):
+        first = self.invite(name='Legacy reviewer')
+        successor = self.invite(name='Their successor')
+        self.post('Original work', intent='tell', addressees=[first])
+        initial = self.committed(self.handoff(first, successor=successor))
+        self.now = initial['undo_until_ms']
+        self.finalize(initial['retirement_id'])
+        key = MESSAGE_OUTCOMES_PREFIX + initial['retirement_id']
+        self.sql('DELETE FROM metadata WHERE key IN (?,?)', (key, key + ':w1'))
+
+        old, = self.roster()['items']
+        self.assertEqual(old['waiting_messages']['handed'], 1)
+        second = self.retire(successor)
+        self.committed(self.undo(second['retirement_id']))
+        restored, = self.roster()['items']
+        self.assertEqual(restored['waiting_messages'], old['waiting_messages'])
 
     def test_roster_is_scoped_paged_and_cleared_on_undo(self):
         first = self.invite(name='First reviewer')

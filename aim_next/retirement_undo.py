@@ -379,6 +379,7 @@ class RetirementUndo(RetirementHandoff):
                                   (successor, retirement['id'])).fetchall()
                 delivered = self._open_retirement_deliveries(db, rows, now, restore=False)
         counts = self._finalize_retired_asks_and_lanes(db, retirement)
+        self._record_retired_message_counts(db, retirement)
         self._finish_retirement_hold(db, retirement, hold, 'finalized')
         self._bump_retired_roster(db, hold['snapshot'].get('roster_workspaces', ()))
         return dict(counts, deliveries=delivered)

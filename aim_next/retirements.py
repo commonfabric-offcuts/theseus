@@ -2,10 +2,11 @@ from __future__ import annotations
 
 """Durable retirement and settlement of the agent's instance-wide work."""
 
+import json
 import uuid
 
 from . import owner_signal
-from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size, _prefix, organises
+from .contract import READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .delivery import _now_ms
 from .removal import ACTIVE
 from .retirement_undo import FINALIZED_AGENT, HOLDING_PREFIX, STATE_PREFIX, RetirementUndo, held_retirement, retirement_state
@@ -39,6 +40,7 @@ LEGACY_ROSTER_END = 'retirement_roster_legacy_end.v1'
 LEGACY_ROSTER_SCAN = 32
 ACTOR_LABEL_REVISION = 'retirement_actor_label.v1:'
 TOPIC_LABEL_REVISION = 'retirement_topic_label.v1:'
+MESSAGE_OUTCOMES_PREFIX = 'retirement_message_outcomes.v1:'
 
 
 def _roster_prefix(workspace):
@@ -181,22 +183,39 @@ class Retirements(RetirementUndo):
                 result['undo'] = {'retirement_id': row['id'], 'remaining_ms': remaining}
         return result
 
-    def _retired_message_summary(self, db, workspace, retirement, holding):
-        # The retired-state index reaches only deliveries closed by retirement.
-        # Team can count public messages from its own outcome. A private
-        # message, receipt or another outcome's work stays out of this view.
-        total, handed = db.execute(
-            "SELECT count(*),count(copy.id) FROM deliveries d INDEXED BY recipient_deliveries "
+    def _retired_message_counts(self, db, retirement, workspace=None):
+        # Only ordinary public deliveries enter the summary. The recipient
+        # index narrows this to work settled by the specified retirement.
+        in_workspace = 'AND t.workspace_id=:workspace ' if workspace is not None else ''
+        return db.execute(
+            "SELECT t.workspace_id,count(*),count(copy.id) FROM deliveries d INDEXED BY recipient_deliveries "
             "JOIN messages m ON m.id=d.message_id JOIN topics t ON t.id=m.topic_id "
             "LEFT JOIN deliveries copy INDEXED BY ordinary_message_delivery "
             "ON copy.answer_id IS NULL AND copy.message_id=d.message_id AND copy.revision=d.revision "
             "AND copy.recipient_id=:successor AND copy.retirement_id=:retirement "
             "AND copy.state IN ('pending','held','acknowledged') "
             "WHERE d.recipient_id=:agent AND d.state IN ('retired_pending','retired_held') "
-            "AND d.retirement_id=:retirement AND t.workspace_id=:workspace AND m.private_to IS NULL "
-            "AND d.request_id IS NULL AND d.answer_id IS NULL AND d.retraction_id IS NULL",
+            "AND d.retirement_id=:retirement AND m.private_to IS NULL "
+            "AND d.request_id IS NULL AND d.answer_id IS NULL AND d.retraction_id IS NULL "
+            + in_workspace + "GROUP BY t.workspace_id",
             {'agent': retirement['actor_id'], 'retirement': retirement['id'],
-             'successor': retirement['handoff_to'], 'workspace': workspace}).fetchone()
+             'successor': retirement['handoff_to'], 'workspace': workspace})
+
+    def _record_retired_message_counts(self, db, retirement):
+        key = MESSAGE_OUTCOMES_PREFIX + retirement['id']
+        counts = [(key + ':' + workspace, _json((total, handed)))
+                  for workspace, total, handed in self._retired_message_counts(db, retirement)]
+        # The default marks a finalized receipt even for outcomes without work.
+        db.executemany('INSERT INTO metadata(key,value) VALUES (?,?)', [(key, '[0,0]'), *counts])
+
+    def _retired_message_summary(self, db, workspace, retirement, holding):
+        key = MESSAGE_OUTCOMES_PREFIX + retirement['id']
+        saved = db.execute('SELECT value FROM metadata WHERE key IN (?,?) ORDER BY key DESC LIMIT 1',
+                           (key, key + ':' + workspace)).fetchone()
+        if saved is None:
+            _, total, handed = next(self._retired_message_counts(db, retirement, workspace), (workspace, 0, 0))
+        else:
+            total, handed = json.loads(saved['value'])
         if holding:
             return {'held': total, 'handed': 0, 'closed': 0, 'successor': None}
         name = None
@@ -295,6 +314,17 @@ class Retirements(RetirementUndo):
         return len(rows)
 
     def _retire_deliveries(self, db, agent, retirement_id):
+        # Older finalized retirements may only have their original copy link.
+        # Preserve what can still be read before this retirement replaces it.
+        previous = db.execute(
+            "SELECT DISTINCT r.id,r.actor_id,r.handoff_to FROM deliveries copy INDEXED BY recipient_deliveries "
+            "JOIN retirements r ON r.id=copy.retirement_id AND r.handoff_to=copy.recipient_id "
+            "WHERE copy.recipient_id=? AND copy.state IN ('pending','held') "
+            "AND EXISTS (SELECT 1 FROM delivery_groups g WHERE g.id=copy.group_id AND g.active=1) "
+            "AND NOT EXISTS (SELECT 1 FROM metadata k WHERE k.key=?||r.id)",
+            (agent, MESSAGE_OUTCOMES_PREFIX)).fetchall()
+        for earlier in previous:
+            self._record_retired_message_counts(db, earlier)
         # An inactive subscription already closed its work. Keep its history
         # outside this retirement, and keep the flags of original groups so
         # restoring marked deliveries does not revive a cancelled subscription.

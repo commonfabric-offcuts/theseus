@@ -579,8 +579,11 @@ display names, and retirement times. Retirement records retain the teams
 that could see the agent at retirement. An older record can use its
 original invitation outcome. Cards count the public waiting messages in
 that outcome by where the retirement left them and show whether the display
-name is available for reuse. Readers of an old message see its original
-author's name with `(retired)` while that identity is retired.
+name is available for reuse. Core records the closed and handed-on counts
+when the Undo minute ends. A successor's retirement or Undo leaves those
+counts intact. The card names a successor only while that actor is a member
+of the outcome. Readers of an old message see its original author's name
+with `(retired)` while that identity is retired.
 
 The Team Retire sheet checks `agent_retirement_preview` before offering the
 recorded owner a successor or Close option. The preview counts requests and
