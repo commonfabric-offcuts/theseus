@@ -59,6 +59,7 @@ from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS
 from . import owner_signal, runner_faults
+from .agent_roles import roles_in_mask
 
 
 # Attempts that got through: a notice in the agent's chat, an earlier one leading there, the agent
@@ -924,7 +925,8 @@ class Health:
             if prior_fault is not None:
                 runner['prior']['fault'] = prior_fault
         agents = []
-        rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms "
+        rows = db.execute("SELECT a.id,a.name,s.recipient_id IS NOT NULL AS scheduled,s.next_due_ms,f.reached_ms,f.failed_ms,s.claim_until_ms, "
+                          "coalesce((SELECT role_mask FROM agent_role_versions WHERE actor_id=a.id ORDER BY version DESC LIMIT 1),0) AS role_mask "
                           "FROM actors a LEFT JOIN recipient_schedule s ON s.recipient_id=a.id LEFT JOIN wake_facts f ON f.recipient_id=a.id "
                           "WHERE a.kind='agent' AND a.enabled=1 AND NOT " + ACTOR_SEAT_ENDED + " ORDER BY a.id LIMIT ?",
                           (AGENT_LIMIT,)).fetchall()
@@ -937,7 +939,8 @@ class Health:
                 "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
                 "JOIN messages m ON m.id=d.message_id LEFT JOIN answer_receipts ar ON ar.id=d.answer_id WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0"
                 + ("" if row["id"] == actor else " AND " + READ_BY), (row["id"],) if row["id"] == actor else (row["id"], actor)).fetchone()
-            item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting, "waiting_since_ms": oldest}
+            item = {"actor_id": row["id"], "name": row["name"], "route": route, "waiting": waiting,
+                    "waiting_since_ms": oldest, "roles": roles_in_mask(row["role_mask"])}
             observation = wake_diagnostics.health(db, row['id'], now)
             if observation is not None:
                 item['wake_read'] = observation

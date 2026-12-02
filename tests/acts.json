@@ -33514,6 +33514,20 @@
    "act": "Queue wakes ignore saved pins outside the current runner's hosted routes.",
    "break": [["aim_next/queue_wake.py", "return actor in routes and _has_hosted_route(store, db, actor)", "return _has_hosted_route(store, db, actor)"]],
    "check": {"python": "test_queue_wake.py"}
+  },
+  {
+   "item": 296,
+   "act": "Health paints each agent's recorded roles with their visible labels.",
+   "break": [
+    [
+     "web/health.mjs",
+     "if (line.roles?.length) summary.append(' ', roleChips(this.doc, line.roles));",
+     "if (false) summary.append(' ', roleChips(this.doc, line.roles));"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_health.test.mjs"
+   }
   }
  ]
 }
