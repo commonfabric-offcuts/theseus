@@ -729,7 +729,7 @@ def current_legacy_rows(path):
                   "hosted_seats", "hosted_seat_events", "workspace_links", "memory_transfer_acts",
                   "schedule_definitions", "schedule_revisions", "schedule_runs", "tag_names", "target_tags",
                   "attachment_removals", "attachment_sources", "resource_tags", "agent_prompt_versions", "retirements",
-                  "agent_role_versions"):
+                  "agent_role_versions", "delegation_grants"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     with sqlite3.connect(str(path)) as db:
         release_items = db.execute("SELECT number,items FROM releases").fetchall()
@@ -744,6 +744,9 @@ def current_legacy_rows(path):
     for row in rows["memory_revisions"]:
         assert row[-1] == 0, "every old Notebook revision remains undeleted"
     rows["memory_revisions"] = [row[:-1] for row in rows["memory_revisions"]]
+    for table in ('messages', 'operations', 'pipeline_events', 'pipeline_stage_entries'):
+        assert all(row[-1] is None for row in rows[table]), 'old acts retain their original author'
+        rows[table] = [row[:-1] for row in rows[table]]
     return rows
 
 

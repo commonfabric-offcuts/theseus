@@ -33528,6 +33528,42 @@
    "check": {
     "node": "tests/ui_health.test.mjs"
    }
+  },
+  {
+   "item": 302,
+   "act": "A saved delegation grant or recorded writer holds schema rollback.",
+   "break": [
+    ["aim_next/migrations.py", "(\"83\", \"84\", DELEGATION_UP, DELEGATION_DOWN, DELEGATION_OCCUPIED)",
+     "(\"83\", \"84\", DELEGATION_UP, DELEGATION_DOWN, \"SELECT 0\")"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
+  },
+  {
+   "item": 302,
+   "act": "A replacing insert cannot erase a stage entry’s delegated writer.",
+   "break": [
+    ["aim_next/delegation.py", "old.seq=NEW.seq OR (old.piece_id=NEW.piece_id AND old.left_ms IS NULL AND NEW.left_ms IS NULL)",
+     "old.seq=NEW.seq"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
+  },
+  {
+   "item": 302,
+   "act": "A replacing insert cannot erase a message’s delegated writer by reusing its author and operation.",
+   "break": [
+    ["aim_next/delegation.py", "old.seq=NEW.seq OR old.id=NEW.id OR (old.author_id=NEW.author_id AND old.operation_id=NEW.operation_id)",
+     "old.seq=NEW.seq OR old.id=NEW.id"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
+  },
+  {
+   "item": 302,
+   "act": "A replacing insert cannot erase an operation’s delegated writer by reusing its rowid.",
+   "break": [
+    ["aim_next/delegation.py", "old.rowid=NEW.rowid OR (old.actor_id=NEW.actor_id AND old.id=NEW.id)",
+     "old.actor_id=NEW.actor_id AND old.id=NEW.id"]
+   ],
+   "check": {"python": "test_delegation_migration_302.py"}
   }
  ]
 }
