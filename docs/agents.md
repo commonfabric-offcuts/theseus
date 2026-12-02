@@ -396,3 +396,26 @@ Rollback to schema 80 is possible while every prompt version can be rebuilt
 from its original hosted seat. The first import or edit holds the downgrade,
 including an import whose words match the hosted seat role. The older schema
 cannot preserve that version or its source.
+
+The agent's own owner may read its prompt and history and save a new
+version. Core uses the recorded hosted seat owner, then the human who
+invited the agent from the page, then the reserved human owner. An agent
+invitation falls through to the reserved owner. Team membership and outcome ownership grant access to the outcome's
+work. The prompt uses the agent's own ownership record.
+
+`agent_prompt` takes `{actor_id, version?}`. It returns `prompt`, with
+`version`, `body`, `editor_id`, `recorded_ms` and `source_kind`, or null
+when there is no current prompt. `current_version` is zero before the first
+save. The response also gives `may_edit` and `seat_file_imported`.
+`agent_prompt_history` takes `{actor_id, cursor?, limit?}` and pages the same
+version metadata newest first, without bodies. A version can be opened by
+its exact number in `agent_prompt`.
+
+`agent_prompt.save` targets `{actor_id}` and requires `prompt_revision`
+in `expected`. Its arguments are one of `{body}`, `{seat_file: true}` or
+`{notebook: {item_id, revision}}`. A seat-file import reads the agent's
+`docs/seats/<id>.md` in the checkout running Core. The command resolves the
+path itself and reads a bounded regular file once per agent. A Notebook
+import uses the exact readable revision named by the editor. The command
+stores its own copy and remembers the source. The saved prompt may contain
+up to 16 KiB of UTF-8. An operation replay returns its original receipt.
