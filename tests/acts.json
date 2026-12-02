@@ -33194,6 +33194,20 @@
    "check": {
     "node": "tests/work-through-tools.test.mjs"
    }
+  },
+  {
+   "item": 296,
+   "act": "Health paints each agent's recorded roles with their visible labels.",
+   "break": [
+    [
+     "web/health.mjs",
+     "if (line.roles?.length) summary.append(' ', roleChips(this.doc, line.roles));",
+     "if (false) summary.append(' ', roleChips(this.doc, line.roles));"
+    ]
+   ],
+   "check": {
+    "node": "tests/ui_health.test.mjs"
+   }
   }
  ]
 }

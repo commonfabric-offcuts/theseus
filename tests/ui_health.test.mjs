@@ -314,12 +314,32 @@ test('the Mac\'s load or core count that could not be read is said, never left o
 
 class Node {
   constructor(tag) { this.tag = tag; this.children = []; this.textContent = ''; this.className = ''; this.dataset = {}; this.attributes = {}; }
+  get childNodes() { return this.children; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   setAttribute(key, value) { this.attributes[key] = value; }
   querySelectorAll() { return []; }
 }
 const texts = node => [node.textContent, ...node.children.flatMap(texts)].filter(Boolean);
+
+test('Health puts role chips on the matching agent and refreshes them in place', async () => {
+  const host = new Node('section');
+  let roles = ['build', 'audit'];
+  const page = new HealthPage({ host, doc: { createElement: tag => new Node(tag) },
+    read: async () => answer({ agents: [agent('builder', { roles }), agent('other', { roles: [] })] }) });
+  const descend = node => typeof node === 'string' ? [] : [node, ...node.children.flatMap(descend)];
+  const chips = name => {
+    const row = descend(host).find(node => node.dataset?.key === `agent:${name}`);
+    return descend(row).filter(node => node.className.startsWith('agent-role-chip '))
+      .map(node => [node.textContent, node.className]);
+  };
+  await page.load();
+  assert.deepEqual(chips('builder'), [['Build', 'agent-role-chip agent-blue'], ['Audit', 'agent-role-chip agent-rose']]);
+  assert.deepEqual(chips('other'), []);
+  roles = ['preview'];
+  await page.load();
+  assert.deepEqual(chips('builder'), [['Preview', 'agent-role-chip agent-cyan']]);
+});
 
 test('Health says recent contention plainly and clears it when the counts expire', { timeout: 1000 }, async () => {
   const host = new Node('section');
