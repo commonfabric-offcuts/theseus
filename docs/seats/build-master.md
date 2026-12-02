@@ -37,6 +37,7 @@ only that page is.
   in the group is still in Build or Review.
 - Land through the landing machine and report Live in the item's topic.
   A database change takes the judged path described in Landing on Dev.
+  The [installed guard](../../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
   Rehearse the migration up and back down on a disposable copy of the verified
   backup. Proceed when rollback restores every table's row count, the measured
   stop-to-ready downtime is under one minute, and the migration deletes or
@@ -51,6 +52,15 @@ only that page is.
   that is Tony's or a rule on his page that says to stop.
 - Never leave the pipeline idle. If an item waits on Tony, Designer or anything
   outside the pipeline, take the next item that doesn't.
+
+## GitHub Checks
+
+- Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
+  or the equivalent. Run full GitHub Checks only on a ready, unstacked PR for
+  a schema step or immediately before freezing its exact head.
+- Run schema test fixtures locally first. For a schema candidate, start its
+  full run and the exact Dev control run together. See
+  [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks).
 
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
