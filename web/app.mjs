@@ -106,6 +106,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
+import { HealthTeamLink, TeamPage } from './team-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
@@ -5862,6 +5863,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='opening')return initializeOpeningPage(route);
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
+  if(route.kind==='team')return initializeTeamPage(route);
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -6133,13 +6135,25 @@ async function initializeHealthPage() {
   work.className='work-through-link';
   work.href=routeHref({kind:'work-through'});
   work.textContent='Work through Theseus';
-  $('topic-description').after(work);
+  const ways = document.createElement('div');
+  ways.className = 'health-ways';
+  ways.append(work);
+  $('topic-description').after(ways);
+  const team = new HealthTeamLink({ host: ways, instanceId: bootstrap.instance_id,
+    key: () => live?.state === 'live' ? live.outcomes ?? null : null,
+    read: async args => checkedView(await api.view('workspaces', args, { readClass: 'foreground' }), bootstrap.instance_id) });
   const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
     read:async()=>checkedView(await api.view('health',{},{readClass:'foreground'}),bootstrap.instance_id)});
   $('health-page').hidden=false;
-  live?.listen(event=>page.heard(event));
+  live?.listen(event => {
+    page.heard(event);
+    if ((event.kind === 'commit' || event.state === 'live' || event.state === 'down') && document.visibilityState === 'visible') void team.refresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void team.refresh();
+  });
   page.refresh=followCommits(()=>page.load());
   if (!live) document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') run(page.refresh);
@@ -6167,6 +6181,26 @@ async function initializeWorkThroughPage() {
   await page.refresh();
   readClass='background';
   document.body.dataset.ready='true';
+}
+
+async function initializeTeamPage(route) {
+  status('');
+  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
+  document.querySelector('.rail').hidden = true;
+  $('topic-people').hidden = true;
+  $('topic-title').textContent = 'Team';
+  document.body.dataset.teamPage = '';
+  const host = $('team-page');
+  host.hidden = false;
+  colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
+  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: agentShown,
+    read: (name, args) => pipelineView(name, args), reload: () => refresh(),
+    add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
+      { actor_id, present: true }, { workspace_revision }, operation) });
+  const refresh = followCommits(() => page.load());
+  colors.listen(() => { if (!retired) page.paintIdentityColors(); });
+  await Promise.all([colors.load('foreground').catch(() => {}), refresh()]);
+  document.body.dataset.ready = 'true';
 }
 // A copied image address rechecks its source before showing verified bytes.
 async function initializeImagePage(route) {
@@ -6451,6 +6485,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   if(headlessGuardPage!==teamPage){headlessGuardPage=teamPage;shell.guard(()=>shell.page===teamPage&&Boolean(headlessSeats?.unprotectedWriting));}
   teamInvite.current={id:workspace.id,version:workspace.version};
   teamInvite.paint(organises(workspace,bootstrap.actor));teamPanel.paintChoices();
+  $('team-heading').href = routeHref({ kind: 'team', id: workspace.id });
   $('outcome-team').hidden=false;
   loaded(members);
   await headlessSeats.refresh({id:workspace.id,version:workspace.version},members,workspace.owner_id===bootstrap.actor);
