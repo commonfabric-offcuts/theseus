@@ -48,12 +48,15 @@ from aim_next.contract import Refusal
 from aim_next import passkey_helper
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
+from aim_next.server import tailnet_authority
+from aim_next.tailnet_route import verify_tailnet_route
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
 Config = collections.namedtuple(
     "Config", "live instance python server_profile port tailnet_origin runner_profile runner_id routes outcome reporter_profile "
-    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template", defaults=(None, None, None, None, None))
+    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port",
+    defaults=(None, None, None, None, None, None))
 REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile", "runner_id", "routes")
 # outcome: the outcome whose checks this deploy measures (docs/targets.md); reporter_profile: the profile of a member, not
 # its coordinator, that reads them, opens fix topics, writes the candidate's run and moves the release piece (D27).
@@ -61,7 +64,7 @@ REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile",
 # read from (owner/name), which --train needs (tools/train.py). After recording a verified new release,
 # release_branch is also fast-forwarded on the live checkout's origin and read back from that remote.
 OPTIONAL_KEYS = ("python", "tailnet_origin", "outcome", "reporter_profile", "release_branch", "repository",
-                 "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template")
+                 "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port")
 
 
 class Refused(Exception):
@@ -103,9 +106,18 @@ def load_config(path):
     unknown = sorted(set(raw) - set(REQUIRED_KEYS) - set(OPTIONAL_KEYS))
     missing = [key for key in REQUIRED_KEYS if key not in raw]
     require(not unknown and not missing, "deploy config: unknown keys %s, missing keys %s" % (unknown, missing))
-    strings = [key for key in REQUIRED_KEYS + OPTIONAL_KEYS if key in raw and key != "port"]
+    strings = [key for key in REQUIRED_KEYS + OPTIONAL_KEYS if key in raw and key not in ("port", "people_port")]
     require(all(isinstance(raw[key], str) and raw[key] for key in strings), "deploy config values must be non-empty strings")
     require(type(raw["port"]) is int and 0 < raw["port"] < 65536, "deploy config: port must be a TCP port number")
+    require(("people_port" in raw) == ("tailnet_origin" in raw), "deploy config: people_port and tailnet_origin go together")
+    if "people_port" in raw:
+        people_port = raw["people_port"]
+        require(type(people_port) is int and 0 < people_port < 65536 and people_port != raw["port"],
+                "deploy config: people_port must be a separate TCP port")
+        try:
+            tailnet_authority(raw["tailnet_origin"])
+        except ValueError as error:
+            raise Refused("deploy config: use a canonical HTTPS tailnet origin") from error
     require('seat_template' not in raw or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', raw['seat_template']),
             'deploy config: seat_template must name an existing actor')
     for key in ("live", "instance") + (("python",) if "python" in raw else ()):
@@ -133,13 +145,29 @@ def load_config(path):
                   pipeline_outcome=raw.get('pipeline_outcome'), pipeline_instance=raw.get('pipeline_instance'),
                   pipeline_broker=Path(raw['pipeline_broker']) if raw.get('pipeline_broker') else None,
                   pipeline_profile=Path(raw['pipeline_profile']) if raw.get('pipeline_profile') else None,
-                  seat_template=raw.get('seat_template'))
+                  seat_template=raw.get('seat_template'), people_port=raw.get('people_port'))
 
 
 def server_argv(config):
-    argv = [config.python, "-I", str(config.live / "bin/aim-next-server"), "--profile", str(config.server_profile),
+    argv = local_server_argv(config)
+    return argv + (["--people-port", str(config.people_port), "--tailnet-origin", config.tailnet_origin]
+                   if config.people_port is not None else [])
+
+
+def local_server_argv(config):
+    return [config.python, "-I", str(config.live / "bin/aim-next-server"), "--profile", str(config.server_profile),
             "--port", str(config.port)]
-    return argv + (["--tailnet-origin", config.tailnet_origin] if config.tailnet_origin else [])
+
+
+def check_people_route(config, sha):
+    if config.people_port is None:
+        return
+    command = ["git", "-C", str(config.live), "grep", "-q", "-F", "-e", "--people-port", sha, "--", "aim_next/serve.py"]
+    require(run(command).returncode == 0, "the candidate does not support a separate people listener")
+    try:
+        verify_tailnet_route(config.tailnet_origin, config.port, config.people_port)
+    except ValueError as error:
+        raise Refused(str(error)) from error
 
 
 def runner_policy(config, candidate):
@@ -219,6 +247,25 @@ def processes():
 def find(rows, argv_tail):
     """PIDs whose command line ends with exactly this argv (after the interpreter)."""
     return [pid for pid, _, command in rows if command.endswith(" ".join(argv_tail)) and "deploy.py" not in command]
+
+
+def running_servers(config, rows):
+    """Find the same bound local listener even when the desired people route changes."""
+    base = local_server_argv(config)[1:]
+    recorded_launch = run_dirs(config, "server")[-1] / "launch.json"
+    if recorded_launch.is_file():
+        try:
+            argv = json.loads(recorded_launch.read_text())["argv"]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise Refused("the recorded server launch could not be read") from error
+        require(isinstance(argv, list) and all(isinstance(part, str) for part in argv) and argv[1:1 + len(base)] == base,
+                "the recorded server launch belongs to a different local listener")
+        return find(rows, argv[1:])
+    # Pre-existing observed runs have a PID but no launch.json. Only the known
+    # launch forms qualify, and the caller still checks the observed PID.
+    tail = r"(?: (?:--people-port [0-9]+ )?--tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?)?"
+    expected = re.compile(re.escape(" ".join(base)) + tail + r"\Z")
+    return [pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command)]
 
 
 def wait_exit(pid):
@@ -890,7 +937,7 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     # 1. The live processes, by exact command line, and nothing else matching. The runner runs
     # under its supervisor, or bare as one started before supervision did.
     rows = processes()
-    server_pids, supervisors = find(rows, server_args[1:]), find(rows, supervisor_args[1:])
+    server_pids, supervisors = running_servers(config, rows), find(rows, supervisor_args[1:])
     # A supervised runner is its supervisor's child, found by parent rather than by command line: the
     # supervisor starts it by its own interpreter and resolved checkout path, not the deploy's spelling.
     children = [pid for pid, parent, _ in rows if parent in supervisors]
@@ -988,6 +1035,7 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     this = "release %d" % planned["release"] if planned else "the restart of %s" % (
         "release %d" % restart_of if restart_of else sha[:12])
     check_passkey_helper(config, sha, evidence)
+    check_people_route(config, sha)
     if dry:
         return
     if view is not None:
