@@ -138,6 +138,16 @@ For a person, `tags` gives the reader's held tag names in the outcome with
 `requested_tag` gives the normalized key and display name when requested.
 Tags are personal to human readers. The view records no change.
 
+Core stores dossier assignments under the canonical root message ID.
+Schema 79 adds storage for other taggable things under the same personal
+outcome names. A saved link uses its outcome and saved link row ID. A
+Notebook page uses its page ID in the assignment's outcome, so a topic
+move in the same outcome can keep the assignment. A file uses its topic
+and attachment ID, so the same attachment can be tagged separately in
+two topics. The schema upgrade adds storage only. A rollback to schema
+78 refuses when any non-dossier assignment exists, including resting
+and cleared assignments.
+
 The things rail uses this read when a selected Open dossiers, Archived or
 Tags row receives a context-menu gesture. An answer belongs to the selection
 that requested it. The menu closes if a selected dossier leaves that section.

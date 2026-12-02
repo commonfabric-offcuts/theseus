@@ -62,6 +62,35 @@ TAG_SCHEMA = [
 TAG_DOWN = ("DROP TABLE target_tags", "DROP TABLE tag_names")
 TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM target_tags) OR EXISTS (SELECT 1 FROM tag_names)"
 
+
+# Saved links belong to the outcome. A Notebook page keeps its assignment
+# identity as it moves between topics in that outcome. A file is the
+# attachment within its carrying topic, so its topic is part of the key.
+RESOURCE_TAG_SCHEMA = [
+    """CREATE TABLE resource_tags (
+        actor_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        target_kind TEXT NOT NULL CHECK (target_kind IN ('link', 'page', 'file')),
+        target_id TEXT NOT NULL,
+        topic_id TEXT REFERENCES topics(id),
+        file_topic_id TEXT NOT NULL DEFAULT '',
+        target_seq INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('applied', 'resting', 'cleared')),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        changed_ms INTEGER NOT NULL,
+        PRIMARY KEY (target_kind, target_id, file_topic_id, actor_id, workspace_id, name_key),
+        FOREIGN KEY (actor_id, workspace_id, name_key)
+            REFERENCES tag_names(actor_id, workspace_id, name_key),
+        CHECK ((target_kind = 'link' AND topic_id IS NULL)
+               OR (target_kind IN ('page', 'file') AND topic_id IS NOT NULL)),
+        CHECK (file_topic_id = CASE WHEN target_kind = 'file' THEN topic_id ELSE '' END)
+    ) WITHOUT ROWID""",
+]
+RESOURCE_TAG_DOWN = ("DROP TABLE resource_tags",)
+RESOURCE_TAG_OCCUPIED = ("SELECT EXISTS (SELECT 1 FROM resource_tags) "
+                         "OR EXISTS (SELECT 1 FROM target_tags WHERE target_kind != 'dossier')")
+
 MAX_TAGS = 20
 MAX_NAMES = 1000
 NAME_LENGTH = 40
