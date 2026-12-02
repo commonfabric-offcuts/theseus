@@ -8,6 +8,7 @@ from . import owner_signal
 from .contract import READABLE, Refusal, _identifier
 from .delivery import _now_ms
 from .removal import ACTIVE
+from .retirement_handoff import RetirementHandoff
 
 RETIREMENT_UP = [
     "CREATE TABLE retirements ("
@@ -36,7 +37,7 @@ RETIREMENT_OCCUPIED = (
 ROUTED_AGENTS = frozenset({'build-master', 'auditor', 'designer'})
 
 
-class Retirements:
+class Retirements(RetirementHandoff):
     def _retired_agent(self, db, agent):
         return db.execute("SELECT 1 FROM actors a JOIN retirements r ON r.actor_id=a.id "
                           "WHERE a.id=? AND a.enabled=0 LIMIT 1", (agent,)).fetchone() is not None
@@ -162,6 +163,8 @@ class Retirements:
         retirement_id = 'ret-' + uuid.uuid4().hex
         db.execute("INSERT INTO retirements(id,actor_id,retired_ms,retired_by,scope,handoff_to) "
                    "VALUES (?,?,?,?,'instance',?)", (retirement_id, agent, now, actor, successor))
+        asks, lanes = (self._stage_retired_asks_and_lanes(db, actor, agent, successor, retirement_id)
+                       if successor is not None else (0, 0))
         db.execute('UPDATE actors SET enabled=0 WHERE id=?', (agent,))
         deliveries = self._retire_deliveries(db, agent, retirement_id)
         staged = self._stage_retired_messages(db, agent, successor, retirement_id) if successor is not None else 0
@@ -196,5 +199,5 @@ class Retirements:
             self._change(db, 'actor', agent, 'workspace', identity, version)
         self._change(db, 'actor', agent, 'retirement', retirement_id, 1)
         return {'retirement_id': retirement_id, 'actor_id': agent, 'deliveries_closed': deliveries,
-                'handoff_to': successor, 'deliveries_staged': staged}, [
+                'handoff_to': successor, 'deliveries_staged': staged, 'asks_staged': asks, 'lanes_staged': lanes}, [
             {'kind': 'retirement', 'id': retirement_id, 'version': 1}]

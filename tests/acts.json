@@ -33236,6 +33236,34 @@
    "check": {
     "python": "test_retirement_message_handoff_285.py"
    }
+  },
+  {
+   "item": 286,
+   "act": "A retirement handoff keeps the Ask intent until it can publish a fresh question.",
+   "break": [
+    [
+     "aim_next/retirement_handoff.py",
+     "if asks or lanes:",
+     "if lanes:"
+    ]
+   ],
+   "check": {
+    "python": "test_retirement_work_handoff_286.py"
+   }
+  },
+  {
+   "item": 286,
+   "act": "A retirement lane transfer starts from the clock actually held by the retired agent.",
+   "break": [
+    [
+     "aim_next/retirement_handoff.py",
+     "if state['lane'] == agent and state['lanes']:",
+     "if state['lane'] != agent and state['lanes']:"
+    ]
+   ],
+   "check": {
+    "python": "test_retirement_work_handoff_286.py"
+   }
   }
  ]
 }

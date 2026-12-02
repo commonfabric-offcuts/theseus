@@ -538,5 +538,15 @@ original records. An addressed Ask needs a fresh question. Staged copies
 keep the retirement ID and wait for finalization before they count for
 the successor or wake it. Releasing an Edit does not publish these copies.
 
+The hand-off also records open public questions and eligible piece lanes.
+Core keeps the original question and closes the retired recipient’s wait.
+At finalization it can ask the successor afresh as the retiring owner,
+quoting the exact source revision or linking to an attachment-only
+question. When a Conversation item is handed on and has no remaining
+recipient wait, its fresh question carries the work. A changed, removed
+or unreadable source stays closed. A lane can move only while it still belongs to the retiring
+agent, the piece remains open, and the successor is on that outcome’s team.
+A move appends to the clock’s lane history.
+
 Retirement, hand-off and Undo ship together. The separate PRs remain
 in Wait to combine until Core can both finalize and undo a retirement.
