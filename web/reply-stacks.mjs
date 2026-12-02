@@ -832,7 +832,9 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     minted.title = `Named by ${nameOf(head.mintedBy)} when the first reply landed; a name anyone types replaces it`;
   }
   const who = piece('who', () => element(doc, 'span', 'stack-who'));
-  detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown'); who.title = who.textContent;
+  if (original && stack.head.writer_id) paintByline(who, stack.head, state.actorName);
+  else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');
+  who.title = who.textContent;
   const carried = headCarries(row, original ? carriesOf(stack.head) : null, doc);
   const star = piece('star', () => {
     const node = element(doc, 'span', 'stack-act stack-star'); node.setAttribute('role', 'button'); node.tabIndex = 0; node.dataset.stackAct = 'star';
@@ -1397,7 +1399,8 @@ export function repaintStackReading(list, ids, messages) {
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
-  Object.assign(state, { viewer, colorOf, again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
+  Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf,
+    again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
   const active = list.contains(doc.activeElement) ? doc.activeElement : null;
   const restoreFocus = keepArrangementFocus(doc, active);

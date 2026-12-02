@@ -2155,6 +2155,7 @@ function feedOf() {
     captureEmptyReply: id => cardReplies?.captureEmpty(id),
     closeReplyToFold: id => cardReplies?.close(id, { focus: false }),
     nameOf: id => (id === bootstrap.actor ? 'You' : displayActor(id)),
+    actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id,

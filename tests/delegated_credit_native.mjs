@@ -34,6 +34,13 @@ try {
       assert.equal(await byline.locator('.author-name').textContent(), 'tony-hands');
       assert.equal(await byline.locator('.delegated-for').textContent(), 'for Tony');
       assert.match(await card.getAttribute('class'), /agent-card/);
+      const cover = page.locator(`#messages .reply-stack[data-stack="${message}"] .stack-head .stack-who:visible`);
+      await cover.locator('.delegated-for').waitFor();
+      assert.equal(await cover.textContent(), 'tony-hands for Tony');
+      assert.equal(await cover.locator('.delegated-for').textContent(), 'for Tony');
+      assert.equal(await cover.locator('..').locator('.stack-count').textContent(), '0 replies');
+      assert.equal(await page.locator('#messages .stack-who').filter({hasText: /^You$/}).count(), 1);
+      await page.evaluate(() => document.activeElement?.blur());
       await page.screenshot({path: join(output, `byline-${width}-${colorScheme}.png`)});
       if (width === 1280) {
         await byline.locator('.author-name').click();
