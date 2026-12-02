@@ -217,6 +217,8 @@ VIEWS = {
     "workspace_team": {"workspace_id"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_retired": {"workspace_id", "cursor", "limit"},
+    "agent_retirement_preview": {"workspace_id", "actor_id"},
+    "workspace_retired_name": {"workspace_id", "name"},
     "topic_author_history": {"topic_id", "message_ids"},
     "attention": {"workspace_id"}, "actors": {"cursor", "limit", "kind"},
     "marks": {"topic_id", "cursor", "limit"}, "topic_unread": {"topic_id"},
