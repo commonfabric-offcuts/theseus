@@ -120,7 +120,9 @@ def turn_handed(db, attempt_id, recipient_id, after_seq, through_seq, now):
     topics = [row[0] for row in db.execute(
         "SELECT DISTINCT m.topic_id FROM delivery_groups g INDEXED BY eligible_groups "
         "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' AND d.seq>? AND d.seq<=? "
-        "JOIN messages m ON m.id=d.message_id WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0 AND m.private_to IS NULL ORDER BY m.topic_id",
+        "LEFT JOIN refresh_requests r ON r.id=d.request_id "
+        "JOIN messages m ON m.id=coalesce(d.message_id,r.message_id) "
+        "WHERE g.recipient_id=? AND g.active=1 AND g.pending_count>0 AND m.private_to IS NULL ORDER BY m.topic_id",
         (after_seq or 0, through_seq, recipient_id))]
     _turn_in(db, topics, attempt_id, recipient_id, now)
 
