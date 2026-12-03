@@ -6,7 +6,7 @@ import http.client
 import json
 import socket
 from threading import Event, Lock
-from time import monotonic
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -144,6 +144,31 @@ class PeopleIdentityCase(unittest.TestCase):
             for _ in range(4):
                 slots.release()
         self.view('capabilities', {}, **alice)
+
+    def test_a_late_sign_in_slot_is_returned_before_reading_the_session(self):
+        alice = self.signed('alice', 10)
+        slots = self.people.session_read_slots
+        acquire = slots.acquire
+        body = json.dumps({'name': 'capabilities', 'args': {}}).encode()
+
+        def late_grant(*, timeout):
+            self.assertTrue(acquire(blocking=False))
+            sleep(timeout + .02)
+            return True
+
+        for request_timeout in (10.0, .1):
+            with self.subTest(request_timeout=request_timeout):
+                self.people.request_timeout = request_timeout
+                with patch.object(slots, 'acquire', late_grant), patch.object(Store, 'read_person_session') as read:
+                    status, raw = self.raw_post('/api/view', body, 'application/json', alice)
+                    self.assertEqual((status, json.loads(raw)['error']['code']), (503, 'SERVER_BUSY'))
+                    read.assert_not_called()
+                held = sum(acquire(blocking=False) for _ in range(4))
+                try:
+                    self.assertEqual(held, 4)
+                finally:
+                    for _ in range(held):
+                        slots.release()
 
     def test_concurrent_views_do_not_share_another_persons_result(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
