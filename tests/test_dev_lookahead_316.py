@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from tools import gauntlet_admission
@@ -27,13 +28,15 @@ class DevLookaheadFacts(unittest.TestCase):
         self.git('add', '.')
         self.git('commit', '-qm', 'Predicted predecessor')
         self.base = self.git('rev-parse', 'HEAD')
-        self.write('change.py', 'value = 1\n')
+        self.write('aim_next/migrations.py', 'value = 1\n')
         self.git('add', '.')
         self.git('commit', '-qm', 'Frozen source')
         self.source = self.git('rev-parse', 'HEAD')
         self.source_tree = self.git('rev-parse', 'HEAD^{tree}')
         self.sources = [{'piece_id': 'p-fixture', 'items': [316],
-                         'freeze': {'head_commit': self.source},
+                         'freeze': {'head_commit': self.source, 'base_commit': self.base, 'judged': True,
+                                    'files': ['aim_next/migrations.py'], 'piece_revision': 1,
+                                    'by': 'builder', 'at_ms': 5},
                          'approval': {'by': 'audit', 'at_ms': 10, 'seq': 15}}]
 
     def git(self, *args):
@@ -90,7 +93,7 @@ class DevLookaheadFacts(unittest.TestCase):
         early = self.merge(self.base, 'Early tested merge')
         base_tree = self.git('rev-parse', self.base + '^{tree}')
         current = self.git('commit-tree', base_tree, '-p', self.base, '-m', 'Actual Dev')
-        candidate = self.merge(current, 'Actual merge')
+        candidate = self.merge(current, 'Actual merge\n\nPipeline: 316')
         dev, early_ref = gauntlet_admission.DEV_LOOKAHEAD_BRANCH, gauntlet_admission.DEV_EARLY_BRANCH
         controller_path = gauntlet_admission.DEV_LOOKAHEAD_WORKFLOW
         repository = 'fixture/theseus'
@@ -147,7 +150,7 @@ class DevLookaheadFacts(unittest.TestCase):
         github = SimpleNamespace(get=lambda route: routes[route[len(prefix):]])
         selectors = {'pr': 78, 'run': 71, 'check': 73,
                      'lookahead': {'id': 82, 'archive': {'path': str(path), 'sha256': digest}}}
-        return SimpleNamespace(repository=repository, release_branch=dev), candidate, current, selectors, github
+        return SimpleNamespace(repository=repository, release_branch=dev, live=self.repo), candidate, current, selectors, github
 
     def test_authenticates_separate_early_and_landing_pull_requests(self):
         config, candidate, current, selectors, github = self.protected_record()
@@ -161,3 +164,20 @@ class DevLookaheadFacts(unittest.TestCase):
         config, candidate, current, selectors, github = self.protected_record(changed_history=True)
         with self.assertRaisesRegex(gauntlet_admission.Refused, 'comparison inputs differ'):
             gauntlet_admission._producer(config, candidate, current, self.git, selectors, github)
+
+    def test_admission_rechecks_approval_after_the_protected_refresh(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        self.git('checkout', '-q', '--detach', current)
+        source = self.sources[0]
+        piece = {'id': source['piece_id'], 'items': source['items'], 'freeze': source['freeze'],
+                 'approval': source['approval'], 'version': 2}
+
+        def run(argv):
+            return subprocess.run(argv, capture_output=True, text=True)
+
+        with patch.object(gauntlet_admission, 'approved', return_value=([piece], {316}, 3)):
+            result = gauntlet_admission.admit(config, candidate, run, producer=selectors, github=github)
+            self.assertEqual(result['producer']['lookahead']['candidate_tree'], self.source_tree)
+            piece['approval'] = {'by': 'audit', 'at_ms': 12, 'seq': 17}
+            with self.assertRaisesRegex(gauntlet_admission.Refused, 'lookahead sources changed'):
+                gauntlet_admission.admit(config, candidate, run, producer=selectors, github=github)
