@@ -20,18 +20,24 @@ COMPARISON_LIFETIME_MS = 3 * 24 * 60 * 60 * 1000
 UNCHECKED_FORECAST = {"path": "judged", "waiting_on": "landing_path"}
 
 
-def forecast_wait(piece, live_base, slot_taken, now_ms):
+def forecast_wait(piece, live_base, slot_taken, now_ms, *, offer_unsent=False):
     """Estimate from the visible stage and current stored reading."""
     reading = piece.get("landing_path") or {}
     offer = piece.get("landing_offer") or {}
-    if piece["kind"] == "release" and offer.get("status") == "ready":
-        return {"path": "ordinary", "waiting_on": None}
+    stage = (piece.get("stage") or {}).get("stage_id")
+    audit_hold = offer.get("reason") == "an Audit hold"
+    if piece["kind"] == "release":
+        if offer.get("status") == "ready":
+            return {"path": "ordinary", "waiting_on": None}
+        if offer.get("status") == "held":
+            return {"path": "ordinary", "waiting_on": "auditor" if audit_hold else "holding_ask"}
+        if (piece.get("freeze") or {}).get("judged") and stage in ("combine", "checks"):
+            return {"path": "judged", "waiting_on": "hosted_evidence"}
     path = reading.get("path")
     if (path not in ("ordinary", "judged") or reading["needs_checking_again"]
             or reading["base_commit"] != live_base):
-        return UNCHECKED_FORECAST
-    stage = (piece.get("stage") or {}).get("stage_id")
-    if stage == "review" or offer.get("reason") == "an Audit hold":
+        return dict(UNCHECKED_FORECAST)
+    if stage == "review" or audit_hold:
         waiting_on = "auditor"
     elif stage == "build":
         waiting_on = "build"
@@ -43,6 +49,8 @@ def forecast_wait(piece, live_base, slot_taken, now_ms):
         waiting_on = "auditor"
     elif not comparison_passed(reading, now_ms):
         waiting_on = "local_comparison"
+    elif offer.get("status") != "ready":
+        waiting_on = "landing_offer" if offer_unsent else "auditor"
     else:
         waiting_on = "landing_slot" if slot_taken else None
     return {"path": path, "waiting_on": waiting_on}

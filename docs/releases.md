@@ -386,9 +386,11 @@ Core's stage, current landing-path record and the release slot. It makes
 no Git or GitHub calls. A missing, stale or uncertain reading uses
 `landing_path` (landing path not checked yet) and estimates the judged
 path. The other waits are `build`, `auditor`, `local_comparison`,
-`hosted_evidence`, `holding_ask` and `landing_slot`. A null wait means
-the item is ready or is the ordinary release using the slot. The version
-4 chart keeps its existing fields.
+`hosted_evidence`, `holding_ask`, `landing_offer` and `landing_slot`.
+An ordinary item needs its current sent offer before it can take a slot.
+An already combined ordinary release reports a later Audit or Ask hold.
+A judged release in Combine or Checks reports its hosted evidence wait.
+The version 4 chart keeps its existing fields.
 
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come

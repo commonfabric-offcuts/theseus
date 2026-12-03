@@ -1509,6 +1509,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             offer = offer_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
             if offer and (offer["status"] == "held" or offer["message_id"]):
                 view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
+            elif offer:
+                cache.setdefault("unsent_landing_offers", set()).add(piece["id"])
         if piece["kind"] == "release":
             fact = db.execute("SELECT payload FROM pipeline_facts WHERE workspace_id=? AND kind='combine' "
                               "AND json_extract(payload,'$.release')=? ORDER BY seq DESC LIMIT 1",
@@ -1700,8 +1702,9 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         if pieces and pipeline["ships_in_releases"]:
             live_base, now_ms = landing_live_base(db, cache), _now_ms()
             slot_taken = release is not None
+            unsent = cache.get("unsent_landing_offers", ())
             for piece in pieces:
-                forecast = forecast_wait(piece, live_base, slot_taken, now_ms)
+                forecast = forecast_wait(piece, live_base, slot_taken, now_ms, offer_unsent=piece["id"] in unsent)
                 piece["forecast"] = forecast
                 if forecast["waiting_on"] is None:
                     slot_taken = True

@@ -102,7 +102,8 @@ class LandingPathCase(PipelineCase):
         self.store.record_release({"release": 251, "commit": "a" * 40, "items": [], "source": "backfill",
                                    "deployed_at": "2026-11-12T08:00:00-08:00"})
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
-                    {"stage_id": "wait", "name": "Wait"}, {"stage_id": "combine", "name": "Combine", "scope": "release"})
+                    {"stage_id": "wait", "name": "Wait"}, {"stage_id": "combine", "name": "Combine", "scope": "release"},
+                    {"stage_id": "checks", "name": "Checks", "scope": "release"})
         self.approve(files)
 
     def verdict(self, words, actor="agent-b", head="b" * 40):
@@ -210,6 +211,10 @@ class LandingPathCase(PipelineCase):
         self.committed(self.record(carry_commit="b" * 40))
         forecast("ordinary", "local_comparison")
         self.committed(self.compare(self.shown()))
+        forecast("ordinary", "auditor")
+        verdict = self.verdict("ship")
+        forecast("ordinary", "landing_offer")
+        self.committed(self.offer(verdict))
         forecast("ordinary", None)
         expires = self.shown()["node_comparison"]["expires_ms"]
         with patch("aim_next.pipeline._now_ms", return_value=expires):
@@ -222,6 +227,8 @@ class LandingPathCase(PipelineCase):
         self.committed(self.offer(self.verdict("ship")))
         self.combine_offer()
         self.assertEqual(self.item(self.number)["forecast"], {"path": "ordinary", "waiting_on": None})
+        self.verdict("hold")
+        self.assertEqual(self.item(self.number)["forecast"], {"path": "ordinary", "waiting_on": "auditor"})
 
         self.build_topic("next-piece")
         self.number = self.add("Carry after the active release", section="now", size="small")
@@ -231,7 +238,20 @@ class LandingPathCase(PipelineCase):
         self.approve()
         self.committed(self.record(carry_commit="b" * 40))
         self.committed(self.compare(self.item(self.number)["piece"]["landing_path"]))
+        verdict = self.post(f"(codex) ship item {self.number}, round 1 at {'b' * 40}", actor="agent-b", topic="next-piece",
+                            divergence_reason="Independently reviewed commit")
+        self.assertEqual(self.item(self.number)["forecast"], {"path": "ordinary", "waiting_on": "landing_offer"})
+        self.committed(self.offer(verdict))
         self.assertEqual(self.item(self.number)["forecast"], {"path": "ordinary", "waiting_on": "landing_slot"})
+
+    def test_forecast_keeps_the_judged_evidence_wait_when_the_release_is_in_checks(self):
+        self.offer_fixture(["aim_next/migrations.py"])
+        release = self.combine_offer()
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
+                                    {"piece_id": release}))
+        item = self.item(self.number)
+        self.assertTrue(item["piece"]["freeze"]["judged"])
+        self.assertEqual(item["forecast"], {"path": "judged", "waiting_on": "hosted_evidence"})
 
     def test_visible_reading_replaces_one_record_without_changing_the_piece(self):
         self.assertIsNone(self.view_reading()["landing_path"])
