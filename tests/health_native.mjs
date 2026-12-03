@@ -148,7 +148,10 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     // Which document is up: its timeOrigin as first read, kept on the window (WebKit's can move 1 ms with no load).
     const loaded = await p.evaluate('(window.documentOrigin??=performance.timeOrigin)');
     await p.send('Page.bringToFront');
-    const shown = await until(async () => { const s = await readPage(p); return s.bad && s; }, 'the Health page says it');
+    const shown = await until(async () => {
+      const s = await readPage(p);
+      return s.bad && s.top?.[0]?.startsWith(`${agent} can't be woken:`) && s;
+    }, 'the Health page says the wake failed');
     assert.equal(await p.evaluate('(window.documentOrigin??=performance.timeOrigin)'), loaded, 'the Health page was not reloaded');
     assert.deepEqual(shown.top.slice(1), helperLead(facts));
     assert.match(shown.top[0], new RegExp(`^${agent} can't be woken: every wake since \\d+:\\d\\d [AP]M failed \\(3 times\\)\\. Why: the helper that puts a wake in the Codex app's queue failed \\(it exited with an error\\)\\. 1 message is waiting for ${agent}\\. Its wakes go through the Codex app's queue, so look there first: is the ChatGPT app open\\?$`));
@@ -255,7 +258,10 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     const p = await healthPage('health-paused');
     const paused = await control({ method: 'health', action: 'pause' });
     assert.equal(paused.status, 'paused');
-    const shown = await until(async () => { const s = await readPage(p); return s.bad && s; }, 'the pause is said');
+    const shown = await until(async () => {
+      const s = await readPage(p);
+      return s.bad && s.top?.[0]?.startsWith('The agent runner has been paused since ') && s;
+    }, 'the pause is said');
     assert.match(shown.top[0], /^The agent runner has been paused since \d+:\d\d [AP]M because an operator paused it, so no wakes are going out\. 1 agent has work waiting\.$/);
     assert.equal(line(shown, 'runner').bad, true);
     assert.equal((await view('health', {})).runner.why, 'an operator paused it');
