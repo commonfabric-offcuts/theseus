@@ -3285,9 +3285,9 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
   const reply = presentation?.editors?.reply;
   if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
-      (item.yours?.version > 0 || reply?.draft.reply_through > 0)) {
+      (item.yours?.version > 0 || reply?.draft?.reply_through > 0)) {
     const owner = registry, activeTopic = topic;
-    const source_ref = { kind: 'message', id: item.id }, topic_id = reply?.context.topicId ?? item.topic_id;
+    const source_ref = { kind: 'message', id: item.id }, topic_id = reply?.context?.topicId ?? item.topic_id;
     const current = () => registry === owner && !owner.disposed && topic === activeTopic && !topicUnavailable &&
       (!presentation || owner.current === presentation);
     items.push({ label: 'Discarded reply drafts', glyph: 'draft',
