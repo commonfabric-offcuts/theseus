@@ -56,7 +56,7 @@ STARTUP_ARCHIVE_LIMIT = 8 * 1024 * 1024
 
 
 def public(name: str) -> bool:
-    return name == "index.html" or Path(name).suffix in PUBLIC
+    return name in ("index.html", "passkey-sign-in.html", "passkey-setup.html") or Path(name).suffix in PUBLIC
 
 
 def accepts_gzip(headers: Iterable[str]) -> bool:
