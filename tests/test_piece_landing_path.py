@@ -40,9 +40,9 @@ class LandingPathCase(PipelineCase):
         return self.command("pipeline.landing_path_compare", args, {"piece_id": self.piece},
                             {"piece_revision": args["observation"]["piece_revision"]}, actor="agent-a")
 
-    def approve(self):
+    def approve(self, files=None):
         self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": "b" * 40,
-                                    "files": ["web/fixture.mjs"]}, {"piece_id": self.piece},
+                                    "files": files or ["web/fixture.mjs"]}, {"piece_id": self.piece},
                                     {"piece_revision": self.observation()["piece_revision"]}))
         self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
                                     {"piece_id": self.piece}))
@@ -90,6 +90,66 @@ class LandingPathCase(PipelineCase):
                                     {"piece_revision": self.observation()["piece_revision"]}))
         self.committed(self.record(base_commit="1" * 40, carry_commit="c" * 40))
         self.assertNotIn("node_comparison", self.shown())
+
+    def offer_fixture(self, files=None):
+        self.store.register_actor("tony", "human", "Reserved owner")
+        for actor, role in (("agent-a", "build"), ("agent-b", "audit")):
+            self.committed(self.command("agent_roles.set", {"roles": [role]}, {"actor_id": actor},
+                                        {"role_revision": 0}, actor="tony"))
+        self.store.record_release({"release": 251, "commit": "a" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T08:00:00-08:00"})
+        self.approve(files)
+
+    def verdict(self, words, actor="agent-b", head="b" * 40):
+        return self.post(f"(codex) {words} item {self.number}, round 1 at {head}", actor=actor, topic="landing-piece",
+                         divergence_reason="Independently reviewed commit")
+
+    def offer(self, audit, actor="agent-a", **updates):
+        args = {"base_commit": "a" * 40, "carry_commit": "b" * 40, "audit": {"message_id": audit, "revision": 1},
+                "argv": ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", f"/fixture/work/{self.number}-land"]}
+        args.update(updates)
+        return self.command("pipeline.landing_path_offer", args, {"piece_id": self.piece},
+                            {"piece_revision": self.observation()["piece_revision"]}, actor=actor)
+
+    def test_dev_251_style_ordinary_landing_tells_build_once_and_hold_and_base_withdraw(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        self.verdict("ship", actor="agent-a")
+        self.verdict("ship", head="c" * 40)
+        self.assertIsNone(self.view_reading()["offer"])
+        audit = self.verdict("ship")
+        self.rejected(self.offer(audit, actor="owner"), "FORBIDDEN")
+        self.rejected(self.offer(audit, argv=["/bin/sh", "-c", "unrelated"]), "INVALID_ARGUMENT")
+        self.assertNotIn("landing_offer", self.item(self.number)["piece"])
+        first = self.committed(self.offer(audit))
+        self.assertTrue(first["changed"])
+        self.assertEqual(self.item(self.number)["piece"]["landing_offer"]["message_id"], first["message_id"])
+        self.assertEqual(self.committed(self.offer(audit)), dict(changed=False, message_id=first["message_id"]))
+        sent = self.sql("SELECT d.recipient_id,d.state,m.body,m.intent FROM messages m JOIN deliveries d ON m.id=d.message_id "
+                        "WHERE m.id=? AND d.recipient_id='agent-a'", (first["message_id"],))
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((sent[0][0], sent[0][1], sent[0][3]), ("agent-a", "pending", "tell"))
+        self.assertIn("b" * 40, sent[0][2])
+        self.assertIn("land_detached.py", sent[0][2])
+        hold = self.verdict("Hold")
+        self.assertEqual(self.item(self.number)["piece"]["landing_offer"], {"status": "held", "reason": "an Audit hold"})
+        self.rejected(self.offer(audit), "REVISION_CONFLICT")
+        cleared = self.verdict("ship")
+        self.assertNotEqual(hold, cleared)
+        self.assertEqual(self.committed(self.offer(cleared)), dict(changed=False, message_id=first["message_id"]))
+        self.store.record_release({"release": 252, "commit": "d" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T09:00:00-08:00"})
+        self.assertNotIn("landing_offer", self.item(self.number)["piece"])
+        self.rejected(self.offer(cleared), "REVISION_CONFLICT")
+
+    def test_roles_schema_change_stays_on_the_judged_path(self):
+        self.offer_fixture(["aim_next/migrations.py"])
+        audit = self.verdict("ship")
+        self.committed(self.record(carry_commit="b" * 40, path="judged", guarded_paths=["aim_next/migrations.py"]))
+        self.rejected(self.compare(self.shown()), "REVISION_CONFLICT")
+        self.assertIsNone(self.view_reading()["offer"])
+        self.rejected(self.offer(audit), "REVISION_CONFLICT")
 
     def test_visible_reading_replaces_one_record_without_changing_the_piece(self):
         self.assertIsNone(self.view_reading()["landing_path"])

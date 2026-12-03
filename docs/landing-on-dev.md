@@ -18,11 +18,14 @@
    landing-path reading keeps the result, carry and live base. To prepare the
    carry before approval, run carry again after approval. It verifies and
    reuses the saved carry for the same source and live base.
+   A current ordinary pass on the Audit-approved head gives Build a Tell
+   with the detached command. Use it while the offer is current.
 3. Start the detached landing below. The worker runs
    `tools/landing/land_ordinary.sh ITEM CARRY_WORKTREE`. The machine acquires the
    landing lock and waits for existing test runs to end. It checks the
    inputs, checks the whole Node comparison with live, and checks the inputs
-   again before merge and deploy. A changed live base needs a new carry and
+   again before merge and deploy. The final ordinary preflight checks the
+   offer against the current reading and holds. A changed live base needs a new carry and
    comparison. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
    The Node comparison can reuse a complete result for each side when its

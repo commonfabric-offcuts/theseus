@@ -1581,6 +1581,17 @@ def main():
                             {"item_revision": 0}, sender=sender)
                     elif freshness and request["method"] == "item_757":
                         answer = item_757_control(store, command, actor, request)
+                    elif freshness and request["method"] == "pipeline_review_roles":
+                        workspace = request["workspace_id"]
+                        store().register_actor("tony", "human", "Fixture role owner")
+                        store().register_actor("fixture-landing-auditor", "agent", "Fixture landing auditor")
+                        revision = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                        command("workspace.member_set", "preview-audit-member", {"actor_id": "fixture-landing-auditor", "present": True},
+                                {"workspace_id": workspace}, {"workspace_revision": revision})
+                        for agent, role in (("fixture-notebook-agent", "build"), ("fixture-landing-auditor", "audit")):
+                            command("agent_roles.set", "preview-role-" + role, {"roles": [role]}, {"actor_id": agent},
+                                    {"role_revision": 0}, sender="tony")
+                        answer = True
                     elif freshness and request["method"] == "pipeline":
                         # Someone acts on an outcome's pipeline as their CLI does: a
                         # pipeline.* command fenced on the revision that sender reads
@@ -1589,7 +1600,8 @@ def main():
                         # first asks the person in t1, as an owner-gated stage needs.
                         kind, operation, target = request["kind"], request["operation_id"], request["target"]
                         assert kind.startswith("pipeline."), kind
-                        sender = on_team(operation) if request.get("sender") == "agent" else actor
+                        selected = request.get("sender")
+                        sender = on_team(operation) if selected == "agent" else actor if selected in (None, "person") else selected
                         args, workspace = dict(request.get("args") or {}), request.get("workspace_id", "w1")
                         if request.get("ask"):
                             asked = agent_message({"operation_id": operation + "-ask", "sender": sender, "body": request["ask"],

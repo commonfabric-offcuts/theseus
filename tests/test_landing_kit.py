@@ -166,6 +166,15 @@ class CarryRefusal(unittest.TestCase):
     def test_a_carry_onto_another_base_refuses(self):
         self.assertIn('not live', decisions.carry_refusal(self.spec(), [A, B]))
 
+    def test_the_final_preflight_needs_the_current_offer_for_this_base_and_head(self):
+        offer = {'status': 'ready', 'head': CARRY, 'base': BASE, 'message_id': 'm-tell'}
+        item = {'piece': {'landing_offer': offer}}
+        self.assertIsNone(decisions.ordinary_offer_refusal(item, CARRY, BASE))
+        self.assertIn('not current', decisions.ordinary_offer_refusal(item, CARRY, B))
+        self.assertIn('not current', decisions.ordinary_offer_refusal(item, A, BASE))
+        offer.update(status='held', reason='an Audit hold')
+        self.assertIn('Audit hold', decisions.ordinary_offer_refusal(item, CARRY, BASE))
+
 
 class Proof(unittest.TestCase):
     SPEC = {'piece': 'p-1', 'approved_head': A, 'carry': CARRY}

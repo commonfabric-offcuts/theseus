@@ -39,7 +39,7 @@ mkdir -p "$A/node-suite-tap"
 step "$A" node-suite "no new node failure" /usr/bin/python3 -I "$K/compare_ordinary.py" "$F" "$A/node-suite-tap"; RC=$?
 tail -4 "$A/node-suite.out" 2>/dev/null
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 3; }
-step "$A" preflight "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight; RC=$?
+step "$A" preflight "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --require-offer; RC=$?
 tail -3 "$A/preflight.out" 2>/dev/null
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
 step "$A" land "DEPLOY EXIT0" /usr/bin/python3 -I "$K/land.py" "$F"; RC=$?

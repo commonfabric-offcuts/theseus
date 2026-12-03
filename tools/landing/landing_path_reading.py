@@ -178,10 +178,23 @@ class Recorder:
         with self._write_slot(piece) as pending:
             return self._write(pending, "pipeline.landing_path_compare", piece, args, identity=str(receipt_path))
 
-    def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None):
+    def offer(self, piece, base, carry, argv):
+        with self._write_slot(piece) as pending:
+            state = self.path_state(piece)
+            offer = state["offer"] or {}
+            if (offer.get("status") != "ready" or offer.get("base") != base or offer.get("head") != carry
+                    or offer.get("message_id")):
+                return None
+            args = {"base_commit": base, "carry_commit": carry, "audit": offer["audit"], "argv": argv}
+            return self._write(pending, "pipeline.landing_path_offer", piece, args,
+                               piece_revision=state["observation"]["piece_revision"])
+
+    def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None, piece_revision=None):
+        if piece_revision is None:
+            piece_revision = args["observation"]["piece_revision"]
         command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": kind,
                    "target": {"piece_id": piece}, "args": args,
-                   "expected": {"piece_revision": args["observation"]["piece_revision"],
+                   "expected": {"piece_revision": piece_revision,
                                 "authority": {key: self.binding[key] for key in ("authority_id", "authority_epoch")}}}
         inputs = [self.binding, command] if identity is None else [self.binding, command, identity]
         digest = hashlib.sha256(_json_bytes(inputs)).hexdigest()
@@ -189,7 +202,7 @@ class Recorder:
         request = {"v": 1, "binding": self.binding, "command": command}
         receipt = pending.with_name(operation + ".receipt.json")
         if receipt.exists():
-            return self._recorded_path(json.loads(receipt.read_bytes()))
+            return self._recorded_result(kind, json.loads(receipt.read_bytes()))
         _keep(pending.with_name(operation + ".request.json"), _json_bytes(request))
         guard_evidence = pending.with_name(operation + ".guard.json")
         if guard_report is not None and not guard_evidence.exists():
@@ -198,7 +211,7 @@ class Recorder:
         _atomic_write(pending, _json_bytes(request))
         answer = self._send(pending, operation)
         self._settle(pending, operation, answer)
-        return self._recorded_path(answer)
+        return self._recorded_result(kind, answer)
 
     def _send(self, pending, operation):
         try:
@@ -217,9 +230,11 @@ class Recorder:
         _keep(pending.with_name(operation + ".receipt.json"), _json_bytes(answer))
         pending.unlink()
 
-    def _recorded_path(self, answer):
+    def _recorded_result(self, kind, answer):
         if answer.get("status") != "committed":
             raise Refused(_refusal(answer))
+        if kind == "pipeline.landing_path_offer":
+            return answer["result"]
         return answer["result"]["landing_path"]
 
     def refresh(self):

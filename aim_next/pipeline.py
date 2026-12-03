@@ -36,6 +36,7 @@ from .message_edit import held_refusal, is_held, words as message_words, withhel
 from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths
+from .ordinary_landing import offer_state
 from .judgment import SHA
 
 
@@ -1494,7 +1495,10 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 "you_set_aside": current is not None and self._set_aside_refusal(db, actor, workspace, piece, current) is None}
         view["approval"] = self._piece_approval(db, piece["id"], view["freeze"]) if piece["kind"] == "piece" else None
         if piece["kind"] == "piece":
-            view["landing_path"] = self._shown_landing_path(db, piece, view["freeze"], view["approval"], cache)
+            reading = view["landing_path"] = self._shown_landing_path(db, piece, view["freeze"], view["approval"], cache)
+            offer = offer_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
+            if offer and (offer["status"] == "held" or offer["message_id"]):
+                view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
         if piece["kind"] == "release":
             fact = db.execute("SELECT payload FROM pipeline_facts WHERE workspace_id=? AND kind='combine' "
                               "AND json_extract(payload,'$.release')=? ORDER BY seq DESC LIMIT 1",

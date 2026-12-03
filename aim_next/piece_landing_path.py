@@ -7,6 +7,7 @@ import json
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .judgment import SHA
+from .ordinary_landing import offer_state, tell_offer
 from .piece_freeze import relative_repo_paths
 
 
@@ -84,9 +85,13 @@ class PieceLandingPaths:
         if piece["kind"] != "piece":
             raise Refusal("INVALID_ARGUMENT", "Read the landing path of an item piece")
         current = self._landing_path_observation(db, piece)
+        freeze = self._piece_freeze(db, piece["id"])
+        reading = _shown(_reading(db, piece["id"]), current)
+        offer = offer_state(self, db, workspace, piece, freeze, reading, self._members(db, piece["id"]),
+                            self._open_entry(db, piece["id"]), {})
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
-                "observation": current, "freeze": self._piece_freeze(db, piece["id"]),
-                "landing_path": _shown(_reading(db, piece["id"]), current)}
+                "observation": current, "freeze": freeze, "landing_path": reading,
+                "offer": {key: value for key, value in offer.items() if key != "key"} if offer else None}
 
     def _command_pipeline_landing_path_record(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -145,3 +150,21 @@ class PieceLandingPaths:
         revision = self._bump(db, workspace["id"], piece["id"])
         return {"changed": True, "piece_id": piece["id"], "landing_path": _shown(reading, current),
                 "pipeline_revision": revision}, []
+
+    def _command_pipeline_landing_path_offer(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"piece_id"} or set(args) != {"base_commit", "carry_commit", "audit", "argv"}:
+            raise Refusal("INVALID_ARGUMENT", "Offer the command for one exact ordinary carry")
+        piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "landing offer",
+                                                    "Offer the landing of one item piece")
+        self._check_revision(envelope, "piece_revision", piece["version"])
+        freeze = self._piece_freeze(db, piece["id"])
+        observation = self._landing_path_observation(db, piece)
+        reading = _shown(_reading(db, piece["id"]), observation)
+        offer = offer_state(self, db, workspace, piece, freeze, reading, self._members(db, piece["id"]),
+                            self._open_entry(db, piece["id"]), {})
+        if (not offer or offer["status"] != "ready" or offer["base"] != args["base_commit"]
+                or offer["head"] != args["carry_commit"] or _json(offer["audit"]) != _json(args["audit"])):
+            raise Refusal("REVISION_CONFLICT", "The approved ordinary landing offer has changed")
+        topic = self._topic(db, actor, piece["topic_id"])
+        return tell_offer(self, db, actor, topic, offer, args["argv"])

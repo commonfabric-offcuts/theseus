@@ -72,6 +72,11 @@ def compare(folder, receipts, early):
     same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))
     if approved and (not same_result or result["status"] == "failed" or saved["expires_ms"] <= int(time.time() * 1000)):
         recorder.compare(spec["piece"], state, result, receipt)
+    if approved and result["status"] == "passed":
+        argv = ["/usr/bin/python3", "-I", str(KIT / "land_detached.py"), str(folder)]
+        offer = recorder.offer(spec["piece"], spec["base"], spec["source"], argv)
+        if offer and offer["changed"]:
+            print(f"Ready to land. Offer sent in {offer['message_id']}.")
     return output.returncode or (2 if result["status"] == "failed" else 0)
 
 

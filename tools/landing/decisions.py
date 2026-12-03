@@ -57,6 +57,15 @@ def carry_refusal(spec, source_parents):
     return None
 
 
+def ordinary_offer_refusal(observed, source, base):
+    offer = (observed.get('piece') or {}).get('landing_offer') or {}
+    if offer.get('status') == 'held':
+        return 'This ordinary landing waits on ' + offer['reason']
+    if (offer.get('status'), offer.get('head'), offer.get('base')) != ('ready', source, base) or not offer.get('message_id'):
+        return 'The ordinary landing offer is not current for this carry and live base'
+    return None
+
+
 def proof(spec, piece, carry_read=None):
     """The landing's proof clause for the dossier, or raises ValueError with why there is none.
 

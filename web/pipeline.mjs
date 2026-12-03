@@ -46,6 +46,7 @@ function landingPath(piece, pipeline, workspace, now) {
     if (typeof run === 'string') return run;
     if ('at' in run) return time(run.at, now);
     if ('code' in run) return el('code', { text: run.code });
+    if ('strong' in run) return el('strong', { text: run.strong });
     return el('a', { href: pipelineHref(workspace, run.item), text: run.item, 'aria-label': `Item ${run.item}` });
   });
   return el('div', { class: 'pl-landing-path' },

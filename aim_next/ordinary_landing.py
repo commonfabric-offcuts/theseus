@@ -1,0 +1,121 @@
+"""The current offer for an item whose ordinary landing evidence agrees."""
+from __future__ import annotations
+
+import hashlib
+import re
+import shlex
+from pathlib import PurePosixPath
+
+from .agent_roles import resolve_role, role_holders
+from .contract import Refusal, _json
+from .delivery import _now_ms
+from .health import HEALTH_ACTOR
+from .message_edit import current_words
+
+
+VERDICT = re.compile(r"^\([^\n)]+\)\s+(ship|hold)\s*(?:[—–-]\s*)?item (\d+), round \d+ at ([0-9a-f]{40})\s*$", re.I)
+OFFER_KEY = "ordinary_landing_offer.v1:"
+
+
+def _audit_actor(db, workspace):
+    station = resolve_role(db, workspace, "audit")
+    if station["actor_id"] or station["status"] != "unassigned" or workspace != "first-steps":
+        return station["actor_id"]
+    row = db.execute("SELECT 1 FROM actors a JOIN workspace_members w ON a.id=w.actor_id "
+                     "WHERE w.workspace_id=? AND a.id='auditor' AND a.kind='agent' AND a.enabled=1", (workspace,)).fetchone()
+    return "auditor" if row else None
+
+
+def _build_actor(db, workspace):
+    holders = role_holders(db, workspace["id"], "build")
+    coordinator = workspace["coordinator_id"]
+    if coordinator in holders:
+        return coordinator
+    if len(holders) == 1:
+        return holders[0]
+    if not holders and workspace["id"] == "first-steps" and coordinator == "build-master":
+        return coordinator
+    return None
+
+
+def _audit_verdict(db, workspace, piece, number, freeze, carry, recipient):
+    author = _audit_actor(db, workspace)
+    if author is None or author == recipient:
+        return None
+    rows = db.execute(
+        "SELECT m.id FROM messages m INDEXED BY public_actor_writing "
+        "WHERE m.topic_id=? AND m.author_id=? AND m.private_to IS NULL AND m.sent_ms>=? "
+        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
+        "ORDER BY m.seq DESC",
+        (piece["topic_id"], author, freeze["at_ms"]),
+    )
+    heads = {freeze["head_commit"], carry}
+    for row in rows:
+        words, revision, _ = current_words(db, row["id"], plain=True)
+        line = next((line.strip() for line in (words or "").splitlines() if line.strip() and not line.lstrip().startswith(">")), "")
+        verdict = VERDICT.fullmatch(line)
+        if verdict is None or verdict[2] != str(number) or verdict[3].lower() not in heads:
+            continue
+        return verdict[1].lower(), {"message_id": row["id"], "revision": revision}
+    return None
+
+
+def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
+    if (not freeze or freeze["judged"] or not reading or len(members) != 1 or not stage
+            or reading["path"] != "ordinary" or reading["needs_checking_again"]):
+        return None
+    observation = reading["observation"]
+    comparison = reading.get("node_comparison")
+    if (observation["approval"] is None or not comparison or comparison["status"] != "passed"
+            or comparison["expires_ms"] <= _now_ms()
+            or any(comparison[key] != reading.get(key) for key in ("carry_commit", "base_commit"))):
+        return None
+    if "offers_enabled" not in cache:
+        cache["offers_enabled"] = db.execute("SELECT 1 FROM pipelines WHERE workspace_id=? AND enabled=1 AND ships_in_releases=1",
+                                              (workspace["id"],)).fetchone() is not None
+    if not cache["offers_enabled"]:
+        return None
+    if "offer_base" not in cache:
+        current = db.execute("SELECT commit_sha FROM releases ORDER BY number DESC LIMIT 1").fetchone()
+        cache["offer_base"] = current[0] if current else None
+    if reading["base_commit"] != cache["offer_base"]:
+        return None
+    item = members[0]
+    recipient = _build_actor(db, workspace)
+    if not recipient:
+        return None
+    verdict, audit = _audit_verdict(db, workspace["id"], piece, item, freeze, reading["carry_commit"], recipient) or (None, None)
+    if verdict == "hold":
+        return {"status": "held", "reason": "an Audit hold"}
+    if store._held(db, workspace["id"], "piece", piece["id"]):
+        return {"status": "held", "reason": "a holding Ask"}
+    if verdict != "ship" or stage["stage_id"] != "wait":
+        return None
+    offer = {"item": item, "head": reading["carry_commit"], "base": reading["base_commit"], "recipient": recipient}
+    key = OFFER_KEY + hashlib.sha256(_json([piece["id"], offer]).encode()).hexdigest()
+    sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None)
+
+
+def tell_offer(store, db, actor, topic, offer, argv):
+    if actor != offer["recipient"]:
+        raise Refusal("FORBIDDEN", "The Build recipient records the command for this landing offer")
+    if (not isinstance(argv, list) or len(argv) != 4
+            or any(not isinstance(word, str) or any(char in word for char in "\r\n\0`") for word in argv)
+            or argv[:2] != ["/usr/bin/python3", "-I"]
+            or not all(PurePosixPath(word).is_absolute() and ".." not in PurePosixPath(word).parts for word in argv[2:])
+            or PurePosixPath(argv[2]).parts[-3:] != ("tools", "landing", "land_detached.py")
+            or PurePosixPath(argv[3]).name != f"{offer['item']}-land"):
+        raise Refusal("INVALID_ARGUMENT", "Use the detached landing command for this item")
+    if offer["message_id"]:
+        return {"message_id": offer["message_id"], "changed": False}, []
+    if not store._health_author(db):
+        raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
+    body = (f"Item {offer['item']} is ready to land. The exact carry is `{offer['head']}` "
+            f"on live `{offer['base']}`. The final preflight runs first.\n\n"
+            f"```sh\n{shlex.join(argv)}\n```")
+    snapshot = {"body": body, "intent": "tell", "addressees": [actor], "attachments": [], "quotes": []}
+    result, affected = store._publish(db, HEALTH_ACTOR, offer["key"], topic["id"], snapshot, topic=topic, record_only=True)
+    message_id = result["message_id"]
+    db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (offer["key"], message_id))
+    return {"message_id": message_id, "changed": True}, affected
