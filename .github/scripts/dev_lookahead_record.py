@@ -20,11 +20,18 @@ EARLY = "release/first-01-lookahead"
 SHA = re.compile(r"[0-9a-f]{40}")
 CHECK_INPUTS = (".github/workflows/checks.yml", ".github/check-baseline.json",
                 ".github/check-weights.json")
+PROTECTED_INPUTS = (".github/workflows/verdict.yml", ".github/workflows/dev-lookahead-verdict.yml",
+                    ".github/scripts/dev_lookahead_record.py", "tools/authenticate_forward.py", "tools/ci_known_reds.py")
 
 
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def protected_inputs():
+    checkout = Path(__file__).resolve().parents[2]
+    return {path: hashlib.sha256((checkout / path).read_bytes()).hexdigest() for path in PROTECTED_INPUTS}
 
 
 def oid(value):
@@ -166,7 +173,9 @@ def prepare_current(root):
             "The early evidence needs a successful protected freeze run")
     artifact = read_document("/actions/artifacts/%d" % artifact_id)
     require(artifact["id"] == artifact_id and artifact["expired"] is False and
-            artifact["workflow_run"]["id"] == freeze_run and artifact["size_in_bytes"] <= 8 * 1024 * 1024,
+            artifact["workflow_run"]["id"] == freeze_run and
+            artifact["workflow_run"]["head_sha"] == controller["head_sha"] and
+            type(artifact["size_in_bytes"]) is int and 0 < artifact["size_in_bytes"] <= 8 * 1024 * 1024,
             "The selected artifact does not belong to the protected freeze")
     data = api("/actions/artifacts/%d/zip" % artifact_id)
     require(artifact["digest"] == "sha256:" + hashlib.sha256(data).hexdigest(),
@@ -192,6 +201,8 @@ def prepare_current(root):
     require(frozen["comparison"] == {"known_runs_sha256": hashlib.sha256(history).hexdigest(),
                                      "validation_sha256": hashlib.sha256(validation).hexdigest()},
             "The protected comparison inputs changed")
+    require(frozen["controller_inputs"] == protected_inputs(),
+            "The protected controller inputs changed since the early comparison")
     pr = read_document("/pulls/%d" % pull_number)
     live = oid(read_document("/git/ref/heads/" + DEV)["object"]["sha"])
     require(pr["number"] == pull_number and pr["state"] == "open" and pr["base"]["ref"] == DEV and
@@ -244,6 +255,7 @@ def main():
         authenticated["dev_lookahead"] = record(
             root / "candidate", authenticated, frozen,
             (root / "history/known-runs.json").read_bytes(), (root / "validation.json").read_bytes())
+        authenticated["dev_lookahead"]["controller_inputs"] = protected_inputs()
         path.write_text(json.dumps(authenticated, indent=1))
     except (OSError, ValueError, TypeError, KeyError, SyntaxError, subprocess.CalledProcessError) as error:
         with (root / "refusals").open("a") as output:

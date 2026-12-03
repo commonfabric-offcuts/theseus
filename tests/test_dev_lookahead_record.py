@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -122,6 +123,7 @@ class DevLookaheadRecordCase(unittest.TestCase):
         proof = dict(self.authenticated, dev_lookahead=self.record(),
                      controller={"run_id": "200", "run_attempt": "1", "workflow_sha": self.base,
                                  "workflow_ref": early_workflow, "repository": repository})
+        proof["dev_lookahead"]["controller_inputs"] = lookahead.protected_inputs()
         proof["producer"].update(run_id="101", run_attempt="1")
         check = {"name": "Verdict for " + lookahead.EARLY, "head_sha": self.head,
                  "conclusion": "success", "status": "completed", "external_id": "101-1"}
@@ -141,7 +143,7 @@ class DevLookaheadRecordCase(unittest.TestCase):
                                  "head_sha": self.base, "name": "Verdict", "path": ".github/workflows/verdict.yml",
                                  "event": "workflow_dispatch", "status": "completed",
                                  "conclusion": "success", "run_attempt": 1},
-            "/actions/artifacts/201": {"id": 201, "expired": False, "workflow_run": {"id": 200},
+            "/actions/artifacts/201": {"id": 201, "expired": False, "workflow_run": {"id": 200, "head_sha": self.base},
                                        "size_in_bytes": len(original_bytes), "name": "verdict-101-1-c1",
                                        "digest": "sha256:" + hashlib.sha256(original_bytes).hexdigest()},
             "/git/ref/heads/" + lookahead.DEV: {"object": {"sha": current}},
@@ -167,6 +169,9 @@ class DevLookaheadRecordCase(unittest.TestCase):
                              "GITHUB_RUN_ATTEMPT": "1", "GITHUB_WORKFLOW_SHA": self.base,
                              "GITHUB_WORKFLOW_REF": repository + "/.github/workflows/dev-lookahead-verdict.yml@refs/heads/" + default,
                              "GITHUB_OUTPUT": str(run / "output")}):
+            with patch.object(lookahead, "protected_inputs", return_value={}):
+                with self.assertRaisesRegex(ValueError, "controller inputs changed"):
+                    lookahead.prepare_current(run)
             lookahead.prepare_current(run)
         current_check = json.loads((run / "proof/check-run.json").read_bytes())
         self.assertEqual(current_check["name"], "Verdict for " + lookahead.DEV)
@@ -175,3 +180,44 @@ class DevLookaheadRecordCase(unittest.TestCase):
         self.assertEqual(signed["controller"]["run_id"], "210")
         self.assertEqual(signed["dev_lookahead"]["current_base"], current)
         self.assertEqual(signed["dev_lookahead"]["landing_pr"]["number"], 33)
+
+    def test_publisher_refuses_stale_proof_and_updates_only_its_own_check(self):
+        workflow = SCRIPT.parents[1] / "workflows/dev-lookahead-verdict.yml"
+        body = workflow.read_text().split("      - name: Publish the verdict for the authenticated Dev PR\n", 1)[1]
+        script = textwrap.dedent(body.split("<<'PY'\n", 1)[1].rsplit("          PY", 1)[0])
+        repository = "owner/project"
+        url = "https://github.com/owner/project/actions/runs/210"
+        environment = {"GITHUB_REPOSITORY": repository, "GITHUB_RUN_ID": "210", "GITHUB_RUN_ATTEMPT": "2",
+                       "GITHUB_WORKFLOW_SHA": self.base, "VERDICT_TOKEN": "fixture token"}
+        controller = {"run_id": "210", "run_attempt": "1", "workflow_sha": self.base, "url": url}
+        binding = {"number": 33, "head": self.head, "base": self.base, "ref": lookahead.DEV}
+        proof = {"controller": controller, "dev_lookahead": {"landing_pr": binding}}
+        check = {"name": "Verdict for " + lookahead.DEV, "head_sha": self.head, "conclusion": "success",
+                 "details_url": url, "external_id": "101-1"}
+        identity = {"full_name": repository}
+        pr = {"state": "open", "base": {"sha": self.base, "ref": lookahead.DEV, "repo": identity},
+              "head": {"sha": self.head, "repo": identity}}
+        own = dict(check, id=71, app={"id": 5763648, "slug": "theseus-verdict"})
+        foreign = dict(check, id=72, app={"id": 8, "slug": "another-app"})
+
+        def file_bytes(path):
+            return json.dumps(proof if path.name == "producer.json" else check).encode()
+
+        def read(command):
+            route = command[-1]
+            if "/pulls/" in route:
+                return json.dumps(pr).encode()
+            if "/git/ref/" in route:
+                return json.dumps({"object": {"sha": self.base}}).encode()
+            return json.dumps({"check_runs": [foreign, own]}).encode()
+
+        with patch.dict(os.environ, environment), patch.object(Path, "read_bytes", file_bytes), patch.object(
+                subprocess, "check_output", side_effect=read), patch.object(subprocess, "run") as write:
+            with self.assertRaisesRegex(SystemExit, "workflow attempt before publishing"):
+                exec(script, {})
+            write.assert_not_called()
+            controller["run_attempt"] = "2"
+            exec(script, {})
+        write.assert_called_once()
+        self.assertEqual(write.call_args.args[0][2:5], ["-X", "PATCH", "repos/owner/project/check-runs/71"])
+        self.assertNotIn("head_sha", json.loads(write.call_args.kwargs["input"]))
