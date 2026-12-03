@@ -49,7 +49,7 @@ def options(request, challenge, rp_id):
     from webauthn.helpers import options_to_json_dict
     from webauthn.helpers.cose import COSEAlgorithmIdentifier
     from webauthn.helpers.structs import (AttestationConveyancePreference, AuthenticatorSelectionCriteria,
-                                          PublicKeyCredentialDescriptor, UserVerificationRequirement)
+                                          PublicKeyCredentialDescriptor, ResidentKeyRequirement, UserVerificationRequirement)
 
     required = UserVerificationRequirement.REQUIRED
     if request["operation"] == "registration_options":
@@ -63,7 +63,8 @@ def options(request, challenge, rp_id):
             user_name=request["user_name"],
             user_display_name=request["user_display_name"],
             challenge=challenge,
-            authenticator_selection=AuthenticatorSelectionCriteria(user_verification=required),
+            authenticator_selection=AuthenticatorSelectionCriteria(resident_key=ResidentKeyRequirement.REQUIRED,
+                                                                 require_resident_key=True, user_verification=required),
             attestation=AttestationConveyancePreference.NONE,
             supported_pub_key_algs=[COSEAlgorithmIdentifier.ECDSA_SHA_256],
         )

@@ -91,6 +91,7 @@ from .retirements import Retirements, RETIREMENT_UP
 from . import delegation
 from .delegation import DELEGATION_UP, DelegatedActs
 from .passkey_records import PASSKEY_RECORDS_UP
+from .passkey_setup import PasskeySetup
 SCHEMA_VERSION = "85"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
@@ -232,7 +233,7 @@ from .hosted_recovery import HostedRecovery
 from .team import Team
 
 
-class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentRoles, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -371,6 +372,21 @@ class Store(DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerf
             finally:
                 if db.in_transaction:
                     db.rollback()
+                db.close()
+
+    def _passkey_read(self, read):
+        with self._authority.shared() as fence:
+            db, _ = _connect(self.path)
+            try:
+                db.execute("BEGIN")
+                fence.verify()
+                self._check_instance(db)
+                return read(db)
+            except sqlite3.OperationalError as error:
+                if "locked" in str(error).lower() or "busy" in str(error).lower():
+                    raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
+                raise StoreError("The passkey records could not be read") from error
+            finally:
                 db.close()
 
     def _check_instance(self, db):

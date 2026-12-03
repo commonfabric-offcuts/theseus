@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from base64 import urlsafe_b64encode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 import hashlib
 import json
+import sys
 
 import cbor2
 from cryptography.hazmat.primitives import hashes
@@ -113,5 +114,11 @@ def make_cases():
             "ed_public_key": encoded(ed_public), "credential_id": encoded(CREDENTIAL_ID), "user_handle": encoded(USER_HANDLE)}
 
 
+def enrolment(scope):
+    point = ec.generate_private_key(ec.SECP256R1()).public_key().public_numbers()
+    key = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: point.x.to_bytes(32, "big"), -3: point.y.to_bytes(32, "big")})
+    return registration(key, origin=scope["origin"], host=scope["host"], challenge=urlsafe_b64decode(scope["challenge"] + "="))
+
+
 if __name__ == "__main__":
-    print(json.dumps(make_cases()))
+    print(json.dumps(enrolment(json.load(sys.stdin)) if sys.argv[1:] == ["enrolment"] else make_cases()))
