@@ -16,7 +16,8 @@
    carry also compares the whole Node suite under the lane lock. Its receipts
    are in the landing folder's `comparisons` directory. The piece's ordinary
    landing-path reading keeps the result, carry and live base. To prepare the
-   carry before approval, run carry again after approval for the comparison.
+   carry before approval, run carry again after approval. It verifies and
+   reuses the saved carry for the same source and live base.
 3. Start the detached landing below. The worker runs
    `tools/landing/land_ordinary.sh ITEM CARRY_WORKTREE`. The machine acquires the
    landing lock and waits for existing test runs to end. It checks the

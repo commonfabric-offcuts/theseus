@@ -1,7 +1,7 @@
 #!/bin/bash
 # carry_ordinary.sh ITEM APPROVED_HEAD LIVE BRANCH [PR]
 # Carries an approved ordinary head onto the live commit: merges LIVE into the head in the landing folder's worktree
-# (SPEC wt), refuses on a conflict, pushes the carry to BRANCH (the PR's head branch), and fills SPEC.json (source,
+# (SPEC wt), reuses that verified carry on the same source and base, pushes it to BRANCH (the PR's head branch), and fills SPEC.json (source,
 # tree, base, carry, files; pr when given). Then it runs the landing's preflight, so a file the landing may not change
 # refuses in seconds. The piece's own tests are the caller's to run on the carry before landing.
 # Exit 0: carried and the preflight passed. 2: refused before the carry. 3: a conflict, or the SPEC or merge body
@@ -29,18 +29,31 @@ cd "$CLONE" || exit 2
 github_fetch "$HEAD" || { echo "STOP: cannot fetch approved head $HEAD"; exit 2; }
 github_fetch "$RB" || { echo "STOP: cannot fetch release branch $RB"; exit 2; }
 [ "$(git rev-parse FETCH_HEAD)" = "$LIVE" ] || { echo "STOP: $RB is $(git rev-parse FETCH_HEAD | cut -c1-8), not $LIVE"; exit 2; }
-[ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
-cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
-git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
-C=$(git status --short | /usr/bin/grep -E "^(UU|AA|DU|UD)" | awk '{print $2}')
-[ "$MERGE" = 0 ] || [ -n "$C" ] || { echo "STOP: merging live into $HEAD failed with no conflict (git exit $MERGE); see $F/carry-merge.out"; exit 3; }
-if [ -n "$C" ]; then
-  if [ -n "${RESOLVER:-}" ]; then
-    for f in $C; do /usr/bin/python3 -I "$RESOLVER" "$f" || { echo "UNRESOLVED $f"; git merge --abort; exit 3; }; git add "$f"; done
-    git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" || { echo "STOP: commit after resolution failed"; git merge --abort; exit 3; }
-    echo "resolved: $(echo $C | tr '\n' ' ') with $RESOLVER"
-  else
-    echo "CONFLICT: $(echo $C | tr '\n' ' '); resolve with RESOLVER=<script> or by hand, then rerun"; git merge --abort; exit 3
+SAVED=$(spec "$F" carry 2>/dev/null)
+SAVED_TREE=$(spec "$F" tree 2>/dev/null)
+if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
+   [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
+   [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
+   { { [ "$SAVED" = "$HEAD" ] && git merge-base --is-ancestor "$LIVE" "$SAVED"; } ||
+     [ "$(git rev-parse "${SAVED}^@" 2>/dev/null)" = "$HEAD"$'\n'"$LIVE" ]; }; then
+  [ -d "$W" ] || git worktree add -q --detach "$W" "$SAVED"
+  cd "$W" && [ -z "$(git status --porcelain)" ] && git checkout -q --detach "$SAVED" ||
+    { echo "STOP: cannot restore the verified carry $SAVED in $W"; exit 2; }
+  echo "Reusing carry $SAVED on the same approved head and live base"
+else
+  [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
+  cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
+  git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
+  C=$(git status --short | /usr/bin/grep -E "^(UU|AA|DU|UD)" | awk '{print $2}')
+  [ "$MERGE" = 0 ] || [ -n "$C" ] || { echo "STOP: merging live into $HEAD failed with no conflict (git exit $MERGE); see $F/carry-merge.out"; exit 3; }
+  if [ -n "$C" ]; then
+    if [ -n "${RESOLVER:-}" ]; then
+      for f in $C; do /usr/bin/python3 -I "$RESOLVER" "$f" || { echo "UNRESOLVED $f"; git merge --abort; exit 3; }; git add "$f"; done
+      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" || { echo "STOP: commit after resolution failed"; git merge --abort; exit 3; }
+      echo "resolved: $(echo $C | tr '\n' ' ') with $RESOLVER"
+    else
+      echo "CONFLICT: $(echo $C | tr '\n' ' '); resolve with RESOLVER=<script> or by hand, then rerun"; git merge --abort; exit 3
+    fi
   fi
 fi
 NEW=$(git rev-parse HEAD); echo "carry $NEW parents $(git log -1 --format=%p)"; git diff --stat "$LIVE" HEAD | tail -1
