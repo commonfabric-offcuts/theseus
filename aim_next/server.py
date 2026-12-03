@@ -671,8 +671,14 @@ class Handler(BaseHTTPRequestHandler):
                 if slot_wait is None:
                     acquired = slots.acquire(blocking=False)
                 else:
-                    remaining = self.deadline - admitted_at
-                    acquired = remaining > 0 and slots.acquire(timeout=min(slot_wait, remaining))
+                    deadline = min(self.deadline, admitted_at + slot_wait)
+                    remaining = deadline - time.monotonic()
+                    acquired = remaining > 0 and slots.acquire(timeout=remaining)
+                    # The semaphore can grant a slot while a timed-out
+                    # waiter is reacquiring its condition lock.
+                    if acquired and time.monotonic() >= deadline:
+                        slots.release()
+                        acquired = False
                 if not acquired:
                     raise RequestError(503, "SERVER_BUSY", "This request lane is busy; retain its operation.")
         finally:
