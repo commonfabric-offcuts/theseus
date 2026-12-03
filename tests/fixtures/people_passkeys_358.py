@@ -73,7 +73,7 @@ def measured_modules(packed, source):
     return {**packed, module: code}
 
 
-def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False):
+def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False, outline_return=False):
     root = Path(temporary).resolve()
     ledger = None
     if production_seed:
@@ -177,6 +177,11 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
         operation = request['operation']
         if return_check and operation == 'return_session':
             return return_session(request['person'])
+        if outline_return and operation == 'revise_outline_page':
+            revision = request['revision']
+            return commit(f'outline-page-revise-{revision}', 'memory.revise', {'item_id': 'outline-first-page'},
+                          {'title': request['title'], 'body': 'A note in the first outline row.',
+                           'attachments': [], 'references': []}, item_revision=revision)
         if return_check and operation == 'post_during_return':
             return store.command('owner', {
                 'v': 1, 'instance_id': store.instance_id, 'operation_id': 'post-during-return',
@@ -223,13 +228,14 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
         topics = {key: {'id': key, 'messages': counts[key]} for key in (quiet, topic)}
         assert counts[topic] == shape['target_messages'] and sum(counts.values()) == shape['messages']
     elif measure_topics:
-        def commit(operation, kind, target, args, **expected):
-            receipt = store.command('owner', {
+        def commit(operation, kind, target, args, *, actor='owner', **expected):
+            receipt = store.command(actor, {
                 'v': 1, 'instance_id': store.instance_id, 'operation_id': operation,
                 'kind': kind, 'target': target, 'expected': {'authority': pin, **expected}, 'args': args,
             })
             if receipt['status'] != 'committed':
                 raise RuntimeError(f'could not seed {operation}: {receipt.get("error")}')
+            return receipt['result']
 
         # Keep all writes on Core so the fixture has the same stack and outline records as a topic in use.
         topics['Fixture topic'] = {'id': topic, 'messages': 2}
@@ -242,13 +248,23 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
         commit('measure-prepare', 'submission.prepare', {'topic_id': busy}, {
             'draft_id': 'measure-draft', 'submission_id': 'measure-send', 'send_operation_id': 'measure-topic',
         }, draft_revision=1)
-        commit('measure-topic', 'topic.create_and_send', {'topic_id': busy}, {'submission_id': 'measure-send'})
+        opened_busy = commit('measure-topic', 'topic.create_and_send', {'topic_id': busy}, {'submission_id': 'measure-send'})
         for index in range(1, 240):
             commit(f'measure-message-{index}', 'message.post', {'topic_id': busy}, {
                 'body': f'Fixture dossier {index + 1} for repeated topic-opening measurements.',
                 'divergence_reason': 'An independent subject in the timing fixture.',
             })
         topics['Busy fixture topic'] = {'id': busy, 'messages': 240}
+        if outline_return:
+            for label, topic_id, root_message in [('first', topic, message), ('second', busy, opened_busy['message_id'])]:
+                page_id = f'outline-{label}-page'
+                commit(f'{label}-dossier-star', 'message.star', {'message_id': root_message}, {'starred': True},
+                       actor=viewer, star_revision=0)
+                commit(f'{label}-page', 'memory.create', {'item_id': page_id, 'owner_scope': {'kind': 'topic', 'id': topic_id}},
+                       {'title': f'Outline {label} page', 'body': f'A note in the {label} outline row.',
+                        'attachments': [], 'references': []}, item_revision=0)
+                commit(f'{label}-page-star', 'memory.star', {'item_id': page_id}, {'starred': True},
+                       actor=viewer, star_revision=0)
 
     authenticate = server.PeopleHandler._authenticate_person
 
@@ -293,5 +309,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
 if __name__ == '__main__':
     helper = Path(os.environ['AIM_TEST_PASSKEY_PYTHON']).absolute()
     with tempfile.TemporaryDirectory(prefix='theseus-passkeys-358-') as temporary:
-        fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv, return_check='--return-check' in sys.argv,
+        outline_return = '--outline-return' in sys.argv
+        fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv or outline_return,
+                return_check='--return-check' in sys.argv or outline_return, outline_return=outline_return,
                 production_seed=os.environ.get('AIM_TOPIC_OPENING_SEED') if '--measure-topics' in sys.argv else None)

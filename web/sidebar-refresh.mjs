@@ -2,6 +2,7 @@
 import { scopedChangesPage, supportsAdmission, readFailure } from './freshness.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
+
 // The existing reload coalescer unions categories. Keep their target sets too;
 // an unscoped caller always wins over a narrower target set.
 export function mergeSidebarDirty(pending, dirty) {
@@ -67,11 +68,12 @@ export class SidebarChanges {
     if (!this.enabled) return { dirty: null, accept() {} };
     const context = this.context(), scopes = [{ kind: 'actor', id: this.bootstrap.actor }, ...context.scopes];
     const unique = [...new Map(scopes.map(scope => [JSON.stringify(scope), scope])).values()];
-    const checkpoints = new Map(), windows = []; let baseline = false;
+    const checkpoints = new Map(), windows = [], newScopes = [];
+    const baseline = !this.cursors.size;
     try {
       for (const scope of unique) {
         const key = JSON.stringify(scope); let cursor = this.cursors.get(key), page; const items = [];
-        baseline ||= !cursor;
+        if (!cursor) newScopes.push(scope);
         do {
           const answer = await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }, 'background');
           if (!this.current()) return { dirty: new Set(), accept() {} };
@@ -85,6 +87,16 @@ export class SidebarChanges {
       throw error;
     }
     const outcomesKey = this.outcomesKey, dirty = baseline ? null : sidebarInvalidation(windows, context);
+    // A scope discovered after its first projection needs one read after its
+    // checkpoint, in case it changed between the projection and the checkpoint.
+    for (const scope of dirty ? newScopes : []) {
+      if (scope.kind === 'workspace') {
+        dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id);
+      } else if (scope.kind === 'topic') {
+        if (context.starredTopics.has(scope.id)) { dirty.add('stars'); dirty.starTopics?.add(scope.id); }
+        if (context.pages.has(scope.id)) { dirty.add('pages'); dirty.pageTopics?.add(scope.id); }
+      }
+    }
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => { if (this.current()) { this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; } } };
   }

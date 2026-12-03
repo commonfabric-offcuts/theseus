@@ -150,6 +150,7 @@ export class OutlineDossiers {
         state.extent = stars.at(-1)?.star ?? null;
         state.loaded = true; state.error = null;
         this.paint(state); accepted = true;
+        if (this.pageStars) this.outline.warmOutlineScopes?.();
       } catch(error) {
         if (!mine()) return true;
         state.error = readFailure(error);
