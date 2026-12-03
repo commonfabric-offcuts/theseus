@@ -144,6 +144,8 @@ class Config(DeployCase):
         observed = [(111, 1, " ".join(prior)), (222, 1, " ".join(prior) + " --other-argument")]
         self.assertEqual(deploy.running_servers(desired, observed), [111])
         record = self.instance / 'run-server-03' / 'launch.json'
+        record.write_text(json.dumps({'revision': HEAD, 'at': '2026-11-07T05:00:00-08:00'}))
+        self.assertEqual(deploy.running_servers(desired, observed), [111])
         record.write_text(json.dumps({'argv': prior}))
         self.assertEqual(deploy.running_servers(desired, observed), [111])
         record.write_text(json.dumps({'argv': list(prior[:6]) + ['6999', *prior[7:]]}))

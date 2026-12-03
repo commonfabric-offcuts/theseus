@@ -263,14 +263,21 @@ def running_servers(config, rows):
     recorded_launch = run_dirs(config, "server")[-1] / "launch.json"
     if recorded_launch.is_file():
         try:
-            argv = json.loads(recorded_launch.read_text())["argv"]
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            raise Refused("the recorded server launch could not be read") from error
-        require(isinstance(argv, list) and all(isinstance(part, str) for part in argv) and argv[1:1 + len(base)] == base,
-                "the recorded server launch belongs to a different local listener")
-        return find(rows, argv[1:])
-    # Pre-existing observed runs have a PID but no launch.json. Only the known
-    # launch forms qualify, and the caller still checks the observed PID.
+            launch = json.loads(recorded_launch.read_text())
+        except (OSError, ValueError) as error:
+            if config.people_port is not None:
+                raise Refused("the recorded server launch could not be read") from error
+            return find(rows, server_argv(config)[1:])
+        if isinstance(launch, dict) and "argv" in launch:
+            argv = launch["argv"]
+            require(isinstance(argv, list) and all(isinstance(part, str) for part in argv)
+                    and argv[1:1 + len(base)] == base, "the recorded server launch belongs to a different local listener")
+            return find(rows, argv[1:])
+        require(isinstance(launch, dict) or config.people_port is None, "the recorded server launch could not be read")
+    if config.people_port is None:
+        return find(rows, server_argv(config)[1:])
+    # Older runs may record a PID without argv. Only known launch forms
+    # qualify, and the caller verifies the observed PID against the record.
     tail = r"(?: (?:--people-port [0-9]+ )?--tailnet-origin https://[a-z0-9.-]+(?::[0-9]+)?)?"
     expected = re.compile(re.escape(" ".join(base)) + tail + r"\Z")
     return [pid for pid, _, command in rows if "deploy.py" not in command and expected.search(command)]
