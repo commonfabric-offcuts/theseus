@@ -299,7 +299,7 @@ export class Shell {
     this.queuedBeforeReady ||= Boolean(this.owed);
     // A topic can keep its full message link in the address while its Reader
     // loads. The published page is still the topic. A newer choice is owed below.
-    const route = handles.route ?? (this.owed ? this.begun : this.route());
+    const route = handles.initialRoute ?? (this.owed ? this.begun : this.route());
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });

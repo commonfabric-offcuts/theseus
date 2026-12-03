@@ -789,7 +789,7 @@ function noteRead() {
     if (source.author !== bootstrap.actor) { readThrough.seen(topic.id, source.seq, source.seq); openedHere(source.source_ref.id); }
     return;
   }
-  if (!laidOut || $('messages').dataset.openingLink) return;
+  if (!laidOut || $('messages').dataset?.openingLink) return;
   const shown = new Set(), arrivals = [];
   for (const entry of seenEntries.values()) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
@@ -5456,23 +5456,8 @@ async function initialize() {
       if (current()) await wakeLights.load();
     });
   }
-  const showLinkedReader = async () => {
-    const entry = entries($('messages')).find(child => child.dataset.id === anchored), card = entry && cardIn(entry);
-    try {
-      const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true });
-      // A reload before the Reader opens must still have the full link.
-      if (shown && openingPeopleLink && !retired) shell.rename(route, location.hash);
-      if (!retired && notebookReturning()) notebookSheetOf().resume();
-    } finally {
-      if (linkedFeed) {
-        delete linkedFeed.dataset.openingLink;
-        linkedNotice.hidden = true;
-        noteRead();
-      }
-    }
-  };
   // The rails beside the page read through this run from now on (rails.mjs).
-  readyRails(topic.workspace_id, { ...(openingPeopleLink ? { route } : {}),
+  readyRails(topic.workspace_id, { ...(openingPeopleLink ? { initialRoute: route } : {}),
     topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
       !registry.inline.editors.reply.unavailable,
@@ -5493,7 +5478,23 @@ async function initialize() {
   freshness.invalidate('dossier_move', 0); freshness.request();
   if (anchored) {
     if (anchoredLand) run(async () => { const arrival = menuArrival && consumeMenuRoute(menuArrival); if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return; if (retired || topicUnavailable) return; if (arrival) openDossierMenuRoute(anchored, menuArrival); else if (notebookReturning()) notebookSheetOf().resume(); });
-    else run(showLinkedReader);
+    else {
+      const entry = entries($('messages')).find(child => child.dataset.id === anchored), card = entry && cardIn(entry);
+      run(async () => {
+        try {
+          const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true });
+          // A reload before the Reader opens must still have the full link.
+          if (shown && openingPeopleLink && !retired) shell.rename(route, location.hash);
+          if (!retired && notebookReturning()) notebookSheetOf().resume();
+        } finally {
+          if (openingPeopleLink) {
+            delete linkedFeed.dataset.openingLink;
+            linkedNotice.hidden = true;
+            noteRead();
+          }
+        }
+      });
+    }
   } else if (!pageAnchor && notebookReturning()) {
     // Back from a card's reply stack in another topic, by the way back its Reader showed (notebook-sheet.mjs).
     notebookSheetOf().resume();
