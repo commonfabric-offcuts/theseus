@@ -43,6 +43,7 @@ import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from 
 import { typingField } from './writing-input.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
+import { OutlineReturn } from './outline-return.mjs';
 import { recordedActionRefresh } from './recorded-refresh.mjs';
 import { DossierHeads } from './stack-order.mjs';
 import { TopicViews, followEdits } from './topic-views.mjs';
@@ -5763,11 +5764,16 @@ function refreshDirectory() {
 // Returns the page's one reload, which its first read goes through as well;
 // the page calls this before its first read, so a commit while that read is
 // out is read after it.
-function followCommits(load, changes = null, before = Promise.resolve()) {
+function followCommits(load, changes = null, before = Promise.resolve(), outline = false) {
   let owed = false, full = true;
+  const returns = outline && changes.enabled && live && 'seq' in live
+    ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
     await before;
     if (changes && !changes.current()) return;
+    const seq = returns?.sequence();
+    const outlineReturn = changes?.outlineReturn;
+    if (outlineReturn) changes.outlineReturn = false;
     owed = true;
     let batch = null;
     if (changes && !full) {
@@ -5781,14 +5787,28 @@ function followCommits(load, changes = null, before = Promise.resolve()) {
     }
     const dirty = full || !batch ? null : batch.dirty;
     full = false;
-    try { owed = Boolean(!dirty || dirty.size) && await load(dirty) === false; }
+    try {
+      if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null) === false;
+      else owed = Boolean(outlineReturn) && await changes.notify(dirty, true) === false;
+    }
     finally { if (!dirty && owed) full = true; }
-    if (!owed) batch?.accept();
+    if (!owed) {
+      batch?.accept();
+      if (returns) returns.read = seq;
+    }
   });
   const reload = (all = true) => { full ||= all; return pass(); };
   if (live) {
-    live.listen(event => { changes?.observe(event); if ((event.kind === 'commit' || event.state === 'live' && owed) && document.visibilityState === 'visible') run(() => reload(false)); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(reload); });
+    live.listen(event => {
+      returns?.observe(event);
+      changes?.observe(event);
+      if ((event.kind === 'commit' || event.state === 'live' && owed) && document.visibilityState === 'visible') run(() => reload(false));
+    });
+    document.addEventListener('visibilitychange', () => {
+      const visible = document.visibilityState === 'visible';
+      const refresh = returns ? returns.visibility(visible) : visible ? 'full' : null;
+      if (refresh || visible && changes?.outlineReturn) run(() => reload(refresh === 'full'));
+    });
   }
   return reload;
 }
@@ -6172,12 +6192,12 @@ async function initializeOutcomePage(route) {
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
     const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun });
     const before = changes.baseline().catch(() => false);
-    const refresh=async(dirty=null)=>{
+    const refresh=async(dirty=null, outlineReturn=false)=>{
       if (retired) return false;
       dirty = dirty && permitted ? dirty : outcomeReads();
       const serial=++refreshSerial;
       status('');
-      const rails = changes.notify(dirty); rails.catch(() => {});
+      const rails = changes.notify(dirty, outlineReturn); rails.catch(() => {});
       let workspace = onboarding.workspace;
       try {
         if (dirty.has('workspace')) workspace = checkedView(await api.view('workspace',{workspace_id:route.id},{readClass:'foreground'}),bootstrap.instance_id).workspace;
@@ -6223,12 +6243,12 @@ async function initializeOutcomePage(route) {
     // refusal, the topics show once that commit's reads have painted what stands
     // above them (standing, target and Pipeline), so a topic
     // does not move down under a pointer as each lands.
-    const reload=followCommits(async dirty=>{
-      const reads=await Promise.allSettled([refresh(dirty)]);
+    const reload=followCommits(async (dirty, outlineReturn)=>{
+      const reads=await Promise.allSettled([refresh(dirty, outlineReturn)]);
       if(permitted)$('topic-navigation').hidden=false;
       for(const read of reads)if(read.status==='rejected')throw read.reason;
       return reads.every(read=>read.value!==false);
-    },changes,before);
+    },changes,before,true);
     await before;
     if (retired) return;
     readyRails(route.id, { outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {
