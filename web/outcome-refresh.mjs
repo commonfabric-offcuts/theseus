@@ -44,7 +44,9 @@ export class OutcomeChanges {
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  async notify(dirty) { return (await Promise.all([...this.listeners].map(listener => listener(dirty)))).every(value => value !== false); }
+  async notify(dirty, outlineReturn = false) {
+    return (await Promise.all([...this.listeners].map(listener => listener(dirty, outlineReturn)))).every(value => value !== false);
+  }
   async read(scope, input = null) {
     return scopedChangesPage(await this.api.view('changes', { scope, limit: 50, ...(input ? { cursor: input } : {}) }, { readClass: 'foreground' }), this.bootstrap, scope, input);
   }

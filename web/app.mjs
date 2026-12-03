@@ -5764,9 +5764,10 @@ function refreshDirectory() {
 // Returns the page's one reload, which its first read goes through as well;
 // the page calls this before its first read, so a commit while that read is
 // out is read after it.
-function followCommits(load, changes = null, before = Promise.resolve()) {
+function followCommits(load, changes = null, before = Promise.resolve(), outline = false) {
   let owed = false, full = true;
-  const returns = changes?.enabled && live ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
+  const returns = outline && changes.enabled && live && 'seq' in live
+    ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
     await before;
     if (changes && !changes.current()) return;
@@ -5787,8 +5788,8 @@ function followCommits(load, changes = null, before = Promise.resolve()) {
     const dirty = full || !batch ? null : batch.dirty;
     full = false;
     try {
-      if (!dirty || dirty.size) owed = await load(dirty) === false;
-      else owed = Boolean(outlineReturn) && await changes.notify(dirty) === false;
+      if (!dirty || dirty.size) owed = await load(dirty, outlineReturn && dirty !== null) === false;
+      else owed = Boolean(outlineReturn) && await changes.notify(dirty, true) === false;
     }
     finally { if (!dirty && owed) full = true; }
     if (!owed) {
@@ -6191,12 +6192,12 @@ async function initializeOutcomePage(route) {
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
     const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun });
     const before = changes.baseline().catch(() => false);
-    const refresh=async(dirty=null)=>{
+    const refresh=async(dirty=null, outlineReturn=false)=>{
       if (retired) return false;
       dirty = dirty && permitted ? dirty : outcomeReads();
       const serial=++refreshSerial;
       status('');
-      const rails = changes.notify(dirty); rails.catch(() => {});
+      const rails = changes.notify(dirty, outlineReturn); rails.catch(() => {});
       let workspace = onboarding.workspace;
       try {
         if (dirty.has('workspace')) workspace = checkedView(await api.view('workspace',{workspace_id:route.id},{readClass:'foreground'}),bootstrap.instance_id).workspace;
@@ -6242,12 +6243,12 @@ async function initializeOutcomePage(route) {
     // refusal, the topics show once that commit's reads have painted what stands
     // above them (standing, target and Pipeline), so a topic
     // does not move down under a pointer as each lands.
-    const reload=followCommits(async dirty=>{
-      const reads=await Promise.allSettled([refresh(dirty)]);
+    const reload=followCommits(async (dirty, outlineReturn)=>{
+      const reads=await Promise.allSettled([refresh(dirty, outlineReturn)]);
       if(permitted)$('topic-navigation').hidden=false;
       for(const read of reads)if(read.status==='rejected')throw read.reason;
       return reads.every(read=>read.value!==false);
-    },changes,before);
+    },changes,before,true);
     await before;
     if (retired) return;
     readyRails(route.id, { outcomeChanges: changes, outcomeList: paintOutcomes, workspaceTitle: here.title, currentWorkspaceTitle: () => here.title, readable: () => permitted, outcomeTopics: values => topicCards.paint(values), centerPane: topicCards, outcomeMenuChoice: key => {

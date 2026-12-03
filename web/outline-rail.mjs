@@ -287,30 +287,38 @@ export class OutlineRail {
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(), outcomesKey: this.outcomesKey });
-    const returns = this.sidebarChanges.enabled && handles.live
+    const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
+    let accepted = false, pending = new Set();
     const changed = reloader(async () => {
       if (!current()) return true;
       const seq = returns?.sequence();
       const force = full; full = false;
+      const requested = pending; pending = new Set();
       try {
         const batch = await this.sidebarChanges.next();
         if (!current()) return true;
         const dirty = force ? null : batch.dirty;
+        if (dirty && requested.size) mergeSidebarDirty(dirty, requested);
         const okay = dirty && !dirty.size ? true : await this.reload(dirty);
-        if (okay !== false) {
+        accepted = okay !== false;
+        if (accepted) {
           batch.accept();
           if (returns) returns.read = seq;
           // Initial projection reads can reveal more authorized scopes. Warm
           // those at opening, before a first unrelated send has to do it.
           if (this.sidebarChanges.hasNewScopes()) changed();
-        } else full ||= force;
+        } else {
+          full ||= force;
+          if (requested.size) mergeSidebarDirty(pending, requested);
+        }
         return okay;
       } catch {
         if (!current()) return true;
         full = true;
-        return this.reload();
+        accepted = await this.reload() !== false;
+        return accepted;
       }
     });
     this.resumeOutline = returns ? () => {
@@ -323,7 +331,12 @@ export class OutlineRail {
     this.warmOutlineScopes = returns ? () => {
       if (this.doc.visibilityState === 'visible' && this.sidebarChanges.hasNewScopes()) changed();
     } : null;
-    const unlistenOutcome = handles.outcomeChanges?.listen(dirty => returns ? changed() : this.reload(dirty));
+    const unlistenOutcome = handles.outcomeChanges?.listen(async (dirty, outlineReturn) => {
+      if (!returns) return this.reload(dirty);
+      if (!outlineReturn) mergeSidebarDirty(pending, dirty);
+      await changed();
+      return accepted;
+    });
     const unlistenLive = (returns || !handles.outcomeChanges) ? handles.live?.listen(event => {
       const refreshed = returns?.observe(event);
       if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
@@ -389,8 +402,7 @@ export class OutlineRail {
   // The person came back to the page: what changed meanwhile shows.
   shown() {
     if (this.resumeOutline) this.resumeOutline();
-    else if (this.handles && this.doc.visibilityState === 'visible' &&
-             (!this.handles.outcomeChanges || !this.handles.live)) this.reload();
+    else if (this.handles && this.doc.visibilityState === 'visible') this.reload();
   }
   topicChanged() {
     for (const outcome of this.outcomes.values()) outcome.rail?.updateCurrent(this.currentTopicIn(outcome.id));
