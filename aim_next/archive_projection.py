@@ -59,9 +59,10 @@ def archive_page(db, actor, topic, instance, args):
     limit = min(_page_size(args), 40)
     tier, rank, tie, seq = _cursor(args)
     roots = StackRoots(db, actor)
-    stars = starred_in(db, actor, topic, roots)
+    stars = starred_in(db, actor, topic["id"], roots)
     budget = limit * 4
-    params = {"actor": actor, "topic": topic, "stars": json.dumps(list(stars)),
+    params = {"actor": actor, "topic": topic["id"], "stars": json.dumps(list(stars)),
+              "keep_starred": topic["kind"] == "topic",
               "tier": tier, "rank": rank, "tie": tie, "seq": seq, "budget": budget + 1}
     # Only this reader's Archive acts and their order keys participate in the
     # sort. Take a small look ahead for an exact remaining count when the
@@ -82,10 +83,11 @@ def archive_page(db, actor, topic, instance, args):
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
         " AND coalesce((SELECT json_extract(b.value,'$.trashed') FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='trash' AND b.owner=:actor ORDER BY b.revision DESC LIMIT 1),0)=0"
-        ") SELECT * FROM ranked WHERE (starred,rank,tie,seq)<(:tier,:rank,:tie,:seq)"
+        ") SELECT * FROM ranked WHERE (NOT :keep_starred OR NOT starred)"
+        " AND (starred,rank,tie,seq)<(:tier,:rank,:tie,:seq)"
         " ORDER BY starred DESC,rank DESC,tie DESC,seq DESC LIMIT :budget", params).fetchall()
     items, at, following, last = [], 0, 0, None
-    groups = json.dumps(unread_groups(db, actor, topic))
+    groups = json.dumps(unread_groups(db, actor, topic["id"]))
     for row in candidates[:budget]:
         at += 1
         root = row["message_id"]
@@ -121,8 +123,8 @@ def archive_page(db, actor, topic, instance, args):
         # All inspected candidates were consumed or ineligible. Move past
         # them even if this page exposed zero roots.
         cursor = _key(candidates[at - 1])
-    page = {"instance_id": instance, "topic_id": topic, "items": items,
+    page = {"instance_id": instance, "topic_id": topic["id"], "items": items,
             "next_cursor": cursor, "remaining": remaining}
-    if not items and cursor is None and args.get("cursor") is None and _trash_known_empty(db, actor, topic):
+    if not items and cursor is None and args.get("cursor") is None and _trash_known_empty(db, actor, topic["id"]):
         page["trash_empty"] = True
     return page

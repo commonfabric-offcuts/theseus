@@ -265,8 +265,9 @@ topic, tag name and optional message sequence cursor. It returns up to 24
 dossiers newest first, with the same title, kind, stage, star and unread
 metadata as Open dossiers. Both lists read those facts from the selected
 dossiers and their visible members. The `archived` flag identifies rows whose
-stage is Archived. The tagged page reports its snapshot's `commit_seq` so a
-fold can keep rows that already cover an unread change. The heads and both
+stage is Archived. A starred dossier kept outside the feed carries
+`kept: true` and keeps its cover stage. The tagged page reports its snapshot's
+`commit_seq` so a fold can keep rows that already cover an unread change. The heads and both
 page views report `next_count`,
 the number of rows available on the next page, capped at 24. The lookahead
 uses the same ordered indexes and only the current page projects excerpts.

@@ -47,7 +47,7 @@ class ArchivedShelfCase(StackCase):
         self.trash(root, False, 1)
         self.assertNotIn("trash_empty", self.page(), "an incomplete sample cannot hide the fold")
 
-    def test_projects_off_page_roots_and_keeps_star_then_dossier_order(self):
+    def test_projects_off_page_roots_in_dossier_order_excluding_kept_rows(self):
         oldest, second, third, fourth = [self.post("Archive %d" % n) for n in range(4)]
         child = self.post("An older reply", reply_to=oldest)
         for root in (oldest, second, third, fourth):
@@ -59,18 +59,29 @@ class ArchivedShelfCase(StackCase):
         feed = self.store.view("owner", "topic_messages", {"topic_id": "t1", "direction": "before", "limit": 3})
         self.assertFalse(set(self.roots(self.page())) & {row["id"] for row in feed["items"]})
         first = self.page()
-        self.assertEqual(self.roots(first), [oldest, fourth])
-        self.assertEqual(first["remaining"], 2)
-        self.assertEqual(first["items"][0]["count"], 2)
-        self.assertTrue(first["items"][0]["starred"])
+        self.assertEqual(self.roots(first), [fourth, third])
+        self.assertEqual(first["remaining"], 1)
+        self.assertFalse(first["items"][0]["starred"])
         self.assertEqual(first["items"][1]["aside_revision"], 1)
         second_page = self.page(first["next_cursor"])
-        self.assertEqual(self.roots(second_page), [third, second])
-        self.assertEqual(second_page["items"][1]["name"], "Named archive")
+        self.assertEqual(self.roots(second_page), [second])
+        self.assertEqual(second_page["items"][0]["name"], "Named archive")
         self.assertIsNone(second_page["next_cursor"])
         self.assertEqual(second_page["remaining"], 0)
         self.assertEqual(self.roots(self.page(actor="agent-a")), [])
         self.assertIn("error", self.page(actor="outsider"))
+
+    def test_kept_rows_do_not_consume_the_candidate_budget(self):
+        plain = self.post("An older unstarred archive")
+        self.committed(self.archive(plain))
+        for n in range(5):
+            root = self.post("Starred archive %d" % n)
+            self.committed(self.star(root))
+            self.committed(self.archive(root))
+        page = self.page(limit=1)
+        self.assertEqual(self.roots(page), [plain])
+        self.assertIsNone(page["next_cursor"])
+        self.assertEqual(page["remaining"], 0)
 
     def test_restore_and_visible_other_author_reply_remove_rows(self):
         root, second = self.post("Old dossier"), self.post("Another archive")

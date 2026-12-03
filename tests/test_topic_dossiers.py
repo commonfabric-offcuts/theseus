@@ -109,6 +109,37 @@ class TopicDossiersCase(StackCase):
         self.assertIsNone(self.page()["next_cursor"])
         self.assertIn("error", self.store.view("owner", "topic_dossiers", {"topic_id": "t1", "cursor": [True, 1, 2]}))
 
+    def test_archive_keeps_a_personal_reply_star_in_open_dossiers(self):
+        root = self.post("Keep the dossier row")
+        child = self.post("Star the reply", reply_to=root)
+        self.committed(self.star(child))
+        self.archive(root)
+        self.post("My own reply leaves the archive in place", actor="owner", reply_to=root)
+        args = {"topic_id": "t1"}
+        counts = {"open": 1, "open_dossiers": 2, "archived": 0}
+        self.assertEqual(self.counts(), counts)
+        self.assertEqual(self.page()["counts"], counts)
+        self.assertNotIn(root, [row["root_id"] for row in self.page()["dossiers"]])
+        page = self.store.view("owner", "topic_open_dossiers", dict(args, limit=1))
+        self.assertEqual(page["counts"], counts)
+        self.assertEqual(page["items"][0]["root_id"], root)
+        self.assertTrue(page["items"][0]["kept"])
+        self.assertIsNotNone(page["next_cursor"])
+        self.assertEqual(self.store.view("owner", "dossier_archive", args)["items"], [])
+        self.assertEqual(self.store.view("agent-a", "topic_dossier_counts", args)["counts"],
+                         {"open": 2, "archived": 0})
+
+        self.committed(self.star(child, on=False, revision=1))
+        self.assertEqual(self.counts(), {"open": 1, "archived": 1})
+        self.assertEqual(self.store.view("owner", "dossier_archive", args)["items"][0]["aside_revision"], 1)
+        self.committed(self.star(child, revision=2))
+        self.assertEqual(self.counts(), counts)
+        self.post("A reply from someone else returns the dossier", reply_to=root)
+        self.assertEqual(self.counts(), {"open": 2, "archived": 0})
+        rows = {row["root_id"]: row for row in self.store.view("owner", "topic_open_dossiers", args)["items"]}
+        returned = rows[root]
+        self.assertNotIn("kept", returned)
+
     def test_another_readers_whisper_is_absent_from_counts_and_previews(self):
         self.participation("agent-b", True)
         args = {"topic_id": "t1"}

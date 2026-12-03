@@ -775,7 +775,7 @@ class Conversation:
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
-        _, counts, gaps = page_roots(db, actor, topic["id"], window=window)
+        _, counts, gaps = page_roots(db, actor, topic, window=window)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -786,7 +786,7 @@ class Conversation:
         from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
-        roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")),
+        roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
                                      cursor_key(args.get("through")))
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
@@ -819,7 +819,7 @@ class Conversation:
         from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, page_roots
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(OPEN_LIST_SIZE, _page_size(args))
-        roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")))
+        roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")), include_kept=True)
         items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
