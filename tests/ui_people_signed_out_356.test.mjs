@@ -136,11 +136,14 @@ test('returning without a session notice fences the prior page until the writer 
   doc.visibilityState = 'visible';
   const offline = identity.check('visible');
   await Promise.resolve();
-  await assert.rejects(api.view('topic', {}), sessionRefused);
+  const controller = new AbortController();
+  const waiting = api.view('topic', {}, { signal: controller.signal });
   replies.shift()({ ok: false });
   await offline;
   assert.equal(doc.body.dataset.peopleChecking, 'true');
   assert.equal(api.peopleChecking, true);
+  controller.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
 
   const verified = identity.check('visible');
   await Promise.resolve();
@@ -216,8 +219,29 @@ test('a pending private read cannot publish results after the account fence but 
   api.peopleChecking = true;
   replies.get('/api/view')(new Response('{"private":"earlier person"}'));
   replies.get('/api/command')(new Response('{"status":"committed"}'));
-  await assert.rejects(read, sessionRefused);
   assert.deepEqual(await command, { status: 'committed' });
+  api.signedOut = true;
+  api.peopleChecking = false;
+  await assert.rejects(read, sessionRefused);
+});
+
+test('a quiet people-door confirmation releases queued private reads under the confirmed session', async () => {
+  const tokens = [];
+  const api = new Api('before', async (_, options) => {
+    tokens.push(options.headers.Authorization);
+    return new Response('{"ok":true}');
+  });
+  api.peopleChecking = true;
+  const read = api.view('attention', {}, { readClass: 'background' });
+  const controller = new AbortController();
+  const cancelled = api.view('attention', {}, { readClass: 'background', signal: controller.signal });
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.deepEqual(tokens, []);
+  api.token = 'confirmed';
+  api.peopleChecking = false;
+  assert.deepEqual(await read, { ok: true });
+  assert.deepEqual(tokens, ['Bearer confirmed']);
 });
 
 test('a session notice conceals the retained rails between page runs', () => {

@@ -257,7 +257,6 @@ export class Shell {
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged();
     });
-    listen(this.win, 'blur', () => this.peopleSessionChanged('hidden'));
     listen(this.win, 'focus', () => this.peopleSessionChanged('visible'));
     listen(doc, 'visibilitychange', () =>
       this.peopleSessionChanged(doc.visibilityState === 'visible' ? 'visible' : 'hidden'));

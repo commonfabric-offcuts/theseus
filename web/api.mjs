@@ -231,8 +231,9 @@ const answerOf = response => response.json().catch(() => null);
 // foreground read stopping a background one, an image removed) was not left
 // to Theseus to answer. While the page is leaving (depart), one waits before
 // it begins, and one that fails waits for the page to stay and is not judged.
-async function attempted(api, attempt, signal) {
+async function attempted(api, attempt, signal, read = false) {
   if (away) await stayed();
+  if (read && api.peopleChecking) await api.waitForPeople(signal);
   if (api.signedOut || api.peopleChecking) throw signInNeeded();
   const began = clock, entry = { began };
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
@@ -311,9 +312,42 @@ export class Api {
     this.pause = pause;
     this.positionFormat = null;
     this.formatRead = 0;
+    this.peopleCheck = null;
     // Told when the server refused this Api's session, as a restarted server
     // does: the page renews its session then (app.mjs).
     this.refused = () => {};
+  }
+
+  get peopleChecking() { return this.peopleCheck !== null; }
+  set peopleChecking(checking) {
+    if (checking === this.peopleChecking) return;
+    if (checking) {
+      let resume;
+      const ready = new Promise(resolve => { resume = resolve; });
+      this.peopleCheck = { ready, resume };
+    } else {
+      const check = this.peopleCheck;
+      this.peopleCheck = null;
+      check.resume();
+    }
+  }
+
+  async waitForPeople(signal) {
+    const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+    while (this.peopleCheck && !this.signedOut) {
+      const { ready } = this.peopleCheck;
+      if (!signal) { await ready; continue; }
+      if (signal.aborted) throw cancelled();
+      let abort;
+      const cancellation = new Promise((_, reject) => {
+        abort = () => reject(cancelled());
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      try { await Promise.race([ready, cancellation]); }
+      finally { signal.removeEventListener('abort', abort); }
+    }
+    if (signal?.aborted) throw cancelled();
+    if (this.signedOut) throw signInNeeded();
   }
 
   request(path, data, options) {
@@ -325,17 +359,29 @@ export class Api {
       return attempted(this, () => {
         const job = () => { admitted?.(); return this.attempt(path, data, options); };
         return foreground ? foregroundRead(job, options?.signal) : job();
-      }, options?.signal);
+      }, options?.signal, read);
     };
-    return read ? this.retryBusy(send, options?.signal, options?.timing, {
+    const readAfterIdentity = async () => {
+      try { return await send(); }
+      catch (error) {
+        // A read already on the wire can be refused during confirmation.
+        // The same writer may read again after the current check succeeds.
+        if (!this.peopleChecking || !sessionRefused(error)) throw error;
+        await this.waitForPeople(options?.signal);
+        return send();
+      }
+    };
+    return read ? this.retryBusy(readAfterIdentity, options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
-    }).then(answer => this.acceptPeopleRead(answer)) : send();
+    }).then(answer => this.acceptPeopleRead(answer, options?.signal)) : send();
   }
-  acceptPeopleRead(answer) {
-    if (this.signedOut || this.peopleChecking) throw signInNeeded();
+  acceptPeopleRead(answer, signal) {
+    if (this.signedOut) throw signInNeeded();
+    if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
   async attempt(path, data, { signal, readClass, timing } = {}) {
+    if (this.peopleChecking && (path === '/api/view' || path === '/api/bootstrap')) await this.waitForPeople(signal);
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
@@ -448,7 +494,8 @@ export class Api {
   }
 
   media(instanceId, attachment, sourceRef, options) {
-    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options)).then(answer => this.acceptPeopleRead(answer));
+    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options), options?.signal, true)
+      .then(answer => this.acceptPeopleRead(answer, options?.signal));
   }
   openPdfPreview(instanceId, attachment, sourceRef, doc) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
