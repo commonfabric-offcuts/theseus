@@ -1,4 +1,4 @@
-import { imageBarrier, freezeImages, readableUploads, refusedAtDraft } from './upload-state.mjs';
+import { currentImages, imageBarrier, freezeImages, readableUploads, refusedAtDraft } from './upload-state.mjs';
 
 // Private writing state. DOM, transport and persistence are separate owners.
 const copy = value => structuredClone(value);
@@ -17,7 +17,6 @@ export const noWriting = () => copy(NO_WRITING);
 // is posted are choices about the writing, not writing, so however a name
 // reaches the reply (offered, moved with it, or chosen) none of these change.
 export const written = draft => Boolean(draft.body.trim() || draft.attachments.length);
-const hasReplyWriting = draft => written(draft) || draft.quotes.length > 0;
 // Whether a reply or note holds anything the person wrote or chose. Core keeps
 // the same rule: only writing holds on to the Notebook revision it is about.
 export const holdsWriting = draft => Boolean(draft && (draft.body || draft.attachments?.length || draft.quotes?.length ||
@@ -87,6 +86,14 @@ export class Editor {
   get visibleReply() {
     return this.context.kind === 'reply' && this.sourceRef.kind === 'message' && Number.isSafeInteger(this.draft.reply_through);
   }
+  get holdsReplyWriting() {
+    return written(this.draft) || this.draft.quotes.length > 0 || currentImages(this).length > 0;
+  }
+  startReplyWriting() {
+    if (this.visibleReply && !this.holdsReplyWriting) {
+      this.replyEdit = { through: this.draft.reply_through, commit: this.observedReplyCommit?.() ?? null };
+    }
+  }
   get sendConflict() {
     return this.conflict && !(this.visibleReply && this.conflict.error?.code === 'REVISION_CONFLICT');
   }
@@ -141,7 +148,8 @@ export class Editor {
     const offered = this.offeredAddressees;
     const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
       Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
-    const wasWriting = editsReply && hasReplyWriting(this.draft);
+    // An edit to already saved or recovered writing keeps its original start.
+    if (editsReply) this.startReplyWriting();
     // Only writing fields may be changed by user input, never its identity.
     for (const field of WRITING_FIELDS) {
       if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
@@ -150,11 +158,7 @@ export class Editor {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
     }
     reoffer(this.draft, this.offered);
-    if (editsReply) {
-      // An edit to already saved or recovered words cannot establish when the writing began.
-      if (!hasReplyWriting(this.draft)) this.replyEdit = null;
-      else if (!wasWriting) this.replyEdit = { through: this.draft.reply_through, commit: this.observedReplyCommit?.() ?? null };
-    }
+    if (editsReply && !this.holdsReplyWriting) this.replyEdit = null;
     this.localVersion += 1;
   }
 
@@ -331,7 +335,7 @@ export function restoreEditor(context, serverDraft, journal) {
   }
   const sameSavedDraft = serverDraft && ['id', 'generation', 'revision', 'reply_through'].every(
     field => serverDraft[field] === journal.draft[field]);
-  if ((kept || sameSavedDraft) && editor.visibleReply && hasReplyWriting(editor.draft) &&
+  if ((kept || sameSavedDraft) && editor.visibleReply && editor.holdsReplyWriting &&
       journal.replyEdit?.through === editor.draft.reply_through && Number.isSafeInteger(journal.replyEdit.commit)) {
     editor.replyEdit = copy(journal.replyEdit);
   }

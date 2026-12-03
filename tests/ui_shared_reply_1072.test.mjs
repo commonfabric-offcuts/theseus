@@ -145,6 +145,41 @@ test('392 writing begun after the editor hears the earlier send can post once', 
   assert.equal(message.reply_to, f.source.id);
 });
 
+test('392 an image selected before the other device sent stays in history even when it uploads later', async t => {
+  const f = await fixture(t), uploads = f.b.session.uploads;
+  const bytes = await readFile(new URL('./fixtures/media/screen.png', import.meta.url));
+  f.b.editor.edit({ body: '' });
+  f.observed.set('B', (await f.api.view('health_light', {})).commit_seq);
+  const selection = await uploads.add(new File([bytes], 'phone-draft.png', { type: 'image/png' }), { start: false });
+  const entry = uploads.find(selection);
+  assert.equal(entry.ready_descriptor, null);
+  const mac = await f.send();
+  f.observed.set('B', mac.receipt.result.reply_commit_seq);
+  await uploads.run(entry);
+  const mediaId = entry.ready_descriptor.media_id;
+  const phone = await f.b.session.send();
+  assert.equal(phone.receipt.error?.code, 'REPLY_ALREADY_PREPARED');
+  await uploads.validateRetained();
+  assert.equal((await f.refresh()).retired, true);
+  const args = { source_ref: f.source, topic_id: 't1' };
+  const history = await f.api.view('reply_draft_history', args);
+  assert.ok(history.items[0].versions.some(version => version.attachments.some(media => media.id === mediaId)));
+});
+
+test('392 an image selected after the other device sent can publish in a new reply', async t => {
+  const f = await fixture(t), uploads = f.b.session.uploads;
+  const bytes = await readFile(new URL('./fixtures/media/screen.png', import.meta.url));
+  f.b.editor.edit({ body: '' });
+  const mac = await f.send();
+  f.observed.set('B', mac.receipt.result.reply_commit_seq);
+  const selection = await uploads.add(new File([bytes], 'new-phone-image.png', { type: 'image/png' }));
+  const mediaId = uploads.find(selection).ready_descriptor.media_id;
+  const phone = await f.b.session.send();
+  assert.equal(phone.receipt.status, 'committed');
+  const sent = await f.api.view('source', { kind: 'message', id: phone.receipt.result.message_id });
+  assert.equal(sent.attachments[0].id, mediaId);
+});
+
 test('1072 actual Core quotes and implicit Tell retire with the exact sent writing', async t => {
   const f = await fixture(t);
   f.a.editor.edit({ body: 'Quoted reply to the agent', quotes: [{ source: f.source, excerpt: 'Source 0 exact passage.' }], addressees: [f.facts.agent], whisper: false, intent: null });
