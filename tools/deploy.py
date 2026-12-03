@@ -869,25 +869,20 @@ def take_train(config, sha, evidence, train, known_reds, github):
     return trained
 
 
-def admit(config, candidate, *, started_landing=False, trained=None, producer=None, github=None):
+def admit(config, candidate, *, started_landing=False, trained=None, producer=None, github=None, judgment=None):
     """987: callable before a launcher boundary/merge or a human hosted dispatch."""
     try:
         producer = gauntlet_admission.producer_selectors(producer)
         if trained is not None and trained.get('kind') == 'judged-first':
+            require(judgment is None, 'The merged train supplies its own judgment')
             judgment = trained.get('judgment')
-            require(isinstance(judgment, dict), 'Judged admission needs its judgment')
-            producer = {'pr': trained['pr']}
-            for field, selector in (('producer_runs', 'run'), ('verdict_checks', 'check')):
-                values = judgment.get(field)
-                require(isinstance(values, list), 'Judged admission needs ' + field)
-                # Train files keep IDs; judge() expands them to listed records.
-                # A controller rerun adds a check without removing its predecessor.
-                numbers = [value.get('id') if isinstance(value, dict) else value for value in values]
-                producer[selector] = max(train_check.ids(numbers, field))
+            retained = gauntlet_admission.judgment_ids(judgment)
+            producer = {'pr': trained['pr'], 'run': max(retained['producer_runs']),
+                        'check': max(retained['verdict_checks'])}
             if 'lookahead' in trained:
                 producer['lookahead'] = trained['lookahead']
         return gauntlet_admission.admit(config, candidate, run, started_landing=started_landing,
-                                       producer=producer, github=github)
+                                       producer=producer, github=github, judgment=judgment)
     except (gauntlet_admission.Refused, train_check.Refused, OSError, ValueError, TypeError, KeyError) as error:
         raise Refused(str(error))
 

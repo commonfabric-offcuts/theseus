@@ -181,8 +181,9 @@ with the protected freeze run and artifact IDs and the PR on `release/first-01`.
 The controller rebuilds against the current Dev ref, authenticates the
 retained comparison, and publishes `Verdict for release/first-01` with the
 approval records from the protected freeze. The installed Dev guard identifies
-an early Verdict from its authenticated GitHub controller and requires the
-protected archive even for a single judged item with no blockers. It uses its
+an early Verdict from the authenticated GitHub controller for each retained
+Verdict. Early evidence requires exactly one producer and one Verdict, and
+requires its protected archive even for a single judged item. It uses its
 existing bound pipeline read at deployment to verify the recorded approvals.
 It refuses a replaced or withdrawn approval even if GitHub still displays a
 successful Verdict for the earlier freeze.

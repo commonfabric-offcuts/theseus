@@ -15,7 +15,8 @@ def admission_options(kind, admit, judgment, pr=None, lookahead=None):
         return {}
     if kind != 'judged-first':
         raise ValueError('Unrecognized landing kind: %s' % kind)
-    parameter = inspect.signature(admit).parameters.get('producer')
+    parameters = inspect.signature(admit).parameters
+    parameter = parameters.get('producer')
     if parameter is None or parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
         raise ValueError('The installed deploy tool does not support judged preflight (admit producer)')
     if not isinstance(judgment, dict) or set(judgment) != {'producer_runs', 'verdict_checks', 'audit'}:
@@ -32,7 +33,10 @@ def admission_options(kind, admit, judgment, pr=None, lookahead=None):
         if len(judgment['producer_runs']) != 1 or len(judgment['verdict_checks']) != 1:
             raise ValueError('Dev lookahead needs exactly one judged producer and its protected Verdict')
         selectors['lookahead'] = lookahead
-    return {'producer': selectors}
+    options = {'producer': selectors}
+    if 'judgment' in parameters:
+        options['judgment'] = judgment
+    return options
 
 
 def carry_refusal(spec, source_parents):

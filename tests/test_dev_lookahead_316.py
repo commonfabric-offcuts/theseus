@@ -11,6 +11,7 @@ from unittest.mock import patch
 import zipfile
 
 from tools import deploy, gauntlet_admission
+from tools.landing import decisions
 
 
 class DevLookaheadFacts(unittest.TestCase):
@@ -203,24 +204,45 @@ class DevLookaheadFacts(unittest.TestCase):
             with self.assertRaisesRegex(deploy.Refused, 'early Dev Verdict requires.*archive'):
                 deploy.admit(config, candidate, trained=train, github=github)
 
-    def test_standard_red_verdict_keeps_the_single_judged_train_contract(self):
-        config, candidate, current, selectors, github = self.protected_record()
-        self.git('checkout', '-q', '--detach', current)
+    def add_standard_verdict(self, github, number):
         original_get = github.get
 
         def get(route):
-            found = original_get(route)
-            if route.endswith('/check-runs/73'):
-                return dict(found, conclusion='failure')
-            if route.endswith('/actions/runs/72'):
-                return dict(found, path='.github/workflows/verdict.yml', name='Verdict', event='workflow_run')
-            if route.endswith('/actions/workflows/81'):
-                return dict(found, path='.github/workflows/verdict.yml')
-            return found
+            if route.endswith('/check-runs/%d' % number):
+                found = original_get('repos/fixture/theseus/check-runs/73')
+                return dict(found, id=number, conclusion='failure',
+                            details_url='https://github.com/fixture/theseus/actions/runs/75')
+            if route.endswith('/actions/runs/75'):
+                found = original_get('repos/fixture/theseus/actions/runs/72')
+                return dict(found, id=75, workflow_id=76, path='.github/workflows/verdict.yml',
+                            name='Verdict', event='workflow_run', conclusion='failure')
+            if route.endswith('/actions/workflows/76'):
+                return {'id': 76, 'path': '.github/workflows/verdict.yml'}
+            return original_get(route)
 
         github.get = get
+
+    def test_single_judged_train_refuses_mixed_verdicts_before_and_after_merge(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        self.git('checkout', '-q', '--detach', current)
+        self.add_standard_verdict(github, 74)
+        judgment = {'producer_runs': [selectors['run']], 'verdict_checks': [74, selectors['check']],
+                    'audit': 'm-fixture'}
+        options = decisions.admission_options('judged-first', deploy.admit, judgment, selectors['pr'])
+        trained = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
+            **judgment, 'verdict_checks': [{'id': number} for number in judgment['verdict_checks']]}}
+        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+            for entry in (options, {'trained': trained}):
+                with self.subTest(entry=entry), self.assertRaisesRegex(deploy.Refused, 'exactly one producer and one'):
+                    deploy.admit(config, candidate, github=github, **entry)
+
+    def test_standard_red_verdicts_keep_the_single_judged_train_contract(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        self.git('checkout', '-q', '--detach', current)
+        self.add_standard_verdict(github, 74)
+        self.add_standard_verdict(github, 77)
         train = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
-            'producer_runs': [selectors['run']], 'verdict_checks': [selectors['check']], 'audit': 'm-fixture'}}
+            'producer_runs': [selectors['run']], 'verdict_checks': [74, 77], 'audit': 'm-fixture'}}
         with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
             result = deploy.admit(config, candidate, trained=train, github=github)
         self.assertEqual(result['items'], [316])

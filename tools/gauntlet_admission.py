@@ -272,6 +272,32 @@ def _require_archive(early, lookahead):
         require(lookahead is None, 'The protected lookahead archive requires an early Dev Verdict')
 
 
+def judgment_ids(judgment):
+    """Keep the judgment's complete run and check lists across either train representation."""
+    require(isinstance(judgment, dict), 'Judged admission needs its judgment')
+    result = {}
+    for field in ('producer_runs', 'verdict_checks'):
+        values = judgment.get(field)
+        require(isinstance(values, list), 'Judged admission needs ' + field)
+        result[field] = train.ids([value.get('id') if isinstance(value, dict) else value for value in values], field)
+    return result
+
+
+def _dev_verdict(get, config, producer, judgment):
+    runs, checks = [producer['run']], [producer['check']]
+    if judgment is not None:
+        retained = judgment_ids(judgment)
+        runs, checks = retained['producer_runs'], retained['verdict_checks']
+        require((producer['run'], producer['check']) == (max(runs), max(checks)),
+                'The selected producer and Verdict differ from the retained judgment')
+    verdicts = {number: _verdict_provenance(get, config.repository, config.release_branch, number) for number in checks}
+    early = any(verdict[2] for verdict in verdicts.values())
+    if early:
+        require(len(runs) == len(checks) == 1, 'Early Dev evidence needs exactly one producer and one protected Verdict')
+    _require_archive(early, producer.get('lookahead'))
+    return verdicts[producer['check']]
+
+
 def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
     get, github = _github_reader(config, github)
     repository, branch = config.repository, config.release_branch
@@ -440,8 +466,9 @@ def verify_lookahead_facts(frozen, observed):
         require(frozen[key] == value, 'The protected lookahead ' + key + ' changed')
 
 
-def admit(config, candidate, run, *, started_landing=False, producer=None, github=None):
+def admit(config, candidate, run, *, started_landing=False, producer=None, github=None, judgment=None):
     producer = producer_selectors(producer)
+    require(judgment is None or producer is not None, 'A retained judgment needs its producer selectors')
     lookahead = producer is not None and 'lookahead' in producer
     require(isinstance(candidate, str) and SHA.fullmatch(candidate), 'Admission names the full candidate commit')
     def git(*args):
@@ -486,10 +513,9 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
         try:
             verdict = None
             if getattr(config, 'release_branch', None) == DEV_LOOKAHEAD_BRANCH:
-                # The authenticated workflow decides whether an archive is mandatory, even for one item.
+                # Every retained Verdict is classified before selecting the admission path.
                 get, github = _github_reader(config, github)
-                verdict = _verdict_provenance(get, config.repository, config.release_branch, producer['check'])
-                _require_archive(verdict[2], producer.get('lookahead'))
+                verdict = _dev_verdict(get, config, producer, judgment)
             if len(items) > 1 or blocked or lookahead:
                 context = _producer(config, candidate, base, git, producer, github, verdict=verdict)
         except (AttributeError, KeyError, IndexError, TypeError) as error:
