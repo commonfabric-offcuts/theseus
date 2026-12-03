@@ -294,7 +294,7 @@ export class OutlineRail {
     let accepted = false, pending = new Set();
     const changed = reloader(async () => {
       if (!current()) return true;
-      const seq = returns?.sequence();
+      const seq = returns?.heard;
       const force = full; full = false;
       const requested = pending; pending = new Set();
       try {
@@ -317,9 +317,16 @@ export class OutlineRail {
         return okay;
       } catch {
         if (!current()) return true;
-        full = true;
-        accepted = await this.reload() !== false;
-        return accepted;
+        accepted = false;
+        try {
+          accepted = await this.reload() !== false;
+          // The full read covers the last number we heard. The failed window
+          // supplies no checkpoint for the next scoped read to accept.
+          if (accepted && returns) returns.read = seq;
+          return accepted;
+        } finally {
+          full ||= !accepted;
+        }
       }
     });
     this.resumeOutline = returns ? () => {
@@ -352,7 +359,11 @@ export class OutlineRail {
           if (this.outcomesKey === null || this.outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
           this.reload(dirty);
         }
-      } else if (event.state === 'live') { full ||= !refreshed; changed(); }
+      } else if (event.state === 'live') {
+        if (refreshed && !full && returns.sequence() === returns.read) return;
+        full ||= !refreshed;
+        changed();
+      }
       else if (event.kind === 'commit') changed();
     }) : null;
     this.unlisten = () => { unlistenOutcome?.(); unlistenLive?.(); };

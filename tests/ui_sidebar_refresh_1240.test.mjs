@@ -17,7 +17,7 @@ const key = (kind,id='t',seq=1) => ({seq,resource_kind:kind,resource_id:id,versi
 const flush = async () => { for(let n=0;n<6;n++) await new Promise(setImmediate); };
 
 function railFixture() {
-  let listen, head=0, changes=[], okay=true;
+  let listen, head=0, changes=[], okay=true, failure;
   const calls=[], loads=[];
   const live={outcomes:'first',state:'live',seq:0,listen:fn=>{listen=fn;return()=>{};}};
   const subject=Object.create(OutlineRail.prototype);
@@ -27,13 +27,17 @@ function railFixture() {
     reload:async dirty=>{loads.push(dirty);return okay;}});
   const handles={bootstrap,api:{},route:{kind:'topic'},workspaceId:'w',topic:{id:'t',workspace_id:'w'},
     live,
-    view:async(name,args,lane)=>{calls.push({name,args,lane});return page(args.scope,args.cursor,args.cursor?changes.filter(item=>item.scope===args.scope.kind&&item.seq>args.cursor.after_seq).map(({scope,...item})=>item):[],head);}};
+    view:async(name,args,lane)=>{
+      calls.push({name,args,lane});
+      if (failure) { const error = failure; failure = null; throw error; }
+      return page(args.scope,args.cursor,args.cursor?changes.filter(item=>item.scope===args.scope.kind&&item.seq>args.cursor.after_seq).map(({scope,...item})=>item):[],head);
+    }};
   subject.ready(handles);
   return {subject,loads,calls,emit(event){
     if (event.state) live.state=event.state;
     if (Number.isSafeInteger(event.seq)) live.seq=event.seq;
     listen(event);
-  },set(items,seq=1){head=seq;changes=items;},okay(value){okay=value;}};
+  },set(items,seq=1){head=seq;changes=items;},okay(value){okay=value;},failNextRead(error){failure=error;}};
 }
 
 test('quiet visibility return sends no sidebar reads with an unchanged live sequence', async () => {
@@ -75,6 +79,29 @@ test('a feed lost while hidden triggers one full sidebar reread on return', asyn
   await flush();
   assert.deepEqual(f.loads, [null]);
 });
+
+for (const fallbackSucceeded of [true, false]) {
+  test(`a reconnect at the same sequence ${fallbackSucceeded ? 'keeps a successful' : 'retries a failed'} outage refresh`, async () => {
+    const f = railFixture();
+    await flush();
+    f.loads.length = 0;
+    f.subject.doc.visibilityState = 'hidden'; f.subject.shown();
+    f.emit({ kind: 'state', state: 'down' });
+    f.failNextRead(Error('The scoped read was interrupted'));
+    f.okay(fallbackSucceeded);
+    f.subject.doc.visibilityState = 'visible'; f.subject.shown();
+    await flush();
+    assert.deepEqual(f.loads, [undefined], 'the full fallback was attempted while the feed was down');
+    f.okay(true);
+    f.emit({ kind: 'state', state: 'live', seq: 0 });
+    await flush();
+    assert.deepEqual(f.loads, fallbackSucceeded ? [undefined] : [undefined, null]);
+    f.set([{ ...key('memory', 'n'), scope: 'workspace' }]);
+    f.emit({ kind: 'commit', seq: 1 });
+    await flush();
+    assert.deepEqual([...f.loads.at(-1).pageTopics], ['t'], 'a new commit still uses the retained change checkpoint');
+  });
+}
 
 test('a newly visible scope gets its own checkpoint and projection without rereading other rows', async () => {
   const visible = context();
