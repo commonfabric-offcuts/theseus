@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from aim_next.profile import write_profile
 from aim_next.release_chart import MINUTE_MS, PROJECTED_CHARS, snapshot, update_stands
 from aim_next.releases import write_release
 from reader_fixture import ReaderCase
+from tools.landing.landing_path_reading import Recorder
 
 
 class ReleaseChartTest(unittest.TestCase):
@@ -333,6 +335,50 @@ class ReleaseChartTest(unittest.TestCase):
 
 
 class ReleaseChartCLITest(ReaderCase):
+    def test_landing_recorder_refreshes_a_real_cover_once_per_trigger(self):
+        root = self.opening['id']
+        folder = Path(self.temp.name).resolve()
+        self.committed(self.command('pipeline.configure', {'enabled': True}, {'workspace_id': 'w1'},
+                                    {'pipeline_revision': 0}))
+        self.store.record_release({'release': 1, 'commit': 'a' * 40, 'items': [], 'source': 'backfill',
+                                   'deployed_at': '2026-11-06T05:28:35-08:00'})
+        profile = folder / 'chart-profile.json'
+        write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
+        recorder = object.__new__(Recorder)
+        executable = Path(__file__).resolve().parents[1] / 'bin' / 'aim-next'
+        recorder.cli = ['/usr/bin/python3', '-I', str(executable), '--profile', str(profile)]
+        recorder.binding = json.loads(subprocess.check_output([*recorder.cli, 'binding'], text=True))['binding']
+        recorder.work = folder / 'chart-work'
+        recorder.settings = {'workspace': 'w1', 'release_chart_cover': root}
+
+        def settle(number):
+            piece = folder / f'reading-{number}'
+            piece.mkdir(exist_ok=True)
+            pending = piece / 'pending.json'
+            pending.touch()
+            recorder._settle(pending, f'reading-{number}', {'status': 'committed', 'result': {'changed': True}})
+
+        def cover():
+            result = self.store.view('owner', 'dossier_cover', {'message_id': root})
+            return result['cover_revision'], json.loads(result['cover']['stands'].splitlines()[1])
+
+        for number in (1, 2):
+            self.committed(self.command('pipeline.item_add', {'title': f'Item {number}', 'section': 'next',
+                                        'sources': [{'note': 'fixture'}]}, {'workspace_id': 'w1'}))
+            settle(number)
+            self.assertTrue(recorder.refresh_chart())
+        revision, projection = cover()
+        self.assertEqual(projection['version'], 5)
+        self.assertEqual([row['items'][0]['number'] for row in projection['projected']], [1, 2])
+        settle(1)
+        settle(2)
+        self.assertTrue(recorder.refresh_chart())
+        self.assertEqual(cover(), (revision, projection))
+        self.assertTrue(recorder.refresh_chart(release=True))
+        refreshed = cover()
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertEqual(cover(), refreshed)
+
     def test_selects_deployments_before_trimming_the_window(self):
         start = datetime(2026, 11, 6, tzinfo=timezone.utc)
         with closing(sqlite3.connect(self.path)) as db, db:

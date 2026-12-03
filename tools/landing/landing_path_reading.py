@@ -167,6 +167,7 @@ class Recorder:
 
     def _refresh_chart_event(self, cover, pending):
         attempts = pending.with_suffix("")
+        attempts.mkdir(mode=0o700, exist_ok=True)
         index = 0
         while (attempts / f"{index}.conflict").exists():
             index += 1
