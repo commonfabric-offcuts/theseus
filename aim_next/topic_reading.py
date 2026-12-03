@@ -77,6 +77,12 @@ def message_key(message_id):
 
 # Whether a prepared reply's send was accepted: its message is the author's with the send's operation id.
 SENT = "EXISTS(SELECT 1 FROM messages m WHERE m.author_id=" + SUBMISSION_AUTHOR + " AND m.operation_id=s.send_operation_id)"
+DISCARDED_OPS = ("a.actor_id=s.actor_id AND a.id>='discarded:'||s.id||':' AND a.id<'discarded:'||s.id||';'"
+                 " AND a.kind='submission.keep_discarded_reply' AND json_type(a.outcome,'$.result.writing')='object'"
+                 " AND json_extract(a.outcome,'$.result.submission_id')=s.id")
+DISCARDED_COUNT = ("CASE WHEN json_type(s.metadata,'$.reply_through')='integer' THEN"
+                   " (SELECT COUNT(*) FROM operations a WHERE " + DISCARDED_OPS + ") ELSE 0 END")
+DISCARDED_SAVED = "json_type(s.metadata,'$.discarded_reply')='object'"
 
 
 def writing_fields(db, actor, items):
@@ -97,9 +103,16 @@ def writing_fields(db, actor, items):
         # messages (editor_submissions), never by the reader's whole send history (actor_submissions, which ORDER BY
         # seq alone would choose), so a page costs the same however many replies they prepared elsewhere.
         newest = {}
-        for row in db.execute("SELECT s.source_key,%s AS sent FROM submissions s INDEXED BY editor_submissions "
-                              "WHERE s.actor_id=? AND s.source_key IN (%s) ORDER BY s.seq" % (SENT, marks), [actor] + list(keys)):
-            found[keys[row["source_key"]]]["version"] += row["sent"]
+        for row in db.execute("SELECT s.source_key,s.topic_id,%s AS sent,%s AS kept,%s AS saved"
+                              " FROM submissions s INDEXED BY editor_submissions"
+                              " WHERE s.actor_id=? AND s.source_key IN (%s) ORDER BY s.seq"
+                              % (SENT, DISCARDED_COUNT, DISCARDED_SAVED, marks), [actor] + list(keys)):
+            yours = found[keys[row["source_key"]]]
+            yours["version"] += row["sent"] + row["kept"]
+            if row["sent"] and (row["kept"] or row["saved"]):
+                topics = yours.setdefault("discarded_reply_topics", [])
+                if row["topic_id"] not in topics:
+                    topics.append(row["topic_id"])
             newest[row["source_key"]] = row["sent"]
         for key, sent in newest.items():
             if not sent:
@@ -109,12 +122,11 @@ def writing_fields(db, actor, items):
 
 
 def writing_version(db, actor, message_id):
-    """A version of the reader's private writing on a message that grows with every save to it, every preparation
-    and every accepted send: the note's revision, every draft's from the message and the count of its replies sent,
-    added up. None is ever removed or lowered, and each of those acts raises one. Like a page's read, it goes by the
-    message (editor_submissions), so a save costs the same however many replies the writer prepared elsewhere."""
+    """The version grows on a save, preparation, accepted send or retained discarded reply.
+    As in the page's read, every lookup is scoped to this person and source message."""
     key = message_key(message_id)
     return db.execute("SELECT COALESCE((SELECT revision FROM notes WHERE actor_id=? AND source_key=?),0)+"
                       "COALESCE((SELECT SUM(revision) FROM drafts WHERE actor_id=? AND source_key=?),0)+"
-                      "(SELECT COUNT(*) FROM submissions s INDEXED BY editor_submissions WHERE s.actor_id=? AND s.source_key=? AND " + SENT + ")",
+                      "(SELECT COALESCE(SUM(" + SENT + "+" + DISCARDED_COUNT + "),0)"
+                      " FROM submissions s INDEXED BY editor_submissions WHERE s.actor_id=? AND s.source_key=?)",
                       (actor, key, actor, key, actor, key)).fetchone()[0]

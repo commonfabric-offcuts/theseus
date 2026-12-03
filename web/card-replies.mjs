@@ -244,7 +244,8 @@ export class CardReplies {
     // The exact sent generation has been replaced and kept by its session.
     // Draw even a focused old field before hiding; later input was fenced out.
     row.ui.drawEditor();
-    if (!holdsWriting(editor.draft) && !uploadWork(editor) && !this.registry.doubt(editor).label) this.hide(id, row, { focus: false });
+    const imageWork = editor.visibleReply ? imageBarrier(editor) : uploadWork(editor);
+    if (!holdsWriting(editor.draft) && !imageWork && !this.registry.doubt(editor).label) this.hide(id, row, { focus: false });
   }
   from(id) {
     const row = this.rows.get(id);

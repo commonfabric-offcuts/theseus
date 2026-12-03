@@ -9,7 +9,7 @@ from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _r
 from .conversation import INTENT_REQUIRED
 from . import addressing, whispers, reply_passages
 from .root_posts import reason
-from .topic_reading import writing_version
+from .topic_reading import DISCARDED_COUNT, DISCARDED_OPS, DISCARDED_SAVED, SENT, writing_version
 
 
 DRAFT_SCHEMA = [
@@ -43,9 +43,6 @@ ASIDE_LATEST = ("(SELECT a.outcome FROM operations a WHERE a.actor_id=s.actor_id
 ASIDE = "COALESCE(json_extract(" + ASIDE_LATEST + ",'$.result.aside'),0)"
 NOT_SENT = "(o.outcome IS NULL OR json_extract(o.outcome,'$.status')<>'committed')"
 DISCARDED_PREFIX = "discarded:"
-DISCARDED_OPS = ("a.actor_id=s.actor_id AND a.id>='discarded:'||s.id||':' AND a.id<'discarded:'||s.id||';'"
-                 " AND a.kind='submission.keep_discarded_reply' AND json_type(a.outcome,'$.result.writing')='object'"
-                 " AND json_extract(a.outcome,'$.result.submission_id')=s.id")
 
 
 def _distinct_reply(writing, *versions):
@@ -78,11 +75,11 @@ def _topic_composition(ref, topic_id):
 
 
 class Drafts:
-    def _tell_writing(self, db, actor, ref):
+    def _tell_writing(self, db, actor, ref, *, pending_version=0):
         """The person's private writing on a message changed: their own changes say so, keyed by the message, so a
         page showing its card reads whether it now has their note or saved reply (docs/topic-reading.md, item 127)."""
         if isinstance(ref, dict) and ref.get("kind") == "message":
-            self._change(db, "actor", actor, "yours", ref["id"], writing_version(db, actor, ref["id"]))
+            self._change(db, "actor", actor, "yours", ref["id"], writing_version(db, actor, ref["id"]) + pending_version)
 
     def _as_shown(self, db, actor, topic_id, payload):
         """A draft's writing as its person last saw it: one saved before TELL_FIRST that names exactly one agent in a
@@ -371,7 +368,7 @@ class Drafts:
             db.execute("INSERT INTO drafts VALUES (?,?,?,?,?,?,?)",
                        (draft_id, actor, source_key, topic_id, 1, "g-" + uuid.uuid4().hex, _json(dict(snapshot, **{TELL_FIRST: True}))))
             row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone()
-        elif (row["id"], row["revision"]) != (args["draft_id"], expected["draft_revision"]):
+        else:
             prior = self._as_shown(db, actor, topic_id, json.loads(row["payload"]))
             if _distinct_reply(prior, snapshot):
                 discarded = prior
@@ -468,6 +465,11 @@ class Drafts:
                 "through": through}
         if reply_through is not None:
             page["reply_through"] = reply_through
+            if reply_through and db.execute(
+                    "SELECT 1 FROM submissions s WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND " + SENT +
+                    " AND (" + DISCARDED_SAVED + " OR " + DISCARDED_COUNT + ">0) LIMIT 1",
+                    (actor, key, args["topic_id"])).fetchone():
+                page["discarded_reply"] = True
         if unsent and "source_ref" in args:
             # The writing's replies set aside and not sent, oldest first, each
             # with its words and whether they went back into the writing: a
@@ -512,6 +514,8 @@ class Drafts:
         result = {"submission_id": row["id"]}
         if _distinct_reply(writing, sent, metadata.get("discarded_reply")):
             result["writing"] = writing
+            # The operation holding these words is journaled after this handler.
+            self._tell_writing(db, actor, sent["source_ref"], pending_version=1)
         return result, []
 
     def _view_reply_draft_history(self, db, actor, args):
@@ -521,9 +525,6 @@ class Drafts:
         source_key = self._validate_source_ref(db, actor, ref)
         topic_id = _identifier(args.get("topic_id"), "topic_id")
         self._topic(db, actor, topic_id)
-        presence = args.get("presence", False)
-        if type(presence) is not bool:
-            raise Refusal("INVALID_ARGUMENT", "History presence is true or false")
         scope = (" FROM submissions s JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id"
                  " JOIN messages m ON m.id=json_extract(o.outcome,'$.result.message_id')"
                  " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND s.seq>?"
@@ -532,8 +533,6 @@ class Drafts:
                  " OR EXISTS (SELECT 1 FROM operations a WHERE " + DISCARDED_OPS + "))")
         requested = {"instance_id": self.instance_id, "source_ref": ref, "topic_id": topic_id}
         bounds = actor, source_key, topic_id, args.get("cursor", 0)
-        if presence:
-            return dict(requested, present=db.execute("SELECT 1" + scope + " LIMIT 1", bounds).fetchone() is not None)
         limit = _page_size(args)
         rows = db.execute(
             "SELECT s.seq,s.id,json_extract(s.metadata,'$.discarded_reply') AS writing,"

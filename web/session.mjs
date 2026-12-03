@@ -3,7 +3,7 @@ const actionContexts = new WeakMap();
 // Private saves are serialized. Public send confirmation never holds that queue.
 import { meaningfulSnapshot, same as sameSnapshot } from './cleanup.mjs';
 import { holdsWriting, noWriting } from './editor.mjs';
-import { uploadWork, currentImages } from './upload-state.mjs';
+import { uploadWork, currentImages, imageBarrier } from './upload-state.mjs';
 import { writingValue } from './writing-comparison.mjs';
 import { sessionRefused, Deadline, isBusy } from './api.mjs';
 const copy = value => structuredClone(value);
@@ -106,10 +106,12 @@ export class EditorSession {
   sharedReplyFence() {
     const e = this.editor, images = currentImages(e);
     const visible = e.visibleReply;
+    const imageWork = visible
+      ? imageBarrier(e) || this.uploads?.running?.size || images.some(image => !this.uploads?.pinned?.(image))
+      : uploadWork(e) || images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length);
     if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && (!(e.draft.revision > 0) || e.dirty)) ||
         (visible ? e.sendConflict : e.conflict) || this.sends.size ||
-        e.unavailable || this.recovery || uploadWork(e) || this.registered?.() === false ||
-        images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length) ||
+        e.unavailable || this.recovery || imageWork || this.registered?.() === false ||
         e.submissions.some(item => item.detached || item.status !== 'confirmed' && !(visible && replacedReply(item))) ||
         this.attempts.some(entry => entry.detached || entry.receipt?.status !== 'committed' &&
           !(visible && (entry.envelope.kind === keepDiscarded ||
@@ -159,7 +161,12 @@ export class EditorSession {
       }
       if (e.uploadState) {
         const ids = new Set(currentImages({ ...e, clientCycleId: fence.cycle }).map(image => image.selection_id));
-        e.uploadState.entries = e.uploadState.entries.filter(image => !ids.has(image.selection_id));
+        e.uploadState.entries = e.uploadState.entries.filter(image => {
+          if (!ids.has(image.selection_id)) return true;
+          if (!visible || (!image.bytes_ref && !image.attempts.length)) return false;
+          image.selected = false; image.association = null; image.version++;
+          return true;
+        });
         e.uploadState.client_cycle_id = cycle; e.uploadState.revision++;
       }
       e.clientCycleId = cycle; e.localVersion = version; e.ackVersion = version;

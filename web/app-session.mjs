@@ -187,7 +187,11 @@ export class EditorRegistry {
     if (!p || !editor || reader && !editor.visibleReply || this.pendingOpen || p.closing || this.disposed ||
         (!reader && (p.hidden || this.current))) return true;
     const session = this.sessionFor(editor), fence = session.sharedReplyFence();
-    if (!fence) return true;
+    if (!fence) {
+      if (editor.visibleReply) session.sharedRefreshDue = true;
+      return true;
+    }
+    session.sharedRefreshDue = false;
     const held = () => current() && this.isCurrent(p, editor) && !p.closing &&
       this.sessions.get(editor.key) === session;
     const bound = b => b?.instance_id === this.bootstrap.instance_id && b.actor === this.bootstrap.actor &&
@@ -198,6 +202,7 @@ export class EditorRegistry {
     this.validateState(state, args.source_ref, args.topic_id);
     if (!held() || !same(session.sharedReplyFence(), fence) || !state.source_available || !state.destination_available ||
         !state.draft) return true;
+    p.replyDraftHistory = state.submissions.discarded_reply === true;
     const previous = fence.snapshot.draft.reply_through;
     const through = state.submissions.reply_through;
     const visible = Number.isSafeInteger(previous) && Number.isSafeInteger(through);
@@ -421,6 +426,7 @@ export class EditorRegistry {
     const source = sourceUnavailable ? { instance_id: this.bootstrap.instance_id, source_ref: copy(sourceRef),
       topic_id: topicId ?? null, title: 'Source unavailable', body: '', attachments: [] } : sourceAnswer;
     const presentation = { token, source, sourceAuthority, sourceUnavailable, destinationAvailable: state.destination_available,
+      replyDraftHistory: state.submissions.discarded_reply === true,
       editors: { reply, note }, mode, opener, mark: state.mark ?? null, replyCard, fromCardReply, timing };
     this.pendingOpen = null;
     this.current = presentation; await this.present(presentation);

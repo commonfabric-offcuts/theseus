@@ -807,8 +807,10 @@ function changed(editor) {
   if (freshness && editor.visibleReply && !session.sends.size) {
     const replaced = editor.submissions.find(item => !checkedReplacedReplies.has(item) &&
       item.receipt?.error?.code === 'REPLY_ALREADY_PREPARED');
-    if (replaced) {
-      checkedReplacedReplies.add(replaced);
+    const settled = session.sharedRefreshDue && session.sharedReplyFence();
+    if (replaced || settled) {
+      if (replaced) checkedReplacedReplies.add(replaced);
+      session.sharedRefreshDue = false;
       freshness.invalidate(`yours:${editor.sourceRef.id}`, 0, true); freshness.request();
     }
   }
@@ -3283,20 +3285,10 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const move = item.stack_position?.can_move || item.dossier?.can_move
     ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
   const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
-  const reply = presentation?.editors?.reply;
+  const replyTopic = presentation?.editors?.reply?.context?.topicId ?? item.topic_id;
   if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
-      (item.yours?.version > 0 || reply?.draft?.reply_through > 0)) {
-    const owner = registry, activeTopic = topic;
-    const source_ref = { kind: 'message', id: item.id }, topic_id = reply?.context?.topicId ?? item.topic_id;
-    const current = () => registry === owner && !owner.disposed && topic === activeTopic && !topicUnavailable &&
-      (!presentation || owner.current === presentation);
+      (item.yours?.discarded_reply_topics?.includes(replyTopic) || presentation?.replyDraftHistory)) {
     items.push({ label: 'Discarded reply drafts', glyph: 'draft',
-      check: async () => {
-        const found = await foregroundRead(owner.cleanup, options =>
-          api.view('reply_draft_history', { source_ref, topic_id, presence: true }, options), current);
-        return current() && found?.instance_id === bootstrap.instance_id && found.source_ref?.id === item.id &&
-          found.topic_id === topic_id && found.present === true;
-      },
       act: () => run(() => showReplyDraftHistory(item, presentation, anchor)) });
   }
   if (!remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&

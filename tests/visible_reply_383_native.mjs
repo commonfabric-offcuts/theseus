@@ -134,7 +134,13 @@ try {
     await page.getByRole('menu', { name: 'This message' }).waitFor();
     assert.equal(await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).count(), 0);
     await page.goto(facts.origin + '/?topic=t1&message=' + second);
-    await page.locator('#reader[open] #reader-menu').click();
+    const menu = page.locator('#reader[open] #reader-menu');
+    await menu.waitFor();
+    const immediate = await menu.evaluate(button => {
+      button.click();
+      return document.querySelector('[role="menu"]')?.textContent.includes('Discarded reply drafts');
+    });
+    assert.equal(immediate, true, 'The history entry is present on the first frame of the menu');
     await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).click();
     const panel = page.getByRole('dialog', { name: 'Discarded reply drafts' });
     await panel.getByText(phoneWords, { exact: true }).waitFor();

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { Api } from '../web/api.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
@@ -23,6 +24,8 @@ async function fixture(t) {
     const journal = new RecoveryJournal({
       put: async row => { if (storage.fail) throw Error('1072 scratch disk refused'); await storage.beforePut?.(row); rows.set(row.id, copy(row)); },
       get: async id => copy(rows.get(id)),
+      capture: async (row, bytes, guard) => { assert.ok(guard()); rows.set(bytes.id, copy(bytes)); rows.set(row.id, copy(row)); },
+      readBytes: async (_rowId, bytesId) => copy(rows.get(bytesId)),
       forEditor: async () => ({ items: [], nextCursor: null }),
       currentCandidates: async () => [], removeExact: async (id, stamp) => { if (rows.get(id)?.stamp === stamp) rows.delete(id); },
     }, name);
@@ -81,6 +84,28 @@ test('383 newer local B words move into reply history after a committed send in 
   const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
   assert.equal(history.items[0].id, sent.id);
   assert.deepEqual(history.items[0].versions.map(version => version.body), ['Newer B words while A sends']);
+});
+
+test('383 an uploaded image and phone-only words move into history when the Mac sends', async t => {
+  const f = await fixture(t), uploads = f.b.session.uploads;
+  const bytes = await readFile(new URL('./fixtures/media/screen.png', import.meta.url));
+  f.b.editor.edit({ body: 'These words have never autosaved' });
+  const selection = await uploads.add(new File([bytes], 'phone-draft.png', { type: 'image/png' }));
+  const { media_id } = uploads.find(selection).ready_descriptor;
+  assert.equal((await f.state()).draft.body, '1072 exact shared writing');
+  assert.deepEqual((await f.state()).draft.attachments, []);
+  const sent = await f.send();
+  assert.equal((await f.refresh()).retired, true);
+  assert.equal(f.b.editor.draft.body, '');
+  assert.deepEqual(f.b.editor.draft.attachments, []);
+  assert.equal(uploads.current().length, 0);
+  assert.equal(uploads.find(selection).selected, false);
+  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
+  assert.equal(history.items[0].id, sent.id);
+  const [kept] = history.items[0].versions;
+  assert.equal(kept.saved, false);
+  assert.equal(kept.body, 'These words have never autosaved');
+  assert.equal(kept.attachments[0].id, media_id);
 });
 
 test('383 older B words move into reply history when A sends different words', async t => {
