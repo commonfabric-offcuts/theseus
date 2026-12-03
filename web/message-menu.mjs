@@ -649,7 +649,7 @@ export class MessageMenu {
 // between the items, Escape closes it and gives the focus back to what opened
 // it, and a press outside it or a scroll that moves what opened it closes it.
 // One is open at a time.
-let open = null;
+let open = null, menuRequest = 0;
 
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
@@ -676,7 +676,24 @@ export function placeMessageOverlay(root, box, { at = null, sheet = false, win =
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
 export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
+  const request = ++menuRequest;
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
+  if (items.some(item => item.check)) {
+    const cancel = event => {
+      if (event.type === 'pointerdown' || event.key === 'Escape') ++menuRequest;
+    };
+    doc.addEventListener('pointerdown', cancel, true);
+    doc.addEventListener('keydown', cancel, true);
+    return Promise.allSettled(items.map(async item => !item.check || await item.check())).then(results => {
+      if (request !== menuRequest || !anchor.isConnected) return null;
+      const shown = items.filter((_, index) => results[index].status === 'fulfilled' && results[index].value)
+        .map(({ check, ...item }) => item);
+      return openMessageMenu({ anchor, at, items: shown, label, heading, sheet, focusKey, scrollContainer, status, doc, win });
+    }).finally(() => {
+      doc.removeEventListener('pointerdown', cancel, true);
+      doc.removeEventListener('keydown', cancel, true);
+    });
+  }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
   const select = railSelection && railSelection.phoneItem(anchor);
