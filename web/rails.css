@@ -487,6 +487,10 @@ body[data-people-session] #things > :is(.things-read-status, .things-read-retry)
 .people-signed-out-error { flex-basis: 100%; color: var(--alert); }
 body[data-people-history="suspended"],
 body[data-people-checking] { display: none !important; }
+body[data-people-session="other-person"] .workspace-layout #main {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
 body[data-people-session="other-person"] .workspace-layout > :not(#main),
 body[data-people-session="other-person"] #main > :not(#people-signed-out),
 body[data-people-session="other-person"] > :not(.workspace-layout) { display: none !important; }
