@@ -5,13 +5,13 @@ import hashlib
 import http.client
 import json
 import socket
-from threading import Event, Lock
-from time import monotonic
+from threading import Event, Lock, current_thread
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from aim_next import Store
+from aim_next import Store, passkey_helper
 from aim_next.people_http import COOKIE_NAME, bearer
 import test_people_http_352 as fixtures
 import test_store as storage_fixtures
@@ -236,3 +236,61 @@ class PeopleIdentityCase(unittest.TestCase):
             for session in (alice, bob):
                 answer = self.view(view, args, **session)
                 self.assertNotIn('error', answer, (view, answer))
+
+
+class PeoplePasskeyHealthCase(unittest.TestCase):
+    call = fixtures.PeopleHTTPCase.call
+    request = fixtures.PeopleHTTPCase.request
+    stop = fixtures.PeopleHTTPCase.stop
+    sql = storage_fixtures.StoreCase.sql
+    seed_session = fixtures.PeopleHTTPCase.seed_session
+    signed = PeopleIdentityCase.signed
+    view = PeopleIdentityCase.view
+
+    def test_both_listeners_read_the_last_passkey_sample_while_probe_is_busy(self):
+        starting = Event()
+        refreshing = Event()
+        release_first = Event()
+        release_second = Event()
+
+        def host_probe(path):
+            self.assertEqual(current_thread().name, 'passkey-health')
+            self.assertEqual(path, self.path)
+            if not starting.is_set():
+                starting.set()
+                self.assertTrue(release_first.wait(2))
+                return {'status': 'ready', 'version': 'fixture'}
+            refreshing.set()
+            self.assertTrue(release_second.wait(2))
+            return {'status': 'missing'}
+
+        with (patch.object(passkey_helper, 'health', side_effect=host_probe),
+              patch.object(passkey_helper.HealthProbe, 'interval', .02)):
+            fixtures.PeopleHTTPCase.setUp(self, with_live=True)
+            try:
+                self.assertTrue(starting.wait(1))
+                alice = self.signed('alice', 10)
+                self.assertNotIn('passkey_helper', self.view('health', {}, **alice))
+                release_first.set()
+                self.assertTrue(refreshing.wait(1))
+
+                first = self.view('health', {}, **alice)['passkey_helper']
+                self.assertEqual((first['status'], first['version']), ('ready', 'fixture'))
+                self.assertIsInstance(first['checked_ms'], int)
+                status, _, raw = self.request(self.local, '/api/view', host=self.local.authority,
+                                              origin=self.local.origin, payload={'name': 'health', 'args': {}})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(raw)['passkey_helper'], first)
+                release_second.set()
+
+                deadline = monotonic() + 1
+                latest = first
+                while latest['status'] == 'ready' and monotonic() < deadline:
+                    sleep(.01)
+                    latest = self.view('health', {}, **alice)['passkey_helper']
+                self.assertEqual(latest['status'], 'missing')
+                self.assertGreaterEqual(latest['checked_ms'], first['checked_ms'])
+            finally:
+                release_first.set()
+                release_second.set()
+                self.local.passkey_health.stop()

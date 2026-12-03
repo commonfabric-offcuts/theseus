@@ -366,6 +366,12 @@ returns:
 Over HTTP the server adds `server: {started_ms, pid, live_feed}`, the one line
 Core cannot know.
 
+Both HTTP listeners use the same passkey helper sample. The server probes
+at startup and every five minutes in a background thread. After the first
+probe, `passkey_helper` reports its status, ready version when available,
+and `checked_ms`, the wall-clock time when the probe finished. Command-line
+and deploy checks probe the helper through their own paths.
+
 The database step (version 32) that adds `wake_facts`, `wake_turns` (each
 hosted turn still running, as one attempt) and `runner_prior` works the facts
 out once from the settlements already kept, by the same rule (`settled`) over

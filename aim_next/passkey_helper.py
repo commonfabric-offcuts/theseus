@@ -10,7 +10,7 @@ import re
 import selectors
 import subprocess
 import tempfile
-from threading import Lock
+from threading import Event, Lock, Thread
 import time
 
 
@@ -166,7 +166,34 @@ def _health_probe(db_path, interval):
 
 
 def health(db_path):
-    # The page rereads Health on each commit. A host probe is shared for the
-    # interval without turning it into an instance or database write.
+    # Direct callers share a probe during this interval.
     with HEALTH_PROBE_LOCK:
         return dict(_health_probe(db_path, int(time.monotonic()) // 15))
+
+
+class HealthProbe:
+    """One host probe for both HTTP listeners, independent of request lanes."""
+
+    interval = 300
+
+    def __init__(self, db_path):
+        self.path = db_path
+        self.sample = None
+        self.stopped = Event()
+        self.worker = Thread(target=self.run, name="passkey-health", daemon=True)
+        self.worker.start()
+
+    def run(self):
+        while not self.stopped.is_set():
+            started = time.monotonic()
+            result = health(self.path)
+            self.sample = {**result, "checked_ms": int(time.time() * 1000)}
+            self.stopped.wait(max(0, self.interval - (time.monotonic() - started)))
+
+    def read(self):
+        sample = self.sample
+        return dict(sample) if sample is not None else None
+
+    def stop(self):
+        self.stopped.set()
+        self.worker.join(TIMEOUT + 1)

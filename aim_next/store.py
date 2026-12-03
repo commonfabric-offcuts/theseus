@@ -599,9 +599,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
                 fence.close()
             hold.publish(self.path, 'command')
 
-    def view(self, actor, view_name, args):
+    def view(self, actor, view_name, args, *, probe_passkey_helper=True):
         answer = self._view(actor, view_name, args)
-        if view_name == "health" and "error" not in answer:
+        if view_name == "health" and probe_passkey_helper and "error" not in answer:
             from . import passkey_helper
             # This host probe needs neither the database snapshot nor the authority fence.
             answer["passkey_helper"] = passkey_helper.health(self.path)
