@@ -419,6 +419,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _begin_request(self):
         self.response_cookie = None
+        self.person_request = None
         self.request_started = time.monotonic()
         self.deadline = self.request_started + self.server.request_timeout
         self.rfile.raw.deadline = self.deadline
@@ -576,6 +577,28 @@ class Handler(BaseHTTPRequestHandler):
         if (write or origins) and origins != [origin]:
             raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
 
+    @property
+    def request_actor(self):
+        return self.server.actor if self.person_request is None else self.person_request.person_id
+
+    def _scope_store(self, store):
+        if self.person_request is None:
+            return store
+        person = self.person_request
+        scoped, facts = store.for_person_session(person.cookie)
+        if (facts['person_id'], facts['session_id']) != (person.person_id, person.session_id):
+            raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        return scoped
+
+    def _session_answer(self, result):
+        # A session can end after request authentication and before Core's transaction.
+        # Preserve any recorded receipt; an unrecorded refusal uses the same renewal path.
+        if self.person_request is not None and isinstance(result, dict) and result.get('recorded') is not True:
+            error = result.get('error')
+            if isinstance(error, dict) and error.get('code') == 'PERSON_SESSION_REQUIRED':
+                raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        return result
+
     def _body(self, limit=None):
         if self.headers.get("Transfer-Encoding"):
             raise RequestError(400, "INVALID_BODY", "A bounded JSON body is required.")
@@ -650,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
         store = None
         try:
             store = self.server.store_factory()
-            return callback(store)
+            return self._session_answer(callback(self._scope_store(store)))
         finally:
             try:
                 if store is not None:
@@ -718,20 +741,21 @@ class Handler(BaseHTTPRequestHandler):
             # so it never takes a command slot that a send or a save needs.
             lane = self.server.read_through_slots if value["kind"] == "topic.read_through" else None
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
-            act = ((lambda store: invite.invite(store, self.server.actor, value, self.server.sign_in_folder))
-                   if value["kind"] == invite.KIND else (lambda store: store.command(self.server.actor, value)))
+            act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
+                   if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
             result = self._store_call(act, command=True, lane=lane)
         else:
             if set(value) != {"name", "args"} or not isinstance(value["name"], str) or not isinstance(value["args"], dict):
                 raise RequestError(400, "INVALID_VIEW", "A view name and argument object are required.")
             # Canonical JSON is the key: the same view and arguments in any key order.
-            key = (self._read_class(), json.dumps(value, sort_keys=True, separators=(",", ":")))
+            session = self.person_request.session_id if self.person_request else None
+            key = (self.request_actor, session, self._read_class(), json.dumps(value, sort_keys=True, separators=(",", ":")))
             # A request keeps the queue window it started with, even when it
             # joins a shared read and then asks for itself.
             admission = self.server.read_admission
             arrived = None if admission is None else admission.clock()
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                lambda store: store.view(self.server.actor, value["name"], value["args"]),
+                lambda store: store.view(self.request_actor, value["name"], value["args"]),
                 begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
@@ -781,7 +805,7 @@ class Handler(BaseHTTPRequestHandler):
         store = None
         try:
             store = self.server.store_factory()
-            return callback(store)
+            return self._session_answer(callback(self._scope_store(store)))
         finally:
             try:
                 if store is not None:
@@ -794,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
     def _upload_media(self):
         length, value = self._upload_framing()
         result = self._media_call(self.server.upload_slots,
-            lambda store: store.publish_media(self.server.actor, value, UploadInput(self, length)))
+            lambda store: store.publish_media(self.request_actor, value, UploadInput(self, length)))
         # The slot ends before receipt output or draining an unused retry body.
         self._json_response(200, result)
         if self.body_consumed < length:
@@ -836,7 +860,7 @@ class Handler(BaseHTTPRequestHandler):
         if args is None:
             args = self._body()
         def output(store):
-            with store.open_media(self.server.actor, args) as resource:
+            with store.open_media(self.request_actor, args) as resource:
                 self._send_media(resource, pdf_sha256=pdf_sha256)
         return self._media_call(self.server.media_read_slots, output)
 
@@ -922,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bootstrap":
             self._authorize()
-            capabilities = self._store_call(lambda store: store.view(self.server.actor, "capabilities", {}))
+            capabilities = self._store_call(lambda store: store.view(self.request_actor, "capabilities", {}))
             error = capabilities.get("error")
             if isinstance(error, dict) and error.get("code") in (
                     "AUTHORITY_BUSY", "AUTHORITY_CHANGED", "INVALID_BINDING"):
@@ -943,7 +967,7 @@ class Handler(BaseHTTPRequestHandler):
             # between others only for a person, for whom alone it is never unread.
             if capabilities.get("actor_kind") not in ("human", "agent"):
                 raise RequestError(503, "CAPABILITIES_UNAVAILABLE", "Whether the reader is a person or an agent could not be confirmed.")
-            result = {"instance_id": self.server.instance_id, "actor": self.server.actor, "actor_kind": capabilities["actor_kind"],
+            result = {"instance_id": self.server.instance_id, "actor": self.request_actor, "actor_kind": capabilities["actor_kind"],
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if isinstance(capabilities.get("read_formats"), dict):
                 result["read_formats"] = capabilities["read_formats"]
@@ -958,6 +982,8 @@ class Handler(BaseHTTPRequestHandler):
                 result["links"] = {"origin": self.server.people_listener.origin}
             elif self.server.legacy_tailnet_origin is not None:
                 result["links"] = {"origin": self.server.legacy_tailnet_origin}
+            elif self.person_request is not None:
+                result["links"] = {"origin": self.server.origin}
             if self.server.read_admission is not None:
                 result["transport"] = {"read_admission": self.server.read_admission.capability()}
             # Offered only while the feed runs: an ended feed would only say so.
@@ -1282,7 +1308,8 @@ class PeopleHandler(Handler):
             expected = 'Bearer ' + bearer(self.server.people_bearer_key, ident)
             if not required or (isinstance(supplied, str) and hmac.compare_digest(supplied.encode(), expected.encode())):
                 try:
-                    facts = self._store_call(lambda store: store.read_person_session(cookie))
+                    facts = self._store_call(lambda store: store.read_person_session(cookie),
+                                             command=True, lane=self.server.session_read_slots)
                 except Refusal as error:
                     if required or error.code != 'PERSON_SESSION_REQUIRED':
                         raise
@@ -1333,6 +1360,16 @@ class PeopleHandler(Handler):
                     b'<main><h1>' + title + b'</h1></main></html>')
         self._send(200, body, 'text/html; charset=utf-8')
 
+    def _require_session(self, authorization):
+        self.person_request = self._authenticate_person(authorization)
+
+    def _authorize(self, write=False):
+        self._check_people_origin(write=write)
+        authorizations = self.headers.get_all('Authorization', [])
+        if len(authorizations) != 1:
+            raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        self._require_session(authorizations[0])
+
     def _get(self):
         path = unquote(urlsplit(self.path).path)
         self._check_people_origin(write=path == '/api/live')
@@ -1346,14 +1383,24 @@ class PeopleHandler(Handler):
         name = self.server.build.asset_name(path, urlsplit(self.path).query)
         if name is not None and Path(name).suffix in web_build.PUBLIC:
             return self._public_file(path)
-        raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        if path == '/api/live':
+            raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        if path == '/api/bootstrap':
+            return super()._get()
+        if path in ('/api/build', '/interactive-html'):
+            self.person_request = self._authenticate_person(required=False)
+            if self.person_request is not None:
+                return super()._get()
+            raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        self._authorize()
+        return super()._get()
 
     def _post(self):
         self._check_people_origin(write=True)
         path = urlsplit(self.path).path
         if path in AUTH_FIELDS:
             return self._auth_endpoint(path)
-        raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
+        return super()._post()
 
 
 def create_people_listener(local, people_port, origin):
@@ -1369,10 +1416,12 @@ def create_people_listener(local, people_port, origin):
     people.people_bearer_key = secrets.token_bytes(32)
     people.ceremony_limits = CeremonyLimits()
     people.ceremony_slot = threading.BoundedSemaphore(1)
+    people.session_read_slots = threading.BoundedSemaphore(4)
     people.shared_reads = SharedReads()
     for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
                  "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots", "upload_slots",
                  "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
         setattr(people, name, getattr(local, name))
+    people.sign_in_folder = local.sign_in_folder
     local.people_listener = people
     return people

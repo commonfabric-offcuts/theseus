@@ -29,6 +29,9 @@ test('a failure is about reaching Theseus when nothing answered, only something 
   assert.equal(unreached(lost()), true, 'no answer');
   assert.equal(unreached(refusedSession()), true, 'a restarted server refused the session');
   assert.equal(sessionRefused(refusedSession()), true);
+  const people = new AttemptError('Sign in with a passkey.', 401, { error: { code: 'PERSON_SESSION_REQUIRED' } });
+  assert.equal(sessionRefused(people), true);
+  assert.equal(unreached(people), true, 'a people session refusal can renew without settling pending writing');
   assert.equal(unreached(new AttemptError('AIM returned an unreadable response. Confirmation is unknown.', 502)), true, 'a proxy answered, not Theseus');
   assert.equal(unreached(new AttemptError('Refused.', 401, { error: { code: 'OTHER' } })), false, 'a 401 that is not the session');
   assert.equal(sessionRefused(new AttemptError('Refused.', 403, { error: { code: 'SESSION_REQUIRED' } })), false, 'the code alone is not a session refusal');
