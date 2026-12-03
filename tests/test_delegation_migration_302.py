@@ -5,6 +5,7 @@ import unittest
 
 from aim_next.delegation import WRITE_TABLES
 from aim_next.migrations import MigrationError, migrate
+from aim_next.store import SCHEMA_VERSION
 import test_store as fixture
 from tests.migration_fixtures import everything, schema
 
@@ -93,7 +94,7 @@ class DelegationMigrationCase(unittest.TestCase):
 
     def test_fresh_grant_fences_scope_types_and_keeps_revoked_history(self):
         stage = self.pipeline()
-        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(AFTER,)])
+        self.assertEqual(self.sql("SELECT value FROM metadata WHERE key='schema_version'"), [(SCHEMA_VERSION,)])
         self.assertEqual(self.sql('SELECT * FROM delegation_grants'), [])
         for principal, writer in (('agent-b', 'agent-a'), ('owner', 'owner'), ('unknown', 'agent-a')):
             with self.subTest(principal=principal, writer=writer), self.assertRaises(sqlite3.IntegrityError):
@@ -137,6 +138,7 @@ class DelegationMigrationCase(unittest.TestCase):
         self.write_as_agent('pipeline_stage_entries', stage, writer=None)
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO agent_role_versions VALUES ('agent-a',1,3,'owner',10)")
+        self.migrate(AFTER)
         initial = schema(self.path)
         self.migrate(BEFORE)
         old_schema, old_rows = schema(self.path), everything(self.path)
