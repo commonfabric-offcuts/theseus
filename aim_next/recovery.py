@@ -12,6 +12,7 @@ import uuid
 from . import recovery_io as io
 from .backup import backup, inspect
 from .authority import ANCHOR_FIELDS
+from .passkey_recovery import fence_people_access, require_people_fenced
 from .recovery_io import RecoveryError, require
 
 
@@ -373,7 +374,9 @@ def _stage_epoch(path, request, manifest):
         db.execute('BEGIN IMMEDIATE')
         before = io.metadata(db)
         require(before == manifest['metadata'] and _metadata_matches(before, request, request['expected_epoch']), 'BUNDLE_INVALID')
-        # The complete whitelist: no records, commit identity or authority path change.
+        # The copied people records are fenced before the candidate can serve.
+        # The original history and commit identity still describe the backup.
+        fence_people_access(db, int(time.time() * 1000), 'database-restored')
         changed = db.execute("UPDATE metadata SET value=? WHERE key='authority_epoch'", (_epoch(request),)).rowcount
         require(changed == 1, 'CANDIDATE_INVALID')
         db.commit()
@@ -445,6 +448,9 @@ def _verify_staged(request, claim, timings):
         expected_metadata = dict(manifest['metadata'], authority_epoch=_epoch(request))
         require(metadata == expected_metadata, 'CANDIDATE_INVALID')
         io.hash_file(Path(request['candidate_path']), expected=staged['database'])
+        with io.connection(request['candidate_path']) as db:
+            db.execute('BEGIN')
+            require_people_fenced(db)
         media = Path(request['candidate_path']+'.media')
         for row in manifest['media']:
             io.hash_file(media/row['name'], expected={k: row[k] for k in ('size','sha256')})
