@@ -297,9 +297,9 @@ export class Shell {
     // A newer choice queued while this run started owns the next action even
     // after owed is handed to its microtask, including a departure it refuses.
     this.queuedBeforeReady ||= Boolean(this.owed);
-    // The address names the run's place, as the page may have put it (a
-    // message's link, say); one a back has moved on since is owed, below.
-    const route = this.owed ? this.begun : this.route();
+    // A topic can keep its full message link in the address while its Reader
+    // loads. The published page is still the topic. A newer choice is owed below.
+    const route = handles.initialRoute ?? (this.owed ? this.begun : this.route());
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
