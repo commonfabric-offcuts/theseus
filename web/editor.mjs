@@ -17,6 +17,7 @@ export const noWriting = () => copy(NO_WRITING);
 // is posted are choices about the writing, not writing, so however a name
 // reaches the reply (offered, moved with it, or chosen) none of these change.
 export const written = draft => Boolean(draft.body.trim() || draft.attachments.length);
+const hasReplyWriting = draft => written(draft) || draft.quotes.length > 0;
 // Whether a reply or note holds anything the person wrote or chose. Core keeps
 // the same rule: only writing holds on to the Notebook revision it is about.
 export const holdsWriting = draft => Boolean(draft && (draft.body || draft.attachments?.length || draft.quotes?.length ||
@@ -140,6 +141,7 @@ export class Editor {
     const offered = this.offeredAddressees;
     const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
       Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
+    const wasWriting = editsReply && hasReplyWriting(this.draft);
     // Only writing fields may be changed by user input, never its identity.
     for (const field of WRITING_FIELDS) {
       if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
@@ -149,10 +151,9 @@ export class Editor {
     }
     reoffer(this.draft, this.offered);
     if (editsReply) {
-      if (!written(this.draft) && !this.draft.quotes.length) this.replyEdit = null;
-      else if (this.replyEdit?.through !== this.draft.reply_through) {
-        this.replyEdit = { through: this.draft.reply_through, commit: this.observedReplyCommit?.() ?? null };
-      }
+      // An edit to already saved or recovered words cannot establish when the writing began.
+      if (!hasReplyWriting(this.draft)) this.replyEdit = null;
+      else if (!wasWriting) this.replyEdit = { through: this.draft.reply_through, commit: this.observedReplyCommit?.() ?? null };
     }
     this.localVersion += 1;
   }
@@ -226,6 +227,7 @@ export class Editor {
     // A stays visible in submissions. New keystrokes have a separate local home
     // immediately, even before the server assigns the successor generation.
     this.draft = { ...emptyWriting(), id: this.draft.id, revision: null, generation: null };
+    this.replyEdit = null;
     // Keep versions monotonic across writing cycles. A refused preparation
     // retains the server slot: a late A save can share B's generation, but
     // must never acknowledge edits made after this boundary.
@@ -276,6 +278,8 @@ export class Editor {
         holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
         this.conflict || this.authorityRecovery) return false;
     for (const field of WRITING_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
+    this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
+      Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
     this.localVersion++;
     item.restoredWriting = true;
     this.restoredVersion = this.localVersion;
@@ -313,12 +317,9 @@ export function restoreEditor(context, serverDraft, journal) {
     for (const field of ['format', 'key', 'context', 'sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict', 'clientCycleId', 'uploadState', 'attempts', 'activeAuthority', 'authorityRecovery', 'replyEdit']) delete editor.journalExtras[field];
   }
   const unsettled = journal.submissions.some(item => ['preparing', 'prepared'].includes(item.status) && !item.detached);
-  if (journal.format === 2 || journal.localVersion > journal.ackVersion || unsettled || journal.conflict) {
+  const kept = journal.format === 2 || journal.localVersion > journal.ackVersion || unsettled || journal.conflict;
+  if (kept) {
     for (const field of ['sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict']) editor[field] = copy(journal[field]);
-    if (editor.visibleReply && written(editor.draft)) {
-      const through = editor.draft.reply_through;
-      editor.replyEdit = { through, commit: journal.replyEdit?.through === through ? journal.replyEdit.commit : null };
-    }
     // A successor whose prepare reply was lost must first reconcile preparation.
     // A different server revision in a known generation is a visible conflict.
     if (serverDraft && editor.draft.generation && !(journal.conflict && !Object.hasOwn(journal.conflict, 'remote')) &&
@@ -327,6 +328,12 @@ export function restoreEditor(context, serverDraft, journal) {
       editor.conflict = { remote: copy(serverDraft), attempted: copy(editor.draft),
         ...(editor.visibleReply ? { error: { code: 'REVISION_CONFLICT' } } : {}) };
     }
+  }
+  const sameSavedDraft = serverDraft && ['id', 'generation', 'revision', 'reply_through'].every(
+    field => serverDraft[field] === journal.draft[field]);
+  if ((kept || sameSavedDraft) && editor.visibleReply && hasReplyWriting(editor.draft) &&
+      journal.replyEdit?.through === editor.draft.reply_through && Number.isSafeInteger(journal.replyEdit.commit)) {
+    editor.replyEdit = copy(journal.replyEdit);
   }
   editor.validateComposition();
   return editor;

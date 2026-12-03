@@ -154,6 +154,7 @@ export class EditorSession {
           !same(sharedWriting(submission), sharedWriting(old)) || !(submission.draft_revision >= old.revision)) return false;
       const prior = this.snapshot(), cycle = crypto.randomUUID(), version = e.localVersion + 1;
       e.draft = { body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 }, ...copy(remote) };
+      e.replyEdit = null;
       if (visible) {
         e.draft.reply_through = visible.through;
         e.conflict = null;
@@ -177,7 +178,7 @@ export class EditorSession {
         // Restore the old visible writing on a failed keep, but never replace
         // input that arrived while storage was answering.
         if (same(meaningfulSnapshot(this.snapshot()), replacement)) {
-          for (const field of ['draft', 'localVersion', 'ackVersion', 'clientCycleId', 'uploadState', 'conflict', 'submissions']) {
+          for (const field of ['draft', 'localVersion', 'ackVersion', 'clientCycleId', 'uploadState', 'conflict', 'submissions', 'replyEdit']) {
             if (Object.hasOwn(prior, field)) e[field] = copy(prior[field]); else if (field === 'clientCycleId') e[field] = fence.cycle; else delete e[field];
           }
         }
@@ -789,6 +790,7 @@ export class EditorSession {
         const { id, revision, generation, reply_through } = this.editor.draft;
         this.editor.draft = { ...noWriting(), id, revision, generation,
           ...(Number.isSafeInteger(reply_through) ? { reply_through } : {}) };
+        this.editor.replyEdit = null;
         this.editor.ackVersion = this.editor.localVersion;
         delete this.editor.restoredVersion;
         this.editor.follow();

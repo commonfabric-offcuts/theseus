@@ -136,6 +136,7 @@ test('383 a second Send from the same open reply cannot post again', async t => 
 test('392 writing begun after the editor hears the earlier send can post once', async t => {
   const f = await fixture(t), first = await f.send();
   f.observed.set('B', first.receipt.result.reply_commit_seq);
+  f.b.editor.edit({ body: '' });
   f.b.editor.edit({ body: 'Written after the earlier send' });
   const next = await f.b.session.send();
   assert.equal(next.receipt.status, 'committed');
