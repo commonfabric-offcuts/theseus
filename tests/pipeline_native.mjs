@@ -75,7 +75,8 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     const { result: { piece_id: blockerPiece } } = await write('pipeline.piece_start', workspace,
       { numbers: [blocker], topic_id: blockerTopic, stage_id: 'build' });
     const enter = async (stage_id, left_outcome) => assert.equal((await write('pipeline.stage_enter', target, { stage_id, left_outcome })).status, 'committed');
-    const base_commit = 'a'.repeat(40), candidate_commit = 'b'.repeat(40);
+    let base_commit = 'a'.repeat(40);
+    const candidate_commit = 'b'.repeat(40), carry_commit = candidate_commit;
     await control({ method: 'targets', kind: 'release', operation_id: 'pipeline-landing-path-live', record: { release: 284, commit: base_commit, items: [],
       source: 'backfill', deployed_at: new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00') } });
     const waiter = { piece_id: blockerPiece };
@@ -85,7 +86,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     const guardedPath = 'tools/landing/long-directory-name-to-check-wrapping-on-phones/gauntlet_admission.py';
     const saveReading = async (path, extra = {}) => {
       const { observation } = await view('pipeline_landing_path', target);
-      const result = await write('pipeline.landing_path_record', target, { path, base_commit, candidate_commit,
+      const result = await write('pipeline.landing_path_record', target, { path, base_commit, candidate_commit, carry_commit,
         refusal: null, guarded_paths: [], evidence_required: [], blocking_waiters: [], observation, ...extra });
       assert.equal(result.status, 'committed');
     };
@@ -130,6 +131,44 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     assert.ok(approved.includes('The auditor approved this exact head'));
     assert.ok(approved.includes('Still due: the whole Node suite compared with live, then the landing slot.'), 'the same already approved head has two steps left');
     await picture(board, 'landing-path-ordinary-approved');
+
+    const compare = async (status, reason = null) => {
+      const { observation } = await view('pipeline_landing_path', target);
+      assert.equal((await write('pipeline.landing_path_compare', target,
+        { observation, base_commit, candidate_commit, carry_commit, status, reason })).status, 'committed');
+    };
+    const failure = 'NEW FAILURES on the carry (not on live):\nThe comparison keeps <the reason> as text.';
+    await compare('failed', failure);
+    await shows('The landing slot waits for a pass.');
+    assert.ok((await board.evaluate(`document.querySelector('${panel}').textContent`)).includes(failure));
+    await picture(board, 'landing-path-node-failed');
+    await compare('passed');
+    await shows('found no new failure. Still due: the landing slot.');
+    await picture(board, 'landing-path-node-passed');
+    const shiftClock = delta => board.evaluate(`(()=>{
+      const original = window.landingPathTestClock ??= Date.now;
+      Date.now = () => original() + ${delta};
+      document.dispatchEvent(new Event('visibilitychange'));
+    })()`);
+    await board.send('Page.bringToFront');
+    await shiftClock(3 * 24 * 60 * 60 * 1000);
+    await until(() => board.evaluate(`document.querySelector('${panel}')?.textContent.includes('that result has expired')`),
+      'the comparison expires after three days');
+    await picture(board, 'landing-path-node-expired');
+    await shiftClock(0);
+    await shows('found no new failure. Still due: the landing slot.');
+
+    base_commit = 'd'.repeat(40);
+    await control({ method: 'targets', kind: 'release', operation_id: 'pipeline-landing-path-live-again', record: {
+      release: 285, commit: base_commit, items: [], source: 'backfill', deployed_at: new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00'),
+    } });
+    await shows('before a release went live');
+    await saveReading('ordinary');
+    await shows('before live moved. Still due: a fresh comparison, then the landing slot.');
+    const previous = await board.evaluate(`[...document.querySelector('${panel}').querySelectorAll('code')].map(code=>code.textContent)`);
+    assert.deepEqual(previous, ['dddddddd', 'aaaaaaaa'], 'the reading and the earlier comparison name their own live commits');
+    await picture(board, 'landing-path-node-live-moved');
+
     await saveReading('judged', { guarded_paths: [guardedPath], evidence_required: ['Hosted Checks', 'Protected Verdict'],
       blocking_waiters: [blocker] });
     await shows('Judged landing');

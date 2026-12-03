@@ -96,7 +96,26 @@ function landingPathChanged(piece) {
   return 'a release went live';
 }
 
-export function landingPathWords(piece, pipeline) {
+function ordinaryLandingLines(reading, approval, now) {
+  const remaining = 'the whole Node suite compared with live, then the landing slot.';
+  if (!approval) return [[`Still due: the auditor’s approval of this exact head, then ${remaining}`]];
+  const approved = ['The auditor approved this exact head ', { at: approval.at_ms }, '. '];
+  const comparison = reading.node_comparison;
+  if (!comparison) return [[...approved, `Still due: ${remaining}`]];
+  const base = { code: comparison.base_commit.slice(0, 8) }, at = { at: comparison.at_ms };
+  const liveMoved = comparison.base_commit !== reading.base_commit;
+  if (liveMoved || now >= comparison.expires_ms) {
+    const ending = liveMoved ? ', before live moved.' : ', and that result has expired.';
+    return [[...approved, 'The whole Node suite was compared with live ', base, ' at ', at, ending,
+      ' Still due: a fresh comparison, then the landing slot.']];
+  }
+  const summary = [...approved, 'The whole Node suite, compared with live ', base, ' at ', at, ', '];
+  return comparison.status === 'passed'
+    ? [[...summary, 'found no new failure. Still due: the landing slot.']]
+    : [[...summary, 'didn’t pass:'], [comparison.reason], ['Next: fix it, then compare again. The landing slot waits for a pass.']];
+}
+
+export function landingPathWords(piece, pipeline, now) {
   if (!pipeline.ships_in_releases) return null;
   if (piece.kind === 'release') return piece.freeze?.judged
     ? { lead: 'Judged landing', stamp: [' · this release pays its own gauntlet.'], lines: [] } : null;
@@ -118,12 +137,7 @@ export function landingPathWords(piece, pipeline) {
     [`The installed guard refused: ${reading.refusal}`],
     ['It isn’t ordinary until a reading says so. Next: fix what it names, then read it again.'],
   ] };
-  if (reading.path === 'ordinary') {
-    const remaining = 'the whole Node suite compared with live, then the landing slot.';
-    return { lead: 'Ordinary landing', stamp, lines: [approval
-      ? ['The auditor approved this exact head ', { at: approval.at_ms }, `. Still due: ${remaining}`]
-      : [`Still due: the auditor’s approval of this exact head, then ${remaining}`]] };
-  }
+  if (reading.path === 'ordinary') return { lead: 'Ordinary landing', stamp, lines: ordinaryLandingLines(reading, approval, now) };
   const waiters = reading.blocking_waiters;
   const waiterLinks = listWords(waiters).split(/(\d+)/).map((part, index) => index % 2 ? { item: part } : part);
   return { lead: 'Judged landing', stamp, lines: [

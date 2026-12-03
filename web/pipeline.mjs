@@ -40,7 +40,7 @@ function el(tag, attrs, ...kids) {
 const time = (ms, now) => el('time', { datetime: new Date(ms).toISOString(), title: datedTime(ms), 'data-ms': String(ms), text: shownTime(ms, now) });
 
 function landingPath(piece, pipeline, workspace, now) {
-  const words = landingPathWords(piece, pipeline);
+  const words = landingPathWords(piece, pipeline, now);
   if (!words) return null;
   const parts = line => line.map(run => {
     if (typeof run === 'string') return run;

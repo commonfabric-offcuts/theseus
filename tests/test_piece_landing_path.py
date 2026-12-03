@@ -33,6 +33,64 @@ class LandingPathCase(PipelineCase):
     def shown(self):
         return self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pieces"][0]["landing_path"]
 
+    def compare(self, reading, **changes):
+        args = {key: reading[key] for key in ("base_commit", "carry_commit", "candidate_commit", "observation")}
+        args.update(status="passed", reason=None)
+        args.update(changes)
+        return self.command("pipeline.landing_path_compare", args, {"piece_id": self.piece},
+                            {"piece_revision": args["observation"]["piece_revision"]}, actor="agent-a")
+
+    def approve(self):
+        self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": "b" * 40,
+                                    "files": ["web/fixture.mjs"]}, {"piece_id": self.piece},
+                                    {"piece_revision": self.observation()["piece_revision"]}))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": self.piece}))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"},
+                                    {"piece_id": self.piece}))
+
+    def test_comparison_needs_the_exact_approved_ordinary_path(self):
+        self.committed(self.record(carry_commit="b" * 40))
+        self.rejected(self.compare(self.shown()), "REVISION_CONFLICT")
+        self.approve()
+        self.rejected(self.compare(self.shown()), "REVISION_CONFLICT")
+        self.committed(self.record(carry_commit="b" * 40, path="judged", guarded_paths=["tools/deploy.py"]))
+        self.rejected(self.compare(self.shown()), "REVISION_CONFLICT")
+        self.committed(self.record(carry_commit="b" * 40))
+        current = self.shown()
+        self.rejected(self.compare(current, carry_commit="c" * 40), "REVISION_CONFLICT")
+        self.rejected(self.compare(current, candidate_commit="d" * 40), "REVISION_CONFLICT")
+        self.rejected(self.compare(current, status="failed"), "INVALID_ARGUMENT")
+        self.committed(self.compare(current, status="failed", reason="New failure\nexact Node case"))
+        failed = self.shown()
+        self.assertEqual(failed["at_ms"], current["at_ms"])
+        self.assertEqual(failed["node_comparison"]["reason"], "New failure\nexact Node case")
+        self.committed(self.compare(current))
+        passed = self.shown()["node_comparison"]
+        self.assertEqual(passed["status"], "passed")
+        self.assertIsNone(passed["reason"])
+        self.assertEqual(passed["expires_ms"] - passed["at_ms"], 3 * 24 * 60 * 60 * 1000)
+
+    def test_refresh_shows_the_old_base_and_a_new_source_clears_the_result(self):
+        self.approve()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        passed = self.shown()["node_comparison"]
+        self.committed(self.record(carry_commit="b" * 40, candidate_commit="c" * 40))
+        self.assertEqual(self.shown()["node_comparison"], passed)
+        self.store.record_release({"release": 12, "commit": "1" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T08:00:00-08:00"})
+        self.rejected(self.compare(self.shown()), "REVISION_CONFLICT")
+        self.committed(self.record(base_commit="1" * 40, carry_commit="d" * 40))
+        self.assertEqual(self.shown()["node_comparison"], passed)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "sent back"},
+                                    {"piece_id": self.piece}))
+        self.committed(self.command("pipeline.freeze", {"base_commit": "1" * 40, "head_commit": "c" * 40,
+                                    "files": ["web/fixture.mjs"]}, {"piece_id": self.piece},
+                                    {"piece_revision": self.observation()["piece_revision"]}))
+        self.committed(self.record(base_commit="1" * 40, carry_commit="c" * 40))
+        self.assertNotIn("node_comparison", self.shown())
+
     def test_visible_reading_replaces_one_record_without_changing_the_piece(self):
         self.assertIsNone(self.view_reading()["landing_path"])
         self.assertIsNone(self.shown())

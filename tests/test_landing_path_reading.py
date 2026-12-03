@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.landing import landing_path_reading as tool
+from tools.landing import compare_ordinary
 
 
 BASE = "a" * 40
@@ -116,3 +117,36 @@ class LandingPathReadingCase(unittest.TestCase):
             recorder._settle(pending, "operation", answer)
             self.assertEqual(json.loads(receipt.read_bytes()), answer)
             self.assertFalse(pending.exists())
+
+    def test_approved_comparison_records_the_suite_outcome_for_the_carry_read_before_running(self):
+        observation = dict(OBSERVATION, approval={"at_ms": 1, "seq": 2})
+        carry = "c" * 40
+        reading = {"path": "ordinary", "needs_checking_again": False, "base_commit": BASE, "carry_commit": carry,
+                   "candidate_commit": CANDIDATE}
+        state = {"observation": observation, "freeze": {"head_commit": carry}, "landing_path": reading}
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            spec = {"wt": str(folder / "carry"), "kind": "ordinary", "piece": "p",
+                    "approved_head": carry, "review_head": carry, "source": carry, "base": BASE}
+            (folder / "SPEC.json").write_text(json.dumps(spec))
+            (folder / "PRE-MERGE.json").write_text(json.dumps({"candidate": CANDIDATE}))
+            receipts = folder / "results"
+            output = subprocess.CompletedProcess([], 3, b"carry: tests 1000 pass 999 fail 1\n"
+                                                 b"NEW FAILURES on the carry (not on live):\nExample\n")
+            with patch.object(compare_ordinary.config, "load", return_value={"live": folder / "live"}), patch.object(
+                    compare_ordinary, "_head", side_effect=[carry, BASE, carry, BASE]), patch.object(
+                    compare_ordinary, "Recorder") as recorder, patch.object(compare_ordinary.subprocess, "run",
+                                                                            return_value=output) as suite:
+                recorder.return_value.path_state.return_value = state
+                self.assertEqual(compare_ordinary.compare(folder, receipts, early=True), 3)
+                suite.assert_called_once()
+                recorder.return_value.compare.assert_called_once_with("p", state, {
+                    "status": "failed", "reason": "NEW FAILURES on the carry (not on live):\nExample"}, receipts / "comparison.json")
+                evidence = json.loads((receipts / "comparison.json").read_text())
+                self.assertEqual((evidence["base_commit"], evidence["carry_commit"], evidence["exit"]), (BASE, carry, 3))
+            with patch.object(compare_ordinary.config, "load", return_value={"live": folder / "live"}), patch.object(
+                    compare_ordinary, "_head", side_effect=[carry, BASE]), patch.object(
+                    compare_ordinary, "Recorder") as recorder, patch.object(compare_ordinary.subprocess, "run") as suite:
+                recorder.return_value.path_state.return_value = dict(state, observation=OBSERVATION)
+                self.assertEqual(compare_ordinary.compare(folder, receipts, early=True), 0)
+                suite.assert_not_called()

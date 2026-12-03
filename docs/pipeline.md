@@ -603,6 +603,12 @@ piece points to its freeze. Missing and stale readings ask for another
 check, and an uncertain reading keeps the guard’s reason in view. The
 Next release card continues to show when the combined release is judged.
 
+An ordinary reading can hold the Node comparison for its approved source,
+carry and live base. The result records a pass or the comparison's failure,
+with its time and expiry. A new source approval clears the old comparison.
+After a new reading on a changed live base, the last comparison can explain
+why a fresh one is due.
+
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper may be one, named by either of

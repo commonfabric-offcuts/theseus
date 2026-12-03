@@ -5,7 +5,8 @@
 # tree, base, carry, files; pr when given). Then it runs the landing's preflight, so a file the landing may not change
 # refuses in seconds. The piece's own tests are the caller's to run on the carry before landing.
 # Exit 0: carried and the preflight passed. 2: refused before the carry. 3: a conflict, or the SPEC or merge body
-# refused. 4: the push was refused. 5: carried, but the preflight refused (its whole output is <folder>/carry-preflight.out).
+# refused. 4: the push was refused. 5: carried, but the preflight refused.
+# 6: carried, but the approved comparison stopped (its receipts are under <folder>/comparisons).
 set +e
 . "$(dirname "$0")/kit.sh"
 ITEM="$1"; HEAD="$2"; LIVE="$3"; BR="$4"; PR="${5:-}"
@@ -71,3 +72,11 @@ echo "CARRIED $ITEM $(date '+%-I:%M %p'): $NEW on $BR"
 /usr/bin/python3 -I "$K/land.py" "$F" --preflight --record-landing-path > "$F/carry-preflight.out" 2>&1; PRE=$?
 /usr/bin/grep -E "^(PREFLIGHT OK|STOP|AssertionError|RUNNER POLICY)" "$F/carry-preflight.out" | head -3
 [ "$PRE" = 0 ] && /usr/bin/grep -q "^PREFLIGHT OK" "$F/carry-preflight.out" || { echo "STOP: carried, but the preflight refused (exit $PRE); see $F/carry-preflight.out"; exit 5; }
+mkdir -p "$F/comparisons" || exit 6
+comparison=$(mktemp -d "$F/comparisons/compare-XXXXXXXX") || exit 6
+step "$comparison" node-suite "" /usr/bin/python3 -I "$K/../lane_lock.py" run --label "$ITEM approved Node comparison" -- \
+    /usr/bin/python3 -I "$K/compare_ordinary.py" "$F" "$comparison/node-suite-tap" --early
+RC=$?
+tail -5 "$comparison/node-suite.out"
+seal "$comparison"
+[ "$RC" = 0 ] || { echo "STOP: carried, but Node comparison stopped; see $comparison"; exit 6; }
