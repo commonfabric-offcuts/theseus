@@ -56,6 +56,44 @@ def _review_rounds(item):
                 for entry in piece['stages_so_far'] if entry['stage_id'] == 'review'), default=None)
 
 
+def _approved_review(history, deployed):
+    pieces = [piece for piece in history if piece['kind'] == 'piece'
+              and piece['started'] and piece['started']['ms'] <= deployed]
+    if not pieces:
+        return None
+    piece = max(pieces, key=lambda candidate: candidate['started']['ms'])
+    approval = (piece.get('approval') or {}).get('at_ms')
+    visits = [entry for entry in piece['stages_so_far'] if entry['stage_id'] == 'review'
+              and entry.get('left_outcome') == 'approved'
+              and type(entry.get('left_ms')) is int and type(entry.get('entered_ms')) is int
+              and entry['entered_ms'] <= entry['left_ms'] <= deployed
+              and (approval is None or entry['left_ms'] == approval)]
+    if not visits:
+        return None
+    visit = max(visits, key=lambda entry: entry['left_ms'])
+    return visit['entered_ms'], visit['left_ms'], (piece.get('freeze') or {}).get('judged')
+
+
+def _sample_steps(record, reviews, samples):
+    if not reviews or any(review is None for review in reviews):
+        return
+    measurements = record.get('measurements') or {}
+    train = measurements.get('train')
+    train_kind = train.get('kind') if isinstance(train, dict) else None
+    if train_kind == 'ordinary':
+        path = 'ordinary'
+    elif (train_kind == 'judged-first' or isinstance(measurements.get('judged_tree'), dict)
+          or any(review[2] is True for review in reviews)):
+        path = 'judged'
+    elif all(review[2] is False for review in reviews):
+        path = 'ordinary'
+    else:
+        return
+    review_time = max(left - entered for entered, left, _ in reviews)
+    landing_time = record['deployed_ms'] - max(left for _, left, _ in reviews)
+    samples[path].append((review_time, landing_time))
+
+
 def _largest_size(sizes):
     return max(sizes, key=SIZE_ORDER.__getitem__, default=None)
 
@@ -131,7 +169,7 @@ def _release_passage(row, predicted):
 
 def _chart_fence(data):
     words = _chart_json(data)
-    if data['version'] == 4:
+    if data['version'] in (4, 5):
         predictions = data['release_predictions']
         words += PASSAGES + '\n'.join(_release_passage(row, predictions.get(str(row['release']))) for row in data['releases'])
     return '```theseus-chart\n' + words + '\n```'
@@ -185,7 +223,34 @@ def _fit_projected_titles(rows):
     shorten(low)
 
 
-def snapshot(view, workspace):
+def _projected_rows(groups, build_estimates, fallback, samples, version):
+    steps = {path: tuple(median(step) / MINUTE_MS for step in zip(*pairs[-MEDIAN_WINDOW:]))
+             for path, pairs in samples.items() if pairs}
+    projected = []
+    previous_live = 0
+    for group in groups:
+        size = _largest_size(item['size'] for item in group)
+        size_estimate = build_estimates.get(size, fallback)
+        row = {'items': [{field: item[field] for field in ('number', 'title', 'size')} for item in group],
+               'gap_minutes': size_estimate}
+        if version == 5:
+            # Items in a projected group share the release or build piece.
+            facts = group[0].get('forecast') or {'path': 'judged', 'waiting_on': 'landing_path'}
+            stage = (group[0].get('stage') or {}).get('stage_id')
+            review, landing = steps.get(facts['path'], (0, fallback))
+            time_to_review = size_estimate if stage in (None, 'build') else 0
+            needs_review = stage in (None, 'build', 'review') or facts['waiting_on'] == 'auditor'
+            ready = time_to_review + (review if needs_review else 0)
+            # Landings use one slot in order. Review can finish while a previous item lands.
+            gap = max(0, ready - previous_live) + landing
+            previous_live += gap
+            row.update(gap_minutes=gap, waiting_on=facts['waiting_on'])
+        projected.append(row)
+    _fit_projected_titles(projected)
+    return projected
+
+
+def snapshot(view, workspace, *, version=4):
     projected_at = _now_ms()
     records = _recent_releases(view)
     if not records:
@@ -195,17 +260,22 @@ def snapshot(view, workspace):
     items = {}
     releases = []
     by_size = {'small': [], 'medium': []}
+    samples = {'ordinary': [], 'judged': []}
     for index in range(max(0, len(records) - VISIBLE_RELEASES), len(records)):
         record = records[index]
         deployed = record['deployed_ms']
         shipped = []
         sizes = []
+        reviews = []
         for number in record['items']:
             if number not in items:
                 item = view('pipeline_item', {'workspace_id': workspace, 'number': number})['item']
-                items[number] = item['title'], _first_build(item), _review_rounds(item), item.get('size')
-            title, build, rounds, size = items[number]
+                items[number] = (item['title'], _first_build(item), _review_rounds(item), item.get('size'),
+                                 item['pieces'] if version == 5 else ())
+            title, build, rounds, size, history = items[number]
             sizes.append(size)
+            if version == 5:
+                reviews.append(_approved_review(history, deployed))
             shipped.append({'number': number, 'title': title,
                             'review_rounds': rounds,
                             'first_build_ms': build if build is not None and build <= deployed else None})
@@ -218,15 +288,12 @@ def snapshot(view, workspace):
         size = _largest_size(sizes)
         if size in by_size and gaps[index] is not None:
             by_size[size].append(gaps[index])
+        if version == 5:
+            _sample_steps(record, reviews, samples)
     estimates = {size: median(values) for size, values in by_size.items() if len(values) >= MIN_SIZE_SAMPLES}
     fallback = releases[-1]['median_10_minutes'] or 0
-    projected = []
-    for group in _forecast_groups(view, workspace):
-        size = _largest_size(item['size'] for item in group)
-        projected.append({'items': [{field: item[field] for field in ('number', 'title', 'size')} for item in group],
-                          'gap_minutes': estimates.get(size, fallback)})
-    _fit_projected_titles(projected)
-    return {'version': 4, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
+    projected = _projected_rows(_forecast_groups(view, workspace), estimates, fallback, samples, version)
+    return {'version': version, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
             'projected_at_ms': projected_at, 'projected': projected}
 
@@ -261,7 +328,7 @@ def _previous_chart(fence):
         chart = json.loads(payload.partition(PASSAGES)[0])
     except (ValueError, RecursionError):
         return {}
-    return chart if isinstance(chart, dict) and chart.get('version') in (3, 4) else {}
+    return chart if isinstance(chart, dict) and chart.get('version') in (3, 4, 5) else {}
 
 
 def _timestamp(value):
@@ -311,6 +378,11 @@ def _without_shipped(spans, shipped):
             yield start, end, stamp
 
 
+def _forecast_anchor(chart):
+    deployed = chart['releases'][-1]['deployed_ms']
+    return max(deployed, chart['projected_at_ms']) if chart['version'] == 5 else deployed
+
+
 def _keep_predictions(chart, previous):
     old = _pending_predictions(previous)
     starts = [span[0] for span in old]
@@ -337,7 +409,7 @@ def _keep_predictions(chart, previous):
 
     pending = list(_without_shipped(old, sorted(shipped)))
     covered = set(shipped)
-    stamp = chart['releases'][-1]['deployed_ms']
+    stamp = _forecast_anchor(chart)
     for index, row in enumerate(chart['projected']):
         # Match the displayed forecast, including the first row's floor and rounded gaps.
         stamp += floor(row['gap_minutes'] * MINUTE_MS + 0.5)
@@ -371,14 +443,17 @@ def update_stands(stands, chart, limit=STANDS_CHARS):
     before, fence, after = _parts(stands)
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
     previous_time = previous.get('projected_at_ms')
-    if chart['version'] == 4:
-        chart = _keep_predictions(chart, previous if previous.get('version') == 4 else {})
+    if chart['version'] in (4, 5):
+        chart = _keep_predictions(chart, previous if previous.get('version') in (4, 5) else {})
     for drop in range(len(chart['releases'])):
         data = dict(chart, releases=chart['releases'][drop:])
         words = before + _chart_fence(data) + after
         if len(words) <= limit:
-            if (_timestamp(previous_time) and len(stands) <= limit and
-                    _chart_fence(dict(data, projected_at_ms=previous_time)) == fence):
-                return stands
+            if _timestamp(previous_time) and len(stands) <= limit:
+                earlier = dict(data, projected_at_ms=previous_time)
+                anchor_moved = (data['version'] == 5 and data['projected']
+                                and _forecast_anchor(earlier) != _forecast_anchor(data))
+                if not anchor_moved and _chart_fence(earlier) == fence:
+                    return stands
             return words
     raise ValueError('The newest release alone will not fit beside the cover prose.')
