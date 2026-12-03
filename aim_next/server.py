@@ -652,7 +652,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _store_call(self, callback: Callable, command=False, lane=None, begun=lambda: None,
-                    disconnected=None, arrived=None):
+                    disconnected=None, arrived=None, slot_wait=None):
         admission = None if command else self.server.read_admission
         ticket = None
         slots = lane or (self.server.command_slots if command else self.server.read_slots)
@@ -662,8 +662,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if admission is not None:
                 ticket = admission.acquire(read_class, self.deadline, disconnected or self._read_disconnected, arrived)
-            elif not slots.acquire(blocking=False):
-                raise RequestError(503, "SERVER_BUSY", "This request lane is busy; retain its operation.")
+            else:
+                if slot_wait is None:
+                    acquired = slots.acquire(blocking=False)
+                else:
+                    deadline = min(self.deadline, admitted_at + slot_wait)
+                    remaining = deadline - time.monotonic()
+                    acquired = remaining > 0 and slots.acquire(timeout=remaining)
+                    # The semaphore can grant a slot while a timed-out
+                    # waiter is reacquiring its condition lock.
+                    if acquired and time.monotonic() >= deadline:
+                        slots.release()
+                        acquired = False
+                if not acquired:
+                    raise RequestError(503, "SERVER_BUSY", "This request lane is busy; retain its operation.")
         finally:
             if timing is not None:
                 timing["aim_admission"] = (time.monotonic() - admitted_at) * 1000
@@ -1333,7 +1345,7 @@ class PeopleHandler(Handler):
             if not required or (isinstance(supplied, str) and hmac.compare_digest(supplied.encode(), expected.encode())):
                 try:
                     facts = self._store_call(lambda store: store.read_person_session(cookie),
-                                             command=True, lane=self.server.session_read_slots)
+                                             command=True, lane=self.server.session_read_slots, slot_wait=2.0)
                 except Refusal as error:
                     if required or error.code != 'PERSON_SESSION_REQUIRED':
                         raise

@@ -5,7 +5,8 @@ import hashlib
 import http.client
 import json
 import socket
-from threading import Event
+from threading import Event, Lock
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -94,6 +95,80 @@ class PeopleIdentityCase(unittest.TestCase):
                 self.fail('The command waited on the occupied view lane')
         finally:
             admission.release(ticket)
+
+    def test_sixteen_people_reads_wait_for_the_four_sign_in_slots(self):
+        alice = self.signed('alice', 10)
+        slots = self.people.session_read_slots
+        acquire = slots.acquire
+        held = sum(acquire(blocking=False) for _ in range(16))
+        self.assertEqual(held, 4)
+        waiting = Event()
+        lock = Lock()
+        attempts = 0
+
+        def observed_acquire(*args, **kwargs):
+            nonlocal attempts
+            with lock:
+                attempts += 1
+                if attempts == 16:
+                    waiting.set()
+            return acquire(*args, **kwargs)
+
+        payload = {'name': 'capabilities', 'args': {}}
+        with patch.object(slots, 'acquire', observed_acquire), ThreadPoolExecutor(max_workers=16) as pool:
+            try:
+                reads = [pool.submit(self.call, '/api/view', payload=payload, **alice) for _ in range(16)]
+                self.assertTrue(waiting.wait(1.5), 'All sixteen requests reached the occupied sign-in lane.')
+            finally:
+                for _ in range(held):
+                    slots.release()
+            self.assertEqual([read.result()[0] for read in reads], [200] * 16)
+
+    def test_people_sign_in_wait_stops_at_two_seconds_or_the_request_deadline(self):
+        alice = self.signed('alice', 10)
+        slots = self.people.session_read_slots
+        for _ in range(4):
+            slots.acquire()
+        body = json.dumps({'name': 'capabilities', 'args': {}}).encode()
+        try:
+            for request_timeout, lower, upper in ((10.0, 1.8, 2.9), (.3, .2, 1.5)):
+                with self.subTest(request_timeout=request_timeout):
+                    self.people.request_timeout = request_timeout
+                    start = monotonic()
+                    status, raw = self.raw_post('/api/view', body, 'application/json', alice)
+                    elapsed = monotonic() - start
+                    self.assertEqual((status, json.loads(raw)['error']['code']), (503, 'SERVER_BUSY'))
+                    self.assertGreaterEqual(elapsed, lower)
+                    self.assertLess(elapsed, upper)
+        finally:
+            for _ in range(4):
+                slots.release()
+        self.view('capabilities', {}, **alice)
+
+    def test_a_late_sign_in_slot_is_returned_before_reading_the_session(self):
+        alice = self.signed('alice', 10)
+        slots = self.people.session_read_slots
+        acquire = slots.acquire
+        body = json.dumps({'name': 'capabilities', 'args': {}}).encode()
+
+        def late_grant(*, timeout):
+            self.assertTrue(acquire(blocking=False))
+            sleep(timeout + .02)
+            return True
+
+        for request_timeout in (10.0, .1):
+            with self.subTest(request_timeout=request_timeout):
+                self.people.request_timeout = request_timeout
+                with patch.object(slots, 'acquire', late_grant), patch.object(Store, 'read_person_session') as read:
+                    status, raw = self.raw_post('/api/view', body, 'application/json', alice)
+                    self.assertEqual((status, json.loads(raw)['error']['code']), (503, 'SERVER_BUSY'))
+                    read.assert_not_called()
+                held = sum(acquire(blocking=False) for _ in range(4))
+                try:
+                    self.assertEqual(held, 4)
+                finally:
+                    for _ in range(held):
+                        slots.release()
 
     def test_concurrent_views_do_not_share_another_persons_result(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)
