@@ -283,6 +283,46 @@ test('private reads already queued for the foreground lane give their slots to c
   assert.deepEqual(sent, [...Array(4).fill('before'), ...Array(4).fill('confirmed')]);
 });
 
+for (const kind of ['view', 'attachment']) {
+  for (const timing of ['during', 'after']) {
+    test(`an old-session ${kind} refusal ${timing} confirmation retries under the confirmed account`, async () => {
+      const oldReply = Promise.withResolvers();
+      const bytes = new TextEncoder().encode('Confirmed attachment bytes.');
+      const digest = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+      const attachment = { id: 'fixture-image', name: 'fixture.png', content_type: 'image/png',
+        size_bytes: bytes.length, sha256: digest, inline: true };
+      const sent = [];
+      const api = new Api('old', (_, options) => {
+        sent.push(options.headers.Authorization);
+        if (sent.length === 1) return oldReply.promise;
+        if (kind === 'view') return new Response('{"confirmed":true}');
+        const descriptor = { ...attachment, instance_id: 'fixture', media_id: attachment.id };
+        return new Response(bytes, { headers: { 'X-AIM-Media': JSON.stringify(descriptor) } });
+      });
+      const refused = [];
+      api.refused = error => refused.push(error.message);
+      const read = kind === 'view' ? api.view('topic', {}, { readClass: 'background' }) : api.media('fixture', attachment);
+      read.catch(() => {});
+      assert.deepEqual(sent, ['Bearer old']);
+      const refuseOld = () => oldReply.resolve(new Response(JSON.stringify({ error: { code: 'PERSON_SESSION_REQUIRED' } }), { status: 401 }));
+      api.peopleChecking = true;
+      if (timing === 'during') {
+        refuseOld();
+        await new Promise(setImmediate);
+        assert.deepEqual(sent, ['Bearer old']);
+      }
+      api.token = 'confirmed';
+      api.peopleChecking = false;
+      if (timing === 'after') refuseOld();
+      const answer = await read;
+      if (kind === 'view') assert.deepEqual(answer, { confirmed: true });
+      else assert.equal(await answer.blob.text(), 'Confirmed attachment bytes.');
+      assert.deepEqual(sent, ['Bearer old', 'Bearer confirmed']);
+      assert.deepEqual(refused, []);
+    });
+  }
+}
+
 test('a session notice conceals the retained rails between page runs', () => {
   const doc = { title: 'Private outcome', body: { dataset: {} } };
   let runs = 0, reloads = 0;
