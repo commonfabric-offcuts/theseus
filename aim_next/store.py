@@ -400,9 +400,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
         if self._person_access is not None:
             raise session_refusal()
         session = self.read_person_session(token)
+        return self._scope_person_session(token, session["person_id"]), session
+
+    def _scope_person_session(self, token, person_id):
+        """Carry authenticated request facts to transactions that verify them again."""
+        if self._person_access is not None:
+            raise session_refusal()
         scoped = copy(self)
-        scoped._person_access = (token, session["person_id"])
-        return scoped, session
+        scoped._person_access = (token, person_id)
+        return scoped
 
     @property
     def person_actor(self):
