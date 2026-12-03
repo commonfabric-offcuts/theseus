@@ -39,6 +39,8 @@ def register(verb):
     # Where it stands, retaining its lines; "" clears it.
     cover.add_argument("--stands")
     cover.add_argument("--release-chart", metavar="OUTCOME", help="Update the Dev release chart for this pipeline")
+    cover.add_argument("--release-chart-on-change", action="store_true",
+                       help="Skip a chart refresh when only the forecast clock has advanced")
     for section in COVER_SECTIONS:
         cover.add_argument("--" + section)
     # What waits on the owner, each with its default: --waits TEXT --default TEXT, once per thing waiting, in order.
@@ -163,6 +165,8 @@ class CoverVerbs:
     def do_cover(self):
         args = self.cover_args()
         found = self.view("dossier_cover", {"message_id": self.options.message})
+        if self.options.release_chart_on_change and not self.options.release_chart:
+            self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
         if self.options.operation and not self.options.refresh:
             self.refuse("INVALID_ARGUMENT", "--operation on cover accompanies --refresh; nothing was sent")
         if self.options.refresh:
@@ -183,7 +187,8 @@ class CoverVerbs:
                 self.refuse("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed")
             stands = (found["cover"] or {}).get("stands") or ""
             try:
-                updated = update_stands(stands, snapshot(self.view, self.options.release_chart))
+                chart = snapshot(self.view, self.options.release_chart, version=5)
+                updated = update_stands(stands, chart, advance_anchor=not self.options.release_chart_on_change)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))
             if updated == stands:

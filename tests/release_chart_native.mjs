@@ -7,7 +7,8 @@ import { once } from 'node:events';
 
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
-  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short'].includes(chartMode));
+  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
+    'forecast-waits'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -110,8 +111,13 @@ try {
           }
         }
         const first = gap.locator('[data-projected="0"]');
-        assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp.replace(/\s[AP]M$/, '')]);
-        assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
+        const waits = chartMode === 'forecast-waits';
+        if (waits) {
+          assert.match(await first.getAttribute('aria-label'), /about .* · waiting for the auditor's approval · projected gap 12 min/);
+        } else {
+          assert.deepEqual(await first.locator('text').allTextContents(), ['#192', '~' + stamp.replace(/\s[AP]M$/, '')]);
+          assert.match(await first.getAttribute('aria-label'), /Projected · #192 Review the field notes · medium · #203 File the summary · unsized · about .* · projected gap 12 min/);
+        }
         const boundaries = await cover.locator('.release-chart-scroll').evaluateAll(scrolls =>
           scrolls.map(scroll => {
             const bounds = scroll.parentElement.getBoundingClientRect();
@@ -136,7 +142,20 @@ try {
         else await first.hover();
         assert.equal(await gapReadout.locator('strong').textContent(), 'Projected');
         assert.match(await gapReadout.textContent(), /#203 File the summary/);
-        assert.ok((await gapReadout.textContent()).includes('about ' + stamp), 'the readout shows the full local clock');
+        const readout = await gapReadout.textContent();
+        if (waits) {
+          assert.match(readout, /about .* · waiting for the auditor's approval · projected gap 12 min/);
+          assert.ok(!readout.includes('about ' + stamp + ' · '), 'the ETA advances from the version 5 snapshot');
+          if (scale === 'small') await page.screenshot({ path: join(output, width + '-' + colorScheme + '-audit-wait.png') });
+          if (phone) await gap.locator('.release-chart-quote').tap();
+          else await first.press('Enter');
+          const composer = page.locator(`#reply-${facts.root}-writing-body`);
+          await composer.waitFor();
+          assert.match(await composer.inputValue(),
+            /^> Projected · #192 Review the field notes · #203 File the summary · waiting for the auditor's approval · projected gap 12 min\s*$/);
+        } else {
+          assert.ok(readout.includes('about ' + stamp), 'the readout shows the full local clock');
+        }
         assert.ok(await gapReadout.evaluate(node => node.getBoundingClientRect().height) === initialHeight);
         const leadFirst = lead.locator('[data-projected="0"]');
         await leadFirst.focus();

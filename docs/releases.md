@@ -372,13 +372,12 @@ recovery. This correction adds no deployment/recovery bypass or new CLI verb.
 
 ## Release chart predictions
 
-The `cover --release-chart` command writes version 4 of the
+The `cover --release-chart` command writes version 5 of the
 `theseus-chart` fence. It carries forward the first projected live time
 for each item using the previous fence. Each pending prediction timestamp
 lists its item numbers and inclusive ranges. Once a release ships,
 its history row uses the latest of its members’ first predictions, when
-available. Refreshes that only advance the forecast timestamp skip the write.
-Charts still display fences in versions 1 to 3.
+available. Charts still display fences in versions 1 to 4.
 
 For items in Now and Next, the release pipeline's item read includes a
 `forecast` with its estimated `path` and `waiting_on`. The reading uses
@@ -401,8 +400,8 @@ stores its wait next to the projected gap. Version 5 measures the first
 gap from the forecast time or the latest deployment time, whichever is
 later. When that anchor moves, the current ETA moves and the first
 estimate stays saved. Version 5 carries over first estimates from
-version 4. The CLI
-continues writing version 4 while the chart reader is being updated.
+version 4. A refresh with the same forecast stays on the same cover
+revision.
 
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come
@@ -411,3 +410,18 @@ use the same stored passage. Hover a release and press Return, select part of
 its readout, or tap the release and choose Quote. The reply keeps the saved
 cover revision and the exact selected source words. Localized times appear
 below the passage. Earlier chart fences without saved passages still display.
+
+Projected rows have corresponding saved passages in the `Projected passages`
+section. Their wait is the same in both charts and in a quote. The browser
+places its local forecast time in the readout, between the item and the wait.
+
+When the landing kit's `release_chart_cover` names an existing release chart,
+it refreshes that cover after a release and after it records a landing path,
+comparison, or offer. A refresh uses the selected landing seat's CLI and
+pipeline. The kit queues the changed receipts, updates the cover in one
+process at a time, and skips settled receipts. It recovers a lost chart
+answer from the saved request. The kit uses `--release-chart-on-change`
+so a new reading that leaves the forecast unchanged keeps the current
+ETA and cover revision. Calling `cover --release-chart` directly can
+advance the ETA without changing the saved first prediction. An unreadable
+or refused refresh reports the reason in the landing output.

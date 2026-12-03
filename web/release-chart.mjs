@@ -5,6 +5,18 @@ const MAX_RELEASES = 40;
 const MAX_PROJECTED = 10;
 const MAX_SOURCE = 32000;
 const PASSAGES = /\r?\nRelease passages\r?\n/;
+const PROJECTED_PASSAGES = /\r?\nProjected passages\r?\n/;
+const waitWords = new Map([
+  [null, 'ready to land'],
+  ['landing_path', 'landing path not checked yet, so estimated as judged'],
+  ['build', 'still being built'],
+  ['auditor', "waiting for the auditor's approval"],
+  ['local_comparison', 'waiting for the Node comparison with live'],
+  ['hosted_evidence', 'waiting for its judged evidence'],
+  ['holding_ask', 'held by an Ask'],
+  ['landing_offer', 'waiting for its landing offer to go out'],
+  ['landing_slot', 'waiting for the landing slot'],
+]);
 const quoteSpans = new WeakMap();
 export const releaseChartQuoteSpan = target => quoteSpans.get(target?.closest?.('.release-chart-stop,.chart-readout,.release-chart-quote'));
 const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
@@ -31,18 +43,20 @@ const itemSize = value => value === null || ['small', 'medium', 'large'].include
 const numberOrRun = value => id(value) || Array.isArray(value) && value.length === 2 &&
   value.every(id) && value[0] < value[1];
 
-function validProjectedRow(row) {
+function validProjectedRow(row, version) {
   if (!Number.isFinite(row?.gap_minutes) || row.gap_minutes < 0) return false;
-  if (objectWith(row, ['items', 'gap_minutes'])) {
+  const fields = version === 5 ? ['gap_minutes', 'waiting_on'] : ['gap_minutes'];
+  if (version === 5 && !waitWords.has(row.waiting_on)) return false;
+  if (objectWith(row, ['items', ...fields])) {
     return Array.isArray(row.items) && row.items.length && row.items.every(item =>
       objectWith(item, ['number', 'title', 'size']) && id(item.number) && titleText(item.title) && itemSize(item.size));
   }
-  return objectWith(row, ['item_numbers', 'gap_minutes']) && Array.isArray(row.item_numbers) &&
+  return objectWith(row, ['item_numbers', ...fields]) && Array.isArray(row.item_numbers) &&
     row.item_numbers.length && row.item_numbers.every(numberOrRun);
 }
 
-function projectTimes(rows, lastTime, snapshotTime) {
-  let time = lastTime;
+function projectTimes(rows, lastTime, snapshotTime, version) {
+  let time = version === 5 ? Math.max(lastTime, snapshotTime) : lastTime;
   return rows.map((row, index) => {
     time += Math.round(row.gap_minutes * 60000);
     if (index === 0) time = Math.max(time, snapshotTime);
@@ -76,9 +90,9 @@ export function parseReleaseChart(source) {
   try { data = JSON.parse(source.split(PASSAGES, 1)[0]); } catch { return null; }
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
   if (data?.version >= 3) fields.push('projected_at_ms', 'projected');
-  if (data?.version === 4) fields.push('first_predictions', 'release_predictions');
+  if (data?.version >= 4) fields.push('first_predictions', 'release_predictions');
   if (!objectWith(data, fields) ||
-      ![1, 2, 3, 4].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
+      ![1, 2, 3, 4, 5].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
       !positive(data.lead_cap_minutes) || !Array.isArray(data.releases) ||
       !data.releases.length || data.releases.length > MAX_RELEASES) return null;
   const releases = new Set();
@@ -99,23 +113,22 @@ export function parseReleaseChart(source) {
   }
   if (data.version >= 3) {
     if (!timestamp(data.projected_at_ms) || !Array.isArray(data.projected) || data.projected.length > MAX_PROJECTED ||
-        !data.projected.every(validProjectedRow)) return null;
-    if (!projectTimes(data.projected, lastTime, data.projected_at_ms).every(timestamp)) return null;
+        !data.projected.every(row => validProjectedRow(row, data.version))) return null;
+    if (!projectTimes(data.projected, lastTime, data.projected_at_ms, data.version).every(timestamp)) return null;
   }
-  if (data.version === 4 && !validPredictions(data)) return null;
+  if (data.version >= 4 && !validPredictions(data)) return null;
   return data;
 }
 
-function savedPassages(source, offset, rows) {
-  const marker = PASSAGES.exec(source);
+function savedPassages(source, offset, marker, keys, prefix, end = source.length) {
   if (!marker) return new Map();
   const start = marker.index + marker[0].length;
-  const lines = [...source.slice(start).matchAll(/[^\r\n]+/g)];
-  if (lines.length !== rows.length ||
-      lines.some(([text], i) => !text.startsWith(`Release ${rows[i].release} · `) || [...text].length > 400)) return new Map();
+  const lines = [...source.slice(start, end).matchAll(/[^\r\n]+/g)];
+  if (lines.length !== keys.length ||
+      lines.some(([text], i) => !text.startsWith(prefix(keys[i])) || [...text].length > 400)) return new Map();
   return new Map(lines.map((line, i) => {
     const text = line[0], at = (offset ?? 0) + start + line.index;
-    return [String(rows[i].release), { start: at, end: at + text.length, text }];
+    return [keys[i], { start: at, end: at + text.length, text }];
   }));
 }
 
@@ -152,7 +165,8 @@ function projectedLabel(row, time) {
   const items = row.item_numbers ? row.item_numbers.map(value => Array.isArray(value) ?
     `#${value[0]}–#${value[1]}` : `#${value}`).join(', ') :
     row.items.map(item => `#${item.number} ${item.title} · ${item.size ?? 'unsized'}`).join(' · ');
-  return `Projected · ${items} · about ${clock.format(time)} · projected gap ${inMinutes(row.gap_minutes)}`;
+  const wait = waitWords.has(row.waiting_on) ? ` · ${waitWords.get(row.waiting_on)}` : '';
+  return `Projected · ${items} · about ${clock.format(time)}${wait} · projected gap ${inMinutes(row.gap_minutes)}`;
 }
 
 function holdPattern(doc, chart) {
@@ -177,13 +191,30 @@ function paintLabel(doc, line, label, projected) {
   line.replaceChildren(prefix, label.slice(prefix.textContent.length));
 }
 
-function trackMark(doc, chart, readout, { passages, button, times, time }) {
+function paintSavedPassage(doc, readout, span, expected) {
+  const gap = span.text.lastIndexOf(' · projected gap ');
+  const at = gap > 0 ? span.text.lastIndexOf(' · ', gap - 1) : -1;
+  if (expected === undefined || at < 0) {
+    readout.replaceChildren(literalTextAt(doc, span.text, span.start));
+    return;
+  }
+  const first = 'Projected';
+  const prefix = doc.createElement('strong');
+  prefix.className = 'release-chart-forecast-prefix';
+  prefix.append(literalTextAt(doc, first, span.start));
+  // The reader's clock is presentation text between two slices of the stored passage.
+  readout.replaceChildren(prefix, literalTextAt(doc, span.text.slice(first.length, at), span.start + first.length),
+    ` · about ${clock.format(expected)}`, literalTextAt(doc, span.text.slice(at), span.start + at));
+}
+
+function trackMark(doc, chart, readout, { passages, button, times, time, forecast }) {
   const mark = node => node?.closest?.('[data-release], [data-projected]');
   let hovered = null, focused = null, chosen = null, shown = null;
-  if (time) for (const point of chart.querySelectorAll('[data-release]')) {
+  for (const point of chart.querySelectorAll('[data-release], [data-projected]')) {
     const release = point.getAttribute('data-release');
     if (times.has(release)) point.setAttribute('aria-description', times.get(release));
-    const span = passages.get(release);
+    const projected = point.getAttribute('data-projected');
+    const span = passages.get(release ?? `projected:${projected}`);
     if (button && span) quoteSpans.set(point, { span, readout });
   }
   const show = () => {
@@ -200,7 +231,8 @@ function trackMark(doc, chart, readout, { passages, button, times, time }) {
     if (saved) {
       quoteSpans.set(readout, saved);
       quoteSpans.set(button, saved);
-      readout.replaceChildren(literalTextAt(doc, saved.span.text, saved.span.start));
+      const projected = active.getAttribute('data-projected');
+      paintSavedPassage(doc, readout, saved.span, projected === null ? undefined : forecast?.times[projected]);
       return;
     }
     const label = active?.getAttribute('aria-label') ?? '';
@@ -433,7 +465,15 @@ export function releaseChart(source, doc, offset = null) {
   }
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
-  const passages = savedPassages(source, offset, rows);
+  const projectionMarker = data.version === 5 ? PROJECTED_PASSAGES.exec(source) : null;
+  const passages = savedPassages(source, offset, PASSAGES.exec(source), rows.map(row => String(row.release)),
+    key => `Release ${key} · `, projectionMarker?.index ?? source.length);
+  if (projectionMarker) {
+    const keys = data.projected.map((_, index) => `projected:${index}`);
+    for (const [key, span] of savedPassages(source, offset, projectionMarker, keys, () => 'Projected · ')) {
+      passages.set(key, span);
+    }
+  }
   const labels = rows.map((row, index) => passages.get(String(row.release))?.text ?? releaseLabel(row, rounds?.[index]));
   const times = new Map(rows.filter(row => passages.has(String(row.release))).map(row => [
     String(row.release),
@@ -441,7 +481,7 @@ export function releaseChart(source, doc, offset = null) {
   ]));
   let forecast = null;
   if (data.projected?.length) {
-    const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms);
+    const times = projectTimes(data.projected, data.releases.at(-1).deployed_ms, data.projected_at_ms, data.version);
     forecast = { rows: data.projected, times, snapshotTime: data.projected_at_ms,
       labels: data.projected.map((row, index) => projectedLabel(row, times[index])) };
     const summary = doc.createElement('span');
@@ -492,7 +532,7 @@ export function releaseChart(source, doc, offset = null) {
       button.hidden = true;
       readoutArea.append(button);
     }
-    trackMark(doc, chart, readout, { passages, button, times, time });
+    trackMark(doc, chart, readout, { passages, button, times, time, forecast });
     card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast, rows.some(row => row.prediction_ms !== undefined)));
     if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));

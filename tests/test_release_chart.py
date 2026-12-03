@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from aim_next.profile import write_profile
 from aim_next.release_chart import MINUTE_MS, PROJECTED_CHARS, snapshot, update_stands
 from aim_next.releases import write_release
 from reader_fixture import ReaderCase
+from tools.landing.landing_path_reading import Recorder
 
 
 class ReleaseChartTest(unittest.TestCase):
@@ -162,6 +164,14 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(data['projected_at_ms'] + data['projected'][0]['gap_minutes'] * MINUTE_MS, 127 * MINUTE_MS)
         self.assertEqual(data['first_predictions'], json.loads(first.splitlines()[1])['first_predictions'])
         self.assertEqual(update_stands(refreshed, dict(chart, projected_at_ms=120 * MINUTE_MS)), refreshed)
+        self.assertEqual(update_stands(first, dict(chart, projected_at_ms=120 * MINUTE_MS), advance_anchor=False), first)
+        changed_wait = [dict(chart['projected'][0], waiting_on='landing_offer'), *chart['projected'][1:]]
+        changed = update_stands(first, dict(chart, projected_at_ms=120 * MINUTE_MS, projected=changed_wait),
+                               advance_anchor=False)
+        changed = json.loads(changed.splitlines()[1])
+        self.assertEqual(changed['projected_at_ms'], 120 * MINUTE_MS)
+        self.assertEqual(changed['projected'][0]['waiting_on'], 'landing_offer')
+        self.assertEqual(changed['first_predictions'], data['first_predictions'])
 
         old = update_stands('', older_chart)
         upgraded = update_stands(old, chart)
@@ -333,6 +343,54 @@ class ReleaseChartTest(unittest.TestCase):
 
 
 class ReleaseChartCLITest(ReaderCase):
+    def test_landing_recorder_refreshes_a_real_cover_once_per_trigger(self):
+        root = self.opening['id']
+        folder = Path(self.temp.name).resolve()
+        self.committed(self.command('pipeline.configure', {'enabled': True}, {'workspace_id': 'w1'},
+                                    {'pipeline_revision': 0}))
+        self.store.record_release({'release': 1, 'commit': 'a' * 40, 'items': [], 'source': 'backfill',
+                                   'deployed_at': '2026-11-06T05:28:35-08:00'})
+        profile = folder / 'chart-profile.json'
+        write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
+        recorder = object.__new__(Recorder)
+        executable = Path(__file__).resolve().parents[1] / 'bin' / 'aim-next'
+        recorder.cli = ['/usr/bin/python3', '-I', str(executable), '--profile', str(profile)]
+        recorder.binding = json.loads(subprocess.check_output([*recorder.cli, 'binding'], text=True))['binding']
+        recorder.work = folder / 'chart-work'
+        recorder.settings = {'workspace': 'w1', 'release_chart_cover': root}
+
+        def settle(number):
+            piece = folder / f'reading-{number}'
+            piece.mkdir(exist_ok=True)
+            pending = piece / 'pending.json'
+            pending.touch()
+            recorder._settle(pending, f'reading-{number}', {'status': 'committed', 'result': {'changed': True}})
+
+        def cover():
+            result = self.store.view('owner', 'dossier_cover', {'message_id': root})
+            return result['cover_revision'], json.loads(result['cover']['stands'].splitlines()[1])
+
+        for number in (1, 2):
+            self.committed(self.command('pipeline.item_add', {'title': f'Item {number}', 'section': 'next',
+                                        'sources': [{'note': 'fixture'}]}, {'workspace_id': 'w1'}))
+            settle(number)
+            self.assertTrue(recorder.refresh_chart())
+        revision, projection = cover()
+        self.assertEqual(projection['version'], 5)
+        self.assertEqual([row['items'][0]['number'] for row in projection['projected']], [1, 2])
+        settle(1)
+        settle(2)
+        self.assertTrue(recorder.refresh_chart())
+        self.assertEqual(cover(), (revision, projection))
+        # A fresh reading with a new identity can still leave all forecast data unchanged.
+        settle(3)
+        self.assertTrue(recorder.refresh_chart())
+        self.assertEqual(cover(), (revision, projection))
+        self.assertTrue(recorder.refresh_chart(release=True))
+        refreshed = cover()
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertEqual(cover(), refreshed)
+
     def test_selects_deployments_before_trimming_the_window(self):
         start = datetime(2026, 11, 6, tzinfo=timezone.utc)
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -392,15 +450,16 @@ class ReleaseChartCLITest(ReaderCase):
         stands = found['cover']['stands']
         self.assertTrue(stands.startswith('Original words.\n\n```theseus-chart\n'))
         stored = json.loads(stands.splitlines()[3])
-        self.assertEqual(stored['version'], 4)
+        self.assertEqual(stored['version'], 5)
         self.assertEqual(stored['projected_at_ms'], first_snapshot)
         self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]]])
         self.assertEqual(stored['projected'], [{'items': [{'number': upcoming, 'title': 'Write  the follow-up', 'size': None}],
-                                               'gap_minutes': 0}])
+                                               'gap_minutes': 0, 'waiting_on': 'landing_path'}])
+        self.assertIn(f'Projected · #{upcoming} Write the follow-up · landing path not checked yet, so estimated as judged', stands)
         stored_title = stored['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
         operations = self.sql('SELECT count(*) FROM operations')
-        code, output = call(2, next_snapshot)
+        code, output = call(2, first_snapshot)
         self.assertEqual(code, 0, output)
         self.assertIn('no change', output)
         with self.subTest('title round trip'):

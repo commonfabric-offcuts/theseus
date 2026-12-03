@@ -14,6 +14,23 @@ const snapshot = (rows = [row(1)]) => ({
 const fence = data => '```theseus-chart\n' + JSON.stringify(data) + '\n```';
 const plots = cover => cover.querySelectorAll('svg').filter(node => node.getAttribute('class') === 'chart');
 
+function chartDocument() {
+  const doc = miniDocument();
+  doc.getSelection = () => null;
+  const svg = doc.createElementNS;
+  doc.createElementNS = (namespace, tag) => {
+    const node = svg(namespace, tag), set = node.setAttribute.bind(node);
+    node.setAttribute = (name, value) => {
+      set(name, value);
+      if (name === 'class') node.className = value;
+      if (name === 'data-release') node.dataset.release = value;
+      if (name === 'data-projected') node.dataset.projected = value;
+    };
+    return node;
+  };
+  return doc;
+}
+
 test('release chart validation bounds the schema and rejects hostile or invalid values', () => {
   assert.deepEqual(parseReleaseChart(JSON.stringify(snapshot())), snapshot());
   const rows = [snapshot().releases[0], row(2)];
@@ -32,18 +49,7 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
 });
 
 test('both release plots and the surrounding prose point into the saved cover', () => {
-  const doc = miniDocument();
-  doc.getSelection = () => null;
-  const svg = doc.createElementNS;
-  doc.createElementNS = (namespace, tag) => {
-    const node = svg(namespace, tag), set = node.setAttribute.bind(node);
-    node.setAttribute = (name, value) => {
-      set(name, value);
-      if (name === 'class') node.className = value;
-      if (name === 'data-release') node.dataset.release = value;
-    };
-    return node;
-  };
+  const doc = chartDocument();
   const passage = 'Release 1 · Live at noon · #1 Read the chart 🧭';
   const data = JSON.stringify(snapshot());
   const stands = 'Before 🧭\n\n```theseus-chart\n' + data + '\nRelease passages\n' + passage + '\n```\n\nAfter.';
@@ -58,6 +64,28 @@ test('both release plots and the surrounding prose point into the saved cover', 
   const leading = words.children[0], trailing = words.children.at(-1);
   assert.equal(sourcePosition(leading, 0), 0);
   assert.equal(sourcePosition(trailing, 2), stands.indexOf('After.'));
+});
+
+test('version 5 draws the wait and maps both projected marks to their saved passage', () => {
+  const data = { ...snapshot(), version: 5, projected_at_ms: deployed + 10 * 60000,
+    projected: [{ items: [{ number: 381, title: 'Show the forecast 🧭', size: 'small' }],
+      gap_minutes: 12, waiting_on: 'landing_path' }], first_predictions: [], release_predictions: {} };
+  const known = 'landing path not checked yet, so estimated as judged';
+  const passage = `Projected · #381 Show the forecast 🧭 · ${known} · projected gap 12 min`;
+  const stands = 'Before 🧭\n\n```theseus-chart\n' + JSON.stringify(data) +
+    '\nRelease passages\nRelease 1 · Earlier work\nProjected passages\n' + passage + '\n```\n\nAfter.';
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, projected: [
+    { ...data.projected[0], waiting_on: 'elsewhere' }] })), null);
+  const doc = chartDocument();
+  const cover = coverSheet(doc, { stands, revision: 4, root_id: 'root', waiting: [] }, { nameOf: id => id });
+  const marks = cover.querySelectorAll('.release-chart-stop').filter(node => node.getAttribute('data-projected') === '0');
+  assert.equal(marks.length, 2);
+  for (const mark of marks) {
+    assert.ok(mark.getAttribute('aria-label').includes(known));
+    const { span } = releaseChartQuoteSpan(mark);
+    assert.equal(stands.slice(span.start, span.end), passage);
+  }
 });
 
 test('a cover draws capped values and a median from one inert release snapshot', () => {
