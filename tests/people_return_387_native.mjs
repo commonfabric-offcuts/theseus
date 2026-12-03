@@ -126,6 +126,9 @@ try {
     }
   }
   assert.deepEqual(await page.evaluate(() => window.returnNotices), []);
+  if (oneTrip) {
+    assert.deepEqual(requests.filter(path => path === '/' || path === '/api/bootstrap'), ['/api/bootstrap']);
+  }
 
   await visibility(page, 'hidden');
   const otherTab = await context.newPage();
