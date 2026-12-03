@@ -406,6 +406,34 @@ test('a quiet Health page shows the next passkey sample without a commit or tab 
   assert.equal(page.seq, 1);
 });
 
+test('a failed scheduled Health read retries the passkey sample on the quiet page', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const host = new Node('section');
+  const doc = { createElement: tag => new Node(tag), visibilityState: 'visible' };
+  let reads = 0;
+  const page = new HealthPage({ host, doc, read: async () => {
+    const attempt = ++reads;
+    if (attempt === 2) throw new Error('Health is busy.');
+    const first = attempt === 1;
+    return answer({ commit_seq: 1, passkey_helper: first
+      ? { status: 'ready', version: 'fixture', checked_ms: NOW }
+      : { status: 'missing', checked_ms: NOW + 300000 },
+    server: { started_ms: NOW, live_feed: true, passkey_refresh_in_ms: first ? 300000 : null } });
+  } });
+  await page.load();
+  t.mock.timers.tick(300000);
+  await Promise.resolve();
+  assert.ok(texts(host).includes('Health is busy. What is shown is from the last read.'));
+  t.mock.timers.tick(4999);
+  assert.equal(reads, 2);
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.equal(reads, 3);
+  assert.equal(page.seq, 1);
+  assert.ok(texts(host).includes("The passkey helper isn't working, so no one can sign in or make a passkey from another device."));
+  assert.ok(!texts(host).includes('Health is busy. What is shown is from the last read.'));
+});
+
 test('a health answer that does not say what is red is a failed read, never "everything is working"', async () => {
   // First the answers an unchecked page would call healthy: no list of what is red, or no list of agents.
   for (const reply of [{ runner: { live: true }, agents: [] }, { red: [], runner: { live: true } }, { instance_id: 'x' }, { red: [], agents: [] }]) {

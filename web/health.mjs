@@ -319,9 +319,10 @@ export class HealthPage {
     }
     if (!this.current()) return false;
     const { contention_refresh_in_ms: contention, passkey_refresh_in_ms: passkey } = this.answer?.server ?? {};
-    const delay = Math.min(
+    const passkeyDelay = Number.isInteger(passkey) && passkey > 0 && passkey <= 301000 ? passkey : Infinity;
+    const delay = this.failed && Number.isFinite(passkeyDelay) ? 5000 : Math.min(
       Number.isInteger(contention) && contention > 0 && contention <= 60000 ? contention : Infinity,
-      Number.isInteger(passkey) && passkey > 0 && passkey <= 301000 ? passkey : Infinity,
+      passkeyDelay,
     );
     clearTimeout(this.refreshTimer);
     if (Number.isFinite(delay)) {
