@@ -20,6 +20,12 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     return {top:top?[...top.querySelectorAll('p')].map(n=>n.textContent):null,bad:top?.classList.contains('health-bad')??null,
       lines:lines.map(d=>({key:d.dataset.key,bad:d.classList.contains('bad'),summary:d.querySelector('summary').textContent,details:[...d.querySelectorAll('p')].map(n=>n.textContent)}))}})()`);
   const line = (shown, key) => shown.lines.find(item => item.key === key);
+  const helperLead = answer => answer.passkey_helper && answer.passkey_helper.status !== 'ready'
+    ? ["The passkey helper isn't working, so no one can sign in or make a passkey from another device."] : [];
+  const quietLead = answer => {
+    const helper = helperLead(answer);
+    return helper.length ? helper : ['Everything is working: the agent runner is sending wakes and they are getting through.'];
+  };
   const failingWhy = "the helper that puts a wake in the Codex app's queue failed (it exited with an error)";
 
   await check('health Signal receipts and retries fit on phone and laptop in both themes', async () => {
@@ -105,7 +111,7 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     const facts = await view('health', {});
     assert.deepEqual(facts.red, []);
     const shown = await until(async () => { const s = await readPage(p); return s.top && s; }, 'the page paints');
-    assert.deepEqual(shown.top, ['Everything is working: the agent runner is sending wakes and they are getting through.']);
+    assert.deepEqual(shown.top, quietLead(facts));
     assert.match(line(shown, 'runner').summary, /^Agent runner: Has been running since \d+:\d\d [AP]M/);
     // One line for every agent the view returns, each in the view's own terms.
     assert.deepEqual(shown.lines.filter(item => item.key.startsWith('agent:')).map(item => item.key), facts.agents.map(item => `agent:${item.actor_id}`));
@@ -142,9 +148,12 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     // Which document is up: its timeOrigin as first read, kept on the window (WebKit's can move 1 ms with no load).
     const loaded = await p.evaluate('(window.documentOrigin??=performance.timeOrigin)');
     await p.send('Page.bringToFront');
-    const shown = await until(async () => { const s = await readPage(p); return s.bad && s; }, 'the Health page says it');
+    const shown = await until(async () => {
+      const s = await readPage(p);
+      return s.bad && s.top?.[0]?.startsWith(`${agent} can't be woken:`) && s;
+    }, 'the Health page says the wake failed');
     assert.equal(await p.evaluate('(window.documentOrigin??=performance.timeOrigin)'), loaded, 'the Health page was not reloaded');
-    assert.equal(shown.top.length, 1);
+    assert.deepEqual(shown.top.slice(1), helperLead(facts));
     assert.match(shown.top[0], new RegExp(`^${agent} can't be woken: every wake since \\d+:\\d\\d [AP]M failed \\(3 times\\)\\. Why: the helper that puts a wake in the Codex app's queue failed \\(it exited with an error\\)\\. 1 message is waiting for ${agent}\\. Its wakes go through the Codex app's queue, so look there first: is the ChatGPT app open\\?$`));
     const mine = line(shown, `agent:${agent}`);
     assert.equal(mine.bad, true);
@@ -164,8 +173,8 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await control({ method: 'health', action: 'through' });
     await until(async () => !(await readLink(p)).red, 'the link goes quiet on the commit');
     assert.equal((await readLink(p)).text, 'Health');
-    const shown = await until(async () => { const s = await readPage(p); return s.bad === false && s; }, 'the page clears');
-    assert.deepEqual(shown.top, ['Everything is working: the agent runner is sending wakes and they are getting through.']);
+    const clear = quietLead(await view('health', {}));
+    const shown = await until(async () => { const s = await readPage(p); return s.top?.join() === clear.join() && s; }, 'the page clears');
     assert.equal(line(shown, `agent:${agent}`).bad, false);
     assert.deepEqual((await view('health', {})).red, []);
     // The topic page behind finds its link quiet when it comes back.
@@ -249,14 +258,18 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     const p = await healthPage('health-paused');
     const paused = await control({ method: 'health', action: 'pause' });
     assert.equal(paused.status, 'paused');
-    const shown = await until(async () => { const s = await readPage(p); return s.bad && s; }, 'the pause is said');
+    const shown = await until(async () => {
+      const s = await readPage(p);
+      return s.bad && s.top?.[0]?.startsWith('The agent runner has been paused since ') && s;
+    }, 'the pause is said');
     assert.match(shown.top[0], /^The agent runner has been paused since \d+:\d\d [AP]M because an operator paused it, so no wakes are going out\. 1 agent has work waiting\.$/);
     assert.equal(line(shown, 'runner').bad, true);
     assert.equal((await view('health', {})).runner.why, 'an operator paused it');
     await until(async () => (await readLink(p)).red, 'the link lights');
     await shot(p, 'health-paused');
     assert.equal((await control({ method: 'health', action: 'resume', version: paused.version })).status, 'acquired');
-    const back = await until(async () => { const s = await readPage(p); return s.bad === false && s; }, 'the page clears on the commit');
+    const clear = quietLead(await view('health', {}));
+    const back = await until(async () => { const s = await readPage(p); return s.top?.join() === clear.join() && s; }, 'the page clears on the commit');
     assert.match(line(back, 'runner').summary, /^Agent runner: Has been running since/);
     await until(async () => !(await readLink(p)).red, 'the link goes quiet');
     // Its line opens to say what it came back from, in Core's words.
@@ -425,8 +438,8 @@ export async function healthChecks({ check, page, until, control, view, facts, s
     await until(async () => { const s = await readPage(p); return s.bad && s.top.some(words => words.includes("can't be woken")) && s; }, 'the page says it');
     await control({ method: 'health', action: 'through' });
     await until(async () => (await readLink(p)).text === 'Health', 'quiet again once a wake gets through');
-    const back = await until(async () => { const s = await readPage(p); return s.bad === false && s; }, 'and the page clears');
-    assert.deepEqual(back.top, ['Everything is working: the agent runner is sending wakes and they are getting through.']);
+    const clear = quietLead(await view('health', {}));
+    await until(async () => { const s = await readPage(p); return s.top?.join() === clear.join(); }, 'and the page clears');
     assert.deepEqual(p.errors, []);
     await p.close();
   });
