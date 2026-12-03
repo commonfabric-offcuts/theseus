@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 import socket
 import sqlite3
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from threading import BoundedSemaphore, Event, Thread
+from time import monotonic
 from unittest.mock import patch
 
 from aim_next import Store, initialize, passkey_setup, passkey_sign_in, server
@@ -24,30 +27,7 @@ def port():
         return probe.getsockname()[1]
 
 
-def fixture(temporary, helper):
-    root = Path(temporary).resolve()
-    path = root / 'fixture.sqlite3'
-    (root / 'passkey-helper').symlink_to(helper.parent.parent, target_is_directory=True)
-    people_port = port()
-    host = 'people.localhost'
-    origin = f'https://{host}:{people_port}'
-    authority = f'{host}:{people_port}'
-    binding = initialize(path, 'passkeys-fixture', [
-        {'id': actor, 'kind': 'human', 'name': name}
-        for actor, name in [('owner', 'Fixture Owner'), ('alice', 'Fixture Alice'), ('bob', 'Fixture Bob')]
-    ], authority_path=root / 'control' / 'authority.json')['binding']
-    store = Store(path, 'passkeys-fixture', expected_binding=binding)
-    cert, key = root / 'tls-cert.pem', root / 'tls-key.pem'
-    config = root / 'openssl.cnf'
-    config.write_text(f'[req]\nprompt=no\ndistinguished_name=subject\nx509_extensions=test\n'
-                      f'[subject]\nCN={host}\n[test]\nsubjectAltName=DNS:{host}\n')
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-                    '-keyout', str(key), '-out', str(cert), '-config', str(config)],
-                   check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(str(cert), str(key))
-    local = server.create_server(lambda: store, store.instance_id, 'owner', ROOT / 'web', operator_name='Fixture Owner')
-    pin = {name: binding[name] for name in ('authority_id', 'authority_epoch')}
+def open_passkey_topic(store, pin):
     topic = 't-' + '1'*32
     for operation, kind, args, target, expected in [
         ('workspace', 'workspace.create', {'id': 'fixture', 'title': 'Fixture outcomes', 'team': ['alice']}, {}, {}),
@@ -71,6 +51,69 @@ def fixture(temporary, helper):
     })
     if later['status'] != 'committed':
         raise RuntimeError('fixture could not post the newer message')
+    return topic, message
+
+
+def measured_modules(packed, source):
+    module = 'startup-app.mjs' if 'startup-app.mjs' in packed else 'api.mjs'
+    code = packed[module] if module in packed else source[module]
+    points = {
+        b'try { receipt = await send(); }':
+            b"if (retry) globalThis.topicOpeningProbe?.retries.push('api');\n      try { receipt = await send(); }",
+        b'for (let delay = 350; current(); delay = Math.min(delay * 2, 5000)) {':
+            b"let attempted = false;\n  for (let delay = 350; current(); delay = Math.min(delay * 2, 5000)) {\n"
+            b"    if (attempted) globalThis.topicOpeningProbe?.retries.push('read');\n    attempted = true;",
+    }
+    for before, after in points.items():
+        if code.count(before) != 1:
+            raise ValueError('The retry probe needs the current app retry loops')
+        code = code.replace(before, after)
+    return {**packed, module: code}
+
+
+def fixture(temporary, helper, *, measure_topics=False, production_seed=None):
+    root = Path(temporary).resolve()
+    ledger = None
+    if production_seed:
+        from tests.fixtures.scale_1250 import copy_seed
+        path, ledger = copy_seed(production_seed, root / 'scale-copy')
+        root = path.parent
+        instance, binding, viewer = ledger['instance_id'], ledger['binding'], 'reader'
+    else:
+        path, instance, viewer = root / 'fixture.sqlite3', 'passkeys-fixture', 'alice'
+        binding = initialize(path, instance, [
+            {'id': actor, 'kind': 'human', 'name': name}
+            for actor, name in [('owner', 'Fixture Owner'), ('alice', 'Fixture Alice'), ('bob', 'Fixture Bob')]
+        ], authority_path=root / 'control' / 'authority.json')['binding']
+    (root / 'passkey-helper').symlink_to(helper.parent.parent, target_is_directory=True)
+    people_port = port()
+    host = 'people.localhost'
+    origin = f'https://{host}:{people_port}'
+    authority = f'{host}:{people_port}'
+    store_options = {'tools': root / 'empty-tools'} if ledger else {}
+    store = Store(path, instance, expected_binding=binding, **store_options)
+    cert, key = root / 'tls-cert.pem', root / 'tls-key.pem'
+    config = root / 'openssl.cnf'
+    config.write_text(f'[req]\nprompt=no\ndistinguished_name=subject\nx509_extensions=test\n'
+                      f'[subject]\nCN={host}\n[test]\nsubjectAltName=DNS:{host}\n')
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+                    '-keyout', str(key), '-out', str(cert), '-config', str(config)],
+                   check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(str(cert), str(key))
+    live = (path, (root / 'control' / 'authority.json',)) if measure_topics else None
+    original_startup = server.web_build._startup_modules
+    def startup_with_retry_probe(web_root, source):
+        return measured_modules(original_startup(web_root, source), source)
+
+    with patch.object(server.web_build, '_startup_modules', startup_with_retry_probe) if measure_topics else nullcontext():
+        local = server.create_server(lambda: store, store.instance_id, viewer if measure_topics else 'owner',
+                                     ROOT / 'web', operator_name='Fixture Owner', live=live)
+    pin = {name: binding[name] for name in ('authority_id', 'authority_epoch')}
+    if ledger:
+        topic, message = 'target', ledger['first']
+    else:
+        topic, message = open_passkey_topic(store, pin)
     verified = passkey_setup.verify_ceremony
     held = {}
 
@@ -83,7 +126,6 @@ def fixture(temporary, helper):
             if not release.wait(12):
                 raise RuntimeError('fixture verification held too long')
         return answer
-
     def start():
         listener = server.create_people_listener(local, people_port, origin)
         handle = listener.finish_request
@@ -102,7 +144,8 @@ def fixture(temporary, helper):
         listener.finish_request = protected
         # Admit both verified operations to exercise the Core commit race.
         # The production listener retains its single ceremony slot.
-        listener.ceremony_slot = BoundedSemaphore(2)
+        if not measure_topics:
+            listener.ceremony_slot = BoundedSemaphore(2)
         thread = Thread(target=listener.serve_forever, kwargs={'poll_interval': .03}, daemon=True)
         thread.start()
         return listener, thread
@@ -147,12 +190,65 @@ def fixture(temporary, helper):
     def test_authority(address):
         return authority if address == origin else production_origin(address)
 
+    topics = {}
+    if ledger:
+        shape = ledger['production_shape']
+        counts = Counter(row['topic_id'] for row in ledger['messages'])
+        quiet = min((key for key in counts if key != topic), key=lambda key: (counts[key], key))
+        topics = {key: {'id': key, 'messages': counts[key]} for key in (quiet, topic)}
+        assert counts[topic] == shape['target_messages'] and sum(counts.values()) == shape['messages']
+    elif measure_topics:
+        def commit(operation, kind, target, args, **expected):
+            receipt = store.command('owner', {
+                'v': 1, 'instance_id': store.instance_id, 'operation_id': operation,
+                'kind': kind, 'target': target, 'expected': {'authority': pin, **expected}, 'args': args,
+            })
+            if receipt['status'] != 'committed':
+                raise RuntimeError(f'could not seed {operation}: {receipt.get("error")}')
+
+        # Keep all writes on Core so the fixture has the same stack and outline records as a topic in use.
+        topics['Fixture topic'] = {'id': topic, 'messages': 2}
+        busy = 't-' + '2' * 32
+        commit('measure-draft', 'draft.save', {'draft_id': 'measure-draft'}, {
+            'source_ref': {'kind': 'new_topic', 'id': 'measure-topic', 'workspace_id': 'fixture'},
+            'topic_id': busy, 'generation': 'measure-generation', 'body': 'The first measurement dossier.',
+            'opening': {'workspace_id': 'fixture', 'title': 'Busy fixture topic', 'participants': ['alice']},
+        }, draft_revision=0)
+        commit('measure-prepare', 'submission.prepare', {'topic_id': busy}, {
+            'draft_id': 'measure-draft', 'submission_id': 'measure-send', 'send_operation_id': 'measure-topic',
+        }, draft_revision=1)
+        commit('measure-topic', 'topic.create_and_send', {'topic_id': busy}, {'submission_id': 'measure-send'})
+        for index in range(1, 240):
+            commit(f'measure-message-{index}', 'message.post', {'topic_id': busy}, {
+                'body': f'Fixture dossier {index + 1} for repeated topic-opening measurements.',
+                'divergence_reason': 'An independent subject in the timing fixture.',
+            })
+        topics['Busy fixture topic'] = {'id': busy, 'messages': 240}
+
+    authenticate = server.PeopleHandler._authenticate_person
+
+    def timed_authentication(handler, *args, **kwargs):
+        started = monotonic()
+        try:
+            return authenticate(handler, *args, **kwargs)
+        finally:
+            handler._action_timing['aim_session'] = (monotonic() - started) * 1000
+
     with (patch.object(server, 'tailnet_authority', test_authority),
           patch.object(passkey_setup, 'verify_ceremony', verify),
-          patch.object(passkey_sign_in, 'verify_ceremony', verify)):
+          patch.object(passkey_sign_in, 'verify_ceremony', verify),
+          patch.object(server.PeopleHandler, '_authenticate_person', timed_authentication)
+          if measure_topics else nullcontext()):
+        local_thread = None
+        if measure_topics:
+            local_thread = Thread(target=local.serve_forever, kwargs={'poll_interval': .03}, daemon=True)
+            local_thread.start()
         listener, thread = start()
         try:
-            print(json.dumps({'origin': origin, 'topic': topic, 'message': message}), flush=True)
+            facts = {'origin': origin, 'topic': topic, 'message': message}
+            if measure_topics:
+                facts.update(local=local.origin, topics=topics, viewer=viewer, shape=ledger and ledger['production_shape'])
+            print(json.dumps(facts), flush=True)
             for line in sys.stdin:
                 request = json.loads(line)
                 try:
@@ -163,10 +259,14 @@ def fixture(temporary, helper):
             for _, gate in held.values():
                 gate.set()
             stop(listener, thread)
-            local.server_close()
+            if local_thread is not None:
+                stop(local, local_thread)
+            else:
+                local.server_close()
 
 
 if __name__ == '__main__':
     helper = Path(os.environ['AIM_TEST_PASSKEY_PYTHON']).absolute()
     with tempfile.TemporaryDirectory(prefix='theseus-passkeys-358-') as temporary:
-        fixture(temporary, helper)
+        fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv,
+                production_seed=os.environ.get('AIM_TOPIC_OPENING_SEED') if '--measure-topics' in sys.argv else None)
