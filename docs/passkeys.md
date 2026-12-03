@@ -39,3 +39,19 @@ Opening the link keeps it available. The setup challenge lasts up to five
 minutes and is bound to that link, ceremony and origin. A successful
 registration saves the credential and consumes both the link and the
 challenge together. People use a separate sign-in ceremony after setup.
+
+## Sign in and session lifetime
+
+The people listener uses discoverable credentials without a list of accounts
+or credential IDs. The sign-in challenge ticket expires in five minutes and
+is bound to the listener's origin and authority. An in-flight ticket also
+expires when the listener restarts. A verified assertion supplies the person
+from its saved credential and matches that credential's user handle. Core
+records the used challenge, updates the credential counter and creates the
+session in one write. Zero may repeat until the first nonzero counter. After
+that, only a larger counter can create a session.
+
+The session token contains an ID and a secret. Only the digest of that secret
+is stored. A session ends after 30 days or seven days of recorded inactivity,
+whichever comes first. The session lookup can record activity once per hour in
+its own transaction. A lookup records an expired session's end reason.

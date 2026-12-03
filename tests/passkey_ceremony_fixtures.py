@@ -115,10 +115,20 @@ def make_cases():
 
 
 def enrolment(scope):
-    point = ec.generate_private_key(ec.SECP256R1()).public_key().public_numbers()
+    key_pair = ec.derive_private_key(77, ec.SECP256R1()) if scope.get("paired") else ec.generate_private_key(ec.SECP256R1())
+    point = key_pair.public_key().public_numbers()
     key = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: point.x.to_bytes(32, "big"), -3: point.y.to_bytes(32, "big")})
     return registration(key, origin=scope["origin"], host=scope["host"], challenge=urlsafe_b64decode(scope["challenge"] + "="))
 
 
+def signed_fixture(scope):
+    key_pair = ec.derive_private_key(77, ec.SECP256R1())
+    handle = scope["user_handle"]
+    return assertion(key_pair, origin=scope["origin"], host=scope["host"],
+                     challenge=urlsafe_b64decode(scope["challenge"] + "="),
+                     user_handle=urlsafe_b64decode(handle + "=" * (-len(handle) % 4)))
+
+
 if __name__ == "__main__":
-    print(json.dumps(enrolment(json.load(sys.stdin)) if sys.argv[1:] == ["enrolment"] else make_cases()))
+    mode = {"enrolment": enrolment, "assertion": signed_fixture}.get(sys.argv[1] if len(sys.argv) > 1 else "")
+    print(json.dumps(mode(json.load(sys.stdin)) if mode else make_cases()))
