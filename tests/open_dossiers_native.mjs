@@ -8,7 +8,8 @@ const [out, ...options] = process.argv.slice(2);
 assert.ok(out);
 const starsOnly = options.includes('--stars');
 await mkdir(out, { recursive: true });
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = options.includes('--webkit') ? 'webkit' : 'chromium';
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const report = { cases: [] };
@@ -53,9 +54,9 @@ try {
   const starredNew = await post('North gate inspection', { addressees: [actor], read: false });
   await star(pending, true);
   await star(starredNew, true);
-  const [marked] = await control({ method: 'mark', message_ids: [starredNew], marked: true,
+  const marks = await control({ method: 'mark', message_ids: [starredNew, pending], marked: true,
     operation_id: 'open-dossiers-mark-starred-new' });
-  assert.equal(marked.marked, true);
+  assert.deepEqual(marks.map(item => item.marked), [true, true]);
   const thumbs = new Map();
   const react = async message_id => {
     const thumbed = !thumbs.get(message_id);
@@ -65,9 +66,9 @@ try {
   const view = (name, args) => control({ method: 'agent_view', actor, name, args: { topic_id: topic, ...args } });
   const total = (await view('topic_open_dossiers')).counts.open;
   assert.equal(total, 54);
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.browser = browser.version();
-  const cells = options.includes('--quick') ? [[1280, 'light', 'bookends'], [390, 'light', 'bookends']] :
+  const cells = options.includes('--previews') ? [[1280, 'light', 'bookends'], [390, 'dark', 'bookends']] : options.includes('--quick') ? [[1280, 'light', 'bookends'], [390, 'light', 'bookends']] :
     [1280, 390].flatMap(width => ['light', 'dark'].flatMap(scheme => ['bookends', 'paper'].map(look => [width, scheme, look])));
   for (const [width, colorScheme, look] of cells) {
     const phone = width === 390, key = [width, colorScheme, look].join('-'), requests = [], pageErrors = [];
@@ -130,7 +131,7 @@ try {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       return before;
     };
-    const checkStars = async from => {
+    const checkStars = async (from, folders = false) => {
       for (const [id, state] of [[starred, ''], [pending, 'waiting'], [starredNew, 'new']]) {
         const target = row(from, id);
         await target.waitFor();
@@ -143,10 +144,15 @@ try {
           const expectedColor = getComputedStyle(color).color;
           color.remove();
           const star = getComputedStyle(title, '::before');
+          const folder = mark.querySelector('[data-glyph=dossier]');
+          const path = folder?.querySelector('path');
           return { mark: mark.dataset.state, markText: mark.textContent, star: star.content,
-            color: star.color, expectedColor };
+            color: star.color, expectedColor, folder: folder?.getBoundingClientRect().width ?? null,
+            fill: path && getComputedStyle(path).fill };
         });
-        assert.equal(appearance.mark, state, 'the left mark still describes waiting or new');
+        assert.equal(appearance.mark, folders ? state || 'read' : state);
+        assert.equal(appearance.folder, folders ? 14 : null);
+        if (folders) assert.equal(appearance.fill === 'none', !state);
         assert.equal(appearance.markText, '');
         assert.match(appearance.star, /★/, 'the title shows the star next to any left mark');
         assert.equal(appearance.color, appearance.expectedColor);
@@ -244,9 +250,22 @@ try {
       await row(rail, starred).waitFor();
       assert.equal(await rail.locator('summary .sum').textContent(), String(total));
       assert.equal(await rail.evaluate(part => part.parentElement.firstElementChild === part), true);
-      await checkStars(rail);
+      await checkStars(rail, true);
       assert.equal(await row(rail, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
+      assert.match(await row(rail, pending).getAttribute('aria-label'), /waits on you, \d+ new/);
       await snap('rail');
+      if (!phone && engine === 'chromium') {
+        await page.emulateMedia({ forcedColors: 'active' });
+        const appearance = async id => row(rail, id).locator('.open-dossier-folder path').evaluate(path => {
+          const { fill, strokeDasharray } = getComputedStyle(path);
+          return { fill, strokeDasharray };
+        });
+        assert.equal((await appearance(starred)).fill, 'none');
+        assert.notEqual((await appearance(starredNew)).fill, 'none');
+        assert.notEqual((await appearance(pending)).strokeDasharray, 'none');
+        await snap('rail-forced-colors');
+        await page.emulateMedia({ forcedColors: 'none' });
+      }
       if (starsOnly) {
         assert.deepEqual(pageErrors, []);
         report.cases.push({ width, colorScheme, look, verifiedStarsIn: ['popup', 'rail'] });
