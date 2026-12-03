@@ -75,7 +75,7 @@ import { Attention } from './attention.mjs';
 import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicSettings } from './topic-settings.mjs';
-import { repaintTimes, watchDays } from './times.mjs';
+import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
@@ -263,6 +263,7 @@ closeOnOutsideClick(review, closeReview, window);
 review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
   comparison = null; const serial = ++reviewSerial;
+  review.classList.remove('reply-draft-history');
   reviewOpener = opener ?? document.activeElement;
   $('review-title').textContent = title; $('review-content').replaceChildren(); reviewStatus('');
   $('review-save').hidden = true; $('review-save').disabled = true;
@@ -277,6 +278,7 @@ function version(label, writing, detail = '') {
 }
 async function showReplyDraftHistory(item, presentation, opener) {
   const serial = beginReview('Discarded reply drafts', opener);
+  review.classList.add('reply-draft-history');
   $('review-keep').hidden = true;
   const owner = registry;
   const current = () => registry === owner && !owner.disposed && serial === reviewSerial && review.open;
@@ -289,10 +291,15 @@ async function showReplyDraftHistory(item, presentation, opener) {
     if (!current()) return;
     if (page.source_ref?.id !== item.id || page.topic_id !== topic_id || !Array.isArray(page.items))
       throw Error('This history belongs to a different reply.');
-    for (const { versions } of page.items) {
+    for (const { versions, replaced_by: sent } of page.items) {
       for (const draft of versions) {
         const section = node('section');
-        section.append(node('pre', draft.body));
+        const context = node('p', draft.saved ? 'Saved draft' : 'Unsaved words', 'muted');
+        const link = node('a', 'your reply');
+        link.href = messageLink(sent.topic_id, sent.id);
+        link.addEventListener('click', closeReview);
+        context.append(' · replaced by ', link, ' at ', timeNode(sent.sent_ms, document));
+        section.append(context, node('pre', draft.body));
         for (const attachment of draft.attachments) {
           section.append(node('p', attachment.name ?? attachment.id, 'muted'));
         }
@@ -306,7 +313,7 @@ async function showReplyDraftHistory(item, presentation, opener) {
         finally { more.disabled = false; }
       });
       host.append(more);
-    } else if (!host.children.length) reviewStatus('There are no discarded drafts for this reply.');
+    }
   }
   await draw(0);
 }
@@ -2273,7 +2280,7 @@ function feedOf() {
 function openFeedDossierMenu(item, anchor, first = [], at = null) {
   const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
   const copy = menu?.copyChoice?.(item, { say: anchor, cover });
-  return openMessageMenu({ anchor, at, items: messageMenuItems(item, null, anchor, copy ? [...first, copy] : first), label: 'This message', sheet: true });
+  return openMessageMenuWithHistory(item, { anchor, at, items: messageMenuItems(item, null, anchor, copy ? [...first, copy] : first), label: 'This message', sheet: true });
 }
 // The topic's feed and its Team, drawn or not, with any other
 // parts of the page named. The New message sheet rests in the feed, just above
@@ -3243,7 +3250,35 @@ async function toggleMark() {
 function openMessageMore(item, more) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
-  openMessageMenu({ anchor: more, items: messageMenuItems(item, more, more, copy ? [copy] : []), label: 'This message', sheet: true });
+  openMessageMenuWithHistory(item, { anchor: more, items: messageMenuItems(item, more, more, copy ? [copy] : []), label: 'This message', sheet: true });
+}
+
+let messageMenuRequest = 0;
+function openMessageMenuWithHistory(item, options, presentation = null) {
+  const request = ++messageMenuRequest;
+  const editor = presentation?.editors.reply, topic_id = editor?.context.topicId ?? item.topic_id;
+  if (bootstrap.actor_kind !== 'human' || topicUnavailable || item.removal || item.withheld || !topic_id ||
+      !(item.yours?.version > 0 || editor?.draft.reply_through > 0)) return openMessageMenu(options);
+  const owner = registry, activeTopic = topic, source_ref = { kind: 'message', id: item.id };
+  const current = () => request === messageMenuRequest && registry === owner && !owner.disposed &&
+    topic === activeTopic && options.anchor.isConnected && (!presentation || owner.current === presentation);
+  return run(async () => {
+    let found;
+    try {
+      found = await foregroundRead(owner.cleanup, readOptions =>
+        api.view('reply_draft_history', { source_ref, topic_id, presence: true }, readOptions), current);
+    } catch {
+      // The message's other actions remain available when its history cannot be read.
+    }
+    if (!current()) return;
+    const items = [...options.items];
+    if (found?.instance_id === bootstrap.instance_id && found.source_ref?.id === item.id &&
+        found.topic_id === topic_id && found.present === true) {
+      items.push({ label: 'Discarded reply drafts', glyph: 'draft',
+        act: () => run(() => showReplyDraftHistory(item, presentation, options.anchor)) });
+    }
+    return openMessageMenu({ ...options, items });
+  });
 }
 // Capture before any menu callback mutates pending acts, folds or content.
 // Include the title bar's phone-only items and the second Move or join sheet.
@@ -3276,10 +3311,6 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const move = item.stack_position?.can_move || item.dossier?.can_move
     ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
   const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
-  if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
-      (item.yours?.version > 0 || presentation?.editors.reply?.visibleReply)) {
-    items.push({ label: 'Discarded reply drafts', glyph: 'draft', act: () => run(() => showReplyDraftHistory(item, presentation, anchor)) });
-  }
   if (!remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&
       item.topic_id === topic?.id && (item.stack_position?.root_id ?? item.dossier?.root_id) === item.id &&
       !item.acts?.trashed && !item.removal && !item.withheld) {
@@ -3505,7 +3536,7 @@ function messageContextMenu(event) {
   const card = cardIn(entry), shown = !card.hidden, anchor = cover ?? (shown ? card : entry.querySelector('.fold-line') ?? entry);
   const at = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : null;
   const copy = menu?.copyChoice?.(item, { cover });
-  openMessageMenu({ anchor, at, items: messageMenuItems(item, menu?.moreFor(entry) ?? null, anchor, copy ? [copy] : []), label: 'This message', sheet: true });
+  openMessageMenuWithHistory(item, { anchor, at, items: messageMenuItems(item, menu?.moreFor(entry) ?? null, anchor, copy ? [copy] : []), label: 'This message', sheet: true });
 }
 async function copyOutcomeLink(id) {
   const link = new URL(routeHref({ kind: 'workspace', id }), location.href).href;
@@ -3618,7 +3649,11 @@ function openReaderMenuAt(at = null, host = null) {
   }
   if (reader.quotable) items.push({ label: 'Quote selection', glyph: 'quote', act: () => reader.quote() });
   if (reader.layoutChoice) items.push({ label: reader.layoutChoice, glyph: 'layout', act: () => reader.toggleLayout() });
-  (ref?.kind==='memory'?openNotebookMenu:openMessageMenu)({ anchor: host ?? button, at, items, label: ref?.kind === 'memory' ? 'This page' : 'This message', sheet: true });
+  const options = { anchor: host ?? button, at, items, label: ref?.kind === 'memory' ? 'This page' : 'This message', sheet: true };
+  if (ref?.kind === 'message') {
+    openMessageMenuWithHistory({ ...p.source, ...readerFeedItem(), id: ref.id }, options, p);
+  } else if (ref?.kind === 'memory') openNotebookMenu(options);
+  else openMessageMenu(options);
 }
 // Terminal state belongs to its exact message, even when a receipt arrives after a Reader step.
 function learnQuestionState({ message_id, question }) {

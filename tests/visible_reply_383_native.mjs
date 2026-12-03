@@ -129,12 +129,22 @@ try {
   const previews = process.env.AIM_PREVIEWS;
   if (previews) await mkdir(previews, { recursive: true });
   for (const [page, width] of [[desktop, 1280], [phone, 390]]) {
+    await page.goto(facts.origin + '/?topic=t1&message=' + separate);
+    await page.locator('#reader[open] #reader-menu').click();
+    await page.getByRole('menu', { name: 'This message' }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).count(), 0);
     await page.goto(facts.origin + '/?topic=t1&message=' + second);
     await page.locator('#reader[open] #reader-menu').click();
     await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).click();
     const panel = page.getByRole('dialog', { name: 'Discarded reply drafts' });
     await panel.getByText(phoneWords, { exact: true }).waitFor();
     await panel.getByText('This was saved on the phone.', { exact: true }).waitFor();
+    await panel.getByText(/Saved draft · replaced by/).waitFor();
+    await panel.getByText(/Unsaved words · replaced by/).waitFor();
+    const [firstLink, secondLink] = await panel.getByRole('link', { name: 'your reply' }).all();
+    assert.equal(await firstLink.getAttribute('href'), await secondLink.getAttribute('href'));
+    const bounds = await panel.boundingBox();
+    assert.ok(bounds.height < 420, `Short history at ${width}px is ${bounds.height}px high`);
     if (previews) {
       for (const colorScheme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme });

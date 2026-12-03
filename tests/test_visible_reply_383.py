@@ -34,9 +34,10 @@ class VisibleReplyCase(ReaderCase):
         prepared = self.committed(self.store.command("owner", self.preparation("phone", "Sent from the phone")))
         args = {"source_ref": self.opening, "topic_id": "t1"}
         self.assertEqual(self.store.view("owner", "reply_draft_history", args)["items"], [])
+        self.assertFalse(self.store.view("owner", "reply_draft_history", dict(args, presence=True))["present"])
 
-        self.committed(self.command("message.send", {"submission_id": prepared["submission_id"]},
-                                    target={"topic_id": "t1"}, op=prepared["send_operation_id"]))
+        sent = self.committed(self.command("message.send", {"submission_id": prepared["submission_id"]},
+                                           target={"topic_id": "t1"}, op=prepared["send_operation_id"]))
         keep = self.envelope("submission.keep_discarded_reply", {}, {
             "submission_id": prepared["submission_id"],
             "writing": {"source_ref": self.opening, "body": "Desktop before its next autosave"},
@@ -45,7 +46,11 @@ class VisibleReplyCase(ReaderCase):
         self.committed(kept)
         self.assertEqual(self.store.command("owner", keep), kept)
         history = self.store.view("owner", "reply_draft_history", args)
+        self.assertTrue(self.store.view("owner", "reply_draft_history", dict(args, presence=True))["present"])
+        self.assertFalse(self.store.view("agent-a", "reply_draft_history", dict(args, presence=True))["present"])
+        self.assertEqual(history["items"][0]["replaced_by"]["id"], sent["message_id"])
         self.assertEqual([version["body"] for version in history["items"][0]["versions"]],
                          ["Saved on the desktop", "Desktop before its next autosave"])
+        self.assertEqual([version["saved"] for version in history["items"][0]["versions"]], [True, False])
         self.assertEqual(self.store.view("agent-a", "reply_draft_history", args)["items"], [])
         self.assertEqual(self.store.view("owner", "editor_state", args)["draft"]["body"], "")

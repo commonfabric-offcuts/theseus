@@ -233,7 +233,7 @@ VIEWS = {
     "media": {"media_id", "source_ref"},
     "editor_state": {"source_ref", "topic_id", "cursor", "limit", "unsent"},
     "submission": {"submission_id"}, "submissions": {"source_ref", "topic_id", "cursor", "limit", "unsent"},
-    "reply_draft_history": {"source_ref", "topic_id", "cursor", "limit"},
+    "reply_draft_history": {"source_ref", "topic_id", "cursor", "limit", "presence"},
     "deliveries": {"cursor", "limit"}, "delivery": {"delivery_id"},
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},

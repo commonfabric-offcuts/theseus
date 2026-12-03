@@ -521,28 +521,36 @@ class Drafts:
         source_key = self._validate_source_ref(db, actor, ref)
         topic_id = _identifier(args.get("topic_id"), "topic_id")
         self._topic(db, actor, topic_id)
+        presence = args.get("presence", False)
+        if type(presence) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "History presence is true or false")
+        scope = (" FROM submissions s JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id"
+                 " JOIN messages m ON m.id=json_extract(o.outcome,'$.result.message_id')"
+                 " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND s.seq>?"
+                 " AND json_extract(o.outcome,'$.status')='committed'"
+                 " AND (json_type(s.metadata,'$.discarded_reply')='object'"
+                 " OR EXISTS (SELECT 1 FROM operations a WHERE " + DISCARDED_OPS + "))")
+        requested = {"instance_id": self.instance_id, "source_ref": ref, "topic_id": topic_id}
+        bounds = actor, source_key, topic_id, args.get("cursor", 0)
+        if presence:
+            return dict(requested, present=db.execute("SELECT 1" + scope + " LIMIT 1", bounds).fetchone() is not None)
         limit = _page_size(args)
         rows = db.execute(
-            "SELECT s.seq,s.id,json_extract(s.metadata,'$.discarded_reply') AS writing"
-            " FROM submissions s JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id"
-            " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND s.seq>?"
-            " AND json_extract(o.outcome,'$.status')='committed'"
-            " AND (json_type(s.metadata,'$.discarded_reply')='object'"
-            " OR EXISTS (SELECT 1 FROM operations a WHERE " + DISCARDED_OPS + "))"
-            " ORDER BY s.seq LIMIT ?",
-            (actor, source_key, topic_id, args.get("cursor", 0), limit + 1)).fetchall()
+            "SELECT s.seq,s.id,json_extract(s.metadata,'$.discarded_reply') AS writing,"
+            " m.id AS message_id,m.topic_id,m.sent_ms" + scope + " ORDER BY s.seq LIMIT ?",
+            bounds + (limit + 1,)).fetchall()
         items = []
         for row in rows[:limit]:
-            versions = [json.loads(row["writing"])] if row["writing"] else []
+            versions = [dict(json.loads(row["writing"]), saved=True)] if row["writing"] else []
             for entry in db.execute("SELECT json_extract(a.outcome,'$.result.writing') FROM submissions s"
                                     " JOIN operations a ON " + DISCARDED_OPS +
                                     " WHERE s.actor_id=? AND s.id=? ORDER BY a.rowid", (actor, row["id"])):
                 writing = json.loads(entry[0])
                 if _distinct_reply(writing, *versions):
-                    versions.append(writing)
-            items.append({"id": row["id"], "versions": versions})
-        return {"instance_id": self.instance_id, "source_ref": ref, "topic_id": topic_id, "items": items,
-                "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None}
+                    versions.append(dict(writing, saved=False))
+            items.append({"id": row["id"], "versions": versions,
+                          "replaced_by": {"id": row["message_id"], "topic_id": row["topic_id"], "sent_ms": row["sent_ms"]}})
+        return dict(requested, items=items, next_cursor=rows[limit - 1]["seq"] if len(rows) > limit else None)
 
     def _view_editor_state(self, db, actor, args, *, submission_budget=None):
         key = _source_key(args.get("source_ref"))
