@@ -221,6 +221,7 @@ export class Deadline {
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
 const answerOf = response => response.json().catch(() => null);
+const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
 // One that got no answer may say the feed is gone; one the server refused for
@@ -233,13 +234,18 @@ const answerOf = response => response.json().catch(() => null);
 // it begins, and one that fails waits for the page to stay and is not judged.
 async function attempted(api, attempt, signal, read = false) {
   if (away) await stayed();
-  if (read && api.peopleChecking) await api.waitForPeople(signal);
+  if (read && api.peopleChecking) return PEOPLE_CHECKING;
   if (api.signedOut || api.peopleChecking) throw signInNeeded();
   const began = clock, entry = { began };
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
-  try { const result = await attempt(); doubted = false; answered(); return result; }
+  try {
+    const result = await attempt();
+    if (result !== PEOPLE_CHECKING) { doubted = false; answered(); }
+    return result;
+  }
   catch (error) {
     if (away) { out.get(signal)?.delete(entry); await stayed(); if (error instanceof AttemptError) error.began = began; throw error; }
+    if (read && api.peopleChecking && sessionRefused(error)) throw error;
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(); }
@@ -353,13 +359,20 @@ export class Api {
   request(path, data, options) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
-    const send = () => {
+    const send = async () => {
+      if (read && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
       const admitted = timingCall(options?.timing, 'span', 'api_queue');
-      return attempted(this, () => {
-        const job = () => { admitted?.(); return this.attempt(path, data, options); };
+      const answer = await attempted(this, () => {
+        const job = () => {
+          admitted?.();
+          return read && this.peopleChecking ? PEOPLE_CHECKING : this.attempt(path, data, options);
+        };
         return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, read);
+      // A private read queued before the check must yield its foreground slot to confirmation.
+      if (answer === PEOPLE_CHECKING) return send();
+      return answer;
     };
     const readAfterIdentity = async () => {
       try { return await send(); }
@@ -381,7 +394,6 @@ export class Api {
     return answer;
   }
   async attempt(path, data, { signal, readClass, timing } = {}) {
-    if (this.peopleChecking && (path === '/api/view' || path === '/api/bootstrap')) await this.waitForPeople(signal);
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
@@ -493,9 +505,11 @@ export class Api {
     return body;
   }
 
-  media(instanceId, attachment, sourceRef, options) {
-    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options), options?.signal, true)
-      .then(answer => this.acceptPeopleRead(answer, options?.signal));
+  async media(instanceId, attachment, sourceRef, options) {
+    if (this.peopleChecking) await this.waitForPeople(options?.signal);
+    const answer = await attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options), options?.signal, true);
+    if (answer === PEOPLE_CHECKING) return this.media(instanceId, attachment, sourceRef, options);
+    return this.acceptPeopleRead(answer, options?.signal);
   }
   openPdfPreview(instanceId, attachment, sourceRef, doc) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();

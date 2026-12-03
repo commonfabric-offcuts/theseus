@@ -5,7 +5,9 @@ import json
 import os
 from collections import Counter
 from contextlib import nullcontext
+from hashlib import sha256
 from pathlib import Path
+from secrets import token_bytes
 import socket
 import sqlite3
 import ssl
@@ -13,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 from threading import BoundedSemaphore, Event, Thread
-from time import monotonic
+from time import monotonic, time
 from unittest.mock import patch
 
 from aim_next import Store, initialize, passkey_setup, passkey_sign_in, server
@@ -71,7 +73,7 @@ def measured_modules(packed, source):
     return {**packed, module: code}
 
 
-def fixture(temporary, helper, *, measure_topics=False, production_seed=None):
+def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False):
     root = Path(temporary).resolve()
     ledger = None
     if production_seed:
@@ -101,7 +103,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None):
                    check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(str(cert), str(key))
-    live = (path, (root / 'control' / 'authority.json',)) if measure_topics else None
+    live = (path, (root / 'control' / 'authority.json',)) if measure_topics or return_check else None
     original_startup = server.web_build._startup_modules
     def startup_with_retry_probe(web_root, source):
         return measured_modules(original_startup(web_root, source), source)
@@ -155,9 +157,32 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None):
         listener.server_close()
         thread.join(2)
 
+    def return_session(person):
+        # Start with a signed-in fixture account so WebKit and Chrome exercise the same HTTP session checks.
+        assert person in ('alice', 'bob')
+        ident, secret = passkey_setup.encoded(token_bytes(18)), token_bytes(32)
+        key = f'{person}-return-check'.encode()
+        now = int(time() * 1000)
+        with sqlite3.connect(path) as db:
+            db.execute('INSERT OR IGNORE INTO person_passkeys(credential_id,person_id,user_handle,public_key,sign_count,'
+                       'seen_nonzero,rp_id,added_ms) VALUES (?,?,?,?,0,0,?,?)', (key, person, key, key, host, now))
+            db.execute('INSERT INTO person_sessions(id,secret_digest,person_id,credential_id,authority_id,authority_epoch,'
+                       'created_ms,last_used_ms,expires_ms) VALUES (?,?,?,?,?,?,?,?,?)',
+                       (ident, sha256(secret).digest(), person, key, pin['authority_id'], pin['authority_epoch'],
+                        now, now, now + 800_000))
+        return ident + '.' + passkey_setup.encoded(secret)
+
     def control(request):
         nonlocal listener, thread
         operation = request['operation']
+        if return_check and operation == 'return_session':
+            return return_session(request['person'])
+        if return_check and operation == 'post_during_return':
+            return store.command('owner', {
+                'v': 1, 'instance_id': store.instance_id, 'operation_id': 'post-during-return',
+                'kind': 'message.post', 'target': {'topic_id': topic}, 'expected': {'authority': pin},
+                'args': {'body': 'Written during confirmation.', 'divergence_reason': 'A new subject while the tab is returning.'},
+            })['status']
         if operation == 'issue':
             return store.make_passkey_setup_link(request['person'], 'owner', origin)['setup_url']
         if operation == 'expire':
@@ -268,5 +293,5 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None):
 if __name__ == '__main__':
     helper = Path(os.environ['AIM_TEST_PASSKEY_PYTHON']).absolute()
     with tempfile.TemporaryDirectory(prefix='theseus-passkeys-358-') as temporary:
-        fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv,
+        fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv, return_check='--return-check' in sys.argv,
                 production_seed=os.environ.get('AIM_TOPIC_OPENING_SEED') if '--measure-topics' in sys.argv else None)

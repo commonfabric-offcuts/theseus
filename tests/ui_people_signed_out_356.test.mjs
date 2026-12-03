@@ -244,6 +244,28 @@ test('a quiet people-door confirmation releases queued private reads under the c
   assert.deepEqual(tokens, ['Bearer confirmed']);
 });
 
+test('private reads already queued for the foreground lane give their slots to confirmation', { timeout: 1000 }, async () => {
+  const sent = [];
+  const first = [];
+  const api = new Api('before', () => {
+    sent.push(api.token);
+    if (sent.length <= 4) return new Promise(resolve => first.push(resolve));
+    return new Response('{"ok":true}');
+  });
+  const reads = Array.from({ length: 8 }, () => api.view('topic', {}));
+  await new Promise(setImmediate);
+  assert.deepEqual(sent, Array(4).fill('before'));
+  api.peopleChecking = true;
+  const confirmation = new Api('confirmed', async () => new Response(JSON.stringify(bootstrap))).bootstrap();
+  first.forEach(resolve => resolve(new Response('{"ok":true}')));
+  assert.deepEqual(await confirmation, bootstrap);
+  assert.deepEqual(sent, Array(4).fill('before'));
+  api.token = 'confirmed';
+  api.peopleChecking = false;
+  assert.deepEqual(await Promise.all(reads), Array.from({ length: 8 }, () => ({ ok: true })));
+  assert.deepEqual(sent, [...Array(4).fill('before'), ...Array(4).fill('confirmed')]);
+});
+
 test('a session notice conceals the retained rails between page runs', () => {
   const doc = { title: 'Private outcome', body: { dataset: {} } };
   let runs = 0, reloads = 0;
