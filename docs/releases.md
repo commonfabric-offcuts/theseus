@@ -380,6 +380,16 @@ its history row uses the latest of its members’ first predictions, when
 available. Refreshes that only advance the forecast timestamp skip the write.
 Charts still display fences in versions 1 to 3.
 
+For items in Now and Next, the release pipeline's item read includes a
+`forecast` with its estimated `path` and `waiting_on`. The reading uses
+Core's stage, current landing-path record and the release slot. It makes
+no Git or GitHub calls. A missing, stale or uncertain reading uses
+`landing_path` (landing path not checked yet) and estimates the judged
+path. The other waits are `build`, `auditor`, `local_comparison`,
+`hosted_evidence`, `holding_ask` and `landing_slot`. A null wait means
+the item is ready or is the ordinary release using the slot. The version
+4 chart keeps its existing fields.
+
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come
 from the same snapshot and are trimmed together to fit the cover. Both plots
