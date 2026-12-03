@@ -64,7 +64,6 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
-      id-token: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -85,6 +84,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERDICT_TOKEN: ${{ steps.app.outputs.token }}
-          THESEUS_DEV_APPROVAL_URL: ${{ vars.THESEUS_DEV_APPROVAL_URL }}
-          THESEUS_DEV_APPROVAL_INSTANCE: ${{ vars.THESEUS_DEV_APPROVAL_INSTANCE }}
         run: python3 -I .github/scripts/dev_lookahead_record.py proof --publish

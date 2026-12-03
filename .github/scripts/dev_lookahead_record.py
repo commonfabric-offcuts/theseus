@@ -11,17 +11,14 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import subprocess
 import sys
-from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlencode
 import zipfile
 
 
 DEV = "release/first-01"
 EARLY = "release/first-01-lookahead"
-APPROVAL_AUDIENCE = "theseus-dev-approvals"
 SHA = re.compile(r"[0-9a-f]{40}")
 CHECK_INPUTS = (".github/workflows/checks.yml", ".github/check-baseline.json",
                 ".github/check-weights.json")
@@ -194,49 +191,6 @@ def number(value):
     return int(value)
 
 
-class RefuseRedirect(HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, new_url):
-        return None
-
-
-def read_https_json(url, token, payload=None):
-    target = urlsplit(url)
-    require(target.scheme == "https" and target.hostname and not target.username
-            and not target.password and not target.fragment, "The approval read requires a configured HTTPS endpoint")
-    headers = {"Authorization": "Bearer " + token, "Accept": "application/json", "Cache-Control": "no-store"}
-    data = None
-    if payload is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(payload).encode("utf-8")
-    with build_opener(RefuseRedirect()).open(Request(url, data=data, headers=headers), timeout=10) as response:
-        content = response.read(262145)
-    require(len(content) <= 262144, "The approval authority returned an oversized answer")
-    return json.loads(content)
-
-
-def verify_current_approvals(proof):
-    authority = os.environ.get("THESEUS_DEV_APPROVAL_URL")
-    instance = os.environ.get("THESEUS_DEV_APPROVAL_INSTANCE")
-    require(authority and instance, "The protected Dev approval authority is not configured")
-    frozen = proof["dev_lookahead"]
-    sources = frozen["facts"]["sources"]
-    query = {"instance_id": instance, "workspace_id": "first-steps", "landing_pr": frozen["landing_pr"],
-             "run_id": proof["controller"]["run_id"], "run_attempt": proof["controller"]["run_attempt"],
-             "nonce": secrets.token_hex(16),
-             "piece_ids": [source["piece_id"] for source in sources]}
-    token_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
-    separator = "&" if "?" in token_url else "?"
-    token = read_https_json(token_url + separator + urlencode({"audience": APPROVAL_AUDIENCE}),
-                            os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
-    require(isinstance(token, str) and token, "GitHub returned no approval-read identity")
-    answer = read_https_json(authority, token, query)
-    require(isinstance(answer, dict) and answer.get("binding") == query and
-            type(answer.get("pipeline_revision")) is int and answer["pipeline_revision"] > 0,
-            "The current approval answer does not bind this Dev publication")
-    require(answer.get("sources") == sources, "The current Dev source approvals differ from the protected freeze")
-    return answer["pipeline_revision"]
-
-
 def prepare_current(root):
     repository = os.environ["GITHUB_REPOSITORY"]
     default = read_document("")["default_branch"]
@@ -355,8 +309,7 @@ def publish(root):
         endpoint += "/%d" % max(row["id"] for row in own)
         method = "PATCH"
         check.pop("head_sha")
-    revision = verify_current_approvals(proof)
-    check["output"]["summary"] += "\nCurrent Dev approval revision: %d." % revision
+    check["output"]["summary"] += "\nThe installed Dev guard verifies the recorded approvals before deployment."
     token_env = dict(os.environ, GH_TOKEN=os.environ["VERDICT_TOKEN"])
     subprocess.run(["gh", "api", "-X", method, "repos/" + repo + endpoint, "--input", "-"],
                    input=json.dumps(check), text=True, env=token_env, check=True)
