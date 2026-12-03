@@ -1327,7 +1327,10 @@ class PeopleHandler(Handler):
         body = self.server.build.files.get(name)
         if body is None:
             title = b'Make a passkey' if view == 'passkey-setup' else b'Sign in with a passkey'
-            body = b'<!doctype html><meta charset="utf-8"><title>Theseus</title><main><h1>' + title + b'</h1></main>'
+            body = (b'<!doctype html><html lang="en"><meta charset="utf-8">'
+                    b'<meta name="viewport" content="width=device-width, initial-scale=1">'
+                    b'<meta name="color-scheme" content="light dark"><title>Theseus</title>'
+                    b'<main><h1>' + title + b'</h1></main></html>')
         self._send(200, body, 'text/html; charset=utf-8')
 
     def _get(self):
