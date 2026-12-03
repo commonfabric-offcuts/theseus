@@ -59,6 +59,7 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     const workspace_id = 'landing-path-preview', topic_id = 'landing-path-build', workspace = { workspace_id };
     await control({ method: 'light_outcome', outcome: workspace_id, title: 'Release pipeline',
       topic: { id: topic_id, title: 'Show a piece’s landing path during Review' } });
+    await control({ method: 'pipeline_review_roles', ...workspace });
     const write = (kind, target, args) => pipeline(kind, target, args, workspace);
     assert.equal((await write('pipeline.configure', workspace, { enabled: true, ships_in_releases: true })).status, 'committed');
     assert.equal((await write('pipeline.stages_set', workspace, { stages: [
@@ -157,6 +158,29 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
     await picture(board, 'landing-path-node-expired');
     await shiftClock(0);
     await shows('found no new failure. Still due: the landing slot.');
+
+    await enter('wait', 'approved');
+    await saveReading('ordinary');
+    const verdict = (words, operation) => control({ method: 'agent_message', operation_id: operation, topic_id,
+      sender: 'fixture-landing-auditor', whole_topic: true, body: `(codex) ${words} item ${number}, round 1 at ${carry_commit}`,
+      post_args: { divergence_reason: 'Exact source review in the release fixture' } });
+    const { result: { message_id: audit } } = await verdict('ship —', 'landing-offer-ship');
+    const offerArgs = { base_commit, carry_commit, audit: { message_id: audit, revision: 1 },
+      argv: ['/usr/bin/python3', '-I', '/fixture/tools/landing/land_detached.py', `/fixture/work/${number}-land`] };
+    const offer = () => pipeline('pipeline.landing_path_offer', target, offerArgs, { ...workspace, sender: 'fixture-notebook-agent' });
+    const { result: firstOffer } = await offer();
+    assert.equal(firstOffer.changed, true);
+    assert.deepEqual((await offer()).result, { changed: false, message_id: firstOffer.message_id });
+    await shows('Ready to land. The command is with fixture-notebook-agent');
+    assert.equal(await board.evaluate(`[...document.querySelector('${panel}').querySelectorAll('strong')].at(-1).textContent`), 'Ready to land.');
+    await picture(board, 'ordinary-offer-ready');
+    await picture(detail, 'ordinary-offer-ready-phone');
+    await verdict('Hold', 'landing-offer-hold');
+    await shows('before an Audit hold');
+    assert.equal(await board.evaluate(`document.querySelector('${panel}').textContent.includes('Ready to land')`), false);
+    await picture(board, 'ordinary-offer-held');
+    await verdict('ship —', 'landing-offer-hold-resolved');
+    await shows('Ready to land.');
 
     base_commit = 'd'.repeat(40);
     await control({ method: 'targets', kind: 'release', operation_id: 'pipeline-landing-path-live-again', record: {

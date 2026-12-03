@@ -45,9 +45,17 @@ def item(name):
     raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
     return json.JSONDecoder().raw_decode(raw)[0]['item']
 
+def require_offer(observed):
+    if KIND != 'ordinary':
+        return
+    refusal = decisions.ordinary_offer_refusal(observed, SOURCE, BASE)
+    if refusal:
+        raise RuntimeError(refusal)
+
 def before_merge(attempt):
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
+    require_offer(observed)
     carry_read = None
     if not REUSE_COMBINE and not (observed.get('piece') or {}).get('freeze') and 'carry_read' in SPEC:
         ref = SPEC['carry_read']
@@ -157,6 +165,8 @@ try:
         assert sorted(int(i) for i in (release_piece_record.get('items') or []))==sorted(ITEMS), ('release piece items', release_piece_record.get('items'), ITEMS)
         # A release piece already moved to Checks by a deploy that did not land is reused there, not entered again.
         assert current['stage']['stage_id'] in ('combine','checks'), ('release piece stage', current['stage']['stage_id'])
+    if '--require-offer' in sys.argv or KIND == 'ordinary' and REUSE_COMBINE:
+        require_offer(current)
     # Even a keep preflight can lead to a runner stop. Visibility may normalize a resumed
     # supervisor, and the installed deploy tool can choose restart on a fresh policy read.
     if not PREFLIGHT or '--check-detachment' in sys.argv:
@@ -173,7 +183,7 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
-    if '--record-landing-path' in sys.argv:
+    if '--record-landing-path' in sys.argv and not REUSE_COMBINE:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
                                   *(arg for number in ITEMS for arg in ('--item', str(number)))],

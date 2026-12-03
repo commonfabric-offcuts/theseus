@@ -479,6 +479,7 @@ a.pl-title:hover{text-decoration:underline}
 .pl-current .muted{display:block;font-size:.8rem;margin-top:.1rem}
 .pl-landing-path{margin:0 0 .55rem 1.9rem;font-size:.82rem;overflow-wrap:anywhere}
 .pl-landing-path p{margin:.2rem 0;white-space:pre-wrap}
+.pl-landing-path .muted strong{color:var(--ink)}
 .pl-history{margin:.4rem 0 0}
 .pl-history summary{cursor:pointer;font-size:.8rem;color:var(--muted);width:max-content;max-width:100%}
 .pl-history ol{margin:.35rem 0 0;padding-left:1.1rem;font-size:.82rem}

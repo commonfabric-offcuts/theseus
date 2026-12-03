@@ -609,6 +609,16 @@ with its time and expiry. A new source approval clears the old comparison.
 After a new reading on a changed live base, the last comparison can explain
 why a fresh one is due.
 
+An ordinary item waiting to combine can offer its carry when its current
+guard reading agrees with the exact Audit approval and a passing, unexpired
+Node comparison on live. The landing kit records the exact command and
+Theseus Tells Build once per carry and base. Review shows the offer after
+that Tell. A stale reading, a changed live base or an Audit hold removes
+the offer. The final preflight and merge read this state again.
+When Combine transfers a current ordinary offer for one exact carry, the
+combine record keeps the link to its source. A resumed landing rechecks
+that source’s evidence and latest Audit verdict before merge.
+
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper may be one, named by either of

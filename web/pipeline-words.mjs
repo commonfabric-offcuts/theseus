@@ -96,7 +96,7 @@ function landingPathChanged(piece) {
   return 'a release went live';
 }
 
-function ordinaryLandingLines(reading, approval, now) {
+function ordinaryLandingLines(reading, approval, now, offer) {
   const remaining = 'the whole Node suite compared with live, then the landing slot.';
   if (!approval) return [[`Still due: the auditor’s approval of this exact head, then ${remaining}`]];
   const approved = ['The auditor approved this exact head ', { at: approval.at_ms }, '. '];
@@ -110,9 +110,14 @@ function ordinaryLandingLines(reading, approval, now) {
       ' Still due: a fresh comparison, then the landing slot.']];
   }
   const summary = [...approved, 'The whole Node suite, compared with live ', base, ' at ', at, ', '];
-  return comparison.status === 'passed'
-    ? [[...summary, 'found no new failure. Still due: the landing slot.']]
-    : [[...summary, 'didn’t pass:'], [comparison.reason], ['Next: fix it, then compare again. The landing slot waits for a pass.']];
+  if (comparison.status !== 'passed') {
+    return [[...summary, 'didn’t pass:'], [comparison.reason], ['Next: fix it, then compare again. The landing slot waits for a pass.']];
+  }
+  if (offer?.status === 'ready') return [
+    [...summary, 'found no new failure.'],
+    [{ strong: 'Ready to land.' }, ` The command is with ${offer.recipient}, and the final preflight against live still runs first.`],
+  ];
+  return [[...summary, 'found no new failure. Still due: the landing slot.']];
 }
 
 export function landingPathWords(piece, pipeline, now) {
@@ -132,12 +137,16 @@ export function landingPathWords(piece, pipeline, now) {
     [`Read as ${reading.path} at `, { at: reading.at_ms },
       `, before ${landingPathChanged(piece)}. Next: read it again on live.`],
   ] };
+  if (piece.landing_offer?.status === 'held') return { lead: 'Landing path needs reading again', lines: [
+    ['Read as ordinary at ', { at: reading.at_ms },
+      `, before ${piece.landing_offer.reason}. Next: resolve the hold, then read it again on live.`],
+  ] };
   const stamp = [' · read ', { at: reading.at_ms }, ' on live ', { code: reading.base_commit.slice(0, 8) }];
   if (reading.path === 'uncertain') return { lead: 'Landing path uncertain', stamp, lines: [
     [`The installed guard refused: ${reading.refusal}`],
     ['It isn’t ordinary until a reading says so. Next: fix what it names, then read it again.'],
   ] };
-  if (reading.path === 'ordinary') return { lead: 'Ordinary landing', stamp, lines: ordinaryLandingLines(reading, approval, now) };
+  if (reading.path === 'ordinary') return { lead: 'Ordinary landing', stamp, lines: ordinaryLandingLines(reading, approval, now, piece.landing_offer) };
   const waiters = reading.blocking_waiters;
   const waiterLinks = listWords(waiters).split(/(\d+)/).map((part, index) => index % 2 ? { item: part } : part);
   return { lead: 'Judged landing', stamp, lines: [
