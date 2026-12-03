@@ -21,6 +21,13 @@ FREEZE_DOWN = ("DROP TABLE pipeline_piece_freezes",)
 FREEZE_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM pipeline_piece_freezes)"
 
 
+def relative_repo_paths(paths):
+    return isinstance(paths, list) and len(paths) <= 4096 and all(
+        isinstance(path, str) and path and len(path) <= 1024 and "\0" not in path and "\\" not in path
+        and not path.startswith("/") and all(part not in (".", "..") for part in path.split("/"))
+        and str(PurePosixPath(path)) == path for path in paths)
+
+
 class PieceFreezes:
     def _piece_freeze(self, db, piece_id):
         row = db.execute("SELECT * FROM pipeline_piece_freezes WHERE piece_id=? ORDER BY seq DESC LIMIT 1", (piece_id,)).fetchone()
@@ -54,26 +61,29 @@ class PieceFreezes:
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
                 "piece_revision": piece["version"], "freeze": self._piece_freeze(db, piece["id"])}
 
+    def _piece_source_writer(self, db, actor, piece_id, operation, release_refusal):
+        piece, workspace = self._piece(db, actor, piece_id)
+        self._pipeline_on(db, workspace["id"])
+        if piece["kind"] != "piece":
+            raise Refusal("INVALID_ARGUMENT", release_refusal)
+        creator = db.execute("SELECT creator_id FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()[0]
+        if not self._steers(workspace, actor) and actor != creator:
+            raise Refusal("FORBIDDEN", "The builder, coordinator or owner records this piece's " + operation)
+        return piece, workspace
+
     def _command_pipeline_freeze(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if (set(target) != {"piece_id"} or set(args) - {"test_sources"} != {"base_commit", "head_commit", "files"}
                 or "piece_revision" not in envelope["expected"]):
             raise Refusal("INVALID_ARGUMENT", "A freeze names its piece, version, exact base/head and changed files")
-        piece, workspace = self._piece(db, actor, target["piece_id"])
-        self._pipeline_on(db, workspace["id"])
-        if piece["kind"] != "piece":
-            raise Refusal("INVALID_ARGUMENT", "Freeze an item piece before combining its release")
-        creator = db.execute("SELECT creator_id FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()[0]
-        if not self._steers(workspace, actor) and actor != creator:
-            raise Refusal("FORBIDDEN", "The builder, coordinator or owner records this piece's freeze")
+        piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "freeze",
+                                                    "Freeze an item piece before combining its release")
         self._check_revision(envelope, "piece_revision", piece["version"])
         entry = self._moving_entry(db, piece)
         if any(not isinstance(args[k], str) or SHA.fullmatch(args[k]) is None for k in ("base_commit", "head_commit")):
             raise Refusal("INVALID_ARGUMENT", "A freeze keeps the full base and head commits")
         files = args["files"]
-        if not isinstance(files, list) or len(files) > 4096 or any(
-                not isinstance(p, str) or not p or len(p) > 1024 or "\0" in p or "\\" in p or p.startswith("/") or
-                any(part in (".", "..") for part in p.split("/")) or str(PurePosixPath(p)) != p for p in files):
+        if not relative_repo_paths(files):
             raise Refusal("INVALID_ARGUMENT", "Changed files are bounded relative repository paths")
         if len(set(files)) != len(files):
             raise Refusal("INVALID_ARGUMENT", "A changed file is named once")
