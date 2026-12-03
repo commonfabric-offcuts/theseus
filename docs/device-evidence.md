@@ -158,3 +158,26 @@ that is exactly what a phone's record is compared against.
 A preview serves the page on a copy of the live data. The evidence then lands in
 that copy's topic, and taking the preview down deletes it, so read the message
 before then.
+
+## Virtual passkey ceremonies
+
+The native passkey suite uses a disposable HTTPS loopback origin and Chrome
+for Testing's virtual authenticator. It runs the regular passkey pages,
+people listener, Core transactions and the pinned verifier. The loopback
+origin is admitted by the fixture alone. Its certificate is trusted only in
+the disposable browser contexts.
+
+Set `AIM_TEST_PASSKEY_PYTHON` to the Python executable inside the pinned helper
+environment. Set `AIM_PLAYWRIGHT_CORE` to the playwright-core package
+directory and `AIM_CHROME_FOR_TESTING` to the Chrome for Testing executable.
+Run the suite with the shared test lanes:
+
+```sh
+python3 tools/lane_lock.py run --label "virtual passkeys" -- node tests/people_passkeys_358_native.mjs
+```
+
+The suite observes enrolment, the explicit Continue gesture, message return,
+sign-out and renewal across a listener restart. It also holds real verifier
+answers until the competing transaction has committed, to check one-use
+setup links, revocation during verification, and nonzero sign counters.
+Physical Safari passkey evidence is recorded separately.
