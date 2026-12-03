@@ -1,59 +1,40 @@
 # Phone access through Tailscale
 
-Theseus can retain its local URL and also accept one explicitly configured
-Tailscale HTTPS origin. It continues listening only on `127.0.0.1`.
+Theseus runs two IPv4 loopback listeners in one process. The Mac uses its
+existing local address and session. The people listener has the configured
+Tailscale HTTPS origin and requires a passkey session. Both use the same
+database read lanes and command slots.
 
-Start the same instance with its existing profile and stable port, adding:
+Keep external access closed until Multi-user 1a passes its security tests and
+phone rehearsal. Nobody else joins the tailnet for Theseus before that gate.
+The listener introduced here refuses people requests until its session and
+sign-in routes are in place.
+
+When the people listener is ready, select a separate loopback port and a
+tailnet HTTPS port. Keep each existing Serve route in place. Use the HTTPS
+port in the origin when it differs from 443.
 
 ```sh
-bin/aim-next-server --profile "$INSTANCE_PROFILE" --port "$LOCAL_PORT" \
-  --tailnet-origin "$TAILNET_ORIGIN"
-```
-
-Then add only the new forwarding port:
-
-```sh
-tailscale serve --bg --https="$HTTPS_PORT" "http://127.0.0.1:$LOCAL_PORT"
 tailscale serve status --json
+tailscale serve --bg --https="$HTTPS_PORT" "http://127.0.0.1:$PEOPLE_PORT"
+tailscale serve status --json
+bin/aim-next-server --profile "$INSTANCE_PROFILE" --port "$LOCAL_PORT" \
+  --people-port "$PEOPLE_PORT" --tailnet-origin "$TAILNET_ORIGIN"
 ```
 
-Open the configured tailnet HTTPS URL on the phone.
-The phone must be connected to the tailnet. Existing AIM remains on its current
-HTTPS port443 route. Save and compare Serve configuration before and after;
-never reset the shared configuration. Funnel is not part of this setup.
+The route must be tailnet-only with Funnel off. The configured HTTPS origin
+must forward its root to the people port alone. Keep all additional routes
+away from the two listener ports. Startup reads Serve's configuration and
+checks that the two listeners refuse each other's hosts and origins before
+reporting ready. The Mac listener accepts its loopback host and never serves
+the tailnet hostname. The people listener refuses the Mac bearer.
 
-This is a single-actor prototype: anyone permitted to reach this endpoint by
-the tailnet policy can load its session and act as the profile's actor, Tony.
-The hostname allowlist is not an identity check. Tailscale access policy is the
-network boundary, as for the existing AIM endpoint. No remote user header is
-trusted to select an actor or origin.
+For a deploy configuration use `people_port` with `tailnet_origin`. Supply
+both values before stopping the existing process. A local-only installation
+uses `--port` with its existing profile. Reload the Mac when its process
+restarts to pick up its new local token. Keep its browser journal on the
+existing local origin.
 
-The optional origin must be canonical lowercase HTTPS with a `.ts.net` DNS
-name and an optional nondefault port. Credentials, paths, queries, fragments,
-wildcards and ambiguous forms refuse startup. Without it, only the loopback
-Host is accepted. Each API Origin must match its own configured Host, and the
-existing bearer session remains required; cross-origin access is not enabled.
-
-Restart only the owned server gracefully, retaining its profile, database,
-authority and loopback port. Leave the effects runner running. A server restart
-creates a new session, so reload the Mac page once. Its local journal remains
-on the same origin. The phone's HTTPS origin has a separate browser-local
-journal; only server-saved drafts carry over between devices/origins. Do not
-clear or migrate the Mac's unsent local writing.
-
-Verify TLS, identical public assets, matching instance/actor bootstrap and a
-scoped read through HTTPS. Never print the embedded session token or make a
-live test send. A successful Mac-side HTTPS check does not prove phone
-rendering or its current Tailscale connection. The phone check
-(`/?phone-check=<topic id>` on the phone, [device-evidence.md](device-evidence.md))
-does: it records the address, https, the tailnet name and the signed-in actor
-the phone saw, and posts them to the topic.
-
-To remove this forwarding endpoint only:
-
-```sh
-tailscale serve --https="$HTTPS_PORT" off
-```
-
-The local server can then be restarted without `--tailnet-origin`. This does
-not remove the instance or change existing AIM/other Serve routes.
+Check the people URL from a phone connected to the tailnet. Follow
+[device-evidence.md](device-evidence.md) for the phone check. To take down
+only the people's forwarding endpoint, use `tailscale serve --https="$HTTPS_PORT" off`.
