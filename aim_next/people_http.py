@@ -25,6 +25,7 @@ class PersonRequest:
     person_id: str
     session_id: str
     cookie: str
+    expires_ms: int
 
 
 class CeremonyLimits:

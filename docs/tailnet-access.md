@@ -29,11 +29,19 @@ the session cookie. Browsers send host-only cookies to HTTPS ports on the same
 hostname. A separate port beside a different application on that host still
 shares the cookie boundary.
 
-The people API checks both the cookie and the bearer for each read and write.
+Protected people API reads and writes check both the session cookie and the
+bearer. The build stamp at `/api/build` and the sandbox document at
+`/interactive-html` use the live session cookie for browser boot and navigation.
 The PDF form carries its bearer in the form and still needs the same cookie.
 The verified actor is used for bootstrap, views, commands, agent invitations,
 attachments and phone check. Shared reads are keyed by actor and session.
 Health, Releases and the tools list retain their instance-wide scope in 1a.
+
+The people WebSocket requires the session cookie, the session bearer in its
+offered subprotocols and the configured Origin. A stream checks its session
+on every wake and stops at idle or absolute expiry even with no new commits.
+It reads the outcome stamp of its person. The Health light still describes
+the instance. The two listeners share 16 stream and 64 active connection slots.
 
 For the transition, leave the current `tailnet_origin` and Serve route in
 place. Without `people_port`, the Mac listener starts independently of the

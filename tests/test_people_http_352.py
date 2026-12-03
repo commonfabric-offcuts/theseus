@@ -28,13 +28,15 @@ class PeopleHTTPCase(unittest.TestCase):
     request = TailnetHTTPTests.request
     stop = TailnetHTTPTests.stop
 
-    def setUp(self):
+    def setUp(self, *, with_live=False):
         StoreCase.setUp(self)
         web = self.path.parent / 'people-web'
         web.mkdir()
         (web / 'index.html').write_text('<meta name="aim-next-session" content="__AIM_SESSION_TOKEN__">')
         (web / 'app.mjs').write_text('export const fixture = true;')
-        self.local = create_server(lambda: self.store, self.store.instance_id, 'owner', web, token='fixture-session')
+        live_config = (self.path, (self.binding['authority_path'],)) if with_live else None
+        self.local = create_server(lambda: self.store, self.store.instance_id, 'owner', web,
+                                   token='fixture-session', live=live_config)
         self.addCleanup(self.local.server_close)
         self.people = create_people_listener(self.local, free_port(), ORIGIN)
         for server in (self.local, self.people):
