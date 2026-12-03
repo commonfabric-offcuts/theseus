@@ -156,6 +156,8 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
+import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
+import { signalPeopleSession } from './people-session-change.mjs';
 import { showLine, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
@@ -4605,7 +4607,7 @@ function settleOwed() {
 const unheard = heard(settleOwed);
 // The page reaches Theseus with the session it holds: a renewal, the session
 // it has confirmed, or the live feed up again. Replies it did not take go on.
-function reached() { registry?.resumeHeld(); }
+function reached() { if (!api?.peopleChecking) registry?.resumeHeld(); }
 // A restarted server (every deploy) refuses this page's session. The page
 // reads the server's new one (session-renewal.mjs) when anything it asks is
 // refused for its session (api.mjs refused), its live feed or its updates
@@ -4614,9 +4616,31 @@ function reached() { registry?.resumeHeld(); }
 // under the old one can still read live, half-open), waiting saves and held
 // replies go out, and stopped updates resume once.
 let renewal = null, reconnectRetried = null;
+const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
+async function pausePeopleSession(reason) {
+  if (!bootstrap?.person || retired) return;
+  const first = !api.signedOut;
+  api.signedOut = true;
+  // A signed-out answer during an identity check cannot confirm the prior writer.
+  showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
+    () => peopleWriting('keepPeopleWriting'), location);
+  shell.pausePeopleMoves();
+  delete document.body.dataset.peopleChecking;
+  api.peopleChecking = false;
+  if (first) {
+    live?.stop();
+    freshness?.dispose();
+  }
+  await peopleWriting('parkPeopleWriting');
+}
 async function reconnect() {
+  if (api?.signedOut || api?.peopleChecking) return false;
   const result = await renewal?.renew();
-  if (!result) return false;
+  if (!result || api?.signedOut || api?.peopleChecking) return false;
+  await resumeSession(result);
+  return true;
+}
+async function resumeSession(result) {
   reached();
   if (result === 'renewed') {
     live?.reopen(); attention?.refresh();
@@ -4629,7 +4653,6 @@ async function reconnect() {
   if (updateState?.kind === 'reconnect' && reconnectRetried !== api.token) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
-  return true;
 }
 let textDisplayPreferences = null, messageChanges = null;
 const displayRules = () => textDisplayPreferences?.enabled ?? [];
@@ -4721,8 +4744,16 @@ async function initialize() {
   paragraphSwitch?.dispose();
   paragraphSwitch=new ParagraphSwitch({doc:document,preferences:textDisplayPreferences,changed:redrawTextDisplay,current:()=>!retired&&shell.page===thisRun});
   // Every page, the phone check among them, takes the restarted server's session in place.
+  let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
+    unavailable: reason => run(() => pausePeopleSession(reason)), personChange: () => identity?.generation() ?? 0,
     adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
+  if (bootstrap.person) {
+    guardPeopleHistory(document, window);
+    identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
+      current: () => !retired, resumed: resumeSession });
+    shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
+  }
   // The phone check is a page of its own: no topic, no live updates (docs/device-evidence.md).
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
@@ -4741,7 +4772,7 @@ async function initialize() {
   follow(live);
   if (!attention) {
     attention = new Attention({ api: { view: (...args) => api.view(...args) }, instanceId: bootstrap.instance_id, after: bootstrap.attention?.after,
-      doc: document, open: openSent });
+      doc: document, open: openSent, current: () => !retired && !shell.peopleFenced });
     const ask = $('notify'), offer = () => { ask.hidden = !attention.canAsk; };
     ask.onclick = () => run(async () => { await attention.ask(); offer(); });
     offer();
@@ -4767,7 +4798,10 @@ async function initialize() {
   }
   $('instance-label').textContent = `${bootstrap.actor} · ${bootstrap.instance_id}`;
   personAccount($('instance-label'), bootstrap.person, async () => {
+    await peopleWriting('keepPeopleWriting');
     await endPeopleSession(api);
+    signalPeopleSession(window);
+    await pausePeopleSession('signed-out');
     location.replace('/');
   });
   guide.offer($('instance-label'));
@@ -4884,7 +4918,7 @@ async function initialize() {
   // Every independent read starts in this turn after the confirmed topic.
   // Join them at their first use; fatal lists/journal failures settle even
   // while optional reads are pending, with no early editor or source wiring.
-  const journalRead = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor });
+  const journalRead = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}) });
   let messageAnswer, memoryAnswer, workspace;
   try {
     if (opening) {
@@ -6656,7 +6690,7 @@ async function initializeCreationPage(route) {
   shell.guard(()=>outcomeCreation.writable&&Boolean(outcomeCreation.pending||outcomeCreation.dirty||outcomeCreation.storageError));
   await reload();document.body.dataset.ready='true';
 }
-window.addEventListener('pageshow', event => { if (event.persisted) shell.leave(); });
+window.addEventListener('pageshow', event => { if (event.persisted && !bootstrap?.person) shell.leave(); });
 // The feed and the pencil sheet share one hold, even when the sheet moves out
 // of the feed. Its capture handler consumes the hold's click before either tap.
 const cancelThumbHold = menuDoor($('main'), target => target.closest('[data-thumb-chip]'), chip => {

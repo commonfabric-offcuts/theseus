@@ -28,6 +28,7 @@ import { railDrawer } from './rail-drawer.mjs';
 import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
+import { isPeopleSessionChange } from './people-session-change.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -202,7 +203,7 @@ export class Shell {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
-    this.guards = []; this.leaving = false;
+    this.guards = []; this.leaving = false; this.peopleMoveEpoch = 0;
     this.page = null; this.scope = null; this.moving = false; this.runs = 1; this.installed = false; this.popping = null;
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     // What was asked while no run was up to take it (a back, a forward, a
@@ -253,6 +254,16 @@ export class Shell {
     };
     this.places = new Places(this.win.history);
     listen(this.win, 'popstate', event => this.popstate(event));
+    listen(this.win, 'storage', event => {
+      if (isPeopleSessionChange(event)) this.peopleSessionChanged();
+    });
+    listen(this.win, 'blur', () => this.peopleSessionChanged('hidden'));
+    listen(this.win, 'focus', () => this.peopleSessionChanged('visible'));
+    listen(doc, 'visibilitychange', () =>
+      this.peopleSessionChanged(doc.visibilityState === 'visible' ? 'visible' : 'hidden'));
+    listen(this.win, 'online', () => {
+      if (doc.visibilityState === 'visible' && doc.body.dataset.peopleChecking) this.peopleSessionChanged('visible');
+    });
     listen(doc, 'pointerdown', event => { this.by = 'pointer'; this.pressed = event.target; }, true);
     listen(doc, 'keydown', event => { if (!MODIFIERS.has(event.key)) this.by = 'keys'; }, true);
     this.heed();
@@ -394,6 +405,31 @@ export class Shell {
   // mounted it. Standalone pages may have no outline at all.
   get outline() { return [...this.listeners].find(owner => typeof owner.topicsFor === 'function') ?? null; }
   route() { try { return parseRoute(new URL(this.win.location.href)); } catch { return null; } }
+  get peopleFenced() {
+    const data = this.doc?.body?.dataset;
+    return Boolean(data?.peopleSession || data?.peopleChecking);
+  }
+  watchPeopleSession(changed) {
+    this.people = true;
+    this.peopleChanged = changed;
+  }
+  peopleSessionChanged(trigger = 'changed') {
+    if (!this.people) return;
+    if (this.peopleChanged) { this.peopleChanged(trigger); return; }
+    // The new run has no session observer yet. Retained rails still belong
+    // to the old run, so conceal them before reopening under the current cookie.
+    this.doc.body.dataset.peopleChecking = 'true';
+    this.doc.title = 'Theseus';
+    if (trigger !== 'hidden') this.win.location.reload();
+  }
+  pausePeopleMoves() {
+    this.peopleMoveEpoch++;
+    this.dropOpening();
+    const owed = this.owed;
+    this.owed = null;
+    owed?.resolve?.(false);
+    this.places?.restore(this.placeOfRun);
+  }
   get restoringHistory() { return this.places?.restoring != null; }
   // While a move or a history correction is under way, choices wait on the
   // current run, as they do while a new run is starting.
@@ -405,6 +441,7 @@ export class Shell {
   go(target, still = () => true, title) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
+    if (this.peopleFenced) return true;
     if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
     if (this.checkingBuild || this.restoringHistory || !this.handles) { this.owe({ go: target, still, title }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
@@ -436,10 +473,12 @@ export class Shell {
     return true;
   }
   async checkMove(way) {
+    const epoch = this.peopleMoveEpoch;
     this.checkingBuild = true;
     this.prepareOpening(way);
     const build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); });
     this.checkingBuild = false;
+    if (this.peopleFenced || epoch !== this.peopleMoveEpoch) { this.stay(way); return; }
     // The latest choice takes its own guard before any module or document
     // load. A newer history entry already owns the address.
     if (this.owed) {
@@ -451,7 +490,7 @@ export class Shell {
   prepareOpening(way) {
     const topicId = openingTopic(way.target), previous = this.handles?.bootstrap;
     const token = this.handles?.api?.token;
-    if (way.writing || !topicId || !token || previous?.build !== this.build || !supportsAdmission(previous)) return;
+    if (this.peopleFenced || way.writing || !topicId || !token || previous?.build !== this.build || !supportsAdmission(previous)) return;
     const api = new Api(token), cancel = new AbortController();
     const options = { signal: cancel.signal };
     this.opening = {
@@ -498,10 +537,13 @@ export class Shell {
     status.hidden = !waiting;
   }
   async waitForBuild(interrupted = () => this.reconnecting(true)) {
-    let build = await this.served();
-    for (let delay = 250; build === undefined; delay = Math.min(delay * 2, 4000)) {
+    const epoch = this.peopleMoveEpoch;
+    const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch;
+    let build = current() ? await this.served() : null;
+    for (let delay = 250; current() && build === undefined; delay = Math.min(delay * 2, 4000)) {
       interrupted();
       await this.pause(delay);
+      if (!current()) break;
       build = await this.served();
     }
     this.reconnecting(false);
@@ -523,6 +565,7 @@ export class Shell {
   // throw, what the guard cleared has changed, and the page stays and says why
   // (page.refused), or on another build says Theseus updated (updated).
   decide(way, build) {
+    if (this.peopleFenced) { this.stay(way); return; }
     let why = null;
     try {
       if (!way.still()) { this.stay(way); return; }
@@ -566,6 +609,7 @@ export class Shell {
   // through the page's own guard, as a link on the page goes. Chosen while a
   // run is on its way, it waits for that run; with no feed page, it loads.
   open(target, title) {
+    if (this.peopleFenced) return Promise.resolve(false);
     if (this.page && this.handles && !this.moving && !this.restoringHistory) return Promise.resolve(this.page.open(target, title));
     if (!this.between) { this.leave(routeHref(target)); return Promise.resolve(false); }
     return new Promise(resolve => this.owe({ open: target, title, resolve }));
@@ -585,6 +629,7 @@ export class Shell {
   // for leaves the page up, and the page reads again as soon as it is seen to
   // stay (heed).
   leave(href = null) {
+    if (this.peopleFenced) return;
     this.dropOpening();
     if (!this.guards.some(holds => holds())) { this.reads.depart(); this.leaving = true; }
     if (href === null) this.win.location.reload(); else this.win.location.assign(href);
@@ -621,6 +666,7 @@ export class Shell {
   }
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
+    if (this.peopleFenced) { owed.resolve?.(false); return; }
     if (owed.go) { this.go(owed.go, owed.still, owed.title); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
@@ -638,6 +684,7 @@ export class Shell {
     this.cameBack();
     const said = this.places.popped(event.state), to = this.route();
     if (said.ignore) { this.settleOwed(); return; }
+    if (this.peopleFenced) { this.places.restore(this.placeOfRun); return; }
     if (said.load || !isPlace(to) || !this.installed || !this.feed) { this.leave(); return; }
     if (this.between) { this.owe({ pop: true, index: said.to }); return; }
     if (this.at === routeKey(to)) { this.placeOfRun = said.to; return; }
@@ -656,6 +703,7 @@ export class Shell {
   // are put back as index.html drew them; a fresh run reads the new place.
   move(cached) {
     this.moving = true;
+    this.peopleChanged = null;
     const page = this.page, scope = this.scope;
     this.page = null; this.handles = null;
     // The place the address now names, so a back before the next run is up is measured from it.

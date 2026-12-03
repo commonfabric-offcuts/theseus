@@ -187,6 +187,26 @@ dialog.composer-home[open]:not(.notebook-mode){
 }
 @keyframes sheet-say-saving{to{max-width:30rem}}
 @keyframes sheet-pulse{50%{opacity:.35}}
+
+/* The signed-out feed keeps the full device-save status, even between two rails. */
+@media (min-width:761px) {
+  body[data-people-session="signed-out"] dialog.composer-home:not([open]):not(.notebook-mode) {
+    container: signed-out-composer / inline-size;
+  }
+  @container signed-out-composer (max-width:54rem) {
+    #inline-composer:has(#inline-save-state[data-save=device]) {
+      grid-template-areas:
+        "kinds who to to close"
+        "status status status status status"
+        "notice notice notice notice notice"
+        "panel panel panel panel panel"
+        "strip strip strip strip strip"
+        "field field field field field"
+        "plus review act act act";
+    }
+  }
+}
+
 /* The phone pencil's tiles sit below its header. Reader panels keep their
    keyboard-height layout; Notebook has its own sheet. */
 @media(max-width:760px){

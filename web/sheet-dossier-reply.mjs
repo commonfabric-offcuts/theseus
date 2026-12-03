@@ -194,7 +194,9 @@ export class SheetDossierReply {
     this.field.hidden = !related;
     this.field.readOnly = !active;
     this.sendButton.hidden = this.plus.hidden = !writable || Boolean(pending && !busy);
-    this.sendButton.disabled = !active || state.sendDisabled;
+    const signedOut = Boolean(editor?.peopleSignedOut || this.api.signedOut);
+    this.sendButton.disabled = !active || state.sendDisabled || signedOut;
+    if (this.sendButton.firstChild) this.sendButton.firstChild.nodeValue = signedOut ? 'Sign in to send ' : 'Send reply ';
     this.plus.disabled = !active || state.addDisabled;
     this.addImage.hidden = Boolean(editor?.imageReservation);
     this.addImage.disabled = this.chooseImage.disabled = this.plus.disabled;
@@ -425,7 +427,7 @@ export class SheetDossierReply {
   async send() {
     const choice = this.choice;
     this.paint();
-    if (!choice || this.choice !== choice || !this.current() || this.sendButton.disabled) return;
+    if (!choice || this.choice !== choice || !this.current() || this.api.signedOut || this.sendButton.disabled) return;
     const { editor, presentation, registry } = choice;
     this.field.focus({ preventScroll: true });
     choice.busy = true;

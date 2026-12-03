@@ -1,12 +1,7 @@
+import { safeDestination, signalPeopleSession } from './people-session-change.mjs';
+export { safeDestination } from './people-session-change.mjs';
+
 const BUTTON_AGE = 240_000;
-export function safeDestination(value) {
-  if (typeof value !== 'string' || !value.startsWith('/?') || value.length > 256) return '/';
-  const query = new URLSearchParams(value.slice(2));
-  const topic = query.get('topic'), message = query.get('message');
-  if (!/^t-[0-9a-f]{32}$/.test(topic) || (message !== null && !/^m-[0-9a-f]{32}$/.test(message))
-      || [...query].length !== (message === null ? 1 : 2) || query.getAll('topic').length !== 1) return '/';
-  return `/?topic=${topic}${message === null ? '' : `&message=${message}`}`;
-}
 
 const decode = value => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), letter => letter.charCodeAt(0));
 const encode = bytes => btoa(Array.from(new Uint8Array(bytes), byte => String.fromCharCode(byte)).join(''))
@@ -146,6 +141,7 @@ export function mountPasskeyPage(doc, win) {
       } else {
         const answer = await post(kind, 'verify', { challenge_ticket: ticket, credential: encoded, return: destination });
         leaving = true;
+        signalPeopleSession(win);
         win.location.replace(safeDestination(answer.location));
       }
     } catch (error) {

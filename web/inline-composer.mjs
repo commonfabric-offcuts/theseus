@@ -694,7 +694,7 @@ export class InlineComposer {
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ? null : this.callbacks.savedAt(editor));
     this.$('retry').textContent = 'Retry access';
     this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking || !(this.presentation.availabilityUnconfirmed || editor.unavailable));
-    this.$('send').disabled = state.sendDisabled;
+    this.$('send').disabled = state.sendDisabled || editor.peopleSignedOut === true;
     this.$('recipient-input').disabled = state.readOnly;
     this.paintChoice(state.readOnly);
     this.$('add-image').hidden = Boolean(editor.imageReservation); this.$('add-image').disabled = state.addDisabled;
@@ -707,6 +707,7 @@ export class InlineComposer {
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);
     this.paintKind?.();
+    if (editor.peopleSignedOut) this.$('send').querySelector('.send-word').textContent = 'Sign in to send';
   }
   async paste(event) {
     const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
@@ -754,7 +755,7 @@ export class InlineComposer {
   }
   async send() {
     const p = this.presentation, editor = this.editor, opening = this.opening;
-    if (this.mode === 'search' || !this.admits(p, editor) || this.state().sendDisabled) return;
+    if (this.mode === 'search' || editor?.peopleSignedOut || !this.admits(p, editor) || this.state().sendDisabled) return;
     if (this.mode === 'conversation') return this.sendToConversation(p, editor);
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).

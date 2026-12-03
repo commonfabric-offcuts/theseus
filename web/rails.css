@@ -451,3 +451,46 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
   .rail-foot > .person-account { grid-column: 1 / -1; min-width: 0; }
   .person-account-menu { inset-inline: 0; width: auto; min-width: 0; max-width: none; }
 }
+#people-signed-out {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem .9rem;
+  padding: .7rem .85rem;
+  margin-bottom: 1rem;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: .7rem;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: .9rem;
+}
+#people-signed-out > p:first-child { flex: 1 1 18rem; }
+#people-signed-out button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  min-height: 3rem;
+  border: 0;
+  border-radius: .7rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  white-space: normal;
+}
+#people-signed-out button:hover { filter: brightness(1.08); }
+#people-signed-out button svg { flex: none; }
+body[data-people-session] #things > :is(.things-read-status, .things-read-retry) { display: none; }
+.people-signed-out-error { flex-basis: 100%; color: var(--alert); }
+body[data-people-history="suspended"],
+body[data-people-checking] { display: none !important; }
+body[data-people-session="other-person"] .workspace-layout #main {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+body[data-people-session="other-person"] .workspace-layout > :not(#main),
+body[data-people-session="other-person"] #main > :not(#people-signed-out),
+body[data-people-session="other-person"] > :not(.workspace-layout) { display: none !important; }
