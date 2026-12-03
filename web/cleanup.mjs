@@ -14,8 +14,9 @@ const pair = a => a && typeof a.authority_id === 'string' && a.authority_id && t
   ? { authority_id: a.authority_id, authority_epoch: a.authority_epoch } : null;
 const fields = ['body', 'attachments', 'quotes', 'addressees', 'intent', 'whisper', 'reply_to', 'exchange_id', 'caret'];
 const recognizedDraft = (draft, note = false) => {
-  const allowed = note ? ['body', 'caret', 'attachments', 'quotes', 'addressees'] : [...fields, 'generation'];
+  const allowed = note ? ['body', 'caret', 'attachments', 'quotes', 'addressees'] : [...fields, 'generation', 'reply_through'];
   return draft && Object.keys(draft).every(key => [...allowed, 'id', 'revision', 'source_ref'].includes(key)) &&
+    (!Object.hasOwn(draft, 'reply_through') || Number.isSafeInteger(draft.reply_through) && draft.reply_through >= 0) &&
     (!Object.hasOwn(draft, 'intent') || [null, 'ask', 'tell'].includes(draft.intent)) &&
     (!Object.hasOwn(draft, 'whisper') || [null, true, false].includes(draft.whisper)) &&
     ['attachments', 'quotes', 'addressees'].every(key => !Object.hasOwn(draft, key) ||
@@ -291,6 +292,7 @@ export class RecoveryCleanup {
   async confirm(row, context) {
     if (this.stopped() || context.instanceId !== this.bootstrap.instance_id || context.actor !== this.bootstrap.actor || !eligible(row, context)) return false;
     const s = row.snapshot, authority = pair(s.activeAuthority), note = context.kind === 'note';
+    const visible = !note && context.sourceRef.kind === 'message' && Number.isSafeInteger(s.draft.reply_through);
     const read = fn => this.read(fn, true);
     const validBootstrap = b => !b?.error && b?.actor === context.actor && b.instance_id === context.instanceId &&
       same(pair(b.authority), authority) && same(pair(this.runtime.current), authority);
@@ -302,7 +304,8 @@ export class RecoveryCleanup {
       ...(note ? {} : { generation: s.draft.generation }) };
     if (state?.error || state?.instance_id !== context.instanceId || !same(state.source_ref, s.sourceRef) ||
         !same(state.destination, { topic_id: context.topicId ?? null }) || state.source_available !== true ||
-        !note && state.destination_available !== true || !remote || !same(withoutCaret(remote), withoutCaret(expected))) return false;
+        !note && state.destination_available !== true || !remote || !same(withoutCaret(remote), withoutCaret(expected)) ||
+        visible && state.submissions?.reply_through !== s.draft.reply_through) return false;
     if (note && s.submissions.length) return false;
     const operations = new Map(), submissions = new Map(); let reads = 0;
     const exact = async (name, id) => {
@@ -327,6 +330,10 @@ export class RecoveryCleanup {
         const result = note ? { note_id: ticket.draft.id, note_revision: ticket.draft.revision + 1 }
           : { draft_id: ticket.draft.id, draft_revision: ticket.draft.revision + 1, generation: ticket.draft.generation };
         if (ticket.key !== s.key || !same(ticket.sourceRef, s.sourceRef) || !same(e, envelope) || !same(r.result, result)) return false;
+      } else if (e.kind === 'submission.keep_discarded_reply') {
+        if (!visible || !e.operation_id.startsWith(`discarded:${r.result?.submission_id}:`) ||
+            e.args.submission_id !== r.result?.submission_id || !same(e.args.writing?.source_ref, s.sourceRef) ||
+            !Number.isSafeInteger(e.expected.reply_through) || e.expected.reply_through >= s.draft.reply_through) return false;
       } else if (!s.submissions.some(item => entry.submissionId === item.id &&
           (e.operation_id === item.prepareOperationId || e.operation_id === item.sendOperationId))) return false;
       const actual = await exact('operation', e.operation_id);
@@ -338,10 +345,15 @@ export class RecoveryCleanup {
       if (submissions.has(item.id) || !same(item.sourceRef, s.sourceRef) || item.topicId !== context.topicId) return false;
       const prepare = operations.get(item.prepareOperationId), send = operations.get(item.sendOperationId);
       const expected = { draft_revision: item.snapshot.revision, authority };
+      const visibleItem = Number.isSafeInteger(item.snapshot.reply_through);
       if (typeof item.replyArchiveConfirmed === 'boolean') expected.reply_archive_confirmed = item.replyArchiveConfirmed;
       const prepareEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.prepareOperationId, kind: 'submission.prepare',
         target: { topic_id: context.topicId }, expected,
         args: { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId } };
+      if (visibleItem) {
+        expected.reply_through = item.snapshot.reply_through;
+        prepareEnvelope.args.visible_reply = { source_ref: item.sourceRef, ...writing(item.snapshot) };
+      }
       const sendEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.sendOperationId,
         kind: 'message.send', target: { topic_id: context.topicId },
         expected: { authority }, args: { submission_id: item.id } };
@@ -349,12 +361,15 @@ export class RecoveryCleanup {
       if (!prepare || !send || !same(prepare.envelope, prepareEnvelope) || !same(send.envelope, sendEnvelope) ||
           !same(prepare.receipt, item.prepareReceipt) || !same(send.receipt, item.receipt) ||
           preparation?.submission_id !== item.id || preparation.send_operation_id !== item.sendOperationId ||
-          preparation.draft_id !== item.snapshot.id || preparation.draft_revision !== item.snapshot.revision ||
-          preparation.next_draft?.id !== item.snapshot.id || preparation.next_draft.revision !== item.snapshot.revision + 1 ||
+          (visibleItem ? !visible || preparation.next_draft?.reply_through !== preparation.seq ||
+            preparation.seq <= item.snapshot.reply_through || typeof preparation.draft_generation !== 'string'
+            : preparation.draft_id !== item.snapshot.id || preparation.draft_revision !== item.snapshot.revision) ||
+          preparation.next_draft?.id !== preparation.draft_id || preparation.next_draft.revision !== preparation.draft_revision + 1 ||
           typeof preparation.next_draft.generation !== 'string' || item.receipt.result?.submission_id !== item.id) return false;
       const detail = await exact('submission', item.id);
       const expectedDetail = { ...writing(item.snapshot), source_ref: item.sourceRef, id: item.id, topic_id: item.topicId,
-        draft_id: item.snapshot.id, draft_revision: item.snapshot.revision, draft_generation: item.snapshot.generation,
+        draft_id: preparation.draft_id, draft_revision: preparation.draft_revision,
+        draft_generation: visibleItem ? preparation.draft_generation : item.snapshot.generation,
         prepare_operation_id: item.prepareOperationId, send_operation_id: item.sendOperationId, authority,
         instance_id: context.instanceId, send_receipt: item.receipt };
       if (!same(detail, expectedDetail)) return false;
@@ -367,7 +382,8 @@ export class RecoveryCleanup {
         receipt.result?.[note ? 'note_revision' : 'draft_revision'] === s.draft.revision &&
         same(withoutCaret(writing(ticket.draft, note)), withoutCaret(writing(s.draft, note)))) &&
         !s.submissions.some(item => same(item.prepareReceipt.result.next_draft,
-          { id: s.draft.id, revision: s.draft.revision, generation: s.draft.generation }) &&
+          { id: s.draft.id, revision: s.draft.revision, generation: s.draft.generation,
+            ...(visible ? { reply_through: s.draft.reply_through } : {}) }) &&
           same(withoutCaret(writing(s.draft)), { body: '', attachments: [], quotes: [], addressees: [] }))) return false;
     const last = await read(options => this.api.bootstrap(options));
     return !this.stopped() && validBootstrap(last) && same(pair(first.authority), pair(last.authority));

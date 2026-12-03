@@ -75,7 +75,7 @@ import { Attention } from './attention.mjs';
 import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicSettings } from './topic-settings.mjs';
-import { repaintTimes, watchDays } from './times.mjs';
+import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
 import { rememberActorHistory, rememberActorStatus, retiredName } from './retired-actors.mjs';
 import { NotebookCreate } from './notebook-create.mjs';
@@ -245,7 +245,8 @@ const reviewState = editor => {
   const retained = !editor.uploadOpaque && Array.isArray(editor.uploadState?.entries) && editor.uploadState.entries.some(entry => entry && (!entry.selected && entry.bytes_ref ||
     Array.isArray(entry.attempts) && entry.attempts.some(attempt => !attempt.detached && !attempt.receipt && attempt.publish_response?.recorded !== true &&
       !(attempt.begin_response?.recorded === true && attempt.begin_response.status === 'rejected'))));
-  const recovery = editor.authorityRecovery || editor.conflict || editor.uploadOpaque || editor.imageStorageError || editor.recoveryDiscovery || editor.cleanupError || unsettled || retained;
+  const recovery = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) || editor.uploadOpaque ||
+    editor.imageStorageError || editor.recoveryDiscovery || editor.cleanupError || unsettled || retained;
   return { hidden: !recovery, text: 'Check recovery', title: recovery ? 'Check saved writing and connection recovery' : '' };
 };
 const paintVersionButton = (button, editor) => {
@@ -262,16 +263,59 @@ closeOnOutsideClick(review, closeReview, window);
 review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
   comparison = null; const serial = ++reviewSerial;
+  review.classList.remove('reply-draft-history');
   reviewOpener = opener ?? document.activeElement;
   $('review-title').textContent = title; $('review-content').replaceChildren(); reviewStatus('');
   $('review-save').hidden = true; $('review-save').disabled = true;
   $('review-retry').hidden = true; $('review-retry').disabled = false;
+  $('review-keep').hidden = false;
   if (!review.open) review.showModal(); $('review-title').focus(); return serial;
 }
 function version(label, writing, detail = '') {
   const section = node('section'); section.append(node('h3', label));
   if (detail) section.append(node('p', detail, 'muted'));
   section.append(node('pre', writing ?? 'No saved version here')); return section;
+}
+async function showReplyDraftHistory(item, presentation, opener) {
+  const serial = beginReview('Discarded reply drafts', opener);
+  review.classList.add('reply-draft-history');
+  $('review-keep').hidden = true;
+  const owner = registry;
+  const current = () => registry === owner && !owner.disposed && serial === reviewSerial && review.open;
+  const source_ref = { kind: 'message', id: item.id };
+  const topic_id = presentation?.editors.reply?.context.topicId ?? item.topic_id;
+  const host = $('review-content');
+  async function draw(cursor) {
+    const page = validate(await foregroundRead(owner.cleanup,
+      options => api.view('reply_draft_history', { source_ref, topic_id, cursor, limit: 10 }, options), current));
+    if (!current()) return;
+    if (page.source_ref?.id !== item.id || page.topic_id !== topic_id || !Array.isArray(page.items))
+      throw Error('This history belongs to a different reply.');
+    for (const { versions, replaced_by: sent } of page.items) {
+      for (const draft of versions) {
+        const section = node('section');
+        const context = node('p', draft.saved ? 'Saved draft' : 'Unsaved words', 'muted');
+        const link = node('a', 'your reply');
+        link.href = messageLink(sent.topic_id, sent.id);
+        link.addEventListener('click', closeReview);
+        context.append(' · replaced by ', link, ' at ', timeNode(sent.sent_ms, document));
+        section.append(context, node('pre', draft.body));
+        for (const attachment of draft.attachments) {
+          section.append(node('p', attachment.name ?? attachment.id, 'muted'));
+        }
+        host.append(section);
+      }
+    }
+    if (page.next_cursor !== null) {
+      const more = button('Show more', async () => {
+        more.disabled = true;
+        try { await draw(page.next_cursor); more.remove(); }
+        finally { more.disabled = false; }
+      });
+      host.append(more);
+    }
+  }
+  await draw(0);
 }
 function imageSummary(editor, refs = editor.draft.attachments) {
   const names = refs.map(r => r.name ?? editor.uploadState?.entries.find(e => e.ready_descriptor?.media_id === r.id)?.file?.name ?? r.id);
@@ -351,7 +395,7 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
         if (current() && result?.status === 'committed') closeReview();
       } catch (error) { if (current()) { reviewStatus(error.message); $('review-retry').hidden = false; } }
     }));
-  } else if (editor.conflict) reviewStatus(remote === undefined ? 'The saved version could not be read. Retry; sending remains blocked and your writing is kept.' : 'Both versions are kept. Copy what you need; this comparison does not overwrite either version.');
+  } else if (editor.conflict) reviewStatus(remote === undefined ? 'The saved version could not be read. Your writing is kept.' : 'Both versions are kept. Copy what you need.');
   comparison = { editor, presentation, localVersion, retry, authority: JSON.stringify(editor.authorityRecovery) };
   const list = node('div'); $('review-content').append(list);
   // A page the registry applied is drawn even when settling its image copies
@@ -745,6 +789,7 @@ async function showPending(key, opener) {
 // The registry tells the page of every change. The Review buttons are drawn
 // again from the registry; the rest is painted only for writing it holds, so a
 // notice about writing it no longer holds changes nothing else.
+const checkedReplacedReplies = new WeakSet();
 function changed(editor) {
   paintReview();
   if (registry.sessions.get(editor.key)?.editor !== editor) return;
@@ -758,6 +803,17 @@ function changed(editor) {
   invalidateComparison(editor);
   // The hosted Conversation reply can belong to a different topic than this page.
   if (editor.context.topicId !== topic?.id) return;
+  const session = registry.sessionFor(editor);
+  if (freshness && editor.visibleReply && !session.sends.size) {
+    const replaced = editor.submissions.find(item => !checkedReplacedReplies.has(item) &&
+      item.receipt?.error?.code === 'REPLY_ALREADY_PREPARED');
+    const settled = session.sharedRefreshDue && session.sharedReplyFence();
+    if (replaced || settled) {
+      if (replaced) checkedReplacedReplies.add(replaced);
+      session.sharedRefreshDue = false;
+      freshness.invalidate(`yours:${editor.sourceRef.id}`, 0, true); freshness.request();
+    }
+  }
   const version = registry.localTopicVersion(editor);
   if (version > localEffectVersion) {
     releaseTopArrivals();
@@ -3229,6 +3285,12 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   const move = item.stack_position?.can_move || item.dossier?.can_move
     ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
   const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
+  const replyTopic = presentation?.editors?.reply?.context?.topicId ?? item.topic_id;
+  if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
+      (item.yours?.discarded_reply_topics?.includes(replyTopic) || presentation?.replyDraftHistory)) {
+    items.push({ label: 'Discarded reply drafts', glyph: 'draft',
+      act: () => run(() => showReplyDraftHistory(item, presentation, anchor)) });
+  }
   if (!remote && available && !ended && anchor && stackFeed && bootstrap.actor_kind === 'human' &&
       item.topic_id === topic?.id && (item.stack_position?.root_id ?? item.dossier?.root_id) === item.id &&
       !item.acts?.trashed && !item.removal && !item.withheld) {
@@ -4542,7 +4604,11 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
         if (key.startsWith('yours:') && done !== false && current()) {
           const result = await registry.refreshSharedReply(key.slice(6), read, current);
           if (result === false) return false;
-          if (result?.retired && current()) cardReplies?.sharedSent(result.presentation);
+          if (result?.retired && current()) {
+            if (result.reader && registry.current === result.presentation && reader.mode === 'reply') {
+              reader.drawEditor(); reader.paintStatus(); reader.paintImages();
+            } else if (!result.reader) cardReplies?.sharedSent(result.presentation);
+          }
         }
         if (key === 'dossier_move' && done !== false && current() && registry.current?.source?.source_ref?.kind === 'message') {
           const p = registry.current, source = checkedView(await read('source', p.source.source_ref), bootstrap.instance_id);

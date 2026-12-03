@@ -83,6 +83,12 @@ export class Editor {
   }
 
   get dirty() { return this.localVersion > this.ackVersion; }
+  get visibleReply() {
+    return this.context.kind === 'reply' && this.sourceRef.kind === 'message' && Number.isSafeInteger(this.draft.reply_through);
+  }
+  get sendConflict() {
+    return this.conflict && !(this.visibleReply && this.conflict.error?.code === 'REVISION_CONFLICT');
+  }
   get canNavigateAfterSend() {
     const latest = this.submissions.at(-1);
     return Boolean(latest && !latest.detached && latest.preparationConfirmed === true);
@@ -190,7 +196,7 @@ export class Editor {
     if (active) return active;
     const barrier = imageBarrier(this);
     if (barrier) throw new Error(barrier);
-    if (!this.draft.generation || this.conflict) throw new Error('Resolve the draft before preparing a send.');
+    if (!this.draft.generation || this.sendConflict) throw new Error('Resolve the draft before preparing a send.');
     // A message to someone says whether it asks or tells. Core takes a
     // person's that says neither as a tell, but the page says it for them
     // anyway, so the frozen act names its intent: a tell, unless they chose Ask.
@@ -229,11 +235,14 @@ export class Editor {
         this.draft.id = item.snapshot.id;
         this.draft.revision = item.snapshot.revision;
         this.draft.generation = item.snapshot.generation;
+        if (Number.isSafeInteger(item.snapshot.reply_through)) this.draft.reply_through = item.snapshot.reply_through;
       }
       return true;
     }
     const next = receipt.result?.next_draft;
     if (receipt.status !== 'committed' || receipt.result?.submission_id !== item.id || receipt.result?.send_operation_id !== item.sendOperationId || !next?.id || !next.generation || !Number.isInteger(next.revision)) return false;
+    if (Number.isSafeInteger(item.snapshot.reply_through) && (!Number.isSafeInteger(next.reply_through) ||
+        next.reply_through !== receipt.result.seq || next.reply_through <= item.snapshot.reply_through)) return false;
     item.preparationConfirmed = true;
     item.blocked = null;
     item.status = 'prepared';
@@ -243,6 +252,10 @@ export class Editor {
       this.draft.id = next.id;
       this.draft.revision = next.revision;
       this.draft.generation = next.generation;
+      if (Number.isSafeInteger(next.reply_through)) {
+        this.draft.reply_through = next.reply_through;
+        if (this.conflict?.error?.code === 'REVISION_CONFLICT') this.conflict = null;
+      }
       this.follow();
     }
     return true;
@@ -296,7 +309,8 @@ export function restoreEditor(context, serverDraft, journal) {
     if (serverDraft && editor.draft.generation && !(journal.conflict && !Object.hasOwn(journal.conflict, 'remote')) &&
         (serverDraft.generation !== editor.draft.generation || serverDraft.revision !== editor.draft.revision ||
          journal.format === 2 && editor.submissions.some(item => refusedAtDraft(item, serverDraft)))) {
-      editor.conflict = { remote: copy(serverDraft), attempted: copy(editor.draft) };
+      editor.conflict = { remote: copy(serverDraft), attempted: copy(editor.draft),
+        ...(editor.visibleReply ? { error: { code: 'REVISION_CONFLICT' } } : {}) };
     }
   }
   editor.validateComposition();

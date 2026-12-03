@@ -18,7 +18,8 @@ export function writingState(editor, { active = true, writable = active, note = 
     message: barrier || (status ? status(editor) : editor.journalError ? 'Recovery copy unavailable — keep this page open'
       : editor.conflict ? 'Not saved — another version needs review' : editor.dirty ? 'Not yet saved to AIM' : 'Saved to AIM'),
     sign: barrier || !status ? '' : sign?.(editor) ?? '',
-    sendDisabled: Boolean(!active || barrier || editor.adopting || editor.unavailable || editor.authorityRecovery || editor.conflict ||
+    sendDisabled: Boolean(!active || barrier || editor.adopting || editor.unavailable || editor.authorityRecovery ||
+      (editor.sendConflict ?? editor.conflict) ||
       (!note && (preparing || !editor.context.topicId || !written(editor.draft)))),
     addDisabled: Boolean(!active || readOnly || editor.uploadOpaque || editor.unavailable || editor.authorityRecovery ||
       editor.uploadState?.entries.some(e => e.selected && e.owner.id === editor.clientCycleId && e.origin === 'retained-ref' && !e.ready_descriptor)),

@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['tests/fixtures/ui_http.py', '--freshness']);
+const { control, exit, errors } = fixtureControl(fixture);
+const browsers = [];
+
+function writeReceipt(page, kind, words) {
+  return page.waitForResponse(response => {
+    try {
+      const request = response.request().postDataJSON();
+      return request?.kind === kind && (words === undefined || request.args?.body === words);
+    } catch {
+      return false;
+    }
+  }).then(response => response.json());
+}
+
+try {
+  const facts = await control({ method: 'ready' });
+  const core = (name, args) => control({ method: 'agent_view', actor: facts.actor, name, args });
+  const source = async label => {
+    const result = await control({ method: 'agent_message', sender: 'person', whole_topic: true,
+      body: label, operation_id: label });
+    assert.equal(result.status, 'committed');
+    return result.result.message_id;
+  };
+  const first = await source('Phone wins after a save conflict');
+  const second = await source('Desktop wins before autosave');
+  const separate = await source('A separate reply');
+  const readerSource = await source('An open Reader reply');
+  const desktopBrowser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browsers.push(desktopBrowser);
+  const phoneBrowser = await webkit.launch();
+  browsers.push(phoneBrowser);
+
+  const open = async (browser, width) => {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 760 });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(facts.origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    return page;
+  };
+  const desktop = await open(desktopBrowser, 1280), phone = await open(phoneBrowser, 390);
+  const field = (page, id) => page.locator(`#reply-${id}-writing-body`);
+  const openReply = async (page, id) => {
+    await page.locator(`#messages [data-id="${id}"] > .message-preview`).click();
+    await field(page, id).waitFor();
+  };
+  const save = async (page, id, words, status, code) => {
+    const receipt = writeReceipt(page, 'draft.save', words);
+    await field(page, id).fill(words);
+    const result = await receipt;
+    assert.equal(result.status, status, JSON.stringify(result));
+    if (code) assert.equal(result.error?.code, code);
+  };
+  const viewArgs = id => ({ source_ref: { kind: 'message', id }, topic_id: 't1' });
+  const history = async id => {
+    const page = await core('reply_draft_history', viewArgs(id));
+    assert.ok(Array.isArray(page.items), JSON.stringify(page));
+    return page.items.flatMap(item => item.versions.map(version => version.body));
+  };
+  const send = async (page, id, words) => {
+    const receipt = writeReceipt(page, 'message.send');
+    await page.locator(`#reply-${id}-send`).click();
+    const result = await receipt;
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    const answer = await core('source', { kind: 'message', id: result.result.message_id });
+    assert.equal(answer.body, words);
+    assert.equal(answer.reply_to, id);
+  };
+
+  await openReply(desktop, separate);
+  await save(desktop, separate, 'This writing belongs to another reply.', 'committed');
+  await Promise.all([openReply(desktop, first), openReply(phone, first)]);
+  await save(desktop, first, 'These desktop words are kept.', 'committed');
+  await save(phone, first, 'Send the words shown on the phone.', 'rejected', 'REVISION_CONFLICT');
+  await send(phone, first, 'Send the words shown on the phone.');
+  await field(desktop, first).waitFor({ state: 'hidden' });
+  assert.deepEqual(await history(first), ['These desktop words are kept.']);
+  assert.equal((await core('editor_state', viewArgs(separate))).draft.body, 'This writing belongs to another reply.');
+  console.log('Phone sent its conflicted writing. Desktop cleared and the other reply stayed intact.');
+
+  await Promise.all([openReply(desktop, second), openReply(phone, second)]);
+  await save(phone, second, 'This was saved on the phone.', 'committed');
+  const phoneWords = 'These words were only on the phone.';
+  await phone.route('**/*', route => {
+    const request = route.request();
+    if (request.method() === 'POST' && request.postData()?.includes(phoneWords) && request.postData()?.includes('"draft.save"')) {
+      return route.abort();
+    }
+    return route.fallback();
+  });
+  await field(phone, second).fill(phoneWords);
+  const desktopWords = 'Send straight from the desktop field.';
+  const seenSaves = [];
+  desktop.on('request', request => {
+    if (request.method() === 'POST' && request.postData()?.includes(desktopWords) && request.postData()?.includes('"draft.save"')) seenSaves.push(request);
+  });
+  await field(desktop, second).fill(desktopWords);
+  await send(desktop, second, desktopWords);
+  assert.equal(seenSaves.length, 0, 'The desktop did not need to autosave first');
+  await field(phone, second).waitFor({ state: 'hidden' });
+  assert.deepEqual(new Set(await history(second)), new Set(['This was saved on the phone.', phoneWords]));
+  for (const id of [first, second]) {
+    const page = await core('submissions', viewArgs(id));
+    assert.equal(page.items.length, 1);
+    assert.equal(page.items[0].send_status, 'committed');
+  }
+  console.log('Desktop sent before autosave. Phone cleared and both discarded versions survived.');
+
+  await phone.goto(facts.origin + '/?topic=t1&message=' + readerSource);
+  const readerField = phone.locator('#reader[open] #writing-body');
+  await readerField.waitFor();
+  await openReply(desktop, readerSource);
+  const keptReader = writeReceipt(phone, 'draft.save', 'Words from the open Reader');
+  await readerField.fill('Words from the open Reader');
+  assert.equal((await keptReader).status, 'committed');
+  await field(desktop, readerSource).fill('The desktop sends while Reader is open.');
+  await send(desktop, readerSource, 'The desktop sends while Reader is open.');
+  await phone.waitForFunction(() => document.querySelector('#reader[open] #writing-body')?.value === '');
+  assert.deepEqual(await history(readerSource), ['Words from the open Reader']);
+
+  const previews = process.env.AIM_PREVIEWS;
+  if (previews) await mkdir(previews, { recursive: true });
+  for (const [page, width] of [[desktop, 1280], [phone, 390]]) {
+    await page.goto(facts.origin + '/?topic=t1&message=' + separate);
+    await page.locator('#reader[open] #reader-menu').click();
+    await page.getByRole('menu', { name: 'This message' }).waitFor();
+    assert.equal(await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).count(), 0);
+    await page.goto(facts.origin + '/?topic=t1&message=' + second);
+    const menu = page.locator('#reader[open] #reader-menu');
+    await menu.waitFor();
+    const immediate = await menu.evaluate(button => {
+      button.click();
+      return document.querySelector('[role="menu"]')?.textContent.includes('Discarded reply drafts');
+    });
+    assert.equal(immediate, true, 'The history entry is present on the first frame of the menu');
+    await page.getByRole('menuitem', { name: 'Discarded reply drafts' }).click();
+    const panel = page.getByRole('dialog', { name: 'Discarded reply drafts' });
+    await panel.getByText(phoneWords, { exact: true }).waitFor();
+    await panel.getByText('This was saved on the phone.', { exact: true }).waitFor();
+    await panel.getByText(/Saved draft · replaced by/).waitFor();
+    await panel.getByText(/Unsaved words · replaced by/).waitFor();
+    const [firstLink, secondLink] = await panel.getByRole('link', { name: 'your reply' }).all();
+    assert.equal(await firstLink.getAttribute('href'), await secondLink.getAttribute('href'));
+    const bounds = await panel.boundingBox();
+    assert.ok(bounds.height < 420, `Short history at ${width}px is ${bounds.height}px high`);
+    if (previews) {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: join(previews, `${width}-${colorScheme}.png`), animations: 'disabled' });
+      }
+    }
+  }
+  console.log('Both devices read the discarded words from the source message menu.');
+} finally {
+  await Promise.allSettled(browsers.map(browser => browser.close()));
+  assert.ok(browsers.every(browser => !browser.isConnected()));
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
+  assert.equal(errors(), '');
+}

@@ -90,7 +90,7 @@ export function memoryBackend(writerId = 'fixture-writer', rows = new Map()) {
   };
   return { backend, rows, puts };
 }
-async function fixture(t) {
+async function fixture(t, { legacyReply = false } = {}) {
   const child = spawn('/usr/bin/python3', ['tests/fixtures/ui_http.py'], { cwd: new URL('..', import.meta.url) });
   const waiting = new Map(); let serial = 0, errors = '';
   child.stderr.on('data', bytes => { errors += bytes; });
@@ -99,6 +99,16 @@ async function fixture(t) {
   const control = data => new Promise((resolve, reject) => { const id = ++serial; waiting.set(id, { resolve, reject }); child.stdin.write(JSON.stringify({ ...data, id }) + '\n'); });
   const facts = await control({ method: 'ready' }), calls = [];
   const api = new Api(facts.token, (url, init) => { calls.push({ url, body: init.body }); return fetch(new URL(url, facts.origin), { ...init, headers: { ...init.headers, Origin: facts.origin } }); });
+  if (legacyReply) {
+    // These cases exercise the correction flow on a server that still fences
+    // preparation by the last autosaved revision.
+    const view = api.view.bind(api);
+    api.view = async (name, ...args) => {
+      const answer = await view(name, ...args);
+      if (name === 'editor_state' && answer.submissions) delete answer.submissions.reply_through;
+      return answer;
+    };
+  }
   const { backend, rows, puts } = memoryBackend();
   const journal = new RecoveryJournal(backend, 'fixture-writer'), bootstrap = await api.bootstrap();
   const registry = new EditorRegistry({ api, journal, bootstrap, saveDelayMs: 30000, maxSaveDelayMs: 60000 });
@@ -438,7 +448,7 @@ test('continuation and locked saved-image copies stay recoverable without gating
 for (const restored of [false, true]) test(restored
   ? 'correcting unchanged restored A consumes its visible words and image once'
   : 'correcting exact A reuses its media while B keeps its own cycle and image', async t => {
-  const f = await fixture(t); f.editor.edit({ body: 'A with an image' });
+  const f = await fixture(t, { legacyReply: true }); f.editor.edit({ body: 'A with an image' });
   const idA = await f.u.add(f.image); await f.registry.flush(f.editor);
   const current = f.editor.draft;
   const changed = await f.api.command(f.session.envelope('draft.save', crypto.randomUUID(), { draft_id: current.id }, { draft_revision: current.revision },
@@ -579,7 +589,7 @@ test('X2 Keep current writing rereads the durable candidate and rejects changes 
   await assert.rejects(choosing, /changed|review/i); assert.equal(f.editor.refusedCopyChoices?.size ?? 0, 0);
 });
 for (const failure of ['transport', 'typed-error', 'wrong-scope', 'success', 'confirmed-none']) test(`X4 refused prepare keeps a durable blocking comparison through ${failure} follow-up read`, async t => {
-  const f = await fixture(t); f.editor.edit({ body: 'Frozen A' }); await f.registry.flush(f.editor);
+  const f = await fixture(t, { legacyReply: true }); f.editor.edit({ body: 'Frozen A' }); await f.registry.flush(f.editor);
   const d = copy(f.editor.draft);
   await f.api.command(f.session.envelope('draft.save', crypto.randomUUID(), { draft_id: d.id }, { draft_revision: d.revision },
     { source_ref: f.editor.sourceRef, topic_id: f.editor.context.topicId, generation: d.generation, body: 'Other device writing' }));

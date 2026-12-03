@@ -968,7 +968,8 @@ async function retainedAcknowledgement(t, kind = 'reply', send = false, options 
     return name === 'editor_state' ? { ...answer, draft: null, note: null } : answer;
   };
   editor.edit({ body: 'Exact retained acknowledgement' }); await f.registry.edited(editor);
-  if (send) await f.registry.send(editor, { stay: true }); else await f.registry.flush(editor);
+  await f.registry.flush(editor);
+  if (send) await f.registry.send(editor, { stay: true });
   await cleanupSettled(f, editor); f.transport.view = read;
   const row = await f.journal.own(editor.key); assert.ok(row);
   return { ...f, editor, session, row, read };
@@ -1898,8 +1899,9 @@ test('907 a card send uses its source and leaves another card writing unchanged'
   assert.equal(sent.status, 'confirmed');
   assert.equal(b.editors.reply.draft.body, 'Second reply stays');
   assert.deepEqual(b.editors.reply.draft.caret, { start: 5, end: 5 });
-  const saved = f.calls.find(c => c.envelope?.kind === 'draft.save').envelope;
-  assert.equal(saved.args.source_ref.id, f.facts.sources[1].id);
+  const frozen = f.calls.find(c => c.envelope?.kind === 'submission.prepare').envelope;
+  assert.equal(frozen.args.visible_reply.source_ref.id, f.facts.sources[1].id);
+  assert.equal(f.calls.some(c => c.envelope?.kind === 'draft.save'), false);
 });
 
 test('907 card input stops before a Reader opening keeps it and resumes after a refused open', async t => {
