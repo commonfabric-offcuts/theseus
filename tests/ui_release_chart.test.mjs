@@ -88,6 +88,30 @@ test('version 5 draws the wait and maps both projected marks to their saved pass
   }
 });
 
+test('a person-held forecast has no ETA or gap bar and keeps a quotable wait', () => {
+  const held = { items: [{ number: 1, title: 'Check a phone', size: 'small' }], gap_minutes: 0,
+    waiting_on: 'holding_ask', waiting_for: ['Tony'] };
+  const next = { items: [{ number: 2, title: 'Build a change', size: 'small' }], gap_minutes: 12,
+    waiting_on: 'hands_on' };
+  const data = { ...snapshot(), version: 5, projected_at_ms: deployed + 10 * 60000,
+    projected: [held, next], first_predictions: [], release_predictions: {} };
+  const passage = 'Projected · #1 Check a phone · waiting on Tony';
+  const stands = fence(data).replace('\n```', '\nRelease passages\nRelease 1 · Earlier work\nProjected passages\n' +
+    passage + '\nProjected · #2 Build a change · hands-on work · projected gap 12 min\n```');
+  const cover = coverSheet(chartDocument(), { stands, revision: 4, root_id: 'root', waiting: [] }, { nameOf: id => id });
+  const marks = cover.querySelectorAll('.release-chart-stop').filter(node => node.getAttribute('data-projected') === '0');
+  assert.equal(marks.length, 2);
+  for (const mark of marks) {
+    assert.match(mark.getAttribute('aria-label'), /waiting on Tony$/);
+    assert.doesNotMatch(mark.getAttribute('aria-label'), /about|projected gap/);
+    assert.deepEqual(mark.querySelectorAll('text').map(text => text.textContent), ['#1', 'Waiting']);
+    assert.equal(mark.querySelector('.release-chart-forecast-mark'), null);
+    const { span } = releaseChartQuoteSpan(mark);
+    assert.equal(stands.slice(span.start, span.end), passage);
+  }
+  assert.equal(parseReleaseChart(JSON.stringify({ ...data, projected: [{ ...held, gap_minutes: 10 }] })), null);
+});
+
 test('a cover draws capped values and a median from one inert release snapshot', () => {
   const doc = miniDocument();
   const data = snapshot([row(7, { gap_minutes: 80, lead_minutes: 150, items: [

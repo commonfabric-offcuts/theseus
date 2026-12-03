@@ -65,12 +65,16 @@ if forecast:
                     {'number': 192 + index, 'title': 'Review the field notes', 'size': 'medium'}]}
                     for index in range(forecast_count)])
     DATA['projected'][0]['items'].append({'number': 203, 'title': 'File the summary', 'size': None})
-if mode == 'forecast-waits':
+if mode in ('forecast-waits', 'forecast-person'):
     DATA.update(version=5)
     waits = ('auditor', 'landing_path', 'local_comparison', 'hosted_evidence', 'landing_slot',
              'build', 'holding_ask', 'landing_offer', None, 'auditor')
     for row, waiting_on in zip(DATA['projected'], waits):
         row['waiting_on'] = waiting_on
+if mode == 'forecast-person':
+    DATA['projected'][1].update(gap_minutes=0, waiting_on='holding_ask', waiting_for=['Tony'])
+    DATA['projected'][1]['items'][0]['title'] = 'Check on the phone'
+    DATA['projected'][2]['waiting_on'] = 'hands_on'
 if mode in ('forecast-sparse', 'forecast-sparse-short'):
     DATA['releases'] = DATA['releases'][-1:]
 count = 3000 if scale == 'large' else 2

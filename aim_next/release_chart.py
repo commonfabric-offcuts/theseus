@@ -33,6 +33,7 @@ WAIT_WORDS = {
     'local_comparison': 'waiting for the Node comparison with live',
     'hosted_evidence': 'waiting for its judged evidence',
     'holding_ask': 'held by an Ask',
+    'hands_on': 'hands-on work',
     'landing_offer': 'waiting for its landing offer to go out',
     'landing_slot': 'waiting for the landing slot',
 }
@@ -188,6 +189,9 @@ def _projected_passage(row):
     items = ' '.join(items.split())
     if len(items) > 150:
         items = items[:149].rstrip() + '…'
+    if row.get('waiting_for'):
+        words = ' · '.join(('Projected', items, 'waiting on ' + ', '.join(row['waiting_for'])))
+        return words if len(words) <= 400 else words[:399].rstrip() + '…'
     return ' · '.join(('Projected', items, WAIT_WORDS[row['waiting_on']],
                        f"projected gap {_minutes(row['gap_minutes'])}"))
 
@@ -261,6 +265,14 @@ def _projected_rows(groups, build_estimates, fallback, samples, version):
         row = {'items': [{field: item[field] for field in ('number', 'title', 'size')} for item in group],
                'gap_minutes': size_estimate}
         if version == 5:
+            waiting = list(dict.fromkeys(name for item in group for name in item.get('waiting_for', ())))
+            if waiting:
+                projected.append(dict(row, gap_minutes=0, waiting_on='holding_ask', waiting_for=waiting))
+                continue
+            if all(item.get('hands_on') for item in group):
+                projected.append(dict(row, waiting_on='hands_on'))
+                previous_live += size_estimate
+                continue
             # Items in a projected group share the release or build piece.
             facts = group[0].get('forecast') or {'path': 'judged', 'waiting_on': 'landing_path'}
             stage = (group[0].get('stage') or {}).get('stage_id')
@@ -444,6 +456,8 @@ def _keep_predictions(chart, previous):
             stamp = max(stamp, chart['projected_at_ms'])
         if not _timestamp(stamp):
             raise ValueError('The projected live time is out of range.')
+        if row.get('waiting_for'):
+            continue
         numbers = row.get('item_numbers')
         if numbers is None:
             numbers = [item['number'] for item in row['items']]

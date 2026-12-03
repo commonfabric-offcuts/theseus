@@ -52,6 +52,7 @@ def register(verb):
     edit.add_argument("--title")
     edit.add_argument("--size", choices=("small", "medium", "large", "none"))
     edit.add_argument("--group")
+    edit.add_argument("--work-kind", choices=("code", "hands-on"))
     edit.add_argument("--words", dest="file")
     on = verb("pipeline-on")
     on.add_argument("outcome")
@@ -68,6 +69,7 @@ def register(verb):
     add.add_argument("--title", required=True)
     add.add_argument("--size")
     add.add_argument("--section", default="candidates")
+    add.add_argument("--work-kind", choices=("code", "hands-on"))
     add.add_argument("--group", default="")
     add.add_argument("--from", dest="sources")
     add.add_argument("--note")
@@ -138,7 +140,8 @@ class PipelineVerbs:
         state = item["glyph"].replace("building", "being built").replace("decide", "waiting on you").replace("idle", "not started")
         self.out.plain("%-4d %s  [%s · %s]" % (item["number"], item["title"], item["section"], state))
         who = ("raised by " + item["raised_by"]) if item.get("raised_by") else (item.get("raised_note") or "")
-        line = " · ".join(part for part in (item.get("size"), who) if part)
+        kind = "hands-on" if item.get("hands_on") else None
+        line = " · ".join(part for part in (item.get("size"), kind, who) if part)
         if line:
             self.out.plain("     " + line)
         stage = item.get("stage")
@@ -217,8 +220,10 @@ class PipelineVerbs:
             args["candidate_group"] = options.group
         if options.file is not None:
             args["description"] = self.page_words()
+        if options.work_kind is not None:
+            args["hands_on"] = options.work_kind == "hands-on"
         if not args:
-            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group or --words; nothing was sent")
+            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --work-kind or --words to edit this item")
         target = {"workspace_id": options.outcome, "number": options.number}
         item = self.view("pipeline_item", target)["item"]
         self.command("pipeline.item_edit", target, args, {"item_revision": item["version"]})
@@ -294,6 +299,8 @@ class PipelineVerbs:
         args = {"title": options.title, "description": self.text(), "section": options.section, "sources": self._sources()}
         if options.size:
             args["size"] = options.size
+        if options.work_kind is not None:
+            args["hands_on"] = options.work_kind == "hands-on"
         if options.section == "candidates":
             args["candidate_group"] = options.group
         if options.raised_by:

@@ -885,7 +885,7 @@ export class PipelinePage {
     return [form, ...this.heldLines(key, `Add an item to ${label}`, 'Add an item…')];
   }
 
-  // An item's words (a sentence or two) and its size as three chips, set in place.
+  // An item's words, size, and forecast kind are set in place.
   detailsPanel(item, pipeline, record = false) {
     const number = item.number, key = `item:${number}`;
     const area = el('textarea', { class: 'pl-words-box', rows: '2', 'data-role': 'words', placeholder: 'Words, if they help: a sentence or two', 'aria-label': `Words for ${number}` });
@@ -908,6 +908,14 @@ export class PipelinePage {
           title: item.size === size ? `${SIZE_WORDS[size]}. Tap again for no size.` : SIZE_WORDS[size], text: size[0].toUpperCase(),
           onclick: () => this.act(key, () => this.edit(number, { size: item.size === size ? null : size }), `size-${size}`),
         }))));
+    }
+    if (pipeline.ships_in_releases) {
+      panel.append(el('div', { class: 'pl-sizes' }, el('span', { class: 'muted', text: 'Forecast' }),
+        el('button', { type: 'button', class: 'pl-size pl-work-kind', 'data-role': 'hands-on',
+          'aria-pressed': String(Boolean(item.hands_on)), text: 'Hands-on',
+          title: 'Use the size estimate for work without a code landing',
+          onclick: () => this.act(key, () => this.edit(number, { hands_on: !this.current(number)?.hands_on }), 'hands-on'),
+        })));
     }
     panel.append(el('p', { class: 'pl-details-note muted', text: this.savedWords === number ? 'Saved.' : 'Optional. Words save when you click away or press ⌘Return; Escape finishes the field.' }));
     return panel;
