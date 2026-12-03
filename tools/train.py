@@ -102,7 +102,8 @@ def load(path):
         raise Refused("no readable train at %s: %s" % (path, error))
     if not isinstance(train, dict) or set(train) not in (
             set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"}):
-        raise Refused("the train is a JSON object with exactly %s, optionally one of base_move, scoped or lookahead" % ", ".join(KEYS))
+        raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped or lookahead "
+                      "(mutually exclusive)" % ", ".join(KEYS))
     if not _number(train["pr"]):
         raise Refused("pr is the pull request's number, not %r" % (train["pr"],))
     for key in ("merge_commit", "merged_tree"):

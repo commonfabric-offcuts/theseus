@@ -304,8 +304,6 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
     lookahead = selectors.get('lookahead')
     require(lookahead is None or branch == DEV_LOOKAHEAD_BRANCH,
             'Protected lookahead requires the Dev release branch')
-    check, controller, early = verdict or _verdict_provenance(get, repository, branch, selectors['check'])
-    _require_archive(early, lookahead)
     run = get('/actions/runs/%d' % selectors['run'])
     head = run.get('head_sha')
     require(isinstance(head, str) and SHA.fullmatch(head), 'The producer names no complete source head')
@@ -337,6 +335,8 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
     require(bound_pr(pull) and (pull['head'].get('repo') or {}).get('full_name') == repository and
             (pull['base'].get('repo') or {}).get('full_name') == repository,
             'The producer PR source or current live base differs')
+    check, controller, early = verdict or _verdict_provenance(get, repository, branch, selectors['check'])
+    _require_archive(early, lookahead)
     require(controller['id'] != selectors['run'], 'The Verdict has no separate controller run')
     require(check.get('head_sha') == head and check.get('conclusion') == 'success' and
             check.get('external_id') == '%d-%d' % (selectors['run'], run['run_attempt']),
