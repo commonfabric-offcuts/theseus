@@ -3,6 +3,7 @@ from __future__ import annotations
 """Read the reader's dossier order, counts and bounded list metadata."""
 
 import json
+import math
 
 from .contract import Refusal, _identifier
 from .marks import MARKED_BY_MESSAGE
@@ -48,17 +49,20 @@ def _archived(db, actor, root, through):
     return newest_other is None or newest_other <= through
 
 
-def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False):
-    """Enumerate only this topic's visible roots, previewing at most one page."""
+def _ordered_roots(db, actor, topic_id, candidates=None):
+    params = {"actor": actor, "topic": topic_id}
+    source = " FROM messages m INDEXED BY topic_messages"
+    if candidates is not None:
+        params["candidates"] = json.dumps(candidates)
+        source = " FROM json_each(:candidates) candidates CROSS JOIN messages m ON m.id=candidates.value"
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
-    rows = db.execute(
+    return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_extract(a.value,'$.through') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS through"
-        " FROM messages m INDEXED BY topic_messages"
-        " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
+        + source + " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
         " WHERE m.topic_id=:topic AND " + VISIBLE +
         " AND NOT EXISTS (SELECT 1 FROM messages parent"
         "  WHERE parent.id=coalesce(nullif((SELECT json_extract(a.value,'$.into') FROM message_acts a"
@@ -66,8 +70,67 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
         "  AND parent.topic_id=:topic AND " + parent_visible + ")"
         " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
-        " ORDER BY rank DESC,tie DESC,m.seq DESC",
-        {"actor": actor, "topic": topic["id"]})
+        + " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
+
+
+def _has_star(db, actor, root):
+    return db.execute(MEMBERS + """
+        SELECT 1 FROM members p CROSS JOIN message_acts s ON s.message_id=p.id
+        WHERE s.kind='star' AND s.owner=:actor AND json_extract(s.value,'$.starred')=1
+        AND s.revision=(SELECT max(b.revision) FROM message_acts b
+                        WHERE b.message_id=p.id AND b.kind='star' AND b.owner=:actor)
+        LIMIT 1""", {"root": root, "actor": actor}).fetchone() is not None
+
+
+def open_order_span(db, actor, topic_id, top, bottom, budget, *, include_kept=False):
+    """The visible ranks between two observed rows, at most a small ranked span."""
+    def too_many():
+        return Refusal("ORDER_WINDOW_LIMIT", "Too many saved positions lie between these Open dossiers")
+
+    # Budget saved positions before sorting or reading members. These positions
+    # belong to this reader, including dormant roots previously visible to them.
+    params = {"actor": actor, "topic": topic_id, "high": float(top[0]), "low": float(bottom[0]), "limit": budget + 1}
+    ranked = db.execute("SELECT root_id FROM dossier_order INDEXED BY dossier_order_keys"
+                        " WHERE actor_id=:actor AND topic_id=:topic AND key BETWEEN :low AND :high LIMIT :limit",
+                        params).fetchall()
+    if len(ranked) > budget:
+        raise too_many()
+    # Later-admitted readers may have sequence-only rows. Bound the numeric
+    # interval itself, so invisible history does not consume the reader's limit.
+    params.update(low=max(1, math.ceil(bottom[0])), high=min(2**63 - 1, math.floor(top[0])))
+    if params["high"] - params["low"] >= 50_000:
+        raise too_many()
+    historic = []
+    if params["low"] <= params["high"]:
+        historic = db.execute(
+            "SELECT m.id FROM messages m INDEXED BY topic_messages"
+            " WHERE m.topic_id=:topic AND m.seq BETWEEN :low AND :high AND " + VISIBLE +
+            " AND NOT EXISTS (SELECT 1 FROM dossier_order d"
+            " WHERE d.actor_id=:actor AND d.topic_id=:topic AND d.root_id=m.id) LIMIT :limit", params).fetchall()
+    if len(historic) > budget:
+        raise too_many()
+    candidates = set(row[0] for row in ranked + historic)
+    if len(candidates) > budget:
+        raise too_many()
+    edges = {top[:2], bottom[:2]}
+    visible = []
+    for row in _ordered_roots(db, actor, topic_id, sorted(candidates)):
+        position = key(row)
+        within = bottom <= position <= top
+        if not within and position[:2] not in edges:
+            continue
+        if _archived(db, actor, row["id"], row["through"]) and (
+                not include_kept or not _has_star(db, actor, row["id"])):
+            continue
+        if not within:
+            raise Refusal("REVISION_CONFLICT", "These dossiers share an order position. Read their place again.")
+        visible.append(row)
+    return visible
+
+
+def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False):
+    """Enumerate only this topic's visible roots, previewing at most one page."""
+    rows = _ordered_roots(db, actor, topic["id"])
     selected, open_count, archived, kept = [], 0, 0, 0
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None

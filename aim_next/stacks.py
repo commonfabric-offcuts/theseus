@@ -913,7 +913,7 @@ class Stacks:
                               json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
         if kind == "cover":
             self._index_cover_wait(db, message, value)
-        if kind == "place":
+        if kind == "place" and order:
             dossier_order.placed(db, actor, message, value)
         elif kind == "aside" and order:
             # A star returns above More without writing or changing its dossier key (10322).

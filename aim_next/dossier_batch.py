@@ -153,6 +153,8 @@ class DossierBatch:
         topic_id = _identifier(target["topic_id"], "topic_id")
         act = args.get("act")
         options = {name: value for name, value in args.items() if name not in {"act", "targets"}}
+        if act == "stack.place":
+            return self._command_reorder_dossiers(db, actor, topic_id, args.get("targets"), options)
         targets = _batch_targets(args.get("targets"), _target_fields(act, options))
         try:
             topic = self._topic(db, actor, topic_id)
@@ -214,9 +216,82 @@ class DossierBatch:
             result["changes"].append({"message_id": root, "acts": [delta for _, delta, _ in changes]})
         return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
 
-    def _publish_dossier_batch(self, db, actor, topic_id, plans, version, result):
-        changed_roots = [root for root, _ in plans]
-        self._refresh_dossier_tags(db, changed_roots, actor=actor, version=version, tell=False)
+    def _command_reorder_dossiers(self, db, actor, topic_id, supplied_targets, options):
+        from .dossier_feed import cursor_key, key, open_order_span
+
+        direction, window = options.get("direction"), options.get("window")
+        if set(options) != {"direction", "window"} or direction not in ("up", "down") or not (
+                isinstance(window, list) and 2 <= len(window) <= LIMITS["dossier_batch_targets"] + 2):
+            raise Refusal("INVALID_ARGUMENT", "Name a bounded dossier order window and a direction")
+        targets = _batch_targets(supplied_targets, {"message_id", "revision"})
+        wanted = {row["message_id"]: row["revision"] for row in targets}
+        read, previous = {}, None
+        for row in window:
+            if not isinstance(row, dict) or set(row) != {"message_id", "order", "place_revision"}:
+                raise Refusal("INVALID_ARGUMENT", "Supply each row's identity, order and placement revision")
+            root = _identifier(row["message_id"], "message_id")
+            order = cursor_key(row["order"])
+            revision = row["place_revision"]
+            _integer(revision, "place_revision")
+            if root in read or order is None or previous is not None and previous <= order:
+                raise Refusal("INVALID_ARGUMENT", "Supply each dossier once in descending order")
+            read[root] = (order, revision)
+            previous = order
+        if any(root not in read or read[root][1] != revision for root, revision in wanted.items()):
+            raise Refusal("INVALID_ARGUMENT", "Each move target must have its observed placement in the order window")
+
+        ids = list(read)
+        positions = [index for index, root in enumerate(ids) if root in wanted]
+        low, high = positions[0], positions[-1]
+        # A caller stops at the boundary of the place. Inside it, the window
+        # supplies the neighbour the gathered block steps past.
+        low -= direction == "up"
+        high += direction == "down"
+        result = {"topic_id": topic_id, "act": "stack.place", "changed": False, "unchanged": ids, "changes": []}
+        topic = self._topic(db, actor, topic_id)
+        if low < 0 or high >= len(ids):
+            raise Refusal("ORDER_NEIGHBOUR_REQUIRED", "Read the adjacent dossier before moving this selection")
+        span = ids[low:high + 1]
+        top, bottom = read[span[0]][0], read[span[-1]][0]
+        actual = open_order_span(db, actor, topic_id, top, bottom, LIMITS["dossier_batch_targets"] * 10,
+                                 include_kept=topic["kind"] == "topic")
+        if [row["id"] for row in actual] != span or [key(row) for row in actual] != [read[root][0] for root in span]:
+            raise Refusal("REVISION_CONFLICT", "The dossier order changed. Read its neighbours and try again.")
+
+        ranks = [key(row)[:2] for row in actual]
+        if len(set(ranks)) != len(ranks):
+            raise Refusal("REVISION_CONFLICT", "These dossiers share an order position. Read their place again.")
+        neighbours, selected = [root for root in span if root not in wanted], [root for root in span if root in wanted]
+        order = selected + neighbours if direction == "up" else neighbours + selected
+        planned = []
+        for root, (rank, tie) in zip(order, ranks):
+            old, revision = _snapshot(db, actor, root, "place")
+            _revision({"place_revision": read[root][1]}, "place_revision", revision)
+            if (rank, tie) == read[root][0][:2]:
+                continue
+            value = _value("place", {"key": rank})
+            message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
+            delta = _delta(message, "stack.place", old, revision)
+            delta["previous_order"] = dossier_order.stored_rank(db, actor, topic_id, root)
+            planned.append((message, delta, value, tie))
+
+        version = None
+        for message, delta, value, tie in planned:
+            root = message["id"]
+            version = self._record_act(db, "place", message, actor, actor, value, delta["after_revision"], tell=False, order=False)
+            dossier_order.put(db, actor, topic_id, root, value["key"], tie)
+            delta["order"] = dossier_order.stored_rank(db, actor, topic_id, root)
+            result["changes"].append({"message_id": root, "acts": [delta]})
+        if not planned:
+            return result, []
+        changed = {change["message_id"] for change in result["changes"]}
+        result.update(changed=True, unchanged=[root for root in span if root not in changed])
+        return self._publish_dossier_batch(db, actor, topic_id, [], version, result, tags=False)
+
+    def _publish_dossier_batch(self, db, actor, topic_id, plans, version, result, *, tags=True):
+        if tags:
+            changed_roots = [root for root, _ in plans]
+            self._refresh_dossier_tags(db, changed_roots, actor=actor, version=version, tell=False)
         self._change(db, "actor", actor, "acts", topic_id, version)
         return dict(result, acts_version=version), [{"kind": "acts", "id": topic_id, "version": version}]
 
@@ -343,7 +418,7 @@ class DossierBatch:
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 if roots.root(root) != root:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
-                if forward["act"] in ("stack.aside", "stack.trash") and _placed_after(db, actor, root, forward["acts_version"]):
+                if forward["act"] in ("stack.aside", "stack.trash", "stack.place") and _placed_after(db, actor, root, forward["acts_version"]):
                     raise Refusal("REVISION_CONFLICT", "The dossier was placed again after this batch")
                 plans.append((root, self._plan_batch_undo(db, actor, topic, message, change["acts"], roots, tag_limit)))
             except Refusal as error:
@@ -359,7 +434,7 @@ class DossierBatch:
                 restored.append({"message_id": message["id"], "kind": forward_act["kind"],
                                  "value": forward_act["previous"], "revision": forward_act["after_revision"] + 1})
             result["changes"].append({"message_id": root, "acts": restored})
-        return self._publish_dossier_batch(db, actor, topic["id"], plans, version, result)
+        return self._publish_dossier_batch(db, actor, topic["id"], plans, version, result, tags=forward["act"] != "stack.place")
 
     def _plan_batch_undo(self, db, actor, topic, root, changes, roots, tag_limit):
         plan = []
@@ -392,7 +467,7 @@ class DossierBatch:
             if retained is not None:
                 _, revision = _snapshot(db, actor, mid, "fold")
                 _revision({"fold_revision": retained["revision"]}, "fold_revision", revision)
-            if kind == "aside" and dossier_order.stored_rank(db, actor, topic["id"], mid) != change["order"]:
+            if kind in ("aside", "place") and dossier_order.stored_rank(db, actor, topic["id"], mid) != change["order"]:
                 raise Refusal("REVISION_CONFLICT", "The dossier order changed after this batch")
             if kind == "trash" and _trash_placement(db, actor, message) != change["previous_placement"]:
                 raise Refusal("REVISION_CONFLICT", "The dossier placement changed while it was in Trash")
@@ -406,6 +481,6 @@ class DossierBatch:
             self._write_dossier_tag(db, actor, topic, message, change["name"], change["key"],
                                     previous["state"], current, revision, version)
             return version
-        if kind == "aside" and change["previous_order"] != change["order"]:
+        if kind in ("aside", "place") and change["previous_order"] != change["order"]:
             dossier_order.restore_rank(db, actor, topic["id"], message["id"], change["previous_order"])
         return self._record_act(db, kind, message, actor, actor, previous, revision + 1, tell=False, order=False)
