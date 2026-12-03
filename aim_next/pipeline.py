@@ -35,6 +35,7 @@ from .whispers import actor_kind, private_source_refused
 from .message_edit import held_refusal, is_held, words as message_words, withheld
 from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
+from .piece_landing_path import PieceLandingPaths
 from .judgment import SHA
 
 
@@ -229,7 +230,7 @@ def _loads(text, default):
     return json.loads(text) if text else default
 
 
-class Pipeline(PieceFreezes):
+class Pipeline(PieceFreezes, PieceLandingPaths):
     """Store mixin: pipeline commands (4.1), the `pipeline`, `pipeline_item` and `pipeline_row` views (5.1)."""
 
     # ---- reading the records -------------------------------------------------
@@ -1492,6 +1493,8 @@ class Pipeline(PieceFreezes):
                 "stage": None, "ahead": [], "ahead_ids": [], "version": piece["version"],
                 "you_set_aside": current is not None and self._set_aside_refusal(db, actor, workspace, piece, current) is None}
         view["approval"] = self._piece_approval(db, piece["id"], view["freeze"]) if piece["kind"] == "piece" else None
+        if piece["kind"] == "piece":
+            view["landing_path"] = self._shown_landing_path(db, piece, view["freeze"], view["approval"], cache)
         if piece["kind"] == "release":
             fact = db.execute("SELECT payload FROM pipeline_facts WHERE workspace_id=? AND kind='combine' "
                               "AND json_extract(payload,'$.release')=? ORDER BY seq DESC LIMIT 1",

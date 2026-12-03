@@ -67,6 +67,7 @@ COMMANDS = {
     "pipeline.item_move": "_command_pipeline_item_move",
     "pipeline.piece_start": "_command_pipeline_piece_start",
     "pipeline.freeze": "_command_pipeline_freeze",
+    "pipeline.landing_path_record": "_command_pipeline_landing_path_record",
     "pipeline.piece_move": "_command_pipeline_piece_move",
     "pipeline.stage_enter": "_command_pipeline_stage_enter",
     "pipeline.stage_note": "_command_pipeline_stage_note",
@@ -124,6 +125,7 @@ EXPECTED = {"release_card.create": set(), "release_card.update": {"message_revis
             "pipeline.item_move": {"item_revision"},
             "pipeline.piece_start": set(),
             "pipeline.freeze": {"piece_revision"},
+            "pipeline.landing_path_record": {"piece_revision"},
             "pipeline.piece_move": {"piece_revision"},
             "pipeline.stage_enter": {"piece_revision"},
             "pipeline.stage_note": {"piece_revision"},
@@ -180,6 +182,7 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
+REQUIRED_EXPECTED["pipeline.landing_path_record"] = "piece_revision"
 REQUIRED_EXPECTED["stack.birth"] = "name_revision"
 REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
@@ -247,6 +250,7 @@ VIEWS = {
     "pipeline_item": {"workspace_id", "number"},
     "pipeline_row": {"workspace_id"},
     "pipeline_freeze": {"piece_id"},
+    "pipeline_landing_path": {"piece_id"},
     "outcome_checks": {"workspace_id"},
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
     "outcome_live": {"workspace_id", "commit"},
