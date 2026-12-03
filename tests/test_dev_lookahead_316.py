@@ -143,6 +143,7 @@ class DevLookaheadFacts(unittest.TestCase):
             '/actions/runs/71': run, '/actions/runs/72': controller, '/pulls/78': pull, '/check-runs/73': check,
             '/actions/workflows/80': {'id': 80, 'path': run['path']},
             '/actions/workflows/81': {'id': 81, 'path': controller_path}, '': {'default_branch': 'trusted-default'},
+            '/git/ref/heads/trusted-default': {'object': {'sha': workflow_head}},
             '/actions/artifacts/82': {'id': 82, 'name': 'verdict-71-1-c1', 'digest': 'sha256:' + digest,
                                       'workflow_run': {'id': 72, 'head_sha': workflow_head}},
         }
@@ -163,6 +164,14 @@ class DevLookaheadFacts(unittest.TestCase):
     def test_changed_comparison_refuses_even_in_a_controller_archive(self):
         config, candidate, current, selectors, github = self.protected_record(changed_history=True)
         with self.assertRaisesRegex(gauntlet_admission.Refused, 'comparison inputs differ'):
+            gauntlet_admission._producer(config, candidate, current, self.git, selectors, github)
+
+    def test_a_new_controller_tip_requires_a_refresh(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        observed = github.get
+        github.get = lambda route: ({'object': {'sha': '2' * 40}} if route.endswith('/git/ref/heads/trusted-default')
+                                    else observed(route))
+        with self.assertRaisesRegex(gauntlet_admission.Refused, 'controller branch moved'):
             gauntlet_admission._producer(config, candidate, current, self.git, selectors, github)
 
     def test_admission_rechecks_approval_after_the_protected_refresh(self):

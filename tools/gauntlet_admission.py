@@ -302,6 +302,8 @@ def _producer(config, candidate, base, git, selectors, github):
         default = get('').get('default_branch')
         require(isinstance(default, str) and bool(default) and controller.get('head_branch') == default,
                 'The Dev lookahead Verdict is not on the protected default branch')
+        require((get('/git/ref/heads/' + default).get('object') or {}).get('sha') == controller.get('head_sha'),
+                'The protected controller branch moved after the Dev lookahead refresh')
         protected = _protected_lookahead(lookahead, github, repository, controller, run, check, base, selectors['pr'])
         original = protected['original_pr']
         prs = run.get('pull_requests')

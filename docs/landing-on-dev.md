@@ -171,7 +171,9 @@ ZIP path and SHA-256. The installed guard independently verifies the artifact
 and compares the current approvals, predecessor and rebuilt candidate with the
 protected record. Both trees, the predecessor schema, approved sources, effective
 changes and check inputs must match. The generated merge commit can have a
-different ID. A changed input requires a fresh verification run.
+different ID. A changed input, including a change to the protected comparison
+code, requires a fresh verification run. If the controller branch moves after
+refresh, refresh again before using its Verdict.
 
 The Dev lookahead path has its own branch binding. Production keeps its
 existing approved refs and Verdict path. The disposable pilot exercises
