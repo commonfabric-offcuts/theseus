@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from test_pipeline_steering import PipelineCase
+
+
+class LandingPathCase(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
+                    {"stage_id": "wait", "name": "Wait"})
+        self.build_topic("landing-piece")
+        self.number = self.add("Read the piece's landing path", section="now", size="small")
+        start = self.command("pipeline.piece_start",
+                             {"numbers": [self.number], "topic_id": "landing-piece", "stage_id": "build"},
+                             {"workspace_id": "w1"})
+        self.piece = self.committed(start)["piece_id"]
+
+    def view_reading(self, actor="owner"):
+        return self.store.view(actor, "pipeline_landing_path", {"piece_id": self.piece})
+
+    def observation(self):
+        return self.view_reading()["observation"]
+
+    def record(self, observation=None, actor="agent-a", **changes):
+        reading_at = self.observation() if observation is None else observation
+        args = {"path": "ordinary", "refusal": None, "base_commit": "a" * 40, "candidate_commit": "b" * 40,
+                "guarded_paths": [], "evidence_required": ["Scoped Core checks"], "blocking_waiters": [],
+                "observation": reading_at}
+        return self.command("pipeline.landing_path_record", dict(args, **changes), {"piece_id": self.piece},
+                            {"piece_revision": reading_at["piece_revision"]}, actor=actor)
+
+    def shown(self):
+        return self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pieces"][0]["landing_path"]
+
+    def test_visible_reading_replaces_one_record_without_changing_the_piece(self):
+        self.assertIsNone(self.view_reading()["landing_path"])
+        self.assertIsNone(self.shown())
+        observed = self.observation()
+        old_revision = self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pipeline"]["version"]
+        record = self.committed(self.record())
+        self.assertEqual(record["pipeline_revision"], old_revision + 1)
+        self.assertEqual(self.observation(), observed)
+        self.assertEqual(record["landing_path"], self.shown())
+        self.assertEqual(self.shown()["by"], "agent-a")
+        self.assertGreater(self.shown()["at_ms"], 0)
+        self.assertFalse(self.shown()["needs_checking_again"])
+        self.assertFalse(self.committed(self.record())["changed"])
+        self.rejected(self.record(actor="agent-b"), "FORBIDDEN")
+        self.assertIn("error", self.view_reading("outsider"))
+        self.rejected(self.record(path="uncertain"), "INVALID_ARGUMENT")
+        self.committed(self.record(actor="owner", path="uncertain", refusal="No matching verdict",
+                                   guarded_paths=["tools/deploy.py"], evidence_required=["Protected Verdict"],
+                                   blocking_waiters=[37]))
+        self.assertEqual(self.shown()["refusal"], "No matching verdict")
+        self.assertEqual(self.shown()["blocking_waiters"], [37])
+        self.assertEqual(self.shown()["guarded_paths"], ["tools/deploy.py"])
+        self.assertEqual(self.sql("SELECT key FROM metadata WHERE key LIKE 'landing_path.v1:%'"),
+                         [("landing_path.v1:" + self.piece,)])
+
+    def test_a_release_backfill_invalidates_a_reading_and_refuses_a_delayed_write(self):
+        self.store.record_release({"release": 12, "commit": "1" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T08:00:00-08:00"})
+        observed = self.observation()
+        self.committed(self.record(observed))
+        self.store.record_release({"release": 11, "commit": "2" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-11T08:00:00-08:00"})
+        self.assertTrue(self.shown()["needs_checking_again"])
+        self.rejected(self.record(observed, path="judged"), "REVISION_CONFLICT")
+        self.assertEqual(self.shown()["path"], "ordinary")
+        self.committed(self.record(path="judged", guarded_paths=["tools/deploy.py"]))
+        self.assertFalse(self.shown()["needs_checking_again"])
+
+    def test_the_topic_builder_can_record_without_steering_the_pipeline(self):
+        from test_build_topics import BuildTopicsCase
+        BuildTopicsCase.topic(self, "member-build", actor="agent-b")
+        number = self.add("A member's piece", section="now", size="small")
+        start = self.command("pipeline.piece_start", {"numbers": [number], "topic_id": "member-build",
+                             "stage_id": "build"}, {"workspace_id": "w1"})
+        self.piece = self.committed(start)["piece_id"]
+        result = self.committed(self.record(actor="agent-b"))
+        self.assertEqual(result["landing_path"]["by"], "agent-b")
+
+    def test_freeze_and_review_movements_invalidate_the_reading(self):
+        observed = self.observation()
+        self.committed(self.record(observed))
+        self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": "b" * 40,
+                                    "files": ["web/fixture.mjs"]}, {"piece_id": self.piece},
+                                    {"piece_revision": observed["piece_revision"]}))
+        self.assertTrue(self.shown()["needs_checking_again"])
+        self.assertIsNotNone(self.observation()["freeze_revision"])
+        self.rejected(self.record(observed), "REVISION_CONFLICT")
+        self.committed(self.record())
+        self.assertFalse(self.shown()["needs_checking_again"])
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": self.piece}))
+        self.assertTrue(self.shown()["needs_checking_again"])
+        self.committed(self.record())
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"},
+                                    {"piece_id": self.piece}))
+        approved = self.observation()
+        self.assertIsNotNone(approved["approval"])
+        self.assertTrue(self.shown()["needs_checking_again"])
+        self.committed(self.record(approved))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
+                    {"stage_id": "wait", "name": "Wait"}, {"stage_id": "later", "name": "Later"})
+        self.assertEqual(self.observation()["piece_revision"], approved["piece_revision"])
+        self.assertIsNone(self.observation()["approval"])
+        self.assertTrue(self.shown()["needs_checking_again"])
+        self.rejected(self.record(approved), "REVISION_CONFLICT")

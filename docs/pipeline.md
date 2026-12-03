@@ -567,10 +567,33 @@ Commands, each with the revision it checks:
 | `pipeline.item_edit` | `{workspace_id, number}` | `item_revision` |
 | `pipeline.item_move` | `{workspace_id, number}` | `item_revision` |
 | `pipeline.piece_start` | `{workspace_id}` | none |
+| `pipeline.landing_path_record` | `{piece_id}` | `piece_revision` |
 | `pipeline.stage_enter` | `{piece_id}` | `piece_revision` (optional) |
 | `pipeline.stage_note` | `{piece_id}` | `piece_revision` (optional) |
 | `pipeline.combine` | `{workspace_id}` | none |
 | `pipeline.piece_finish` | `{piece_id}` | `piece_revision` (optional) |
+
+`pipeline_landing_path {piece_id}` reads a piece's current
+`observation` (`piece_revision`, `freeze_revision`, `approval`, and
+`release_count`) together with its last `landing_path`, or null if none
+has been recorded. A piece's approval is `{seq, at_ms}` or null. The
+freeze revision is null until the piece has a freeze. The release count
+also advances when someone records a backfill.
+
+To record a reading, the builder, coordinator or owner supplies
+`path` (`ordinary`, `judged`, or `uncertain`), `refusal` (a reason for
+`uncertain`, otherwise null), `guarded_paths`, `evidence_required` (a
+list of descriptions), `blocking_waiters` (pipeline item numbers),
+`base_commit`, `candidate_commit` (full Git SHAs), and the
+`observation` under which the reading was made. Core refuses a write
+if the observation moved. It adds the recorder and time as `by` and
+`at_ms`. Recording replaces that piece's earlier reading and advances
+the pipeline revision. It leaves the piece revision alone.
+
+The pipeline includes `landing_path` with each item piece. A saved
+reading has `needs_checking_again: true` if its piece revision, freeze
+revision, approval, or recorded release count changed. The saved
+reading is descriptive. The installed guard governs landing.
 
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
