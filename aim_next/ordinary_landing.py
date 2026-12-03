@@ -60,25 +60,32 @@ def _audit_verdict(db, workspace, piece, number, freeze, carry, recipient):
     return None
 
 
+def landing_live_base(db, cache):
+    if "offer_base" not in cache:
+        current = db.execute("SELECT commit_sha FROM releases ORDER BY number DESC LIMIT 1").fetchone()
+        cache["offer_base"] = current[0] if current else None
+    return cache["offer_base"]
+
+
+def comparison_passed(reading, now_ms):
+    comparison = reading.get("node_comparison")
+    return bool(comparison and comparison["status"] == "passed" and comparison["expires_ms"] > now_ms
+                and all(comparison[key] == reading.get(key) for key in ("carry_commit", "base_commit")))
+
+
 def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
     if (not freeze or freeze["judged"] or not reading or len(members) != 1 or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
     observation = reading["observation"]
-    comparison = reading.get("node_comparison")
-    if (observation["approval"] is None or not comparison or comparison["status"] != "passed"
-            or comparison["expires_ms"] <= _now_ms()
-            or any(comparison[key] != reading.get(key) for key in ("carry_commit", "base_commit"))):
+    if observation["approval"] is None or not comparison_passed(reading, _now_ms()):
         return None
     if "offers_enabled" not in cache:
         cache["offers_enabled"] = db.execute("SELECT 1 FROM pipelines WHERE workspace_id=? AND enabled=1 AND ships_in_releases=1",
                                               (workspace["id"],)).fetchone() is not None
     if not cache["offers_enabled"]:
         return None
-    if "offer_base" not in cache:
-        current = db.execute("SELECT commit_sha FROM releases ORDER BY number DESC LIMIT 1").fetchone()
-        cache["offer_base"] = current[0] if current else None
-    if reading["base_commit"] != cache["offer_base"]:
+    if reading["base_commit"] != landing_live_base(db, cache):
         return None
     item = members[0]
     recipient = _build_actor(db, workspace)

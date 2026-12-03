@@ -35,8 +35,8 @@ from .whispers import actor_kind, private_source_refused
 from .message_edit import held_refusal, is_held, words as message_words, withheld
 from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
-from .piece_landing_path import PieceLandingPaths
-from .ordinary_landing import combined_offer, offer_state
+from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
+from .ordinary_landing import combined_offer, landing_live_base, offer_state
 from .judgment import SHA
 
 
@@ -1509,6 +1509,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             offer = offer_state(self, db, workspace, piece, view["freeze"], reading, members, current, cache)
             if offer and (offer["status"] == "held" or offer["message_id"]):
                 view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
+            elif offer:
+                cache.setdefault("unsent_landing_offers", set()).add(piece["id"])
         if piece["kind"] == "release":
             fact = db.execute("SELECT payload FROM pipeline_facts WHERE workspace_id=? AND kind='combine' "
                               "AND json_extract(payload,'$.release')=? ORDER BY seq DESC LIMIT 1",
@@ -1655,6 +1657,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 "dropped": ({"by": placed["by"], "ms": placed["ms"], "event": placed["event"]}
                             if row["section"] == "dropped" and placed else None),
                 "version": row["version"]}
+        if pipeline["ships_in_releases"] and not shipped and row["section"] in ("now", "next"):
+            item["forecast"] = dict(piece["forecast"] if piece else UNCHECKED_FORECAST)
         if full:
             item["events"] = [self._event_view(db, actor, event)
                               for event in db.execute("SELECT * FROM pipeline_events WHERE workspace_id=? AND number=? ORDER BY seq",
@@ -1695,6 +1699,15 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         for piece in pieces:
             # The asks that hold it until they are answered (item 259, blocking.py): a release by its number, a piece by its id.
             piece["held"] = self._held(db, workspace["id"], piece["kind"], piece["release_number"] if piece["kind"] == "release" else piece["id"])
+        if pieces and pipeline["ships_in_releases"]:
+            live_base, now_ms = landing_live_base(db, cache), _now_ms()
+            slot_taken = release is not None
+            unsent = cache.get("unsent_landing_offers", ())
+            for piece in pieces:
+                forecast = forecast_wait(piece, live_base, slot_taken, now_ms, offer_unsent=piece["id"] in unsent)
+                piece["forecast"] = forecast
+                if forecast["waiting_on"] is None:
+                    slot_taken = True
         by_item = {}
         for piece in pieces:
             for number in piece["items"]:
