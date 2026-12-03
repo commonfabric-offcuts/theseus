@@ -1108,7 +1108,7 @@ class AdmissionCompatibility(unittest.TestCase):
 
 
 class BackupAndRehearsal(Seat):
-    def backed_up_board(self, *, with_media=False, unreadable_newer=False):
+    def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
 
@@ -1150,6 +1150,17 @@ class BackupAndRehearsal(Seat):
             write_profile(newer_seat, str(database), 'landing-fixture', 'other', binding=binding)
             workspace = call('new-outcome', '--title', 'Other outcome', seat=newer_seat)[2]
         newer = call('start', workspace, '--title', 'Second', 'Second root', seat=newer_seat)
+        if with_people:
+            now = int(time.time() * 1000)
+            with sqlite3.connect(database) as db:
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("INSERT INTO person_passkeys VALUES (?,?,?,?,0,0,?,?,NULL,NULL,NULL)",
+                           (b'credential-sentinel', 'tester', b'handle-sentinel', b'private-public-key-sentinel', 'fixture.ts.net', now))
+                db.execute("INSERT INTO person_sessions VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL)",
+                           ('session-sentinel', bytes(32), 'tester', b'credential-sentinel', binding['authority_id'],
+                            binding['authority_epoch'], now, now, now + 3600_000))
+                db.execute("INSERT INTO person_setup_links VALUES (?,?,?,?,?,NULL)",
+                           ('link-sentinel', bytes(32), 'tester', 'tester', now + 3600_000))
         if with_media:
             media = database.with_name(database.name + '.media')
             media.mkdir(mode=0o700)
@@ -1196,7 +1207,10 @@ class BackupAndRehearsal(Seat):
                 self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr + diagnostic + repr(output.get('error')))
                 result = output['versions']['rehearse']
                 self.assertTrue(result['passed'])
-                self.assertEqual(result['read']['answer']['stack_root'], expected)
+                self.assertEqual(result['read']['answer']['stack_root_sha256'], hashlib.sha256(expected.encode()).hexdigest())
+                self.assertNotIn(expected, json.dumps(result['read']['answer']))
+                self.assertEqual(result['rebind']['answer']['people_fence'], {
+                    'sessions_ended': 0, 'passkeys_suspended': 0, 'links_dropped': 0, 'challenges_dropped': 0})
 
     def test_rehearsal_skips_newer_root_in_unreadable_topic(self):
         live, _, folder, backup, older, newer = self.backed_up_board(unreadable_newer=True)
@@ -1207,7 +1221,7 @@ class BackupAndRehearsal(Seat):
         self.assertEqual(proof.returncode, 0, read)
         self.assertTrue(result['passed'])
         self.assertTrue(read['stack_ok'])
-        self.assertEqual(read['stack_root'], older[-1])
+        self.assertEqual(read['stack_root_sha256'], hashlib.sha256(older[-1].encode()).hexdigest())
         self.assertIn('level', read['stack_keys'])
 
         self.settings['rehearsal_topic'] = newer[1]
@@ -1219,9 +1233,26 @@ class BackupAndRehearsal(Seat):
         self.assertFalse(result['passed'])
         read = result['read']['answer']
         self.assertFalse(read['stack_ok'])
-        self.assertIsNone(read['stack_root'])
+        self.assertIsNone(read['stack_root_sha256'])
         self.assertEqual(read['stack_error'], 'NO_READABLE_ROOT')
         self.assertIn('The landing seat has no readable dossier root in the configured rehearsal topic.', proof.stdout)
+
+    def test_rehearsal_fences_populated_copy_and_reports_only_fence_counts(self):
+        live, _, folder, backup, older, newer = self.backed_up_board(with_people=True)
+        self.settings['rehearsal_topic'] = newer[1]
+        self.write_config()
+        out = folder / 'people-rehearsal'
+        proof = self.run_kit('realdata_proof.py', backup, out, '--rehearse', live)
+        report = json.loads((out / 'RESULT.json').read_text())
+        self.assertEqual(proof.returncode, 0, proof.stdout + proof.stderr + repr(report.get('error')))
+        reading = report['versions']['rehearse']
+        self.assertEqual(reading['rebind']['answer']['people_fence'], {
+            'sessions_ended': 1, 'passkeys_suspended': 1, 'links_dropped': 1, 'challenges_dropped': 0})
+        self.assertTrue(reading['serve']['ready'])
+        evidence = proof.stdout + proof.stderr + ''.join(path.read_text() for path in out.rglob('*') if path.is_file())
+        for private in ('credential-sentinel', 'handle-sentinel', 'session-sentinel', 'link-sentinel', 'landing-fixture',
+                        older[-1], newer[-1], newer[1]):
+            self.assertNotIn(private, evidence)
 
     def test_stop_to_ready_includes_fresh_backup_and_fast_forward(self):
         from aim_next.store import SCHEMA_VERSION

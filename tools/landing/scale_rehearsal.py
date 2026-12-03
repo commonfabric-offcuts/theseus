@@ -14,6 +14,8 @@ import time
 REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(REPO), str(REPO / "tests")]
 from rehearsal_checks import changed_tables, snapshot  # noqa: E402
+from aim_next.contract import StoreError  # noqa: E402
+from aim_next.recovery_io import RecoveryError  # noqa: E402
 from fixtures.scale_1250 import copy_seed, verify  # noqa: E402
 from fixtures.scale_history import verify_history  # noqa: E402
 
@@ -22,10 +24,15 @@ import json, sys, time
 checkout, kit, path, instance, binding, target, tables = sys.argv[1:]
 sys.path[:0] = [checkout, kit]
 from rehearsal_checks import migrate
+from aim_next.migrations import MigrationError
 start = time.monotonic()
-result, written, replaced = migrate(path, instance, json.loads(binding), target, json.loads(tables))
-print(json.dumps({"result": result, "seconds": time.monotonic() - start,
-                  "written_tables": written, "replaced_tables": replaced}))
+try:
+    result, written, replaced = migrate(path, instance, json.loads(binding), target, json.loads(tables))
+except MigrationError as error:
+    print(json.dumps({"error": error.code}))
+else:
+    print(json.dumps({"result": result, "seconds": time.monotonic() - start,
+                      "written_tables": written, "replaced_tables": replaced}))
 """
 
 
@@ -36,8 +43,11 @@ def step(checkout, db, ledger, target, original_tables=None):
         capture_output=True, text=True, timeout=300,
     )
     if answer.returncode:
-        raise RuntimeError(answer.stderr.strip())
-    return json.loads(answer.stdout)
+        raise RuntimeError("The copied database migration did not complete")
+    result = json.loads(answer.stdout)
+    if "error" in result:
+        raise RecoveryError(result["error"])
+    return result
 
 
 def schema(path):
@@ -67,6 +77,7 @@ def compare(source, output, checkout, before, after, prepare_old=False, require_
         with tempfile.TemporaryDirectory(dir=output, prefix="copy-") as disposable:
             copy_started = time.monotonic()
             db, ledger = copy_seed(source, Path(disposable) / "instance")
+            report["people_fence"] = ledger["people_fence"]
             report["copy_seconds"] = time.monotonic() - copy_started
             report["source_schema"] = schema(db)
             if marker in ledger:
@@ -79,7 +90,7 @@ def compare(source, output, checkout, before, after, prepare_old=False, require_
             elif require_production:
                 raise ValueError("A production-shaped fixture is required for a schema landing")
             else:
-                report["shape"] = verify(source)
+                report["shape"] = {key: value for key, value in verify(source).items() if key != "frontier"}
             if report["source_schema"] != before:
                 if not prepare_old or report["source_schema"] != after:
                     raise ValueError(f"Fixture is at schema {report['source_schema']}; build it with schema {before} before review")
@@ -105,8 +116,8 @@ def compare(source, output, checkout, before, after, prepare_old=False, require_
                             and not report["changed_on_upgrade"] and not report["changed_after_rollback"]
                             and all(report[name]["integrity"] == ["ok"] and not report[name]["broken_references"]
                                     for name in ("before", "after_upgrade", "after_rollback")))
-    except (AssertionError, OSError, RuntimeError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as error:
-        report["error"] = str(error) or type(error).__name__
+    except (AssertionError, OSError, RuntimeError, ValueError, KeyError, StoreError, sqlite3.Error, subprocess.SubprocessError) as error:
+        report["error"] = {"type": type(error).__name__, "code": getattr(error, "code", None)}
     finally:
         report["total_seconds"] = time.monotonic() - started
         (output / "RESULT.json").write_text(json.dumps(report, indent=2) + "\n")
