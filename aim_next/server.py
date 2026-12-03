@@ -585,10 +585,14 @@ class Handler(BaseHTTPRequestHandler):
     def request_actor(self):
         return self.server.actor if self.person_request is None else self.person_request.person_id
 
-    def _scope_store(self, store):
+    def _scope_store(self, store, *, read=False):
         if self.person_request is None:
             return store
         person = self.person_request
+        if read:
+            # Arrival already checked the cookie and its bearer. The view
+            # transaction still checks the session before delivering data.
+            return store._scope_person_session(person.cookie, person.person_id)
         scoped, facts = store.for_person_session(person.cookie)
         if (facts['person_id'], facts['session_id']) != (person.person_id, person.session_id):
             raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
@@ -689,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
         store = None
         try:
             store = self.server.store_factory()
-            return self._session_answer(callback(self._scope_store(store)))
+            return self._session_answer(callback(self._scope_store(store, read=not command)))
         finally:
             try:
                 if store is not None:

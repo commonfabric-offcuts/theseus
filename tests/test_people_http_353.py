@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from aim_next import Store, passkey_helper
+from aim_next import store as store_module
 from aim_next.people_http import COOKIE_NAME, bearer
 import test_people_http_352 as fixtures
 import test_store as storage_fixtures
@@ -82,6 +83,32 @@ class PeopleIdentityCase(unittest.TestCase):
         value = self.envelope('workspace.create', 'spent-session', {'id': 'never', 'title': 'Never'})
         with patch.object(Store, 'command', return_value=refused):
             self.assertEqual(self.call('/api/command', payload=value, **alice)[0], 401)
+
+    def test_people_read_uses_one_session_connection_and_one_view_connection(self):
+        alice = self.signed('alice', 10)
+        view = {'name': 'capabilities', 'args': {}}
+        for path, payload in (('/api/bootstrap', None), ('/api/view', view)):
+            with self.subTest(path=path), patch.object(store_module, '_connect', wraps=store_module._connect) as connections:
+                status, _, raw = self.call(path, payload=payload, **alice)
+                self.assertEqual(status, 200, raw)
+                self.assertEqual(connections.call_count, 2)
+
+    def test_people_read_refuses_a_session_ended_after_arrival_in_the_view_transaction(self):
+        alice = self.signed('alice', 10)
+        admission = self.people.read_admission
+        acquire = admission.acquire
+
+        def end_before_admission(*args, **kwargs):
+            self.store.sign_out_person(alice['cookie'])
+            return acquire(*args, **kwargs)
+
+        with patch.object(admission, 'acquire', side_effect=end_before_admission), \
+                patch.object(Store, 'view', autospec=True, side_effect=Store.view) as view:
+            status, _, raw = self.call('/api/view', payload={'name': 'capabilities', 'args': {}}, **alice)
+
+        view.assert_called_once()
+        self.assertEqual(view.call_args.args[0].person_actor, 'alice')
+        self.assertEqual((status, json.loads(raw)['error']['code']), (401, 'PERSON_SESSION_REQUIRED'))
 
     def test_authenticating_a_command_does_not_wait_on_the_view_lane(self):
         alice = self.signed('alice', 10)
