@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools import gauntlet_admission
+from tools import deploy, gauntlet_admission
 
 
 class DevLookaheadFacts(unittest.TestCase):
@@ -193,3 +193,35 @@ class DevLookaheadFacts(unittest.TestCase):
         with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
             with self.assertRaisesRegex(gauntlet_admission.Refused, 'missing or unapproved items'):
                 gauntlet_admission.admit(config, candidate, run, producer=selectors, github=github)
+
+    def test_single_judged_train_requires_the_archive_for_an_early_verdict(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        self.git('checkout', '-q', '--detach', current)
+        train = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
+            'producer_runs': [selectors['run']], 'verdict_checks': [selectors['check']], 'audit': 'm-fixture'}}
+        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+            with self.assertRaisesRegex(deploy.Refused, 'early Dev Verdict requires.*archive'):
+                deploy.admit(config, candidate, trained=train, github=github)
+
+    def test_standard_red_verdict_keeps_the_single_judged_train_contract(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        self.git('checkout', '-q', '--detach', current)
+        original_get = github.get
+
+        def get(route):
+            found = original_get(route)
+            if route.endswith('/check-runs/73'):
+                return dict(found, conclusion='failure')
+            if route.endswith('/actions/runs/72'):
+                return dict(found, path='.github/workflows/verdict.yml', name='Verdict', event='workflow_run')
+            if route.endswith('/actions/workflows/81'):
+                return dict(found, path='.github/workflows/verdict.yml')
+            return found
+
+        github.get = get
+        train = {'kind': 'judged-first', 'pr': selectors['pr'], 'judgment': {
+            'producer_runs': [selectors['run']], 'verdict_checks': [selectors['check']], 'audit': 'm-fixture'}}
+        with patch.object(gauntlet_admission, 'approved', return_value=([], set(), 4)):
+            result = deploy.admit(config, candidate, trained=train, github=github)
+        self.assertEqual(result['items'], [316])
+        self.assertIsNone(result['producer'])

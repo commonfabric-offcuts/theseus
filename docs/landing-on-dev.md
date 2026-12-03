@@ -180,10 +180,12 @@ proposed landing merge. Dispatch Dev Lookahead Verdict from the default branch
 with the protected freeze run and artifact IDs and the PR on `release/first-01`.
 The controller rebuilds against the current Dev ref, authenticates the
 retained comparison, and publishes `Verdict for release/first-01` with the
-approval records from the protected freeze. The installed Dev guard uses its
-existing bound pipeline read at deployment to verify those records. It refuses
-a replaced or withdrawn approval even if GitHub still displays a successful
-Verdict for the earlier freeze.
+approval records from the protected freeze. The installed Dev guard identifies
+an early Verdict from its authenticated GitHub controller and requires the
+protected archive even for a single judged item with no blockers. It uses its
+existing bound pipeline read at deployment to verify the recorded approvals.
+It refuses a replaced or withdrawn approval even if GitHub still displays a
+successful Verdict for the earlier freeze.
 Download the refreshed artifact and supply `lookahead` in the judged landing
 specification with its artifact ID and an archive object containing the absolute
 ZIP path and SHA-256. The installed guard independently verifies the artifact

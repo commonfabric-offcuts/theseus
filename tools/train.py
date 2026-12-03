@@ -37,6 +37,7 @@ KEYS = ("pr", "merge_commit", "items", "merged_tree", "kind", "hosted_run", "jud
 ITEM_FIELDS = ("item", "approved_head", "review")
 JUDGMENT_FIELDS = ("producer_runs", "verdict_checks", "audit")
 KINDS = ("ordinary", "judged-first")
+DEV_RELEASE_BRANCH = 'release/first-01'
 # GitHub's REST API paths for one workflow run, one check run and one pull request, and its compare of a commit with a
 # branch's tip (repos/R/compare/BASE...HEAD).
 RUN_PATH, CHECK_PATH, PULL_PATH = "repos/%s/actions/runs/%d", "repos/%s/check-runs/%d", "repos/%s/pulls/%d"
@@ -327,6 +328,9 @@ def judge(path, sha, live, release_branch, repository, git, github):
                                              live, merge, train['items'], train['pr'])
                 except (ScopedRefused, Unreadable) as error:
                     raise Refused(str(error))
+    if release_branch != DEV_RELEASE_BRANCH and isinstance(judgment, dict) and any(
+            check['name'] == 'Verdict for ' + DEV_RELEASE_BRANCH for check in judgment['verdict_checks']):
+        raise Refused('A Dev branch Verdict cannot judge a train on another release branch')
     result = {"file": str(path), "pr": train["pr"], "kind": train["kind"], "merge_commit": merge, "merged_tree": tree,
             "release_branch": release_branch, "live": live, "items": train["items"], "hosted_run": hosted,
             "guarded_changes": kept, "judgment": judgment}

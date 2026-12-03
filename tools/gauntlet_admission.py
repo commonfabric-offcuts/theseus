@@ -11,7 +11,7 @@ from tools import base_move, train, releases, runner_runtime
 from aim_next.judgment import SHA, source_diff
 
 
-DEV_LOOKAHEAD_BRANCH = 'release/first-01'
+DEV_LOOKAHEAD_BRANCH = train.DEV_RELEASE_BRANCH
 DEV_EARLY_BRANCH = 'release/first-01-lookahead'
 DEV_LOOKAHEAD_WORKFLOW = '.github/workflows/dev-lookahead-verdict.yml'
 LOOKAHEAD_CHECK_INPUTS = ('.github/workflows/checks.yml', '.github/check-baseline.json',
@@ -217,15 +217,14 @@ def _protected_lookahead(ref, github, repository, controller, producer, check, b
         raise Refused('The protected Dev lookahead record could not be authenticated: ' + str(error)) from error
 
 
-def _producer(config, candidate, base, git, selectors, github):
-    repository, branch = getattr(config, 'repository', None), getattr(config, 'release_branch', None)
+def _github_reader(config, github):
+    repository = getattr(config, 'repository', None)
     require(isinstance(repository, str) and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository)
-            and isinstance(branch, str) and bool(branch), 'Authenticated admission needs the repository and release branch')
-    lookahead = selectors.get('lookahead')
-    require(lookahead is None or branch == DEV_LOOKAHEAD_BRANCH,
-            'Protected lookahead requires the Dev release branch')
+            and isinstance(getattr(config, 'release_branch', None), str) and bool(config.release_branch),
+            'Authenticated admission needs the repository and release branch')
     github = github or train.GhCli()
     prefix = 'repos/' + repository
+
     def get(path):
         try:
             value = github.get(prefix + path)
@@ -233,6 +232,54 @@ def _producer(config, candidate, base, git, selectors, github):
             raise Refused('The authenticated producer could not be read: ' + str(error))
         require(isinstance(value, dict), 'The authenticated producer read returned no object')
         return value
+
+    return get, github
+
+
+def _verdict_provenance(get, repository, branch, number):
+    check = get('/check-runs/%d' % number)
+    require(check.get('id') == number and check.get('status') == 'completed' and
+            check.get('name') in ('Verdict', 'Verdict for ' + branch) and
+            all((check.get('app') or {}).get(k) == v for k, v in train.VERDICT_APP.items()),
+            'The check is not an authenticated protected Verdict')
+    url = check.get('details_url')
+    match = re.fullmatch(re.escape('https://github.com/' + repository + '/actions/runs/') + r'([1-9][0-9]*)',
+                         url or '')
+    require(match is not None, 'The Verdict has no separate controller run')
+    controller = get('/actions/runs/' + match[1])
+    early = controller.get('path') == DEV_LOOKAHEAD_WORKFLOW
+    event = 'workflow_dispatch' if early else 'workflow_run'
+    workflow_path = DEV_LOOKAHEAD_WORKFLOW if early else '.github/workflows/verdict.yml'
+    workflow_name = 'Dev Lookahead Verdict' if early else 'Verdict'
+    conclusions = ('success',) if early else ('success', 'failure')
+    require(controller.get('id') == int(match[1]) and controller.get('event') == event and
+            controller.get('name') == workflow_name and controller.get('path') == workflow_path and
+            controller.get('status') == 'completed' and controller.get('conclusion') in conclusions and
+            (controller.get('repository') or {}).get('full_name') == repository,
+            'The protected Verdict controller is incomplete or foreign')
+    identity = controller.get('workflow_id')
+    require(type(identity) is int and identity > 0, 'The Verdict workflow is not registered')
+    registered = get('/actions/workflows/%d' % identity)
+    require(registered.get('id') == identity and registered.get('path') == workflow_path,
+            'The Verdict workflow registration differs')
+    return check, controller, early
+
+
+def _require_archive(early, lookahead):
+    if early:
+        require(lookahead is not None, 'An early Dev Verdict requires its protected lookahead archive')
+    else:
+        require(lookahead is None, 'The protected lookahead archive requires an early Dev Verdict')
+
+
+def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
+    get, github = _github_reader(config, github)
+    repository, branch = config.repository, config.release_branch
+    lookahead = selectors.get('lookahead')
+    require(lookahead is None or branch == DEV_LOOKAHEAD_BRANCH,
+            'Protected lookahead requires the Dev release branch')
+    check, controller, early = verdict or _verdict_provenance(get, repository, branch, selectors['check'])
+    _require_archive(early, lookahead)
     run = get('/actions/runs/%d' % selectors['run'])
     head = run.get('head_sha')
     require(isinstance(head, str) and SHA.fullmatch(head), 'The producer names no complete source head')
@@ -264,11 +311,8 @@ def _producer(config, candidate, base, git, selectors, github):
     require(bound_pr(pull) and (pull['head'].get('repo') or {}).get('full_name') == repository and
             (pull['base'].get('repo') or {}).get('full_name') == repository,
             'The producer PR source or current live base differs')
-    check = get('/check-runs/%d' % selectors['check'])
-    require(check.get('id') == selectors['check'] and check.get('head_sha') == head and
-            check.get('status') == 'completed' and check.get('conclusion') == 'success' and
-            check.get('name') in ('Verdict', 'Verdict for ' + branch) and
-            all((check.get('app') or {}).get(k) == v for k, v in train.VERDICT_APP.items()) and
+    require(controller['id'] != selectors['run'], 'The Verdict has no separate controller run')
+    require(check.get('head_sha') == head and check.get('conclusion') == 'success' and
             check.get('external_id') == '%d-%d' % (selectors['run'], run['run_attempt']),
             'The exact producer attempt has no successful protected Verdict')
     def check_association(owner, expected):
@@ -279,24 +323,6 @@ def _producer(config, candidate, base, git, selectors, github):
     if lookahead is None:
         for owner in (run, check):
             check_association(owner, base)
-    url = check.get('details_url')
-    match = re.fullmatch(re.escape('https://github.com/' + repository + '/actions/runs/') + r'([1-9][0-9]*)', url or '')
-    require(match is not None and int(match[1]) != selectors['run'], 'The Verdict has no separate controller run')
-    controller = get('/actions/runs/' + match[1])
-    event = 'workflow_dispatch' if lookahead is not None else 'workflow_run'
-    workflow_path = DEV_LOOKAHEAD_WORKFLOW if lookahead is not None else '.github/workflows/verdict.yml'
-    workflow_name = 'Dev Lookahead Verdict' if lookahead is not None else 'Verdict'
-    conclusions = ('success',) if lookahead is not None else ('success', 'failure')
-    require(controller.get('id') == int(match[1]) and controller.get('event') == event and
-            controller.get('name') == workflow_name and controller.get('path') == workflow_path and
-            controller.get('status') == 'completed' and controller.get('conclusion') in conclusions and
-            (controller.get('repository') or {}).get('full_name') == repository,
-            'The protected Verdict controller is incomplete or foreign')
-    identity = controller.get('workflow_id')
-    require(type(identity) is int and identity > 0, 'The Verdict workflow is not registered')
-    registered = get('/actions/workflows/%d' % identity)
-    require(registered.get('id') == identity and registered.get('path') == workflow_path,
-            'The Verdict workflow registration differs')
     protected = None
     if lookahead is not None:
         default = get('').get('default_branch')
@@ -456,11 +482,16 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
             continue
         blocked.append({'piece_id': piece['id'], 'items': pending, 'unclassified': freeze is None, 'piece': piece})
     context, sources, passed = None, [], []
-    # Authenticate the new bundle/waiter exception when it is actually needed.
-    # A single judged source with no blocker keeps the existing train contract.
-    if producer is not None and (len(items) > 1 or blocked or lookahead):
+    if producer is not None:
         try:
-            context = _producer(config, candidate, base, git, producer, github)
+            verdict = None
+            if getattr(config, 'release_branch', None) == DEV_LOOKAHEAD_BRANCH:
+                # The authenticated workflow decides whether an archive is mandatory, even for one item.
+                get, github = _github_reader(config, github)
+                verdict = _verdict_provenance(get, config.repository, config.release_branch, producer['check'])
+                _require_archive(verdict[2], producer.get('lookahead'))
+            if len(items) > 1 or blocked or lookahead:
+                context = _producer(config, candidate, base, git, producer, github, verdict=verdict)
         except (AttributeError, KeyError, IndexError, TypeError) as error:
             raise Refused('The authenticated producer context is malformed: ' + str(error))
     if len(items) > 1 or (blocked or lookahead) and context is not None:
