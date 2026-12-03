@@ -498,6 +498,12 @@ class DeployRefusesJudgedFirst(TrainCase):
         self.refused_train(self.train(self.merged, [self.head], kind="judged-first"), self.merged, self.github,
                            "a judged-first train comes with its judgment")
 
+    def test_a_dev_branch_verdict_cannot_judge_another_release_branch(self):
+        github = self.hub(runs=[listed(101, self.head)], checks=[listed(201, self.head, name="Verdict"),
+                          listed(202, self.head, name="Verdict for release/first-01")])
+        self.refused_train(self.train(self.merged, [self.head], kind="judged-first", judgment=self.judgment),
+                           self.merged, github, "A Dev branch Verdict cannot judge a train on another release branch")
+
     def test_a_judgment_of_a_parent_whose_tree_differs_is_refused(self):
         # The release branch moved on after the pull request was judged: the merge commit's tree is no longer its head's.
         later = self.branch("later", self.L, [("README", "Theseus, later\n")])

@@ -113,7 +113,7 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
-    admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR)
+    admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
     # piece that changes only them as ordinary. The installed guard's guarded list is read through live's rule for this
@@ -253,8 +253,11 @@ try:
     save('MERGED.json',pr)
     merge=pr['mergeCommit']['oid']
     items,commits=releases.shipped(run(releases.log_argv(WT,BASE,merge)));assert items==ITEMS,items
-    save('TRAIN.json',{'pr':PR,'merge_commit':merge,'merged_tree':TREE,'kind':KIND,
-         'items':[{'item':n,'approved_head':SOURCE,'review':REVIEW} for n in ITEMS],'hosted_run':None,'judgment':JUDGMENT})
+    train_record = {'pr':PR,'merge_commit':merge,'merged_tree':TREE,'kind':KIND,
+         'items':[{'item':n,'approved_head':SOURCE,'review':REVIEW} for n in ITEMS],'hosted_run':None,'judgment':JUDGMENT}
+    if 'lookahead' in SPEC:
+        train_record['lookahead'] = SPEC['lookahead']
+    save('TRAIN.json', train_record)
     phase='combine'
     stage('STAGE-NOTE.json', ['stage-note',PIECE,REVIEW]) if PIECE else save('STAGE-NOTE.json',{'skipped':'no piece'})
     if PIECE and REUSE_COMBINE:

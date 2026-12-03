@@ -37,6 +37,7 @@ KEYS = ("pr", "merge_commit", "items", "merged_tree", "kind", "hosted_run", "jud
 ITEM_FIELDS = ("item", "approved_head", "review")
 JUDGMENT_FIELDS = ("producer_runs", "verdict_checks", "audit")
 KINDS = ("ordinary", "judged-first")
+DEV_RELEASE_BRANCH = 'release/first-01'
 # GitHub's REST API paths for one workflow run, one check run and one pull request, and its compare of a commit with a
 # branch's tip (repos/R/compare/BASE...HEAD).
 RUN_PATH, CHECK_PATH, PULL_PATH = "repos/%s/actions/runs/%d", "repos/%s/check-runs/%d", "repos/%s/pulls/%d"
@@ -99,8 +100,10 @@ def load(path):
         train = base_move.loads(Path(path).read_text())
     except (OSError, ValueError, RecursionError, base_move.Refused) as error:
         raise Refused("no readable train at %s: %s" % (path, error))
-    if not isinstance(train, dict) or set(train) not in (set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}):
-        raise Refused("the train is a JSON object with exactly %s, optionally base_move or scoped (mutually exclusive)" % ", ".join(KEYS))
+    if not isinstance(train, dict) or set(train) not in (
+            set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"}):
+        raise Refused("the train is a JSON object with exactly %s, optionally base_move, scoped or lookahead "
+                      "(mutually exclusive)" % ", ".join(KEYS))
     if not _number(train["pr"]):
         raise Refused("pr is the pull request's number, not %r" % (train["pr"],))
     for key in ("merge_commit", "merged_tree"):
@@ -140,6 +143,16 @@ def load(path):
             fields(train['scoped'], 'path sha256')
         except ScopedRefused as error:
             raise Refused(str(error))
+    if 'lookahead' in train:
+        if (train['kind'] != 'judged-first' or judgment is None
+                or len(judgment['producer_runs']) != 1 or len(judgment['verdict_checks']) != 1):
+            raise Refused('Dev lookahead needs exactly one judged producer and its protected Verdict')
+        try:
+            ref = base_move.fields(train['lookahead'], 'id archive')
+            base_move.number(ref['id'])
+            base_move.fields(ref['archive'], 'path sha256')
+        except base_move.Refused as error:
+            raise Refused(str(error)) from error
     return train
 
 
@@ -316,6 +329,9 @@ def judge(path, sha, live, release_branch, repository, git, github):
                                              live, merge, train['items'], train['pr'])
                 except (ScopedRefused, Unreadable) as error:
                     raise Refused(str(error))
+    if release_branch != DEV_RELEASE_BRANCH and isinstance(judgment, dict) and any(
+            check['name'] == 'Verdict for ' + DEV_RELEASE_BRANCH for check in judgment['verdict_checks']):
+        raise Refused('A Dev branch Verdict cannot judge a train on another release branch')
     result = {"file": str(path), "pr": train["pr"], "kind": train["kind"], "merge_commit": merge, "merged_tree": tree,
             "release_branch": release_branch, "live": live, "items": train["items"], "hosted_run": hosted,
             "guarded_changes": kept, "judgment": judgment}
@@ -323,6 +339,8 @@ def judge(path, sha, live, release_branch, repository, git, github):
         result["base_move"] = moved
     if "scoped" in train:
         result["scoped"] = scoped
+    if "lookahead" in train:
+        result["lookahead"] = train["lookahead"]
     return result
 
 
