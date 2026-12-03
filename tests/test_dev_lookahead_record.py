@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/dev_lookahead_record.py"
+MODULE = importlib.util.spec_from_file_location("dev_lookahead_record", SCRIPT)
+lookahead = importlib.util.module_from_spec(MODULE)
+MODULE.loader.exec_module(lookahead)
+
+
+class DevLookaheadRecordCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.test")
+        self.write("aim_next/store.py", 'SCHEMA_VERSION = "84"\n')
+        for path in lookahead.CHECK_INPUTS:
+            self.write(path, "check input\n")
+        self.base = self.commit("Predecessor")
+        self.base_tree = self.git("rev-parse", self.base + "^{tree}")
+        self.write("aim_next/migrations.py", "# Approved step\n")
+        self.head = self.commit("Candidate\n\nPipeline: 17")
+        self.tree = self.git("rev-parse", self.head + "^{tree}")
+        self.merge = self.git("commit-tree", self.tree, "-p", self.base, "-p", self.head, "-m", "Tested merge")
+        pr = {"number": 19, "base_ref": lookahead.EARLY, "head_sha": self.head}
+        self.authenticated = {
+            "producer": {"event": "pull_request", "pull_request": pr, "head_sha": self.head,
+                         "started_at": "2026-12-02T19:00:00Z"},
+            "merge": {"first_parent": self.base, "second_parent": self.head, "tree": self.tree,
+                      "rebuilt": self.tree, "fetched": self.merge},
+            "base_comparison": {"at_run": {"sha": self.base, "tree": self.base_tree},
+                                "current": {"sha": self.base, "tree": self.base_tree, "ref": lookahead.EARLY,
+                                            "head_sha": self.head, "number": 19}},
+        }
+        change = lookahead.git(self.repo, "diff", "--raw", "--no-renames", "--no-abbrev",
+                              "--no-ext-diff", "--no-textconv", "-z", self.base, self.head)
+        self.frozen = {
+            "version": 1, "branch": lookahead.DEV, "candidate_tree": self.tree, "source_head": self.head,
+            "predecessor": {"tree": self.base_tree, "schema": "84"},
+            "sources": [{"piece_id": "p-fixture", "items": [17],
+                         "freeze": {"at_ms": 12, "judged": True, "head_commit": self.head,
+                                    "base_commit": self.base, "files": ["aim_next/migrations.py"]},
+                         "approval": {"seq": 104, "at_ms": 13}}],
+            "changes_sha256": hashlib.sha256(change).hexdigest(),
+            "check_inputs": {label: {path: self.git("rev-parse", sha + ":" + path)
+                                     for path in lookahead.CHECK_INPUTS}
+                             for label, sha in (("predecessor", self.base), ("candidate", self.head))},
+        }
+        self.history = json.dumps({"base_ref": lookahead.EARLY, "runs": [{"id": 110}]}).encode()
+
+    def git(self, *arguments):
+        return lookahead.git(self.repo, *arguments).decode("ascii").strip()
+
+    def write(self, path, words):
+        file = self.repo / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(words)
+
+    def commit(self, message):
+        self.git("add", ".")
+        self.git("commit", "-qm", message)
+        return self.git("rev-parse", "HEAD")
+
+    def record(self):
+        return lookahead.record(self.repo, self.authenticated, self.frozen, self.history, b'{"passed":true}')
+
+    def test_the_same_tree_allows_a_new_predecessor_commit_at_refresh(self):
+        new_base = self.git("commit-tree", self.base_tree, "-p", self.base, "-m", "Identical tree")
+        proof = lookahead.refresh(self.repo, self.record(), new_base, self.head)
+        self.assertEqual(proof["tested_base"], self.base)
+        self.assertEqual(proof["current_base"], new_base)
+        self.assertEqual(proof["facts"], self.frozen)
+        self.assertEqual(proof["comparison"]["known_runs_sha256"], hashlib.sha256(self.history).hexdigest())
+
+    def test_a_changed_predecessor_tree_refuses(self):
+        early = self.record()
+        self.git("checkout", "--quiet", self.base)
+        self.write("other.txt", "change\n")
+        changed = self.commit("Changed predecessor")
+        with self.assertRaisesRegex(ValueError, "predecessor tree or schema changed"):
+            lookahead.refresh(self.repo, early, changed, self.head)
+
+    def test_changed_item_and_comparison_inputs_refuse(self):
+        self.frozen["sources"][0]["items"] = [18]
+        with self.assertRaisesRegex(ValueError, "different Pipeline items"):
+            self.record()
+        self.frozen["sources"][0]["items"] = [17]
+        self.frozen["check_inputs"]["candidate"][lookahead.CHECK_INPUTS[0]] = "0" * 40
+        with self.assertRaisesRegex(ValueError, "check inputs changed"):
+            self.record()
+
+    def test_production_refuses_even_if_the_trees_are_identical(self):
+        self.authenticated["producer"]["pull_request"]["base_ref"] = "release/live73"
+        self.authenticated["base_comparison"]["current"]["ref"] = "release/live73"
+        with self.assertRaisesRegex(ValueError, "Dev evidence does not bind"):
+            self.record()
+
+    def test_an_approval_after_the_producer_started_refuses(self):
+        self.frozen["sources"][0]["approval"]["at_ms"] = 2_000_000_000_000
+        with self.assertRaisesRegex(ValueError, "before the run began"):
+            self.record()
+
+    def test_refresh_prepares_a_dev_check_from_the_authenticated_early_archive(self):
+        repository = "owner/project"
+        default = "codex/default"
+        early_workflow = repository + "/.github/workflows/verdict.yml@refs/heads/" + default
+        validation = b'{"passed":true}'
+        proof = dict(self.authenticated, dev_lookahead=self.record(),
+                     controller={"run_id": "200", "run_attempt": "1", "workflow_sha": self.base,
+                                 "workflow_ref": early_workflow, "repository": repository})
+        proof["producer"].update(run_id="101", run_attempt="1")
+        check = {"name": "Verdict for " + lookahead.EARLY, "head_sha": self.head,
+                 "conclusion": "success", "status": "completed", "external_id": "101-1"}
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("producer.json", json.dumps(proof))
+            archive.writestr("check-run.json", json.dumps(check))
+            archive.writestr("history/known-runs.json", self.history)
+            archive.writestr("validation.json", validation)
+        original_bytes = buffer.getvalue()
+        current = self.git("commit-tree", self.base_tree, "-p", self.base, "-m", "Deployed predecessor")
+        self.git("update-ref", "refs/heads/" + lookahead.DEV, current)
+        self.git("update-ref", "refs/pull/33/head", self.head)
+        paths = {
+            "": {"default_branch": default},
+            "/actions/runs/200": {"id": 200, "head_branch": default, "repository": {"full_name": repository},
+                                 "head_sha": self.base, "name": "Verdict", "path": ".github/workflows/verdict.yml",
+                                 "event": "workflow_dispatch", "status": "completed",
+                                 "conclusion": "success", "run_attempt": 1},
+            "/actions/artifacts/201": {"id": 201, "expired": False, "workflow_run": {"id": 200},
+                                       "size_in_bytes": len(original_bytes), "name": "verdict-101-1-c1",
+                                       "digest": "sha256:" + hashlib.sha256(original_bytes).hexdigest()},
+            "/git/ref/heads/" + lookahead.DEV: {"object": {"sha": current}},
+            "/pulls/33": {"number": 33, "state": "open",
+                          "head": {"sha": self.head, "repo": {"full_name": repository}},
+                          "base": {"sha": current, "ref": lookahead.DEV, "repo": {"full_name": repository}}},
+        }
+        def api(path):
+            return original_bytes if path == "/actions/artifacts/201/zip" else json.dumps(paths[path]).encode()
+
+        git = lookahead.git
+        def local_git(repo, *args):
+            if args[:3] == ("remote", "add", "origin"):
+                args = (*args[:3], str(self.repo))
+            return git(repo, *args)
+
+        run = self.repo / "refresh"
+        run.mkdir()
+        with patch.object(lookahead, "api", api), patch.object(lookahead, "git", local_git), patch.dict(
+                os.environ, {"GITHUB_REPOSITORY": repository, "GITHUB_REF": "refs/heads/" + default,
+                             "FREEZE_RUN": "200", "FREEZE_ARTIFACT": "201", "DEV_PULL": "33",
+                             "GITHUB_SERVER_URL": "https://github.com", "GITHUB_RUN_ID": "210",
+                             "GITHUB_RUN_ATTEMPT": "1", "GITHUB_WORKFLOW_SHA": self.base,
+                             "GITHUB_WORKFLOW_REF": repository + "/.github/workflows/dev-lookahead-verdict.yml@refs/heads/" + default,
+                             "GITHUB_OUTPUT": str(run / "output")}):
+            lookahead.prepare_current(run)
+        current_check = json.loads((run / "proof/check-run.json").read_bytes())
+        self.assertEqual(current_check["name"], "Verdict for " + lookahead.DEV)
+        self.assertEqual(current_check["external_id"], "101-1")
+        signed = json.loads((run / "proof/producer.json").read_bytes())
+        self.assertEqual(signed["controller"]["run_id"], "210")
+        self.assertEqual(signed["dev_lookahead"]["current_base"], current)
+        self.assertEqual(signed["dev_lookahead"]["landing_pr"]["number"], 33)
