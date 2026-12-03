@@ -7,7 +7,7 @@
 // when the session it holds is the server's, and null when the server cannot
 // be reached or offers no session for this instance and person (so nothing
 // changed). Renewals asked for while one runs share it.
-import { answered } from './api.mjs';
+import { answered, sessionRefused } from './api.mjs';
 
 const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
 // The server writes the token HTML-escaped (Python's html.escape with quotes).
@@ -34,6 +34,14 @@ export class SessionRenewal {
   }
   async read() {
     const change = this.personChange();
+    if (this.bootstrap.person) {
+      const current = this.api.token;
+      try {
+        return this.confirm(await this.makeApi(current).bootstrap(), current, change);
+      } catch (error) {
+        if (!sessionRefused(error) || change !== this.personChange()) return null;
+      }
+    }
     let token, html;
     try {
       const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store' });
@@ -51,8 +59,10 @@ export class SessionRenewal {
     if (token === this.api.token && !this.bootstrap.person) return 'current';
     // The new session must speak for the same instance and person before any
     // writing or read goes through it.
-    let answer;
-    try { answer = await this.makeApi(token).bootstrap(); } catch { return null; }
+    try { return this.confirm(await this.makeApi(token).bootstrap(), token, change); }
+    catch { return null; }
+  }
+  confirm(answer, token, change) {
     if (change !== this.personChange()) return null;
     if (!answer?.instance_id || !answer.actor || answer.error) return null;
     if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||

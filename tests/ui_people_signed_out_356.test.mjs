@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Api, sessionRefused } from '../web/api.mjs';
+import { Api, AttemptError, sessionRefused } from '../web/api.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { editorKey } from '../web/editor.mjs';
 import { SessionRenewal } from '../web/session-renewal.mjs';
@@ -10,12 +10,16 @@ import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from '..
 const signIn = '<meta name="theseus-sign-in" content="required">';
 const token = '<meta name="aim-next-session" content="a-new-token">';
 const bootstrap = { instance_id: 'fixture', actor: 'alice', person: { name: 'Alice' } };
+const refused = () => new AttemptError('Sign in.', 401, { error: { code: 'PERSON_SESSION_REQUIRED' } });
 
 test('recognize an actual signed-out page, preserve a same-person renewal, and refuse a changed person', async () => {
   for (const [html, newBootstrap, expected] of [[signIn, null, 'signed-out'], [token, { ...bootstrap, actor: 'bob' }, 'other-person'],
     [token, { ...bootstrap, instance_id: 'another' }, 'other-person'], [token, bootstrap, null], ['temporary proxy page', null, null]]) {
     const api = { token: 'old-token' }, signals = [];
-    const renewal = new SessionRenewal({ api, bootstrap, makeApi: () => ({ bootstrap: async () => newBootstrap }),
+    const renewal = new SessionRenewal({ api, bootstrap, makeApi: bearer => ({ bootstrap: async () => {
+      if (bearer === 'old-token') throw refused();
+      return newBootstrap;
+    } }),
       fetcher: async () => new Response(html), unavailable: reason => signals.push(reason) });
     const result = await renewal.renew();
     if (newBootstrap === bootstrap) {
@@ -35,6 +39,19 @@ test('a local page keeps its existing renewal path', async () => {
     fetcher: async () => new Response(signIn), unavailable: reason => reasons.push(reason) });
   assert.equal(await renewal.renew(), null);
   assert.deepEqual(reasons, []);
+});
+
+test('a people return confirms the current bearer with one bootstrap and no page read', async () => {
+  const requests = [];
+  const fetcher = async (path, options) => {
+    requests.push([path, options.headers.Authorization]);
+    return new Response(JSON.stringify(bootstrap));
+  };
+  const api = new Api('current-bearer', fetcher);
+  const renewal = new SessionRenewal({ api, bootstrap, makeApi: bearer => new Api(bearer, fetcher),
+    fetcher: () => assert.fail('a current bearer does not need another page') });
+  assert.equal(await renewal.renew(), 'current');
+  assert.deepEqual(requests, [['/api/bootstrap', 'Bearer current-bearer']]);
 });
 
 test('a confirmed signed-out page dispatches no new private HTTP work', async () => {
@@ -121,24 +138,24 @@ test('browser history conceals a cached page before reading the current actor ag
 test('returning without a session notice fences the prior page until the writer is confirmed', async () => {
   const doc = { title: 'Private outcome', visibilityState: 'hidden', body: { dataset: {} } };
   const api = new Api('a-new-token', () => assert.fail('the fenced page sent a read'));
-  const replies = [], checks = [], resumed = [];
+  const checks = [], resumed = [];
   let identity, paused = 0;
   const renewal = new SessionRenewal({ api, bootstrap, personChange: () => identity.generation(),
-    fetcher: () => new Promise(resolve => replies.push(resolve)),
-    makeApi: () => ({ bootstrap: () => new Promise(resolve => checks.push(resolve)) }) });
+    fetcher: () => assert.fail('requested the page without a session refusal'),
+    makeApi: () => ({ bootstrap: () => new Promise((resolve, reject) => checks.push({ resolve, reject })) }) });
   identity = guardPeopleIdentity(doc, { api, renewal, pause: () => { paused++; },
     current: () => true, resumed: result => resumed.push(result) });
 
   await identity.check('hidden');
   assert.equal(doc.body.dataset.peopleChecking, 'true');
   assert.equal(doc.title, 'Theseus');
-  assert.equal(replies.length, 0);
+  assert.equal(checks.length, 0);
   doc.visibilityState = 'visible';
   const offline = identity.check('visible');
   await Promise.resolve();
   const controller = new AbortController();
   const waiting = api.view('topic', {}, { signal: controller.signal });
-  replies.shift()({ ok: false });
+  checks.shift().reject(new TypeError('Network unavailable.'));
   await offline;
   assert.equal(doc.body.dataset.peopleChecking, 'true');
   assert.equal(api.peopleChecking, true);
@@ -147,10 +164,8 @@ test('returning without a session notice fences the prior page until the writer 
 
   const verified = identity.check('visible');
   await Promise.resolve();
-  replies.shift()(new Response(token));
-  await new Promise(setImmediate);
   assert.equal(doc.body.dataset.peopleChecking, 'true', 'even an unchanged bearer needs the current writer');
-  checks.shift()(bootstrap);
+  checks.shift().resolve(bootstrap);
   await verified;
   assert.equal(doc.body.dataset.peopleChecking, undefined);
   assert.equal(api.peopleChecking, false);
@@ -161,7 +176,7 @@ test('returning without a session notice fences the prior page until the writer 
   const focus = identity.check('visible');
   assert.equal(doc.body.dataset.peopleChecking, 'true', 'focus itself fences when no hide or storage event arrived');
   await Promise.resolve();
-  replies.shift()({ ok: false });
+  checks.shift().reject(new TypeError('Network unavailable.'));
   await focus;
   assert.equal(doc.body.dataset.peopleChecking, 'true');
 });
@@ -202,9 +217,11 @@ test('an old sign-in page response cannot clear the fence raised by a newer acco
   let respond, personCheck = 0;
   const reasons = [];
   const renewal = new SessionRenewal({ api: { token: 'old' }, bootstrap,
+    makeApi: () => ({ bootstrap: async () => { throw refused(); } }),
     fetcher: () => new Promise(resolve => { respond = resolve; }),
     personChange: () => personCheck, unavailable: reason => reasons.push(reason) });
   const earlier = renewal.renew();
+  await Promise.resolve();
   personCheck++;
   respond(new Response(signIn));
   assert.equal(await earlier, null);
