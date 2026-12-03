@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from aim_next import broker_routes, codex_host
 from aim_next.authority import AuthorityError
 from aim_next.effects_runner import EffectsLoop
+from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.route_pins import RoutePinError
 from aim_next.seat_host import SeatHost, SeatRefusal
 import test_hosted_seat_1002 as core_cases
@@ -85,16 +86,19 @@ class CoreReview(unittest.TestCase):
         control = json.loads(self.sql("SELECT value FROM metadata WHERE key='hosted_control.v1:release-scribe'")[0][0])
         self.assertEqual(control['owner_id'], 'successor')
 
-    def test_instance_cap_is_eight_across_outcomes_and_does_not_break_exact_recovery(self):
+    def test_instance_cap_applies_across_outcomes_and_does_not_break_exact_recovery(self):
         first = self.added(name='Seat zero')
-        for index in range(7):
-            self.added(name='Seat ' + str(index + 1))
+        for index in range(1, ACTIVE_LIMIT):
+            self.added(name='Seat ' + str(index))
+        team = self.store.view('owner', 'workspace_team', {'workspace_id': 'w1'})
+        self.assertEqual(team['hosted_seats'], {'in_use': ACTIVE_LIMIT, 'limit': ACTIVE_LIMIT})
         self.command('workspace.create', {'id': 'w2', 'title': 'Another', 'team': []})
         version = self.sql("SELECT version FROM workspaces WHERE id='w2'")[0][0]
         count = self.sql('SELECT count(*) FROM actors')
-        denied = self.command('workspace.hosted_seat_add', {'name': 'Ninth', 'role': 'No extra worker'},
+        denied = self.command('workspace.hosted_seat_add', {'name': 'Overflow seat', 'role': 'No extra worker'},
                               {'workspace_id': 'w2'}, {'workspace_revision': version})
         self.assertEqual(denied.get('error', {}).get('code'), 'SEAT_LIMIT', denied)
+        self.assertIn(f'At most {ACTIVE_LIMIT} headless seats', denied['error']['message'])
         self.assertEqual(self.sql('SELECT count(*) FROM actors'), count)
         self.assertEqual(self.added(name='Seat zero')['seat_request_id'], first['seat_request_id'])
 
@@ -114,7 +118,7 @@ class CoreReview(unittest.TestCase):
         with self.store.runner_guard('review') as guard:
             token = self.store.acquire_runner(guard)['runner_token']
             refused = self.step(guard, token, self.claim(guard, token), 'refused', {'reason': 'auth_missing'})
-        for index in range(8):
+        for index in range(ACTIVE_LIMIT):
             self.added(name='Other ' + str(index))
         denied = self.retry_seat(refused)
         self.assertEqual(denied.get('error', {}).get('code'), 'SEAT_LIMIT', denied)

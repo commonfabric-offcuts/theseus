@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 import uuid
 
+from aim_next.hosted_seats import ACTIVE_LIMIT
 from aim_next.route_pins import RoutePinError
 import test_hosted_seat_1002 as base
 
@@ -81,7 +82,7 @@ class SeatEnd(base.HostedSeatCore):
         self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE recipient_id='release-scribe' AND state='pending'"), [(1,)])
 
     def test_end_disabled_departed_route_keeps_exact_history_and_cap_reuse(self):
-        seats = [self.added(name='Seat %s' % n)['seat'] for n in range(8)]
+        seats = [self.added(name='Seat %s' % n)['seat'] for n in range(ACTIVE_LIMIT)]
         self.assertEqual(self.add(name='No slot')['error']['code'], 'SEAT_LIMIT')
         self.sql("UPDATE actors SET enabled=0 WHERE id=?", (seats[0]['agent_id'],))
         self.sql("DELETE FROM workspace_members WHERE actor_id=?", (seats[0]['agent_id'],))
@@ -93,7 +94,7 @@ class SeatEnd(base.HostedSeatCore):
             self.assertEqual([s['id'] for s in batch], [ending['id']])
             self.retire(guard, token, ending)
         self.assertEqual(self.add(name='New slot')['status'], 'committed')
-        self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(9,)])
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_seats'), [(ACTIVE_LIMIT + 1,)])
 
     def test_end_waits_for_an_admitted_claim_and_stale_route_refusal_is_harmless(self):
         self.added()

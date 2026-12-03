@@ -17,7 +17,7 @@ KIND = 'workspace.hosted_seat_add'
 RETRY_KIND = 'workspace.hosted_seat_retry'
 END_KIND = 'workspace.hosted_seat_end'
 ROLE_BYTES = 16 * 1024
-ACTIVE_LIMIT = 8
+ACTIVE_LIMIT = 25
 SEAT_SCHEMA = [
     "CREATE TABLE hosted_seats (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id), "
     "agent_id TEXT NOT NULL UNIQUE REFERENCES actors(id), inviter_id TEXT NOT NULL REFERENCES actors(id), "
@@ -409,7 +409,7 @@ class HostedSeats:
     def _seat_capacity(db):
         count = db.execute("SELECT count(*) FROM (SELECT 1 FROM hosted_seats INDEXED BY hosted_seats_active WHERE end_state IS NOT 'ended' AND state IN ('pending','preparing','ready') LIMIT ?)", (ACTIVE_LIMIT,)).fetchone()[0]
         if count >= ACTIVE_LIMIT:
-            raise Refusal('SEAT_LIMIT', 'At most8 headless seats may be pending, preparing or ready in this instance.')
+            raise Refusal('SEAT_LIMIT', f'At most {ACTIVE_LIMIT} headless seats may be pending, preparing or ready in this instance.')
 
     def _seat_access(self, db, row):
         try:
