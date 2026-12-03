@@ -912,6 +912,39 @@ class Publication(Seat):
             del self.env[key]
         return out
 
+    def test_a_combined_landing_uses_the_source_approval_from_its_exact_offer(self):
+        folder = self.folder()
+        attempt = folder / 'attempts' / '1'
+        attempt.mkdir(parents=True)
+        (folder / 'SPEC.json').write_text(json.dumps({
+            'items': [1300], 'piece': 'p-release', 'approved_head': A, 'source': CARRY, 'base': BASE,
+        }))
+        (attempt / 'node-suite.exit').write_text('0\n')
+        (attempt / 'node-suite.out').write_text(
+            'carry: tests 1 pass 1 fail 0\nlive: tests 1 pass 1 fail 0\nno new node failure\n'
+            'every case that passed on live runs on the carry (1 cases, 0 stopped with a named reason)\n'
+        )
+        (attempt / 'land.out').write_text('06-migrate {"skipped":true,"schema":"85","why":"same"}\nDEPLOY EXIT0\n')
+        record = {'item': {'pieces': [
+            {'id': 'p-source', 'kind': 'piece',
+             'freeze': {'head_commit': A, 'at_ms': 2000}, 'approval': {'at_ms': 3000}},
+            {'id': 'p-release', 'kind': 'release'},
+        ]}}
+        (Path(self.settings['live']) / 'bin' / 'aim-next').write_text(f'print({json.dumps(record)!r})\n')
+        offer = {'status': 'ready', 'head': CARRY, 'base': BASE, 'message_id': 'm-offer', 'source_piece_id': 'p-source'}
+        premerge = folder / 'ITEM-STAGE-PREMERGE.json'
+        dossier = self.posts_dir / 'dossier-1300.txt'
+        for base in (B, BASE):
+            offer['base'] = base
+            premerge.write_text(json.dumps({'item': {'piece': {'id': 'p-release', 'landing_offer': offer}}}))
+            out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
+            if base == BASE:
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assertIn('approved in Review', dossier.read_text())
+            else:
+                self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                self.assertEqual(dossier.read_text(), self.DOSSIER)
+
     def test_a_post_whose_answer_was_lost_is_finished_without_a_second_post(self):
         first = self.post(STUB_LOSE_ANSWER='1')
         self.assertNotEqual(first.returncode, 0)

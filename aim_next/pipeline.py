@@ -36,7 +36,7 @@ from .message_edit import held_refusal, is_held, words as message_words, withhel
 from .removal import value as removal_value
 from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths
-from .ordinary_landing import offer_state
+from .ordinary_landing import combined_offer, offer_state
 from .judgment import SHA
 
 
@@ -1376,6 +1376,16 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             # A combine is a durable candidate plan. Git membership and the
             # authenticated run are checked by admission outside this transaction.
             payload["judged_train"] = {"candidate_commit": args.get("commit_sha"), "sources": train_sources}
+        if len(selected) == 1 and not multiple and not judged[0]:
+            source, entry, members, freeze = selected[0]
+            approval = self._piece_approval(db, source["id"], freeze)
+            cache = {}
+            reading = self._shown_landing_path(db, source, freeze, approval, cache)
+            offer = offer_state(self, db, workspace, source, freeze, reading, members, entry, cache)
+            if (offer and offer["status"] == "ready" and offer["message_id"]
+                    and args.get("commit_sha") in (None, offer["head"])):
+                payload["ordinary_offer"] = {key: offer[key] for key in ("item", "head", "key", "message_id")}
+                payload["ordinary_offer"].update(source=source["id"], entry=entry["seq"], observation=reading["observation"])
         self._fact(db, workspace["id"], "combine", ms, actor, payload)
         self._settle(db, workspace["id"])
         version = self._bump(db, workspace["id"], release_id)
@@ -1503,9 +1513,14 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             fact = db.execute("SELECT payload FROM pipeline_facts WHERE workspace_id=? AND kind='combine' "
                               "AND json_extract(payload,'$.release')=? ORDER BY seq DESC LIMIT 1",
                               (workspace["id"], piece["id"])).fetchone()
-            planned = _loads(fact["payload"], {}).get("judged_train") if fact else None
+            payload = _loads(fact["payload"], {}) if fact else {}
+            planned = payload.get("judged_train")
             view["train_sources"] = planned["sources"] if isinstance(planned, dict) else None
             view["train_candidate"] = planned.get("candidate_commit") if isinstance(planned, dict) else None
+            if current:
+                offer = combined_offer(self, db, workspace, piece, members, payload.get("ordinary_offer"), cache)
+                if offer:
+                    view["landing_offer"] = {key: value for key, value in offer.items() if key != "key"}
         topic = db.execute("SELECT id,substr(CAST(title AS BLOB),1,257) AS title_prefix,state FROM topics WHERE id=?", (piece["topic_id"],)).fetchone()
         if topic is not None:
             title, _ = _prefix(topic["title_prefix"], 256)

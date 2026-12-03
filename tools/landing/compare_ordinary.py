@@ -42,14 +42,17 @@ def compare(folder, receipts, early):
         raise Refused("The Node comparison needs the reviewed ordinary carry")
     if (_head(carry), _head(live)) != (spec["source"], spec["base"]):
         raise Refused("The carry or live changed before the Node comparison")
-    recorder = Recorder(settings)
-    state = recorder.path_state(spec["piece"])
-    reading = state["landing_path"] or {}
-    if early and state["observation"]["approval"] is None:
+    preflight = json.JSONDecoder().raw_decode((folder / "ITEM-PRELAND.json").read_text())[0]["item"]
+    combined = (preflight.get("piece") or {}).get("kind") == "release"
+    recorder = None if combined else Recorder(settings)
+    state = recorder.path_state(spec["piece"]) if recorder else None
+    reading = (state or {}).get("landing_path") or {}
+    observation = state["observation"] if state else None
+    approved = observation is not None and observation["approval"] is not None
+    if early and not combined and not approved:
         print("Node comparison waits for exact-head approval.")
         return 0
     proposal = json.loads((folder / "PRE-MERGE.json").read_text())
-    approved = state["observation"]["approval"] is not None
     if approved and ((state["freeze"] or {}).get("head_commit") not in (spec["approved_head"], spec["source"])
                      or reading.get("needs_checking_again") is not False or reading.get("path") != "ordinary"
                      or (reading.get("base_commit"), reading.get("carry_commit"), reading.get("candidate_commit"))
@@ -66,7 +69,7 @@ def compare(folder, receipts, early):
     receipts.mkdir(parents=True, exist_ok=True)
     receipt = receipts / "comparison.json"
     evidence = {"base_commit": spec["base"], "carry_commit": spec["source"], "candidate_commit": proposal["candidate"],
-                "observation": state["observation"], "exit": output.returncode, **result}
+                "observation": observation, "exit": output.returncode, **result}
     _atomic_write(receipt, _json_bytes(evidence))
     saved = reading.get("node_comparison") or {}
     same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))

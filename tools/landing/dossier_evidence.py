@@ -39,7 +39,8 @@ if schema[0] != schema[1]:
     refuse('an ordinary landing reports a database step')
 if attempt.resolve().parent.name != 'attempts':
     refuse('%s is not an attempt inside a landing folder' % attempt)
-spec = json.loads((attempt.resolve().parent.parent / 'SPEC.json').read_text())
+folder = attempt.resolve().parent.parent
+spec = json.loads((folder / 'SPEC.json').read_text())
 if not (isinstance(spec.get('piece'), str) and isinstance(spec.get('approved_head'), str) and spec.get('items') == [int(item)]):
     refuse('SPEC.json does not name this item alone with its piece and approved head')
 out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
@@ -49,6 +50,18 @@ record = json.loads(out.stdout.splitlines()[0]); record = record.get('item') or 
 # The approval sits on the build piece (kind 'piece') this landing carries, given after its current freeze of the head
 # the landing merges; the release piece carries none.
 mine = [p for p in (record.get('pieces') or []) if p.get('id') == spec['piece']]
+if len(mine) == 1 and mine[0].get('kind') == 'release':
+    premerge = folder / 'ITEM-STAGE-PRERETRY.json'
+    if not premerge.exists():
+        premerge = folder / 'ITEM-STAGE-PREMERGE.json'
+    if not premerge.exists():
+        refuse('the combined landing has no pre-merge source offer receipt')
+    observed = json.JSONDecoder().raw_decode(premerge.read_text())[0]['item']
+    if ((observed.get('piece') or {}).get('id') != spec['piece']
+            or decisions.ordinary_offer_refusal(observed, spec['source'], spec['base'])):
+        refuse('the pre-merge receipt does not name the combined landing and its exact offer')
+    source = observed['piece']['landing_offer'].get('source_piece_id')
+    mine = [p for p in (record.get('pieces') or []) if p.get('id') == source]
 if len(mine) != 1 or mine[0].get('kind') != 'piece':
     refuse('item %s has no build piece %s' % (item, spec['piece']))
 

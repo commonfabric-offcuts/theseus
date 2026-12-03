@@ -97,6 +97,38 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None)
 
 
+def combined_offer(store, db, workspace, release, members, link, cache):
+    """Recheck the offered source at the revision Combine transferred."""
+    if not link or members != [link["item"]] or release["commit_sha"] not in (None, link["head"]):
+        return None
+    source = db.execute("SELECT * FROM pipeline_pieces WHERE id=? AND workspace_id=? AND kind='piece'",
+                        (link["source"], workspace["id"])).fetchone()
+    entry = db.execute("SELECT * FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
+                       (link["entry"], link["source"])).fetchone()
+    observed = link["observation"]
+    # Combine ends the one source entry and transfers its one member in the
+    # same transaction, advancing its revision once. Later source changes
+    # must not revive the earlier offer.
+    if (source is None or source["version"] != observed["piece_revision"] + 1 or entry is None
+            or entry["left_outcome"] != "combined"):
+        return None
+    from .piece_landing_path import _reading, _shown
+    freeze = store._piece_freeze(db, source["id"])
+    current = store._landing_path_observation(db, source)
+    current["piece_revision"] = observed["piece_revision"]
+    if current != observed:
+        return None
+    reading = _shown(_reading(db, source["id"]), current)
+    offer = offer_state(store, db, workspace, source, freeze, reading, members, entry, cache)
+    if not offer or offer["status"] == "held":
+        return offer
+    if offer["key"] != link["key"] or offer["message_id"] != link["message_id"]:
+        return None
+    if store._held(db, workspace["id"], "release", store._next_release(db)):
+        return {"status": "held", "reason": "a holding Ask"}
+    return dict(offer, source_piece_id=source["id"])
+
+
 def tell_offer(store, db, actor, topic, offer, argv):
     if actor != offer["recipient"]:
         raise Refusal("FORBIDDEN", "The Build recipient records the command for this landing offer")

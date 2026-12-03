@@ -130,6 +130,7 @@ class LandingPathReadingCase(unittest.TestCase):
                     "approved_head": carry, "review_head": carry, "source": carry, "base": BASE}
             (folder / "SPEC.json").write_text(json.dumps(spec))
             (folder / "PRE-MERGE.json").write_text(json.dumps({"candidate": CANDIDATE}))
+            (folder / "ITEM-PRELAND.json").write_text(json.dumps({"item": {"piece": {"kind": "piece"}}}))
             receipts = folder / "results"
             output = subprocess.CompletedProcess([], 3, b"carry: tests 1000 pass 999 fail 1\n"
                                                  b"NEW FAILURES on the carry (not on live):\nExample\n")

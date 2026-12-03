@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from test_pipeline_steering import PipelineCase
+from tools.landing.decisions import ordinary_offer_refusal
 
 
 class LandingPathCase(PipelineCase):
@@ -98,6 +99,8 @@ class LandingPathCase(PipelineCase):
                                         {"role_revision": 0}, actor="tony"))
         self.store.record_release({"release": 251, "commit": "a" * 40, "items": [], "source": "backfill",
                                    "deployed_at": "2026-11-12T08:00:00-08:00"})
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "review", "name": "Review"},
+                    {"stage_id": "wait", "name": "Wait"}, {"stage_id": "combine", "name": "Combine", "scope": "release"})
         self.approve(files)
 
     def verdict(self, words, actor="agent-b", head="b" * 40):
@@ -150,6 +153,38 @@ class LandingPathCase(PipelineCase):
         self.rejected(self.compare(self.shown()), "REVISION_CONFLICT")
         self.assertIsNone(self.view_reading()["offer"])
         self.rejected(self.offer(audit), "REVISION_CONFLICT")
+
+    def combine_offer(self):
+        return self.committed(self.command("pipeline.combine", {"piece_ids": [self.piece], "commit_sha": "b" * 40,
+                                     "topic_id": "landing-piece"}, {"workspace_id": "w1"}))["piece_id"]
+
+    def test_combining_a_current_ordinary_offer_preserves_it_and_rechecks_a_later_audit_hold(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        audit = self.verdict("ship")
+        original = self.committed(self.offer(audit))["message_id"]
+        combined = self.combine_offer()
+        self.assertTrue(self.view_reading()["landing_path"]["needs_checking_again"])
+        release = self.item(self.number)["piece"]
+        self.assertEqual((release["id"], release["kind"]), (combined, "release"))
+        self.assertEqual(release["landing_offer"]["message_id"], original)
+        self.assertEqual(release["landing_offer"]["source_piece_id"], self.piece)
+        self.assertIsNone(ordinary_offer_refusal(self.item(self.number), "b" * 40, "a" * 40))
+        self.verdict("Hold")
+        self.assertIn("Audit hold", ordinary_offer_refusal(self.item(self.number), "b" * 40, "a" * 40))
+        self.verdict("ship")
+        self.store.record_release({"release": 252, "commit": "d" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T09:00:00-08:00"})
+        self.assertIn("not current", ordinary_offer_refusal(self.item(self.number), "b" * 40, "a" * 40))
+
+    def test_combining_without_a_sent_offer_does_not_manufacture_one(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        self.verdict("ship")
+        self.combine_offer()
+        self.assertIn("not current", ordinary_offer_refusal(self.item(self.number), "b" * 40, "a" * 40))
 
     def test_visible_reading_replaces_one_record_without_changing_the_piece(self):
         self.assertIsNone(self.view_reading()["landing_path"])
