@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 import socket
 import sqlite3
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from threading import BoundedSemaphore, Event, Thread
+from time import monotonic
 from unittest.mock import patch
 
 from aim_next import Store, initialize, passkey_setup, passkey_sign_in, server
@@ -24,7 +26,7 @@ def port():
         return probe.getsockname()[1]
 
 
-def fixture(temporary, helper):
+def fixture(temporary, helper, *, measure_topics=False):
     root = Path(temporary).resolve()
     path = root / 'fixture.sqlite3'
     (root / 'passkey-helper').symlink_to(helper.parent.parent, target_is_directory=True)
@@ -46,7 +48,9 @@ def fixture(temporary, helper):
                    check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(str(cert), str(key))
-    local = server.create_server(lambda: store, store.instance_id, 'owner', ROOT / 'web', operator_name='Fixture Owner')
+    live = (path, (root / 'control' / 'authority.json',)) if measure_topics else None
+    local = server.create_server(lambda: store, store.instance_id, 'alice' if measure_topics else 'owner',
+                                 ROOT / 'web', operator_name='Fixture Owner', live=live)
     pin = {name: binding[name] for name in ('authority_id', 'authority_epoch')}
     topic = 't-' + '1'*32
     for operation, kind, args, target, expected in [
@@ -102,7 +106,8 @@ def fixture(temporary, helper):
         listener.finish_request = protected
         # Admit both verified operations to exercise the Core commit race.
         # The production listener retains its single ceremony slot.
-        listener.ceremony_slot = BoundedSemaphore(2)
+        if not measure_topics:
+            listener.ceremony_slot = BoundedSemaphore(2)
         thread = Thread(target=listener.serve_forever, kwargs={'poll_interval': .03}, daemon=True)
         thread.start()
         return listener, thread
@@ -147,12 +152,59 @@ def fixture(temporary, helper):
     def test_authority(address):
         return authority if address == origin else production_origin(address)
 
+    topics = {}
+    if measure_topics:
+        def commit(operation, kind, target, args, **expected):
+            receipt = store.command('owner', {
+                'v': 1, 'instance_id': store.instance_id, 'operation_id': operation,
+                'kind': kind, 'target': target, 'expected': {'authority': pin, **expected}, 'args': args,
+            })
+            if receipt['status'] != 'committed':
+                raise RuntimeError(f'could not seed {operation}: {receipt.get("error")}')
+
+        # Keep all writes on Core so the fixture has the same stack and outline records as a topic in use.
+        topics['Fixture topic'] = {'id': topic, 'messages': 2}
+        busy = 't-' + '2' * 32
+        commit('measure-draft', 'draft.save', {'draft_id': 'measure-draft'}, {
+            'source_ref': {'kind': 'new_topic', 'id': 'measure-topic', 'workspace_id': 'fixture'},
+            'topic_id': busy, 'generation': 'measure-generation', 'body': 'The first measurement dossier.',
+            'opening': {'workspace_id': 'fixture', 'title': 'Busy fixture topic', 'participants': ['alice']},
+        }, draft_revision=0)
+        commit('measure-prepare', 'submission.prepare', {'topic_id': busy}, {
+            'draft_id': 'measure-draft', 'submission_id': 'measure-send', 'send_operation_id': 'measure-topic',
+        }, draft_revision=1)
+        commit('measure-topic', 'topic.create_and_send', {'topic_id': busy}, {'submission_id': 'measure-send'})
+        for index in range(1, 240):
+            commit(f'measure-message-{index}', 'message.post', {'topic_id': busy}, {
+                'body': f'Fixture dossier {index + 1} for repeated topic-opening measurements.',
+                'divergence_reason': 'An independent subject in the timing fixture.',
+            })
+        topics['Busy fixture topic'] = {'id': busy, 'messages': 240}
+
+    authenticate = server.PeopleHandler._authenticate_person
+
+    def timed_authentication(handler, *args, **kwargs):
+        started = monotonic()
+        try:
+            return authenticate(handler, *args, **kwargs)
+        finally:
+            handler._action_timing['aim_session'] = (monotonic() - started) * 1000
+
     with (patch.object(server, 'tailnet_authority', test_authority),
           patch.object(passkey_setup, 'verify_ceremony', verify),
-          patch.object(passkey_sign_in, 'verify_ceremony', verify)):
+          patch.object(passkey_sign_in, 'verify_ceremony', verify),
+          patch.object(server.PeopleHandler, '_authenticate_person', timed_authentication)
+          if measure_topics else nullcontext()):
+        local_thread = None
+        if measure_topics:
+            local_thread = Thread(target=local.serve_forever, kwargs={'poll_interval': .03}, daemon=True)
+            local_thread.start()
         listener, thread = start()
         try:
-            print(json.dumps({'origin': origin, 'topic': topic, 'message': message}), flush=True)
+            facts = {'origin': origin, 'topic': topic, 'message': message}
+            if measure_topics:
+                facts.update(local=local.origin, topics=topics)
+            print(json.dumps(facts), flush=True)
             for line in sys.stdin:
                 request = json.loads(line)
                 try:
@@ -163,10 +215,13 @@ def fixture(temporary, helper):
             for _, gate in held.values():
                 gate.set()
             stop(listener, thread)
-            local.server_close()
+            if local_thread is not None:
+                stop(local, local_thread)
+            else:
+                local.server_close()
 
 
 if __name__ == '__main__':
     helper = Path(os.environ['AIM_TEST_PASSKEY_PYTHON']).absolute()
     with tempfile.TemporaryDirectory(prefix='theseus-passkeys-358-') as temporary:
-        fixture(temporary, helper)
+        fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv)
