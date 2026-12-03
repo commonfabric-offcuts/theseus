@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+import zipfile
 
 from tools import gauntlet_admission
 
@@ -81,3 +85,79 @@ class DevLookaheadFacts(unittest.TestCase):
         self.assertNotEqual(self.facts(merge), self.facts(merge, sources=[updated]))
         with self.assertRaisesRegex(gauntlet_admission.Refused, 'sources'):
             gauntlet_admission.verify_lookahead_facts(self.facts(merge), self.facts(merge, sources=[updated]))
+
+    def protected_record(self, *, changed_history=False):
+        early = self.merge(self.base, 'Early tested merge')
+        base_tree = self.git('rev-parse', self.base + '^{tree}')
+        current = self.git('commit-tree', base_tree, '-p', self.base, '-m', 'Actual Dev')
+        candidate = self.merge(current, 'Actual merge')
+        dev, early_ref = gauntlet_admission.DEV_LOOKAHEAD_BRANCH, gauntlet_admission.DEV_EARLY_BRANCH
+        controller_path = gauntlet_admission.DEV_LOOKAHEAD_WORKFLOW
+        repository = 'fixture/theseus'
+        repo = {'full_name': repository}
+        handle = 'refs/heads/trusted-default'
+        head, workflow_head = self.source, '1' * 40
+        history = b'{"runs":[17]}'
+        validation = b'{"passed":true}'
+        details_url = 'https://github.com/' + repository + '/actions/runs/72'
+        check = {'id': 73, 'head_sha': head, 'name': 'Verdict for ' + dev, 'external_id': '71-1',
+                 'status': 'completed', 'conclusion': 'success',
+                 'app': gauntlet_admission.train.VERDICT_APP, 'details_url': details_url}
+        pull = {'number': 78, 'head': {'sha': head, 'repo': repo},
+                'base': {'sha': current, 'ref': dev, 'repo': repo}}
+        run_pull = {'number': 79, 'head': {'sha': head}, 'base': {'sha': self.base, 'ref': early_ref}}
+        run = {'id': 71, 'run_attempt': 1, 'head_sha': head, 'workflow_id': 80, 'event': 'pull_request',
+               'name': 'Checks', 'path': '.github/workflows/checks.yml', 'status': 'completed', 'conclusion': 'failure',
+               'repository': repo, 'head_repository': repo, 'run_started_at': '2026-12-02T19:00:00Z',
+               'pull_requests': [run_pull]}
+        controller = {'id': 72, 'run_attempt': 1, 'head_sha': workflow_head, 'head_branch': 'trusted-default',
+                      'workflow_id': 81, 'event': 'workflow_dispatch', 'path': controller_path,
+                      'name': 'Dev Lookahead Verdict', 'status': 'completed', 'conclusion': 'success', 'repository': repo}
+        state = {
+            'producer': {'run_id': '71', 'run_attempt': '1', 'head_sha': head,
+                         'pull_request': {'number': 79, 'base_ref': early_ref, 'base_sha': self.base}},
+            'controller': {'run_id': '72', 'run_attempt': '1', 'workflow_sha': workflow_head,
+                           'workflow_ref': repository + '/' + controller_path + '@' + handle},
+            'base_comparison': {'at_run': {'sha': self.base, 'tree': base_tree},
+                                'current': {'sha': self.base, 'tree': base_tree, 'ref': early_ref,
+                                            'head_sha': head, 'number': 79}},
+            'merge': {'first_parent': self.base, 'second_parent': head,
+                      'tree': self.source_tree, 'rebuilt': self.source_tree},
+            'dev_lookahead': {'current_base': current, 'source_head': head, 'tested_base': self.base,
+                              'facts': self.facts(early), 'landing_pr': {'number': 78, 'head': head,
+                                                                          'base': current, 'ref': dev},
+                              'comparison': {'known_runs_sha256': hashlib.sha256(history).hexdigest(),
+                                             'validation_sha256': hashlib.sha256(validation).hexdigest()}},
+        }
+        path = self.repo / 'proof.zip'
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('producer.json', json.dumps(state))
+            archive.writestr('check-run.json', json.dumps(check))
+            archive.writestr('history/known-runs.json', b'{}' if changed_history else history)
+            archive.writestr('validation.json', validation)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        routes = {
+            '/actions/runs/71': run, '/actions/runs/72': controller, '/pulls/78': pull, '/check-runs/73': check,
+            '/actions/workflows/80': {'id': 80, 'path': run['path']},
+            '/actions/workflows/81': {'id': 81, 'path': controller_path}, '': {'default_branch': 'trusted-default'},
+            '/actions/artifacts/82': {'id': 82, 'name': 'verdict-71-1-c1', 'digest': 'sha256:' + digest,
+                                      'workflow_run': {'id': 72, 'head_sha': workflow_head}},
+        }
+        prefix = 'repos/' + repository
+        github = SimpleNamespace(get=lambda route: routes[route[len(prefix):]])
+        selectors = {'pr': 78, 'run': 71, 'check': 73,
+                     'lookahead': {'id': 82, 'archive': {'path': str(path), 'sha256': digest}}}
+        return SimpleNamespace(repository=repository, release_branch=dev), candidate, current, selectors, github
+
+    def test_authenticates_separate_early_and_landing_pull_requests(self):
+        config, candidate, current, selectors, github = self.protected_record()
+        observed = gauntlet_admission._producer(config, candidate, current, self.git, selectors, github)
+        self.assertEqual(observed['base_commit'], current)
+        self.assertEqual(observed['protected_lookahead']['tested_base'], self.base)
+        self.assertEqual(observed['protected_lookahead']['original_pr']['number'], 79)
+        self.assertEqual(observed['pr'], 78)
+
+    def test_changed_comparison_refuses_even_in_a_controller_archive(self):
+        config, candidate, current, selectors, github = self.protected_record(changed_history=True)
+        with self.assertRaisesRegex(gauntlet_admission.Refused, 'comparison inputs differ'):
+            gauntlet_admission._producer(config, candidate, current, self.git, selectors, github)

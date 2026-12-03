@@ -154,18 +154,24 @@ be the control when its tested tree and comparison inputs match.
 
 Use `--freeze-lookahead` with the proposed predecessor commit and tree in
 the admission preflight to collect the Dev source and approval facts for a
-judged candidate. The report's freeze is an input to the controller.
-Use `--verify-lookahead REPORT` on the rebuilt candidate to compare those
-facts against live. This read-only check leaves protected Verdict publication
-to the controller.
+judged candidate. Put that predecessor on `release/first-01-lookahead`.
+Run Checks on a pull request against that ref. When Checks completes, dispatch
+the protected Verdict workflow from the default branch with the producer run,
+attempt, source head and the report's `freeze` object. The workflow authenticates
+the run and keeps the comparison inputs in its artifact.
 
-On the actual Dev branch, the protected controller rebuilds the candidate
-and records a fresh branch Verdict for the original producer evidence. The
-installed guard independently reads current approvals and checks the actual
-predecessor and rebuilt candidate against the protected record. Both trees,
-the predecessor schema, approved sources, effective changes and check inputs
-must match. The generated merge commit can have a different ID. A changed
-input requires a fresh verification run.
+Once the predecessor is live, run `--verify-lookahead REPORT` against the
+proposed landing merge. Dispatch Dev Lookahead Verdict from the default branch
+with the protected freeze run and artifact IDs and the PR on `release/first-01`.
+The controller rebuilds against the current Dev ref, authenticates the retained
+comparison, and publishes `Verdict for release/first-01` on the exact source.
+Download the refreshed artifact and supply `lookahead` in the judged landing
+specification with its artifact ID and an archive object containing the absolute
+ZIP path and SHA-256. The installed guard independently verifies the artifact
+and compares the current approvals, predecessor and rebuilt candidate with the
+protected record. Both trees, the predecessor schema, approved sources, effective
+changes and check inputs must match. The generated merge commit can have a
+different ID. A changed input requires a fresh verification run.
 
 The Dev lookahead path has its own branch binding. Production keeps its
 existing approved refs and Verdict path. The disposable pilot exercises

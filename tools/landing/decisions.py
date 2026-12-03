@@ -7,10 +7,10 @@ def clock(ms):
     return datetime.datetime.fromtimestamp(ms / 1000).strftime('%-I:%M %p')
 
 
-def admission_options(kind, admit, judgment, pr=None):
+def admission_options(kind, admit, judgment, pr=None, lookahead=None):
     """Ordinary preflight uses the original API. Judged admission needs explicit support."""
     if kind == 'ordinary':
-        if judgment is not None:
+        if judgment is not None or lookahead is not None:
             raise ValueError('Ordinary preflight cannot carry a judgment')
         return {}
     if kind != 'judged-first':
@@ -28,6 +28,10 @@ def admission_options(kind, admit, judgment, pr=None):
         if not isinstance(ids, list) or not ids or any(type(i) is not int or i < 1 for i in ids):
             raise ValueError(f'Judged preflight needs positive GitHub IDs in {field}')
         selectors[key] = max(ids)
+    if lookahead is not None:
+        if len(judgment['producer_runs']) != 1 or len(judgment['verdict_checks']) != 1:
+            raise ValueError('Dev lookahead needs exactly one judged producer and its protected Verdict')
+        selectors['lookahead'] = lookahead
     return {'producer': selectors}
 
 
