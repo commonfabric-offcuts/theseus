@@ -114,6 +114,7 @@ def load_config(path):
     require(all(isinstance(raw[key], str) and raw[key] for key in strings), "deploy config values must be non-empty strings")
     require(type(raw["port"]) is int and 0 < raw["port"] < 65536, "deploy config: port must be a TCP port number")
     require("people_port" not in raw or "tailnet_origin" in raw, "deploy config: people_port requires tailnet_origin")
+    require("tailnet_origin" not in raw or "people_port" in raw, "deploy config: tailnet_origin requires people_port")
     if "people_port" in raw:
         people_port = raw["people_port"]
         require(type(people_port) is int and 0 < people_port < 65536 and people_port != raw["port"],

@@ -152,13 +152,12 @@ class Config(DeployCase):
         with self.assertRaisesRegex(deploy.Refused, 'different local listener'):
             deploy.running_servers(desired, observed)
 
-    def test_legacy_config_keeps_the_running_server_argv(self):
+    def test_tailnet_origin_without_people_port_is_refused(self):
         origin = 'https://fixture.example.ts.net:5192'
         self.raw.update(tailnet_origin=origin)
         self.config_path.write_text(json.dumps(self.raw))
-        legacy = deploy.load_config(self.config_path)
-        self.assertIsNone(legacy.people_port)
-        self.assertEqual(deploy.server_argv(legacy), deploy.local_server_argv(legacy) + ['--tailnet-origin', origin])
+        with self.assertRaisesRegex(deploy.Refused, 'tailnet_origin requires people_port'):
+            deploy.load_config(self.config_path)
 
     def test_a_malformed_config_is_refused(self):
         for change in ({"port": "5192"}, {"port": 0}, {"live": "relative/live"}, {"python": "python3"},
