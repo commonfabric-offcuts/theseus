@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dom } from './fixtures/ui_dom.mjs';
 import { PipelinePage } from '../web/pipeline.mjs';
+import { landingPathWords } from '../web/pipeline-words.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 globalThis.HTMLInputElement = class {};
@@ -13,6 +14,16 @@ globalThis.HTMLTextAreaElement = class {};
 const records = JSON.parse(execFileSync('/usr/bin/python3', ['-I', '-B',
   root + 'tests/fixtures/gauntlet_994_records.py', root], { encoding: 'utf8' }));
 function all(node) { return [node, ...node.children.flatMap(all)]; }
+
+test('an expired ordinary comparison says a fresh comparison and the slot are due', () => {
+  const piece = structuredClone(records.ordinary_work.now.pieces[0]);
+  const pipeline = records.ordinary_work.now.pipeline;
+  piece.approval = { at_ms: 100, seq: 1 };
+  piece.landing_path = { path: 'ordinary', base_commit: 'a'.repeat(40), at_ms: 150,
+    needs_checking_again: false, node_comparison: { base_commit: 'a'.repeat(40), at_ms: 200, expires_ms: 500, status: 'passed' } };
+  assert.match(landingPathWords(piece, pipeline, 499).lines.flat().join(' '), /found no new failure/);
+  assert.match(landingPathWords(piece, pipeline, 500).lines.flat().join(' '), /that result has expired.*a fresh comparison/);
+});
 
 for (const [state, pages] of Object.entries(records)) {
   test(`the real page keeps the Core classification on ${state}`, async () => {

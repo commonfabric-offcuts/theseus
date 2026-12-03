@@ -3,6 +3,7 @@ from __future__ import annotations
 """Record the installed guard's report beside a piece, then reread it on each release."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -114,7 +115,8 @@ class Recorder:
             raise Refused("The reading was returned for a different instance")
         return answer
 
-    def record(self, piece, candidate, repo, items):
+    @contextmanager
+    def _write_slot(self, piece):
         folder = self.work / hashlib.sha256(piece.encode("utf-8")).hexdigest()
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / "lock").open("ab") as lock:
@@ -133,12 +135,20 @@ class Recorder:
                 self._settle(pending, operation, recovered)
                 if recovered["status"] != "committed" and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT":
                     raise Refused(_refusal(recovered))
+            yield pending
+
+    def record(self, piece, candidate, repo, items):
+        with self._write_slot(piece) as pending:
             return self._record(pending, piece, candidate, repo, items)
 
-    def _record(self, pending, piece, candidate, repo, items):
+    def path_state(self, piece):
         state = self.view("pipeline_landing_path", {"piece_id": piece})
         if (state.get("workspace_id"), state.get("piece_id")) != (self.settings["workspace"], piece):
             raise Refused("The observation was returned for a different piece or outcome")
+        return state
+
+    def _record(self, pending, piece, candidate, repo, items):
+        state = self.path_state(piece)
         result = _run(["git", "-C", self.settings["live"], "rev-parse", "--verify", "HEAD"])
         if result.returncode:
             raise Refused("Could not read the live predecessor")
@@ -154,11 +164,27 @@ class Recorder:
             raise Refused("The guard did not return a completed reading")
         observation = state["observation"]
         args = reading(report, base, candidate, observation)
-        command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": "pipeline.landing_path_record",
+        if args["path"] == "ordinary":
+            parents = _run(["git", "-C", str(repo), "rev-list", "--parents", "-n", "1", candidate])
+            names = parents.stdout.decode("ascii").split()
+            if parents.returncode == 0 and len(names) == 3 and names[:2] == [candidate, base]:
+                args["carry_commit"] = names[2]
+        return self._write(pending, "pipeline.landing_path_record", piece, args, guard_report=guard_result.stdout)
+
+    def compare(self, piece, state, result, receipt_path):
+        reading = state["landing_path"]
+        args = {key: reading[key] for key in ("base_commit", "carry_commit", "candidate_commit")}
+        args.update(observation=state["observation"], **result)
+        with self._write_slot(piece) as pending:
+            return self._write(pending, "pipeline.landing_path_compare", piece, args, identity=str(receipt_path))
+
+    def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None):
+        command = {"v": 1, "instance_id": self.binding["instance_id"], "kind": kind,
                    "target": {"piece_id": piece}, "args": args,
-                   "expected": {"piece_revision": observation["piece_revision"],
+                   "expected": {"piece_revision": args["observation"]["piece_revision"],
                                 "authority": {key: self.binding[key] for key in ("authority_id", "authority_epoch")}}}
-        digest = hashlib.sha256(_json_bytes([self.binding, command])).hexdigest()
+        inputs = [self.binding, command] if identity is None else [self.binding, command, identity]
+        digest = hashlib.sha256(_json_bytes(inputs)).hexdigest()
         operation = command["operation_id"] = "landing-path-" + digest
         request = {"v": 1, "binding": self.binding, "command": command}
         receipt = pending.with_name(operation + ".receipt.json")
@@ -166,8 +192,8 @@ class Recorder:
             return self._recorded_path(json.loads(receipt.read_bytes()))
         _keep(pending.with_name(operation + ".request.json"), _json_bytes(request))
         guard_evidence = pending.with_name(operation + ".guard.json")
-        if not guard_evidence.exists():
-            _atomic_write(guard_evidence, guard_result.stdout)
+        if guard_report is not None and not guard_evidence.exists():
+            _atomic_write(guard_evidence, guard_report)
         # A crash must leave either the complete pending request or no request to send.
         _atomic_write(pending, _json_bytes(request))
         answer = self._send(pending, operation)

@@ -13,7 +13,9 @@ from .piece_freeze import relative_repo_paths
 KEY = "landing_path.v1:"
 FIELDS = {"path", "refusal", "guarded_paths", "evidence_required", "blocking_waiters",
           "base_commit", "candidate_commit", "observation"}
+COMPARE_FIELDS = {"base_commit", "carry_commit", "candidate_commit", "observation", "status", "reason"}
 MAX_READING_BYTES = 16 * 1024
+COMPARISON_LIFETIME_MS = 3 * 24 * 60 * 60 * 1000
 
 
 def _observation(piece_revision, freeze, approval, release_count):
@@ -30,6 +32,10 @@ def _shown(reading, observation):
     return dict(reading, needs_checking_again=reading["observation"] != observation) if reading else None
 
 
+def _same_approval(before, current):
+    return all(before[name] == current[name] for name in ("freeze_revision", "approval"))
+
+
 def _release_count(db):
     # Release records are append-only. A backfill may have a lower number.
     return db.execute("SELECT count(*) FROM releases").fetchone()[0]
@@ -42,9 +48,9 @@ def _validate_reading(args):
     if (path == "uncertain" and (not isinstance(refusal, str) or not refusal.strip())
             or path != "uncertain" and refusal is not None):
         raise Refusal("INVALID_ARGUMENT", "An uncertain landing path needs its refusal")
-    if any(not isinstance(args[key], str) or SHA.fullmatch(args[key]) is None
-           for key in ("base_commit", "candidate_commit")):
-        raise Refusal("INVALID_ARGUMENT", "A landing path names the full base and candidate commits")
+    commits = ("base_commit", "candidate_commit", "carry_commit") if "carry_commit" in args else ("base_commit", "candidate_commit")
+    if any(not isinstance(args[key], str) or SHA.fullmatch(args[key]) is None for key in commits):
+        raise Refusal("INVALID_ARGUMENT", "A landing path names full commits")
     paths, evidence, waiters = (args[key] for key in ("guarded_paths", "evidence_required", "blocking_waiters"))
     if not relative_repo_paths(paths) or len(set(paths)) != len(paths):
         raise Refusal("INVALID_ARGUMENT", "Guarded paths are unique relative repository paths")
@@ -79,11 +85,12 @@ class PieceLandingPaths:
             raise Refusal("INVALID_ARGUMENT", "Read the landing path of an item piece")
         current = self._landing_path_observation(db, piece)
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
-                "observation": current, "landing_path": _shown(_reading(db, piece["id"]), current)}
+                "observation": current, "freeze": self._piece_freeze(db, piece["id"]),
+                "landing_path": _shown(_reading(db, piece["id"]), current)}
 
     def _command_pipeline_landing_path_record(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"piece_id"} or set(args) != FIELDS:
+        if set(target) != {"piece_id"} or set(args) - {"carry_commit"} != FIELDS:
             raise Refusal("INVALID_ARGUMENT", "A landing path recording needs its piece, reading and observation")
         piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "landing path",
                                                     "Record the landing path of an item piece")
@@ -95,9 +102,44 @@ class PieceLandingPaths:
             raise Refusal("REVISION_CONFLICT", "The landing path observation has changed", {"observation": current})
         _validate_reading(args)
         previous = _reading(db, piece["id"])
-        if previous is not None and previous["by"] == actor and all(previous[key] == args[key] for key in FIELDS):
+        if previous is not None and previous["by"] == actor and all(previous.get(key) == args.get(key) for key in FIELDS | {"carry_commit"}):
             return {"changed": False, "piece_id": piece["id"], "landing_path": _shown(previous, current)}, []
         reading = dict(args, by=actor, at_ms=_now_ms())
+        comparison = (previous or {}).get("node_comparison")
+        if comparison and _same_approval(previous["observation"], current) and (
+                comparison["base_commit"] != reading["base_commit"]
+                or comparison["carry_commit"] == reading.get("carry_commit")):
+            reading["node_comparison"] = comparison
+        return self._save_landing_path(db, piece, workspace, reading, current)
+
+    def _command_pipeline_landing_path_compare(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"piece_id"} or set(args) != COMPARE_FIELDS:
+            raise Refusal("INVALID_ARGUMENT", "A Node comparison names its piece, exact commits, observation and result")
+        status, reason = args["status"], args["reason"]
+        if not ((status == "passed" and reason is None)
+                or (status == "failed" and isinstance(reason, str) and reason.strip()
+                    and len(reason.encode("utf-8")) <= 4096)):
+            raise Refusal("INVALID_ARGUMENT", "A failed Node comparison needs its reason")
+        piece, workspace = self._piece_source_writer(db, actor, target["piece_id"], "Node comparison",
+                                                    "Compare the Node suite for an item piece")
+        self._check_revision(envelope, "piece_revision", piece["version"])
+        self._moving_entry(db, piece)
+        current = self._landing_path_observation(db, piece)
+        previous = _reading(db, piece["id"])
+        if (not previous or previous["path"] != "ordinary" or current["approval"] is None
+                or _json(args["observation"]) != _json(current) or previous["observation"] != current
+                or any(not isinstance(args[key], str) or args[key] != previous.get(key)
+                       for key in ("base_commit", "carry_commit", "candidate_commit"))):
+            raise Refusal("REVISION_CONFLICT", "Compare the approved head against its current ordinary landing path",
+                          {"observation": current})
+        at = _now_ms()
+        comparison = {key: args[key] for key in ("base_commit", "carry_commit", "status", "reason")}
+        comparison.update(by=actor, at_ms=at, expires_ms=at + COMPARISON_LIFETIME_MS)
+        reading = dict(previous, node_comparison=comparison)
+        return self._save_landing_path(db, piece, workspace, reading, current)
+
+    def _save_landing_path(self, db, piece, workspace, reading, current):
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (KEY + piece["id"], _json(reading)))
         revision = self._bump(db, workspace["id"], piece["id"])

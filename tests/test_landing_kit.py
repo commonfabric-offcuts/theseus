@@ -561,6 +561,41 @@ class Carry(Seat):
         self.assertIn('was refused', out.stdout)
         self.assertEqual((self.landing / 'SPEC.json').read_text(), before)
 
+    def test_an_approved_retry_reuses_the_pushed_merge_and_starts_the_comparison(self):
+        (self.kit / 'land.py').write_text(
+            "import os, sys\nfrom pathlib import Path\n"
+            "assert sys.argv[2:] == ['--preflight', '--record-landing-path']\n"
+            "with (Path(sys.argv[1]) / 'preflight-reads').open('a') as log: log.write(os.environ['FIXTURE_APPROVED'] + '\\n')\n"
+            "print('PREFLIGHT OK')\n"
+        )
+        (self.kit / 'compare_ordinary.py').write_text(
+            "import os, subprocess, sys\nfrom pathlib import Path\n"
+            "assert sys.argv[3:] == ['--early']\n"
+            "lane = Path(__file__).parent.parent / 'lane_lock.py'\n"
+            "held = subprocess.check_output([sys.executable, str(lane), 'status'], text=True)\n"
+            "assert '1300 approved Node comparison' in held, held\n"
+            "if os.environ['FIXTURE_APPROVED'] == 'yes':\n"
+            "    (Path(sys.argv[1]) / 'compared').touch()\n"
+            "    print('no new node failure')\n"
+            "else: print('Node comparison waits for exact-head approval.')\n"
+        )
+        self.env.update(FIXTURE_APPROVED='no', GIT_AUTHOR_DATE='2026-11-01T12:00:00Z', GIT_COMMITTER_DATE='2026-11-01T12:00:00Z')
+        first = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        path = self.landing / 'SPEC.json'
+        saved = json.loads(path.read_text())
+        self.assertEqual(git(Path(saved['wt']), 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, self.live])
+        self.assertFalse((self.landing / 'compared').exists())
+
+        self.env.update(FIXTURE_APPROVED='yes', GIT_AUTHOR_DATE='2026-11-01T13:00:00Z', GIT_COMMITTER_DATE='2026-11-01T13:00:00Z')
+        second = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn('Reusing carry ' + saved['source'], second.stdout)
+        self.assertEqual(json.loads(path.read_text())['source'], saved['source'])
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/piece-carry'), saved['source'])
+        self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes'])
+        self.assertTrue((self.landing / 'compared').exists())
+
 
 class Execution(Seat):
     def events(self, name, rows):

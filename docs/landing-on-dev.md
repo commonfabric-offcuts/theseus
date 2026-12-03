@@ -12,12 +12,18 @@
    piece, review, approved head, pull request and release details. Prepare the
    release dossier and card before landing. Use `carry_ordinary.sh ITEM` for the
    landing checkout. Verify its source and tree against the approved head and
-   the actual live predecessor.
+   the actual live predecessor. With the exact head approved in the pipeline,
+   carry also compares the whole Node suite under the lane lock. Its receipts
+   are in the landing folder's `comparisons` directory. The piece's ordinary
+   landing-path reading keeps the result, carry and live base. To prepare the
+   carry before approval, run carry again after approval. It verifies and
+   reuses the saved carry for the same source and live base.
 3. Start the detached landing below. The worker runs
    `tools/landing/land_ordinary.sh ITEM CARRY_WORKTREE`. The machine acquires the
    landing lock and waits for existing test runs to end. It checks the
-   inputs, compares the whole Node suite against live, and checks the inputs
-   again before merge and deploy. Development checks enter through
+   inputs, checks the whole Node comparison with live, and checks the inputs
+   again before merge and deploy. A changed live base needs a new carry and
+   comparison. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
    The Node comparison can reuse a complete result for each side when its
    clean source tree, Node executable path and version, and suite command

@@ -1,0 +1,92 @@
+"""Compare the whole Node suite for the exact carry in an ordinary landing."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+KIT = Path(__file__).resolve().parent
+sys.path.insert(0, str(KIT))
+import config  # noqa: E402
+from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
+
+
+def _head(repo):
+    status = subprocess.check_output(("git", "--no-optional-locks", "-C", str(repo), "status", "--porcelain",
+                                      "--untracked-files=normal"), text=True)
+    if status:
+        raise Refused(f"The Node comparison needs a clean checkout at {repo}")
+    return subprocess.check_output(("git", "-C", str(repo), "rev-parse", "HEAD"), text=True).strip()
+
+
+def _result(code, output):
+    lines = output.splitlines()
+    if code == 0 and any(line.startswith("no new node failure") for line in lines):
+        return {"status": "passed", "reason": None}
+    reasons = [line for line in lines if not line.startswith(("carry: tests ", "live: tests ", "same cause for all "))]
+    reason = "\n".join(reasons).strip() or "The whole Node comparison did not return a complete result."
+    if len(reason.encode("utf-8")) > 4096:
+        reason = reason.encode("utf-8")[:4000].decode("utf-8", errors="ignore") + "\nSee the complete Node comparison receipt."
+    return {"status": "failed", "reason": reason}
+
+
+def compare(folder, receipts, early):
+    settings = config.load()
+    spec_path = folder / "SPEC.json"
+    spec = json.loads(spec_path.read_text())
+    carry, live = Path(spec["wt"]), Path(settings["live"])
+    if spec["kind"] != "ordinary" or spec["approved_head"] != spec["review_head"]:
+        raise Refused("The Node comparison needs the reviewed ordinary carry")
+    if (_head(carry), _head(live)) != (spec["source"], spec["base"]):
+        raise Refused("The carry or live changed before the Node comparison")
+    recorder = Recorder(settings)
+    state = recorder.path_state(spec["piece"])
+    reading = state["landing_path"] or {}
+    if early and state["observation"]["approval"] is None:
+        print("Node comparison waits for exact-head approval.")
+        return 0
+    proposal = json.loads((folder / "PRE-MERGE.json").read_text())
+    approved = state["observation"]["approval"] is not None
+    if approved and ((state["freeze"] or {}).get("head_commit") not in (spec["approved_head"], spec["source"])
+                     or reading.get("needs_checking_again") is not False or reading.get("path") != "ordinary"
+                     or (reading.get("base_commit"), reading.get("carry_commit"), reading.get("candidate_commit"))
+                     != (spec["base"], spec["source"], proposal["candidate"])):
+        raise Refused("Read the current ordinary landing path for the approved carry before comparing Node")
+
+    output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
+                             str(receipts), str(spec_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    text = output.stdout.decode("utf-8", errors="replace")
+    print(text, end="", flush=True)
+    result = _result(output.returncode, text)
+    if (_head(carry), _head(live)) != (spec["source"], spec["base"]):
+        raise Refused("The carry or live changed during the Node comparison")
+    receipts.mkdir(parents=True, exist_ok=True)
+    receipt = receipts / "comparison.json"
+    evidence = {"base_commit": spec["base"], "carry_commit": spec["source"], "candidate_commit": proposal["candidate"],
+                "observation": state["observation"], "exit": output.returncode, **result}
+    _atomic_write(receipt, _json_bytes(evidence))
+    saved = reading.get("node_comparison") or {}
+    same_result = all(saved.get(key) == evidence[key] for key in ("base_commit", "carry_commit", "status", "reason"))
+    if approved and (not same_result or result["status"] == "failed" or saved["expires_ms"] <= int(time.time() * 1000)):
+        recorder.compare(spec["piece"], state, result, receipt)
+    return output.returncode or (2 if result["status"] == "failed" else 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("receipts", type=Path)
+    parser.add_argument("--early", action="store_true")
+    args = parser.parse_args()
+    try:
+        return compare(args.folder.resolve(), args.receipts.resolve(), args.early)
+    except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(str(error), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
