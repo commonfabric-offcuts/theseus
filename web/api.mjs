@@ -221,6 +221,7 @@ export class Deadline {
 }
 // Theseus's JSON answer to a response, or null when what answered was not Theseus.
 const answerOf = response => response.json().catch(() => null);
+const PEOPLE_CHECKING = Symbol('people identity check in progress');
 // Every attempt an Api makes: when it began, and, when Theseus answered it
 // (what it asked for, or a refusal of Theseus's own), that it did (contact).
 // One that got no answer may say the feed is gone; one the server refused for
@@ -231,14 +232,20 @@ const answerOf = response => response.json().catch(() => null);
 // foreground read stopping a background one, an image removed) was not left
 // to Theseus to answer. While the page is leaving (depart), one waits before
 // it begins, and one that fails waits for the page to stay and is not judged.
-async function attempted(api, attempt, signal) {
+async function attempted(api, attempt, signal, read = null) {
   if (away) await stayed();
+  if (read && api.peopleChecking) return PEOPLE_CHECKING;
   if (api.signedOut || api.peopleChecking) throw signInNeeded();
   const began = clock, entry = { began };
   if (signal) { if (!out.has(signal)) out.set(signal, new Set()); out.get(signal).add(entry); }
-  try { const result = await attempt(); doubted = false; answered(); return result; }
+  try {
+    const result = await attempt();
+    if (result !== PEOPLE_CHECKING) { doubted = false; answered(); }
+    return result;
+  }
   catch (error) {
     if (away) { out.get(signal)?.delete(entry); await stayed(); if (error instanceof AttemptError) error.began = began; throw error; }
+    if (read && sessionRefused(error) && api.canRetryPeopleRead(read)) throw error;
     if (error instanceof AttemptError) {
       error.began = began;
       if (!unreached(error)) { doubted = false; answered(); }
@@ -311,28 +318,97 @@ export class Api {
     this.pause = pause;
     this.positionFormat = null;
     this.formatRead = 0;
+    this.peopleCheck = null;
+    this.peopleCheckVersion = 0;
     // Told when the server refused this Api's session, as a restarted server
     // does: the page renews its session then (app.mjs).
     this.refused = () => {};
   }
 
+  get peopleChecking() { return this.peopleCheck !== null; }
+  set peopleChecking(checking) {
+    if (checking === this.peopleChecking) return;
+    if (checking) {
+      let resume;
+      const ready = new Promise(resolve => { resume = resolve; });
+      this.peopleCheckVersion++;
+      this.peopleCheck = { ready, resume };
+    } else {
+      const check = this.peopleCheck;
+      this.peopleCheck = null;
+      check.resume();
+    }
+  }
+
+  async waitForPeople(signal) {
+    const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
+    while (this.peopleCheck && !this.signedOut) {
+      const { ready } = this.peopleCheck;
+      if (!signal) { await ready; continue; }
+      if (signal.aborted) throw cancelled();
+      let abort;
+      const cancellation = new Promise((_, reject) => {
+        abort = () => reject(cancelled());
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      try { await Promise.race([ready, cancellation]); }
+      finally { signal.removeEventListener('abort', abort); }
+    }
+    if (signal?.aborted) throw cancelled();
+    if (this.signedOut) throw signInNeeded();
+  }
+
+  rememberPeopleRead(read) {
+    if (read) Object.assign(read, { token: this.token, check: this.peopleCheckVersion });
+  }
+
+  canRetryPeopleRead(read) {
+    // Refusals can arrive after the fence is down. The dispatched bearer and
+    // check version say whether that refusal belongs to the confirmed session.
+    return !this.signedOut && read.check !== undefined && (this.peopleChecking ||
+      (read.check < this.peopleCheckVersion && read.token !== this.token));
+  }
+
+  async confirmedPeopleRead(send, signal) {
+    const read = {};
+    let answer;
+    try { answer = await send(read); }
+    catch (error) {
+      if (!sessionRefused(error) || !this.canRetryPeopleRead(read)) throw error;
+      await this.waitForPeople(signal);
+      answer = await send(read);
+    }
+    return this.acceptPeopleRead(answer, signal);
+  }
+
   request(path, data, options) {
     const read = path === '/api/view' || path === '/api/bootstrap';
     const foreground = read && options?.readClass !== 'background';
-    const send = () => {
+    const send = async (reading = null) => {
+      if (reading && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
       const admitted = timingCall(options?.timing, 'span', 'api_queue');
-      return attempted(this, () => {
-        const job = () => { admitted?.(); return this.attempt(path, data, options); };
+      const answer = await attempted(this, () => {
+        const job = () => {
+          admitted?.();
+          if (reading && this.peopleChecking) return PEOPLE_CHECKING;
+          this.rememberPeopleRead(reading);
+          return this.attempt(path, data, options);
+        };
         return foreground ? foregroundRead(job, options?.signal) : job();
-      }, options?.signal);
+      }, options?.signal, reading);
+      // A private read queued before the check must yield its foreground slot to confirmation.
+      if (answer === PEOPLE_CHECKING) return send(reading);
+      return answer;
     };
-    return read ? this.retryBusy(send, options?.signal, options?.timing, {
+    const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
-    }).then(answer => this.acceptPeopleRead(answer)) : send();
+    });
+    return read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
   }
-  acceptPeopleRead(answer) {
-    if (this.signedOut || this.peopleChecking) throw signInNeeded();
+  acceptPeopleRead(answer, signal) {
+    if (this.signedOut) throw signInNeeded();
+    if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
   async attempt(path, data, { signal, readClass, timing } = {}) {
@@ -448,7 +524,15 @@ export class Api {
   }
 
   media(instanceId, attachment, sourceRef, options) {
-    return attempted(this, () => this.readMedia(instanceId, attachment, sourceRef, options)).then(answer => this.acceptPeopleRead(answer));
+    const send = async reading => {
+      if (this.peopleChecking) await this.waitForPeople(options?.signal);
+      const answer = await attempted(this, () => {
+        this.rememberPeopleRead(reading);
+        return this.readMedia(instanceId, attachment, sourceRef, options);
+      }, options?.signal, reading);
+      return answer === PEOPLE_CHECKING ? send(reading) : answer;
+    };
+    return this.confirmedPeopleRead(send, options?.signal);
   }
   openPdfPreview(instanceId, attachment, sourceRef, doc) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();

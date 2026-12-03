@@ -136,11 +136,14 @@ test('returning without a session notice fences the prior page until the writer 
   doc.visibilityState = 'visible';
   const offline = identity.check('visible');
   await Promise.resolve();
-  await assert.rejects(api.view('topic', {}), sessionRefused);
+  const controller = new AbortController();
+  const waiting = api.view('topic', {}, { signal: controller.signal });
   replies.shift()({ ok: false });
   await offline;
   assert.equal(doc.body.dataset.peopleChecking, 'true');
   assert.equal(api.peopleChecking, true);
+  controller.abort();
+  await assert.rejects(waiting, { name: 'AbortError' });
 
   const verified = identity.check('visible');
   await Promise.resolve();
@@ -216,9 +219,92 @@ test('a pending private read cannot publish results after the account fence but 
   api.peopleChecking = true;
   replies.get('/api/view')(new Response('{"private":"earlier person"}'));
   replies.get('/api/command')(new Response('{"status":"committed"}'));
-  await assert.rejects(read, sessionRefused);
   assert.deepEqual(await command, { status: 'committed' });
+  api.signedOut = true;
+  api.peopleChecking = false;
+  await assert.rejects(read, sessionRefused);
 });
+
+test('a quiet people-door confirmation releases queued private reads under the confirmed session', async () => {
+  const tokens = [];
+  const api = new Api('before', async (_, options) => {
+    tokens.push(options.headers.Authorization);
+    return new Response('{"ok":true}');
+  });
+  api.peopleChecking = true;
+  const read = api.view('attention', {}, { readClass: 'background' });
+  const controller = new AbortController();
+  const cancelled = api.view('attention', {}, { readClass: 'background', signal: controller.signal });
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.deepEqual(tokens, []);
+  api.token = 'confirmed';
+  api.peopleChecking = false;
+  assert.deepEqual(await read, { ok: true });
+  assert.deepEqual(tokens, ['Bearer confirmed']);
+});
+
+test('private reads already queued for the foreground lane give their slots to confirmation', { timeout: 1000 }, async () => {
+  const sent = [];
+  const first = [];
+  const api = new Api('before', () => {
+    sent.push(api.token);
+    if (sent.length <= 4) return new Promise(resolve => first.push(resolve));
+    return new Response('{"ok":true}');
+  });
+  const reads = Array.from({ length: 8 }, () => api.view('topic', {}));
+  await new Promise(setImmediate);
+  assert.deepEqual(sent, Array(4).fill('before'));
+  api.peopleChecking = true;
+  const confirmation = new Api('confirmed', async () => new Response(JSON.stringify(bootstrap))).bootstrap();
+  first.forEach(resolve => resolve(new Response('{"ok":true}')));
+  assert.deepEqual(await confirmation, bootstrap);
+  assert.deepEqual(sent, Array(4).fill('before'));
+  api.token = 'confirmed';
+  api.peopleChecking = false;
+  assert.deepEqual(await Promise.all(reads), Array.from({ length: 8 }, () => ({ ok: true })));
+  assert.deepEqual(sent, [...Array(4).fill('before'), ...Array(4).fill('confirmed')]);
+});
+
+for (const kind of ['view', 'attachment']) {
+  for (const timing of ['during', 'after']) {
+    test(`an old-session ${kind} refusal ${timing} confirmation retries under the confirmed account`, async () => {
+      const oldReply = Promise.withResolvers();
+      const bytes = new TextEncoder().encode('Confirmed attachment bytes.');
+      const digest = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+      const attachment = { id: 'fixture-image', name: 'fixture.png', content_type: 'image/png',
+        size_bytes: bytes.length, sha256: digest, inline: true };
+      const sent = [];
+      const api = new Api('old', (_, options) => {
+        sent.push(options.headers.Authorization);
+        if (sent.length === 1) return oldReply.promise;
+        if (kind === 'view') return new Response('{"confirmed":true}');
+        const descriptor = { ...attachment, instance_id: 'fixture', media_id: attachment.id };
+        return new Response(bytes, { headers: { 'X-AIM-Media': JSON.stringify(descriptor) } });
+      });
+      const refused = [];
+      api.refused = error => refused.push(error.message);
+      const read = kind === 'view' ? api.view('topic', {}, { readClass: 'background' }) : api.media('fixture', attachment);
+      read.catch(() => {});
+      assert.deepEqual(sent, ['Bearer old']);
+      const refuseOld = () => oldReply.resolve(new Response(JSON.stringify({ error: { code: 'PERSON_SESSION_REQUIRED' } }), { status: 401 }));
+      api.peopleChecking = true;
+      if (timing === 'during') {
+        refuseOld();
+        await new Promise(setImmediate);
+        assert.deepEqual(sent, ['Bearer old']);
+      }
+      api.token = 'confirmed';
+      api.peopleChecking = false;
+      if (timing === 'after') refuseOld();
+      const answer = await read;
+      if (kind === 'view') assert.deepEqual(answer, { confirmed: true });
+      else assert.equal(await answer.blob.text(), 'Confirmed attachment bytes.');
+      assert.deepEqual(sent, ['Bearer old', 'Bearer confirmed']);
+      assert.deepEqual(refused, []);
+    });
+  }
+}
 
 test('a session notice conceals the retained rails between page runs', () => {
   const doc = { title: 'Private outcome', body: { dataset: {} } };
