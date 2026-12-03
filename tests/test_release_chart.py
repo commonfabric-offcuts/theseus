@@ -156,7 +156,12 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(json.loads(first.splitlines()[1])['first_predictions'],
                          [[minute * MINUTE_MS, [number]]
                           for minute, number in ((117, 4), (170, 5), (177, 6), (217, 7), (257, 8))])
-        self.assertEqual(update_stands(first, dict(chart, projected_at_ms=111 * MINUTE_MS)), first)
+        refreshed = update_stands(first, dict(chart, projected_at_ms=120 * MINUTE_MS))
+        data = json.loads(refreshed.splitlines()[1])
+        self.assertEqual(data['projected_at_ms'], 120 * MINUTE_MS)
+        self.assertEqual(data['projected_at_ms'] + data['projected'][0]['gap_minutes'] * MINUTE_MS, 127 * MINUTE_MS)
+        self.assertEqual(data['first_predictions'], json.loads(first.splitlines()[1])['first_predictions'])
+        self.assertEqual(update_stands(refreshed, dict(chart, projected_at_ms=120 * MINUTE_MS)), refreshed)
 
         old = update_stands('', older_chart)
         upgraded = update_stands(old, chart)

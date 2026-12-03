@@ -399,7 +399,9 @@ size estimate until Review, and a landing waits for both its remaining
 work and its turn in the existing pipeline order. Each forecast row
 stores its wait next to the projected gap. Version 5 measures the first
 gap from the forecast time or the latest deployment time, whichever is
-later. It carries over the first estimates from version 4. The CLI
+later. When that anchor moves, the current ETA moves and the first
+estimate stays saved. Version 5 carries over first estimates from
+version 4. The CLI
 continues writing version 4 while the chart reader is being updated.
 
 New chart covers keep one plain release passage per history row after the

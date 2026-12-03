@@ -378,6 +378,11 @@ def _without_shipped(spans, shipped):
             yield start, end, stamp
 
 
+def _forecast_anchor(chart):
+    deployed = chart['releases'][-1]['deployed_ms']
+    return max(deployed, chart['projected_at_ms']) if chart['version'] == 5 else deployed
+
+
 def _keep_predictions(chart, previous):
     old = _pending_predictions(previous)
     starts = [span[0] for span in old]
@@ -404,9 +409,7 @@ def _keep_predictions(chart, previous):
 
     pending = list(_without_shipped(old, sorted(shipped)))
     covered = set(shipped)
-    stamp = chart['releases'][-1]['deployed_ms']
-    if chart['version'] == 5:
-        stamp = max(stamp, chart['projected_at_ms'])
+    stamp = _forecast_anchor(chart)
     for index, row in enumerate(chart['projected']):
         # Match the displayed forecast, including the first row's floor and rounded gaps.
         stamp += floor(row['gap_minutes'] * MINUTE_MS + 0.5)
@@ -446,8 +449,11 @@ def update_stands(stands, chart, limit=STANDS_CHARS):
         data = dict(chart, releases=chart['releases'][drop:])
         words = before + _chart_fence(data) + after
         if len(words) <= limit:
-            if (_timestamp(previous_time) and len(stands) <= limit and
-                    _chart_fence(dict(data, projected_at_ms=previous_time)) == fence):
-                return stands
+            if _timestamp(previous_time) and len(stands) <= limit:
+                earlier = dict(data, projected_at_ms=previous_time)
+                anchor_moved = (data['version'] == 5 and data['projected']
+                                and _forecast_anchor(earlier) != _forecast_anchor(data))
+                if not anchor_moved and _chart_fence(earlier) == fence:
+                    return stands
             return words
     raise ValueError('The newest release alone will not fit beside the cover prose.')
