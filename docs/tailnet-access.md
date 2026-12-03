@@ -12,7 +12,9 @@ sign-in routes are in place.
 
 For the transition, leave the current `tailnet_origin` and Serve route in
 place. Without `people_port`, startup checks the existing tailnet-only
-route to the single loopback port. Health shows “People door not configured”.
+route to the single loopback port. Health shows “Passkey sign-in for other
+devices isn't set up yet, so Tony's phone reaches Theseus the way it does
+today (docs/tailnet-access.md).”
 This keeps Tony’s phone on its current address until the separate phone
 cutover. Save the current config and Serve route before that cutover. If the
 phone check fails, restore both and restart on the single-door config.
