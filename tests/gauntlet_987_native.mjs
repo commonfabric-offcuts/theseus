@@ -48,15 +48,16 @@ try{
     try{
       await page.goto(mode==='red'?facts.baseline:facts.candidate);await page.waitForFunction(()=>window.ready987);
       const cell={width,colorScheme};result.cells.push(cell);
-      assert.equal(await page.locator('[data-state=before] .pl-judged').count(),0);
-      assert.equal(await page.locator('[data-state=ordinary] .pl-judged').count(),0);
-      assert.equal(await page.locator('[data-state=judged] .pl-judged').count(),1,'actual judged Core freeze has a card mark');
-      assert.equal(await page.locator('.pl-judged').textContent(),'Judged · this change pays its own gauntlet');
+      for(const state of ['before','ordinary','judged']){
+        const panel=page.locator(`[data-state=${state}] .pl-landing-path`);
+        assert.equal(await panel.count(),1);
+        assert.equal(await panel.locator('strong').textContent(),'Landing path not read yet');
+        assert.match(await panel.textContent(),state==='before'?/Next: freeze it/:/Frozen at bbbbbbbb/);
+        assert.equal(await panel.evaluate(n=>{const r=n.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth;}),true);
+      }
       cell.proof=await page.evaluate(()=>Object.fromEntries(Object.entries(window.records987).map(([s,v])=>[s,v.pieces[0].freeze])));
       assert.equal(cell.proof.before,null);assert.equal(cell.proof.ordinary.judged,false);assert.equal(cell.proof.judged.judged,true);
       assert.equal(cell.proof.judged.files[0],'tools/deploy.py');
-      assert.equal(await page.locator('[data-state=judged] .pl-judged').evaluate(n=>{const r=n.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth;}),true);
-      assert.equal(await page.locator('.pl-judged').getAttribute('role'),'note');
       await page.screenshot({path:`${out}/${width}-${colorScheme}.png`,fullPage:true});
     }finally{await context.close();}
   }
