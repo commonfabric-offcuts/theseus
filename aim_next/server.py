@@ -27,6 +27,7 @@ from .effects_watch import WatchError
 from . import invite
 from .live import LiveFeed, person_snapshot
 from .media import INLINE_TYPES, PDF_TYPE
+from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
@@ -353,6 +354,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
     people_listener = None
+    passkey_health = None
+    owns_passkey_health = False
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
@@ -402,6 +405,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
             self.people_listener.server_close()
         if self.live_feed is not None:
             self.live_feed.stop()
+        if self.owns_passkey_health:
+            self.passkey_health.stop()
         super().server_close()
 
 
@@ -765,8 +770,13 @@ class Handler(BaseHTTPRequestHandler):
             # joins a shared read and then asks for itself.
             admission = self.server.read_admission
             arrived = None if admission is None else admission.clock()
+            def view(store):
+                if value["name"] == "health":
+                    return store.view(self.request_actor, "health", value["args"], probe_passkey_helper=False)
+                return store.view(self.request_actor, value["name"], value["args"])
+
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                lambda store: store.view(self.request_actor, value["name"], value["args"]),
+                view,
                 begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
@@ -774,6 +784,12 @@ class Handler(BaseHTTPRequestHandler):
                 result = dict(result, server={"started_ms": self.server.started_ms, "pid": os.getpid(),
                                               "live_feed": self.server.live_feed is not None,
                                               "database_busy_last_minute": busy})
+                probe = self.server.passkey_health
+                if probe is not None:
+                    sample, refresh_ms = probe.read()
+                    result["server"]["passkey_refresh_in_ms"] = refresh_ms
+                    if sample is not None:
+                        result["passkey_helper"] = sample
                 if admission is not None:
                     waits = admission.contention()
                     writer = result.get("longest_database_write") or {}
@@ -1310,6 +1326,8 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.origin = "http://" + server.authority
     server.origins_by_authority = {server.authority: server.origin}
     if live is not None:
+        server.passkey_health = HealthProbe(live[0])
+        server.owns_passkey_health = True
         # live is (database path, companion paths). Without a native watch the
         # instance still serves; the browser reads on its own schedule. The
         # feed reads the commit number on its own thread, so a writer's lock
@@ -1475,5 +1493,6 @@ def create_people_listener(local, people_port, origin):
     people.sign_in_folder = local.sign_in_folder
     people.operator_name = local.operator_name
     people.live_feed = local.live_feed
+    people.passkey_health = local.passkey_health
     local.people_listener = people
     return people
