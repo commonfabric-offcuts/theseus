@@ -392,15 +392,16 @@ class ReleaseChartCLITest(ReaderCase):
         stands = found['cover']['stands']
         self.assertTrue(stands.startswith('Original words.\n\n```theseus-chart\n'))
         stored = json.loads(stands.splitlines()[3])
-        self.assertEqual(stored['version'], 4)
+        self.assertEqual(stored['version'], 5)
         self.assertEqual(stored['projected_at_ms'], first_snapshot)
         self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]]])
         self.assertEqual(stored['projected'], [{'items': [{'number': upcoming, 'title': 'Write  the follow-up', 'size': None}],
-                                               'gap_minutes': 0}])
+                                               'gap_minutes': 0, 'waiting_on': 'landing_path'}])
+        self.assertIn(f'Projected · #{upcoming} Write the follow-up · landing path not checked yet, so estimated as judged', stands)
         stored_title = stored['releases'][0]['items'][0]['title']
         seq = self.sql("SELECT value FROM metadata WHERE key='commit_seq'")
         operations = self.sql('SELECT count(*) FROM operations')
-        code, output = call(2, next_snapshot)
+        code, output = call(2, first_snapshot)
         self.assertEqual(code, 0, output)
         self.assertIn('no change', output)
         with self.subTest('title round trip'):

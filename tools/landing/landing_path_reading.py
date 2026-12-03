@@ -137,9 +137,28 @@ class Recorder:
                     raise Refused(_refusal(recovered))
             yield pending
 
-    def record(self, piece, candidate, repo, items):
+    def record(self, piece, candidate, repo, items, *, refresh_chart=True):
         with self._write_slot(piece) as pending:
-            return self._record(pending, piece, candidate, repo, items)
+            reading = self._record(pending, piece, candidate, repo, items)
+        if refresh_chart:
+            self.refresh_chart()
+        return reading
+
+    def refresh_chart(self):
+        cover = self.settings.get("release_chart_cover")
+        if not cover:
+            return True
+        try:
+            result = _run([*self.cli, "cover", cover, "--release-chart", self.settings["workspace"]])
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"Release chart refresh could not read its answer: {error}", file=sys.stderr)
+            return False
+        if result.returncode:
+            detail = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()
+            print(f"Release chart refresh refused for {cover}: {detail}", file=sys.stderr)
+            return False
+        print(result.stdout.decode("utf-8").strip(), file=sys.stderr)
+        return True
 
     def path_state(self, piece):
         state = self.view("pipeline_landing_path", {"piece_id": piece})
@@ -176,7 +195,9 @@ class Recorder:
         args = {key: reading[key] for key in ("base_commit", "carry_commit", "candidate_commit")}
         args.update(observation=state["observation"], **result)
         with self._write_slot(piece) as pending:
-            return self._write(pending, "pipeline.landing_path_compare", piece, args, identity=str(receipt_path))
+            reading = self._write(pending, "pipeline.landing_path_compare", piece, args, identity=str(receipt_path))
+        self.refresh_chart()
+        return reading
 
     def offer(self, piece, base, carry, argv):
         with self._write_slot(piece) as pending:
@@ -186,8 +207,10 @@ class Recorder:
                     or offer.get("message_id")):
                 return None
             args = {"base_commit": base, "carry_commit": carry, "audit": offer["audit"], "argv": argv}
-            return self._write(pending, "pipeline.landing_path_offer", piece, args,
-                               piece_revision=state["observation"]["piece_revision"])
+            result = self._write(pending, "pipeline.landing_path_offer", piece, args,
+                                 piece_revision=state["observation"]["piece_revision"])
+        self.refresh_chart()
+        return result
 
     def _write(self, pending, kind, piece, args, *, guard_report=None, identity=None, piece_revision=None):
         if piece_revision is None:
@@ -247,7 +270,8 @@ class Recorder:
             if not previous or not previous["needs_checking_again"]:
                 continue
             try:
-                row = self.record(piece["id"], previous["candidate_commit"], self.settings["clone"], piece["items"])
+                row = self.record(piece["id"], previous["candidate_commit"], self.settings["clone"], piece["items"],
+                                  refresh_chart=False)
                 print(f"{piece['id']} {row['path']}")
             except BindingMismatch:
                 raise
@@ -272,7 +296,8 @@ def main():
         if options.verb == "refresh":
             failures = recorder.refresh()
             print(f"Landing-path refresh complete with {failures} recording failures")
-            return int(failures > 0)
+            chart_ok = recorder.refresh_chart()
+            return int(failures > 0 or not chart_ok)
         result = recorder.record(options.piece, options.candidate, options.repo.resolve(), options.item)
         print(json.dumps(result))
     except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:

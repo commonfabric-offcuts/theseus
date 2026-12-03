@@ -24,6 +24,18 @@ MAX_SAFE_ID = (1 << 53) - 1
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
 PASSAGES = '\nRelease passages\n'
+PROJECTED_PASSAGES = '\nProjected passages\n'
+WAIT_WORDS = {
+    None: 'ready to land',
+    'landing_path': 'landing path not checked yet, so estimated as judged',
+    'build': 'still being built',
+    'auditor': "waiting for the auditor's approval",
+    'local_comparison': 'waiting for the Node comparison with live',
+    'hosted_evidence': 'waiting for its judged evidence',
+    'holding_ask': 'held by an Ask',
+    'landing_offer': 'waiting for its landing offer to go out',
+    'landing_slot': 'waiting for the landing slot',
+}
 
 
 def _recent_releases(view):
@@ -167,11 +179,26 @@ def _release_passage(row, predicted):
     return ' · '.join(fields)
 
 
+def _projected_passage(row):
+    if 'item_numbers' in row:
+        items = ', '.join(f'#{number[0]}–#{number[1]}' if isinstance(number, list) else f'#{number}'
+                          for number in row['item_numbers'])
+    else:
+        items = ' · '.join(f"#{item['number']} {item['title']}".strip() for item in row['items'])
+    items = ' '.join(items.split())
+    if len(items) > 150:
+        items = items[:149].rstrip() + '…'
+    return ' · '.join(('Projected', items, WAIT_WORDS[row['waiting_on']],
+                       f"projected gap {_minutes(row['gap_minutes'])}"))
+
+
 def _chart_fence(data):
     words = _chart_json(data)
     if data['version'] in (4, 5):
         predictions = data['release_predictions']
         words += PASSAGES + '\n'.join(_release_passage(row, predictions.get(str(row['release']))) for row in data['releases'])
+    if data['version'] == 5 and data['projected']:
+        words += PROJECTED_PASSAGES + '\n'.join(map(_projected_passage, data['projected']))
     return '```theseus-chart\n' + words + '\n```'
 
 

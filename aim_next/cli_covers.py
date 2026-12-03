@@ -183,7 +183,7 @@ class CoverVerbs:
                 self.refuse("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed")
             stands = (found["cover"] or {}).get("stands") or ""
             try:
-                updated = update_stands(stands, snapshot(self.view, self.options.release_chart))
+                updated = update_stands(stands, snapshot(self.view, self.options.release_chart, version=5))
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))
             if updated == stands:

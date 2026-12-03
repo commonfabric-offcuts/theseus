@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import subprocess
@@ -100,7 +101,26 @@ class LandingPathReadingCase(unittest.TestCase):
         with patch.object(recorder, "view", return_value=page), patch.object(
                 recorder, "record", return_value={"path": "uncertain"}) as record:
             self.assertEqual(recorder.refresh(), 0)
-        record.assert_called_once_with("p1", CANDIDATE, "/exact/clone", [1, 2])
+        record.assert_called_once_with("p1", CANDIDATE, "/exact/clone", [1, 2], refresh_chart=False)
+
+    def test_a_record_and_a_release_refresh_the_designated_chart(self):
+        recorder = object.__new__(tool.Recorder)
+        recorder.cli = ["bound-cli"]
+        recorder.settings = {"workspace": "w", "release_chart_cover": "m-chart"}
+        with patch.object(recorder, "_write_slot", return_value=nullcontext()), patch.object(
+                recorder, "_record", return_value={"path": "ordinary"}), patch.object(
+                tool, "_run", return_value=subprocess.CompletedProcess([], 0, b"no change\n", b"")) as call:
+            self.assertEqual(recorder.record("p", CANDIDATE, "/exact/clone", [9]), {"path": "ordinary"})
+            call.assert_called_once_with(["bound-cli", "cover", "m-chart", "--release-chart", "w"])
+        with (
+            patch.object(tool, "Recorder", return_value=recorder),
+            patch.object(tool.config, "load", return_value={}),
+            patch.object(recorder, "refresh", return_value=0),
+            patch.object(recorder, "refresh_chart", return_value=True) as chart,
+            patch("sys.argv", ["landing_path_reading.py", "refresh"]),
+        ):
+            self.assertEqual(tool.main(), 0)
+            chart.assert_called_once()
 
     def test_an_interrupted_receipt_keeps_the_original_pending_request_recoverable(self):
         recorder = object.__new__(tool.Recorder)
