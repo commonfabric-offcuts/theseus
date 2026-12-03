@@ -3,6 +3,7 @@ from __future__ import annotations
 """Freeze authenticated early Checks and rebuild their candidate at Dev's current ref."""
 
 import ast
+import base64
 from datetime import datetime
 import hashlib
 import io
@@ -10,13 +11,17 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
 
 DEV = "release/first-01"
 EARLY = "release/first-01-lookahead"
+APPROVAL_AUDIENCE = "theseus-dev-approvals"
 SHA = re.compile(r"[0-9a-f]{40}")
 CHECK_INPUTS = (".github/workflows/checks.yml", ".github/check-baseline.json",
                 ".github/check-weights.json")
@@ -57,7 +62,30 @@ def schema(repo, commit):
     return values[0]
 
 
-def source_items(repo, current, head, sources, started_ms):
+def pipeline_items(values):
+    numbers = [] if not values.strip() else [part.strip() for part in values.split(",")]
+    require(all(re.fullmatch(r"[1-9][0-9]*", number) for number in numbers),
+            "Malformed Pipeline trailer")
+    return set(map(int, numbers))
+
+
+def proposed_merge(repo, proposal, predecessor, head, tree):
+    require(isinstance(proposal, dict) and set(proposal) == {"commit", "object"} and
+            isinstance(proposal["object"], str) and 0 < len(proposal["object"]) <= 21848,
+            "Missing bounded proposed merge")
+    raw = base64.b64decode(proposal["object"], validate=True)
+    require(0 < len(raw) <= 16384, "Missing bounded proposed merge")
+    commit = oid(proposal["commit"])
+    actual = subprocess.check_output(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"], input=raw)
+    require(actual.decode("ascii").strip() == commit, "The proposed merge object does not match its Git ID")
+    parents = git(repo, "rev-list", "--parents", "-n", "1", commit).decode("ascii").split()
+    require(parents == [commit, predecessor, head] and lookup(repo, commit + "^{tree}") == tree,
+            "The proposed merge does not bind the tested predecessor, source and tree")
+    return commit
+
+
+def source_items(repo, current, head, proposal, sources, merge_items, started_ms):
     require(isinstance(sources, list) and 0 < len(sources) <= 64, "Missing source approval references")
     pieces, items = set(), set()
     for entry in sources:
@@ -81,13 +109,18 @@ def source_items(repo, current, head, sources, started_ms):
         paths = git(repo, "diff", "--name-only", "--no-renames", "-z", frozen_base, frozen_head)
         require(sorted(freeze["files"]) == sorted(paths.decode("utf-8").strip("\0").split("\0")),
                 "A frozen source names different changed paths")
-    trailers = git(repo, "log", "--format=%(trailers:key=Pipeline,valueonly,separator=%x2c)", current + ".." + head)
-    named = {int(number) for line in trailers.decode("utf-8").splitlines()
-             for number in re.split(r"[ ,]+", line.strip()) if number.isdecimal()}
+    format_arg = "--format=%(trailers:key=Pipeline,valueonly,separator=%x2c)"
+    proposal_items = pipeline_items(git(repo, "show", "-s", format_arg, proposal).decode("utf-8"))
+    require(type(merge_items) is list and all(type(n) is int for n in merge_items)
+            and merge_items == sorted(proposal_items), "The proposed merge names different Pipeline items")
+    trailers = git(repo, "log", format_arg, current + ".." + proposal)
+    named = set()
+    for line in trailers.decode("utf-8").splitlines():
+        named.update(pipeline_items(line))
     require(items == named, "The Git source range names different Pipeline items")
 
 
-def record(repo, authenticated, frozen, history_bytes, validation_bytes):
+def record(repo, authenticated, freeze_input, history_bytes, validation_bytes):
     producer, merge = authenticated["producer"], authenticated["merge"]
     comparison = authenticated["base_comparison"]
     at_run, current = comparison["at_run"], comparison["current"]
@@ -104,15 +137,18 @@ def record(repo, authenticated, frozen, history_bytes, validation_bytes):
     tree = oid(git(repo, "merge-tree", "--write-tree", live, head).decode("ascii").strip())
     require(tree == merge["tree"] == merge["rebuilt"] == lookup(repo, oid(merge["fetched"]) + "^{tree}")
             == lookup(repo, head + "^{tree}"), "The tested candidate tree changed")
+    frozen = freeze_input["facts"]
+    proposal = proposed_merge(repo, freeze_input["proposal"], tested, head, tree)
     sources = frozen["sources"]
     started = datetime.fromisoformat(producer["started_at"].replace("Z", "+00:00"))
     require(started.utcoffset() is not None, "The authenticated producer has no exact start time")
-    source_items(repo, live, head, sources, int(started.timestamp() * 1000))
+    merge_items = frozen["merge_items"]
+    source_items(repo, tested, head, proposal, sources, merge_items, int(started.timestamp() * 1000))
     change = git(repo, "diff", "--raw", "--no-renames", "--no-abbrev",
                  "--no-ext-diff", "--no-textconv", "-z", live, head)
-    facts = {"version": 1, "branch": DEV, "candidate_tree": tree, "source_head": head,
+    facts = {"version": 2, "branch": DEV, "candidate_tree": tree, "source_head": head,
              "predecessor": {"tree": base_tree, "schema": schema(repo, live)},
-             "sources": sources, "changes_sha256": hashlib.sha256(change).hexdigest(),
+             "sources": sources, "merge_items": merge_items, "changes_sha256": hashlib.sha256(change).hexdigest(),
              "check_inputs": {label: {path: lookup(repo, sha + ":" + path) for path in CHECK_INPUTS}
                               for label, sha in (("predecessor", live), ("candidate", head))}}
     require(facts == frozen, "The Dev predecessor, candidate, approval references or check inputs changed")
@@ -120,6 +156,7 @@ def record(repo, authenticated, frozen, history_bytes, validation_bytes):
     require(controls["base_ref"] == EARLY and decision["passed"] is True,
             "The authenticated producer comparison did not pass for Dev")
     return {"current_base": live, "source_head": head, "tested_base": tested, "facts": facts,
+            "proposal_commit": proposal,
             "comparison": {"known_runs_sha256": hashlib.sha256(history_bytes).hexdigest(),
                            "validation_sha256": hashlib.sha256(validation_bytes).hexdigest()}}
 
@@ -155,6 +192,49 @@ def read_document(path):
 def number(value):
     require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value), "Expected a numeric GitHub ID")
     return int(value)
+
+
+class RefuseRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def read_https_json(url, token, payload=None):
+    target = urlsplit(url)
+    require(target.scheme == "https" and target.hostname and not target.username
+            and not target.password and not target.fragment, "The approval read requires a configured HTTPS endpoint")
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/json", "Cache-Control": "no-store"}
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode("utf-8")
+    with build_opener(RefuseRedirect()).open(Request(url, data=data, headers=headers), timeout=10) as response:
+        content = response.read(262145)
+    require(len(content) <= 262144, "The approval authority returned an oversized answer")
+    return json.loads(content)
+
+
+def verify_current_approvals(proof):
+    authority = os.environ.get("THESEUS_DEV_APPROVAL_URL")
+    instance = os.environ.get("THESEUS_DEV_APPROVAL_INSTANCE")
+    require(authority and instance, "The protected Dev approval authority is not configured")
+    frozen = proof["dev_lookahead"]
+    sources = frozen["facts"]["sources"]
+    query = {"instance_id": instance, "workspace_id": "first-steps", "landing_pr": frozen["landing_pr"],
+             "run_id": proof["controller"]["run_id"], "run_attempt": proof["controller"]["run_attempt"],
+             "nonce": secrets.token_hex(16),
+             "piece_ids": [source["piece_id"] for source in sources]}
+    token_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    separator = "&" if "?" in token_url else "?"
+    token = read_https_json(token_url + separator + urlencode({"audience": APPROVAL_AUDIENCE}),
+                            os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])["value"]
+    require(isinstance(token, str) and token, "GitHub returned no approval-read identity")
+    answer = read_https_json(authority, token, query)
+    require(isinstance(answer, dict) and answer.get("binding") == query and
+            type(answer.get("pipeline_revision")) is int and answer["pipeline_revision"] > 0,
+            "The current approval answer does not bind this Dev publication")
+    require(answer.get("sources") == sources, "The current Dev source approvals differ from the protected freeze")
+    return answer["pipeline_revision"]
 
 
 def prepare_current(root):
@@ -243,8 +323,50 @@ def prepare_current(root):
         target.write("producer=%d-%d\n" % (run, attempt))
 
 
+def publish(root):
+    repo = os.environ["GITHUB_REPOSITORY"]
+    proof = json.loads((root / "producer.json").read_bytes())
+    controller = proof["controller"]
+    binding = proof["dev_lookahead"]["landing_pr"]
+    check = json.loads((root / "check-run.json").read_bytes())
+    if (controller["run_id"] != os.environ["GITHUB_RUN_ID"]
+            or controller["run_attempt"] != os.environ["GITHUB_RUN_ATTEMPT"]
+            or controller["workflow_sha"] != os.environ["GITHUB_WORKFLOW_SHA"]
+            or check["details_url"] != controller["url"]):
+        raise SystemExit("Refresh the Dev proof in this workflow attempt before publishing")
+    if binding["ref"] != DEV or check["name"] != "Verdict for " + DEV:
+        raise SystemExit("The prepared check is outside Dev")
+    pr = read_document("/pulls/%d" % binding["number"])
+    tip = read_document("/git/ref/heads/" + DEV)["object"]["sha"]
+    if (pr["state"] != "open" or pr["head"]["repo"]["full_name"] != repo
+            or pr["base"]["repo"]["full_name"] != repo or pr["base"]["ref"] != binding["ref"]
+            or pr["base"]["sha"] != tip or tip != binding["base"]
+            or pr["head"]["sha"] != binding["head"] or check["head_sha"] != binding["head"]):
+        raise SystemExit("The exact Dev source or predecessor moved during publication")
+    query = urlencode({"check_name": check["name"], "filter": "all", "per_page": 100})
+    existing = read_document("/commits/%s/check-runs?%s" % (binding["head"], query))["check_runs"]
+    own = [row for row in existing if row["details_url"] == controller["url"]
+           and row["external_id"] == check["external_id"] and row["name"] == check["name"]
+           and row["head_sha"] == binding["head"] and row["app"]["id"] == 5763648
+           and row["app"]["slug"] == "theseus-verdict"]
+    endpoint = "/check-runs"
+    method = "POST"
+    if own:
+        endpoint += "/%d" % max(row["id"] for row in own)
+        method = "PATCH"
+        check.pop("head_sha")
+    revision = verify_current_approvals(proof)
+    check["output"]["summary"] += "\nCurrent Dev approval revision: %d." % revision
+    token_env = dict(os.environ, GH_TOKEN=os.environ["VERDICT_TOKEN"])
+    subprocess.run(["gh", "api", "-X", method, "repos/" + repo + endpoint, "--input", "-"],
+                   input=json.dumps(check), text=True, env=token_env, check=True)
+
+
 def main():
     root = Path(sys.argv[1])
+    if len(sys.argv) == 3 and sys.argv[2] == "--publish":
+        publish(root)
+        return 0
     if len(sys.argv) == 3 and sys.argv[2] == "--refresh":
         prepare_current(root)
         return 0

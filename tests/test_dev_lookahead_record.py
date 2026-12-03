@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import importlib.util
 import io
@@ -8,7 +9,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import textwrap
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -33,9 +33,11 @@ class DevLookaheadRecordCase(unittest.TestCase):
         self.base = self.commit("Predecessor")
         self.base_tree = self.git("rev-parse", self.base + "^{tree}")
         self.write("aim_next/migrations.py", "# Approved step\n")
-        self.head = self.commit("Candidate\n\nPipeline: 17")
+        self.head = self.commit("Candidate")
         self.tree = self.git("rev-parse", self.head + "^{tree}")
         self.merge = self.git("commit-tree", self.tree, "-p", self.base, "-p", self.head, "-m", "Tested merge")
+        self.proposal = self.git("commit-tree", self.tree, "-p", self.base, "-p", self.head, "-m",
+                                 "Proposed landing\n\nPipeline: 17")
         pr = {"number": 19, "base_ref": lookahead.EARLY, "head_sha": self.head}
         self.authenticated = {
             "producer": {"event": "pull_request", "pull_request": pr, "head_sha": self.head,
@@ -49,7 +51,8 @@ class DevLookaheadRecordCase(unittest.TestCase):
         change = lookahead.git(self.repo, "diff", "--raw", "--no-renames", "--no-abbrev",
                               "--no-ext-diff", "--no-textconv", "-z", self.base, self.head)
         self.frozen = {
-            "version": 1, "branch": lookahead.DEV, "candidate_tree": self.tree, "source_head": self.head,
+            "version": 2, "branch": lookahead.DEV, "candidate_tree": self.tree, "source_head": self.head,
+            "merge_items": [17],
             "predecessor": {"tree": self.base_tree, "schema": "84"},
             "sources": [{"piece_id": "p-fixture", "items": [17],
                          "freeze": {"at_ms": 12, "judged": True, "head_commit": self.head,
@@ -76,7 +79,16 @@ class DevLookaheadRecordCase(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def record(self):
-        return lookahead.record(self.repo, self.authenticated, self.frozen, self.history, b'{"passed":true}')
+        raw = lookahead.git(self.repo, "cat-file", "commit", self.proposal)
+        freeze_input = {"facts": self.frozen, "proposal": {
+            "commit": self.proposal, "object": base64.b64encode(raw).decode("ascii")}}
+        return lookahead.record(self.repo, self.authenticated, freeze_input, self.history, b'{"passed":true}')
+
+    def test_requires_the_same_proposed_merge_items_as_the_local_freeze(self):
+        self.assertEqual(self.record()["proposal_commit"], self.proposal)
+        self.frozen["merge_items"] = [18]
+        with self.assertRaisesRegex(ValueError, "proposed merge names different Pipeline items"):
+            self.record()
 
     def test_the_same_tree_allows_a_new_predecessor_commit_at_refresh(self):
         new_base = self.git("commit-tree", self.base_tree, "-p", self.base, "-m", "Identical tree")
@@ -182,18 +194,19 @@ class DevLookaheadRecordCase(unittest.TestCase):
         self.assertEqual(signed["dev_lookahead"]["landing_pr"]["number"], 33)
 
     def test_publisher_refuses_stale_proof_and_updates_only_its_own_check(self):
-        workflow = SCRIPT.parents[1] / "workflows/dev-lookahead-verdict.yml"
-        body = workflow.read_text().split("      - name: Publish the verdict for the authenticated Dev PR\n", 1)[1]
-        script = textwrap.dedent(body.split("<<'PY'\n", 1)[1].rsplit("          PY", 1)[0])
         repository = "owner/project"
         url = "https://github.com/owner/project/actions/runs/210"
         environment = {"GITHUB_REPOSITORY": repository, "GITHUB_RUN_ID": "210", "GITHUB_RUN_ATTEMPT": "2",
-                       "GITHUB_WORKFLOW_SHA": self.base, "VERDICT_TOKEN": "fixture token"}
+                       "GITHUB_WORKFLOW_SHA": self.base, "VERDICT_TOKEN": "fixture token",
+                       "THESEUS_DEV_APPROVAL_URL": "https://authority.example.test/current",
+                       "THESEUS_DEV_APPROVAL_INSTANCE": "dev-fixture",
+                       "ACTIONS_ID_TOKEN_REQUEST_URL": "https://github.example.test/token",
+                       "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "fixture request token"}
         controller = {"run_id": "210", "run_attempt": "1", "workflow_sha": self.base, "url": url}
         binding = {"number": 33, "head": self.head, "base": self.base, "ref": lookahead.DEV}
-        proof = {"controller": controller, "dev_lookahead": {"landing_pr": binding}}
+        proof = {"controller": controller, "dev_lookahead": {"landing_pr": binding, "facts": self.frozen}}
         check = {"name": "Verdict for " + lookahead.DEV, "head_sha": self.head, "conclusion": "success",
-                 "details_url": url, "external_id": "101-1"}
+                 "details_url": url, "external_id": "101-1", "output": {"summary": "Prepared evidence"}}
         identity = {"full_name": repository}
         pr = {"state": "open", "base": {"sha": self.base, "ref": lookahead.DEV, "repo": identity},
               "head": {"sha": self.head, "repo": identity}}
@@ -203,21 +216,49 @@ class DevLookaheadRecordCase(unittest.TestCase):
         def file_bytes(path):
             return json.dumps(proof if path.name == "producer.json" else check).encode()
 
-        def read(command):
-            route = command[-1]
+        def read(route):
             if "/pulls/" in route:
-                return json.dumps(pr).encode()
+                return pr
             if "/git/ref/" in route:
-                return json.dumps({"object": {"sha": self.base}}).encode()
-            return json.dumps({"check_runs": [foreign, own]}).encode()
+                return {"object": {"sha": self.base}}
+            return {"check_runs": [foreign, own]}
+
+        source = self.frozen["sources"][0]
+        replaced = dict(source, approval={"seq": 105, "at_ms": 14})
+        observed = [replaced]
+
+        def authority(url, token, query=None):
+            if query is None:
+                self.assertEqual(url, "https://github.example.test/token?audience=theseus-dev-approvals")
+                self.assertEqual(token, "fixture request token")
+                return {"value": "fixture OIDC identity"}
+            self.assertEqual(url, environment["THESEUS_DEV_APPROVAL_URL"])
+            self.assertEqual(token, "fixture OIDC identity")
+            self.assertRegex(query["nonce"], r"^[0-9a-f]{32}$")
+            self.assertEqual({key: value for key, value in query.items() if key != "nonce"},
+                             {"instance_id": "dev-fixture", "workspace_id": "first-steps",
+                              "landing_pr": binding, "run_id": "210", "run_attempt": "2",
+                              "piece_ids": ["p-fixture"]})
+            return {"binding": query, "pipeline_revision": 71, "sources": observed}
 
         with patch.dict(os.environ, environment), patch.object(Path, "read_bytes", file_bytes), patch.object(
-                subprocess, "check_output", side_effect=read), patch.object(subprocess, "run") as write:
+                lookahead, "read_document", side_effect=read), patch.object(
+                lookahead, "read_https_json", side_effect=authority), patch.object(subprocess, "run") as write:
             with self.assertRaisesRegex(SystemExit, "workflow attempt before publishing"):
-                exec(script, {})
+                lookahead.publish(self.repo)
             write.assert_not_called()
             controller["run_attempt"] = "2"
-            exec(script, {})
+            with self.assertRaisesRegex(ValueError, "approvals differ"):
+                lookahead.publish(self.repo)
+            write.assert_not_called()
+            with patch.dict(os.environ, {"THESEUS_DEV_APPROVAL_URL": ""}):
+                with self.assertRaisesRegex(ValueError, "authority is not configured"):
+                    lookahead.publish(self.repo)
+            write.assert_not_called()
+            observed[:] = [source]
+            lookahead.publish(self.repo)
         write.assert_called_once()
         self.assertEqual(write.call_args.args[0][2:5], ["-X", "PATCH", "repos/owner/project/check-runs/71"])
-        self.assertNotIn("head_sha", json.loads(write.call_args.kwargs["input"]))
+        sent = json.loads(write.call_args.kwargs["input"])
+        self.assertNotIn("head_sha", sent)
+        self.assertIn("Current Dev approval revision: 71.", sent["output"]["summary"])
