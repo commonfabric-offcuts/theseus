@@ -82,6 +82,20 @@ receipt in the landing folder before starting another attempt.
 The fresh-backup rehearsal checks a stack position on the newest dossier
 root the landing seat can read. `rehearsal_topic` limits that search to one
 topic. The rehearsal fails with a specific reason if it finds no readable root.
+The disposable copy gets its own authority before it can serve. Copied sessions
+end, passkeys are suspended, and setup links and challenges are removed before
+the migration baseline is measured. Rehearsal evidence reports counts and
+fingerprints. The verified backup remains available for recovery.
+Use the landing kit version that includes the people fence when rehearsing a
+release with passkey records. The kit can fence the copy before either the
+predecessor or candidate starts.
+
+To make a separate Dev instance, use `aim-next-admin dev-copy --bundle /absolute/backup
+--bundle-digest SHA256 --destination /absolute/new-copy` with a verified bundle
+and a new directory under a private parent. The returned binding belongs to the
+copy. People need new setup links for that instance.
+If the copy is interrupted or reports an unconfirmed result, retain that
+directory for inspection and use a fresh destination for the next attempt.
 
 ## GitHub Checks
 

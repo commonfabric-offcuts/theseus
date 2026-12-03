@@ -40,8 +40,9 @@ def snapshot(path, original=None):
             compared = digest_rows(db, name, kept) if all(column in columns for column in kept) else None
             count = compared["count"] if compared else db.execute(f"SELECT count(*) FROM {identifier(name)}").fetchone()[0]
             entries[name] = {"columns": columns, "rows": compared, "count": count}
-        return {"tables": entries, "integrity": [r[0] for r in db.execute("PRAGMA integrity_check")],
-                "broken_references": sorted(list(row) for row in db.execute("PRAGMA foreign_key_check"))}
+        return {"tables": entries, "integrity": ["ok" if row[0] == "ok" else "failed" for row in db.execute("PRAGMA integrity_check")],
+                "broken_references": sorted(hashlib.sha256(repr(row).encode()).hexdigest()
+                                            for row in db.execute("PRAGMA foreign_key_check"))}
 
 
 def changed_tables(before, after, *, written=(), replaced=(), restored=False):
@@ -106,8 +107,12 @@ def migrate(db_path, instance_id, binding, target, original_tables):
     """Instrument the candidate's normal migration connection only on a rehearsal copy."""
     from aim_next import migrations, store
 
+    def run():
+        result = migrations.migrate(db_path, instance_id, binding, target)
+        return {key: result[key] for key in ('from_version', 'schema_version', 'migrated')}
+
     if original_tables is None:
-        return migrations.migrate(db_path, instance_id, binding, target), [], []
+        return run(), [], []
     connect = store._connect
     copy = Path(db_path).resolve()
     written = set()
@@ -126,7 +131,7 @@ def migrate(db_path, instance_id, binding, target, original_tables):
 
     store._connect = observed_connect
     try:
-        result = migrations.migrate(db_path, instance_id, binding, target)
+        result = run()
     finally:
         store._connect = connect
     return result, sorted(written), sorted(replaced)
