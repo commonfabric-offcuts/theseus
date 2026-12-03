@@ -88,8 +88,9 @@ class DevLookaheadRecordCase(unittest.TestCase):
     def test_a_changed_predecessor_tree_refuses(self):
         early = self.record()
         self.git("checkout", "--quiet", self.base)
-        self.write("other.txt", "change\n")
+        self.write("aim_next/migrations.py", "# Approved step\n")
         changed = self.commit("Changed predecessor")
+        self.assertEqual(self.git("merge-tree", "--write-tree", changed, self.head), self.tree)
         with self.assertRaisesRegex(ValueError, "predecessor tree or schema changed"):
             lookahead.refresh(self.repo, early, changed, self.head)
 
