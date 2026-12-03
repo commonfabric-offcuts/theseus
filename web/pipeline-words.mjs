@@ -103,7 +103,7 @@ export function landingPathWords(piece, pipeline) {
   if (piece.kind !== 'piece' || !piece.stage) return null;
   const { freeze, landing_path: reading, approval } = piece;
   if (!freeze) return { lead: 'Landing path not read yet', lines: [
-    ['Its head needs a freeze to give the landing kit an exact head to read. Next: freeze it.'],
+    ['Its head isn’t frozen, so there’s nothing exact to read. Next: freeze it.'],
   ] };
   if (!reading) return { lead: 'Landing path not read yet', lines: [
     ['Frozen at ', { code: freeze.head_commit.slice(0, 8) }, ' ', { at: freeze.at_ms },
@@ -116,7 +116,7 @@ export function landingPathWords(piece, pipeline) {
   const stamp = [' · read ', { at: reading.at_ms }, ' on live ', { code: reading.base_commit.slice(0, 8) }];
   if (reading.path === 'uncertain') return { lead: 'Landing path uncertain', stamp, lines: [
     [`The installed guard refused: ${reading.refusal}`],
-    ['Next: fix what it names, then read it again.'],
+    ['It isn’t ordinary until a reading says so. Next: fix what it names, then read it again.'],
   ] };
   if (reading.path === 'ordinary') {
     const remaining = 'the whole Node suite compared with live, then the landing slot.';
