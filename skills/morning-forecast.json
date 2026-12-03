@@ -1,0 +1,14 @@
+{
+  "id": "morning-forecast",
+  "kind": "tool",
+  "name": "Morning forecast",
+  "summary": "Writes today's Weather Service forecast for saved places as one line, and sends it with a command such as Signal",
+  "home": "w-227eff46153445b888b2a68869c32b97",
+  "files": [
+    "tools/morning_forecast.py",
+    "tests/test_morning_forecast.py"
+  ],
+  "check": {
+    "python": "tests/test_morning_forecast.py"
+  }
+}
