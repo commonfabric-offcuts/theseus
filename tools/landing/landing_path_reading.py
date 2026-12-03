@@ -3,11 +3,14 @@ from __future__ import annotations
 """Record the installed guard's report beside a piece, then reread it on each release."""
 
 import argparse
+import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
@@ -54,11 +57,11 @@ def _keep(path, data):
     try:
         with path.open("xb") as stream:
             stream.write(data)
-        return True
+            stream.flush()
+            os.fsync(stream.fileno())
     except FileExistsError:
         if path.read_bytes() != data:
             raise Refused("Saved request differs: " + str(path))
-        return False
 
 
 def reading(report, base, candidate, observation):
@@ -95,13 +98,35 @@ class Recorder:
         answer = _answer(result)
         if (answer.get("error") or {}).get("code") == "BINDING_MISMATCH":
             raise BindingMismatch(_refusal(answer))
-        if result.returncode or answer.get("error"):
+        recorded_operation = name == "operation" and answer.get("recorded") is True
+        if result.returncode or answer.get("error") and not recorded_operation:
             raise Refused(_refusal(answer))
         if answer.get("instance_id") != self.binding["instance_id"]:
             raise Refused("The reading was returned for a different instance")
         return answer
 
     def record(self, piece, candidate, repo, items):
+        folder = self.work / hashlib.sha256(piece.encode("utf-8")).hexdigest()
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "lock").open("ab") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            pending = folder / "pending.json"
+            if pending.exists():
+                saved = json.loads(pending.read_bytes())
+                if saved["binding"] != self.binding:
+                    raise BindingMismatch("The pending reading belongs to another binding: " + str(pending))
+                if saved["command"]["target"] != {"piece_id": piece}:
+                    raise Refused("The pending reading belongs to another piece: " + str(pending))
+                operation = saved["command"]["operation_id"]
+                recovered = self.view("operation", {"operation_id": operation})
+                if recovered["status"] == "unknown":
+                    recovered = self._send(pending, operation)
+                self._settle(pending, operation, recovered)
+                if recovered["status"] != "committed" and (recovered.get("error") or {}).get("code") != "REVISION_CONFLICT":
+                    raise Refused(_refusal(recovered))
+            return self._record(pending, piece, candidate, repo, items)
+
+    def _record(self, pending, piece, candidate, repo, items):
         state = self.view("pipeline_landing_path", {"piece_id": piece})
         if (state.get("workspace_id"), state.get("piece_id")) != (self.settings["workspace"], piece):
             raise Refused("The observation was returned for a different piece or outcome")
@@ -125,36 +150,48 @@ class Recorder:
                    "expected": {"piece_revision": observation["piece_revision"],
                                 "authority": {key: self.binding[key] for key in ("authority_id", "authority_epoch")}}}
         digest = hashlib.sha256(_json_bytes([self.binding, command])).hexdigest()
-        command["operation_id"] = "landing-path-" + digest
-        self.work.mkdir(exist_ok=True)
-        request = self.work / (digest + ".request.json")
-        new_request = _keep(request, _json_bytes({"v": 1, "binding": self.binding, "command": command}))
-        receipt = self.work / (digest + ".receipt.json")
+        operation = command["operation_id"] = "landing-path-" + digest
+        request = {"v": 1, "binding": self.binding, "command": command}
+        receipt = pending.with_name(operation + ".receipt.json")
         if receipt.exists():
-            return json.loads(receipt.read_bytes())["result"]["landing_path"]
-        if not new_request:
-            saved = self.view("operation", {"operation_id": command["operation_id"]})
-            if saved.get("status") == "committed":
-                _keep(receipt, _json_bytes(saved))
-                return saved["result"]["landing_path"]
-        guard_evidence = self.work / (digest + ".guard.json")
+            return self._recorded_path(json.loads(receipt.read_bytes()))
+        _keep(pending.with_name(operation + ".request.json"), _json_bytes(request))
+        guard_evidence = pending.with_name(operation + ".guard.json")
         try:
             with guard_evidence.open("xb") as stream:
                 stream.write(guard_result.stdout)
         except FileExistsError:
             pass
+        # A crash must leave either the complete pending request or no request to send.
+        with NamedTemporaryFile(dir=pending.parent, prefix="save-", delete=False) as draft:
+            draft.write(_json_bytes(request))
+            draft.flush()
+            os.fsync(draft.fileno())
+        Path(draft.name).replace(pending)
+        answer = self._send(pending, operation)
+        self._settle(pending, operation, answer)
+        return self._recorded_path(answer)
+
+    def _send(self, pending, operation):
         try:
-            result = _run([*self.cli, "command", str(request)])
+            result = _run([*self.cli, "command", str(pending)])
             answer = _answer(result)
         except (Refused, OSError, subprocess.SubprocessError) as error:
-            raise Refused(f"Read operation {command['operation_id']} before retrying saved request {request}") from error
-        if result.returncode or answer.get("status") != "committed":
-            with (self.work / (digest + ".refused.jsonl")).open("ab") as stream:
-                stream.write(result.stdout.rstrip(b"\n") + b"\n")
-            if (answer.get("error") or {}).get("code") == "BINDING_MISMATCH":
-                raise BindingMismatch(f"{_refusal(answer)} (saved request {request})")
-            raise Refused(f"{_refusal(answer)} (saved request {request})")
-        _keep(receipt, _json_bytes(answer))
+            raise Refused(f"Read operation {operation} before retrying saved request {pending}") from error
+        return answer
+
+    def _settle(self, pending, operation, answer):
+        error = answer.get("error") or {}
+        if error.get("code") == "BINDING_MISMATCH":
+            raise BindingMismatch(f"{_refusal(answer)} (saved request {pending})")
+        if answer.get("status") != "committed" and (error.get("retryable") or not error.get("code")):
+            raise Refused(f"{_refusal(answer)} (pending operation {operation})")
+        _keep(pending.with_name(operation + ".receipt.json"), _json_bytes(answer))
+        pending.unlink()
+
+    def _recorded_path(self, answer):
+        if answer.get("status") != "committed":
+            raise Refused(_refusal(answer))
         return answer["result"]["landing_path"]
 
     def refresh(self):

@@ -487,6 +487,14 @@ class Landing(Seat):
                 '    pre = Path(os.environ["FIXTURE_FOLDER"]) / "PRE-MERGE.json"\n'
                 '    return {"mergeCommit": {"oid": json.loads(pre.read_text())["candidate"]}}\n'
             )
+        (self.kit / 'landing_path_reading.py').write_text(
+            "import json, os, sys\nfrom pathlib import Path\n"
+            "assert sys.argv[1:] == ['refresh']\n"
+            "landing = Path(os.environ['FIXTURE_FOLDER'])\n"
+            "assert json.loads((landing / 'DEPLOY-END.json').read_text())['exit'] == 0\n"
+            "print('fixture refresh refused', file=sys.stderr)\n"
+            "sys.exit(7)\n"
+        )
         launch = self.run_kit('land_detached.py', folder)
         self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
         log, = folder.glob('landing-*.log')
@@ -497,6 +505,10 @@ class Landing(Seat):
         self.assertEqual(receipt['exit'], 0)
         self.assertEqual(json.loads(Path(receipt['result']).read_text())['fixture'], str(fixture))
         self.assertEqual(json.loads((folder / 'DEPLOY-END.json').read_text())['exit'], 0)
+        refresh = json.loads((folder / 'LANDING-PATH-REFRESH.json').read_text())
+        self.assertEqual(refresh['exit'], 7)
+        self.assertEqual(refresh['stderr'].strip(), 'fixture refresh refused')
+        self.assertIn('LANDING PATH refresh needs attention', log.read_text())
 
 
 def git(cwd, *args):

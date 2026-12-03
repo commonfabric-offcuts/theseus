@@ -165,8 +165,10 @@ report on the same observation. A refused report is saved as uncertain with its
 reason. The writer keeps the request and receipt with the landing work so a
 lost answer can be reconciled by operation ID.
 
-After a release, publication rereads the proposals still visible on piece
-records against live. If a proposal names the earlier predecessor, the
+After a successful deploy, the landing kit rereads the proposals still visible
+on piece records against live, independently of dossier and card publication.
+The landing folder keeps the refresh receipt in `LANDING-PATH-REFRESH.json`.
+If a proposal names the earlier predecessor, the
 preflight reports the refused premise. Record a new proposed merge when its
 carry is ready. The reading is descriptive and the landing guard still governs
 admission.

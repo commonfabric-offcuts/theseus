@@ -43,7 +43,7 @@ step "$A" preflight "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --prefl
 tail -3 "$A/preflight.out" 2>/dev/null
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
 step "$A" land "DEPLOY EXIT0" /usr/bin/python3 -I "$K/land.py" "$F"; RC=$?
-/usr/bin/grep -E "^(STOP|DEPLOY EXIT|RUNNER POLICY|STAGE REFUSED|11-release|06-migrate|Traceback|[A-Za-z.]+Error)" "$A/land.out" 2>/dev/null | cut -c1-160 | tail -8
+/usr/bin/grep -E "^(STOP|DEPLOY EXIT|LANDING PATH|RUNNER POLICY|STAGE REFUSED|11-release|06-migrate|Traceback|[A-Za-z.]+Error)" "$A/land.out" 2>/dev/null | cut -c1-160 | tail -8
 /usr/bin/grep -q "^STAGE REFUSED" "$A/land.out" 2>/dev/null && echo "WARNING: a record stage was refused after the deploy decision; read $A/land.out and reconcile the record"
 phases "$A" $PHASES; seal "$A"
 [ "$RC" = 0 ] || exit 5

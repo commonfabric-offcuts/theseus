@@ -39,12 +39,12 @@ class LandingPathReadingCase(unittest.TestCase):
         with self.assertRaisesRegex(tool.Refused, "Live moved"):
             tool.reading(report, "c" * 40, CANDIDATE, OBSERVATION)
 
-    def test_an_unconfirmed_write_is_reconciled_under_the_same_operation(self):
+    def test_a_release_after_a_lost_reply_still_recovers_the_original_write_first(self):
         binding = {"instance_id": "i", "actor_id": "builder", "authority_id": "own", "authority_epoch": "epoch"}
         observe = {"instance_id": "i", "workspace_id": "w", "piece_id": "p", "observation": OBSERVATION}
         report = {"status": "ready for early checks", "count": "ordinary", "live_commit": BASE}
         got = []
-        reads = []
+        calls = []
 
         def cli(args, input=None):
             tail = args[-2:]
@@ -54,9 +54,12 @@ class LandingPathReadingCase(unittest.TestCase):
                 query = json.loads(input)
                 self.assertEqual(query["binding"], binding)
                 if query["view"]["name"] == "operation":
-                    reads.append(query["view"]["args"]["operation_id"])
-                    return _answer({"instance_id": "i", "status": "committed",
+                    calls.append(("recover", query["view"]["args"]["operation_id"]))
+                    return _answer({"instance_id": "i", "status": "committed", "recorded": True,
                                     "result": {"landing_path": {"path": "ordinary"}}})
+                calls.append(("observe", None))
+                if got:
+                    return _answer(dict(observe, observation=dict(OBSERVATION, release_count=13)))
                 return _answer(observe)
             if args[0] == "git":
                 return subprocess.CompletedProcess(args, 0, BASE.encode(), b"")
@@ -64,7 +67,12 @@ class LandingPathReadingCase(unittest.TestCase):
                 return _answer(report)
             self.assertEqual(args[-2], "command")
             got.append(Path(args[-1]).read_bytes())
-            raise subprocess.TimeoutExpired(args, 120)
+            command = json.loads(got[-1])["command"]
+            calls.append(("write", command["operation_id"]))
+            if len(got) == 1:
+                raise subprocess.TimeoutExpired(args, 120)
+            return _answer({"status": "committed", "recorded": True,
+                            "result": {"landing_path": {"path": "ordinary"}}})
 
         with tempfile.TemporaryDirectory() as folder:
             settings = {"seat": "builder", "coordinator": folder, "work": folder, "live": folder,
@@ -74,10 +82,12 @@ class LandingPathReadingCase(unittest.TestCase):
                 with self.assertRaisesRegex(tool.Refused, "Read operation landing-path-"):
                     recorder.record("p", CANDIDATE, folder, [9])
                 self.assertEqual(recorder.record("p", CANDIDATE, folder, [9]), {"path": "ordinary"})
-            self.assertEqual(len(got), 1)
-            command = json.loads(got[0])["command"]
-            self.assertEqual(reads, [command["operation_id"]])
-            self.assertEqual(command["expected"]["piece_revision"], 4)
+            first, second = [json.loads(request)["command"] for request in got]
+            self.assertNotEqual(first["operation_id"], second["operation_id"])
+            self.assertEqual(calls, [("observe", None), ("write", first["operation_id"]),
+                                     ("recover", first["operation_id"]), ("observe", None),
+                                     ("write", second["operation_id"])])
+            self.assertEqual(second["args"]["observation"]["release_count"], 13)
 
     def test_release_refresh_rereads_only_visible_pieces_with_stale_readings(self):
         recorder = object.__new__(tool.Recorder)
