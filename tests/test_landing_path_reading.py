@@ -100,3 +100,19 @@ class LandingPathReadingCase(unittest.TestCase):
                 recorder, "record", return_value={"path": "uncertain"}) as record:
             self.assertEqual(recorder.refresh(), 0)
         record.assert_called_once_with("p1", CANDIDATE, "/exact/clone", [1, 2])
+
+    def test_an_interrupted_receipt_keeps_the_original_pending_request_recoverable(self):
+        recorder = object.__new__(tool.Recorder)
+        answer = {"status": "committed", "recorded": True, "result": {"landing_path": {"path": "ordinary"}}}
+        with tempfile.TemporaryDirectory() as folder:
+            pending = Path(folder) / "pending.json"
+            pending.write_bytes(b'{"request":"original"}\n')
+            receipt = Path(folder) / "operation.receipt.json"
+            with patch.object(tool.os, "fsync", side_effect=OSError("save interrupted")):
+                with self.assertRaisesRegex(OSError, "save interrupted"):
+                    recorder._settle(pending, "operation", answer)
+            self.assertFalse(receipt.exists())
+            self.assertEqual(pending.read_bytes(), b'{"request":"original"}\n')
+            recorder._settle(pending, "operation", answer)
+            self.assertEqual(json.loads(receipt.read_bytes()), answer)
+            self.assertFalse(pending.exists())

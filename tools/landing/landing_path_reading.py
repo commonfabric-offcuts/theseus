@@ -53,15 +53,24 @@ def _refusal(answer):
     return ": ".join(x for x in (error.get("code"), error.get("message")) if x) or "The tool refused"
 
 
-def _keep(path, data):
-    try:
-        with path.open("xb") as stream:
+def _atomic_write(path, data):
+    with NamedTemporaryFile(dir=path.parent, prefix="save-", delete=False) as stream:
+        draft = Path(stream.name)
+        try:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-    except FileExistsError:
+            draft.replace(path)
+        finally:
+            draft.unlink(missing_ok=True)
+
+
+def _keep(path, data):
+    if path.exists():
         if path.read_bytes() != data:
             raise Refused("Saved request differs: " + str(path))
+    else:
+        _atomic_write(path, data)
 
 
 def reading(report, base, candidate, observation):
@@ -157,17 +166,10 @@ class Recorder:
             return self._recorded_path(json.loads(receipt.read_bytes()))
         _keep(pending.with_name(operation + ".request.json"), _json_bytes(request))
         guard_evidence = pending.with_name(operation + ".guard.json")
-        try:
-            with guard_evidence.open("xb") as stream:
-                stream.write(guard_result.stdout)
-        except FileExistsError:
-            pass
+        if not guard_evidence.exists():
+            _atomic_write(guard_evidence, guard_result.stdout)
         # A crash must leave either the complete pending request or no request to send.
-        with NamedTemporaryFile(dir=pending.parent, prefix="save-", delete=False) as draft:
-            draft.write(_json_bytes(request))
-            draft.flush()
-            os.fsync(draft.fileno())
-        Path(draft.name).replace(pending)
+        _atomic_write(pending, _json_bytes(request))
         answer = self._send(pending, operation)
         self._settle(pending, operation, answer)
         return self._recorded_path(answer)
