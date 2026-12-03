@@ -608,6 +608,7 @@ export class EditorSession {
     const args = { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId };
     if (Number.isSafeInteger(item.snapshot.reply_through)) {
       expected.reply_through = item.snapshot.reply_through;
+      if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;
       args.visible_reply = this.replyWriting(item.snapshot, item.sourceRef);
     } else {
       if (!await this.saveBeforePrepare(item, timing)) return false;

@@ -5,9 +5,30 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const fixture = spawn('/usr/bin/python3', ['tests/fixtures/ui_http.py', '--freshness']);
+const fixture = spawn('/usr/bin/python3', ['tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const browsers = [];
+const live = new WeakMap();
+
+function followLive(page) {
+  page.on('websocket', socket => {
+    if (new URL(socket.url()).pathname !== '/api/live') return;
+    const feed = { socket, seq: 0 };
+    live.set(page, feed);
+    socket.on('framereceived', ({ payload }) => {
+      const { seq } = JSON.parse(payload);
+      if (Number.isSafeInteger(seq)) feed.seq = seq;
+    });
+  });
+}
+
+async function hearSend(page, receipt) {
+  const seq = receipt.result.reply_commit_seq, feed = live.get(page);
+  assert.ok(feed && Number.isSafeInteger(seq));
+  if (feed.seq < seq) await feed.socket.waitForEvent('framereceived', {
+    predicate: ({ payload }) => JSON.parse(payload).seq >= seq, timeout: 7000,
+  });
+}
 
 function writeReceipt(page, kind, words) {
   return page.waitForResponse(response => {
@@ -42,6 +63,7 @@ try {
   const open = async (browser, width) => {
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width < 760 });
     const page = await context.newPage();
+    followLive(page);
     page.setDefaultTimeout(15000);
     await page.goto(facts.origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
@@ -74,6 +96,7 @@ try {
     const answer = await core('source', { kind: 'message', id: result.result.message_id });
     assert.equal(answer.body, words);
     assert.equal(answer.reply_to, id);
+    return result;
   };
 
   await openReply(desktop, separate);
@@ -128,7 +151,8 @@ try {
   await phone.route('**/api/view', phoneEditorRead);
   try {
     await field(desktop, sentFirst).fill('Mac sent this first.');
-    await send(desktop, sentFirst, 'Mac sent this first.');
+    const macSent = await send(desktop, sentFirst, 'Mac sent this first.');
+    await hearSend(phone, macSent);
     const macThrough = (await core('submissions', viewArgs(sentFirst))).reply_through;
     await desktop.goto(facts.origin + '/?topic=t1&message=' + sentFirst);
     const macDraft = desktop.locator('#reader[open] #writing-body');

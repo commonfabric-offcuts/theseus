@@ -138,6 +138,8 @@ export class Editor {
 
   edit(patch) {
     const offered = this.offeredAddressees;
+    const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
+      Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
     // Only writing fields may be changed by user input, never its identity.
     for (const field of WRITING_FIELDS) {
       if (Object.hasOwn(patch, field)) this.draft[field] = copy(patch[field]);
@@ -146,6 +148,12 @@ export class Editor {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
     }
     reoffer(this.draft, this.offered);
+    if (editsReply) {
+      if (!written(this.draft) && !this.draft.quotes.length) this.replyEdit = null;
+      else if (this.replyEdit?.through !== this.draft.reply_through) {
+        this.replyEdit = { through: this.draft.reply_through, commit: this.observedReplyCommit?.() ?? null };
+      }
+    }
     this.localVersion += 1;
   }
 
@@ -206,6 +214,8 @@ export class Editor {
       id: submissionId, prepareOperationId, sendOperationId,
       sourceRef: copy(this.sourceRef), topicId: this.context.topicId,
       snapshot: copy(this.draft), localVersion: this.localVersion,
+      ...(this.replyEdit?.through === this.draft.reply_through && Number.isSafeInteger(this.replyEdit?.commit)
+        ? { replyEditCommit: this.replyEdit.commit } : {}),
       ...(replySource ? { replySource: copy(replySource) } : {}),
       ...(typeof replyArchiveConfirmed === 'boolean' ? { replyArchiveConfirmed } : {}),
       savedVersion: this.ackVersion, saveConflict: null,
@@ -285,6 +295,7 @@ export class Editor {
   snapshot() {
     return copy({ ...this.journalExtras, format: this.uploadState || this.uploadOpaque ? 2 : 1,
       ...(this.uploadState || this.uploadOpaque ? { clientCycleId: this.clientCycleId, uploadState: this.uploadState } : {}), key: this.key, context: this.context, sourceRef: this.sourceRef, draft: this.draft,
+      ...(Number.isSafeInteger(this.replyEdit?.commit) ? { replyEdit: this.replyEdit } : {}),
       localVersion: this.localVersion, ackVersion: this.ackVersion, submissions: this.submissions, conflict: this.conflict });
   }
 }
@@ -299,11 +310,15 @@ export function restoreEditor(context, serverDraft, journal) {
     editor.clientCycleId = journal.clientCycleId;
     editor.uploadState = copy(journal.uploadState);
     editor.journalExtras = copy(journal);
-    for (const field of ['format', 'key', 'context', 'sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict', 'clientCycleId', 'uploadState', 'attempts', 'activeAuthority', 'authorityRecovery']) delete editor.journalExtras[field];
+    for (const field of ['format', 'key', 'context', 'sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict', 'clientCycleId', 'uploadState', 'attempts', 'activeAuthority', 'authorityRecovery', 'replyEdit']) delete editor.journalExtras[field];
   }
   const unsettled = journal.submissions.some(item => ['preparing', 'prepared'].includes(item.status) && !item.detached);
   if (journal.format === 2 || journal.localVersion > journal.ackVersion || unsettled || journal.conflict) {
     for (const field of ['sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict']) editor[field] = copy(journal[field]);
+    if (editor.visibleReply && written(editor.draft)) {
+      const through = editor.draft.reply_through;
+      editor.replyEdit = { through, commit: journal.replyEdit?.through === through ? journal.replyEdit.commit : null };
+    }
     // A successor whose prepare reply was lost must first reconcile preparation.
     // A different server revision in a known generation is a visible conflict.
     if (serverDraft && editor.draft.generation && !(journal.conflict && !Object.hasOwn(journal.conflict, 'remote')) &&

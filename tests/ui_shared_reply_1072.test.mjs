@@ -18,6 +18,7 @@ async function fixture(t) {
   const facts = await control({ method: 'ready' });
   const api = new Api(facts.token, (url, init) => fetch(new URL(url, facts.origin), { ...init, headers: { ...init.headers, Origin: facts.origin } }));
   const bootstrap = await api.bootstrap(), source = facts.sources[0];
+  const observed = new Map();
   const reader = async (name, args) => { reads.push({ name, args: copy(args) }); return name === 'bootstrap' ? api.bootstrap() : api.view(name, args); };
   const tab = async (name, ref = source) => {
     const rows = new Map(), storage = { fail: false };
@@ -29,7 +30,8 @@ async function fixture(t) {
       forEditor: async () => ({ items: [], nextCursor: null }),
       currentCandidates: async () => [], removeExact: async (id, stamp) => { if (rows.get(id)?.stamp === stamp) rows.delete(id); },
     }, name);
-    const registry = new EditorRegistry({ api, bootstrap, journal, saveDelayMs: 30000, maxSaveDelayMs: 60000 });
+    const registry = new EditorRegistry({ api, bootstrap, journal, saveDelayMs: 30000, maxSaveDelayMs: 60000,
+      observedReplyCommit: () => observed.get(name) });
     registries.push(registry);
     const p = await registry.initializeCard(ref, { id: 't1' }), editor = p.editors.reply;
     return { registry, p, editor, session: registry.sessionFor(editor), journal, rows, storage };
@@ -40,7 +42,7 @@ async function fixture(t) {
   const state = ref => api.view('editor_state', { source_ref: ref ?? source, topic_id: 't1' });
   const refresh = (read = reader, current = () => true) => b.registry.refreshSharedReply(source.id, read, current);
   const send = async () => { const item = await a.session.send(); assert.equal(item.receipt.status, 'committed'); return item; };
-  return { api, facts, source, bootstrap, a, b, tab, state, refresh, send, reads, reader };
+  return { api, facts, source, bootstrap, a, b, tab, state, refresh, send, reads, reader, observed };
 }
 
 test('1072 real Core sent generation retires only the shared clean card writing and keeps its successor', async t => {
@@ -118,8 +120,10 @@ test('383 older B words move into reply history when A sends different words', a
 
 test('383 a second Send from the same open reply cannot post again', async t => {
   const f = await fixture(t);
+  f.observed.set('B', (await f.api.view('health_light', {})).commit_seq);
   f.b.editor.edit({ body: 'The second tap keeps these words' });
-  await f.send();
+  const sent = await f.send();
+  f.observed.set('B', sent.receipt.result.reply_commit_seq);
   const later = await f.b.session.send();
   assert.equal(later.receipt.error.code, 'REPLY_ALREADY_PREPARED');
   assert.equal((await f.refresh()).retired, true);
@@ -127,6 +131,17 @@ test('383 a second Send from the same open reply cannot post again', async t => 
   assert.equal(f.b.editor.submissions.length, 0);
   const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
   assert.deepEqual(history.items[0].versions.map(version => version.body), ['The second tap keeps these words']);
+});
+
+test('392 writing begun after the editor hears the earlier send can post once', async t => {
+  const f = await fixture(t), first = await f.send();
+  f.observed.set('B', first.receipt.result.reply_commit_seq);
+  f.b.editor.edit({ body: 'Written after the earlier send' });
+  const next = await f.b.session.send();
+  assert.equal(next.receipt.status, 'committed');
+  const message = await f.api.view('source', { kind: 'message', id: next.receipt.result.message_id });
+  assert.equal(message.body, 'Written after the earlier send');
+  assert.equal(message.reply_to, f.source.id);
 });
 
 test('1072 actual Core quotes and implicit Tell retire with the exact sent writing', async t => {

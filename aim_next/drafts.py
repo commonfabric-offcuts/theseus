@@ -366,19 +366,23 @@ class Drafts:
         previous_reply = None
         if through != expected["reply_through"]:
             # A device can still show the preceding editor after its peer
-            # sent. A distinct Send can follow that completed cycle once.
-            # While the prior Send is pending, its preparation keeps the slot.
+            # sent. Only writing begun after the device saw that commit can
+            # follow it. Writing begun earlier still belongs to the old cycle.
+            seen = expected.get("reply_edit_commit")
             authority = expected["authority"]
             previous = db.execute(
                 "SELECT s.snapshot FROM submissions s"
                 " JOIN messages m ON m.author_id=s.actor_id AND m.operation_id=s.send_operation_id"
+                " JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id"
                 " WHERE s.seq=? AND s.actor_id=? AND s.source_key=? AND s.topic_id=?"
                 " AND s.authority_id=? AND s.authority_epoch=?"
                 " AND json_extract(s.metadata,'$.reply_through')=?"
+                " AND json_type(o.outcome,'$.result.reply_commit_seq')='integer'"
+                " AND json_extract(o.outcome,'$.result.reply_commit_seq')<=?"
                 " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)",
                 (through, actor, source_key, topic_id, authority["authority_id"], authority["authority_epoch"],
-                 expected["reply_through"]),
-            ).fetchone()
+                 expected["reply_through"], seen),
+            ).fetchone() if seen is not None and seen <= self._commit_seq(db) else None
             if previous is None:
                 raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
                               {"reply_through": through})
