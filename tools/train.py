@@ -99,8 +99,9 @@ def load(path):
         train = base_move.loads(Path(path).read_text())
     except (OSError, ValueError, RecursionError, base_move.Refused) as error:
         raise Refused("no readable train at %s: %s" % (path, error))
-    if not isinstance(train, dict) or set(train) not in (set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}):
-        raise Refused("the train is a JSON object with exactly %s, optionally base_move or scoped (mutually exclusive)" % ", ".join(KEYS))
+    if not isinstance(train, dict) or set(train) not in (
+            set(KEYS), set(KEYS) | {"base_move"}, set(KEYS) | {"scoped"}, set(KEYS) | {"lookahead"}):
+        raise Refused("the train is a JSON object with exactly %s, optionally one of base_move, scoped or lookahead" % ", ".join(KEYS))
     if not _number(train["pr"]):
         raise Refused("pr is the pull request's number, not %r" % (train["pr"],))
     for key in ("merge_commit", "merged_tree"):
@@ -140,6 +141,16 @@ def load(path):
             fields(train['scoped'], 'path sha256')
         except ScopedRefused as error:
             raise Refused(str(error))
+    if 'lookahead' in train:
+        if (train['kind'] != 'judged-first' or judgment is None
+                or len(judgment['producer_runs']) != 1 or len(judgment['verdict_checks']) != 1):
+            raise Refused('Dev lookahead needs exactly one judged producer and its protected Verdict')
+        try:
+            ref = base_move.fields(train['lookahead'], 'id archive')
+            base_move.number(ref['id'])
+            base_move.fields(ref['archive'], 'path sha256')
+        except base_move.Refused as error:
+            raise Refused(str(error)) from error
     return train
 
 
@@ -323,6 +334,8 @@ def judge(path, sha, live, release_branch, repository, git, github):
         result["base_move"] = moved
     if "scoped" in train:
         result["scoped"] = scoped
+    if "lookahead" in train:
+        result["lookahead"] = train["lookahead"]
     return result
 
 

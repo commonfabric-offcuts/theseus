@@ -157,6 +157,48 @@ Verdict. The lookahead report uses the pipeline as observed now. At landing,
 use the current live predecessor and run the existing final landing checks
 with completed evidence and current approvals.
 
+### Protected lookahead on Dev
+
+One frozen candidate can get full Checks ahead of the current Dev landing.
+Its freeze records the predicted predecessor tree and schema, the candidate
+tree, the item numbers and exact approved sources, and the effective changes.
+The comparison binds the producer and control run numbers, attempts, and
+the inputs that determine which checks run. An existing authenticated run can
+be the control when its tested tree and comparison inputs match.
+
+Use `--freeze-lookahead` with the proposed predecessor commit and tree in
+the admission preflight to collect the Dev source and approval facts for a
+judged candidate. Put that predecessor on `release/first-01-lookahead`.
+Run Checks on a pull request against that ref. When Checks completes, dispatch
+the protected Verdict workflow from the default branch with the producer run,
+attempt, source head and the report's `freeze_input` object. The workflow authenticates
+the run, verifies the proposed merge object and its Pipeline trailers, and keeps
+the comparison inputs in its artifact.
+
+Once the predecessor is live, run `--verify-lookahead REPORT` against the
+proposed landing merge. Dispatch Dev Lookahead Verdict from the default branch
+with the protected freeze run and artifact IDs and the PR on `release/first-01`.
+The controller rebuilds against the current Dev ref, authenticates the
+retained comparison, and publishes `Verdict for release/first-01` with the
+approval records from the protected freeze. The installed Dev guard uses its
+existing bound pipeline read at deployment to verify those records. It refuses
+a replaced or withdrawn approval even if GitHub still displays a successful
+Verdict for the earlier freeze.
+Download the refreshed artifact and supply `lookahead` in the judged landing
+specification with its artifact ID and an archive object containing the absolute
+ZIP path and SHA-256. The installed guard independently verifies the artifact
+and compares the current approvals, predecessor and rebuilt candidate with the
+protected record. Both trees, the predecessor schema, approved sources, effective
+changes, proposed merge item numbers and check inputs must match. The generated
+merge commit can have a different ID. A changed input, including a change to
+the protected comparison code, requires a fresh verification run. If the controller branch moves after
+refresh, refresh again before using its Verdict.
+
+The Dev lookahead path has its own branch binding. Production keeps its
+existing approved refs and Verdict path. The disposable pilot exercises
+both the matching rebuild and a changed predecessor, and records completion
+and landing times, runner load, and disk use.
+
 ## When the machine stops
 
 The machine retries GitHub reads that hit HTTP 502, HTTP 504, or a connection

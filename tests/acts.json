@@ -33606,6 +33606,34 @@
    "check": {
     "node": "tests/ui_team_agent_editor_301.test.mjs"
    }
+  },
+  {
+   "item": 316,
+   "act": "Dev lookahead refuses a change to the frozen predecessor or approval.",
+   "break": [
+    [
+     "tools/gauntlet_admission.py",
+     "require(frozen[key] == value, 'The protected lookahead ' + key + ' changed')",
+     "pass"
+    ]
+   ],
+   "check": {
+    "python": "test_dev_lookahead_316.py"
+   }
+  },
+  {
+   "item": 316,
+   "act": "Protected lookahead excludes production release branches.",
+   "break": [
+    [
+     "tools/gauntlet_admission.py",
+     "require(branch == DEV_LOOKAHEAD_BRANCH, 'Protected lookahead requires the Dev release branch')",
+     "pass"
+    ]
+   ],
+   "check": {
+    "python": "test_dev_lookahead_316.py"
+   }
   }
  ]
 }

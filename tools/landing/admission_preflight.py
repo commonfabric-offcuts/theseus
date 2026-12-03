@@ -3,6 +3,7 @@ from __future__ import annotations
 """Read the installed admission guard against a proposed merge's local objects."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -54,8 +55,11 @@ def local_git(repo, *args):
                           env=dict(os.environ, GIT_NO_LAZY_FETCH='1', GIT_OPTIONAL_LOCKS='0'))
 
 
-def preflight(deployment, config, repo, candidate, planned, *, predecessor=None, predecessor_tree=None):
+def preflight(deployment, config, repo, candidate, planned, *, predecessor=None, predecessor_tree=None,
+              freeze_lookahead=False, frozen_lookahead=None):
     guard = deployment.gauntlet_admission
+    check_lookahead = frozen_lookahead is not None
+    protected_lookahead = freeze_lookahead or check_lookahead
     report = {'status': 'refused', 'refusal': None, 'live_commit': None,
               'predecessor_kind': 'live' if predecessor is None else 'lookahead',
               'predecessor_commit': predecessor, 'candidate_commit': candidate,
@@ -63,7 +67,8 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
               'pipeline_trailers': [], 'planned_items': sorted(planned), 'items': [], 'count': None,
               'pipeline_revision': None, 'observed_waiters': [], 'source_snapshot': [],
               'verified_sources': [], 'protected_verdict': None}
-    read_errors = (Refused, guard.Refused, OSError, ValueError, TypeError, KeyError, AttributeError)
+    read_errors = (Refused, guard.Refused, OSError, ValueError, TypeError, KeyError, AttributeError,
+                   subprocess.CalledProcessError)
 
     def git(*args, root=repo):
         answer = local_git(root, *args)
@@ -98,6 +103,10 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
         require(isinstance(base, str) and guard.SHA.fullmatch(base), 'The admission release base is not a full commit')
         require(predecessor is None or predecessor_tree and guard.SHA.fullmatch(predecessor_tree),
                 'A lookahead predecessor needs its expected full tree')
+        require(not freeze_lookahead or predecessor is not None,
+                'A protected lookahead freeze needs a proposed predecessor')
+        require(not check_lookahead or predecessor is None,
+                'Protected lookahead verification uses the actual live predecessor')
         report['predecessor_tree'] = git('rev-parse', '--verify', base + '^{tree}')
         report['candidate_tree'] = git('rev-parse', '--verify', candidate + '^{tree}')
         require(predecessor_tree is None or report['predecessor_tree'] == predecessor_tree,
@@ -113,6 +122,7 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
 
         paths = guard.source_diff(repo, base, candidate, run=lambda argv: local_git(repo, *argv[3:]))
         guarded = report['guarded_paths'] = guard.train.guarded(paths)
+        require(not protected_lookahead or guarded, 'Ordinary carries use the ordinary preflight')
         records = []
         fmt = '--format=%H%x1f%(trailers:key=Pipeline,valueonly,separator=%x1d)'
         for record in git('log', '-z', fmt, base + '..' + candidate).split('\0'):
@@ -162,14 +172,34 @@ def preflight(deployment, config, repo, candidate, planned, *, predecessor=None,
             report['protected_verdict'] = 'would read with producer context'
     except read_errors as error:
         report['snapshot_refusal'] = str(error)
+        if protected_lookahead:
+            report.update(status='refused', refusal=str(error))
         return report
 
-    if len(items) > 1 or blocked:
+    if len(items) > 1 or blocked or protected_lookahead:
         try:
             report['verified_sources'] = guard._sources(config, pieces, waiting, items, candidate,
                                                         read, git, parents[2])
+            if protected_lookahead:
+                require(items == set(planned), 'Protected lookahead ranges must match the planned items')
+                observed = guard.lookahead_facts(repo, config.release_branch, candidate, report['verified_sources'])
+                if check_lookahead:
+                    guard.verify_lookahead_facts(frozen_lookahead, observed)
+                    report['freeze_matches'] = True
+                else:
+                    proposal = subprocess.check_output(
+                        ['git', '-C', str(repo), 'cat-file', 'commit', candidate],
+                        env=dict(os.environ, GIT_NO_LAZY_FETCH='1'))
+                    require(0 < len(proposal) <= 16384, 'The proposed merge commit exceeds the freeze input bound')
+                    report['freeze'] = observed
+                    report['freeze_input'] = {
+                        'facts': observed,
+                        'proposal': {'commit': candidate, 'object': base64.b64encode(proposal).decode('ascii')},
+                    }
         except read_errors as error:
             report['source_refusal'] = str(error)
+            if protected_lookahead:
+                report.update(status='refused', refusal=str(error))
     return report
 
 
@@ -182,6 +212,11 @@ def main(argv=None):
     parser.add_argument('--repo', type=Path, required=True, help='checkout already containing the proposed merge')
     parser.add_argument('--predecessor', help='full commit expected before a lookahead landing')
     parser.add_argument('--predecessor-tree', help='full expected tree of the predecessor')
+    lookahead = parser.add_mutually_exclusive_group()
+    lookahead.add_argument('--freeze-lookahead', action='store_true',
+                           help='record the Dev source and approval facts for a protected lookahead')
+    lookahead.add_argument('--verify-lookahead', type=Path, metavar='REPORT',
+                           help='compare a saved source freeze against actual Dev without issuing a Verdict')
     options = parser.parse_args(argv)
     try:
         deployment = installed_deployment(options.guard)
@@ -189,8 +224,13 @@ def main(argv=None):
             config = deployment.load_config(options.config)
         except deployment.Refused as error:
             raise Refused(str(error)) from error
+        frozen = None
+        if options.verify_lookahead is not None:
+            frozen = json.loads(options.verify_lookahead.read_text())['freeze']
+            require(isinstance(frozen, dict), 'The protected lookahead report lacks freeze facts')
         answer = preflight(deployment, config, options.repo.resolve(), options.candidate, options.item,
-                           predecessor=options.predecessor, predecessor_tree=options.predecessor_tree)
+                           predecessor=options.predecessor, predecessor_tree=options.predecessor_tree,
+                           freeze_lookahead=options.freeze_lookahead, frozen_lookahead=frozen)
     except (Refused, OSError, ValueError, TypeError, KeyError, AttributeError, ImportError) as error:
         answer = {'status': 'refused', 'refusal': str(error)}
     print(json.dumps(answer, indent=2, sort_keys=True))
