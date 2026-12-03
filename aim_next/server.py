@@ -785,9 +785,11 @@ class Handler(BaseHTTPRequestHandler):
                                               "live_feed": self.server.live_feed is not None,
                                               "database_busy_last_minute": busy})
                 probe = self.server.passkey_health
-                sample = probe.read() if probe is not None else None
-                if sample is not None:
-                    result["passkey_helper"] = sample
+                if probe is not None:
+                    sample, refresh_ms = probe.read()
+                    result["server"]["passkey_refresh_in_ms"] = refresh_ms
+                    if sample is not None:
+                        result["passkey_helper"] = sample
                 if admission is not None:
                     waits = admission.contention()
                     writer = result.get("longest_database_write") or {}

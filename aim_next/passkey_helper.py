@@ -178,21 +178,24 @@ class HealthProbe:
 
     def __init__(self, db_path):
         self.path = db_path
-        self.sample = None
+        self.last = (None, None)
         self.stopped = Event()
         self.worker = Thread(target=self.run, name="passkey-health", daemon=True)
         self.worker.start()
 
     def run(self):
         while not self.stopped.is_set():
-            started = time.monotonic()
+            next_check = time.monotonic() + self.interval
             result = health(self.path)
-            self.sample = {**result, "checked_ms": int(time.time() * 1000)}
-            self.stopped.wait(max(0, self.interval - (time.monotonic() - started)))
+            self.last = ({**result, "checked_ms": int(time.time() * 1000)}, next_check)
+            self.stopped.wait(max(0, next_check - time.monotonic()))
 
     def read(self):
-        sample = self.sample
-        return dict(sample) if sample is not None else None
+        sample, next_check = self.last
+        remaining = next_check - time.monotonic() if next_check is not None else 0
+        # If the probe is in flight, ask the Health page to read again soon.
+        refresh_ms = int(remaining * 1000) + 1 if remaining > 0 else 1000
+        return (dict(sample) if sample is not None else None), refresh_ms
 
     def stop(self):
         self.stopped.set()

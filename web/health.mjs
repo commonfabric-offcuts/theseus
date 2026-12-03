@@ -285,8 +285,8 @@ export function healthLines(answer, { now, feed } = {}) {
 }
 
 export class HealthPage {
-  constructor({ host, read, control = null, feed = () => null, now = () => Date.now(), doc = host.ownerDocument }) {
-    Object.assign(this, { host, read, control, feed, now, doc });
+  constructor({ host, read, control = null, feed = () => null, now = () => Date.now(), current = () => true, doc = host.ownerDocument }) {
+    Object.assign(this, { host, read, control, feed, now, current, doc });
     this.controlling = new Set(); this.controlError = null;
     this.answer = null; this.open = new Set(); this.failed = false;
     this.refresh = () => this.load();
@@ -304,7 +304,8 @@ export class HealthPage {
   }
 
   async load() {
-    clearTimeout(this.contentionTimer);
+    clearTimeout(this.refreshTimer);
+    if (!this.current()) return false;
     const started = this.known;
     try {
       const answer = await this.read();
@@ -313,15 +314,20 @@ export class HealthPage {
       // A server that does not name the commit: the commit known when the read began.
       this.seq = Number.isSafeInteger(answer.commit_seq) ? answer.commit_seq : started;
       this.failed = false;
-      const delay = answer.server?.contention_refresh_in_ms;
-      clearTimeout(this.contentionTimer);
-      if (Number.isInteger(delay) && delay > 0 && delay <= 60000) {
-        this.contentionTimer = setTimeout(() => {
-          if (this.doc.visibilityState !== 'hidden') void this.refresh();
-        }, delay);
-      }
     } catch (error) {
       this.failed = error?.message || 'Health could not be read.';
+    }
+    if (!this.current()) return false;
+    const { contention_refresh_in_ms: contention, passkey_refresh_in_ms: passkey } = this.answer?.server ?? {};
+    const delay = Math.min(
+      Number.isInteger(contention) && contention > 0 && contention <= 60000 ? contention : Infinity,
+      Number.isInteger(passkey) && passkey > 0 && passkey <= 301000 ? passkey : Infinity,
+    );
+    clearTimeout(this.refreshTimer);
+    if (Number.isFinite(delay)) {
+      this.refreshTimer = setTimeout(() => {
+        if (this.current() && this.doc.visibilityState !== 'hidden') void this.refresh();
+      }, delay);
     }
     this.paint();
     return !this.failed;

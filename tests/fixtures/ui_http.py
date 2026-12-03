@@ -104,7 +104,7 @@ class FreshnessControls:
             def __getattr__(self, name):
                 return getattr(self.base, name)
 
-            def view(self, actor, name, args):
+            def view(self, actor, name, args, **options):
                 self.name = "bootstrap" if name == "capabilities" else name
                 controls.event("callback-enter", self.name)
                 try:
@@ -118,7 +118,7 @@ class FreshnessControls:
                         error = fault["body"].get("error", {})
                         raise RequestError(fault["status"], error.get("code", "FIXTURE_FAULT"),
                                            error.get("message", "Injected private fixture read fault"))
-                    return self.base.view(actor, name, args)
+                    return self.base.view(actor, name, args, **options)
                 finally:
                     controls.event("callback-exit", self.name)
 

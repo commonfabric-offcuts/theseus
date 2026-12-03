@@ -383,6 +383,29 @@ test('Health says recent contention plainly and clears it when the counts expire
   assert.equal(reads, 2);
 });
 
+test('a quiet Health page shows the next passkey sample without a commit or tab change', { timeout: 1000 }, async () => {
+  const host = new Node('section');
+  let reads = 0, refresh;
+  const failed = new Promise(resolve => { refresh = resolve; });
+  const words = "The passkey helper isn't working, so no one can sign in or make a passkey from another device.";
+  host.replaceChildren = (...nodes) => {
+    host.children = nodes;
+    if (texts(host).includes(words)) refresh();
+  };
+  const page = new HealthPage({ host, doc: { createElement: tag => new Node(tag), visibilityState: 'visible' }, read: async () => {
+    const first = ++reads === 1;
+    return answer({ commit_seq: 1, passkey_helper: first
+      ? { status: 'ready', version: 'fixture', checked_ms: NOW }
+      : { status: 'missing', checked_ms: NOW + 10 },
+    server: { started_ms: NOW, live_feed: true, passkey_refresh_in_ms: first ? 10 : null } });
+  } });
+  await page.load();
+  assert.ok(!texts(host).includes(words));
+  await failed;
+  assert.equal(reads, 2);
+  assert.equal(page.seq, 1);
+});
+
 test('a health answer that does not say what is red is a failed read, never "everything is working"', async () => {
   // First the answers an unchecked page would call healthy: no list of what is red, or no list of agents.
   for (const reply of [{ runner: { live: true }, agents: [] }, { red: [], runner: { live: true } }, { instance_id: 'x' }, { red: [], agents: [] }]) {

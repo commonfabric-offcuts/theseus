@@ -370,7 +370,8 @@ Both HTTP listeners use the same passkey helper sample. The server probes
 at startup and every five minutes in a background thread. After the first
 probe, `passkey_helper` reports its status, ready version when available,
 and `checked_ms`, the wall-clock time when the probe finished. Command-line
-and deploy checks probe the helper through their own paths.
+and deploy checks probe the helper through their own paths. The server's
+`passkey_refresh_in_ms` tells a visible Health page when to read again.
 
 The database step (version 32) that adds `wake_facts`, `wake_turns` (each
 hosted turn still running, as one attempt) and `runner_prior` works the facts
