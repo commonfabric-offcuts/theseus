@@ -43,6 +43,7 @@ import { readableUploads, uploadWork, refusedCopyAtDraft, refusedAtDraft } from 
 import { typingField } from './writing-input.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
+import { OutlineReturn } from './sidebar-refresh.mjs';
 import { recordedActionRefresh } from './recorded-refresh.mjs';
 import { DossierHeads } from './stack-order.mjs';
 import { TopicViews, followEdits } from './topic-views.mjs';
@@ -5765,9 +5766,13 @@ function refreshDirectory() {
 // out is read after it.
 function followCommits(load, changes = null, before = Promise.resolve()) {
   let owed = false, full = true;
+  const returns = changes?.enabled && live ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
     await before;
     if (changes && !changes.current()) return;
+    const seq = returns?.sequence();
+    const outlineReturn = changes?.outlineReturn;
+    if (outlineReturn) changes.outlineReturn = false;
     owed = true;
     let batch = null;
     if (changes && !full) {
@@ -5781,14 +5786,28 @@ function followCommits(load, changes = null, before = Promise.resolve()) {
     }
     const dirty = full || !batch ? null : batch.dirty;
     full = false;
-    try { owed = Boolean(!dirty || dirty.size) && await load(dirty) === false; }
+    try {
+      if (!dirty || dirty.size) owed = await load(dirty) === false;
+      else owed = Boolean(outlineReturn) && await changes.notify(dirty) === false;
+    }
     finally { if (!dirty && owed) full = true; }
-    if (!owed) batch?.accept();
+    if (!owed) {
+      batch?.accept();
+      if (returns) returns.read = seq;
+    }
   });
   const reload = (all = true) => { full ||= all; return pass(); };
   if (live) {
-    live.listen(event => { changes?.observe(event); if ((event.kind === 'commit' || event.state === 'live' && owed) && document.visibilityState === 'visible') run(() => reload(false)); });
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') run(reload); });
+    live.listen(event => {
+      returns?.observe(event);
+      changes?.observe(event);
+      if ((event.kind === 'commit' || event.state === 'live' && owed) && document.visibilityState === 'visible') run(() => reload(false));
+    });
+    document.addEventListener('visibilitychange', () => {
+      const visible = document.visibilityState === 'visible';
+      const refresh = returns ? returns.visibility(visible) : visible ? 'full' : null;
+      if (refresh || visible && changes?.outlineReturn) run(() => reload(refresh === 'full'));
+    });
   }
   return reload;
 }

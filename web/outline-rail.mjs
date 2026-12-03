@@ -57,7 +57,7 @@ import { OutlineDossiers } from './outline-dossiers.mjs';
 import { glyph } from './glyphs.mjs';
 import { RailDimming } from './rail-dimming.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
-import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
+import { OutlineReturn, SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
@@ -246,6 +246,8 @@ export class OutlineRail {
     this.menus.reset();
     this.host.hidden = !feed;
     this.run += 1; this.handles = null;
+    this.resumeOutline = null;
+    this.warmOutlineScopes = null;
     this.dossiers.begin();
     this.notebookStars.begin();
     this.unlisten?.(); this.unlisten = null;
@@ -283,10 +285,14 @@ export class OutlineRail {
     else this.opened.read();
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
-    this.sidebarChanges = handles.outcomeChanges ? null : new SidebarChanges({ bootstrap, current,
+    this.sidebarChanges = new SidebarChanges({ bootstrap, current,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(), outcomesKey: this.outcomesKey });
+    const returns = this.sidebarChanges.enabled && handles.live
+      ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
     const changed = reloader(async () => {
+      if (!current()) return true;
+      const seq = returns?.sequence();
       const force = full; full = false;
       try {
         const batch = await this.sidebarChanges.next();
@@ -295,6 +301,7 @@ export class OutlineRail {
         const okay = dirty && !dirty.size ? true : await this.reload(dirty);
         if (okay !== false) {
           batch.accept();
+          if (returns) returns.read = seq;
           // Initial projection reads can reveal more authorized scopes. Warm
           // those at opening, before a first unrelated send has to do it.
           if (this.sidebarChanges.hasNewScopes()) changed();
@@ -306,23 +313,35 @@ export class OutlineRail {
         return this.reload();
       }
     });
-    this.unlisten = handles.outcomeChanges ? handles.outcomeChanges.listen(dirty => this.reload(dirty))
-      : handles.live?.listen(event => {
-        if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
-        this.sidebarChanges.observe(event);
-        if (this.doc.visibilityState !== 'visible') return;
-        if (!this.sidebarChanges.enabled) {
-          // Older servers lack scoped changes. Preserve their immediate load
-          // and opaque-key list caching, including folded-outcome counts.
-          if (event.state === 'live') this.reload();
-          else if (event.kind === 'commit') {
-            const dirty = new Set(['topics', 'stars', 'pages', 'counts']);
-            if (this.outcomesKey === null || this.outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
-            this.reload(dirty);
-          }
-        } else if (event.state === 'live') { full = true; changed(); }
-        else if (event.kind === 'commit') changed();
-      }) ?? null;
+    this.resumeOutline = returns ? () => {
+      const refresh = returns.visibility(this.doc.visibilityState === 'visible');
+      if (refresh === 'full') full = true;
+      if (!refresh) return;
+      if (handles.outcomeChanges) handles.outcomeChanges.outlineReturn = true;
+      else changed();
+    } : null;
+    this.warmOutlineScopes = returns ? () => {
+      if (this.doc.visibilityState === 'visible' && this.sidebarChanges.hasNewScopes()) changed();
+    } : null;
+    const unlistenOutcome = handles.outcomeChanges?.listen(dirty => returns ? changed() : this.reload(dirty));
+    const unlistenLive = (returns || !handles.outcomeChanges) ? handles.live?.listen(event => {
+      const refreshed = returns?.observe(event);
+      if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
+      this.sidebarChanges.observe(event);
+      if (this.doc.visibilityState !== 'visible' || handles.outcomeChanges) return;
+      if (!this.sidebarChanges.enabled) {
+        // Older servers lack scoped changes. Preserve their immediate load
+        // and opaque-key list caching, including folded-outcome counts.
+        if (event.state === 'live') this.reload();
+        else if (event.kind === 'commit') {
+          const dirty = new Set(['topics', 'stars', 'pages', 'counts']);
+          if (this.outcomesKey === null || this.outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
+          this.reload(dirty);
+        }
+      } else if (event.state === 'live') { full ||= !refreshed; changed(); }
+      else if (event.kind === 'commit') changed();
+    }) : null;
+    this.unlisten = () => { unlistenOutcome?.(); unlistenLive?.(); };
     for (const outcome of this.outcomes.values()) outcome.rail?.updateCurrent(this.currentTopicIn(outcome.id));
     this.doc.getElementById('rail')?.setAttribute('aria-label', 'Outcomes');
     this.paint();
@@ -368,7 +387,11 @@ export class OutlineRail {
     const rail = this.ownRail(outcome); rail.updateCurrent(topic); return rail;
   }
   // The person came back to the page: what changed meanwhile shows.
-  shown() { if (this.handles && this.doc.visibilityState === 'visible') this.reload(); }
+  shown() {
+    if (this.resumeOutline) this.resumeOutline();
+    else if (this.handles && this.doc.visibilityState === 'visible' &&
+             (!this.handles.outcomeChanges || !this.handles.live)) this.reload();
+  }
   topicChanged() {
     for (const outcome of this.outcomes.values()) outcome.rail?.updateCurrent(this.currentTopicIn(outcome.id));
     this.paint();

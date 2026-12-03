@@ -38,6 +38,7 @@ export class OutcomeChanges {
     Object.assign(this, { api, bootstrap, current });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'actor', id: bootstrap.actor }];
     this.cursors = null; this.listeners = new Set();
+    this.outlineReturn = false;
     this.enabled = supportsAdmission(bootstrap);
     this.outcomesKey = outcomesKey; this.readOutcomesKey = outcomesKey;
   }
