@@ -353,7 +353,6 @@ class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
     people_listener = None
-    legacy_tailnet_origin = None
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
@@ -558,7 +557,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.server.origins_by_authority[hosts[0]]
         forwarded = any(name in self.headers for name in ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"))
         funnel = "Tailscale-Funnel-Request" in self.headers
-        if self.server.actor is not None and (funnel or (forwarded and origin != self.server.legacy_tailnet_origin)):
+        if self.server.actor is not None and (forwarded or funnel):
             raise RequestError(403, "HOST_REFUSED", "Use the local instance address directly.")
         return origin
 
@@ -763,8 +762,6 @@ class Handler(BaseHTTPRequestHandler):
                 result = dict(result, server={"started_ms": self.server.started_ms, "pid": os.getpid(),
                                               "live_feed": self.server.live_feed is not None,
                                               "database_busy_last_minute": busy})
-                if self.server.legacy_tailnet_origin is not None:
-                    result["server"]["people_door"] = "not-configured"
                 if admission is not None:
                     waits = admission.contention()
                     writer = result.get("longest_database_write") or {}
@@ -980,8 +977,6 @@ class Handler(BaseHTTPRequestHandler):
             # on a phone too (docs/links.md, "A message's link").
             if self.server.people_listener is not None:
                 result["links"] = {"origin": self.server.people_listener.origin}
-            elif self.server.legacy_tailnet_origin is not None:
-                result["links"] = {"origin": self.server.legacy_tailnet_origin}
             elif self.person_request is not None:
                 result["links"] = {"origin": self.server.origin}
                 result['person'] = {'name': capabilities['actor_name']}
@@ -1264,8 +1259,7 @@ def _stderr(event):
 
 def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.1", port=0,
                   token=None, max_json_bytes=2 * 1024 * 1024, max_reads=2,
-                  live=None, sign_in_folder=None, legacy_tailnet_origin=None, operator_name=None):
-    external_authority = tailnet_authority(legacy_tailnet_origin)
+                  live=None, sign_in_folder=None, operator_name=None):
     if host != "127.0.0.1":
         raise ValueError("The first instance binds explicit IPv4 loopback only")
     if not instance_id or not actor:
@@ -1303,9 +1297,6 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.authority = "%s:%s" % server.server_address
     server.origin = "http://" + server.authority
     server.origins_by_authority = {server.authority: server.origin}
-    server.legacy_tailnet_origin = legacy_tailnet_origin
-    if external_authority is not None:
-        server.origins_by_authority[external_authority] = legacy_tailnet_origin
     if live is not None:
         # live is (database path, companion paths). Without a native watch the
         # instance still serves; the browser reads on its own schedule. The

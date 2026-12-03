@@ -19,6 +19,8 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
         raise ValueError("Choose an explicit loopback port from 0 through 65535")
     if people_port is not None and tailnet_origin is None:
         raise ValueError("The people port requires a tailnet origin")
+    if tailnet_origin is not None and people_port is None:
+        raise ValueError("A tailnet origin requires a separate people port")
     if people_port is not None:
         tailnet_authority(tailnet_origin)
         if type(people_port) is not int or not 0 < people_port <= 65535 or people_port == port:
@@ -32,7 +34,6 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
         raise ProfileError("The instance/actor binding could not be confirmed")
     local = create_server(profile.store, profile.instance_id, profile.actor_id, web_root,
                           port=port, max_json_bytes=capabilities["limits"]["http_envelope_bytes"],
-                          legacy_tailnet_origin=tailnet_origin if people_port is None else None,
                           operator_name=capabilities.get('actor_name'),
                           live=(profile.db_path, (profile.authority_path,)),
                           # An invited agent's sign-in file goes beside this one (docs/agents.md, "Inviting an agent").
@@ -116,9 +117,6 @@ def main(argv=None):
         if server.people_listener is not None:
             ready["tailnet_url"] = server.people_listener.origin
             ready["people_port"] = server.people_listener.server_port
-        elif server.legacy_tailnet_origin is not None:
-            ready["tailnet_url"] = server.legacy_tailnet_origin
-            ready["people_door"] = "not-configured"
         print(json.dumps(ready), flush=True)
     try:
         if server.people_listener is None:

@@ -120,45 +120,16 @@ class TailnetHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn('links', json.loads(raw))
 
-    def test_legacy_rehearsal_keeps_mac_and_phone_access_and_refuses_funnel(self):
-        server = create_server(lambda: self.store, 'new-test', 'test-owner', self.web,
-                               token='fixture-session', legacy_tailnet_origin=ORIGIN)
-        self.addCleanup(server.server_close)
-        worker = Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
-        worker.start()
-        self.addCleanup(self.stop, server, worker)
-        proxy = [('X-Forwarded-Proto', 'https')]
-        for path in ('/', '/index.html', '/app.mjs'):
-            with self.subTest(path=path):
-                local = self.request(server, path, host=server.authority, token=False)
-                phone = self.request(server, path, token=False, extra=proxy)
-                self.assertEqual((local[0], phone[0]), (200, 200))
-                self.assertEqual(local[2], phone[2])
-                self.assertEqual(local[1]['Content-Type'], phone[1]['Content-Type'])
-                self.assertEqual(phone[1]['Cache-Control'], 'no-store')
-        for host, origin, extra in ((server.authority, server.origin, ()), (HOST, ORIGIN, proxy)):
-            with self.subTest(host=host):
-                status, _, raw = self.request(server, '/api/bootstrap', host=host, extra=extra)
-                self.assertEqual(status, 200, raw)
-                self.assertEqual(json.loads(raw)['actor'], 'test-owner')
-                self.assertEqual(json.loads(raw)['links'], {'origin': ORIGIN})
-                self.assertEqual(self.request(server, '/api/view', host=host, origin=origin,
-                                              payload={'name': 'topic', 'args': {}}, extra=extra)[0], 200)
-                command = {'v': 1, 'instance_id': 'new-test', 'operation_id': 'tailnet-test',
-                           'kind': 'message.send', 'target': {'topic_id': 'fixture-topic'},
-                           'expected': {'authority': {key: self.store.authority[key]
-                                                       for key in ('authority_id', 'authority_epoch')}},
-                           'args': {'submission_id': 'fixture-submission'}}
-                status, _, raw = self.request(server, '/api/command', host=host, origin=origin,
-                                              payload=command, extra=extra)
-                self.assertEqual(status, 200, raw)
-                self.assertEqual(json.loads(raw)['status'], 'committed')
-        self.assertTrue(all(call[1] == 'test-owner' for call in self.store.calls))
-        status, _, raw = self.request(server, '/api/view', origin=ORIGIN, extra=proxy,
-                                      payload={'name': 'health', 'args': {}})
+    def test_local_listener_will_not_serve_forwarded_requests(self):
+        self.start(external=False)
+        status, _, _ = self.request(self.local, host=self.local.authority, token=False)
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(raw)['server']['people_door'], 'not-configured')
-        self.assertEqual(self.request(server, extra=[('Tailscale-Funnel-Request', 'true')])[0], 403)
+        for header in ('X-Forwarded-Proto', 'Tailscale-Funnel-Request'):
+            with self.subTest(header=header):
+                status, _, raw = self.request(self.local, host=self.local.authority, token=False,
+                                              extra=[(header, 'https' if header == 'X-Forwarded-Proto' else 'true')])
+                self.assertEqual(status, 403, raw)
+                self.assertEqual(json.loads(raw)['error']['code'], 'HOST_REFUSED')
 
     def test_duplicate_foreign_and_forwarded_hosts_get_no_access(self):
         self.start()
