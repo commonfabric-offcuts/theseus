@@ -800,6 +800,8 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
                 # A controller rerun adds a check without removing its predecessor.
                 numbers = [value.get('id') if isinstance(value, dict) else value for value in values]
                 producer[selector] = max(train_check.ids(numbers, field))
+            if 'lookahead' in trained:
+                producer['lookahead'] = trained['lookahead']
         return gauntlet_admission.admit(config, candidate, run, started_landing=started_landing,
                                        producer=producer, github=github)
     except (gauntlet_admission.Refused, train_check.Refused, OSError, ValueError, TypeError, KeyError) as error:
@@ -1158,12 +1160,15 @@ def main(argv=None):
         parser.add_argument("--producer-run", type=int)
         parser.add_argument("--verdict-check", type=int)
         parser.add_argument("--pr", type=int)
+        parser.add_argument("--lookahead-artifact", type=Path, help="a protected Verdict archive reference for Dev")
         options = parser.parse_args(argv[1:])
         try:
             selectors = {'run': options.producer_run, 'check': options.verdict_check, 'pr': options.pr}
+            if options.lookahead_artifact is not None:
+                selectors['lookahead'] = json.loads(options.lookahead_artifact.read_text())
             answer = admit(load_config(options.config), options.candidate,
                            producer=selectors if any(v is not None for v in selectors.values()) else None)
-        except Refused as error:
+        except (Refused, OSError, ValueError) as error:
             print("refused: %s" % error, file=sys.stderr)
             return 1
         print(json.dumps(answer, sort_keys=True))
