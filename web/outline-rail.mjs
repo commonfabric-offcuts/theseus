@@ -57,7 +57,8 @@ import { OutlineDossiers } from './outline-dossiers.mjs';
 import { glyph } from './glyphs.mjs';
 import { RailDimming } from './rail-dimming.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
-import { OutlineReturn, SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
+import { OutlineReturn } from './outline-return.mjs';
+import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
