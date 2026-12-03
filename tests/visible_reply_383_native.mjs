@@ -33,6 +33,7 @@ try {
   const second = await source('Desktop wins before autosave');
   const separate = await source('A separate reply');
   const readerSource = await source('An open Reader reply');
+  const sentFirst = await source('Mac sends before the phone catches up');
   const desktopBrowser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   browsers.push(desktopBrowser);
   const phoneBrowser = await webkit.launch();
@@ -114,7 +115,45 @@ try {
   }
   console.log('Desktop sent before autosave. Phone cleared and both discarded versions survived.');
 
-  await phone.goto(facts.origin + '/?topic=t1&message=' + readerSource);
+  await Promise.all([openReply(desktop, sentFirst), openReply(phone, sentFirst)]);
+  const heldPhoneReads = [];
+  let holdPhoneReads = true;
+  const phoneEditorRead = async route => {
+    const request = route.request().postDataJSON();
+    if (holdPhoneReads && request?.name === 'editor_state' && request.args?.source_ref?.id === sentFirst) {
+      await new Promise(resolve => heldPhoneReads.push(resolve));
+    }
+    await route.continue();
+  };
+  await phone.route('**/api/view', phoneEditorRead);
+  try {
+    await field(desktop, sentFirst).fill('Mac sent this first.');
+    await send(desktop, sentFirst, 'Mac sent this first.');
+    const macThrough = (await core('submissions', viewArgs(sentFirst))).reply_through;
+    await desktop.goto(facts.origin + '/?topic=t1&message=' + sentFirst);
+    const macDraft = desktop.locator('#reader[open] #writing-body');
+    const savedMac = writeReceipt(desktop, 'draft.save', 'This later Mac draft is kept.');
+    await macDraft.fill('This later Mac draft is kept.');
+    assert.equal((await savedMac).status, 'committed');
+    const phoneReply = 'Send these visible phone words after the Mac reply.';
+    await field(phone, sentFirst).fill(phoneReply);
+    await send(phone, sentFirst, phoneReply);
+    await desktop.waitForFunction(() => {
+      const reader = document.querySelector('#reader');
+      return !reader.open || document.querySelector('#writing-body').value === '';
+    });
+    assert.deepEqual(await history(sentFirst), ['This later Mac draft is kept.']);
+    const page = await core('submissions', viewArgs(sentFirst));
+    assert.deepEqual(page.items.map(item => item.send_status), ['committed', 'committed']);
+    assert.equal(page.items[1].reply_through, macThrough);
+  } finally {
+    holdPhoneReads = false;
+    for (const resume of heldPhoneReads) resume();
+    await phone.unroute('**/api/view', phoneEditorRead);
+  }
+  console.log('After Mac sent first, one phone Send posted the visible words and moved the new Mac draft to history.');
+
+  await Promise.all([desktop.goto(facts.origin + '/?topic=t1'), phone.goto(facts.origin + '/?topic=t1&message=' + readerSource)]);
   const readerField = phone.locator('#reader[open] #writing-body');
   await readerField.waitFor();
   await openReply(desktop, readerSource);

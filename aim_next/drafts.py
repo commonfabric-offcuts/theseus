@@ -244,7 +244,7 @@ class Drafts:
         if visible:
             if act is not None or self._actor(db, actor)["kind"] != "human":
                 raise Refusal("FORBIDDEN", "Visible reply preparation belongs to the person sending")
-            row, snapshot, discarded = self._prepare_visible_reply(db, actor, envelope)
+            row, snapshot, discarded, reply_through = self._prepare_visible_reply(db, actor, envelope)
         else:
             row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
             if not row:
@@ -298,7 +298,7 @@ class Drafts:
                         authority=dict(envelope["expected"]["authority"]))
         metadata = {k: snapshot[k] for k in ("id", "source_ref", "topic_id", "draft_id", "draft_revision", "draft_generation", "prepare_operation_id", "send_operation_id", "authority")}
         if visible:
-            metadata["reply_through"] = envelope["expected"]["reply_through"]
+            metadata["reply_through"] = reply_through
         if discarded is not None:
             metadata["discarded_reply"] = discarded
         if act is not None:
@@ -349,15 +349,30 @@ class Drafts:
         topic_id = _identifier(envelope["target"].get("topic_id"), "topic_id")
         self._topic(db, actor, topic_id)
         through = self._reply_through(db, actor, source_key, topic_id)
-        if through != expected["reply_through"]:
-            raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
-                          {"reply_through": through})
         snapshot = self._writing(writing)
         snapshot["source_ref"] = ref
         if snapshot.get("reply_to") not in (None, ref["id"]):
             raise Refusal("INVALID_REPLY", "The reply must name its source message")
         if not (snapshot["body"].strip() or snapshot["attachments"]):
             raise Refusal("EMPTY_WRITING", "Write a reply before sending")
+        if through != expected["reply_through"]:
+            # A device can still show the preceding editor after its peer
+            # sent. A distinct Send can follow that completed cycle once.
+            # While the prior Send is pending, its preparation keeps the slot.
+            authority = expected["authority"]
+            previous = db.execute(
+                "SELECT s.snapshot FROM submissions s"
+                " JOIN messages m ON m.author_id=s.actor_id AND m.operation_id=s.send_operation_id"
+                " WHERE s.seq=? AND s.actor_id=? AND s.source_key=? AND s.topic_id=?"
+                " AND s.authority_id=? AND s.authority_epoch=?"
+                " AND json_extract(s.metadata,'$.reply_through')=?"
+                " AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)",
+                (through, actor, source_key, topic_id, authority["authority_id"], authority["authority_epoch"],
+                 expected["reply_through"]),
+            ).fetchone()
+            if previous is None or not _distinct_reply(snapshot, json.loads(previous["snapshot"])):
+                raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
+                              {"reply_through": through})
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?",
                          (actor, source_key, topic_id)).fetchone()
         discarded = None
@@ -372,7 +387,7 @@ class Drafts:
             prior = self._as_shown(db, actor, topic_id, json.loads(row["payload"]))
             if _distinct_reply(prior, snapshot):
                 discarded = prior
-        return row, snapshot, discarded
+        return row, snapshot, discarded, through
 
     def _submission(self, db, actor, submission_id, unconfirmed=False):
         _identifier(submission_id, "submission_id")

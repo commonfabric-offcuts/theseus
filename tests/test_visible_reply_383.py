@@ -29,6 +29,50 @@ class VisibleReplyCase(ReaderCase):
         self.assertEqual(self.store.command("owner", operations[results.index(winner)]), winner)
         self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE reply_to=?", (self.opening["id"],)), [(1,)])
 
+    def test_distinct_visible_reply_follows_one_committed_reply_from_a_stale_editor(self):
+        before = self.committed(self.store.command("owner", self.preparation("desktop", "Already sent from Mac")))
+        self.committed(self.command("message.send", {"submission_id": before["submission_id"]},
+                                    target={"topic_id": "t1"}, op=before["send_operation_id"]))
+        successor = before["next_draft"]
+        self.committed(self.save_draft(successor["id"], self.opening, "t1", "The next Mac draft",
+                                       revision=successor["revision"], generation=successor["generation"]))
+
+        phone = self.preparation("phone", "Words visible on iPhone")
+        receipt = self.store.command("owner", phone)
+        prepared = self.committed(receipt)
+        sent = self.committed(self.command("message.send", {"submission_id": prepared["submission_id"]},
+                                           target={"topic_id": "t1"}, op=prepared["send_operation_id"]))
+        self.assertEqual(self.store.command("owner", phone), receipt)
+        self.assertEqual(self.source({"kind": "message", "id": sent["message_id"]})["body"], "Words visible on iPhone")
+
+        args = {"source_ref": self.opening, "topic_id": "t1"}
+        entries = self.store.view("owner", "submissions", args)["items"]
+        self.assertEqual(entries[-1]["reply_through"], before["seq"])
+        self.assertEqual(self.store.view("owner", "editor_state", args)["draft"]["body"], "")
+        versions = self.store.view("owner", "reply_draft_history", args)["items"][-1]["versions"]
+        self.assertEqual([version["body"] for version in versions], ["The next Mac draft"])
+
+    def test_stale_editor_cannot_duplicate_a_committed_reply_or_cross_two_cycles(self):
+        first = self.committed(self.store.command("owner", self.preparation("first", "Already sent")))
+        self.committed(self.command("message.send", {"submission_id": first["submission_id"]},
+                                    target={"topic_id": "t1"}, op=first["send_operation_id"]))
+        duplicate = self.preparation("duplicate", "Already sent")
+        self.rejected(self.store.command("owner", duplicate), "REPLY_ALREADY_PREPARED")
+
+        second = self.committed(self.store.command("owner", self.preparation("second", "One more", first["seq"])))
+        self.committed(self.command("message.send", {"submission_id": second["submission_id"]},
+                                    target={"topic_id": "t1"}, op=second["send_operation_id"]))
+        old = self.preparation("old", "Too far behind")
+        self.rejected(self.store.command("owner", old), "REPLY_ALREADY_PREPARED")
+
+    def test_a_removed_publication_does_not_advance_a_stale_editor(self):
+        previous = self.committed(self.store.command("owner", self.preparation("desktop", "Removed reply")))
+        sent = self.committed(self.command("message.send", {"submission_id": previous["submission_id"]},
+                                           target={"topic_id": "t1"}, op=previous["send_operation_id"]))
+        self.committed(self.command("message.unsend", target={"message_id": sent["message_id"]}))
+        stale = self.preparation("phone", "Phone reply")
+        self.rejected(self.store.command("owner", stale), "REPLY_ALREADY_PREPARED")
+
     def test_discarded_writing_is_kept_privately_and_idempotently(self):
         self.committed(self.save_draft("desktop", self.opening, "t1", "Saved on the desktop"))
         prepared = self.committed(self.store.command(
