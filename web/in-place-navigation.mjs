@@ -257,6 +257,13 @@ export class Shell {
     listen(this.win, 'storage', event => {
       if (isPeopleSessionChange(event)) this.peopleSessionChanged();
     });
+    listen(this.win, 'blur', () => this.peopleSessionChanged('hidden'));
+    listen(this.win, 'focus', () => this.peopleSessionChanged('visible'));
+    listen(doc, 'visibilitychange', () =>
+      this.peopleSessionChanged(doc.visibilityState === 'visible' ? 'visible' : 'hidden'));
+    listen(this.win, 'online', () => {
+      if (doc.visibilityState === 'visible' && doc.body.dataset.peopleChecking) this.peopleSessionChanged('visible');
+    });
     listen(doc, 'pointerdown', event => { this.by = 'pointer'; this.pressed = event.target; }, true);
     listen(doc, 'keydown', event => { if (!MODIFIERS.has(event.key)) this.by = 'keys'; }, true);
     this.heed();
@@ -406,14 +413,14 @@ export class Shell {
     this.people = true;
     this.peopleChanged = changed;
   }
-  peopleSessionChanged() {
+  peopleSessionChanged(trigger = 'changed') {
     if (!this.people) return;
-    if (this.peopleChanged) { this.peopleChanged(); return; }
+    if (this.peopleChanged) { this.peopleChanged(trigger); return; }
     // The new run has no session observer yet. Retained rails still belong
     // to the old run, so conceal them before reopening under the current cookie.
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
-    this.win.location.reload();
+    if (trigger !== 'hidden') this.win.location.reload();
   }
   pausePeopleMoves() {
     this.peopleMoveEpoch++;

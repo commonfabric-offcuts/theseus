@@ -48,16 +48,19 @@ export class SessionRenewal {
     }
     // The server answered with its session (api.mjs contact).
     answered();
-    if (token === this.api.token) return 'current';
+    if (token === this.api.token && !this.bootstrap.person) return 'current';
     // The new session must speak for the same instance and person before any
     // writing or read goes through it.
     let answer;
     try { answer = await this.makeApi(token).bootstrap(); } catch { return null; }
     if (change !== this.personChange()) return null;
-    if (answer?.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor) {
-      if (this.bootstrap.person && answer?.instance_id && answer.actor && !answer.error) this.unavailable('other-person');
+    if (!answer?.instance_id || !answer.actor || answer.error) return null;
+    if (answer.instance_id !== this.bootstrap.instance_id || answer.actor !== this.bootstrap.actor ||
+        (this.bootstrap.person && !answer.person)) {
+      if (this.bootstrap.person) this.unavailable('other-person');
       return null;
     }
+    if (token === this.api.token) return 'current';
     this.api.adoptReadFormats?.(answer);
     this.api.token = token;
     const live = this.live();

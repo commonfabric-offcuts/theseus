@@ -156,7 +156,7 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
-import { guardPeopleHistory, showPeopleSignedOut } from './people-signed-out.mjs';
+import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { signalPeopleSession } from './people-session-change.mjs';
 import { showLine, lineText } from './lines.mjs';
 
@@ -4607,7 +4607,7 @@ function settleOwed() {
 const unheard = heard(settleOwed);
 // The page reaches Theseus with the session it holds: a renewal, the session
 // it has confirmed, or the live feed up again. Replies it did not take go on.
-function reached() { registry?.resumeHeld(); }
+function reached() { if (!api?.peopleChecking) registry?.resumeHeld(); }
 // A restarted server (every deploy) refuses this page's session. The page
 // reads the server's new one (session-renewal.mjs) when anything it asks is
 // refused for its session (api.mjs refused), its live feed or its updates
@@ -4615,13 +4615,15 @@ function reached() { registry?.resumeHeld(); }
 // stay, the live feed opens again under the new session (a socket opened
 // under the old one can still read live, half-open), waiting saves and held
 // replies go out, and stopped updates resume once.
-let renewal = null, reconnectRetried = null, personCheck = 0;
+let renewal = null, reconnectRetried = null;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
-  showPeopleSignedOut(document, reason, () => peopleWriting('keepPeopleWriting'), location);
+  // A signed-out answer during an identity check cannot confirm the prior writer.
+  showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
+    () => peopleWriting('keepPeopleWriting'), location);
   shell.pausePeopleMoves();
   delete document.body.dataset.peopleChecking;
   api.peopleChecking = false;
@@ -4632,9 +4634,13 @@ async function pausePeopleSession(reason) {
   await peopleWriting('parkPeopleWriting');
 }
 async function reconnect() {
-  if (api?.signedOut) return false;
+  if (api?.signedOut || api?.peopleChecking) return false;
   const result = await renewal?.renew();
-  if (!result) return false;
+  if (!result || api?.signedOut || api?.peopleChecking) return false;
+  await resumeSession(result);
+  return true;
+}
+async function resumeSession(result) {
   reached();
   if (result === 'renewed') {
     live?.reopen(); attention?.refresh();
@@ -4647,7 +4653,6 @@ async function reconnect() {
   if (updateState?.kind === 'reconnect' && reconnectRetried !== api.token) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
-  return true;
 }
 let textDisplayPreferences = null, messageChanges = null;
 const displayRules = () => textDisplayPreferences?.enabled ?? [];
@@ -4739,33 +4744,15 @@ async function initialize() {
   paragraphSwitch?.dispose();
   paragraphSwitch=new ParagraphSwitch({doc:document,preferences:textDisplayPreferences,changed:redrawTextDisplay,current:()=>!retired&&shell.page===thisRun});
   // Every page, the phone check among them, takes the restarted server's session in place.
+  let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
-    unavailable: reason => run(() => pausePeopleSession(reason)), personChange: () => personCheck,
+    unavailable: reason => run(() => pausePeopleSession(reason)), personChange: () => identity?.generation() ?? 0,
     adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
-    const checkPerson = async () => {
-      const check = personCheck;
-      if (await renewal.renew() && !retired && check === personCheck) {
-        delete document.body.dataset.peopleChecking;
-        api.peopleChecking = false;
-      }
-    };
-    window.addEventListener('focus', () => run(checkPerson));
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && document.body.dataset.peopleChecking) run(checkPerson);
-    });
-    shell.watchPeopleSession(() => {
-      api.peopleChecking = true;
-      document.body.dataset.peopleChecking = 'true';
-      document.title = 'Theseus';
-      shell.pausePeopleMoves();
-      const change = ++personCheck;
-      run(async () => {
-        await renewal.running;
-        if (!retired && change === personCheck) await checkPerson();
-      });
-    });
+    identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
+      current: () => !retired, resumed: resumeSession });
+    shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }
   // The phone check is a page of its own: no topic, no live updates (docs/device-evidence.md).
   const asked = parseRoute(new URL(location.href));

@@ -65,3 +65,41 @@ export function guardPeopleHistory(doc, win) {
     if (event.persisted) win.location.reload();
   });
 }
+
+export function guardPeopleIdentity(doc, { api, pause, renewal, current, resumed }) {
+  let generation = 0, checking = null, title;
+
+  function fence() {
+    generation++;
+    if (api.peopleChecking) return;
+    title = doc.title;
+    api.peopleChecking = true;
+    doc.body.dataset.peopleChecking = 'true';
+    doc.title = 'Theseus';
+    pause();
+  }
+
+  async function check(trigger) {
+    if (!current()) return;
+    if (trigger !== 'visible' || !api.peopleChecking) fence();
+    if (trigger === 'hidden' || doc.visibilityState !== 'visible' || checking === generation) return;
+    const version = checking = generation;
+    try {
+      // A renewal begun before this return cannot confirm the current cookie.
+      await renewal.running;
+      if (!current() || version !== generation) return;
+      const result = await renewal.renew();
+      if (!result || !current() || version !== generation || doc.visibilityState !== 'visible') return;
+      delete doc.body.dataset.peopleChecking;
+      api.peopleChecking = false;
+      if (!api.signedOut) {
+        doc.title = title;
+        await resumed(result);
+      }
+    } finally {
+      if (checking === version) checking = null;
+    }
+  }
+
+  return { check, generation: () => generation };
+}

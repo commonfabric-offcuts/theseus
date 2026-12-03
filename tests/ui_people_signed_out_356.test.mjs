@@ -5,7 +5,7 @@ import { EditorRegistry } from '../web/app-session.mjs';
 import { editorKey } from '../web/editor.mjs';
 import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
-import { guardPeopleHistory, showPeopleSignedOut } from '../web/people-signed-out.mjs';
+import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from '../web/people-signed-out.mjs';
 
 const signIn = '<meta name="theseus-sign-in" content="required">';
 const token = '<meta name="aim-next-session" content="a-new-token">';
@@ -118,6 +118,51 @@ test('browser history conceals a cached page before reading the current actor ag
   assert.equal(reloads, 1);
 });
 
+test('returning without a session notice fences the prior page until the writer is confirmed', async () => {
+  const doc = { title: 'Private outcome', visibilityState: 'hidden', body: { dataset: {} } };
+  const api = new Api('a-new-token', () => assert.fail('the fenced page sent a read'));
+  const replies = [], checks = [], resumed = [];
+  let identity, paused = 0;
+  const renewal = new SessionRenewal({ api, bootstrap, personChange: () => identity.generation(),
+    fetcher: () => new Promise(resolve => replies.push(resolve)),
+    makeApi: () => ({ bootstrap: () => new Promise(resolve => checks.push(resolve)) }) });
+  identity = guardPeopleIdentity(doc, { api, renewal, pause: () => { paused++; },
+    current: () => true, resumed: result => resumed.push(result) });
+
+  await identity.check('hidden');
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  assert.equal(doc.title, 'Theseus');
+  assert.equal(replies.length, 0);
+  doc.visibilityState = 'visible';
+  const offline = identity.check('visible');
+  await Promise.resolve();
+  await assert.rejects(api.view('topic', {}), sessionRefused);
+  replies.shift()({ ok: false });
+  await offline;
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  assert.equal(api.peopleChecking, true);
+
+  const verified = identity.check('visible');
+  await Promise.resolve();
+  replies.shift()(new Response(token));
+  await new Promise(setImmediate);
+  assert.equal(doc.body.dataset.peopleChecking, 'true', 'even an unchanged bearer needs the current writer');
+  checks.shift()(bootstrap);
+  await verified;
+  assert.equal(doc.body.dataset.peopleChecking, undefined);
+  assert.equal(api.peopleChecking, false);
+  assert.equal(doc.title, 'Private outcome');
+  assert.equal(paused, 1);
+  assert.deepEqual(resumed, ['current']);
+
+  const focus = identity.check('visible');
+  assert.equal(doc.body.dataset.peopleChecking, 'true', 'focus itself fences when no hide or storage event arrived');
+  await Promise.resolve();
+  replies.shift()({ ok: false });
+  await focus;
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+});
+
 test('a signed-out shell consumes rail choices, history and raw build checks without fetching', async () => {
   const doc = { body: { dataset: { peopleSession: 'signed-out' } } };
   const win = { location: { href: 'https://fixture.invalid/?topic=first',
@@ -191,6 +236,9 @@ test('a session notice conceals the retained rails between page runs', () => {
   assert.equal(runs, 1);
   assert.equal(reloads, 0);
   shell.peopleChanged = null;
-  shell.peopleSessionChanged();
+  shell.peopleSessionChanged('hidden');
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  assert.equal(reloads, 0);
+  shell.peopleSessionChanged('visible');
   assert.equal(reloads, 1);
 });
