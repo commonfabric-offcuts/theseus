@@ -65,7 +65,8 @@ class ScopedGuard(unittest.TestCase):
         self.assertEqual(set(self.scope['selected']), set(release_check.REQUIRED))
         self.answers = {}; self.github = mock.Mock(); self.github.get.side_effect = self.answers.__getitem__
         self.judgment = {'head': self.head, 'producer_runs': [{'id': 101, 'conclusion': 'success'}],
-                         'verdict_checks': [{'id': 201, 'conclusion': 'success'}], 'audit': 'synthetic-independent-review'}
+                         'verdict_checks': [{'id': 201, 'name': 'Verdict', 'conclusion': 'success'}],
+                         'audit': 'synthetic-independent-review'}
         self.answers['repos/%s/actions/runs/101' % REPOSITORY] = {
             'id': 101, 'run_attempt': 1, 'head_sha': self.head, 'event': 'pull_request', 'name': 'Checks',
             'path': '.github/workflows/checks.yml', 'status': 'completed', 'conclusion': 'success', 'workflow_id': 123,

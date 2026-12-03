@@ -690,7 +690,12 @@ writes the Release pipeline page from `tools/pipeline/items.json`, the edits eac
 
 `python3 tools/deploy.py admit SHA --config CONFIG` checks admission before a hosted judged run. The landing launcher calls `tools.deploy.admit(config, SHA)` before merge or combine. Direct-summary deployment checks again before its reporting and stop steps.
 
-The [installed guard](../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
+The [installed guard](../tools/gauntlet_admission.py) reads the protected GitHub Verdict when producer context is supplied for a multi-item judged bundle, an approved blocking waiter, or explicit Dev lookahead. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter or lookahead, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
+
+Dev lookahead adds `--lookahead-artifact FILE` alongside `--producer-run`,
+`--verdict-check` and `--pr`. The JSON file names the refreshed protected
+artifact ID and its local ZIP path and digest. The judged train accepts the same
+object in `lookahead`. See [Protected lookahead on Dev](landing-on-dev.md#protected-lookahead-on-dev).
 
 The landing kit's `admission_preflight.py` command reports the proposed
 range and current approval snapshot before full CI. It reads local Git
