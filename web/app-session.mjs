@@ -42,10 +42,10 @@ const pairedReads = async reads => {
 // owner of save/prepare/send envelopes and authority recovery.
 export class EditorRegistry {
   constructor({ api, bootstrap, journal, present = () => {}, closed = () => {}, changed = () => {}, published = () => {}, activity = () => {},
-    saveDelayMs = 450, maxSaveDelayMs = 2000, pendingPageSize = 20, timers = realTimers }) {
+    saveDelayMs = 450, maxSaveDelayMs = 2000, pendingPageSize = 20, timers = realTimers, observedReplyCommit }) {
     if (!bootstrap?.actor || !bootstrap.instance_id || bootstrap.error) throw Error('A confirmed instance and actor are required.');
     if (!(saveDelayMs > 0 && maxSaveDelayMs >= saveDelayMs)) throw Error('Saves need bounded idle and maximum delays.');
-    Object.assign(this, { api, bootstrap: copy(bootstrap), journal, present, closed, changed, published, activity, saveDelayMs, maxSaveDelayMs, pendingPageSize, timers });
+    Object.assign(this, { api, bootstrap: copy(bootstrap), journal, present, closed, changed, published, activity, saveDelayMs, maxSaveDelayMs, pendingPageSize, timers, observedReplyCommit });
     this.runtime = new RuntimeAuthority({ api, instanceId: bootstrap.instance_id, authority: bootstrap.authority });
     this.sessions = new Map(); this.pages = new Map(); this.scheduled = new Map(); this.localWrites = new Map(); this.serverSaves = new Map();
     // When this page last saw each writing kept on this device, and saved to Theseus.
@@ -273,6 +273,7 @@ export class EditorRegistry {
     if (this.bootstrap.actor_kind === 'human' && context.kind === 'reply' && context.sourceRef.kind === 'message' &&
         Number.isSafeInteger(through)) initial.reply_through = through;
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
+    editor.observedReplyCommit = this.observedReplyCommit;
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
       publicationHeld: id => this.publicationHeld(editor, id),

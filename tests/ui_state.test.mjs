@@ -22,6 +22,33 @@ const ids = { prepareOperationId: 'prepare-A', sendOperationId: 'send-A', submis
 const prepared = () => ({ instance_id: 'new1', operation_id: 'prepare-A', kind: 'submission.prepare', status: 'committed', recorded: true, result: { submission_id: 's1', send_operation_id: 'send-A', next_draft: { id: 'd1', revision: 8, generation: 'gB' } } });
 const sent = () => ({ instance_id: 'new1', operation_id: 'send-A', kind: 'message.send', status: 'committed', recorded: true, result: { submission_id: 's1', message_id: 'm2' } });
 
+test('a clean reopened reply keeps its original writing start, or stays unverified', () => {
+  const visible = { ...context, sourceRef: { kind: 'message', id: 'm1' } };
+  const blank = { id: 'd1', revision: 7, generation: 'gA', reply_through: 3 };
+  const original = new Editor(visible, blank);
+  original.observedReplyCommit = () => 10;
+  original.edit({ body: 'Earlier saved words' });
+  original.ackVersion = original.localVersion;
+  const journal = original.snapshot();
+
+  for (const [server, saved, expected] of [
+    [journal.draft, journal, 10],
+    [journal.draft, null, undefined],
+    [{ ...journal.draft, revision: 8 }, journal, undefined],
+  ]) {
+    const reopened = restoreEditor(visible, server, saved);
+    reopened.observedReplyCommit = () => 20;
+    reopened.edit({ body: 'Earlier saved words.' });
+    assert.equal(reopened.beginPrepare(ids).replyEditCommit, expected);
+  }
+
+  const reopened = restoreEditor(visible, journal.draft, null);
+  reopened.observedReplyCommit = () => 20;
+  reopened.edit({ body: '' });
+  reopened.edit({ body: 'These words start after the other Send.' });
+  assert.equal(reopened.beginPrepare(ids).replyEditCommit, 20);
+});
+
 test('a new Notebook revision finds the same editor without changing quote provenance', () => {
   assert.equal(editorKey(context), editorKey({ ...context, sourceRef: { ...source, revision: 4 } }));
   assert.notEqual(editorKey(context), editorKey({ ...context, topicId: 't2' }));

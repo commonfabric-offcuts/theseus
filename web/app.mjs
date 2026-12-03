@@ -5187,6 +5187,7 @@ async function initialize() {
   // a window that crosses a phone's width shows or hides it again.
   reader.narrow.addEventListener('change', paintReaderMark);
   registry = new EditorRegistry({ api, bootstrap, journal, present, changed,
+    observedReplyCommit: () => live?.state === 'live' ? live.seq : null,
     published: (editor, item, timing) => { placeSubmittedWriting(editor, item).then(placed => {
       if (placed) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
       else timingCall(timing, 'finish', 'incomplete', 'retired');

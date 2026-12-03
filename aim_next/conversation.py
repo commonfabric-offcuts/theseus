@@ -226,7 +226,8 @@ class Conversation:
             self._open_topic(db, actor, topic_id, workspace_id, creation.get("title", ""), creation.get("participants", []),
                              Refusal("INVALID_ARGUMENT", "A topic needs a title"))
         source = snapshot["source_ref"]
-        if not opening and source["kind"] == "message" and json.loads(submission["metadata"]).get("reply_archive_confirmed") is False:
+        metadata = json.loads(submission["metadata"])
+        if not opening and source["kind"] == "message" and metadata.get("reply_archive_confirmed") is False:
             if self._topic(db, actor, topic_id)["archived"]:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
         self._resolve_reply(db, snapshot, topic_id)
@@ -234,6 +235,10 @@ class Conversation:
         self._change(db, "actor", draft_owner, "submission", snapshot["id"], 2)
         # The reply is sent: its message's card no longer marks it as the writer's unsent reply (topic_reading.py).
         self._tell_writing(db, draft_owner, source)
+        if "reply_through" in metadata:
+            # This command's final commit advances the same sequence the Live
+            # feed shows. A device can use it to fence the next writing.
+            result["reply_commit_seq"] = self._commit_seq(db) + 1
         return dict(result, submission_id=snapshot["id"]), affected
 
     def _resolve_reply(self, db, snapshot, topic_id):

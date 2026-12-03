@@ -86,6 +86,8 @@ export class Uploads {
       file: { name: file.name, size: file.size, type: file.type, last_modified: file.lastModified ?? 0, sha256: null },
       bytes_ref: null, bytes_state: 'capturing', choice: imageTypes.has(file.type) ? 0 : null,
       attempts: imageTypes.has(file.type) ? [newAttempt('image', file.type)] : [], ready_descriptor: null, association: null };
+    // Selecting a file starts the writing even while it is still uploading.
+    editor.startReplyWriting();
     state.entries.push(entry); state.revision++; this.memory.set(selection_id, file); this.notify();
     if (await this.capture(entry) && start && entry.choice !== null) await this.run(entry);
     return selection_id;
