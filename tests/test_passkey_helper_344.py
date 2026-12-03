@@ -71,7 +71,8 @@ class PasskeyHelperCase(unittest.TestCase):
         config = SimpleNamespace(live=self.directory, server_profile=self.directory / "server.json")
         paths = [str(helper.HELPER_RELATIVE), str(helper.LOCK_RELATIVE)]
         tree = "".join(f"100644 blob fixture\t{path}\n" for path in paths)
-        replies = [SimpleNamespace(returncode=0, stdout=tree), SimpleNamespace(returncode=0, stdout=self.lock)]
+        replies = [SimpleNamespace(returncode=0, stdout="\0".join(paths) + "\0"),
+                   SimpleNamespace(returncode=0, stdout=tree), SimpleNamespace(returncode=0, stdout=self.lock)]
         with patch.object(deploy, "run", side_effect=replies) as git, \
                 patch.object(deploy, "read_binding", return_value=SimpleNamespace(db_path=self.directory / "db")), \
                 patch.object(helper, "helper_python", return_value=self.python), \
@@ -79,17 +80,28 @@ class PasskeyHelperCase(unittest.TestCase):
                 patch.object(deploy, "record") as evidence:
             with self.assertRaisesRegex(deploy.Refused, "wrong-version"):
                 deploy.check_passkey_helper(config, "fixture-candidate", self.directory)
-        self.assertEqual(git.call_args_list[0].args[0][-5:], ["ls-tree", "fixture-candidate", "--", *paths])
-        self.assertEqual(git.call_args_list[1].args[0][-2:], ["show", "fixture-candidate:" + paths[1]])
+        self.assertEqual(git.call_args_list[0].args[0][-5:], ["HEAD", "fixture-candidate", "--", *paths])
+        self.assertEqual(git.call_args_list[1].args[0][-5:], ["ls-tree", "fixture-candidate", "--", *paths])
+        self.assertEqual(git.call_args_list[2].args[0][-2:], ["show", "fixture-candidate:" + paths[1]])
         probe.assert_called_once_with(self.python, self.lock)
         self.assertEqual(evidence.call_args.args[2], {"status": "wrong-version"})
 
     def test_deploy_refuses_a_symlink_in_place_of_the_candidate_helper(self):
         config = SimpleNamespace(live=self.directory)
         tree = f"120000 blob fixture\t{helper.HELPER_RELATIVE}\n100644 blob fixture\t{helper.LOCK_RELATIVE}\n"
-        with patch.object(deploy, "run", return_value=SimpleNamespace(returncode=0, stdout=tree)) as git:
+        replies = [SimpleNamespace(returncode=0, stdout=str(helper.HELPER_RELATIVE) + "\0"),
+                   SimpleNamespace(returncode=0, stdout=tree)]
+        with patch.object(deploy, "run", side_effect=replies) as git:
             with self.assertRaisesRegex(deploy.Refused, "helper or pin is missing"):
                 deploy.check_passkey_helper(config, "fixture-candidate", self.directory)
+        self.assertEqual(git.call_count, 2)
+
+    def test_deploy_skips_passkey_probe_for_historical_candidate_without_helper(self):
+        config = SimpleNamespace(live=self.directory)
+        with patch.object(deploy, "run", return_value=SimpleNamespace(returncode=0, stdout="")) as git, \
+                patch.object(helper, "probe_environment") as probe:
+            deploy.check_passkey_helper(config, "fixture-candidate", self.directory)
+        probe.assert_not_called()
         git.assert_called_once()
 
     def test_health_releases_its_database_snapshot_before_probing(self):

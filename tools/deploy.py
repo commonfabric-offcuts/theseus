@@ -76,10 +76,13 @@ def require(condition, reason):
 def check_passkey_helper(config, sha, evidence):
     git = ["git", "-C", str(config.live)]
     paths = [str(path) for path in (passkey_helper.HELPER_RELATIVE, passkey_helper.LOCK_RELATIVE)]
+    if not any(os.path.lexists(config.live / path) for path in paths):
+        changes = run(git + ["diff", "--name-only", "-z", "--no-renames", "HEAD", sha, "--", *paths])
+        require(changes.returncode == 0, "the candidate passkey changes could not be read")
+        if set(paths).isdisjoint(changes.stdout.split("\0")):
+            return  # Neither the live tree nor the candidate introduces a helper.
     tree = run(git + ["ls-tree", sha, "--", *paths])
     require(tree.returncode == 0, "the candidate passkey files could not be read")
-    if not tree.stdout.strip() and not any((config.live / path).exists() for path in paths):
-        return  # A selected release before the helper was introduced.
     files = {line.split("\t", 1)[1] for line in tree.stdout.splitlines() if line.startswith(("100644 blob ", "100755 blob "))}
     require(files == set(paths), "the candidate passkey helper or pin is missing")
     lock = run(git + ["show", f"{sha}:{passkey_helper.LOCK_RELATIVE}"])
