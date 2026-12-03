@@ -174,3 +174,20 @@ list cannot be read or changed through it.
 An open of a message's Reader dropped after its read (Escape, or another
 message chosen while the step keeps the writing in front) still keeps that
 fresher list, and the button shows its answer.
+
+## Sending an open reply from either device
+
+An explicit Send freezes the reply shown in that composer. For a person's
+reply to a message, the browser supplies the visible writing and the last
+submission sequence it read for that person, source and destination. Core
+uses the sequence to reserve one send for that open reply. An autosave
+conflict within that reply does not change what Send freezes. A preparation
+that won on the other device moves the sequence forward, so a later Send
+from the old composer cannot prepare a second submission.
+
+The exact send still uses the reserved submission and operation identities.
+The other composer clears after it reads the committed send and Core has
+confirmed that its unsaved words are kept. **Discarded reply drafts** in the
+source message's menu shows the person's saved and unsaved versions. The
+history view and the send fence both read by the person, source message and
+destination topic.

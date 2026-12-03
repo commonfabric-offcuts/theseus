@@ -74,16 +74,34 @@ test('1072 prepared but unsent is not a committed send', async t => {
   assert.equal((await f.refresh()).retired, true);
 });
 
-test('1072 newer local B words survive a committed send in A', async t => {
+test('383 newer local B words move into reply history after a committed send in A', async t => {
   const f = await fixture(t); f.b.editor.edit({ body: 'Newer B words while A sends' });
-  const before = f.b.editor.snapshot(); await f.send(); await f.refresh();
-  assert.deepEqual(f.b.editor.snapshot(), before); assert.equal(f.b.editor.dirty, true);
+  const sent = await f.send(); assert.equal((await f.refresh()).retired, true);
+  assert.equal(f.b.editor.draft.body, ''); assert.equal(f.b.editor.dirty, false);
+  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
+  assert.equal(history.items[0].id, sent.id);
+  assert.deepEqual(history.items[0].versions.map(version => version.body), ['Newer B words while A sends']);
 });
 
-test('1072 older B version with different words stays because those words were never sent', async t => {
-  const f = await fixture(t), before = f.b.editor.snapshot();
+test('383 older B words move into reply history when A sends different words', async t => {
+  const f = await fixture(t);
   f.a.editor.edit({ body: 'Different A words sent instead' }); await f.a.registry.flush(f.a.editor); await f.send();
-  assert.notEqual((await f.refresh())?.retired, true); assert.deepEqual(f.b.editor.snapshot(), before);
+  assert.equal((await f.refresh()).retired, true); assert.equal(f.b.editor.draft.body, '');
+  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
+  assert.deepEqual(history.items[0].versions.map(version => version.body), ['1072 exact shared writing']);
+});
+
+test('383 a second Send from the same open reply cannot post again', async t => {
+  const f = await fixture(t);
+  f.b.editor.edit({ body: 'The second tap keeps these words' });
+  await f.send();
+  const later = await f.b.session.send();
+  assert.equal(later.receipt.error.code, 'REPLY_ALREADY_PREPARED');
+  assert.equal((await f.refresh()).retired, true);
+  assert.equal(f.b.editor.draft.body, '');
+  assert.equal(f.b.editor.submissions.length, 0);
+  const history = await f.api.view('reply_draft_history', { source_ref: f.source, topic_id: 't1' });
+  assert.deepEqual(history.items[0].versions.map(version => version.body), ['The second tap keeps these words']);
 });
 
 test('1072 actual Core quotes and implicit Tell retire with the exact sent writing', async t => {

@@ -182,12 +182,14 @@ export class EditorRegistry {
   }
 
   async refreshSharedReply(id, read, current = () => true) {
-    const p = this.cards.get(id), editor = p?.editors.reply;
-    if (!p || p.hidden || this.current || this.pendingOpen || p.closing || this.disposed) return true;
+    const reader = this.current?.source?.source_ref?.id === id ? this.current : null;
+    const p = reader ?? this.cards.get(id), editor = p?.editors.reply;
+    if (!p || !editor || reader && !editor.visibleReply || this.pendingOpen || p.closing || this.disposed ||
+        (!reader && (p.hidden || this.current))) return true;
     const session = this.sessionFor(editor), fence = session.sharedReplyFence();
     if (!fence) return true;
-    const held = () => current() && !this.disposed && this.cards.get(id) === p && !p.hidden && !p.closing &&
-      !this.current && !this.pendingOpen && this.sessions.get(editor.key) === session;
+    const held = () => current() && this.isCurrent(p, editor) && !p.closing &&
+      this.sessions.get(editor.key) === session;
     const bound = b => b?.instance_id === this.bootstrap.instance_id && b.actor === this.bootstrap.actor &&
       same({ authority_id: b.authority?.authority_id, authority_epoch: b.authority?.authority_epoch }, fence.authority);
     if (!bound(await read('bootstrap', {})) || !held()) return true;
@@ -195,25 +197,31 @@ export class EditorRegistry {
     const state = await read('editor_state', { ...args, limit: 20, unsent: true });
     this.validateState(state, args.source_ref, args.topic_id);
     if (!held() || !same(session.sharedReplyFence(), fence) || !state.source_available || !state.destination_available ||
-        !state.draft || state.draft.id !== editor.draft.id || state.draft.generation === editor.draft.generation) return true;
+        !state.draft) return true;
+    const previous = fence.snapshot.draft.reply_through;
+    const through = state.submissions.reply_through;
+    const visible = Number.isSafeInteger(previous) && Number.isSafeInteger(through);
+    if (visible ? through <= previous : state.draft.id !== editor.draft.id ||
+        state.draft.generation === editor.draft.generation) return true;
     this.setPending(editor.key, copy(state.submissions));
     const own = editor.submissions.reduce((seq, item) => Math.max(seq, item.prepareReceipt?.result?.seq ?? 0), 0);
-    const cursor = Math.max(session.sharedThrough, own);
+    const cursor = visible ? previous : Math.max(session.sharedThrough, own);
     const page = this.validatePage(await read('submissions', { ...args, cursor, limit: 20 }));
     if (!held() || !same(session.sharedReplyFence(), fence)) return true;
-    const item = page.items.find(item => item.draft_id === editor.draft.id && item.draft_generation === editor.draft.generation &&
-      item.draft_revision >= editor.draft.revision && item.topic_id === args.topic_id && same(item.source_ref, args.source_ref));
+    const item = page.items.find(item => item.topic_id === args.topic_id && same(item.source_ref, args.source_ref) &&
+      (visible ? item.reply_through === previous : item.draft_id === editor.draft.id &&
+        item.draft_generation === editor.draft.generation && item.draft_revision >= editor.draft.revision));
     if (!item) {
-      if (page.next_cursor !== null) { session.sharedThrough = page.next_cursor; return false; }
+      if (!visible && page.next_cursor !== null) { session.sharedThrough = page.next_cursor; return false; }
       return true;
     }
     if (item.send_status !== 'committed') return true;
     const submission = await read('submission', { submission_id: item.id });
     if (!held() || !bound(await read('bootstrap', {})) || !held() || submission?.id !== item.id ||
         submission.draft_revision !== item.draft_revision || submission.send_operation_id !== item.send_operation_id) return true;
-    if (!await session.acceptSharedSend(state.draft, submission, fence, held)) return true;
+    if (!await session.acceptSharedSend(state.draft, submission, fence, held, visible ? { previous, through } : null)) return true;
     session.sharedThrough = page.through;
-    return { retired: true, presentation: p };
+    return { retired: true, presentation: p, reader: Boolean(reader) };
   }
 
   validateState(state, sourceRef, topicId) {
@@ -254,8 +262,11 @@ export class EditorRegistry {
     if (row && (row.scope !== JSON.stringify([context.instanceId, context.actor]) || row.editorKey !== key ||
         row.snapshot?.context?.instanceId !== context.instanceId || row.snapshot.context.actor !== context.actor ||
         editorKey(row.snapshot.context) !== key || row.snapshot.key !== key)) throw Error('Recovery identity does not match this actor and source.');
-    const initial = remote ?? { id: crypto.randomUUID(), revision: 0,
-      ...(context.kind === 'reply' ? { generation: crypto.randomUUID() } : {}) };
+    const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0,
+      ...(context.kind === 'reply' ? { generation: crypto.randomUUID() } : {}) }) };
+    const through = this.pages.get(key)?.reply_through;
+    if (this.bootstrap.actor_kind === 'human' && context.kind === 'reply' && context.sourceRef.kind === 'message' &&
+        Number.isSafeInteger(through)) initial.reply_through = through;
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
@@ -740,7 +751,8 @@ export class EditorRegistry {
     if (this.localWrites.get(editor.key)?.pending) return sign('saving', 'Saving on this device…');
     if (editor.unavailable) return sign('device', 'Source or destination unavailable — writing kept on this device');
     if (editor.authorityRecovery) return sign('attention', 'Runtime changed — review saved version');
-    if (editor.conflict) return sign('attention', 'Not saved — another version needs review');
+    if (editor.conflict) return editor.sendConflict ? sign('attention', 'Not saved — another version needs review')
+      : sign('device', 'Saved on this device');
     if (editor.cleanupError && !editor.dirty) return sign('', editor.cleanupError);
     if (!editor.dirty) return sign('saved', 'Saved to Theseus');
     return this.scheduled.has(editor.key) || this.serverSaves.has(editor.key)

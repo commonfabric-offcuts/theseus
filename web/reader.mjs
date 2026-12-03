@@ -1420,8 +1420,9 @@ export class Reader {
     if (editor.submissions.some(item => item.status === 'preparing' && !item.detached)) {
       this.notice('The earlier reply is still being prepared. Your next reply is kept separately.'); return;
     }
-    if (editor.authorityRecovery || editor.conflict || (!editor.draft.body.trim() && !editor.draft.attachments.length)) {
-      this.notice(editor.authorityRecovery || editor.conflict ? 'Review the saved versions before sending.' : 'Write a reply before sending.'); return;
+    const conflict = editor.sendConflict ?? editor.conflict;
+    if (editor.authorityRecovery || conflict || (!editor.draft.body.trim() && !editor.draft.attachments.length)) {
+      this.notice(editor.authorityRecovery || conflict ? 'Review the saved versions before sending.' : 'Write a reply before sending.'); return;
     }
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.compose.holdSend()) return;

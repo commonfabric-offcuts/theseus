@@ -42,6 +42,17 @@ ASIDE_LATEST = ("(SELECT a.outcome FROM operations a WHERE a.actor_id=s.actor_id
                 " AND json_extract(a.outcome,'$.result.submission_id')=s.id ORDER BY a.rowid DESC LIMIT 1)")
 ASIDE = "COALESCE(json_extract(" + ASIDE_LATEST + ",'$.result.aside'),0)"
 NOT_SENT = "(o.outcome IS NULL OR json_extract(o.outcome,'$.status')<>'committed')"
+DISCARDED_PREFIX = "discarded:"
+DISCARDED_OPS = ("a.actor_id=s.actor_id AND a.id>='discarded:'||s.id||':' AND a.id<'discarded:'||s.id||';'"
+                 " AND a.kind='submission.keep_discarded_reply' AND json_type(a.outcome,'$.result.writing')='object'"
+                 " AND json_extract(a.outcome,'$.result.submission_id')=s.id")
+
+
+def _distinct_reply(writing, *versions):
+    def contents(value):
+        return (value.get("body", ""), value.get("attachments", []), value.get("quotes", []))
+    current = contents(writing)
+    return any(current) and all(current != contents(version) for version in versions if version is not None)
 
 
 def _source_key(ref):
@@ -229,19 +240,28 @@ class Drafts:
         _identifier(args.get("draft_id"), "draft_id")
         act = delegation.current_act.get()
         writer = act.writer if act is not None else actor
-        row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
-        if not row:
-            raise Refusal("FORBIDDEN", "No private draft for this actor")
-        _revision(envelope.get("expected", {}), "draft_revision", row["revision"])
-        if envelope.get("target", {}).get("topic_id") != row["topic_id"]:
-            raise Refusal("INVALID_ARGUMENT", "The prepared destination must match the saved draft")
-        snapshot = self._as_shown(db, writer, row["topic_id"], json.loads(row["payload"]))
+        visible = "reply_through" in envelope["expected"]
+        if visible != ("visible_reply" in args):
+            raise Refusal("INVALID_ARGUMENT", "Visible reply writing needs its source's submission sequence")
+        discarded = None
+        if visible:
+            if act is not None or self._actor(db, actor)["kind"] != "human":
+                raise Refusal("FORBIDDEN", "Visible reply preparation belongs to the person sending")
+            row, snapshot, discarded = self._prepare_visible_reply(db, actor, envelope)
+        else:
+            row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
+            if not row:
+                raise Refusal("FORBIDDEN", "No private draft for this actor")
+            _revision(envelope["expected"], "draft_revision", row["revision"])
+            if envelope["target"].get("topic_id") != row["topic_id"]:
+                raise Refusal("INVALID_ARGUMENT", "The prepared destination must match the saved draft")
+            snapshot = self._as_shown(db, writer, row["topic_id"], json.loads(row["payload"]))
         if act is not None:
             self._refuse_if_closed(db, actor, act.workspace)
             self._resolve_reply(db, snapshot, row["topic_id"])
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
-        # The durable saved revision, never a late HTTP payload, is the source
-        # of the frozen act. Callers may echo fields, but cannot override them.
+        # The already selected snapshot is the act. A legacy caller can echo
+        # the saved version but cannot override it with top-level fields.
         for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "divergence_reason"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
@@ -280,6 +300,10 @@ class Drafts:
                         prepare_operation_id=envelope["operation_id"], send_operation_id=send_op,
                         authority=dict(envelope["expected"]["authority"]))
         metadata = {k: snapshot[k] for k in ("id", "source_ref", "topic_id", "draft_id", "draft_revision", "draft_generation", "prepare_operation_id", "send_operation_id", "authority")}
+        if visible:
+            metadata["reply_through"] = envelope["expected"]["reply_through"]
+        if discarded is not None:
+            metadata["discarded_reply"] = discarded
         if act is not None:
             delegation.reserve_send(db, act, submission_id, send_op)
             metadata['delegated_send'] = list(act)
@@ -301,11 +325,57 @@ class Drafts:
         self._change(db, "actor", writer, "submission", submission_id, 1)
         self._tell_writing(db, writer, snapshot["source_ref"])
         # seq places the reply in its source's list of replies (see _view_submissions).
+        successor_identity = {"id": row["id"], "revision": row["revision"] + 1, "generation": generation}
+        if visible:
+            successor_identity["reply_through"] = seq
         return {"submission_id": submission_id, "send_operation_id": send_op, "phase": "prepared", "seq": seq,
                 "draft_id": row["id"], "draft_revision": row["revision"],
-                "next_draft": {"id": row["id"], "revision": row["revision"] + 1, "generation": generation}}, [
+                **({"draft_generation": row["generation"]} if visible else {}),
+                "next_draft": successor_identity}, [
                     {"kind": "draft", "id": row["id"], "version": row["revision"] + 1},
                     {"kind": "submission", "id": submission_id, "version": 1}]
+
+    def _reply_through(self, db, actor, source_key, topic_id):
+        return db.execute(
+            "SELECT COALESCE(MAX(seq),0) FROM submissions WHERE actor_id=? AND source_key=? AND topic_id=?",
+            (actor, source_key, topic_id)).fetchone()[0]
+
+    def _prepare_visible_reply(self, db, actor, envelope):
+        args, expected = envelope["args"], envelope["expected"]
+        writing = args["visible_reply"]
+        if not isinstance(writing, dict) or "opening" in writing:
+            raise Refusal("INVALID_ARGUMENT", "Visible writing must be a reply to a message")
+        ref = writing.get("source_ref")
+        if not isinstance(ref, dict) or ref.get("kind") != "message":
+            raise Refusal("INVALID_ARGUMENT", "Visible writing must be a reply to a message")
+        source_key = self._validate_source_ref(db, actor, ref)
+        topic_id = _identifier(envelope["target"].get("topic_id"), "topic_id")
+        self._topic(db, actor, topic_id)
+        through = self._reply_through(db, actor, source_key, topic_id)
+        if through != expected["reply_through"]:
+            raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
+                          {"reply_through": through})
+        snapshot = self._writing(writing)
+        snapshot["source_ref"] = ref
+        if snapshot.get("reply_to") not in (None, ref["id"]):
+            raise Refusal("INVALID_REPLY", "The reply must name its source message")
+        if not (snapshot["body"].strip() or snapshot["attachments"]):
+            raise Refusal("EMPTY_WRITING", "Write a reply before sending")
+        row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?",
+                         (actor, source_key, topic_id)).fetchone()
+        discarded = None
+        if row is None:
+            draft_id = args["draft_id"]
+            if db.execute("SELECT 1 FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone():
+                raise Refusal("REVISION_CONFLICT", "This draft identity belongs to a different reply")
+            db.execute("INSERT INTO drafts VALUES (?,?,?,?,?,?,?)",
+                       (draft_id, actor, source_key, topic_id, 1, "g-" + uuid.uuid4().hex, _json(dict(snapshot, **{TELL_FIRST: True}))))
+            row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND id=?", (actor, draft_id)).fetchone()
+        elif (row["id"], row["revision"]) != (args["draft_id"], expected["draft_revision"]):
+            prior = self._as_shown(db, actor, topic_id, json.loads(row["payload"]))
+            if _distinct_reply(prior, snapshot):
+                discarded = prior
+        return row, snapshot, discarded
 
     def _submission(self, db, actor, submission_id, unconfirmed=False):
         _identifier(submission_id, "submission_id")
@@ -379,6 +449,9 @@ class Drafts:
             where += " AND s.source_key=? AND s.topic_id=?"
             values += [key, args.get("topic_id")]
         through = db.execute("SELECT COALESCE(MAX(s.seq),0) FROM submissions s WHERE " + where, values).fetchone()[0]
+        reply_through = None
+        if (args.get("source_ref") or {}).get("kind") == "message":
+            reply_through = self._reply_through(db, actor, key, args.get("topic_id"))
         writing, writing_values = where, list(values)
         # A reply set aside is not in doubt (item 548), so the unsent list leaves it out.
         where += " AND s.seq>?" + (" AND " + NOT_SENT + " AND NOT " + ASIDE if unsent else "")
@@ -388,10 +461,13 @@ class Drafts:
             item = json.loads(row["metadata"])
             item.pop("reply_archive_confirmed", None)
             item.pop("delegated_send", None)
+            item.pop("discarded_reply", None)
             item.update(send_status=json.loads(row["outcome"])["status"] if row["outcome"] else "unknown", snapshot_available=True)
             items.append(item)
         page = {"instance_id": self.instance_id, "items": items, "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None,
                 "through": through}
+        if reply_through is not None:
+            page["reply_through"] = reply_through
         if unsent and "source_ref" in args:
             # The writing's replies set aside and not sent, oldest first, each
             # with its words and whether they went back into the writing: a
@@ -410,6 +486,63 @@ class Drafts:
                         raise Refusal("VIEW_TOO_LARGE", "The editor's submissions do not fit in this projection")
                 page["aside"].append(item)
         return page
+
+    def _command_submission_keep_discarded_reply(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"submission_id", "writing"} or envelope["target"] or not isinstance(args["writing"], dict):
+            raise Refusal("INVALID_ARGUMENT", "Name the sent reply and the discarded writing")
+        row, sent = self._submission(db, actor, args["submission_id"])
+        metadata = json.loads(row["metadata"])
+        through = metadata.get("reply_through")
+        prefix = DISCARDED_PREFIX + row["id"] + ":"
+        if not envelope["operation_id"].startswith(prefix) or envelope["operation_id"] == prefix:
+            raise Refusal("INVALID_ARGUMENT", "Discarded writing needs an operation identity for this reply")
+        if (through is None or envelope["expected"]["reply_through"] != through or
+                delegation.current_act.get() is not None or self._actor(db, actor)["kind"] != "human"):
+            raise Refusal("FORBIDDEN", "This reply did not replace that open writing")
+        self._validate_source_ref(db, actor, sent["source_ref"])
+        self._topic(db, actor, row["topic_id"])
+        receipt = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (actor, row["send_operation_id"])).fetchone()
+        if receipt is None or json.loads(receipt[0])["status"] != "committed":
+            raise Refusal("NOT_SENT", "The replacement reply has yet to send", recorded=False)
+        writing = self._writing(args["writing"])
+        if "opening" in writing or writing.get("reply_to") not in (None, sent["source_ref"]["id"]):
+            raise Refusal("INVALID_REPLY", "Discarded writing must belong to the sent reply's source")
+        writing["attachments"] = self._attachment_refs(db, actor, writing["attachments"], ready=True)
+        result = {"submission_id": row["id"]}
+        if _distinct_reply(writing, sent, metadata.get("discarded_reply")):
+            result["writing"] = writing
+        return result, []
+
+    def _view_reply_draft_history(self, db, actor, args):
+        ref = args.get("source_ref")
+        if not isinstance(ref, dict) or ref.get("kind") != "message":
+            raise Refusal("INVALID_ARGUMENT", "Draft history needs the reply's source message")
+        source_key = self._validate_source_ref(db, actor, ref)
+        topic_id = _identifier(args.get("topic_id"), "topic_id")
+        self._topic(db, actor, topic_id)
+        limit = _page_size(args)
+        rows = db.execute(
+            "SELECT s.seq,s.id,json_extract(s.metadata,'$.discarded_reply') AS writing"
+            " FROM submissions s JOIN operations o ON o.actor_id=s.actor_id AND o.id=s.send_operation_id"
+            " WHERE s.actor_id=? AND s.source_key=? AND s.topic_id=? AND s.seq>?"
+            " AND json_extract(o.outcome,'$.status')='committed'"
+            " AND (json_type(s.metadata,'$.discarded_reply')='object'"
+            " OR EXISTS (SELECT 1 FROM operations a WHERE " + DISCARDED_OPS + "))"
+            " ORDER BY s.seq LIMIT ?",
+            (actor, source_key, topic_id, args.get("cursor", 0), limit + 1)).fetchall()
+        items = []
+        for row in rows[:limit]:
+            versions = [json.loads(row["writing"])] if row["writing"] else []
+            for entry in db.execute("SELECT json_extract(a.outcome,'$.result.writing') FROM submissions s"
+                                    " JOIN operations a ON " + DISCARDED_OPS +
+                                    " WHERE s.actor_id=? AND s.id=? ORDER BY a.rowid", (actor, row["id"])):
+                writing = json.loads(entry[0])
+                if _distinct_reply(writing, *versions):
+                    versions.append(writing)
+            items.append({"id": row["id"], "versions": versions})
+        return {"instance_id": self.instance_id, "source_ref": ref, "topic_id": topic_id, "items": items,
+                "next_cursor": rows[limit - 1]["seq"] if len(rows) > limit else None}
 
     def _view_editor_state(self, db, actor, args, *, submission_budget=None):
         key = _source_key(args.get("source_ref"))
