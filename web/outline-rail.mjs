@@ -291,7 +291,7 @@ export class OutlineRail {
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
-    let accepted = false, pending = new Set();
+    let accepted = false, pending = new Set(), returnRead;
     const changed = reloader(async () => {
       if (!current()) return true;
       const seq = returns?.heard;
@@ -334,7 +334,7 @@ export class OutlineRail {
       if (refresh === 'full') full = true;
       if (!refresh) return;
       if (handles.outcomeChanges) handles.outcomeChanges.outlineReturn = true;
-      else changed();
+      else returnRead = changed();
     } : null;
     this.warmOutlineScopes = returns ? () => {
       if (this.doc.visibilityState === 'visible' && this.sidebarChanges.hasNewScopes()) changed();
@@ -360,9 +360,19 @@ export class OutlineRail {
           this.reload(dirty);
         }
       } else if (event.state === 'live') {
-        if (refreshed && !full && returns.sequence() === returns.read) return;
-        full ||= !refreshed;
-        changed();
+        if (refreshed && returnRead) {
+          // A reconnect can arrive before the full return read settles.
+          // Consult that read before deciding whether the outline still owes work.
+          const returning = returnRead;
+          const reconnected = () => {
+            if (returnRead === returning && current() && this.doc.visibilityState === 'visible' &&
+                (full || returns.sequence() !== returns.read)) changed();
+          };
+          returning.then(reconnected, reconnected);
+        } else {
+          full = true;
+          changed();
+        }
       }
       else if (event.kind === 'commit') changed();
     }) : null;

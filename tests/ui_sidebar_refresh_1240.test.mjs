@@ -17,14 +17,19 @@ const key = (kind,id='t',seq=1) => ({seq,resource_kind:kind,resource_id:id,versi
 const flush = async () => { for(let n=0;n<6;n++) await new Promise(setImmediate); };
 
 function railFixture() {
-  let listen, head=0, changes=[], okay=true, failure;
+  let listen, head=0, changes=[], okay=true, failure, heldLoad;
   const calls=[], loads=[];
   const live={outcomes:'first',state:'live',seq:0,listen:fn=>{listen=fn;return()=>{};}};
   const subject=Object.create(OutlineRail.prototype);
   Object.defineProperty(subject,'phone',{value:false});
   Object.assign(subject,{run:1,outcomes:new Map(),doc:{visibilityState:'visible',getElementById:()=>null},
     dimming:{bind(){}},opened:{read(){}},initialize(){},paint(){},changeContext:context,
-    reload:async dirty=>{loads.push(dirty);return okay;}});
+    reload:async dirty=>{
+      loads.push(dirty);
+      const result = heldLoad ?? okay;
+      heldLoad = null;
+      return result;
+    }});
   const handles={bootstrap,api:{},route:{kind:'topic'},workspaceId:'w',topic:{id:'t',workspace_id:'w'},
     live,
     view:async(name,args,lane)=>{
@@ -37,7 +42,28 @@ function railFixture() {
     if (event.state) live.state=event.state;
     if (Number.isSafeInteger(event.seq)) live.seq=event.seq;
     listen(event);
-  },set(items,seq=1){head=seq;changes=items;},okay(value){okay=value;},failNextRead(error){failure=error;}};
+  },set(items,seq=1){head=seq;changes=items;},okay(value){okay=value;},failNextRead(error){failure=error;},
+    holdNextLoad(){let finish;heldLoad=new Promise(resolve=>{finish=resolve;});return finish;}};
+}
+
+for (const fallbackSucceeded of [true, false]) {
+  test(`reconnecting before an outage refresh settles ${fallbackSucceeded ? 'accepts success' : 'retries failure'}`, async () => {
+    const f = railFixture();
+    await flush();
+    f.loads.length = 0;
+    f.subject.doc.visibilityState = 'hidden'; f.subject.shown();
+    f.emit({ kind: 'state', state: 'down' });
+    f.failNextRead(Error('The scoped read was interrupted'));
+    const finish = f.holdNextLoad();
+    f.subject.doc.visibilityState = 'visible'; f.subject.shown();
+    await flush();
+    f.emit({ kind: 'state', state: 'live', seq: 0 });
+    await flush();
+    assert.deepEqual(f.loads, [undefined], 'reconnect waits for the current full read');
+    finish(fallbackSucceeded);
+    await flush();
+    assert.deepEqual(f.loads, fallbackSucceeded ? [undefined] : [undefined, null]);
+  });
 }
 
 test('quiet visibility return sends no sidebar reads with an unchanged live sequence', async () => {
