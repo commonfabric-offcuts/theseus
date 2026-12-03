@@ -5,11 +5,12 @@ import json
 from pathlib import Path
 import socket
 import tempfile
-import threading
+from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from aim_next.server import create_server
+from aim_next.serve import check_listener_fences
+from aim_next.server import create_people_listener, create_server
 from test_http import FakeStore
 
 
@@ -17,31 +18,38 @@ ORIGIN = 'https://fixture.example.ts.net:5192'
 HOST = 'fixture.example.ts.net:5192'
 
 
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
 class TailnetHTTPTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.web = Path(self.tmp.name)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.web = Path(directory.name)
         (self.web / 'index.html').write_text('<meta content="__AIM_SESSION_TOKEN__">')
         (self.web / 'app.mjs').write_text('export const fixture = true;')
         self.store = FakeStore()
+        self.local = create_server(lambda: self.store, 'new-test', 'test-owner', self.web, token='fixture-session')
+        self.addCleanup(self.local.server_close)
 
     def start(self, external=True):
-        options = {'tailnet_origin': ORIGIN} if external else {}
-        self.server = create_server(lambda: self.store, 'new-test', 'test-owner',
-                                    self.web, token='fixture-session', **options)
-        self.thread = threading.Thread(target=self.server.serve_forever,
-                                       kwargs={'poll_interval': .01}, daemon=True)
-        self.thread.start()
-        self.addCleanup(self.stop)
+        self.people = create_people_listener(self.local, free_port(), ORIGIN) if external else None
+        for server in (self.local, self.people):
+            if server is None:
+                continue
+            worker = Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+            worker.start()
+            self.addCleanup(self.stop, server, worker)
 
-    def stop(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(2)
-        self.assertFalse(self.thread.is_alive())
+    def stop(self, server, worker):
+        server.shutdown()
+        worker.join(2)
+        self.assertFalse(worker.is_alive())
 
-    def request(self, path='/', host=HOST, origin=None, payload=None, token=True, extra=()):
+    def request(self, server, path='/', host=HOST, origin=None, payload=None, token=True, extra=()):
         headers = [('Host', host)]
         if token:
             headers.append(('Authorization', 'Bearer fixture-session'))
@@ -53,116 +61,137 @@ class TailnetHTTPTests(unittest.TestCase):
         headers += list(extra)
         raw = ('%s %s HTTP/1.0\r\n' % ('GET' if payload is None else 'POST', path) +
                ''.join('%s: %s\r\n' % pair for pair in headers) + '\r\n').encode() + body
-        with socket.create_connection(self.server.server_address, timeout=2) as sock:
+        with socket.create_connection(server.server_address, timeout=2) as sock:
             sock.sendall(raw)
             response = http.client.HTTPResponse(sock)
-            response.begin()
+            try:
+                response.begin()
+            except http.client.RemoteDisconnected:
+                self.fail(f'{path} closed the connection without an HTTP response')
             return response.status, dict(response.getheaders()), response.read()
 
-    def command(self):
-        return {'v': 1, 'instance_id': 'new-test', 'operation_id': 'tailnet-test',
-                'kind': 'message.send', 'target': {'topic_id': 'fixture-topic'},
-                'expected': {'authority': {k: self.store.authority[k]
-                                          for k in ('authority_id', 'authority_epoch')}},
-                'args': {'submission_id': 'fixture-submission'}}
-
-    def test_both_addresses_serve_identical_shell_assets_and_bound_api(self):
+    def test_local_serves_only_local_host_and_preserves_copied_link_origin(self):
         self.start()
+        for path in ('/', '/index.html', '/app.mjs', '/api/bootstrap'):
+            self.assertEqual(self.request(self.local, path, host=self.local.authority)[0], 200)
+            status, _, raw = self.request(self.local, path)
+            self.assertEqual(status, 403)
+            self.assertNotIn(b'fixture-session', raw)
+        _, _, raw = self.request(self.local, '/api/bootstrap', host=self.local.authority)
+        self.assertEqual(json.loads(raw)['actor'], 'test-owner')
+        self.assertEqual(json.loads(raw)['links'], {'origin': ORIGIN})
+        self.assertTrue(all(call[1] == 'test-owner' for call in self.store.calls))
+
+    def test_people_door_rejects_local_bearer_for_shell_assets_api_and_upgrade(self):
+        self.start()
+        for path in ('/', '/index.html', '/app.mjs', '/api/bootstrap', '/api/live'):
+            status, headers, raw = self.request(self.people, path, origin=ORIGIN, extra=[
+                ('Cookie', 'session=fixture'), ('Sec-WebSocket-Protocol', 'theseus-live.v1, bearer.fixture-session'),
+            ])
+            self.assertEqual(status, 401, raw)
+            self.assertEqual(json.loads(raw)['error']['code'], 'PERSON_SESSION_REQUIRED')
+            self.assertEqual(headers['Cache-Control'], 'no-store')
+            self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
+            self.assertNotIn(b'fixture-session', raw)
+        for path in ('/api/view', '/api/command', '/api/media'):
+            self.assertEqual(self.request(self.people, path, origin=ORIGIN, payload={})[0], 401)
+        self.assertEqual(self.store.calls, [])
+        self.assertIsNone(self.people.actor)
+        self.assertIsNone(self.people.session_token)
+
+    def test_two_loopback_sockets_share_read_lanes_and_write_slots(self):
+        self.start()
+        self.assertNotEqual(self.local.server_port, self.people.server_port)
+        self.assertEqual(self.local.server_address[0], '127.0.0.1')
+        self.assertEqual(self.people.server_address[0], '127.0.0.1')
+        for name in ('read_slots', 'read_admission', 'command_slots', 'read_through_slots', 'upload_slots'):
+            self.assertIs(getattr(self.people, name), getattr(self.local, name))
+        self.assertIsNot(self.local.shared_reads, self.people.shared_reads)
+        check_listener_fences(self.local, self.people)
+
+    def test_without_people_port_local_bootstrap_has_no_external_link_origin(self):
+        self.start(external=False)
+        self.assertEqual(self.request(self.local)[0], 403)
+        status, _, raw = self.request(self.local, '/api/bootstrap', host=self.local.authority)
+        self.assertEqual(status, 200)
+        self.assertNotIn('links', json.loads(raw))
+
+    def test_legacy_rehearsal_keeps_mac_and_phone_access_and_refuses_funnel(self):
+        server = create_server(lambda: self.store, 'new-test', 'test-owner', self.web,
+                               token='fixture-session', legacy_tailnet_origin=ORIGIN)
+        self.addCleanup(server.server_close)
+        worker = Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
+        worker.start()
+        self.addCleanup(self.stop, server, worker)
+        proxy = [('X-Forwarded-Proto', 'https')]
         for path in ('/', '/index.html', '/app.mjs'):
-            local = self.request(path, host=self.server.authority, token=False)
-            remote = self.request(path, token=False)
-            self.assertEqual((local[0], remote[0]), (200, 200))
-            self.assertEqual(local[2], remote[2])
-            self.assertEqual(local[1]['Content-Type'], remote[1]['Content-Type'])
-            self.assertEqual(remote[1]['Cache-Control'], 'no-store')
-        for host, origin in ((self.server.authority, self.server.origin), (HOST, ORIGIN)):
+            with self.subTest(path=path):
+                local = self.request(server, path, host=server.authority, token=False)
+                phone = self.request(server, path, token=False, extra=proxy)
+                self.assertEqual((local[0], phone[0]), (200, 200))
+                self.assertEqual(local[2], phone[2])
+                self.assertEqual(local[1]['Content-Type'], phone[1]['Content-Type'])
+                self.assertEqual(phone[1]['Cache-Control'], 'no-store')
+        for host, origin, extra in ((server.authority, server.origin, ()), (HOST, ORIGIN, proxy)):
             with self.subTest(host=host):
-                status, _, raw = self.request('/api/bootstrap', host=host)
+                status, _, raw = self.request(server, '/api/bootstrap', host=host, extra=extra)
                 self.assertEqual(status, 200, raw)
                 self.assertEqual(json.loads(raw)['actor'], 'test-owner')
-                self.assertEqual(self.request('/api/view', host=host, origin=origin,
-                                             payload={'name': 'topic', 'args': {}})[0], 200)
-                status, _, raw = self.request('/api/command', host=host, origin=origin,
-                                               payload=self.command())
+                self.assertEqual(json.loads(raw)['links'], {'origin': ORIGIN})
+                self.assertEqual(self.request(server, '/api/view', host=host, origin=origin,
+                                              payload={'name': 'topic', 'args': {}}, extra=extra)[0], 200)
+                command = {'v': 1, 'instance_id': 'new-test', 'operation_id': 'tailnet-test',
+                           'kind': 'message.send', 'target': {'topic_id': 'fixture-topic'},
+                           'expected': {'authority': {key: self.store.authority[key]
+                                                       for key in ('authority_id', 'authority_epoch')}},
+                           'args': {'submission_id': 'fixture-submission'}}
+                status, _, raw = self.request(server, '/api/command', host=host, origin=origin,
+                                              payload=command, extra=extra)
                 self.assertEqual(status, 200, raw)
                 self.assertEqual(json.loads(raw)['status'], 'committed')
         self.assertTrue(all(call[1] == 'test-owner' for call in self.store.calls))
+        status, _, raw = self.request(server, '/api/view', origin=ORIGIN, extra=proxy,
+                                      payload={'name': 'health', 'args': {}})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)['server']['people_door'], 'not-configured')
+        self.assertEqual(self.request(server, extra=[('Tailscale-Funnel-Request', 'true')])[0], 403)
 
-    def test_bootstrap_names_the_tailnet_address_a_copied_link_opens_on(self):
-        # docs/links.md, "A message's link": a link copied on the Mac names the
-        # address a phone reaches, from either address the page was opened on.
+    def test_duplicate_foreign_and_forwarded_hosts_get_no_access(self):
         self.start()
-        for host in (self.server.authority, HOST):
-            with self.subTest(host=host):
-                status, _, raw = self.request('/api/bootstrap', host=host)
-                self.assertEqual(status, 200, raw)
-                self.assertEqual(json.loads(raw).get('links'), {'origin': ORIGIN})
-
-    def test_without_a_tailnet_address_the_bootstrap_names_none_for_links(self):
-        self.start(external=False)
-        status, _, raw = self.request('/api/bootstrap', host=self.server.authority)
-        self.assertEqual(status, 200, raw)
-        self.assertNotIn('links', json.loads(raw))
-
-    def test_default_remains_loopback_only(self):
-        self.start(external=False)
-        self.assertEqual(self.request()[0], 403)
-        self.assertEqual(self.request(host=self.server.authority)[0], 200)
-
-    def test_foreign_duplicate_and_forwarded_host_cannot_read_shell(self):
-        self.start()
-        for options in ({'host': 'evil.example'}, {'extra': [('Host', HOST)]},
-                        {'host': 'evil.example', 'extra': [('X-Forwarded-Host', HOST),
-                                                          ('Forwarded', 'host=' + HOST)]}):
-            with self.subTest(options=options):
-                status, _, raw = self.request(**options)
+        for server in (self.local, self.people):
+            good = self.local.authority if server is self.local else HOST
+            for options in ({'host': 'elsewhere.fixture'}, {'host': good, 'extra': [('Host', good)]},
+                            {'host': 'elsewhere.fixture', 'extra': [('X-Forwarded-Host', good), ('Forwarded', 'host=' + good)]}):
+                status, _, raw = self.request(server, **options)
                 self.assertEqual(status, 403, raw)
-                self.assertNotIn(b'fixture-session', raw)
+                self.assertEqual(json.loads(raw)['error']['code'], 'HOST_REFUSED')
+        self.assertEqual(self.request(self.people, host=self.local.authority)[0], 403)
+        status, _, raw = self.request(self.local, host=self.local.authority, extra=[('X-Forwarded-For', '100.64.0.1')])
+        self.assertEqual(status, 403)
+        self.assertNotIn(b'fixture-session', raw)
+        status, _, raw = self.request(self.people, extra=[('Tailscale-Funnel-Request', 'true')])
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(raw)['error']['code'], 'FUNNEL_REFUSED')
         self.assertEqual(self.store.calls, [])
 
-    def test_origin_must_match_its_host_in_both_directions(self):
+    def test_origin_fence_refuses_cross_door_and_missing_or_duplicate_origin(self):
         self.start()
-        for host, origin in ((HOST, self.server.origin), (self.server.authority, ORIGIN),
-                             (HOST, 'https://evil.example'), (HOST, None)):
-            with self.subTest(host=host, origin=origin):
-                status, _, raw = self.request('/api/command', host=host, origin=origin,
-                                               payload=self.command(),
-                                               extra=[('X-Forwarded-Proto', 'https'),
-                                                      ('X-Forwarded-Host', HOST)])
-                self.assertEqual(status, 403, raw)
+        for server, host, correct, wrong in ((self.local, self.local.authority, self.local.origin, ORIGIN),
+                                              (self.people, HOST, ORIGIN, self.local.origin)):
+            for origin, extra in ((wrong, []), (None, []), (correct, [('Origin', correct)])):
+                status, _, raw = self.request(server, '/api/command', host=host, origin=origin, payload={}, extra=extra)
+                self.assertEqual(status, 403)
                 self.assertEqual(json.loads(raw)['error']['code'], 'ORIGIN_REFUSED')
+            self.assertEqual(self.request(server, '/api/bootstrap', host=host, origin=wrong)[0], 403)
         self.assertEqual(self.store.calls, [])
 
-    def test_duplicate_origin_and_missing_session_refuse_before_store(self):
-        self.start()
-        for options, expected in (({'extra': [('Origin', ORIGIN)]}, 403),
-                                  ({'token': False}, 401),
-                                  ({'extra': [('Authorization', 'Bearer fixture-session')]}, 401)):
-            status, _, raw = self.request('/api/command', origin=ORIGIN,
-                                           payload=self.command(), **options)
-            self.assertEqual(status, expected, raw)
-        self.assertEqual(self.store.calls, [])
-
-    def test_get_api_with_present_wrong_origin_also_refuses(self):
-        self.start()
-        self.assertEqual(self.request('/api/bootstrap', origin=self.server.origin)[0], 403)
-        self.assertEqual(self.store.calls, [])
-
-    def test_bad_tailnet_configuration_refuses_before_listener(self):
-        for value in ('', 'http://fixture.ts.net', 'https://fixture.example',
-                      'https://fixture.ts.net/', 'https://fixture.ts.net?q=1',
-                      'https://fixture.ts.net#x', 'https://user@fixture.ts.net',
-                      'https://Fixture.ts.net', 'https://fixture.ts.net.',
-                      'https://*.ts.net', 'https://fixture.ts.net:0',
-                      'https://fixture.ts.net:65536', 'https://fixture.ts.net:443',
-                      'https://fixture.ts.net:05192', 'https://fixture.ts.net\n',
-                      'https://-bad.ts.net', 'https://fixture.ts.net:'):
+    def test_malformed_tailnet_origin_cannot_create_people_socket(self):
+        for value in ('', 'http://fixture.ts.net', 'https://fixture.example', 'https://fixture.ts.net/',
+                      'https://fixture.ts.net?q=1', 'https://fixture.ts.net#x', 'https://user@fixture.ts.net',
+                      'https://Fixture.ts.net', 'https://fixture.ts.net.', 'https://*.ts.net',
+                      'https://fixture.ts.net:0', 'https://fixture.ts.net:65536', 'https://fixture.ts.net:443',
+                      'https://fixture.ts.net:05192', 'https://fixture.ts.net\n', 'https://-bad.ts.net'):
             with self.subTest(value=value), patch('aim_next.server.AIMHTTPServer') as listener:
                 with self.assertRaises(ValueError):
-                    create_server(lambda: self.store, 'new-test', 'test-owner', self.web,
-                                  tailnet_origin=value)
+                    create_people_listener(self.local, 5193, value)
                 listener.assert_not_called()
-
-
-if __name__ == '__main__':
-    unittest.main()
