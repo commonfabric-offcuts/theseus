@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [out, ...options] = process.argv.slice(2);
 assert.ok(out);
 const starsOnly = options.includes('--stars');
+const orderPreview = options.includes('--order');
 await mkdir(out, { recursive: true });
 const engine = options.includes('--webkit') ? 'webkit' : 'chromium';
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -254,6 +255,22 @@ try {
       assert.equal(await row(rail, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       assert.match(await row(rail, pending).getAttribute('aria-label'), /waits on you, \d+ new/);
       await snap('rail');
+      if (orderPreview) {
+        const first = await view(name, { limit: 40 });
+        const next = await view(name, { limit: 40, cursor: first.next_cursor });
+        const boundary = next.items[0];
+        const fields = ['root_id', 'order_key', 'order_tie', 'seq', 'place_revision'];
+        assert.deepEqual(first.next_order, Object.fromEntries(fields.map(field => [field, boundary[field]])));
+        assert.equal(next.next_order, null);
+        morePages.release();
+        morePages = null;
+        await press(rail.locator('.open-dossiers-more'));
+        await row(rail, boundary.root_id).waitFor();
+        const ids = await rail.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(each => each.dataset.openDossier));
+        assert.deepEqual(ids, [...first.items, ...next.items].map(each => each.root_id));
+        await row(rail, boundary.root_id).scrollIntoViewIfNeeded();
+        await snap('order-boundary');
+      }
       if (!phone && engine === 'chromium') {
         await page.emulateMedia({ forcedColors: 'active' });
         const appearance = async id => row(rail, id).locator('.open-dossier-folder path').evaluate(path => {

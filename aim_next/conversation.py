@@ -816,14 +816,21 @@ class Conversation:
         return answer
 
     def _view_topic_open_dossiers(self, db, actor, args):
-        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, page_roots
+        from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, open_row_order, page_roots
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(OPEN_LIST_SIZE, _page_size(args))
         roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")), include_kept=True)
-        items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits)
+        items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits, include_order=True)
+        next_cursor = next_order = None
+        if len(roots) > limit:
+            next_cursor = list(key(roots[limit - 1]))
+            neighbour = roots[limit]
+            act = db.execute("SELECT revision FROM message_acts WHERE message_id=? AND kind='place' AND owner=?"
+                             " ORDER BY revision DESC LIMIT 1", (neighbour["id"], actor)).fetchone()
+            next_order = open_row_order(neighbour, act["revision"] if act else 0)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
-                "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
+                "commit_seq": int(commit), "next_cursor": next_cursor, "next_order": next_order}
 
     def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None):
         topic = self._topic(db, actor, args.get("topic_id"))

@@ -195,7 +195,8 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(older_row["title"], "Older trail")
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
-        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage"})
+        self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage",
+                                         "order_key", "order_tie", "seq", "place_revision"})
         self.post("Another reader brings it back", reply_to=archived)
         self.assertIn(archived, [row["root_id"] for row in view()["items"]])
         self.assertIn("error", view(cursor=[True, 1, 2]))
@@ -210,3 +211,36 @@ class TopicDossiersCase(StackCase):
         self.assertEqual(denied["counts"], self.store.view("agent-b", "topic_dossier_counts", args)["counts"])
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
+
+    def test_rail_order_uses_personal_positions_and_looks_into_next_page(self):
+        old, archived, tip = [self.post(label) for label in ("Earlier route", "Put away", "Latest route")]
+        for root in (old, archived, tip):
+            self.committed(self.act("stack.place", root, {"key": 100}))
+        self.archive(archived)
+
+        def rail(actor="owner", **args):
+            return self.store.view(actor, "topic_open_dossiers", {"topic_id": "t1", **args})
+
+        first = rail(limit=1)
+        row = first["items"][0]
+        order = ("order_key", "order_tie", "seq")
+        self.assertEqual(row["root_id"], tip)
+        self.assertEqual(first["next_cursor"], [row[field] for field in order])
+        second = rail(limit=1, cursor=first["next_cursor"])
+        next_row = second["items"][0]
+        self.assertEqual(next_row["root_id"], old)
+        self.assertEqual(row["order_key"], next_row["order_key"])
+        self.assertGreater(row["order_tie"], next_row["order_tie"])
+        self.assertEqual(first["next_order"], {field: next_row[field] for field in
+                                             (*order, "root_id", "place_revision")})
+        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [tip, old]})
+        for position, item in zip(positions["items"], (row, next_row)):
+            for field in ("order_key", "order_tie", "place_revision"):
+                self.assertEqual(item[field], position["stack_position"][field])
+        final = rail(cursor=second["next_cursor"])
+        self.assertIsNone(final["next_cursor"])
+        self.assertIsNone(final["next_order"])
+        other = rail("agent-a", limit=1)
+        self.assertEqual(other["next_order"]["root_id"], archived)
+        self.assertEqual(other["next_order"]["place_revision"], 0)
+        self.assertNotEqual(other["items"][0]["order_key"], row["order_key"])
