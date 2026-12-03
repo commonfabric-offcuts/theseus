@@ -349,6 +349,8 @@ class BusyAnswers:
 class AIMHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
     live_feed = None
+    people_listener = None
+    legacy_tailnet_origin = None
     daemon_threads = False
     block_on_close = True
     allow_reuse_address = True
@@ -394,6 +396,8 @@ class AIMHTTPServer(ThreadingHTTPServer):
 
     def server_close(self):
         # Live streams end before their threads are joined.
+        if self.people_listener is not None:
+            self.people_listener.server_close()
         if self.live_feed is not None:
             self.live_feed.stop()
         super().server_close()
@@ -542,7 +546,12 @@ class Handler(BaseHTTPRequestHandler):
         hosts = self.headers.get_all("Host", [])
         if len(hosts) != 1 or hosts[0] not in self.server.origins_by_authority:
             raise RequestError(403, "HOST_REFUSED", "Use an explicitly configured instance address.")
-        return self.server.origins_by_authority[hosts[0]]
+        origin = self.server.origins_by_authority[hosts[0]]
+        forwarded = any(name in self.headers for name in ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"))
+        funnel = "Tailscale-Funnel-Request" in self.headers
+        if self.server.actor is not None and (funnel or (forwarded and origin != self.server.legacy_tailnet_origin)):
+            raise RequestError(403, "HOST_REFUSED", "Use the local instance address directly.")
+        return origin
 
     def _require_session(self, authorization):
         if not hmac.compare_digest(authorization.encode("utf-8"),
@@ -721,6 +730,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = dict(result, server={"started_ms": self.server.started_ms, "pid": os.getpid(),
                                               "live_feed": self.server.live_feed is not None,
                                               "database_busy_last_minute": busy})
+                if self.server.legacy_tailnet_origin is not None:
+                    result["server"]["people_door"] = "not-configured"
                 if admission is not None:
                     waits = admission.contention()
                     writer = result.get("longest_database_write") or {}
@@ -934,8 +945,10 @@ class Handler(BaseHTTPRequestHandler):
                 result["attention"] = {"after": attention["after"]}
             # The origin a copied link names, so a link copied on the Mac opens
             # on a phone too (docs/links.md, "A message's link").
-            if self.server.tailnet_origin is not None:
-                result["links"] = {"origin": self.server.tailnet_origin}
+            if self.server.people_listener is not None:
+                result["links"] = {"origin": self.server.people_listener.origin}
+            elif self.server.legacy_tailnet_origin is not None:
+                result["links"] = {"origin": self.server.legacy_tailnet_origin}
             if self.server.read_admission is not None:
                 result["transport"] = {"read_admission": self.server.read_admission.capability()}
             # Offered only while the feed runs: an ended feed would only say so.
@@ -1179,9 +1192,9 @@ def _stderr(event):
 
 
 def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.1", port=0,
-                  token=None, max_json_bytes=2 * 1024 * 1024, max_reads=2, tailnet_origin=None,
-                  live=None, sign_in_folder=None):
-    external_authority = tailnet_authority(tailnet_origin)
+                  token=None, max_json_bytes=2 * 1024 * 1024, max_reads=2,
+                  live=None, sign_in_folder=None, legacy_tailnet_origin=None):
+    external_authority = tailnet_authority(legacy_tailnet_origin)
     if host != "127.0.0.1":
         raise ValueError("The first instance binds explicit IPv4 loopback only")
     if not instance_id or not actor:
@@ -1218,9 +1231,9 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.authority = "%s:%s" % server.server_address
     server.origin = "http://" + server.authority
     server.origins_by_authority = {server.authority: server.origin}
-    server.tailnet_origin = tailnet_origin
+    server.legacy_tailnet_origin = legacy_tailnet_origin
     if external_authority is not None:
-        server.origins_by_authority[external_authority] = tailnet_origin
+        server.origins_by_authority[external_authority] = legacy_tailnet_origin
     if live is not None:
         # live is (database path, companion paths). Without a native watch the
         # instance still serves; the browser reads on its own schedule. The
@@ -1232,3 +1245,40 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
         except (WatchError, OSError):
             server.live_feed = None
     return server
+
+
+class PeopleHandler(Handler):
+    def _require_people_session(self, write=False):
+        origin = self._host()
+        if "Tailscale-Funnel-Request" in self.headers:
+            raise RequestError(403, "FUNNEL_REFUSED", "This listener is only available within the tailnet.")
+        origins = self.headers.get_all("Origin", [])
+        if (write or origins) and origins != [origin]:
+            raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
+        # The next slice binds a verified people session to this request. No
+        # existing local handler sees these requests while that work is pending.
+        raise RequestError(401, "PERSON_SESSION_REQUIRED", "Sign in with a passkey.")
+
+    def _get(self):
+        self._require_people_session(write=urlsplit(self.path).path == '/api/live')
+
+    def _post(self):
+        self._require_people_session(write=True)
+
+
+def create_people_listener(local, people_port, origin):
+    authority = tailnet_authority(origin)
+    if authority is None or type(people_port) is not int or not 0 < people_port <= 65535 or people_port == local.server_port:
+        raise ValueError('Choose a separate people port and configured HTTPS tailnet origin')
+    people = AIMHTTPServer(("127.0.0.1", people_port), PeopleHandler)
+    people.origin = origin
+    people.authority = authority
+    people.origins_by_authority = {authority: origin}
+    people.actor = people.session_token = None
+    people.shared_reads = SharedReads()
+    for name in ("started_ms", "busy_answers", "store_factory", "instance_id", "build", "csp", "max_json_bytes",
+                 "request_timeout", "read_slots", "read_admission", "command_slots", "read_through_slots", "upload_slots",
+                 "media_read_slots", "connection_slots", "connection_owner", "idle_connection_slots", "keep_alive_timeout"):
+        setattr(people, name, getattr(local, name))
+    local.people_listener = people
+    return people
