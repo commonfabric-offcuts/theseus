@@ -466,7 +466,7 @@ def _keep_predictions(chart, previous):
     return dict(chart, first_predictions=sorted(by_time.items()), release_predictions=released)
 
 
-def update_stands(stands, chart, limit=STANDS_CHARS):
+def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True):
     before, fence, after = _parts(stands)
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
     previous_time = previous.get('projected_at_ms')
@@ -478,7 +478,7 @@ def update_stands(stands, chart, limit=STANDS_CHARS):
         if len(words) <= limit:
             if _timestamp(previous_time) and len(stands) <= limit:
                 earlier = dict(data, projected_at_ms=previous_time)
-                anchor_moved = (data['version'] == 5 and data['projected']
+                anchor_moved = (advance_anchor and data['version'] == 5 and data['projected']
                                 and _forecast_anchor(earlier) != _forecast_anchor(data))
                 if not anchor_moved and _chart_fence(earlier) == fence:
                     return stands

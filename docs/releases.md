@@ -420,5 +420,8 @@ it refreshes that cover after a release and after it records a landing path,
 comparison, or offer. A refresh uses the selected landing seat's CLI and
 pipeline. The kit queues the changed receipts, updates the cover in one
 process at a time, and skips settled receipts. It recovers a lost chart
-answer from the saved request. An unreadable or refused refresh reports
-the reason in the landing output.
+answer from the saved request. The kit uses `--release-chart-on-change`
+so a new reading that leaves the forecast unchanged keeps the current
+ETA and cover revision. Calling `cover --release-chart` directly can
+advance the ETA without changing the saved first prediction. An unreadable
+or refused refresh reports the reason in the landing output.

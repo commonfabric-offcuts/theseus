@@ -132,7 +132,8 @@ class LandingPathReadingCase(unittest.TestCase):
                 self.settle_chart_trigger(recorder, "reading")
                 self.assertTrue(recorder.refresh_chart())
                 self.assertEqual(call.call_count, 1)
-                self.assertEqual(call.call_args.args[0][-4:], ["cover", "m-chart", "--release-chart", "w"])
+                self.assertEqual(call.call_args.args[0][-5:],
+                                 ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change"])
                 self.assertTrue(recorder.refresh_chart(release=True))
                 self.assertTrue(recorder.refresh_chart(release=True))
                 self.assertEqual(call.call_count, 2)
@@ -163,7 +164,7 @@ class LandingPathReadingCase(unittest.TestCase):
             attempts = []
 
             def cover(args):
-                self.assertEqual(args[-4:], ["cover", "m-chart", "--release-chart", "w"])
+                self.assertEqual(args[-5:], ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change"])
                 outbox = Path(args[args.index("--outbox") + 1])
                 attempts.append(outbox)
                 outbox.mkdir(parents=True)
@@ -184,7 +185,7 @@ class LandingPathReadingCase(unittest.TestCase):
             self.settle_chart_trigger(first, "first")
 
             def cover(args):
-                self.assertEqual(args[-4:], ["cover", "m-chart", "--release-chart", "w"])
+                self.assertEqual(args[-5:], ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change"])
                 snapshot = list(live)
                 if len(snapshot) == 1:
                     captured.set()

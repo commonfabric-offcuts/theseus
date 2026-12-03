@@ -181,7 +181,8 @@ class Recorder:
                 # The CLI reconciles its original request before sending any saved bytes.
                 command = [*cli, "retry", saved[0].name.removesuffix(".request.json")]
             else:
-                command = [*cli, "cover", cover, "--release-chart", self.settings["workspace"]]
+                command = [*cli, "cover", cover, "--release-chart", self.settings["workspace"],
+                           "--release-chart-on-change"]
             result = _run(command)
             if not result.returncode:
                 pending.replace(pending.with_suffix(".done"))

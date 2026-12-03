@@ -164,6 +164,14 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(data['projected_at_ms'] + data['projected'][0]['gap_minutes'] * MINUTE_MS, 127 * MINUTE_MS)
         self.assertEqual(data['first_predictions'], json.loads(first.splitlines()[1])['first_predictions'])
         self.assertEqual(update_stands(refreshed, dict(chart, projected_at_ms=120 * MINUTE_MS)), refreshed)
+        self.assertEqual(update_stands(first, dict(chart, projected_at_ms=120 * MINUTE_MS), advance_anchor=False), first)
+        changed_wait = [dict(chart['projected'][0], waiting_on='landing_offer'), *chart['projected'][1:]]
+        changed = update_stands(first, dict(chart, projected_at_ms=120 * MINUTE_MS, projected=changed_wait),
+                               advance_anchor=False)
+        changed = json.loads(changed.splitlines()[1])
+        self.assertEqual(changed['projected_at_ms'], 120 * MINUTE_MS)
+        self.assertEqual(changed['projected'][0]['waiting_on'], 'landing_offer')
+        self.assertEqual(changed['first_predictions'], data['first_predictions'])
 
         old = update_stands('', older_chart)
         upgraded = update_stands(old, chart)
@@ -372,6 +380,10 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual([row['items'][0]['number'] for row in projection['projected']], [1, 2])
         settle(1)
         settle(2)
+        self.assertTrue(recorder.refresh_chart())
+        self.assertEqual(cover(), (revision, projection))
+        # A fresh reading with a new identity can still leave all forecast data unchanged.
+        settle(3)
         self.assertTrue(recorder.refresh_chart())
         self.assertEqual(cover(), (revision, projection))
         self.assertTrue(recorder.refresh_chart(release=True))
