@@ -144,20 +144,72 @@ class Recorder:
             self.refresh_chart()
         return reading
 
-    def refresh_chart(self):
+    @contextmanager
+    def _chart_slot(self, cover):
+        key = hashlib.sha256(_json_bytes([self.binding["instance_id"], cover])).hexdigest()
+        folder = self.work / "chart" / key
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (folder / "lock").open("ab") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            events = folder / hashlib.sha256(_json_bytes(self.binding)).hexdigest()
+            events.mkdir(mode=0o700, exist_ok=True)
+            yield events
+
+    def _queue_chart(self, operation):
+        cover = self.settings.get("release_chart_cover")
+        if not cover:
+            return
+        key = hashlib.sha256(operation.encode("utf-8")).hexdigest()
+        with self._chart_slot(cover) as folder:
+            pending = folder / (key + ".pending")
+            if not pending.exists() and not pending.with_suffix(".done").exists():
+                _atomic_write(pending, _json_bytes({"trigger": operation}))
+
+    def _refresh_chart_event(self, cover, pending):
+        attempts = pending.with_suffix("")
+        index = 0
+        while (attempts / f"{index}.conflict").exists():
+            index += 1
+        for attempt in range(index, index + 2):
+            outbox = attempts / str(attempt)
+            saved = list(outbox.glob("*.request.json"))
+            if len(saved) > 1:
+                raise Refused(f"More than one chart operation in {outbox}")
+            cli = [*self.cli, "--json", "--outbox", str(outbox)]
+            if saved:
+                # The CLI reconciles its original request before sending any saved bytes.
+                command = [*cli, "retry", saved[0].name.removesuffix(".request.json")]
+            else:
+                command = [*cli, "cover", cover, "--release-chart", self.settings["workspace"]]
+            result = _run(command)
+            if not result.returncode:
+                pending.replace(pending.with_suffix(".done"))
+                return
+            lines = result.stdout.splitlines()
+            error = json.loads(lines[-1]).get("error", {}) if lines else {}
+            if error.get("code") != "REVISION_CONFLICT":
+                detail = error.get("message") or result.stderr.decode("utf-8", errors="replace").strip()
+                raise Refused(detail or f"Chart refresh exited {result.returncode}")
+            _atomic_write(attempts / f"{attempt}.conflict", _json_bytes(error))
+        raise Refused("The release chart changed during both refresh attempts")
+
+    def refresh_chart(self, *, release=False):
         cover = self.settings.get("release_chart_cover")
         if not cover:
             return True
         try:
-            result = _run([*self.cli, "cover", cover, "--release-chart", self.settings["workspace"]])
-        except (OSError, subprocess.SubprocessError) as error:
-            print(f"Release chart refresh could not read its answer: {error}", file=sys.stderr)
+            if release:
+                releases = self.view("releases", {"limit": 1})["items"]
+                if not releases:
+                    raise Refused("There is no recorded release for the chart")
+                latest = releases[0]
+                self._queue_chart(f"release:{latest['release']}:{latest['commit']}")
+            with self._chart_slot(cover) as folder:
+                for pending in sorted(folder.glob("*.pending")):
+                    self._refresh_chart_event(cover, pending)
+        except (Refused, OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Release chart refresh needs attention for {cover}: {error}", file=sys.stderr)
             return False
-        if result.returncode:
-            detail = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()
-            print(f"Release chart refresh refused for {cover}: {detail}", file=sys.stderr)
-            return False
-        print(result.stdout.decode("utf-8").strip(), file=sys.stderr)
         return True
 
     def path_state(self, piece):
@@ -200,15 +252,15 @@ class Recorder:
         return reading
 
     def offer(self, piece, base, carry, argv):
+        result = None
         with self._write_slot(piece) as pending:
             state = self.path_state(piece)
             offer = state["offer"] or {}
-            if (offer.get("status") != "ready" or offer.get("base") != base or offer.get("head") != carry
-                    or offer.get("message_id")):
-                return None
-            args = {"base_commit": base, "carry_commit": carry, "audit": offer["audit"], "argv": argv}
-            result = self._write(pending, "pipeline.landing_path_offer", piece, args,
-                                 piece_revision=state["observation"]["piece_revision"])
+            if (offer.get("status") == "ready" and offer.get("base") == base and offer.get("head") == carry
+                    and not offer.get("message_id")):
+                args = {"base_commit": base, "carry_commit": carry, "audit": offer["audit"], "argv": argv}
+                result = self._write(pending, "pipeline.landing_path_offer", piece, args,
+                                     piece_revision=state["observation"]["piece_revision"])
         self.refresh_chart()
         return result
 
@@ -251,6 +303,8 @@ class Recorder:
         if answer.get("status") != "committed" and (error.get("retryable") or not error.get("code")):
             raise Refused(f"{_refusal(answer)} (pending operation {operation})")
         _keep(pending.with_name(operation + ".receipt.json"), _json_bytes(answer))
+        if answer.get("status") == "committed" and answer["result"].get("changed") is True:
+            self._queue_chart(operation)
         pending.unlink()
 
     def _recorded_result(self, kind, answer):
@@ -296,7 +350,7 @@ def main():
         if options.verb == "refresh":
             failures = recorder.refresh()
             print(f"Landing-path refresh complete with {failures} recording failures")
-            chart_ok = recorder.refresh_chart()
+            chart_ok = recorder.refresh_chart(release=True)
             return int(failures > 0 or not chart_ok)
         result = recorder.record(options.piece, options.candidate, options.repo.resolve(), options.item)
         print(json.dumps(result))

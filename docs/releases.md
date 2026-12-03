@@ -418,5 +418,7 @@ places its local forecast time in the readout, between the item and the wait.
 When the landing kit's `release_chart_cover` names an existing release chart,
 it refreshes that cover after a release and after it records a landing path,
 comparison, or offer. A refresh uses the selected landing seat's CLI and
-pipeline. An unreadable or refused refresh reports the reason in the
-landing output.
+pipeline. The kit queues the changed receipts, updates the cover in one
+process at a time, and skips settled receipts. It recovers a lost chart
+answer from the saved request. An unreadable or refused refresh reports
+the reason in the landing output.

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from contextlib import nullcontext
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -103,24 +104,109 @@ class LandingPathReadingCase(unittest.TestCase):
             self.assertEqual(recorder.refresh(), 0)
         record.assert_called_once_with("p1", CANDIDATE, "/exact/clone", [1, 2], refresh_chart=False)
 
-    def test_a_record_and_a_release_refresh_the_designated_chart(self):
+    def chart_recorder(self, folder):
         recorder = object.__new__(tool.Recorder)
         recorder.cli = ["bound-cli"]
+        recorder.binding = {"instance_id": "i", "actor_id": "builder"}
+        recorder.work = Path(folder)
         recorder.settings = {"workspace": "w", "release_chart_cover": "m-chart"}
-        with patch.object(recorder, "_write_slot", return_value=nullcontext()), patch.object(
-                recorder, "_record", return_value={"path": "ordinary"}), patch.object(
-                tool, "_run", return_value=subprocess.CompletedProcess([], 0, b"no change\n", b"")) as call:
-            self.assertEqual(recorder.record("p", CANDIDATE, "/exact/clone", [9]), {"path": "ordinary"})
-            call.assert_called_once_with(["bound-cli", "cover", "m-chart", "--release-chart", "w"])
-        with (
-            patch.object(tool, "Recorder", return_value=recorder),
-            patch.object(tool.config, "load", return_value={}),
-            patch.object(recorder, "refresh", return_value=0),
-            patch.object(recorder, "refresh_chart", return_value=True) as chart,
-            patch("sys.argv", ["landing_path_reading.py", "refresh"]),
-        ):
-            self.assertEqual(tool.main(), 0)
-            chart.assert_called_once()
+        return recorder
+
+    def settle_chart_trigger(self, recorder, operation, changed=True):
+        folder = recorder.work / operation
+        folder.mkdir(exist_ok=True)
+        pending = folder / "pending.json"
+        pending.touch()
+        recorder._settle(pending, operation, {"status": "committed", "result": {"changed": changed}})
+
+    def test_identical_readings_and_settled_release_replays_do_not_write_the_chart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = self.chart_recorder(folder)
+            with patch.object(tool, "_run", return_value=_answer({})) as call, patch.object(
+                    recorder, "view", return_value={"items": [{"release": 12, "commit": BASE}]}):
+                self.settle_chart_trigger(recorder, "unchanged", changed=False)
+                self.assertTrue(recorder.refresh_chart())
+                call.assert_not_called()
+                self.settle_chart_trigger(recorder, "reading")
+                self.assertTrue(recorder.refresh_chart())
+                self.settle_chart_trigger(recorder, "reading")
+                self.assertTrue(recorder.refresh_chart())
+                self.assertEqual(call.call_count, 1)
+                self.assertEqual(call.call_args.args[0][-4:], ["cover", "m-chart", "--release-chart", "w"])
+                self.assertTrue(recorder.refresh_chart(release=True))
+                self.assertTrue(recorder.refresh_chart(release=True))
+                self.assertEqual(call.call_count, 2)
+
+    def test_a_lost_chart_answer_recovers_the_same_saved_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = self.chart_recorder(folder)
+            self.settle_chart_trigger(recorder, "reading")
+
+            def lost_answer(args):
+                outbox = Path(args[args.index("--outbox") + 1])
+                outbox.mkdir(parents=True)
+                (outbox / "cli-original.request.json").write_text("{}")
+                raise subprocess.TimeoutExpired(args, 120)
+
+            with patch.object(tool, "_run", side_effect=lost_answer):
+                self.assertFalse(recorder.refresh_chart())
+            with patch.object(tool, "_run", return_value=_answer({})) as recovered:
+                self.assertTrue(recorder.refresh_chart())
+                self.assertTrue(recorder.refresh_chart())
+                recovered.assert_called_once()
+                self.assertEqual(recovered.call_args.args[0][-2:], ["retry", "cli-original"])
+
+    def test_a_confirmed_chart_conflict_reads_a_new_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            recorder = self.chart_recorder(folder)
+            self.settle_chart_trigger(recorder, "reading")
+            attempts = []
+
+            def cover(args):
+                self.assertEqual(args[-4:], ["cover", "m-chart", "--release-chart", "w"])
+                outbox = Path(args[args.index("--outbox") + 1])
+                attempts.append(outbox)
+                outbox.mkdir(parents=True)
+                if len(attempts) == 1:
+                    return _answer({"error": {"code": "REVISION_CONFLICT", "message": "The cover changed"}}, 2)
+                return _answer({})
+
+            with patch.object(tool, "_run", side_effect=cover):
+                self.assertTrue(recorder.refresh_chart())
+                self.assertTrue(recorder.refresh_chart())
+            self.assertEqual([attempt.name for attempt in attempts], ["0", "1"])
+
+    def test_two_committed_readings_serialize_chart_snapshots(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first, second = self.chart_recorder(folder), self.chart_recorder(folder)
+            captured, later_committed, finish = Event(), Event(), Event()
+            live, saved = ["first waiting on Audit"], []
+            self.settle_chart_trigger(first, "first")
+
+            def cover(args):
+                self.assertEqual(args[-4:], ["cover", "m-chart", "--release-chart", "w"])
+                snapshot = list(live)
+                if len(snapshot) == 1:
+                    captured.set()
+                    self.assertTrue(finish.wait(5))
+                saved.append(snapshot)
+                return _answer({})
+
+            def later():
+                live.append("second waiting on the slot")
+                later_committed.set()
+                self.settle_chart_trigger(second, "second")
+                return second.refresh_chart()
+
+            with patch.object(tool, "_run", side_effect=cover), ThreadPoolExecutor(max_workers=2) as workers:
+                older = workers.submit(first.refresh_chart)
+                self.assertTrue(captured.wait(5))
+                newer = workers.submit(later)
+                self.assertTrue(later_committed.wait(5))
+                finish.set()
+                self.assertTrue(older.result(timeout=5))
+                self.assertTrue(newer.result(timeout=5))
+            self.assertEqual(saved, [["first waiting on Audit"], live])
 
     def test_an_interrupted_receipt_keeps_the_original_pending_request_recoverable(self):
         recorder = object.__new__(tool.Recorder)
