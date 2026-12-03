@@ -392,6 +392,16 @@ An already combined ordinary release reports a later Audit or Ask hold.
 A judged release in Combine or Checks reports its hosted evidence wait.
 The version 4 chart keeps its existing fields.
 
+The version 5 forecast uses separate ordinary and judged medians for
+the approved Review visit and the interval from approval to live. It
+reads recent release records and their source pieces. Build keeps its
+size estimate until Review, and a landing waits for both its remaining
+work and its turn in the existing pipeline order. Each forecast row
+stores its wait next to the projected gap. Version 5 measures the first
+gap from the forecast time or the latest deployment time, whichever is
+later. It carries over the first estimates from version 4. The CLI
+continues writing version 4 while the chart reader is being updated.
+
 New chart covers keep one plain release passage per history row after the
 `Release passages` line in the same fence. The chart and its passages come
 from the same snapshot and are trimmed together to fit the cover. Both plots

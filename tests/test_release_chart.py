@@ -110,6 +110,59 @@ class ReleaseChartTest(unittest.TestCase):
         chart = snapshot(view, 'w1')
         self.assertEqual([row['gap_minutes'] for row in chart['projected'][:5]], [50, 17, 30, 50, 30])
 
+    def test_version_five_uses_separate_stage_medians_and_queues_one_landing_at_a_time(self):
+        def historical(number, entered, approved, judged):
+            entry = {'stage_id': 'review', 'round': 1, 'entered_ms': entered * MINUTE_MS,
+                     'left_ms': approved * MINUTE_MS, 'left_outcome': 'approved'}
+            return {'title': f'Shipped {number}', 'size': 'small',
+                    'pieces': [{'kind': 'piece', 'started': {'ms': (entered - 2) * MINUTE_MS},
+                                'stages_so_far': [entry], 'approval': {'at_ms': entry['left_ms']},
+                                'freeze': {'judged': judged}}]}
+
+        def open_item(number, stage, path, wait):
+            return {'number': number, 'title': f'Work {number}', 'size': 'small',
+                    'stage': {'stage_id': stage} if stage else None,
+                    'forecast': {'path': path, 'waiting_on': wait}}
+
+        history = {1: historical(1, 20, 24, False), 2: historical(2, 32, 42, False),
+                   3: historical(3, 40, 60, True)}
+        records = [{'release': number, 'deployed_ms': deployed * MINUTE_MS, 'items': [number]}
+                   for number, deployed in ((1, 30), (2, 50), (3, 100))]
+        ready = open_item(6, 'wait', 'ordinary', 'landing_slot')
+        comparing = open_item(4, 'wait', 'ordinary', 'local_comparison')
+        review = open_item(5, 'review', 'judged', 'auditor')
+        building = open_item(7, 'build', 'judged', 'landing_path')
+        next_item = open_item(8, None, 'judged', 'landing_path')
+
+        def view(name, args):
+            if name == 'releases':
+                return {'items': list(reversed(records))}
+            if name == 'pipeline_item':
+                return {'item': history[args['number']]}
+            if args['section'] == 'now':
+                return {'pipeline': {'enabled': True}, 'items': [ready, comparing, review, building],
+                        'pieces': [{'items': [number]} for number in (4, 5, 6, 7)]}
+            return {'items': [next_item]}
+
+        with patch('aim_next.release_chart._now_ms', return_value=110 * MINUTE_MS):
+            chart = snapshot(view, 'w1', version=5)
+            older_chart = snapshot(view, 'w1')
+        self.assertEqual(chart['version'], 5)
+        self.assertEqual([row['items'][0]['number'] for row in chart['projected']], [4, 5, 6, 7, 8])
+        self.assertEqual([row['gap_minutes'] for row in chart['projected']], [7, 53, 7, 40, 40])
+        self.assertEqual([row['waiting_on'] for row in chart['projected']],
+                         ['local_comparison', 'auditor', 'landing_slot', 'landing_path', 'landing_path'])
+        first = update_stands('', chart)
+        self.assertEqual(json.loads(first.splitlines()[1])['first_predictions'],
+                         [[minute * MINUTE_MS, [number]]
+                          for minute, number in ((117, 4), (170, 5), (177, 6), (217, 7), (257, 8))])
+        self.assertEqual(update_stands(first, dict(chart, projected_at_ms=111 * MINUTE_MS)), first)
+
+        old = update_stands('', older_chart)
+        upgraded = update_stands(old, chart)
+        self.assertEqual(json.loads(upgraded.splitlines()[1])['first_predictions'],
+                         json.loads(old.splitlines()[1])['first_predictions'])
+
     def test_long_projected_titles_fit_the_forecast_without_losing_rows_or_item_numbers(self):
         def view(name, args):
             if name == 'releases':
