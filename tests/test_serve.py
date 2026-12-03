@@ -71,15 +71,15 @@ class InstanceLauncherTests(unittest.TestCase):
                                    tailnet_origin='https://fixture.ts.net')
         open_people.assert_not_called()
 
-    def test_legacy_tailnet_config_verifies_the_existing_single_listener_route(self):
+    def test_legacy_tailnet_config_starts_even_if_serve_status_is_unavailable(self):
         origin = 'https://fixture.example.ts.net:5192'
-        with patch('aim_next.serve.verify_tailnet_route') as verify:
+        with patch('aim_next.serve.verify_tailnet_route', side_effect=ValueError('Serve status timed out')) as verify:
             server = server_for_profile(self.profile_path, 0, self.web, tailnet_origin=origin)
         self.addCleanup(server.server_close)
         self.assertEqual(server.server_address[0], '127.0.0.1')
         self.assertEqual(server.legacy_tailnet_origin, origin)
         self.assertIsNone(server.people_listener)
-        verify.assert_called_once_with(origin, server.server_port, server.server_port)
+        verify.assert_not_called()
 
     def test_failed_live_fence_check_prevents_ready(self):
         with patch('aim_next.serve.verify_tailnet_route'):
