@@ -6,6 +6,7 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
+import { busyCode } from '../web/api.mjs';
 
 const { AIM_TEST_PASSKEY_PYTHON, AIM_PLAYWRIGHT_CORE, AIM_CHROME_FOR_TESTING } = process.env;
 const output = process.argv[2];
@@ -36,15 +37,12 @@ async function receive() {
 
 function observe(page, origin) {
   const requests = new Map();
-  const pendingBusy = new Map();
+  const decoding = [];
   const start = request => {
     const url = new URL(request.url());
     if (url.origin !== origin || !(url.pathname.startsWith('/api/') || request.isNavigationRequest())) return;
-    const name = request.method() === 'POST' ? request.postDataJSON()?.name ?? request.postDataJSON()?.kind : undefined;
-    const key = [request.method(), url.pathname, request.postData()].join(' ');
-    const retry = pendingBusy.get(key) ?? 0;
-    pendingBusy.delete(key);
-    requests.set(request, { key, path: url.pathname, name, method: request.method(), retry });
+    const payload = request.method() === 'POST' ? request.postDataJSON() : null;
+    requests.set(request, { path: url.pathname, name: payload?.name ?? payload?.kind, method: request.method() });
   };
   const answer = response => {
     const row = requests.get(response.request());
@@ -52,7 +50,12 @@ function observe(page, origin) {
     row.status = response.status();
     const timing = response.headers()['server-timing'] ?? '';
     row.timing = Object.fromEntries([...timing.matchAll(/(aim_\w+);dur=([\d.]+)/g)].map(([, name, ms]) => [name, Number(ms)]));
-    if (row.status === 503) pendingBusy.set(row.key, row.retry + 1);
+    if (response.headers()['content-type']?.includes('application/json')) {
+      decoding.push(response.json().then(body => {
+        row.errorCode = body?.error?.code ?? body?.code ?? null;
+        row.busy = busyCode(row.errorCode);
+      }, () => { row.responseUnreadable = true; }));
+    }
   };
   const failed = request => {
     const row = requests.get(request);
@@ -63,11 +66,12 @@ function observe(page, origin) {
   page.on('requestfailed', failed);
   return {
     settle: () => new Promise(resolve => setTimeout(resolve, observationMs)),
-    stop() {
+    async stop() {
       page.off('request', start);
       page.off('response', answer);
       page.off('requestfailed', failed);
-      return [...requests.values()].map(({ key, ...row }) => row);
+      await Promise.all(decoding);
+      return [...requests.values()];
     },
   };
 }
@@ -90,7 +94,7 @@ function installProbe() {
     }
   }
   let frame;
-  window.topicOpeningProbe = { times, notices };
+  window.topicOpeningProbe = { times, notices, retries: [] };
   document.addEventListener('click', event => {
     if (event.target.closest('#new-message')) times.pencilClick = performance.now();
   }, true);
@@ -103,17 +107,17 @@ function installProbe() {
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
 }
 
-async function signIn(context, page, origin) {
+async function signIn(context, page, origin, viewer) {
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
     protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
     hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
   } });
-  fixtureProcess.stdin.write(JSON.stringify({ operation: 'issue', person: 'alice' }) + '\n');
+  fixtureProcess.stdin.write(JSON.stringify({ operation: 'issue', person: viewer }) + '\n');
   await page.goto((await receive()).value);
   const action = page.locator('#passkey-action');
-  await page.getByRole('heading', { name: 'Make a passkey for Fixture Alice' }).waitFor();
+  await page.getByRole('heading', { name: /^Make a passkey for / }).waitFor();
   await action.click();
   await page.getByRole('heading', { name: 'Your passkey is ready' }).waitFor();
   await action.click();
@@ -133,15 +137,69 @@ async function setVisibility(page, state) {
   }, state);
 }
 
+async function verifyRetryProbe(browser, origin) {
+  const context = await browser.newContext();
+  try {
+    const index = await (await context.request.get(origin)).text();
+    const build = index.match(/\/b\/[a-f0-9]{20}\//)?.[0];
+    assert.ok(build, 'The fixture advertises its browser build.');
+    const page = await context.newPage();
+    const counts = {};
+    await page.route('**/probe-retries', route => route.fulfill({ contentType: 'text/html', body: '<title>Retry probe</title>' }));
+    await page.route('**/api/view', route => {
+      const sample = route.request().postDataJSON().args.sample;
+      counts[sample] = (counts[sample] ?? 0) + 1;
+      const refused = counts[sample] === 1;
+      const code = sample === 'other-refusal' ? 'REQUEST_UNCONFIRMED' : 'SERVER_BUSY';
+      return refused ? route.fulfill({ status: 503, json: { error: { code } } })
+        : route.fulfill({ json: { commit_seq: 1, red: [] } });
+    });
+    await page.goto(origin + '/probe-retries');
+    const capture = observe(page, origin);
+    const result = await page.evaluate(async prefix => {
+      const { Api, repeatBusyRead } = await import(prefix + 'api.mjs');
+      const { HealthLight } = await import(prefix + 'health-light.mjs');
+      const api = new Api('');
+      const retries = [];
+      window.topicOpeningProbe = { retries };
+      const light = new HealthLight({
+        link: document.createElement('a'), read: () => api.view('health_light', { sample: 'independent' }),
+      });
+      const first = await light.load(), second = await light.load();
+      const independent = { first, second, retries: retries.splice(0) };
+      await api.view('health_light', { sample: 'api-loop' }, { whileBusy: () => true });
+      const apiLoop = retries.splice(0);
+      await repeatBusyRead(() => api.view('health_light', { sample: 'read-loop' }), () => true);
+      const readLoop = retries.splice(0);
+      const other = await api.view('health_light', { sample: 'other-refusal' }).catch(error => error.details.error.code);
+      return { independent, apiLoop, readLoop, other, finalRetries: retries };
+    }, build);
+    const requests = await capture.stop();
+    assert.deepEqual(counts, { independent: 2, 'api-loop': 2, 'read-loop': 2, 'other-refusal': 1 });
+    assert.deepEqual(result, {
+      independent: { first: false, second: true, retries: [] }, apiLoop: ['api'], readLoop: ['read'],
+      other: 'REQUEST_UNCONFIRMED', finalRetries: [],
+    });
+    assert.equal(requests.filter(row => row.busy).length, 3);
+    assert.equal(requests.find(row => row.errorCode === 'REQUEST_UNCONFIRMED').busy, false);
+    return { result, counts, requests };
+  } finally {
+    await context.close();
+  }
+}
+
 try {
   const fixture = await receive();
+  evidence.shape = fixture.shape;
   browser = await chromium.launch({ executablePath: AIM_CHROME_FOR_TESTING });
   evidence.chrome = browser.version();
+  evidence.retryProof = await verifyRetryProbe(browser, fixture.local);
+  await saveEvidence();
   for (const [door, origin] of Object.entries({ local: fixture.local, people: fixture.origin })) {
     const context = await browser.newContext({ ignoreHTTPSErrors: door === 'people', viewport: { width: 1280, height: 850 } });
     const page = await context.newPage();
     page.setDefaultTimeout(12_000);
-    if (door === 'people') await signIn(context, page, origin);
+    if (door === 'people') await signIn(context, page, origin, fixture.viewer);
     await page.addInitScript(installProbe);
     for (const [title, topic] of Object.entries(fixture.topics)) {
       for (let repetition = 1; repetition <= 5; repetition++) {
@@ -156,23 +214,29 @@ try {
         times.pencilAfterClick = times.pencil - times.pencilClick;
         assert.ok(times.pencilAfterClick >= 0);
         await capture.settle();
-        const requests = capture.stop();
+        const retries = await page.evaluate(() => window.topicOpeningProbe.retries.slice());
+        const requests = await capture.stop();
         assert.ok(requests.some(row => row.timing?.aim_store > 0), 'The measured opening includes Store timings.');
         if (door === 'people') assert.ok(requests.some(row => row.timing?.aim_session > 0), 'The people listener measured authentication.');
-        evidence.topicOpens.push({ door, title, topic, repetition, times, requests });
+        evidence.topicOpens.push({ door, title, topic, repetition, times, requests, retries });
         await saveEvidence();
       }
     }
     await page.locator('#new-message-close').click();
     for (let repetition = 1; repetition <= 3; repetition++) {
       await setVisibility(page, 'hidden');
-      await page.evaluate(() => window.topicOpeningProbe.notices.clear());
+      await page.evaluate(() => {
+        window.topicOpeningProbe.notices.clear();
+        window.topicOpeningProbe.retries.length = 0;
+      });
       const capture = observe(page, origin);
       await setVisibility(page, 'visible');
       await capture.settle();
-      const requests = capture.stop();
-      const notices = await page.evaluate(() => [...window.topicOpeningProbe.notices]);
-      evidence.tabReturns.push({ door, repetition, requests, notices });
+      const { notices, retries } = await page.evaluate(() => ({
+        notices: [...window.topicOpeningProbe.notices], retries: window.topicOpeningProbe.retries.slice(),
+      }));
+      const requests = await capture.stop();
+      evidence.tabReturns.push({ door, repetition, requests, notices, retries });
       await saveEvidence();
     }
     await context.close();
