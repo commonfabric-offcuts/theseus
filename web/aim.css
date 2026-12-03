@@ -477,6 +477,8 @@ a.pl-title:hover{text-decoration:underline}
 .pl-sep{color:var(--muted);font-size:.75rem}
 .pl-current{margin:.45rem 0 0;font-size:.88rem;overflow-wrap:anywhere}
 .pl-current .muted{display:block;font-size:.8rem;margin-top:.1rem}
+.pl-landing-path{margin:0 0 .55rem 1.9rem;font-size:.82rem;overflow-wrap:anywhere}
+.pl-landing-path p{margin:.2rem 0}
 .pl-history{margin:.4rem 0 0}
 .pl-history summary{cursor:pointer;font-size:.8rem;color:var(--muted);width:max-content;max-width:100%}
 .pl-history ol{margin:.35rem 0 0;padding-left:1.1rem;font-size:.82rem}
@@ -521,7 +523,7 @@ a.pl-title:hover{text-decoration:underline}
 .pl-empty p+p{margin-top:.5rem}
 .pl-banner{margin:0 0 1.2rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}
 .pl-banner strong{display:block}
-@media(max-width:760px){.pl-meta,.pl-desc,.pl-stagebox,.pl-note{margin-left:0}.pl-row .pl-meta{margin-left:0}.pl-item{padding:.75rem .8rem}}
+@media(max-width:760px){.pl-meta,.pl-desc,.pl-stagebox,.pl-landing-path,.pl-note{margin-left:0}.pl-row .pl-meta{margin-left:0}.pl-item{padding:.75rem .8rem}}
 .pl-release-items{list-style:none;padding:0}.pl-release-items li{margin:.15rem 0}.pl-release-items .pl-num{display:inline-block;min-width:1.8rem;color:var(--ink)}
 
 /* Where this came from: the messages an item grew from, as plain linked words. */

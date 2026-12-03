@@ -84,6 +84,57 @@ export function stageLine(stage, now) {
   return { name: stage.name, since: `since ${shownTime(stage.entered_ms, now)}`, soFar: `${duration(now - stage.entered_ms)} so far` };
 }
 
+function landingPathChanged(piece) {
+  const observed = piece.landing_path.observation;
+  if (observed.freeze_revision !== piece.freeze.piece_revision) return 'a new freeze';
+  const before = observed.approval, approval = piece.approval;
+  if (before?.seq !== approval?.seq || before?.at_ms !== approval?.at_ms) {
+    if (!approval) return 'the approval changed';
+    return before ? 'a new approval' : 'the auditor’s approval';
+  }
+  if (observed.piece_revision !== piece.version) return 'a change to the piece';
+  return 'a release went live';
+}
+
+export function landingPathWords(piece, pipeline) {
+  if (!pipeline.ships_in_releases) return null;
+  if (piece.kind === 'release') return piece.freeze?.judged
+    ? { lead: 'Judged landing', stamp: [' · this release pays its own gauntlet.'], lines: [] } : null;
+  if (piece.kind !== 'piece' || !piece.stage) return null;
+  const { freeze, landing_path: reading, approval } = piece;
+  if (!freeze) return { lead: 'Landing path not read yet', lines: [
+    ['Its head isn’t frozen, so there’s nothing exact to read. Next: freeze it.'],
+  ] };
+  if (!reading) return { lead: 'Landing path not read yet', lines: [
+    ['Frozen at ', { code: freeze.head_commit.slice(0, 8) }, ' ', { at: freeze.at_ms },
+      '. Next: make the proposed merge on live, and the landing kit reads it.'],
+  ] };
+  if (reading.needs_checking_again) return { lead: 'Landing path needs reading again', lines: [
+    [`Read as ${reading.path} at `, { at: reading.at_ms },
+      `, before ${landingPathChanged(piece)}. Next: read it again on live.`],
+  ] };
+  const stamp = [' · read ', { at: reading.at_ms }, ' on live ', { code: reading.base_commit.slice(0, 8) }];
+  if (reading.path === 'uncertain') return { lead: 'Landing path uncertain', stamp, lines: [
+    [`The installed guard refused: ${reading.refusal}`],
+    ['It isn’t ordinary until a reading says so. Next: fix what it names, then read it again.'],
+  ] };
+  if (reading.path === 'ordinary') {
+    const remaining = 'the whole Node suite compared with live, then the landing slot.';
+    return { lead: 'Ordinary landing', stamp, lines: [approval
+      ? ['The auditor approved this exact head ', { at: approval.at_ms }, `. Still due: ${remaining}`]
+      : [`Still due: the auditor’s approval of this exact head, then ${remaining}`]] };
+  }
+  const waiters = reading.blocking_waiters;
+  const waiterLinks = listWords(waiters).split(/(\d+)/).map((part, index) => index % 2 ? { item: part } : part);
+  return { lead: 'Judged landing', stamp, lines: [
+    ['It changes guarded paths, so it pays its own gauntlet.'],
+    ...(reading.guarded_paths.length ? [['Guarded paths: ', ...reading.guarded_paths.map((path, i) => [i ? ', ' : '', { code: path }]).flat()]] : []),
+    ...(reading.evidence_required.length ? [[`Evidence it needs: ${reading.evidence_required.join(' · ')}`]] : []),
+    waiters.length ? ['Blocked until ', ...waiterLinks, waiters.length === 1
+      ? ' ships. It’s approved and waiting.' : ' ship. They’re approved and waiting.'] : ['Nothing waiting blocks it.'],
+  ] };
+}
+
 // What past visits say about a stage, or that they are too few (D2).
 export function typicalWords(typical, { size, unitMany = 'items' } = {}) {
   if (!typical) return '';

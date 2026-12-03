@@ -55,6 +55,108 @@ export async function pipelineChecks({ check, page, until, control, view, facts,
   let serial = 0;
   const pipeline = (kind, target, args, more = {}) => control({ method: 'pipeline', operation_id: `pipeline-native-${++serial}`, kind, target, args, ...more });
 
+  await check('pipeline Review shows the current landing path on the board and item record', async () => {
+    const workspace_id = 'landing-path-preview', topic_id = 'landing-path-build', workspace = { workspace_id };
+    await control({ method: 'light_outcome', outcome: workspace_id, title: 'Release pipeline',
+      topic: { id: topic_id, title: 'Show a piece’s landing path during Review' } });
+    const write = (kind, target, args) => pipeline(kind, target, args, workspace);
+    assert.equal((await write('pipeline.configure', workspace, { enabled: true, ships_in_releases: true })).status, 'committed');
+    assert.equal((await write('pipeline.stages_set', workspace, { stages: [
+      { stage_id: 'build', name: 'Build' }, { stage_id: 'review', name: 'Review' }, { stage_id: 'wait', name: 'Wait' },
+    ] })).status, 'committed');
+    const add = title => write('pipeline.item_add', workspace, { title, section: 'now', size: 'small', sources: [{ note: 'Landing path preview' }] });
+    const { result: { number } } = await add('Show a piece’s landing path during Review');
+    const { result: { number: blocker } } = await add('Deploy admission repair');
+    const blockerTopic = 'landing-path-approved-waiter';
+    await control({ method: 'light_outcome', outcome: workspace_id, exists: true,
+      topic: { id: blockerTopic, title: 'Deploy admission repair' } });
+    const { result: { piece_id } } = await write('pipeline.piece_start', workspace, { numbers: [number], topic_id, stage_id: 'build' });
+    const target = { piece_id };
+    const { result: { piece_id: blockerPiece } } = await write('pipeline.piece_start', workspace,
+      { numbers: [blocker], topic_id: blockerTopic, stage_id: 'build' });
+    const enter = async (stage_id, left_outcome) => assert.equal((await write('pipeline.stage_enter', target, { stage_id, left_outcome })).status, 'committed');
+    const base_commit = 'a'.repeat(40), candidate_commit = 'b'.repeat(40);
+    await control({ method: 'targets', kind: 'release', operation_id: 'pipeline-landing-path-live', record: { release: 284, commit: base_commit, items: [],
+      source: 'backfill', deployed_at: new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00') } });
+    const waiter = { piece_id: blockerPiece };
+    assert.equal((await write('pipeline.freeze', waiter, { base_commit, head_commit: 'c'.repeat(40), files: ['tools/deploy.py'] })).status, 'committed');
+    assert.equal((await write('pipeline.stage_enter', waiter, { stage_id: 'review', left_outcome: 'passed' })).status, 'committed');
+    assert.equal((await write('pipeline.stage_enter', waiter, { stage_id: 'wait', left_outcome: 'approved' })).status, 'committed');
+    const guardedPath = 'tools/landing/long-directory-name-to-check-wrapping-on-phones/gauntlet_admission.py';
+    const saveReading = async (path, extra = {}) => {
+      const { observation } = await view('pipeline_landing_path', target);
+      const result = await write('pipeline.landing_path_record', target, { path, base_commit, candidate_commit,
+        refusal: null, guarded_paths: [], evidence_required: [], blocking_waiters: [], observation, ...extra });
+      assert.equal(result.status, 'committed');
+    };
+    const board = await open('pipeline-landing-board', `/?pipeline=${workspace_id}`);
+    const detail = await open('pipeline-landing-record', `/?pipeline=${workspace_id}&item=${number}`, 'phone', 'dark');
+    await ready(board);
+    await ready(detail);
+    const panel = `:is([data-key="piece:${piece_id}"], section[aria-label="Stages"]) .pl-landing-path`;
+    const picture = async (page, name) => {
+      await page.evaluate(`document.querySelector('${panel}').scrollIntoView({block:'center'})`);
+      await shot(page, name);
+    };
+    const shows = async expected => {
+      for (const [surface, visible] of [['board', board], ['item record', detail]]) {
+        await visible.send('Page.bringToFront');
+        await until(() => visible.evaluate(`document.querySelector('${panel}')?.textContent.includes(${JSON.stringify(expected)})`),
+          `${surface} shows ${expected}`);
+      }
+    };
+    await enter('review', 'passed');
+    await shows('Next: freeze it.');
+    await picture(board, 'landing-path-unfrozen');
+    assert.equal((await write('pipeline.freeze', target, { base_commit, head_commit: candidate_commit, files: [guardedPath] })).status, 'committed');
+    await shows('Frozen at bbbbbbbb');
+    await picture(board, 'landing-path-unread');
+    await saveReading('ordinary');
+    await shows('Ordinary landing');
+    for (const visible of [board, detail]) {
+      const shown = await visible.evaluate(`document.querySelector('${panel}').textContent`);
+      assert.ok(shown.includes('Still due: the auditor’s approval of this exact head, then the whole Node suite compared with live, then the landing slot.'));
+      assert.equal(await visible.evaluate(`document.querySelectorAll('${panel}').length`), 1, 'Review has one landing path');
+    }
+    await picture(board, 'landing-path-ordinary');
+    await enter('wait', 'approved');
+    await enter('review', 'passed');
+    await shows('before the auditor’s approval');
+    assert.ok(!(await board.evaluate(`document.querySelector('${panel}').textContent`)).includes('Still due'), 'stale reading does not show the old steps');
+    await picture(board, 'landing-path-stale');
+    await saveReading('ordinary');
+    await shows('Ordinary landing');
+    const approved = await board.evaluate(`document.querySelector('${panel}').textContent`);
+    assert.ok(approved.includes('The auditor approved this exact head'));
+    assert.ok(approved.includes('Still due: the whole Node suite compared with live, then the landing slot.'), 'the same already approved head has two steps left');
+    await picture(board, 'landing-path-ordinary-approved');
+    await saveReading('judged', { guarded_paths: [guardedPath], evidence_required: ['Hosted Checks', 'Protected Verdict'],
+      blocking_waiters: [blocker] });
+    await shows('Judged landing');
+    for (const visible of [board, detail]) {
+      const shown = await visible.evaluate(`(()=>{const e=document.querySelector('${panel}'), link=e.querySelector('a');
+        return {words:e.textContent, href:link?.getAttribute('href'), fits:e.scrollWidth<=e.clientWidth};})()`);
+      for (const word of [guardedPath, 'Hosted Checks · Protected Verdict', `Blocked until ${blocker} ships. It’s approved and waiting.`]) assert.ok(shown.words.includes(word), word);
+      assert.equal(shown.href, `?pipeline=${workspace_id}&item=${blocker}`);
+      assert.equal(shown.fits, true, 'long guard paths wrap at the available width');
+    }
+    await picture(detail, 'landing-path-judged-phone');
+    await picture(board, 'landing-path-judged');
+    await saveReading('judged', { guarded_paths: [guardedPath], evidence_required: ['Hosted Checks', 'Protected Verdict'] });
+    await shows('Nothing waiting blocks it.');
+    const refusal = 'The guard could not read <candidate> & its base.';
+    await saveReading('uncertain', { refusal });
+    await shows(refusal);
+    const uncertain = await board.evaluate(`document.querySelector('${panel}').textContent`);
+    assert.ok(uncertain.includes('Landing path uncertain'));
+    assert.ok(!uncertain.includes('Judged landing') && !uncertain.includes('Ordinary landing'));
+    await picture(board, 'landing-path-uncertain');
+    for (const visible of [board, detail]) {
+      assert.deepEqual(visible.errors, []);
+      await visible.close();
+    }
+  });
+
   await check('pipeline turning it on is one tap from the outcome page, and one line and Return adds an item whose words and size are set in place', async () => {
     const o = await open('pipeline-outcome-off', '/?workspace=w1');
     const line = await until(() => o.evaluate(`(()=>{const l=document.getElementById('pipeline-line');return l&&!l.hidden&&l.getClientRects().length>0&&l.textContent})()`), 'the outcome page offers Turn on');

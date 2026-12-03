@@ -13,7 +13,7 @@ import { clock, datedTime, shownTime } from './times.mjs';
 import { workNote } from './topic-state.mjs';
 import { glyph as menuGlyph } from './glyphs.mjs';
 import {
-  BUSY_WORDS, EMPTY_WORDS, SIZE_WORDS, checkPipeline, duration, eventRuns, factBoxes, gatheringWords, glyphWords, heldWords, historyLine, listWords, missedWords,
+  BUSY_WORDS, EMPTY_WORDS, SIZE_WORDS, checkPipeline, duration, eventRuns, factBoxes, gatheringWords, glyphWords, heldWords, historyLine, landingPathWords, listWords, missedWords,
   pieceTopicWords, placedWords, raisedWords, sentenceName, sourceRuns, stageLine, typicalCell, typicalWords, waitingWords, waitsWords,
 } from './pipeline-words.mjs';
 
@@ -38,8 +38,20 @@ function el(tag, attrs, ...kids) {
   return node;
 }
 const time = (ms, now) => el('time', { datetime: new Date(ms).toISOString(), title: datedTime(ms), 'data-ms': String(ms), text: shownTime(ms, now) });
-const judgedNote = piece => piece.freeze?.judged === true
-  ? el('p', { class: 'pl-meta pl-judged', role: 'note', text: 'Judged · this change pays its own gauntlet' }) : null;
+
+function landingPath(piece, pipeline, workspace, now) {
+  const words = landingPathWords(piece, pipeline);
+  if (!words) return null;
+  const parts = line => line.map(run => {
+    if (typeof run === 'string') return run;
+    if ('at' in run) return time(run.at, now);
+    if ('code' in run) return el('code', { text: run.code });
+    return el('a', { href: pipelineHref(workspace, run.item), text: run.item, 'aria-label': `Item ${run.item}` });
+  });
+  return el('div', { class: 'pl-landing-path' },
+    el('p', {}, el('strong', { text: words.lead }), words.stamp ? el('span', { class: 'muted' }, parts(words.stamp)) : null),
+    ...words.lines.map(line => el('p', { class: 'muted' }, parts(line))));
+}
 
 // A person or agent as the page names them: "you" in black, an agent in its colour.
 function who(id, reader) {
@@ -214,7 +226,7 @@ export class PipelinePage {
     if (answer.release_piece) {
       const piece = answer.release_piece;
       page.push(section('Next release', null, el('article', { class: 'pl-item', 'aria-label': `Release ${piece.release_number}`, 'data-key': `piece:${piece.id}` },
-        judgedNote(piece),
+        landingPath(piece, pipeline, this.workspace, now),
         el('div', { class: 'pl-head' }, glyph('building'), el('span', { class: 'pl-title', text: `Release ${piece.release_number}, being put together` })),
         el('p', { class: 'pl-meta', text: `${piece.items.length} item${piece.items.length === 1 ? '' : 's'}, combined from their approved pieces:` }),
         el('ul', { class: 'pl-meta pl-release-items' }, ...piece.items.map(number => el('li', {}, el('span', { class: 'pl-num', text: String(number) }), ' ',
@@ -260,7 +272,8 @@ export class PipelinePage {
   }
 
   pieceCard(piece, byNumber, pipeline, now, first) {
-    const card = el('article', { class: 'pl-item', 'data-key': `piece:${piece.id}`, 'aria-label': `Item${piece.items.length > 1 ? 's' : ''} ${listWords(piece.items)}` }, judgedNote(piece));
+    const card = el('article', { class: 'pl-item', 'data-key': `piece:${piece.id}`, 'aria-label': `Item${piece.items.length > 1 ? 's' : ''} ${listWords(piece.items)}` },
+      landingPath(piece, pipeline, this.workspace, now));
     piece.items.forEach((number, index) => {
       const known = byNumber.get(number);
       const item = known ?? { number, title: piece.titles?.[String(number)] ?? '', glyph: 'building', sources: null, raised_by: null, raised_note: '', size: null, asks: [] };
@@ -1015,6 +1028,7 @@ export class PipelinePage {
     if (gathering) page.push(el('p', { class: 'pl-origin pl-maturing' }, gathering.lead, gathering.link ?? '', gathering.mine ? ' (you)' : '', gathering.after));
     if (item.pieces?.length) {
       page.push(section('Stages', null, ...item.pieces.map(piece => el('div', { class: 'pl-item' },
+        landingPath(piece, pipeline, this.workspace, now),
         piece.topic ? el('p', { class: 'pl-meta' }, 'Topic: ', el('a', { href: topicHref(piece.topic.id), text: piece.topic.title })) : null,
         piece.stage ? this.stageBox(piece, pipeline, now, true)
           : el('ol', { class: 'pl-history-list' }, ...piece.stages_so_far.map(entry => el('li', { text: historyLine(entry, now) })))))));

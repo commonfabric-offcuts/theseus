@@ -30,12 +30,12 @@ for (const [state, pages] of Object.entries(records)) {
     const owner = pages.now.release_piece ?? pages.now.pieces[0];
     const card = all(host).find(node => node['data-key'] === `piece:${owner.id}`);
     assert.ok(card, 'the real page paints the source or release owner');
-    const notes = all(card).filter(node => node.className?.split(' ').includes('pl-judged'));
-    assert.equal(notes.length, owner.freeze?.judged === true ? 1 : 0);
-    if (notes.length) {
-      assert.equal(notes[0].role, 'note');
-      assert.match(notes[0].text, /Judged/);
-    }
+    const notes = all(card).filter(node => node.className?.split(' ').includes('pl-landing-path'));
+    assert.equal(notes.length, owner.kind === 'piece' || owner.freeze?.judged === true ? 1 : 0);
+    if (owner.kind === 'piece') {
+      assert.match(notes[0].text, /Landing path not read yet/);
+      assert.match(notes[0].text, owner.freeze ? /Frozen at bbbbbbbb/ : /Next: freeze it/);
+    } else if (notes.length) assert.match(notes[0].text, /Judged landing · this release pays its own gauntlet/);
     if (pages.now.release_piece) {
       assert.equal(card['aria-label'], `Release ${owner.release_number}`);
       assert.ok(card.text.includes('Synthetic work 0'));

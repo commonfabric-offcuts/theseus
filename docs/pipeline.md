@@ -595,6 +595,14 @@ reading has `needs_checking_again: true` if its piece revision, freeze
 revision, approval, or recorded release count changed. The saved
 reading is descriptive. The installed guard governs landing.
 
+The landing path appears at the top of active item pieces in a release
+pipeline and on their item records. An ordinary path shows the remaining
+approval, Node comparison and landing slot. A judged path names the
+guarded paths, required evidence and any blocking items. An unfrozen
+piece points to its freeze. Missing and stale readings ask for another
+check, and an uncertain reading keeps the guard’s reason in view. The
+Next release card continues to show when the combined release is judged.
+
 A source is `{message_id}`, `{message_seq}` (a message by its number,
 as people say it), `{memory_item_id}` or `{note}`; never an agent's whisper
 (`WHISPER_STAYS_PRIVATE`). A person's whisper may be one, named by either of
