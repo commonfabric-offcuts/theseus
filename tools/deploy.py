@@ -45,6 +45,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
+from aim_next import passkey_helper
+from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
@@ -69,6 +71,26 @@ class Refused(Exception):
 def require(condition, reason):
     if not condition:
         raise Refused(reason)
+
+
+def check_passkey_helper(config, sha, evidence):
+    git = ["git", "-C", str(config.live)]
+    paths = [str(path) for path in (passkey_helper.HELPER_RELATIVE, passkey_helper.LOCK_RELATIVE)]
+    tree = run(git + ["ls-tree", sha, "--", *paths])
+    require(tree.returncode == 0, "the candidate passkey files could not be read")
+    if not tree.stdout.strip() and not any((config.live / path).exists() for path in paths):
+        return  # A selected release before the helper was introduced.
+    files = {line.split("\t", 1)[1] for line in tree.stdout.splitlines() if line.startswith(("100644 blob ", "100755 blob "))}
+    require(files == set(paths), "the candidate passkey helper or pin is missing")
+    lock = run(git + ["show", f"{sha}:{passkey_helper.LOCK_RELATIVE}"])
+    require(lock.returncode == 0, "the candidate passkey pin could not be read")
+    try:
+        interpreter = passkey_helper.helper_python(read_binding(config.server_profile).db_path)
+    except ProfileError:
+        raise Refused("the passkey helper needs a readable server profile") from None
+    status = passkey_helper.probe_environment(interpreter, lock.stdout)
+    record(evidence, "02-passkey-helper", status)
+    require(status["status"] == "ready", "the passkey helper is %s; install its pinned environment first" % status["status"])
 
 
 def load_config(path):
@@ -965,6 +987,7 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                                     "latest_recorded": latest and latest["release"], "restart_of": restart_of})
     this = "release %d" % planned["release"] if planned else "the restart of %s" % (
         "release %d" % restart_of if restart_of else sha[:12])
+    check_passkey_helper(config, sha, evidence)
     if dry:
         return
     if view is not None:
