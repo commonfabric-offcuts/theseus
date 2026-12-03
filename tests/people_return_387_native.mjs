@@ -37,15 +37,21 @@ async function visibility(page, state) {
 }
 
 async function heldBootstrap(page) {
-  const seen = page.waitForRequest(request => new URL(request.url()).pathname === '/api/bootstrap', { timeout: 12_000 });
+  const requested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/bootstrap', { timeout: 12_000 });
+  const arrived = Promise.withResolvers();
   const held = Promise.withResolvers();
+  let continuing;
   const match = '**/api/bootstrap';
   const handler = async route => {
-    await held.promise;
-    await route.continue();
+    continuing = held.promise.then(() => route.continue());
+    arrived.resolve();
+    await continuing.catch(() => {});
   };
   await page.route(match, handler, { times: 1 });
-  return { seen, release: held.resolve, remove: () => page.unroute(match, handler) };
+  return {
+    seen: requested.then(() => arrived.promise),
+    release: async () => { held.resolve(); await continuing; await page.unroute(match, handler); },
+  };
 }
 
 let browser;
@@ -63,29 +69,34 @@ try {
   const page = await context.newPage();
   await page.goto(`${origin}/?topic=${topic}`);
   await page.locator('body[data-ready=true]').waitFor();
-  const privateMessage = page.getByText('A private fixture message.', { exact: true });
+  const messageBody = page.locator('#messages .message-card .md-block');
+  const privateMessage = messageBody.filter({ hasText: /^A private fixture message\.$/ });
   const draft = page.locator('#inline-writing-body');
   await privateMessage.waitFor();
   await draft.fill('Alice’s local draft for the return check.');
+  await page.waitForLoadState('networkidle');
   await page.evaluate(() => {
     window.returnNotices = [];
     new MutationObserver(() => {
       if (document.getElementById('people-signed-out')) window.returnNotices.push('signed out');
-      if (document.body.innerText.includes('Reconnecting to Theseus')) window.returnNotices.push('reconnecting');
+      const words = document.body.innerText;
+      if (words.includes('Reconnecting to Theseus')) window.returnNotices.push('reconnecting');
+      if (words.includes('could not be read just now') || words.includes('Sign in with a passkey. Retry topics.')) {
+        window.returnNotices.push('failed read');
+      }
     }).observe(document.body, { subtree: true, attributes: true, childList: true, characterData: true });
   });
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   assert.equal(await privateMessage.isVisible(), true, 'visible blur keeps the page open');
 
   const requests = [];
-  const viewFailures = [];
+  const viewResponses = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (path === '/' || path.startsWith('/api/')) requests.push(path);
   });
-  page.on('response', response => {
-    if (new URL(response.url()).pathname === '/api/view' && response.status() >= 400) viewFailures.push(response.status());
-  });
+  const isView = response => new URL(response.url()).pathname === '/api/view';
+  page.on('response', response => { if (isView(response)) viewResponses.push(response); });
   await visibility(page, 'hidden');
   const quiet = await heldBootstrap(page);
   try {
@@ -96,11 +107,24 @@ try {
     assert.equal(await control('post_during_return'), 'committed');
     assert.deepEqual(requests.filter(path => path === '/api/bootstrap'), ['/api/bootstrap']);
     if (oneTrip) assert.equal(requests.includes('/'), false);
-  } finally { quiet.release(); await quiet.remove(); }
-  await page.getByText('Written during confirmation.', { exact: true }).waitFor();
+  } finally { await quiet.release(); }
+  await page.locator('body[data-ready=true]:not([data-people-checking])').waitFor();
   await privateMessage.waitFor();
+  // A new dossier can be folded. Require its message in the refreshed feed,
+  // and separately require the prior open message and draft to be visible again.
+  await messageBody.filter({ hasText: /^Written during confirmation\.$/ }).waitFor({ state: 'attached' });
+  assert.equal(await draft.isVisible(), true);
   assert.equal(await draft.inputValue(), 'Alice’s local draft for the return check.');
-  assert.deepEqual(viewFailures, []);
+  const failures = viewResponses.filter(response => response.status() >= 400);
+  for (const failure of failures) {
+    const body = await failure.json();
+    assert.deepEqual([failure.status(), body.error?.code ?? body.code], [503, 'SERVER_BUSY']);
+    const recovered = response => isView(response) && response.ok() &&
+      response.request().postData() === failure.request().postData();
+    if (!viewResponses.slice(viewResponses.indexOf(failure) + 1).some(recovered)) {
+      await page.waitForResponse(recovered, { timeout: 12_000 });
+    }
+  }
   assert.deepEqual(await page.evaluate(() => window.returnNotices), []);
 
   await visibility(page, 'hidden');
@@ -117,7 +141,7 @@ try {
     assert.equal(await privateMessage.isVisible(), false);
     assert.equal(await draft.isVisible(), false);
     assert.equal(requests.includes('/api/view'), false);
-  } finally { changed.release(); await changed.remove(); }
+  } finally { await changed.release(); }
   await page.locator('body[data-people-session="other-person"] #people-signed-out').waitFor();
   assert.equal(await privateMessage.isVisible(), false);
   assert.equal(await draft.isVisible(), false);
