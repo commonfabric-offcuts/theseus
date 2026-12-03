@@ -1,6 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
+import io
 
 from reader_fixture import ReaderCase
+import test_media as media_fixtures
 
 
 class VisibleReplyCase(ReaderCase):
@@ -72,6 +74,24 @@ class VisibleReplyCase(ReaderCase):
         self.committed(self.command("message.unsend", target={"message_id": sent["message_id"]}))
         stale = self.preparation("phone", "Phone reply")
         self.rejected(self.store.command("owner", stale), "REPLY_ALREADY_PREPARED")
+
+    def test_stale_editor_cannot_duplicate_a_reply_with_the_same_ready_attachment(self):
+        data = b"A shared attachment"
+        publish = media_fixtures.MediaCase.begin(self, "shared-file", data)
+        self.committed(self.store.publish_media("owner", publish, io.BytesIO(data)))
+        first = self.preparation("desktop", "Words on both devices")
+        first["args"]["visible_reply"]["attachments"] = [{"id": "shared-file"}]
+        previous = self.committed(self.store.command("owner", first))
+        self.committed(self.command("message.send", {"submission_id": previous["submission_id"]},
+                                    target={"topic_id": "t1"}, op=previous["send_operation_id"]))
+
+        stale = self.preparation("phone", "Words on both devices")
+        stale["args"]["visible_reply"]["attachments"] = [{"id": "shared-file"}]
+        self.rejected(self.store.command("owner", stale), "REPLY_ALREADY_PREPARED")
+        invalid = self.preparation("invalid", "Distinct phone words")
+        invalid["args"]["visible_reply"]["attachments"] = [{"id": "shared-file", "name": "wrong.txt"}]
+        self.rejected(self.store.command("owner", invalid), "INVALID_ARGUMENT")
+        self.assertEqual(self.sql("SELECT count(*) FROM messages WHERE reply_to=?", (self.opening["id"],)), [(1,)])
 
     def test_discarded_writing_is_kept_privately_and_idempotently(self):
         self.committed(self.save_draft("desktop", self.opening, "t1", "Saved on the desktop"))

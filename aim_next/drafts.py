@@ -52,6 +52,10 @@ def _distinct_reply(writing, *versions):
     return any(current) and all(current != contents(version) for version in versions if version is not None)
 
 
+def _reply_attachment_ids(writing):
+    return dict(writing, attachments=[ref["id"] for ref in writing.get("attachments", [])])
+
+
 def _source_key(ref):
     if not isinstance(ref, dict):
         raise Refusal("INVALID_ARGUMENT", "A source reference is required")
@@ -240,11 +244,11 @@ class Drafts:
         visible = "reply_through" in envelope["expected"]
         if visible != ("visible_reply" in args):
             raise Refusal("INVALID_ARGUMENT", "Visible reply writing needs its source's submission sequence")
-        discarded = None
+        discarded = previous_reply = None
         if visible:
             if act is not None or self._actor(db, actor)["kind"] != "human":
                 raise Refusal("FORBIDDEN", "Visible reply preparation belongs to the person sending")
-            row, snapshot, discarded, reply_through = self._prepare_visible_reply(db, actor, envelope)
+            row, snapshot, discarded, reply_through, previous_reply = self._prepare_visible_reply(db, actor, envelope)
         else:
             row = db.execute("SELECT * FROM drafts WHERE id=? AND actor_id=?", (args["draft_id"], writer)).fetchone()
             if not row:
@@ -286,6 +290,10 @@ class Drafts:
             whispers.check_publish(db, actor, snapshot, parent)
             reply_passages.validate(self, db, writer, snapshot)
         snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
+        if previous_reply is not None and not _distinct_reply(
+                _reply_attachment_ids(snapshot), _reply_attachment_ids(previous_reply)):
+            raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
+                          {"reply_through": reply_through})
         submission_id = _identifier(args.get("submission_id"), "submission_id")
         send_op = _identifier(args.get("send_operation_id"), "send_operation_id")
         if db.execute("SELECT 1 FROM submissions WHERE actor_id=? AND id=?", (writer, submission_id)).fetchone():
@@ -355,6 +363,7 @@ class Drafts:
             raise Refusal("INVALID_REPLY", "The reply must name its source message")
         if not (snapshot["body"].strip() or snapshot["attachments"]):
             raise Refusal("EMPTY_WRITING", "Write a reply before sending")
+        previous_reply = None
         if through != expected["reply_through"]:
             # A device can still show the preceding editor after its peer
             # sent. A distinct Send can follow that completed cycle once.
@@ -370,9 +379,10 @@ class Drafts:
                 (through, actor, source_key, topic_id, authority["authority_id"], authority["authority_epoch"],
                  expected["reply_through"]),
             ).fetchone()
-            if previous is None or not _distinct_reply(snapshot, json.loads(previous["snapshot"])):
+            if previous is None:
                 raise Refusal("REPLY_ALREADY_PREPARED", "Another device already prepared this open reply",
                               {"reply_through": through})
+            previous_reply = json.loads(previous["snapshot"])
         row = db.execute("SELECT * FROM drafts WHERE actor_id=? AND source_key=? AND topic_id=?",
                          (actor, source_key, topic_id)).fetchone()
         discarded = None
@@ -387,7 +397,7 @@ class Drafts:
             prior = self._as_shown(db, actor, topic_id, json.loads(row["payload"]))
             if _distinct_reply(prior, snapshot):
                 discarded = prior
-        return row, snapshot, discarded, through
+        return row, snapshot, discarded, through, previous_reply
 
     def _submission(self, db, actor, submission_id, unconfirmed=False):
         _identifier(submission_id, "submission_id")
