@@ -173,6 +173,15 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
+    if '--record-landing-path' in sys.argv:
+        reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
+                                  'record', PIECE, pre, '--repo', str(WT),
+                                  *(arg for number in ITEMS for arg in ('--item', str(number)))],
+                                 capture_output=True, text=True)
+        save('LANDING-PATH-READING.json', {'candidate':pre,'exit':reading.returncode,
+                                           'stdout':reading.stdout,'stderr':reading.stderr})
+        if reading.returncode:
+            print('LANDING PATH', reading.stderr.strip(), flush=True)
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
     if KIND == 'judged-first':
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)

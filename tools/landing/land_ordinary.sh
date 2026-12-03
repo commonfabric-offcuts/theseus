@@ -32,7 +32,7 @@ A=$(attempt "$F" "$W" "$LIVE") || { echo "STOP: cannot open a receipts folder un
 echo "receipts: $A"
 # The preflight reads the installed guard's file policy and the release record without merging; run once here so a
 # refusal there costs seconds, not the whole suite, and again after the suite against what is then live.
-step "$A" preflight-early "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --check-detachment; RC=$?
+step "$A" preflight-early "PREFLIGHT OK" /usr/bin/python3 -I "$K/land.py" "$F" --preflight --check-detachment --record-landing-path; RC=$?
 tail -3 "$A/preflight-early.out" 2>/dev/null
 [ "$RC" = 0 ] || { phases "$A" $PHASES; seal "$A"; exit 4; }
 mkdir -p "$A/node-suite-tap"

@@ -68,6 +68,6 @@ else:
 PY
 [ $? -eq 0 ] || { echo "NOT CARRIED: $ITEM's SPEC or merge body refused above; the carry $NEW is pushed to $BR"; exit 3; }
 echo "CARRIED $ITEM $(date '+%-I:%M %p'): $NEW on $BR"
-/usr/bin/python3 -I "$K/land.py" "$F" --preflight > "$F/carry-preflight.out" 2>&1; PRE=$?
+/usr/bin/python3 -I "$K/land.py" "$F" --preflight --record-landing-path > "$F/carry-preflight.out" 2>&1; PRE=$?
 /usr/bin/grep -E "^(PREFLIGHT OK|STOP|AssertionError|RUNNER POLICY)" "$F/carry-preflight.out" | head -3
 [ "$PRE" = 0 ] && /usr/bin/grep -q "^PREFLIGHT OK" "$F/carry-preflight.out" || { echo "STOP: carried, but the preflight refused (exit $PRE); see $F/carry-preflight.out"; exit 5; }

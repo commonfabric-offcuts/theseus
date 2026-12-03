@@ -157,6 +157,20 @@ Verdict. The lookahead report uses the pipeline as observed now. At landing,
 use the current live predecessor and run the existing final landing checks
 with completed evidence and current approvals.
 
+To save the reading with a piece, use the landing kit's
+`landing_path_reading.py record PIECE PROPOSED_MERGE --repo CARRY_CHECKOUT --item ITEM`
+in the landing seat's configured environment. It reads the piece's observation,
+runs `admission_preflight.py` with the selected installed guard, and records that
+report on the same observation. A refused report is saved as uncertain with its
+reason. The writer keeps the request and receipt with the landing work so a
+lost answer can be reconciled by operation ID.
+
+After a release, publication rereads the proposals still visible on piece
+records against live. If a proposal names the earlier predecessor, the
+preflight reports the refused premise. Record a new proposed merge when its
+carry is ready. The reading is descriptive and the landing guard still governs
+admission.
+
 ## When the machine stops
 
 The machine retries GitHub reads that hit HTTP 502, HTTP 504, or a connection
