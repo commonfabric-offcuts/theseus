@@ -7,9 +7,11 @@ and the reader's order key. They stay outside the feed's message runs.
 Archived follows Links and scrolls with the rail, retaining its Grid and
 List views. On a phone the same shelf appears in Pipeline & pages.
 
-Read Archive candidates through the existing reader-act index. The query
-sorts the reader's Archive records by the same star tier and dossier order
-as the shelf. A stable cursor carries that tier, key, tie and root sequence.
+Read Archive candidates through the existing reader-act index. In a topic
+with Open dossiers, archived dossiers with a personal star stay in that list.
+Those roots are excluded before selecting a page of Archived candidates.
+The query sorts by dossier order. A stable cursor carries the existing star
+tier, key, tie and root sequence.
 Within a visit a just-archived dossier can still go first in its tier for
 the existing shelf animation. A continuation can be present on a page
 with few or zero visible results when older Archive records still exist.

@@ -265,14 +265,23 @@ export function setLevel(state, stack, level, { save = false } = {}) {
 // put aside or not, and hidden agent coordination stays hidden (aim.css,
 // stack-look.css).
 const archivedStarred = (state, stack) => state.starred?.has(dossierOf(stack)) === true;
+const keptInOpenDossiers = (state, stack) => state.keepArchivedStarred &&
+  state.below.has(stack.id) && archivedStarred(state, stack);
 const coordinationRevealed = (state, stack) => [stack.head, ...stack.replies].some(item => state.coordinationHere.has(item.id) || item.yours?.note === true);
 export function shownView(state) {
   // shelved: the archive shelf is drawn beside the page, holding what More would show, so More does not open the feed.
   const only = state.only ?? null, shelved = Boolean(state.shelved), asideShown = Boolean(state.moreOpen && !shelved || only);
   return { below: stack => state.below.has(stack.id), archivedStarred: stack => archivedStarred(state, stack), only, asideShown, shelved,
-    hidden: stack => (state.below.has(stack.id) && !asideShown) || (!state.showCoordination && state.coordination.has(stack.id) && !coordinationRevealed(state, stack)) };
+    hidden: stack => keptInOpenDossiers(state, stack) || (state.below.has(stack.id) && !asideShown) ||
+      (!state.showCoordination && state.coordination.has(stack.id) && !coordinationRevealed(state, stack)) };
 }
 export const shownStacks = state => shownOrder(state.stacks, shownView(state));
+function archiveRows(state) {
+  return state.stacks
+    .filter(stack => state.below.has(stack.id) && !keptInOpenDossiers(state, stack) &&
+      (state.showCoordination || !state.coordination.has(stack.id)))
+    .map(stack => ({ stack, section: state.sections.get(stack.id), starred: archivedStarred(state, stack) }));
+}
 // Whether the page draws message id, by its one view: its stack on show
 // (shownView, which a dossier a link drew where it sits is), and in it, under
 // Only new, the New items alone, else its head and the replies its level
@@ -1383,9 +1392,7 @@ export function repaintStackReading(list, ids, messages) {
   if (!ready.length) return true;
   const coordinationNews = state.stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
   state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
-  if (ready.some(({ stack }) => state.below.has(stack.id))) state.on?.archived?.(state.stacks
-    .filter(stack => state.below.has(stack.id) && (state.showCoordination || !state.coordination.has(stack.id)))
-    .map(stack => ({ stack, section: state.sections.get(stack.id), starred: archivedStarred(state, stack) })));
+  if (ready.some(({ stack }) => state.below.has(stack.id))) state.on?.archived?.(archiveRows(state));
   for (const [box, position] of state.scrolled) {
     if (!list.contains(box)) { state.scrolled.delete(box); continue; }
     if (!moved.some(node => node.contains(box))) continue;
@@ -1399,7 +1406,7 @@ export function repaintStackReading(list, ids, messages) {
 export function arrangeStacks(list, messages, options = {}) {
   const { keep = () => false, unread = () => false, quiet = () => false, viewer = null, nameOf = id => id, colorOf = () => null, on = null, home = null, coordinationHost = null, doc = list.ownerDocument } = options;
   const state = stackState(list);
-  Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf,
+  Object.assign(state, { viewer, colorOf, actorName: options.actorName ?? nameOf, keepArchivedStarred: options.keepArchivedStarred,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
   const active = list.contains(doc.activeElement) ? doc.activeElement : null;
@@ -1460,7 +1467,6 @@ export function arrangeStacks(list, messages, options = {}) {
     if (before && (before.root !== next.root || before.revision !== next.revision || before.level !== next.level)) state.levels.delete(stack.id);
     state.savedLevels.set(stack.id, next);
   }
-  // The dossiers whose title bar shows the reader's star, and which Archive refuses (item 635).
   // The inline-composer owner marks its open cards. This is a local reading
   // hold, not a Core preference: a remote collapse cannot hide active writing.
   state.writing = new Set(loaded.filter(item => cardIn(byId.get(item.id))?.getAttribute('data-card-reply') != null).map(item => item.id));
@@ -1471,7 +1477,7 @@ export function arrangeStacks(list, messages, options = {}) {
   list.dataset.showCoordination = String(state.showCoordination);
   const coordinationNews = stacks.some(stack => state.coordination.has(stack.id) && [stack.head, ...stack.replies].some(unread));
   state.on?.coordinationCount?.(state.coordination.size, coordinationNews);
-  const top = [...waiting, ...trashed, ...withdrawn.values()], archived = [], live = new Set(), moved = [], context = { state, messages, keep, unread, nameOf, colorOf, doc, moved };
+  const top = [...waiting, ...trashed, ...withdrawn.values()], archived = [], kept = new Set(), live = new Set(), moved = [], context = { state, messages, keep, unread, nameOf, colorOf, doc, moved };
   state.below = new Set();
   for (const stack of stacks) {
     const head = byId.get(stack.id);
@@ -1484,7 +1490,9 @@ export function arrangeStacks(list, messages, options = {}) {
     const section = state.sections.get(stack.id);
     paintStack(section, stack, byId, context);
     section.dataset.coordinationRevealed = String(coordinationRevealed(state, stack));
-    if (below) archived.push(stack); else top.push(section);
+    if (keptInOpenDossiers(state, stack)) kept.add(section);
+    else if (below) archived.push(stack);
+    else top.push(section);
   }
   const aside = archiveOrder(archived, stack => archivedStarred(state, stack)).map(stack => state.sections.get(stack.id));
   // More counts the dossiers it would show: with Show agent coordination off,
@@ -1511,7 +1519,7 @@ export function arrangeStacks(list, messages, options = {}) {
     if (coordinationHost) state.controls.append(coordinationHost);
     top.push(state.controls);
   } else state.controls?.remove();
-  top.push(...aside);
+  top.push(...aside, ...kept);
   // Entries the page has that Core's messages do not name stay where they are,
   // and so does anything else that is not a dossier, More or the composer at
   // rest (a line, or what holds the composer's place while it is up).
@@ -1519,7 +1527,7 @@ export function arrangeStacks(list, messages, options = {}) {
   for (const [id, section] of state.sections) if (!live.has(id)) { section.remove(); state.sections.delete(id); }
   // The archive shelf: the dossiers below More, in their order, for the right rail's foot; after reconcile, so the
   // sections it reads its replicas' look from are on the page.
-  state.on?.archived?.(stacks.filter(stack => state.below.has(stack.id) && (state.showCoordination || !state.coordination.has(stack.id))).map(stack => ({ stack, section: state.sections.get(stack.id), starred: archivedStarred(state, stack) })));
+  state.on?.archived?.(archiveRows(state));
   for (const entry of byId.values()) if (entry.parentElement === list) entry.hidden = false;
   // Only a stack's head carries its row: a message that headed one before a
   // join, or before its replies went, is a card again.
@@ -1538,7 +1546,7 @@ export function arrangeStacks(list, messages, options = {}) {
   // What is hidden here is what shownView says is hidden: below a closed More,
   // unless Only new draws the New items there.
   const { asideShown } = shownView(state);
-  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden = withdrawn.has(node.dataset.id) || state.waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || aside.includes(node) && !asideShown;
+  for (const node of top) if (node !== state.controls && node !== home && node !== options.pageEnd) node.hidden = withdrawn.has(node.dataset.id) || state.waiting.has(node.dataset.id) || state.trashed.has(node.dataset.id) || kept.has(node) || aside.includes(node) && !asideShown;
   // Detaching a card can reset its table or long-message scroll. Restore
   // only boxes known from their scroll events inside a node actually moved,
   // after every nested/outer move, without reading positions or descendants.

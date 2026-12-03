@@ -7,7 +7,7 @@ import json
 from .contract import Refusal, _identifier
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts
+from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, starred_in
 from .topic_preview import opening
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
@@ -48,7 +48,7 @@ def _archived(db, actor, root, through):
     return newest_other is None or newest_other <= through
 
 
-def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None):
+def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
@@ -67,19 +67,28 @@ def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=N
         " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
         " ORDER BY rank DESC,tie DESC,m.seq DESC",
-        {"actor": actor, "topic": topic_id})
-    selected, open_count, archived = [], 0, 0
+        {"actor": actor, "topic": topic["id"]})
+    selected, open_count, archived, kept = [], 0, 0, 0
+    stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        if _archived(db, actor, row["id"], row["through"]):
-            archived += 1
-            continue
-        open_count += 1
+        in_feed = not _archived(db, actor, row["id"], row["through"])
+        if in_feed:
+            open_count += 1
+        else:
+            if stars is None:
+                stars = starred_in(db, actor, topic["id"], StackRoots(db, actor))
+            if row["id"] not in stars:
+                archived += 1
+                continue
+            kept += 1
+            if not include_kept:
+                continue
         position = key(row)
         if (limit and len(selected) <= limit and (before is None or position < before)
                 and (through is None or position >= through)):
             selected.append(row)
-        if window is not None:
+        if window is not None and in_feed:
             retained, boundary = window
             if boundary is not None and position < boundary:
                 continue
@@ -97,7 +106,10 @@ def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=N
             if stamp is not None:
                 gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
                 gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
-    return selected, {"open": open_count, "archived": archived}, gaps
+    counts = {"open": open_count, "archived": archived}
+    if kept:
+        counts["open_dossiers"] = open_count + kept
+    return selected, counts, gaps
 
 
 def recent_members(db, actor, topic_id, roots):
@@ -213,9 +225,13 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
                 stage = "Working" if cover.get("sections") else "Open"
         item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
+        through = current.get("aside")
+        aside = through is not None and newest_other <= through
+        kept = aside and starred and topic["kind"] == "topic"
+        if kept:
+            item["kept"] = True
         if include_archive_state:
-            through = current.get("aside")
-            item["archived"] = through is not None and newest_other <= through
+            item["archived"] = aside and not kept
             if item["archived"]:
                 item["stage"] = "Archived"
         items.append(item)

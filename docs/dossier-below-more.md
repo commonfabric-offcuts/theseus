@@ -92,7 +92,7 @@ the page has not loaded is sent for one stand-in kept for that root, so it
 learns the revision the act before it left: Command-Z at once after a move is
 fenced on the move's own answer, as on a loaded root.
 
-## Starred dossiers in Archive
+## Archive and Open dossiers
 
 Archive and stars are personal and independent. Archive accepts a dossier
 with a starred message. Starring or unstarring an archived message leaves
@@ -100,10 +100,9 @@ the saved boundary and its revision alone. A newer visible reply and an
 explicit Bring back still return the dossier under the existing rules.
 
 Core positions include the reader's visible starred message IDs for the
-dossier, including messages outside the loaded page. Both Archive layouts
-put loaded dossiers that have a star above the other loaded dossiers and
-preserve their existing ordering within each group. Archive uses the existing
-loaded history and More to load older messages.
+dossier, including messages outside the loaded page. In a topic with Open
+dossiers, Archive takes a starred dossier out of the feed and its row keeps
+its place in Open dossiers. Removing its last star moves the row to Archived.
 
 Schema 38 adds `aside` to the existing act table plus reply/join edge indexes.
 Upgrade preserves act ids, revisions and the sequence high-water mark. Downgrade

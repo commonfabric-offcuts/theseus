@@ -71,6 +71,13 @@ class DossierTagsTest(ReaderCase):
         self.committed(self.command("stack.aside", {"through": sequence},
                                     {"message_id": root}, {"aside_revision": 0}))
         self.assertEqual(self.tags(root)["items"][0]["dossier_count"], 1)
+        args = {"topic_id": "t1", "name": "Later"}
+        self.assertTrue(self.store.view("owner", "dossier_tagged", args)["items"][0]["archived"])
+        self.committed(self.command("message.star", {"starred": True}, {"message_id": root}, {"star_revision": 0}))
+        kept = self.store.view("owner", "dossier_tagged", args)["items"][0]
+        self.assertFalse(kept["archived"])
+        self.assertTrue(kept["kept"])
+        self.assertNotEqual(kept["stage"], "Archived")
 
     def test_join_move_removal_and_access_update_counts(self):
         root = self.opening["id"]
