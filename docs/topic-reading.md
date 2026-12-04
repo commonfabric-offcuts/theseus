@@ -531,6 +531,11 @@ kind and stage when present. Titles use the dossier's name or a bounded
 opening line. Replies, attachments and cover contents stay out of the list.
 Both lists and their count buttons use Core's open count. Opening a row
 outside the loaded feed uses the same named dossier read as a direct jump.
+The right rail's unread count uses `dossier_oldest_unread {topic_id, root_id}`
+only when pressed, or when Return activates a row with unread messages. The
+read returns `oldest_unread` for that canonical dossier using the existing
+delivery and mark rules. A null result opens the dossier header. Loading and
+refreshing the list use the same count-only rows as before.
 
 A named `topic_messages {topic_id, dossier_id, cursor, limit?}` continuation
 reads members of that dossier older than the cursor. The first named read

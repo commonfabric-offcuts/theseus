@@ -1,6 +1,7 @@
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { showLine } from './lines.mjs';
+import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 
 const PAGE = 40;
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
@@ -14,8 +15,8 @@ function element(doc, tag, className) {
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, menu, failed, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, menu, failed, doc, win });
+  constructor({ title, read, readCurrent, jump, jumpUnread, menu, failed, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, menu, failed, doc, win });
     this.items = new Map();
     this.sections = new Map();
     this.atLine = new Set();
@@ -215,10 +216,10 @@ export class OpenDossiers {
     }).catch(this.failed);
   }
 
-  async land(id) {
+  async land(id, unread = false) {
     if (!this.items.has(id) || !this.readCurrent()) return;
     this.close(false);
-    await this.jump(id);
+    await (unread ? this.jumpUnread(id) : this.jump(id));
   }
 
   paint() {
@@ -241,9 +242,13 @@ export class OpenDossiers {
     for (const row of this.items.values()) {
       const id = row.root_id;
       removed.delete(id);
-      if (!rows.has(id)) rows.set(id, this.makeRow(id));
+      if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
       paintDossierListRow(controls, row, this.current === row.root_id, { starInTitle: true });
+      if (view === this.rail?.list) {
+        if (row.unread) controls.unread.dataset.lands = 'unread';
+        else delete controls.unread.dataset.lands;
+      }
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }
@@ -264,12 +269,23 @@ export class OpenDossiers {
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
   }
 
-  makeRow(id) {
+  makeRow(id, rail) {
     const item = element(this.doc, 'li');
     const controls = makeDossierListRow(this.doc, 'button');
     controls.button.type = 'button';
     controls.button.dataset.openDossier = id;
-    controls.button.onclick = () => this.land(id).catch(this.failed);
+    if (rail) {
+      controls.unread.classList.add('unread-count');
+      controls.unread.title = UNREAD_TIP;
+      controls.button.onkeydown = event => {
+        if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Enter' ||
+            event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        this.land(id, Boolean(this.items.get(id)?.unread)).catch(this.failed);
+      };
+    }
+    controls.button.onclick = event => this.land(id, rail && landsOnUnread(event.target, event)).catch(this.failed);
     item.append(controls.button);
     return { item, ...controls };
   }
