@@ -5952,6 +5952,7 @@ async function foldPage908(acts = {}) {
   const fold = f.reader.callbacks.foldMessage;
   f.reader.callbacks.foldMessage = source => { pending = fold(source); return pending; };
   const target = { parentElement: f.reader.sourceBody, scrollWidth: 100, clientWidth: 100, closest: () => null };
+  f.document.getSelection = () => ({ isCollapsed: true });
   RealReader.prototype.bindSwipe.call(f.reader);
   const swipe = () => {
     const before = globalThis.window; globalThis.window = { getSelection: () => ({ isCollapsed: true }) };
@@ -6044,8 +6045,9 @@ test('917 a starred feed message consumes wheel and touch refusals without a com
   d.f.document.getSelection = () => ({ isCollapsed: true });
   let consumed = 0;
   d.feed.wheeled({ target: card, deltaX: -100, deltaY: 0, deltaMode: 0, timeStamp: 500, preventDefault() { consumed++; } });
-  d.feed.swipe = { x: 0, y: 0, target: card };
-  d.feed.swiped({ changedTouches: [{ clientX: 100, clientY: 0 }], preventDefault() { consumed++; } });
+  const touch = clientX => ({ identifier: 1, clientX, clientY: 0 });
+  d.f.get('messages').handlers.touchstart({ target: card, touches: [touch(0)] });
+  d.f.get('messages').handlers.touchend({ changedTouches: [touch(100)], preventDefault() { consumed++; } });
   assert.equal(consumed, 2); assert.equal(d.commands.length, 0);
   assert.equal(d.f.get('app-status').textContent, 'Starred messages stay in view; unstar it to fold.');
 });
