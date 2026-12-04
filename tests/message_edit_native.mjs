@@ -72,9 +72,16 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     return p.evaluate(`[...document.querySelector('.message-menu-list').querySelectorAll('button')].map(b=>b.firstChild.textContent)`);
   };
   const choose = async (p, device, label) => {
-    const at = await p.evaluate(`[...document.querySelectorAll('.message-menu-list button')].findIndex(b=>b.firstChild.textContent===${JSON.stringify(label)})`);
-    assert.ok(at >= 0, `${label} is in the menu`);
-    await press(p, device, `.message-menu-list button:nth-of-type(${at + 1})`);
+    const selector = await p.evaluate(`(() => {
+      const menu = document.querySelector('.message-menu-list');
+      const button = [...menu.querySelectorAll('button')].find(node =>
+        (node.dataset.menuLabel ?? node.firstChild?.textContent) === ${JSON.stringify(label)});
+      if (!button) return null;
+      if (button.dataset.menuLabel) return '.message-menu-list button[data-menu-label=' + JSON.stringify(button.dataset.menuLabel) + ']';
+      return '.message-menu-list > button:nth-child(' + ([...menu.children].indexOf(button) + 1) + ')';
+    })()`);
+    assert.ok(selector, `${label} is in the menu`);
+    await press(p, device, selector);
   };
   const closeMenu = async p => { await p.key('Escape'); await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'Escape closes the menu'); };
   // The Reader in its edit mode: the field, holding words, in place of the message's words, with the cursor in it.
@@ -1327,7 +1334,11 @@ export async function editChecks({ check, until, view, control, facts, shot = as
     const line = n.id + ': ' + n.textContent; if (n.getClientRects().length && !window.restartNotices.includes(line)) window.restartNotices.push(line); } };
     new MutationObserver(seen).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] }); return true; })()`);
   const restartOn = async (web = null, p = null) => {
-    if (p) await watchRestart(p);
+    if (p) {
+      await watchRestart(p);
+      // The bundled page may not have loaded the API module's test import yet.
+      assert.ok(await contactOf(p), 'the connection observer loads before the server stops');
+    }
     await control({ method: 'server_stop' });
     try {
       if (p) await until(async () => (await contactOf(p))?.live === false, 'the page hears the server go');

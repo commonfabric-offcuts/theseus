@@ -621,6 +621,9 @@ move to another build is a load.
   While a guard holds (writing not yet safe), or what the guard cleared has
   changed, the page stays instead. It says "Theseus updated." with Reload, in
   the same places, and puts back a back or forward that found the new build.
+  The visible page can fetch that build's immutable startup assets at low
+  priority while the notice is open. Reload continues to use the ordinary
+  browser navigation if the background fetch is unavailable or incomplete.
   Reload goes through the browser's own ask while the guard holds, and the
   words are kept as a load keeps them: words Theseus has come back in the
   box, and words kept on this device only are offered under Review versions,
