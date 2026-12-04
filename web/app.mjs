@@ -8,7 +8,7 @@ import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { OlderFeed } from './older-feed.mjs';
-import { keptArchiveWords, OpenDossiers } from './open-dossiers.mjs';
+import { OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
 import { QuestionStates, configureQuestionStates, questionOf, Resolutions } from './question-state.mjs';
 import { reviewDifferences } from './review-differences.mjs';
@@ -2266,8 +2266,7 @@ function feedOf() {
     newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
-    keptArchive: (title, undo) => showKeptDossierUndo(keptArchiveWords(title), undo),
-    swipedArchive: (title, undo) => showKeptDossierUndo(`Archived “${title}”`, undo),
+    swipedArchive: (title, undo) => showKeptDossierUndo(`Archived “${title}”`, undo, title),
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
@@ -4252,8 +4251,10 @@ function keptDossierAct(root, row, action) {
   });
 }
 
-function showKeptDossierUndo(words, undo) {
-  if (undo && canReadOpenDossiers()) openDossiers?.showUndo(words, undo, { host: reader.dialog.open ? reader.dialog : undefined });
+function showKeptDossierUndo(words, undo, dossierTitle) {
+  if (undo && canReadOpenDossiers()) openDossiers?.showUndo(words, undo, {
+    host: reader.dialog.open ? reader.dialog : undefined, dossierTitle,
+  });
 }
 
 async function landKeptDossier(projection, row, unread = false) {

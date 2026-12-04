@@ -190,13 +190,12 @@ export class StackFeed {
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
     earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
-    keepArchivedStarred = false, unsent = () => false, keptArchive = () => {}, swipedArchive = () => {},
+    keepArchivedStarred = false, unsent = () => false, swipedArchive = () => {},
     focusOpenHeading = null, currentDossier = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
-    this.keptArchive = keptArchive;
     this.swipedArchive = swipedArchive;
     this.focusOpenHeading = focusOpenHeading;
     this.currentDossier = currentDossier;
@@ -1678,8 +1677,7 @@ export class StackFeed {
     if (undo) callbacks.recorded = result => {
       if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
         asideRevision = result.aside_revision;
-        if (kept) this.keptArchive(title, undo);
-        else if (phoneSwipe) this.showSwipeUndo(title, undo);
+        if (!kept && phoneSwipe) this.showSwipeUndo(title, undo);
       } else undo.discard();
     };
     if (undo || moveFocus) callbacks.refused = () => {
@@ -1755,7 +1753,7 @@ export class StackFeed {
       notice.remove();
       if (this.dismissSwipeUndo === dismiss) this.dismissSwipeUndo = null;
     };
-    const notice = dossierUndoNotice(this.doc, `Archived “${title}”`, () => { dismiss(); undo(); });
+    const notice = dossierUndoNotice(this.doc, `Archived “${title}”`, () => { dismiss(); undo(); }, undefined, title);
     const timer = setTimeout(dismiss, DOSSIER_UNDO_MS);
     this.dismissSwipeUndo = dismiss;
     this.doc.body.append(notice);

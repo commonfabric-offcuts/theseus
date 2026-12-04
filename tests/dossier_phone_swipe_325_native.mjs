@@ -27,6 +27,9 @@ try {
     const post = (body, extra = {}) => commit({ method: 'agent_message', sender: 'person', source: 'topic',
       body, read: true, divergence_reason: 'An independent swipe fixture.', ...extra });
     const unstarred = await post('Weather log');
+    const archiveName = 'Survey notes for the creek crossing and the western ridge with its shelter';
+    await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
+      message_id: unstarred.message_id, args: { name: archiveName } });
     const kept = await post('Creek crossing');
     await post('A reply to the starred dossier', {
       sender: agent, reply_to: kept.message_id, join: true, reply_without_quote: 'Fixture reply.',
@@ -159,7 +162,13 @@ try {
     assert.equal((await archive).status, 'committed');
     assert.equal(archives().length, 1);
     assert.equal(archives()[0].args.clear_new, true);
-    await toast.getByText('Archived “Weather log”').waitFor();
+    const archiveWords = toast.getByRole('status', { name: `Archived “${archiveName}”` });
+    await archiveWords.waitFor();
+    assert.equal(await archiveWords.textContent(), `Archived “${archiveName.slice(0, 39).trimEnd()}…”`);
+    assert.equal(await archiveWords.evaluate(node => getComputedStyle(node).whiteSpace), 'pre');
+    assert.equal(await archiveWords.locator('.dossier-notice-title').evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
+    assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
+    await page.screenshot({ path: join(out, `414-${engine}-${width}-${colorScheme}-archive.png`) });
     await flight.waitFor({ state: 'detached' });
     const undo = outcome('stack.aside', unstarred.message_id);
     await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
@@ -175,10 +184,10 @@ try {
     const keep = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
     assert.equal((await keep).status, 'committed');
-    await toast.getByText('Kept “Creek crossing” in Open dossiers').waitFor();
+    await toast.waitFor({ state: 'hidden' });
     assert.equal(await flight.count(), 0, 'Keep does not send a copy flying');
     const restore = outcome('stack.aside', kept.message_id);
-    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    await page.keyboard.press('Meta+z');
     assert.equal((await restore).result.through, null);
 
     // An intervening archive revision refuses the original gesture. The

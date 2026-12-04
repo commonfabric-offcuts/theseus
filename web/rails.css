@@ -281,6 +281,9 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossiers-list .open-dossier-row{touch-action:pan-y pinch-zoom}
 .kept-dossier-toast span{overflow-wrap:anywhere}
+.dossier-notice-line{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dossier-notice-with-title{display:flex;white-space:pre}
+.dossier-notice-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .open-dossiers-rows{list-style:none;margin:0;padding:0;display:grid;gap:.12rem}
 .open-dossiers-rows>li{min-width:0}
 .open-dossiers-rows>li[data-swipe-band]{position:relative;overflow:clip;border-radius:.35rem}

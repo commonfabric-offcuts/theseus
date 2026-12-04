@@ -12,7 +12,6 @@ import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const EDITOR = 'input, textarea, select, [contenteditable]';
-export const keptArchiveWords = title => `Kept “${title}” in Open dossiers`;
 
 function flashKeptRow(row) {
   const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
@@ -416,18 +415,19 @@ export class OpenDossiers {
         committed: undo => {
           if (!alive()) return;
           if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
-          const archived = `Archived “${projection.title}”`, keep = keptArchiveWords(projection.title);
-          const notice = this.showUndo(promisedKeep ? keep : archived, undo);
+          const showArchived = () => this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
+          const notice = promisedKeep ? this.toast : showArchived();
           this.invalidate();
           return kept => {
-            if (!alive() || this.toast !== notice) return;
-            if (kept !== promisedKeep) {
-              notice.firstElementChild.textContent = kept ? keep : archived;
-              if (!kept && current()) {
-                fold(ownsFocus());
-                foldState.settled = true;
-                this.invalidate();
-              }
+            if (!alive()) return;
+            if (kept !== promisedKeep && this.toast === notice) {
+              if (kept) this.dismissUndo();
+              else showArchived();
+            }
+            if (!kept && promisedKeep && current()) {
+              fold(ownsFocus());
+              foldState.settled = true;
+              this.invalidate();
             }
             if (kept && ownsFocus()) {
               this.close(false);
@@ -498,10 +498,10 @@ export class OpenDossiers {
     return cancelSwipe;
   }
 
-  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false,
+  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle,
     host = this.popup.open ? this.popup : this.doc.body } = {}) {
     this.dismissUndo();
-    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label);
+    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label, dossierTitle);
     host.append(notice);
     if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
       if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);

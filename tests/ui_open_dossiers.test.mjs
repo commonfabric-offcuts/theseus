@@ -67,7 +67,7 @@ test('a late unstar corrects the row and toast without focusing a neighbor durin
   starred.focus();
   list.swipeArchive(starred)();
   const reconcile = operation.committed(undo);
-  assert.equal(list.toast.firstElementChild.textContent, 'Kept “Weather log” in Open dossiers');
+  assert.equal(list.toast, undefined, 'Keep shows no toast while the position is checked');
   assert.equal(list.swipeArchive(next) instanceof Function, true, 'a newer swipe has started');
   reconcile(false);
   assert.equal(starred.parentElement.hidden, true);

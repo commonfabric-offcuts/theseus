@@ -311,9 +311,7 @@ try {
     if (race) {
       const kept = race === 'star-before-write' || newerSwipe || reopened || keepReadFails;
       const feed = page.locator(`#messages .reply-stack[data-stack="${root.message_id}"]`);
-      const toast = page.locator('.kept-dossier-toast', {
-        hasText: kept ? 'Kept “Weather log” in Open dossiers' : 'Archived “Weather log”',
-      });
+      const toast = page.locator('.kept-dossier-toast', { hasText: 'Archived “Weather log”' });
       const heading = popup.getByRole('heading', { name: 'Open dossiers' });
       if (reopened) await heading.focus();
       await swipe(page, row, phone);
@@ -334,7 +332,7 @@ try {
         await heading.waitFor();
         finishPosition.resolve();
       }
-      await toast.waitFor();
+      await toast.waitFor({ state: kept ? 'hidden' : 'visible' });
       await feed.waitFor({ state: 'hidden' });
       if (newerSwipe) {
         assert.equal(await popup.isVisible(), true, 'the earlier Keep does not close an in-progress swipe');
@@ -354,7 +352,8 @@ try {
       }
       const reverse = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
         request.postDataJSON()?.kind === 'stack.batch_undo');
-      await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+      if (kept) await page.keyboard.press('Meta+z');
+      else await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
       assert.equal((await reverse).postDataJSON().target.operation_id, archiveId);
       await feed.waitFor();
       assert.deepEqual(errors, []);
@@ -364,7 +363,7 @@ try {
     if (mode === 'keep') {
       const section = root => page.locator(`#messages .reply-stack[data-stack="${root}"]`);
       const feed = section(root.message_id);
-      const toast = page.locator('.kept-dossier-toast', { hasText: 'Kept “Weather log” in Open dossiers' });
+      const toast = page.locator('.kept-dossier-toast');
       const nextOwnsFocus = () => page.evaluate(id => ({
         actual: document.activeElement?.closest('#messages .reply-stack')?.dataset.stack ?? document.activeElement?.id,
         expected: id,
@@ -377,29 +376,27 @@ try {
       });
       assert.equal(await Promise.race([positionStarted.promise.then(() => true), setTimeout(5000, false, { ref: false })]), true,
         'ordinary Keep starts the position read after the Archive receipt');
-      const pendingToast = popup.locator('.kept-dossier-toast');
-      await pendingToast.waitFor();
-      assert.equal(await pendingToast.textContent(), 'Kept “Weather log” in Open dossiers · Undo ⌘Z');
+      assert.equal(await popup.locator('.kept-dossier-toast').count(), 0, 'Keep has no toast during confirmation');
       assert.equal(await row.isVisible(), true, 'the kept row stays visible while confirmation is in flight');
       finishPosition.resolve();
-      await toast.waitFor();
+      await toast.waitFor({ state: 'hidden' });
       await feed.waitFor({ state: 'hidden' });
       await section(other.message_id).locator(':focus').waitFor({ state: 'attached' });
       assert.deepEqual(await nextOwnsFocus(), { actual: other.message_id, expected: other.message_id }, 'rail Keep moves focus to the feed');
       await page.screenshot({ path: join(out, `367-${engine}-${width}-${colorScheme}.png`) });
-      await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+      await page.keyboard.press('Meta+z');
       await feed.waitFor();
 
       await feed.locator('.message-card').focus();
       await page.keyboard.press('Meta+ArrowRight');
-      await toast.waitFor();
+      await toast.waitFor({ state: 'hidden' });
       await feed.waitFor({ state: 'hidden' });
       assert.deepEqual(await nextOwnsFocus(), { actual: other.message_id, expected: other.message_id }, 'feed Keep moves focus without using the kept row');
       await page.locator('#open-dossiers-count').click();
       await popup.locator(`[data-open-dossier="${root.message_id}"][data-kept]`).waitFor();
       assert.equal(await page.locator(`#things .shelf-dossier[data-id="${root.message_id}"]`).count(), 0);
       await page.keyboard.press('Escape');
-      await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+      await page.keyboard.press('Meta+z');
       await feed.waitFor();
       assert.deepEqual(errors, []);
       await page.close();
@@ -408,8 +405,10 @@ try {
       readerPage.on('pageerror', error => errors.push(error.message));
       await readerPage.goto(origin + '/?topic=' + topic_id + '&message=' + root.message_id);
       const reader = readerPage.locator('#reader[open]');
+      const readerKeep = readerPage.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.aside');
       await reader.locator('#reader-aside').click();
-      await reader.locator('.kept-dossier-toast', { hasText: 'Kept “Weather log” in Open dossiers' }).waitFor();
+      assert.equal((await (await readerKeep).json()).status, 'committed');
+      assert.equal(await readerPage.locator('.kept-dossier-toast').count(), 0);
       assert.deepEqual(errors, []);
       await readerPage.close();
       continue;
