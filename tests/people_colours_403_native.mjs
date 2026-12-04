@@ -35,6 +35,23 @@ try {
   const named = page => page.locator('#participants .pill-name').filter({ hasText: personId });
   const ready = page => page.locator('body[data-ready=true]').waitFor();
   const shot = (page, file) => AIM_PEOPLE_PREVIEWS ? page.screenshot({ path: resolve(AIM_PEOPLE_PREVIEWS, file + '.png') }) : undefined;
+  async function attributionTint(page) {
+    const colors = await card(page, delegated).evaluate(element => {
+      const probe = document.createElement('span');
+      probe.style.backgroundColor = 'var(--agent-tag)';
+      element.append(probe);
+      const wanted = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        principal: getComputedStyle(element.querySelector('.delegated-for')).backgroundColor,
+        writer: getComputedStyle(element.querySelector('.author-name')).backgroundColor,
+        wanted,
+      };
+    });
+    assert.equal(colors.writer, 'rgba(0, 0, 0, 0)', 'the writer’s name stays plain');
+    assert.notEqual(colors.wanted, 'rgba(0, 0, 0, 0)');
+    assert.equal(colors.principal, colors.wanted, 'the author’s palette tint is on the principal label');
+  }
   for (const page of [laptop, phone]) page.setDefaultTimeout(7000);
   await laptop.goto(origin + '/?topic=t1');
   await ready(laptop);
@@ -62,6 +79,7 @@ try {
   await picker.getByRole('button', { name: 'No color' }).waitFor();
   await laptop.keyboard.press('Escape');
   assert.equal(await principal.evaluate(node => node === document.activeElement), true);
+  await attributionTint(laptop);
   await shot(laptop, 'people-colours-1280-light-topic');
 
   await phone.goto(origin + '/?topic=t1');
@@ -75,6 +93,7 @@ try {
   await named(phone).tap();
   await phone.getByRole('button', { name: /^Rose/i }).tap();
   await card(phone, delegated).and(phone.locator('.person-card.agent-rose')).waitFor();
+  await attributionTint(phone);
   await shot(phone, 'people-colours-390-dark-topic');
 
   await laptop.goto(origin + `/?topic=t1&message=${delegated}`);
