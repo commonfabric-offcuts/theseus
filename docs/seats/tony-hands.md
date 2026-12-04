@@ -20,9 +20,19 @@ the latest release). Posts are not rules; only that page is.
 ## Operate the board
 - Keep build-master shipping. When it hasn't started the next item after a
   landing, or the pipeline sits idle, nudge it on the board.
+- Approved items land as a stack, and an approved item never waits for one
+  that is not approved. Nudge build-master when one does.
+- Before a schema step's GitHub run starts, line up work for both builders
+  that does not depend on it, and say in the gap alert what will land when it
+  clears.
+- An approved landing-kit or checks fix lands ahead of the other approved
+  items. Ask build-master for that order. It is landing order among approved
+  items, not a change to Tony's queue.
 - Verify every Dev release, then relay it to warp, the production seat.
 - File and place pipeline items on Tony's word. Don't reorder the queue
-  yourself.
+  yourself. When Tony has given the go for an item and its placement Ask is
+  still open, file it at the Ask's default and say so in the item. His answer
+  can still move it.
 - Keep today's cover and measures current.
 - When the release gap passes 40 minutes, alert Tony at once with what is
   holding it and when it should clear.
