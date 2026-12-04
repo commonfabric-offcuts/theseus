@@ -31,6 +31,37 @@ function element(doc, tag, className) {
   return node;
 }
 
+// Read the visible rows before a synchronous fold or refill. Keep the first
+// survivor at its reading position and let the scrollport clamp at its edges.
+function holdScroll(port, selector, clipTo) {
+  if (!port?.getClientRects().length) return null;
+  const frame = port.getBoundingClientRect(), clip = clipTo?.getBoundingClientRect();
+  const top = Math.max(frame.top + port.clientTop, clip?.top ?? 0, 0);
+  const bottom = Math.min(frame.top + port.clientTop + port.clientHeight, clip?.bottom ?? Infinity,
+    port.ownerDocument.defaultView.innerHeight);
+  const anchors = [], clipped = [];
+  for (const row of port.querySelectorAll(selector)) {
+    const box = row.getBoundingClientRect();
+    if (!box.height || box.bottom <= top || box.top >= bottom) continue;
+    const choices = box.top >= top && box.bottom <= bottom ? anchors : clipped;
+    choices.push({ row, offset: box.top - frame.top });
+  }
+  let heldTop = port.scrollTop;
+  return {
+    restore() {
+      if (!port.isConnected) return;
+      const survives = ({ row }) => port.contains(row) && row.getClientRects().length;
+      const anchor = anchors.find(survives) ?? clipped.find(survives);
+      if (anchor) {
+        const by = anchor.row.getBoundingClientRect().top - port.getBoundingClientRect().top - anchor.offset;
+        if (by) port.scrollTop += by;
+      }
+      heldTop = port.scrollTop;
+    },
+    unchanged: () => port.isConnected && port.scrollTop === heldTop,
+  };
+}
+
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
@@ -288,7 +319,8 @@ export class OpenDossiers {
         this.items = items;
         for (const [root, fold] of this.archiveFolds) {
           if (fold.settled) {
-            fold.restore(false);
+            // paintList removes the departed row or shows it again if it
+            // returned, without exposing it between the fold and the refill.
             this.archiveFolds.delete(root);
           }
         }
@@ -396,19 +428,25 @@ export class OpenDossiers {
         const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
         const foldFocus = moveFocus ? focus : null;
         const hadFocus = foldFocus && this.doc.activeElement === foldFocus;
+        const hold = this.holdScroll();
         const restores = rows.map(button => foldDossierRow(button, foldFocus));
+        hold.restore();
         if (hadFocus) {
           expectedFocus = this.doc.activeElement;
           this.markRailFocus();
         }
-        foldState = { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
+        foldState = { hold, restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
         this.archiveFolds.set(id, foldState);
       };
       const restoreRefused = () => {
         if (!foldState || this.archiveFolds.get(id) !== foldState) return;
         this.archiveFolds.delete(id);
+        // The original reading position belongs to the person unless they
+        // scrolled while the write was out. In that case preserve their new one.
+        const hold = foldState.hold.unchanged() ? foldState.hold : this.holdScroll();
         foldState.restore(true);
         if (alive()) this.paint();
+        hold.restore();
       };
       this.archiveRow(id, {
         title: projection.title, alive, current, fold, kept: promisedKeep,
@@ -528,7 +566,24 @@ export class OpenDossiers {
     for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
   }
 
+  holdScroll() {
+    const list = this.rail?.visible() ? this.rail.list.box : null;
+    const rail = list?.closest('#things');
+    const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
+    const rows = holdScroll(list, ROW, rail);
+    // Keep the list's frame in the outer rail. An inner scroll clamp
+    // changes the row's position inside that frame, not the rail's layout.
+    const right = holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`);
+    const ports = [popup, rows, right].filter(Boolean);
+    return {
+      restore: () => ports.forEach(port => port.restore()),
+      unchanged: () => ports.every(port => port.unchanged()),
+    };
+  }
+
   paint() {
+    const hold = this.holdScroll();
     if (this.rail) {
       const { part } = this.rail;
       const count = this.count ?? '';
@@ -543,9 +598,10 @@ export class OpenDossiers {
         if (!row || row.kept) this.archivedFromRail.delete(id);
         if (!row && view.rows.has(id)) closed = true;
       }
-      if (closed) closeUp(view.list, () => this.paintList(view));
-      else this.paintList(view);
-    }
+      const paint = () => { this.paintList(view); hold.restore(); };
+      if (closed) closeUp(view.list, paint);
+      else paint();
+    } else hold.restore();
     if (this.popup.open && !this.media.matches) this.position();
   }
 
