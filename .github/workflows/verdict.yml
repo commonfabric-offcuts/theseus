@@ -842,6 +842,10 @@ jobs:
           fi
           # The validator's exit is the verdict; it writes what it decided and why beside it. The base and the candidate
           # are named only as data to read.
+          dispatch_args=()
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            dispatch_args=(--dispatch-run "$OUT/run.json")
+          fi
           if ! python3 -I -S controller/tools/ci_known_reds.py \
                 --summary verdict/release-check/summary.json \
                 --provenance verdict/release-check/provenance.json \
@@ -850,6 +854,7 @@ jobs:
                 --base-checkout verdict/base \
                 --candidate-checkout verdict/candidate \
                 --producer verdict/producer.json \
+                "${dispatch_args[@]}" \
                 --out verdict/validation.json; then
             echo "validator: not green" >> "$OUT/refusals"
           fi

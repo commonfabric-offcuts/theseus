@@ -182,6 +182,69 @@ class RetargetedBaseCase(G.VerdictGitBaseCase):
         with self.assertRaisesRegex(G.C.Refused, 'base tree differs from Git'):
             G.C.tested_base_reached(self.repo, base, bound)
 
+    def test_dev_dispatch_binds_the_exact_authenticated_producer(self):
+        self.assertIn('ready=true', self.rebuild(self.nominate()))
+        original = json.loads(self.producer_path.read_text())
+        controller, producer = original['controller'], original['producer']
+        early = 'release/first-01-lookahead'
+        controller['workflow_ref'] = 'org/repo/.github/workflows/verdict.yml@refs/heads/codex/aim-next'
+        producer['pull_request']['base_ref'] = early
+        producer['workflow_id'] = 42
+        producer['started_at'] = producer['created_at']
+        original['tested_base']['ref'] = early
+        original['base_comparison']['current']['ref'] = early
+        self.producer_path.write_text(json.dumps(original))
+        event_path, run_path = self.root / 'event.json', self.root / 'run.json'
+        event = {
+            'repository': {'full_name': 'org/repo', 'default_branch': 'codex/aim-next'},
+            'inputs': {'producer_run': '99', 'producer_attempt': '1', 'head': self.head},
+        }
+        run = {
+            'id': 99, 'run_attempt': 1, 'head_sha': self.head, 'event': 'pull_request', 'status': 'completed',
+            'path': '.github/workflows/checks.yml', 'workflow_id': 42, 'name': producer['workflow_name'],
+            'repository': {'full_name': 'org/repo'}, 'head_repository': {'full_name': 'org/repo'},
+            'head_branch': producer['head_branch'], 'created_at': producer['created_at'],
+            'run_started_at': producer['started_at'], 'conclusion': producer['conclusion'],
+            'pull_requests': [{'number': 34, 'head': {'sha': self.head},
+                               'base': {'sha': self.old, 'ref': early}}],
+        }
+        event_path.write_text(json.dumps(event))
+        run_path.write_text(json.dumps(run))
+        env = dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_EVENT_PATH=str(event_path),
+                   GITHUB_REF='refs/heads/codex/aim-next', GITHUB_RUN_ID='100', GITHUB_RUN_ATTEMPT='1',
+                   GITHUB_WORKFLOW_SHA=controller['workflow_sha'], GITHUB_WORKFLOW_REF=controller['workflow_ref'],
+                   GITHUB_SHA=controller['sha'], GITHUB_REPOSITORY='org/repo', PRODUCER_WORKFLOW_ID='42')
+        bound_run, base, commit, bound = G.C.producer_binding(self.producer_path, env, run_path)
+        self.assertEqual(bound_run, {'id': 99, 'attempt': 1, 'workflow': 'Checks',
+                                    'event': 'pull_request', 'repository': 'org/repo'})
+        self.assertEqual(base, {'ref': early, 'sha': self.base})
+        self.assertEqual(commit, self.merge)
+        G.C.tested_base_reached(self.repo, base, bound)
+
+        with self.assertRaisesRegex(G.C.Refused, 'missing authenticated'):
+            G.C.producer_binding(self.producer_path, env)
+        for field, value in [('producer_run', '100'), ('producer_attempt', '2'), ('head', self.old)]:
+            with self.subTest(input=field):
+                event_path.write_text(json.dumps(dict(event, inputs=dict(event['inputs'], **{field: value}))))
+                with self.assertRaisesRegex(G.C.Refused, 'inputs differ'):
+                    G.C.producer_binding(self.producer_path, env, run_path)
+        event_path.write_text(json.dumps(event))
+        for field, value in [('event', 'push'), ('status', 'in_progress'), ('workflow_id', 43),
+                             ('head_repository', {'full_name': 'elsewhere/repo'}),
+                             ('run_started_at', '2000-01-01T00:00:00Z')]:
+            with self.subTest(record=field):
+                run_path.write_text(json.dumps(dict(run, **{field: value})))
+                with self.assertRaises(G.C.Refused):
+                    G.C.producer_binding(self.producer_path, env, run_path)
+        run_path.write_text(json.dumps(run))
+        with self.assertRaisesRegex(G.C.Refused, 'isolated lookahead branch'):
+            bad_base = dict(run['pull_requests'][0], base={'sha': self.old, 'ref': 'release/live73'})
+            run_path.write_text(json.dumps(dict(run, pull_requests=[bad_base])))
+            G.C.producer_binding(self.producer_path, env, run_path)
+        run_path.write_text(json.dumps(run))
+        with self.assertRaisesRegex(G.C.Refused, 'outside the protected default workflow'):
+            G.C.producer_binding(self.producer_path, dict(env, GITHUB_REF='refs/heads/feature'), run_path)
+
     def test_original_ref_and_commit_are_not_substituted(self):
         self.assertEqual(self.nominate(declared=True)['refused'], 'false')
         path = self.out / 'shards/check-0/run.json'

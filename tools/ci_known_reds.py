@@ -518,15 +518,44 @@ def unit_evidence(step, out, allow_empty=False):
     rows = unit_results(step, out, allow_empty)
     require(all(row['passed'] for row in rows), step['name'] + ': not every planned check passed')
 
-def producer_binding(path, environ):
-    """Bind original PR or release-branch push evidence to the protected event."""
+def dispatch_producer(event, environ, path, controller, producer):
+    """Bind a Dev dispatch to the producer attempt fetched by the protected workflow."""
+    repository = environ['GITHUB_REPOSITORY']
+    default_ref = 'refs/heads/' + event['repository']['default_branch']
+    require(event['repository'].get('full_name') == repository and environ.get('GITHUB_REF') == default_ref
+            and controller['workflow_ref'] == repository + '/.github/workflows/verdict.yml@' + default_ref,
+            'Dev lookahead dispatch is outside the protected default workflow')
+    inputs = event.get('inputs')
+    require(isinstance(inputs, dict) and path is not None, 'missing authenticated Dev dispatch producer')
+    observed = read_json(path)
+    require(isinstance(observed, dict), 'malformed authenticated Dev dispatch producer')
+    require(str(observed.get('id')) == inputs.get('producer_run')
+            and str(observed.get('run_attempt')) == inputs.get('producer_attempt') == '1'
+            and observed.get('head_sha') == inputs.get('head'), 'Dev dispatch inputs differ from the authenticated run')
+    require(observed.get('event') == 'pull_request' and observed.get('status') == 'completed'
+            and observed.get('path') == PRODUCER_WORKFLOW
+            and str(observed.get('workflow_id')) == environ['PRODUCER_WORKFLOW_ID'] == str(producer.get('workflow_id'))
+            and (observed.get('repository') or {}).get('full_name') == repository
+            and (observed.get('head_repository') or {}).get('full_name') == repository,
+            'Dev lookahead requires a completed Checks pull request from this repository')
+    prs = observed.get('pull_requests')
+    require(isinstance(prs, list) and len(prs) == 1
+            and prs[0]['base']['ref'] == 'release/first-01-lookahead'
+            and producer.get('pull_request', {}).get('base_ref') == 'release/first-01-lookahead',
+            'Dev lookahead requires the isolated lookahead branch')
+    started = observed.get('run_started_at')
+    require(isinstance(started, str) and started and producer.get('started_at') == started,
+            'Dev lookahead producer start time differs from the authenticated run')
+    return observed
+
+
+def producer_binding(path, environ, dispatch_run=None):
+    """Bind producer evidence to a protected completion or Dev dispatch."""
     record = read_json(path)
     event = read_json(environ.get('GITHUB_EVENT_PATH', ''))
     require(isinstance(record, dict) and all(isinstance(record.get(k), dict) for k in ('controller', 'producer', 'merge')),
             'missing or malformed original controller binding')
-    require(isinstance(event, dict) and isinstance(event.get('workflow_run'), dict), 'missing controller event binding')
-    require(environ.get('GITHUB_EVENT_NAME') == 'workflow_run' and event.get('action') == 'completed',
-            '--producer requires a protected completed workflow_run controller')
+    require(isinstance(event, dict), 'missing controller event binding')
     controller = record['controller']
     expected = {'run_id': environ['GITHUB_RUN_ID'], 'run_attempt': environ['GITHUB_RUN_ATTEMPT'],
                 'workflow_sha': environ['GITHUB_WORKFLOW_SHA'], 'workflow_ref': environ['GITHUB_WORKFLOW_REF'],
@@ -538,7 +567,14 @@ def producer_binding(path, environ):
             'controller workflow is not on the default branch')
     for field in ('workflow_sha','sha'):
         require(isinstance(controller[field],str) and SHA.fullmatch(controller[field]), 'invalid controller source identity')
-    p, observed, merge = record['producer'], event['workflow_run'], record['merge']
+    p, merge = record['producer'], record['merge']
+    if environ.get('GITHUB_EVENT_NAME') == 'workflow_dispatch':
+        observed = dispatch_producer(event, environ, dispatch_run, controller, p)
+    else:
+        require(isinstance(event.get('workflow_run'), dict), 'missing controller event binding')
+        require(dispatch_run is None and environ.get('GITHUB_EVENT_NAME') == 'workflow_run' and event.get('action') == 'completed',
+                '--producer requires a protected completed workflow_run controller')
+        observed = event['workflow_run']
     require(set(('run_id', 'run_attempt', 'event', 'head_sha', 'head_branch', 'head_repository',
                  'created_at', 'conclusion', 'workflow_path', 'workflow_name')) <= set(p)
             and {'sha', 'tree', 'first_parent', 'second_parent'} <= set(merge), 'partial original producer binding')
@@ -1539,9 +1575,10 @@ def tested_base_reached(root, base, binding):
                                capture_output=True).returncode == 0, 'original base is not reached by tested base')
 
 
-def validate(summary_path, provenance_path, shards, base_root, candidate_root, producer_path, known_runs, environ=None):
+def validate(summary_path, provenance_path, shards, base_root, candidate_root, producer_path, known_runs, environ=None,
+             dispatch_run=None):
     environ = os.environ if environ is None else environ
-    run, base, commit, binding = producer_binding(producer_path, environ)
+    run, base, commit, binding = producer_binding(producer_path, environ, dispatch_run)
     controller_commit = binding['controller']['workflow_sha']
     require((ROOT/'tools/ci_known_reds.py').read_bytes() == source(ROOT,controller_commit,'tools/ci_known_reds.py'), 'validator is not controller commit code')
     tree = clean_checkout(candidate_root,commit,binding['merge']['tree'])
@@ -1635,9 +1672,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ('summary','provenance','shards','base-checkout','candidate-checkout','producer','known-runs','out'):
         parser.add_argument('--'+option,required=True,type=Path)
+    parser.add_argument('--dispatch-run', type=Path)
     args = parser.parse_args(argv)
     try:
-        result = validate(args.summary,args.provenance,args.shards,args.base_checkout,args.candidate_checkout,args.producer,args.known_runs)
+        result = validate(args.summary,args.provenance,args.shards,args.base_checkout,args.candidate_checkout,
+                          args.producer,args.known_runs,dispatch_run=args.dispatch_run)
     except (Refused,OSError,ValueError,KeyError,TypeError,AttributeError,RecursionError) as error:
         result = {'passed':False,'refused':str(error),'runtime_code_paths':[str(Path(__file__).resolve())]}
     result['loaded_modules'] = loaded_modules()
