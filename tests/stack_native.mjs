@@ -3169,6 +3169,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await drag(`${section} .stack-head`);
     await until(async () => (await actsOf(topic,ids.root))?.aside>0, 'a swipe on the dossier\'s title bar puts it below More');
     assert.equal((await actsOf(topic,ids.root))?.folded??false,false,'and folds no message of it');
+    await until(() => p.evaluate("!document.querySelector('.feed-dossier-swipe-flight')"), 'the Archive flight and the feed fold settle');
     await press(p,'phone','.stack-more');
     await drag(`${section} .stack-head`, -1);
     await until(async () => (await actsOf(topic,ids.root))?.aside===null,'a swipe left on its title bar below More brings it back');
