@@ -6,6 +6,7 @@ from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _r
 from .conversation import _preview
 from .whispers import actor_kind, private_source_refused
 from .memory_transfer import MemoryTransfers
+from .page_tags import PAGE_MARKS
 
 
 MEMORY_SCHEMA = [
@@ -162,6 +163,7 @@ class Memory(MemoryTransfers):
                    "SELECT item_id,?,?,?,title,body,attachments,refs,draft,? FROM memory_revisions WHERE item_id=? AND revision=?",
                    (revision, actor, operation_id, int(deleted), item["id"], item["current_revision"]))
         db.execute("UPDATE memory_items SET current_revision=? WHERE id=?", (revision, item["id"]))
+        self._refresh_page_tags(db, item["id"])
         result, affected = self._memory_changed(db, item["id"], {"kind": item["scope_kind"], "id": item["scope_id"]}, revision)
         return dict(result, deleted=deleted), affected
 
@@ -471,11 +473,15 @@ class Memory(MemoryTransfers):
         offers its pencil. A draft page is listed to an agent with its title and its mark and no words (withheld)."""
         scope = self._memory_scope(db, actor, args.get("owner_scope"))
         limit = _page_size(args)
-        agent = actor_kind(db, actor) == "agent"
+        reader_kind = actor_kind(db, actor)
+        agent = reader_kind == "agent"
+        tag_marks = reader_kind == "human" and scope["kind"] == "topic"
         rows = db.execute("SELECT i.*,r.author_id,r.draft,substr(r.title,1,256) AS title,substr(r.body,1,1024) AS body,length(CAST(r.body AS BLOB)) AS body_bytes,"
-                          "coalesce(k.revision,0) AS read_revision FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
-                          "LEFT JOIN memory_reads k ON k.actor_id=? AND k.item_id=i.id WHERE i.scope_kind=? AND i.scope_id=? AND r.deleted=0 AND i.seq>? ORDER BY i.seq LIMIT ?",
-                          (actor, scope["kind"], scope["id"], args.get("cursor", 0), limit + 1)).fetchall()
+                          "coalesce(k.revision,0) AS read_revision" + (PAGE_MARKS if tag_marks else "")
+                          + " FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+                          "LEFT JOIN memory_reads k ON k.actor_id=:actor AND k.item_id=i.id WHERE i.scope_kind=:kind AND i.scope_id=:scope "
+                          "AND r.deleted=0 AND i.seq>:after ORDER BY i.seq LIMIT :limit",
+                          dict(actor=actor, kind=scope["kind"], scope=scope["id"], after=args.get("cursor", 0), limit=limit + 1)).fetchall()
         items, size = [], 1024
         for row in rows[:limit]:
             withheld = bool(row["draft"]) and agent
@@ -487,6 +493,8 @@ class Memory(MemoryTransfers):
                     "source_ref": {"kind": "memory", "id": row["id"], "revision": row["current_revision"]},
                     "revision": row["current_revision"], "read_revision": row["read_revision"],
                     "author": row["author_id"], "allowed_actions": ["quote", "note.save"]}
+            if tag_marks:
+                item["tags"] = json.loads(row["tag_marks"])
             encoded = len(_json(item).encode("utf-8")) + 1
             if size + encoded > LIMITS["summary_utf8_bytes"]:
                 break

@@ -65,6 +65,7 @@ from .cover_refresh import CoverRefresh, WRITER_SCHEMA
 from .dossier_move import DossierMove, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
 from .file_tags import FileTags, FILE_TAG_UP
+from .page_tags import PageTags, PAGE_TAG_UP
 from .dossier_batch import DossierBatch
 from .dossier_selection import DossierSelection
 from .ask_cover import AskCover, ASK_COVER_SCHEMA
@@ -97,7 +98,7 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
-SCHEMA_VERSION = "88"
+SCHEMA_VERSION = "89"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -194,7 +195,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
             for statement in (SEARCH_FRESH + TAG_SCHEMA + media_removal.REMOVAL_SCHEMA + TOOL_USAGE_UP +
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
-                              DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP):
+                              DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -240,7 +241,7 @@ from .team import Team
 
 
 class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
-            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentRoles, AgentPrompts, HostedPrompts, Retirements):
+            OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, FileTags, PageTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentRoles, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
         # The skills' and tools' records, read once from this code's own checkout (or the directory a test passes in):
