@@ -9,6 +9,7 @@ import time
 def open_turns(watched, landing_seat):
     watched.seek(0)
     turns = {}
+    closed = set()
     legacy = 0
     thread = ""
     for line in watched:
@@ -19,18 +20,35 @@ def open_turns(watched, landing_seat):
         if not isinstance(event, dict):
             continue
         thread_id, turn_id = event.get("thread"), event.get("turn")
-        identified = all(isinstance(value, str) and value for value in (thread_id, turn_id))
+        identity = (thread_id, turn_id)
+        identified = all(isinstance(value, str) and value for value in identity)
         thread = thread_id or thread
-        if event.get("event") == "host_dispatch" and event.get("mode") == "start" and event.get("outcome") == "handed":
+        kind, mode = event.get("event"), event.get("mode")
+        if kind == "host_dispatch" and event.get("outcome") == "handed" and mode in ("start", "steer"):
             actor = event.get("actor_id")
-            if identified and isinstance(actor, str) and actor:
-                # Core considers the previous turn on this thread lost when
-                # it hands a new start, even if the old end never arrived.
-                turns[thread_id] = (turn_id, actor)
-            else:
+            if not identified or not isinstance(actor, str) or not actor:
                 # Older runner logs have no seat or turn on dispatch.
-                legacy += 1
-        elif event.get("event") == "host_turn_end":
+                if mode == "start":
+                    legacy += 1
+                continue
+            # A recovered turn may first appear as a steer. A late answer
+            # naming a turn already closed cannot replace the current turn.
+            already_closed = identity in closed
+            if mode == "steer" and already_closed:
+                continue
+            previous = turns.get(thread_id)
+            if previous is not None and previous[0] != turn_id:
+                # Core ends the previous turn as lost when it hands a new one.
+                closed.add((thread_id, previous[0]))
+            if already_closed:
+                # An end can arrive before its start was acknowledged. The
+                # newer start still supersedes its predecessor on the thread.
+                turns.pop(thread_id, None)
+            else:
+                turns[thread_id] = (turn_id, actor)
+        elif kind == "host_turn_end":
+            if identified:
+                closed.add(identity)
             current = turns.get(thread_id) if identified else None
             if current is not None and current[0] == turn_id:
                 del turns[thread_id]

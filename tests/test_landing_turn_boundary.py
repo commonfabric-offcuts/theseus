@@ -76,6 +76,27 @@ class BoundaryCase(unittest.TestCase):
         self.assertIn("BOUNDARY 0", output)
         self.assertEqual(self.waits, [10])
 
+    def test_a_recovered_other_seat_steer_waits_for_its_end(self):
+        self.write(opened(self.caller, "caller-turn"), opened("other", "recovered", mode="steer"))
+
+        def finish():
+            self.write(ended("other", "recovered"), opened("other", "recovered", mode="steer"))
+
+        self.on_wait = finish
+        output = self.boundary()
+        self.assertEqual(output.splitlines(), ["BOUNDARY 1 other-thread", "BOUNDARY 0 other-thread"])
+        self.assertEqual(self.waits, [10])
+
+    def test_a_stale_steer_cannot_displace_another_seats_newer_turn(self):
+        self.write(opened(self.caller, "caller-turn"),
+                   ended("other", "already-ended"),
+                   opened("other", "newer-turn"),
+                   opened("other", "already-ended", mode="steer"))
+        self.on_wait = lambda: self.write(ended("other", "newer-turn"))
+        output = self.boundary()
+        self.assertEqual(output.splitlines(), ["BOUNDARY 1 other-thread", "BOUNDARY 0 other-thread"])
+        self.assertEqual(self.waits, [10])
+
     def test_other_seat_times_out_at_the_existing_cap(self):
         self.write(opened(self.caller, "caller-turn"), opened("other", "other-turn"))
         output = self.boundary()
@@ -85,10 +106,21 @@ class BoundaryCase(unittest.TestCase):
 
     def test_a_new_turn_supersedes_a_missing_end_on_its_thread(self):
         self.write(opened(self.caller, "caller-turn"), opened("other", "other-early"), opened("other", "other-later"))
-        self.on_wait = lambda: self.write(ended("other", "other-later"))
+        self.on_wait = lambda: self.write(ended("other", "other-later"), opened("other", "other-early", mode="steer"))
         output = self.boundary()
         self.assertIn("BOUNDARY 1", output)
         self.assertIn("BOUNDARY 0", output)
+        self.assertEqual(self.waits, [10])
+
+    def test_a_new_start_that_ended_early_still_supersedes_the_previous_turn(self):
+        self.write(opened(self.caller, "caller-turn"), opened("other", "previous-turn"))
+
+        def finish_before_start_answer():
+            self.write(ended("other", "ended-early"), opened("other", "ended-early"), ended("other", "ended-early"))
+
+        self.on_wait = finish_before_start_answer
+        output = self.boundary()
+        self.assertEqual(output.splitlines(), ["BOUNDARY 1 other-thread", "BOUNDARY 0 other-thread"])
         self.assertEqual(self.waits, [10])
 
     def test_old_dispatch_without_a_seat_is_still_counted(self):

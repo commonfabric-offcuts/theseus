@@ -31,6 +31,8 @@
    Immediately before a deploy that restarts the runner, the kit waits up
    to 120 seconds for other hosted seats' turns to finish. It uses the
    configured landing seat and the turn identities in the runner log.
+   A handed start or steer identifies an open turn. An end closes that
+   exact turn, and a late steer leaves it closed.
    A dispatch from an older runner whose log cannot identify its seat
    still counts toward the wait.
    The Node comparison can reuse a complete result for each side when its
