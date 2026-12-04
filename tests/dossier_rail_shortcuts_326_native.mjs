@@ -29,6 +29,9 @@ try {
     const post = (body, extra = {}) => commit({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
       body, read: true, divergence_reason: 'An independent test dossier.', ...extra });
     const creek = await post('Creek crossing', { join: true });
+    const trashName = 'Survey notes for the creek crossing and the western ridge with its shelter';
+    await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
+      message_id: creek.message_id, args: { name: trashName } });
     const trail = await post('North trail');
     const marker = await post('Survey marker');
     const kept = await post('Kept map');
@@ -100,9 +103,14 @@ try {
     assert.equal(trashed.receipt.status, 'committed');
     assert.equal(trashed.envelope.args.act, 'stack.trash');
     assert.deepEqual(trashed.envelope.args.targets.map(target => target.message_id), [creek.message_id]);
-    await toast.getByText('Moved “Creek crossing” to Trash', { exact: true }).waitFor();
+    const trashWords = toast.getByRole('status', { name: `Moved “${trashName}” to Trash` });
+    await trashWords.waitFor();
+    assert.equal(await trashWords.textContent(), `Moved “${trashName.slice(0, 39).trimEnd()}…” to Trash`);
+    assert.equal(await trashWords.evaluate(node => getComputedStyle(node).whiteSpace), 'pre');
+    assert.equal(await trashWords.locator('.dossier-notice-title').evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
+    assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
     await capture('trash');
-    await undo(() => page.keyboard.press('Meta+z'), 'Took “Creek crossing” out of Trash');
+    await undo(() => page.keyboard.press('Meta+z'), `Took “${trashName}” out of Trash`);
     await row(creek).waitFor();
 
     await row(creek).click({ modifiers: ['Shift'] });

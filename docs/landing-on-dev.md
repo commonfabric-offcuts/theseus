@@ -71,6 +71,24 @@ after that release’s own dossier and card publication is recorded. The
 currently publishing release’s receipts and attempt stay available through
 that run. Publication records, backups and landing specifications are retained.
 
+After verifying publication, Build Master saves the completed landing and
+publication receipts under `landing-receipts/<release>/<item>/` in the seat’s
+work directory, before starting the next landing. For both landing kinds,
+keep `DEPLOY-END.json` and the bound release record.
+
+- For an ordinary landing, copy `binding.txt`, `phases.txt` and each top-level
+  `*.cmd`, `*.out` and `*.exit` file from the completed attempt. From the
+  completed publication, copy its `phases.txt`, command, output and exit
+  receipts, and `published-release` marker. Keep the original landing and
+  publication subdirectory names so their phase files stay distinct.
+- For a judged landing, keep the detached worker’s log and exit receipt and
+  `JUDGED-PREFLIGHT.json`. After publishing, save bound readbacks of the
+  release dossier in the Releases topic and of the matching release card
+  entry in the Cards Notebook.
+
+Keep the most recent ten verified releases in this archive. Leave it outside
+cleanup declarations and the disposable attempt folders.
+
 The seat’s `.released-work.jsonl` records free bytes and registered worktree
 counts after each cleanup. Use the most recent sample for each of ten
 consecutive releases to check disk use. Inspect the retained paths when a
@@ -121,7 +139,12 @@ directory for inspection and use a fresh destination for the next attempt.
 - Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
   or the equivalent. Run full GitHub Checks only on a ready, unstacked PR
   for a schema step or immediately before build-master freezes its exact head.
-- Run the schema test fixtures locally before starting the full run.
+- Before starting a schema step's full run, run these locally on both the
+  candidate and the Dev control tree: the schema test fixtures, every Python
+  test that exercises a migration (old steps included, not only the new
+  step's own tests), and each browser case that differed between the two
+  sides of the previous schema step's comparison. Start the GitHub pair only
+  when the candidate fails nothing that the control passes.
 - For a schema step, start Full Checks for the candidate and the comparison
   run for the exact Dev control revision at the same time. Keep both runs
   with the candidate's evidence.

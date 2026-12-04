@@ -12,7 +12,6 @@ import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const EDITOR = 'input, textarea, select, [contenteditable]';
-export const keptArchiveWords = title => `Kept “${title}” in Open dossiers`;
 
 function flashKeptRow(row) {
   const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
@@ -29,6 +28,37 @@ function element(doc, tag, className) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
   return node;
+}
+
+// Read the visible rows before a synchronous fold or refill. Keep the first
+// survivor at its reading position and let the scrollport clamp at its edges.
+function holdScroll(port, selector, clipTo) {
+  if (!port?.getClientRects().length) return null;
+  const frame = port.getBoundingClientRect(), clip = clipTo?.getBoundingClientRect();
+  const top = Math.max(frame.top + port.clientTop, clip?.top ?? 0, 0);
+  const bottom = Math.min(frame.top + port.clientTop + port.clientHeight, clip?.bottom ?? Infinity,
+    port.ownerDocument.defaultView.innerHeight);
+  const anchors = [], clipped = [];
+  for (const row of port.querySelectorAll(selector)) {
+    const box = row.getBoundingClientRect();
+    if (!box.height || box.bottom <= top || box.top >= bottom) continue;
+    const choices = box.top >= top && box.bottom <= bottom ? anchors : clipped;
+    choices.push({ row, offset: box.top - frame.top });
+  }
+  let heldTop = port.scrollTop;
+  return {
+    restore() {
+      if (!port.isConnected) return;
+      const survives = ({ row }) => port.contains(row) && row.getClientRects().length;
+      const anchor = anchors.find(survives) ?? clipped.find(survives);
+      if (anchor) {
+        const by = anchor.row.getBoundingClientRect().top - port.getBoundingClientRect().top - anchor.offset;
+        if (by) port.scrollTop += by;
+      }
+      heldTop = port.scrollTop;
+    },
+    unchanged: () => port.isConnected && port.scrollTop === heldTop,
+  };
 }
 
 // The two surfaces keep a single count, projection and current dossier.
@@ -212,7 +242,7 @@ export class OpenDossiers {
       (this.popup.open || this.rail?.part.details.open && this.rail.visible());
   }
 
-  setCount(count, at) {
+  setCount(count, at, hold) {
     if (at < this.countAt) return;
     this.countAt = at;
     this.count = count;
@@ -220,7 +250,7 @@ export class OpenDossiers {
     const words = `(${count})`, label = `${count} ${noun(count)}, show them`;
     if (this.button.textContent !== words) this.button.textContent = words;
     if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
-    this.paint();
+    this.paint(hold);
   }
 
   invalidate() {
@@ -286,16 +316,22 @@ export class OpenDossiers {
       if (!this.dirty) {
         // Keep the displayed extent and controls while replaying its pages.
         this.items = items;
+        let foldHold;
         for (const [root, fold] of this.archiveFolds) {
           if (fold.settled) {
-            fold.restore(false);
+            // paintList removes the departed row or shows it again if it
+            // returned, without exposing it between the fold and the refill.
+            foldHold = fold.hold;
             this.archiveFolds.delete(root);
           }
         }
         this.cursor = cursor;
         this.listCount = answer.counts.open_dossiers ?? answer.counts.open;
         if (this.moreRequest === request || cursor === null) this.moreRequest = null;
-        this.setCount(this.listCount, answer.commit_seq);
+        // A refill can reopen the scroll range the fold temporarily clamped.
+        // Keep the pre-fold anchor unless the reader scrolled or asked for More.
+        const refillHold = !request && foldHold?.unchanged() ? foldHold : undefined;
+        this.setCount(this.listCount, answer.commit_seq, refillHold);
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
           focus.list.children[request.offset]?.firstElementChild?.focus();
@@ -396,19 +432,25 @@ export class OpenDossiers {
         const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
         const foldFocus = moveFocus ? focus : null;
         const hadFocus = foldFocus && this.doc.activeElement === foldFocus;
+        const hold = this.holdScroll();
         const restores = rows.map(button => foldDossierRow(button, foldFocus));
+        hold.restore();
         if (hadFocus) {
           expectedFocus = this.doc.activeElement;
           this.markRailFocus();
         }
-        foldState = { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
+        foldState = { hold, restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
         this.archiveFolds.set(id, foldState);
       };
       const restoreRefused = () => {
         if (!foldState || this.archiveFolds.get(id) !== foldState) return;
         this.archiveFolds.delete(id);
+        // The original reading position belongs to the person unless they
+        // scrolled while the write was out. In that case preserve their new one.
+        const hold = foldState.hold.unchanged() ? foldState.hold : this.holdScroll();
         foldState.restore(true);
         if (alive()) this.paint();
+        hold.restore();
       };
       this.archiveRow(id, {
         title: projection.title, alive, current, fold, kept: promisedKeep,
@@ -416,18 +458,19 @@ export class OpenDossiers {
         committed: undo => {
           if (!alive()) return;
           if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
-          const archived = `Archived “${projection.title}”`, keep = keptArchiveWords(projection.title);
-          const notice = this.showUndo(promisedKeep ? keep : archived, undo);
+          const showArchived = () => this.showUndo(`Archived “${projection.title}”`, undo, { dossierTitle: projection.title });
+          const notice = promisedKeep ? this.toast : showArchived();
           this.invalidate();
           return kept => {
-            if (!alive() || this.toast !== notice) return;
-            if (kept !== promisedKeep) {
-              notice.firstElementChild.textContent = kept ? keep : archived;
-              if (!kept && current()) {
-                fold(ownsFocus());
-                foldState.settled = true;
-                this.invalidate();
-              }
+            if (!alive()) return;
+            if (kept !== promisedKeep && this.toast === notice) {
+              if (kept) this.dismissUndo();
+              else showArchived();
+            }
+            if (!kept && promisedKeep && current()) {
+              fold(ownsFocus());
+              foldState.settled = true;
+              this.invalidate();
             }
             if (kept && ownsFocus()) {
               this.close(false);
@@ -498,10 +541,10 @@ export class OpenDossiers {
     return cancelSwipe;
   }
 
-  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false,
+  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle,
     host = this.popup.open ? this.popup : this.doc.body } = {}) {
     this.dismissUndo();
-    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label);
+    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label, dossierTitle);
     host.append(notice);
     if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
       if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
@@ -528,7 +571,23 @@ export class OpenDossiers {
     for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
   }
 
-  paint() {
+  holdScroll() {
+    const list = this.rail?.visible() ? this.rail.list.box : null;
+    const rail = list?.closest('#things');
+    const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
+    const rows = holdScroll(list, ROW, rail);
+    // Keep the list's frame in the outer rail. An inner scroll clamp
+    // changes the row's position inside that frame, not the rail's layout.
+    const right = holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
+      .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`);
+    const ports = [popup, rows, right].filter(Boolean);
+    return {
+      restore: () => ports.forEach(port => port.restore()),
+      unchanged: () => ports.every(port => port.unchanged()),
+    };
+  }
+
+  paint(hold = this.holdScroll()) {
     if (this.rail) {
       const { part } = this.rail;
       const count = this.count ?? '';
@@ -543,9 +602,10 @@ export class OpenDossiers {
         if (!row || row.kept) this.archivedFromRail.delete(id);
         if (!row && view.rows.has(id)) closed = true;
       }
-      if (closed) closeUp(view.list, () => this.paintList(view));
-      else this.paintList(view);
-    }
+      const paint = () => { this.paintList(view); hold.restore(); };
+      if (closed) closeUp(view.list, paint);
+      else paint();
+    } else hold.restore();
     if (this.popup.open && !this.media.matches) this.position();
   }
 
