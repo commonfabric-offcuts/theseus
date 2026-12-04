@@ -234,11 +234,13 @@ export class ThingsRail {
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
+      const pending = this.dossierExtension;
+      this.dossierExtension = null;
       if (this.dossierSetMenu.dismiss(true) || this.dossierSelection.clear()) {
         event.preventDefault();
       } else if (this.isOpen()) {
         event.preventDefault(); this.close(true);
-      }
+      } else if (pending) event.preventDefault();
     });
     listen(backdrop, 'click', () => this.close(true));
     this.wide = win.matchMedia?.('(min-width: 1181px)') ?? null;
@@ -338,6 +340,41 @@ export class ThingsRail {
     event.stopPropagation();
     if (!event.repeat && !(action === 'aside' && targets.section === 'archived'))
       this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
+    return true;
+  }
+
+  extendDossierFromFeed(root) {
+    const handles = this.handles, roster = handles?.openDossiers, selection = this.dossierSelection;
+    const anchor = selection.pressed;
+    if (!roster || this.host.hidden || this.host.closest('[inert]') ||
+        !this.treeRows().some(row => row.key === anchor && row.el.dataset.openDossier === root)) return false;
+
+    const origin = this.doc.activeElement, opening = !this.shows();
+    this.dossierExtension = null;
+    if (opening) this.open();
+    const extend = ready => {
+      const selected = ready && selection.extendFromFeed(root, this.tree.list());
+      if (!selected && opening) {
+        this.close(false);
+        origin.focus({ preventScroll: true });
+        if (this.doc.activeElement !== origin) this.control()?.focus({ preventScroll: true });
+      }
+    };
+    if (!roster.dirty && !roster.busy) {
+      extend(!roster.error);
+      return true;
+    }
+
+    // A closed drawer can have an older order. Use the refreshed rows only
+    // while this is still the same selection gesture on the same topic.
+    const focus = this.doc.activeElement, version = selection.version;
+    const gesture = this.dossierExtension = {};
+    roster.currentRows().then(ready => {
+      if (this.dossierExtension !== gesture) return;
+      this.dossierExtension = null;
+      if (this.handles === handles && this.shows() && this.doc.activeElement === focus &&
+          selection.version === version && selection.pressed === anchor) extend(ready);
+    });
     return true;
   }
 
@@ -507,6 +544,7 @@ export class ThingsRail {
     if (this.stale || !this.drawnOnce) this.reload();
   }
   close(focus) {
+    this.dossierExtension = null;
     this.dossierSelection?.clear();
     if (!this.isOpen()) return;
     this.doc.documentElement.removeAttribute('data-things-open');

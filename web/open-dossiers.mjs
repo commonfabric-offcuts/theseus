@@ -211,8 +211,25 @@ export class OpenDossiers {
     });
   }
 
-  async load() {
-    if (this.busy || !this.seen()) return;
+  load() {
+    if (!this.seen()) return;
+    if (this.loading) return this.loading;
+    const pending = this.readRows().finally(() => {
+      if (this.loading === pending) this.loading = null;
+    });
+    this.loading = pending;
+    return pending;
+  }
+
+  async currentRows() {
+    while (this.seen() && (this.dirty || this.busy)) {
+      await this.load();
+      if (this.error) return false;
+    }
+    return this.seen() && !this.error;
+  }
+
+  async readRows() {
     const epoch = this.epoch;
     const current = () => epoch === this.epoch && this.readCurrent();
     // A live change replaces the cursor, but the reader still asked for another page.
@@ -619,6 +636,7 @@ export class OpenDossiers {
     this.listCount = undefined;
     this.countAt = -1;
     this.busy = false;
+    this.loading = null;
     this.dirty = true;
     this.error = null;
     this.button.hidden = true;
