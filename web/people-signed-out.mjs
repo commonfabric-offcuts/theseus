@@ -1,4 +1,4 @@
-import { safeDestination } from './people-session-change.mjs';
+import { safeDestination, samePeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 
 export function showPeopleSignedOut(doc, reason, keep, location) {
   if (doc.body.dataset.peopleSession !== 'other-person') doc.body.dataset.peopleSession = reason;
@@ -66,14 +66,15 @@ export function guardPeopleHistory(doc, win) {
   });
 }
 
-export function guardPeopleIdentity(doc, { api, pause, renewal, current, resumed }) {
-  let generation = 0, checking = null, title;
+export function guardPeopleIdentity(doc, {
+  api, pause, renewal, current, resumed, readMarker = () => undefined,
+  confirmedMarker = () => undefined, confirmMarker = () => {}, parkSignedOut, win = globalThis,
+}) {
+  let generation = 0, checking = null, title, observed, pendingTimer;
 
   function fence() {
-    generation++;
-    if (api.peopleChecking) return;
+    if (doc.body.dataset.peopleChecking) return;
     title = doc.title;
-    api.peopleChecking = true;
     doc.body.dataset.peopleChecking = 'true';
     doc.title = 'Theseus';
     pause();
@@ -81,21 +82,49 @@ export function guardPeopleIdentity(doc, { api, pause, renewal, current, resumed
 
   async function check(trigger) {
     if (!current()) return;
-    if (trigger !== 'visible' || !api.peopleChecking) fence();
-    if (trigger === 'hidden' || doc.visibilityState !== 'visible' || checking === generation) return;
+    if (trigger === 'hidden') { generation++; return; }
+    if (trigger === 'online' && !api.peopleChecking) return;
+    const before = readMarker();
+    const changed = before === undefined || before.value !== confirmedMarker();
+    if (trigger === 'repeat' && before === undefined) return;
+    if (api.signedOut && !before?.pending && !doc.body.dataset.peopleChecking &&
+        (!changed || doc.body.dataset.peopleSession === 'other-person')) return;
+    if ((trigger === 'marker' || trigger === 'repeat') &&
+        !changed && !before?.pending && !doc.body.dataset.peopleChecking) return;
+    if (!api.peopleChecking || !samePeopleSessionMarker(before, observed)) generation++;
+    observed = before;
+    api.peopleChecking = true;
+    if (changed || before?.pending) fence();
+    win.clearTimeout(pendingTimer);
+    if (before?.pending) {
+      pendingTimer = waitForPeopleSession(win, before, () => void check('marker'));
+      return;
+    }
+    if (api.signedOut) {
+      // A signed-out page may still show writing for its previous reader.
+      // Keep that writing concealed when a new account change has settled.
+      await parkSignedOut();
+      return;
+    }
+    if (doc.visibilityState !== 'visible' || checking === generation) return;
     const version = checking = generation;
     try {
       // A renewal begun before this return cannot confirm the current cookie.
       await renewal.running;
-      if (!current() || version !== generation) return;
+      if (!current() || version !== generation || api.signedOut) return;
       const result = await renewal.renew();
-      if (!result || !current() || version !== generation || doc.visibilityState !== 'visible') return;
+      if (!current() || version !== generation || api.signedOut) return;
+      if (!samePeopleSessionMarker(before, readMarker())) {
+        await check('marker');
+        return;
+      }
+      if (!result || doc.visibilityState !== 'visible') return;
+      confirmMarker(before?.value);
       delete doc.body.dataset.peopleChecking;
       api.peopleChecking = false;
-      if (!api.signedOut) {
-        doc.title = title;
-        await resumed(result);
-      }
+      if (title !== undefined) doc.title = title;
+      title = undefined;
+      await resumed(result);
     } finally {
       if (checking === version) checking = null;
     }

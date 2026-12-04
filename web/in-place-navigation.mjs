@@ -28,7 +28,7 @@ import { railDrawer } from './rail-drawer.mjs';
 import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
-import { isPeopleSessionChange } from './people-session-change.mjs';
+import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -246,6 +246,7 @@ export class Shell {
     }
     this.title = doc.title;
     this.pristine = doc.body.cloneNode(true);
+    this.peopleMarker = readPeopleSessionMarker(this.win)?.value;
     const shell = this, kept = KEPT.join(',');
     EventTarget.prototype.addEventListener = function (type, listener, options) {
       const page = !(this instanceof Node) || (this.isConnected && (!this.closest?.(kept) || Boolean(this.closest(PAGE_PART))));
@@ -255,13 +256,19 @@ export class Shell {
     this.places = new Places(this.win.history);
     listen(this.win, 'popstate', event => this.popstate(event));
     listen(this.win, 'storage', event => {
-      if (isPeopleSessionChange(event)) this.peopleSessionChanged();
+      if (isPeopleSessionChange(event)) this.peopleSessionChanged('marker');
     });
-    listen(this.win, 'focus', () => this.peopleSessionChanged('visible'));
-    listen(doc, 'visibilitychange', () =>
-      this.peopleSessionChanged(doc.visibilityState === 'visible' ? 'visible' : 'hidden'));
+    listen(this.win, 'blur', () => { this.peopleReturned = false; });
+    listen(this.win, 'focus', () => this.peopleReturn());
+    listen(doc, 'visibilitychange', () => {
+      if (doc.visibilityState === 'visible') this.peopleReturn();
+      else {
+        this.peopleReturned = false;
+        this.peopleSessionChanged('hidden');
+      }
+    });
     listen(this.win, 'online', () => {
-      if (doc.visibilityState === 'visible' && doc.body.dataset.peopleChecking) this.peopleSessionChanged('visible');
+      if (doc.visibilityState === 'visible') this.peopleSessionChanged('online');
     });
     listen(doc, 'pointerdown', event => { this.by = 'pointer'; this.pressed = event.target; }, true);
     listen(doc, 'keydown', event => { if (!MODIFIERS.has(event.key)) this.by = 'keys'; }, true);
@@ -411,15 +418,35 @@ export class Shell {
   watchPeopleSession(changed) {
     this.people = true;
     this.peopleChanged = changed;
+    const marker = readPeopleSessionMarker(this.win);
+    if (this.peopleReloading || marker?.pending || (marker && marker.value !== this.peopleMarker)) {
+      this.peopleSessionChanged('marker');
+    }
   }
-  peopleSessionChanged(trigger = 'changed') {
+  peopleReturn() {
+    if (this.doc.visibilityState !== 'visible') return;
+    const trigger = this.peopleReturned ? 'repeat' : 'visible';
+    this.peopleReturned = true;
+    this.peopleSessionChanged(trigger);
+  }
+  peopleSessionChanged(trigger = 'marker') {
     if (!this.people) return;
-    if (this.peopleChanged) { this.peopleChanged(trigger); return; }
-    // The new run has no session observer yet. Retained rails still belong
-    // to the old run, so conceal them before reopening under the current cookie.
+    if (this.peopleChanged && !this.peopleReloading) { this.peopleChanged(trigger); return; }
+    if (trigger === 'hidden' || (trigger === 'online' && !this.peopleReloading)) return;
+    const marker = readPeopleSessionMarker(this.win);
+    if (trigger === 'repeat' && marker === undefined && !this.peopleReloading) return;
+    if (!this.peopleReloading && marker && !marker.pending && marker.value === this.peopleMarker) return;
+    // Between runs the retained rails still belong to the previous writer.
+    // Keep them covered through the account change, then reopen from the server.
+    this.peopleReloading = true;
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
-    if (trigger !== 'hidden') this.win.location.reload();
+    this.win.clearTimeout(this.peopleReloadTimer);
+    if (marker?.pending) {
+      this.peopleReloadTimer = waitForPeopleSession(this.win, marker, () => this.peopleSessionChanged('marker'));
+    } else if (this.doc.visibilityState === 'visible') {
+      this.win.location.reload();
+    }
   }
   pausePeopleMoves() {
     this.peopleMoveEpoch++;

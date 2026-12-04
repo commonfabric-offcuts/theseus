@@ -108,7 +108,26 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     const prior = (await alice.context.cookies()).find(item => item.name === cookieName);
     const bearer = await page.locator('meta[name="aim-next-session"]').getAttribute('content');
+    const witness = await alice.context.newPage();
+    await witness.addInitScript(() => {
+      window.holdSessionStorage = true;
+      window.addEventListener('storage', event => {
+        if (window.holdSessionStorage && event.key?.startsWith('theseus-people-session-change')) event.stopImmediatePropagation();
+      }, true);
+    });
+    await witness.goto(origin + `/?topic=${topic}`);
+    await witness.locator('body[data-ready=true]').waitFor();
+    await witness.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await page.locator('.person-account summary').click();
+    await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
+    const signOutRequests = requests.filter(url => url.endsWith('/api/auth/sign-out')).length;
+    await page.locator('#person-sign-out').click();
+    await page.getByText('Sign out didn’t start: this browser can’t change accounts safely right now. Try again.', { exact: true }).waitFor();
+    assert.equal(requests.filter(url => url.endsWith('/api/auth/sign-out')).length, signOutRequests);
+    await page.evaluate(() => { delete navigator.locks; });
     await page.locator('#person-sign-out').click();
     await page.getByRole('heading', {name: 'Sign in', exact: true}).waitFor();
     assert.equal((await alice.context.cookies()).some(cookie => cookie.name === cookieName), false);
@@ -123,6 +142,35 @@ try {
     }
     await page.goto(origin + destination);
     await page.getByText('Then you’ll go to the message you opened.').waitFor();
+    await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
+    const priorVerifications = requests.filter(url => url.endsWith('/api/auth/sign-in/verify')).length;
+    await passkeyButton.tap();
+    await page.getByText('Sign-in didn’t start: this browser can’t change accounts safely right now.', { exact: false }).waitFor();
+    assert.equal(requests.filter(url => url.endsWith('/api/auth/sign-in/verify')).length, priorVerifications);
+    const evidence = process.env.AIM_RETURN_EVIDENCE;
+    if (evidence) {
+      const viewport = page.viewportSize();
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: viewport.height });
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await page.screenshot({ path: resolve(evidence, `account-unavailable-${width}-${colorScheme}.png`) });
+        }
+      }
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: null });
+    }
+    await page.evaluate(() => { delete navigator.locks; });
+    await page.evaluate(() => {
+      const original = Response.prototype.json;
+      Response.prototype.json = async function () {
+        if (new URL(this.url).pathname === '/api/auth/sign-in/verify') {
+          await new Promise(resolve => { window.finishVerification = resolve; });
+        }
+        return original.call(this);
+      };
+    });
     let releaseReader;
     const readerHeld = new Promise(resolve => { releaseReader = resolve; });
     let reportReader;
@@ -146,8 +194,28 @@ try {
     page.on('request', countRead);
     try {
       const returned = page.waitForRequest(request => request.isNavigationRequest() && request.url() === origin + destination);
+      // Report the actual failed assertion if the test closes the browser before the redirect.
+      void returned.catch(() => {});
       await passkeyButton.tap();
+      await page.waitForFunction(() => typeof window.finishVerification === 'function');
+      const duringVerify = (await alice.context.cookies()).find(item => item.name === cookieName);
+      assert.ok(duringVerify?.value && duringVerify.value !== prior.value, 'the new cookie arrived before the body was consumed');
+      const duringReturn = await witness.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        return getComputedStyle(document.body).display;
+      });
+      assert.equal(duringReturn, 'none', 'the old page covers before the first frame while the sign-in response is held');
+      await witness.evaluate(() => { window.holdSessionStorage = false; });
+      await page.evaluate(() => window.finishVerification());
       assert.equal((await returned).url(), origin + destination);
+      const witnessBody = witness.locator('body[data-ready=true]:not([data-people-checking])');
+      await witnessBody.waitFor();
+      if (await witnessBody.getAttribute('data-people-session')) {
+        assert.equal(await witnessBody.getAttribute('data-people-session'), 'other-person');
+        assert.equal(await witness.getByText('A private fixture message.', { exact: true }).first().isVisible(), false);
+      }
+      await witness.close();
       await Promise.race([readerRequested, page.waitForSelector('#reader[open]')]);
       const card = page.locator('#messages .message-card').first();
       await card.waitFor({ state: 'attached' });
