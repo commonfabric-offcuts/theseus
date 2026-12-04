@@ -14,7 +14,7 @@ const waitWords = new Map([
   ['local_comparison', 'waiting for the Node comparison with live'],
   ['hosted_evidence', 'waiting for its judged evidence'],
   ['holding_ask', 'held by an Ask'],
-  ['hands_on', 'hands-on work'],
+  ['hands_on', 'hands-on work, so estimated without a landing'],
   ['landing_offer', 'waiting for its landing offer to go out'],
   ['landing_slot', 'waiting for the landing slot'],
 ]);
