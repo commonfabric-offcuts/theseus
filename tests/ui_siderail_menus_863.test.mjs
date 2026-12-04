@@ -938,3 +938,39 @@ test('246 splits an oversized file source read and confirms every source before 
     assert.deepEqual(f.sent, [{ message_id: 'm-shared', revision: 3, through: 20 }]);
   }
 });
+
+test('406 the shortcut cannot place a row beyond a paged rail boundary', () => {
+  const rows = ['a', 'b', 'c'].map(openDossier => ({
+    el: { dataset: { openDossier }, hasAttribute: name => name === 'data-open-dossier' },
+  }));
+  const moves = [], notices = [];
+  const rail = {
+    tree: { list: () => rows },
+    dossierSelection: { has: () => false },
+    handles: { openDossiers: { cursor: [9, 9] }, moveRailDossier: (...args) => { moves.push(args); return true; } },
+    dossierSetMenu: { message: words => notices.push(words) },
+  };
+  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
+  assert.deepEqual(moves, []);
+  assert.deepEqual(notices, ['Open it in the feed to move it.']);
+  rail.handles.openDossiers.cursor = null;
+  ThingsRail.prototype.moveDossier.call(rail, rows[1].el, 'down');
+  assert.deepEqual(moves, [['b', 'down', ['c', null]]]);
+});
+
+test('406 a refused first swap write leaves the neighbor alone and discards Undo', async () => {
+  const sent = [];
+  let discarded = false;
+  const feed = {
+    remember: () => ({ discard: () => { discarded = true; } }),
+    async confirmedAct(kind, item, args) {
+      sent.push([kind, item.id, args.key]);
+      throw Error('Refused');
+    },
+    status() {},
+  };
+  await StackFeed.prototype.placeFromRail.call(feed, [{ key: 4 }, { key: 7 }],
+    [{ id: 'picked', acts: { place_revision: 0 } }, { id: 'neighbor', acts: { place_revision: 0 } }], [7, 4], 'down');
+  assert.deepEqual(sent, [['stack.place', 'picked', 4]]);
+  assert.equal(discarded, true);
+});

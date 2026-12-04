@@ -332,13 +332,16 @@ export class ThingsRail {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
         event.altKey || event.ctrlKey || event.shiftKey || writing(event.target) || writing(this.doc.activeElement))
       return false;
-    const action = { ArrowRight: 'aside', Backspace: 'trash' }[event.key];
+    const action = { ArrowRight: 'aside', Backspace: 'trash', ArrowUp: 'up', ArrowDown: 'down' }[event.key];
     if (!action) return false;
     const targets = this.dossierSelection.dossierTargets(event);
-    if (!targets) return false;
+    const move = action === 'up' || action === 'down';
+    if (!targets || move && targets.section !== 'open') return false;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat && !(action === 'aside' && targets.section === 'archived'))
+    if (event.repeat) return true;
+    if (move) this.moveDossier(targets.row, action);
+    else if (!(action === 'aside' && targets.section === 'archived'))
       this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
     return true;
   }
@@ -376,6 +379,18 @@ export class ThingsRail {
           selection.version === version && selection.pressed === anchor) extend(ready);
     });
     return true;
+  }
+
+  moveDossier(row, way) {
+    if (this.dossierSelection.has(row)) return;
+    const rows = this.tree.list().map(({ el }) => el).filter(el => el.hasAttribute('data-open-dossier'));
+    const index = rows.indexOf(row), step = way === 'up' ? -1 : 1;
+    if (index < 0) return;
+    const neighbors = [step, 2 * step].map(offset => rows[index + offset]?.dataset.openDossier ?? null);
+    const beyondPage = way === 'down' && neighbors.includes(null) && this.handles?.openDossiers?.cursor != null;
+    if (beyondPage || row.hasAttribute('data-kept') ||
+        !this.handles?.moveRailDossier?.(row.dataset.openDossier, way, neighbors))
+      this.dossierSetMenu.message('Open it in the feed to move it.');
   }
 
   // Real positions define the row and column, including after a resize. Only

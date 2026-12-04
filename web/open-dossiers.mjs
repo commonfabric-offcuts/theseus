@@ -537,6 +537,9 @@ export class OpenDossiers {
       item.remove();
       rows.delete(id);
     }
+    const active = this.doc.activeElement;
+    const focused = list.contains(active) && active?.matches(ROW) ? active : null;
+    const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
     for (const row of this.items.values()) {
       const id = row.root_id;
@@ -552,6 +555,10 @@ export class OpenDossiers {
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
     }
+    // Moving an existing row with insertBefore can blur it. Restore focus
+    // only when this paint displaced the focused row directly to the body.
+    if (focused && list.contains(focused) && this.doc.activeElement === this.doc.body)
+      focused.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     const remaining = Math.max(0, (this.listCount ?? 0) - this.items.size);
     const loadingMore = Boolean(this.moreRequest) && !this.error;
     const loadingFirst = !this.items.size && this.count !== 0 && (this.busy || this.count === undefined);
