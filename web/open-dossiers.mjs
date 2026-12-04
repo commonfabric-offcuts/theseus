@@ -80,7 +80,12 @@ export class OpenDossiers {
         return;
       }
       this.finishWheel();
-      if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229) this.keptKey(event);
+      if (event.key !== 'Backspace') this.keptKey(event);
+    };
+    // A hovered kept row can use Command-Backspace after the focused surface
+    // has had the key. The feed and Deck each handle their own picked item.
+    this.onBackspace = event => {
+      if (event.key === 'Backspace') this.keptKey(event);
     };
     this.onEscape = event => {
       if (this.popup.open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape') cancel(event);
@@ -103,6 +108,7 @@ export class OpenDossiers {
     doc.addEventListener('pointerdown', this.onPointer, true);
     doc.addEventListener('keydown', this.onKey, true);
     doc.addEventListener('keydown', this.onEscape);
+    win.addEventListener('keydown', this.onBackspace);
     doc.addEventListener('pointermove', this.onPointerMove, true);
     doc.addEventListener('visibilitychange', this.onVisibility);
     win.addEventListener('resize', this.onResize);
@@ -292,6 +298,7 @@ export class OpenDossiers {
   }
 
   keptKey(event) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
         writing(event.target) && !event.target.closest(ROW)) return;
     const active = this.doc.activeElement;
@@ -625,6 +632,7 @@ export class OpenDossiers {
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
     this.doc.removeEventListener('keydown', this.onKey, true);
     this.doc.removeEventListener('keydown', this.onEscape);
+    this.win.removeEventListener('keydown', this.onBackspace);
     this.doc.removeEventListener('pointermove', this.onPointerMove, true);
     this.doc.removeEventListener('visibilitychange', this.onVisibility);
     this.win.removeEventListener('resize', this.onResize);
