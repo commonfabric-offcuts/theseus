@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .contract import READABLE
-from .dossier_tags import NAME_LENGTH, _normalize, _prefix_end
+from .dossier_tags import NAME_LENGTH, TOPIC_TAG_USED, _normalize, _prefix_end, topic_tag_count
 from .whispers import VISIBLE
 
 
@@ -17,10 +17,10 @@ PLACE_ACTS = {
 TAG_WORKSPACES = """
     WITH RECURSIVE scopes(id) AS (
       SELECT (SELECT workspace_id FROM tag_names INDEXED BY tag_names_recent
-              WHERE actor_id=:actor AND dossier_count>0 ORDER BY workspace_id LIMIT 1)
+              WHERE actor_id=:actor AND shown_count>0 ORDER BY workspace_id LIMIT 1)
       UNION ALL
       SELECT (SELECT workspace_id FROM tag_names INDEXED BY tag_names_recent
-              WHERE actor_id=:actor AND dossier_count>0 AND workspace_id>scopes.id
+              WHERE actor_id=:actor AND shown_count>0 AND workspace_id>scopes.id
               ORDER BY workspace_id LIMIT 1)
       FROM scopes WHERE id IS NOT NULL
     )
@@ -38,13 +38,26 @@ TAGGED_CANDIDATES = f"""
 """
 
 
-def suggestions(db, actor, workspace):
-    tags = db.execute(
-        "SELECT name,dossier_count AS count FROM tag_names INDEXED BY tag_names_recent "
-        "WHERE actor_id=? AND workspace_id=? AND dossier_count>0 ORDER BY used_ms DESC,name_key LIMIT 8",
-        (actor, workspace))
-    return [dict(row, place=False) for row in tags] + [
-        {'name': name, 'place': True} for name in PLACE_ACTS]
+def suggestions(db, actor, workspace, topic=None):
+    where = "WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0"
+    params = dict(actor=actor, workspace=workspace, topic=topic)
+    if topic is None:
+        tags = db.execute("SELECT n.name,n.shown_count AS count FROM tag_names n INDEXED BY tag_names_recent "
+                          + where + " ORDER BY n.used_ms DESC,n.name_key LIMIT 8", params)
+        result = [dict(row, place=False) for row in tags]
+    else:
+        tags = db.execute(f"SELECT n.name,n.name_key,{TOPIC_TAG_USED} AS last_used "
+                          "FROM tag_names n INDEXED BY tag_names_prefix " + where
+                          + " AND last_used>=0 ORDER BY last_used DESC,n.name_key LIMIT 8", params).fetchall()
+        result = [dict(_topic_suggestion(db, row, params), place=False) for row in tags]
+    return result + [{'name': name, 'place': True} for name in PLACE_ACTS]
+
+
+def _topic_suggestion(db, row, params):
+    counts = topic_tag_count(db, params['actor'], params['workspace'], params['topic'], row['name_key'])
+    if not counts['count_more']:
+        del counts['count_more']
+    return dict(name=row['name'], **counts)
 
 
 def word_suggestion(db, actor, scope, words):
@@ -55,28 +68,30 @@ def word_suggestion(db, actor, scope, words):
     params = {'actor': actor, 'prefix': prefix, 'upper': _prefix_end(prefix), 'topic': scope.get('topic'),
               'workspace': scope.get('outcome')}
     source = 'FROM tag_names n INDEXED BY tag_names_prefix'
-    if scope.get('everywhere'):
+    if params['topic'] is not None:
+        params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=:topic', params).fetchone()[0]
+        scoped = f'n.workspace_id=:workspace AND {TOPIC_TAG_USED}>=0'
+    elif scope.get('everywhere'):
         source = f'FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix'
         scoped = 'n.workspace_id=s.id'
-    elif params['topic'] is not None:
-        scoped = """n.workspace_id=(SELECT workspace_id FROM topics WHERE id=:topic)
-            AND EXISTS (SELECT 1 FROM target_tags g INDEXED BY target_tags_applied
-                        WHERE g.actor_id=:actor AND g.workspace_id=n.workspace_id AND g.target_kind='dossier'
-                          AND g.name_key=n.name_key AND g.topic_id=:topic AND g.state='applied')"""
     else:
         scoped = 'n.workspace_id=:workspace'
     upper = 'AND n.name_key<:upper' if params['upper'] is not None else ''
     row = db.execute(f"""
         WITH matches AS MATERIALIZED (
-            SELECT n.name,n.name_key,n.dossier_count,n.used_ms,n.workspace_id
+            SELECT n.name,n.name_key,n.shown_count,n.used_ms,n.workspace_id
             {source}
-            WHERE n.actor_id=:actor AND {scoped} AND n.dossier_count>0 AND n.name_key>=:prefix {upper}
+            WHERE n.actor_id=:actor AND {scoped} AND n.shown_count>0 AND n.name_key>=:prefix {upper}
         )
-        SELECT name,(SELECT sum(dossier_count) FROM matches WHERE name_key=chosen.name_key) AS count
+        SELECT name,name_key,(SELECT sum(shown_count) FROM matches WHERE name_key=chosen.name_key) AS count
         FROM (SELECT name,name_key FROM matches
               ORDER BY (name_key=:prefix) DESC,used_ms DESC,name_key,workspace_id LIMIT 1) chosen
     """, params).fetchone()
-    return dict(row) if row is not None else None
+    if row is None:
+        return None
+    if params['topic'] is not None:
+        return _topic_suggestion(db, row, params)
+    return dict(name=row['name'], count=row['count'])
 
 
 def tagged_candidates(db, params, limit):

@@ -148,7 +148,8 @@ class DossierBatchTest(StackCase):
         names = ["tag-%03d" % index for index in range(980)]
         holders = [self.post() for _ in range(49)]
         with sqlite3.connect(self.path) as db:
-            db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
+            db.executemany("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
+                           "VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
             db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'applied',1,0,NULL "
                            "FROM messages WHERE id=?", [(name, holders[index // 20]) for index, name in enumerate(names)])
         targets = [self.target(full), self.target(spare)]
