@@ -27233,8 +27233,8 @@
    "break": [
     [
      "tools/unit_shards.py",
-     "for i, (load, names) in enumerate(loads) if names]",
-     "for i, (load, names) in enumerate(loads)]"
+     "for i, (load, names, parts) in enumerate(loads) if names]",
+     "for i, (load, names, parts) in enumerate(loads)]"
     ]
    ],
    "check": {
@@ -30073,8 +30073,8 @@
    "break": [
     [
      "tools/unit_shards.py",
-     "key=lambda n: -measured.get(n, median)",
-     "key=lambda n: measured.get(n, median)"
+     "key=lambda job: -job[2]",
+     "key=lambda job: job[2]"
     ]
    ],
    "check": {
