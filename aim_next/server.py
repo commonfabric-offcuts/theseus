@@ -33,6 +33,7 @@ from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, Perso
                           bearer, cookie_token, return_path, session_cookie)
 from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
 from . import web_build
+from .delegation import OPERATOR_WRITER
 
 
 MEDIA_CHUNK = 65536
@@ -761,7 +762,8 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(404, "NOT_FOUND", "No such endpoint.")
         value = self._body()
         if path == "/api/command":
-            if set(value) != COMMAND_FIELDS:
+            operator_fields = COMMAND_FIELDS | {"for_actor", "for_workspace"}
+            if set(value) != COMMAND_FIELDS and (set(value) != operator_fields or self.request_actor != OPERATOR_WRITER):
                 raise RequestError(400, "INVALID_ENVELOPE", "Use the shared command envelope without an actor override.")
             # A read-through report is background work with a lane of its own,
             # so it never takes a command slot that a send or a save needs.
@@ -1010,6 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
             if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
                 result["people_admin"] = True
+            if capabilities.get("operator_delegation") is True:
+                result["operator_delegation"] = True
             if isinstance(capabilities.get("read_formats"), dict):
                 result["read_formats"] = capabilities["read_formats"]
             # Where the page's attention starts: a delivery naming the reader

@@ -1,5 +1,5 @@
 // The stored author still owns the message and its reply path. Only its byline
-// and visual identity follow the agent that wrote it.
+// and visual identity can show who wrote it.
 export const messageWriter = item => item.writer_id ?? item.author_id ?? item.author;
 export const creditedActor = event => event.writer_id ?? event.by;
 
