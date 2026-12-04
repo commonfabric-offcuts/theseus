@@ -292,7 +292,7 @@ export class RecoveryCleanup {
   async confirm(row, context) {
     if (this.stopped() || context.instanceId !== this.bootstrap.instance_id || context.actor !== this.bootstrap.actor || !eligible(row, context)) return false;
     const s = row.snapshot, authority = pair(s.activeAuthority), note = context.kind === 'note';
-    const visible = !note && context.sourceRef.kind === 'message' && Number.isSafeInteger(s.draft.reply_through);
+    const visible = !note && ['message', 'topic'].includes(context.sourceRef.kind) && Number.isSafeInteger(s.draft.reply_through);
     const read = fn => this.read(fn, true);
     const validBootstrap = b => !b?.error && b?.actor === context.actor && b.instance_id === context.instanceId &&
       same(pair(b.authority), authority) && same(pair(this.runtime.current), authority);
@@ -352,19 +352,22 @@ export class RecoveryCleanup {
         args: { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId } };
       if (visibleItem) {
         expected.reply_through = item.snapshot.reply_through;
+        if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;
         prepareEnvelope.args.visible_reply = { source_ref: item.sourceRef, ...writing(item.snapshot) };
       }
       const sendEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.sendOperationId,
         kind: 'message.send', target: { topic_id: context.topicId },
         expected: { authority }, args: { submission_id: item.id } };
       const preparation = item.prepareReceipt?.result;
+      const visibleDossier = visibleItem && context.sourceRef.kind === 'topic';
       if (!prepare || !send || !same(prepare.envelope, prepareEnvelope) || !same(send.envelope, sendEnvelope) ||
           !same(prepare.receipt, item.prepareReceipt) || !same(send.receipt, item.receipt) ||
           preparation?.submission_id !== item.id || preparation.send_operation_id !== item.sendOperationId ||
           (visibleItem ? !visible || preparation.next_draft?.reply_through !== preparation.seq ||
             preparation.seq <= item.snapshot.reply_through || typeof preparation.draft_generation !== 'string'
             : preparation.draft_id !== item.snapshot.id || preparation.draft_revision !== item.snapshot.revision) ||
-          preparation.next_draft?.id !== preparation.draft_id || preparation.next_draft.revision !== preparation.draft_revision + 1 ||
+          preparation.next_draft?.id !== preparation.draft_id ||
+          preparation.next_draft.revision !== preparation.draft_revision + (visibleDossier ? 0 : 1) ||
           typeof preparation.next_draft.generation !== 'string' || item.receipt.result?.submission_id !== item.id) return false;
       const detail = await exact('submission', item.id);
       const expectedDetail = { ...writing(item.snapshot), source_ref: item.sourceRef, id: item.id, topic_id: item.topicId,
@@ -381,7 +384,7 @@ export class RecoveryCleanup {
         ticket.draft.id === s.draft.id && (note || ticket.draft.generation === s.draft.generation) &&
         receipt.result?.[note ? 'note_revision' : 'draft_revision'] === s.draft.revision &&
         same(withoutCaret(writing(ticket.draft, note)), withoutCaret(writing(s.draft, note)))) &&
-        !s.submissions.some(item => same(item.prepareReceipt.result.next_draft,
+        !s.submissions.some(item => same(item.receipt.result.next_draft ?? item.prepareReceipt.result.next_draft,
           { id: s.draft.id, revision: s.draft.revision, generation: s.draft.generation,
             ...(visible ? { reply_through: s.draft.reply_through } : {}) }) &&
           same(withoutCaret(writing(s.draft)), { body: '', attachments: [], quotes: [], addressees: [] }))) return false;

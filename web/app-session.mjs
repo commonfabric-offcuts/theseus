@@ -115,7 +115,8 @@ export class EditorRegistry {
       const reply = await this.register(context, state.draft);
       if (this.disposed) return null;
       reply.unavailable = !state.source_available || !state.destination_available;
-      this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply', destinationAvailable: !reply.unavailable };
+      this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply',
+        destinationAvailable: !reply.unavailable, replyDraftHistory: state.submissions.discarded_reply === true };
       await this.present(this.inline); this.activity(); return this.inline;
     };
     this.initializingInline = initialize();
@@ -181,18 +182,20 @@ export class EditorRegistry {
     }
   }
 
-  async refreshSharedReply(id, read, current = () => true) {
-    const reader = this.current?.source?.source_ref?.id === id ? this.current : null;
-    const p = reader ?? this.cards.get(id), editor = p?.editors.reply;
-    if (!p || !editor || reader && !editor.visibleReply || this.pendingOpen || p.closing || this.disposed ||
-        (!reader && (p.hidden || this.current))) return true;
+  async refreshSharedReply(id, read, current = () => true, composer = false) {
+    const reader = !composer && this.current?.source?.source_ref?.id === id ? this.current : null;
+    const p = composer ? this.inline : reader ?? this.cards.get(id), editor = p?.editors.reply;
+    if (!p || !editor || this.disposed || (composer
+      ? p.topic.id !== id || !editor.visibleReply
+      : this.pendingOpen || p.closing || (reader ? !editor.visibleReply : p.hidden || this.current))) return true;
     const session = this.sessionFor(editor), fence = session.sharedReplyFence();
     if (!fence) {
       if (editor.visibleReply) session.sharedRefreshDue = true;
       return true;
     }
     session.sharedRefreshDue = false;
-    const held = () => current() && this.isCurrent(p, editor) && !p.closing &&
+    const held = () => current() && (composer ? this.inline === p && !this.disposed
+      : this.isCurrent(p, editor)) && !p.closing &&
       this.sessions.get(editor.key) === session;
     const bound = b => b?.instance_id === this.bootstrap.instance_id && b.actor === this.bootstrap.actor &&
       same({ authority_id: b.authority?.authority_id, authority_epoch: b.authority?.authority_epoch }, fence.authority);
@@ -200,9 +203,14 @@ export class EditorRegistry {
     const args = { source_ref: editor.context.sourceRef, topic_id: editor.context.topicId };
     const state = await read('editor_state', { ...args, limit: 20, unsent: true });
     this.validateState(state, args.source_ref, args.topic_id);
+    if (composer && held() && !same(session.sharedReplyFence(), fence)) return false;
     if (!held() || !same(session.sharedReplyFence(), fence) || !state.source_available || !state.destination_available ||
         !state.draft) return true;
-    p.replyDraftHistory = state.submissions.discarded_reply === true;
+    const hasHistory = state.submissions.discarded_reply === true;
+    if (p.replyDraftHistory !== hasHistory) {
+      p.replyDraftHistory = hasHistory;
+      if (composer) this.changed(editor);
+    }
     const previous = fence.snapshot.draft.reply_through;
     const through = state.submissions.reply_through;
     const visible = Number.isSafeInteger(previous) && Number.isSafeInteger(through);
@@ -210,23 +218,51 @@ export class EditorRegistry {
         state.draft.generation === editor.draft.generation) return true;
     this.setPending(editor.key, copy(state.submissions));
     const own = editor.submissions.reduce((seq, item) => Math.max(seq, item.prepareReceipt?.result?.seq ?? 0), 0);
-    const cursor = visible ? previous : Math.max(session.sharedThrough, own);
-    const page = this.validatePage(await read('submissions', { ...args, cursor, limit: 20 }));
-    if (!held() || !same(session.sharedReplyFence(), fence)) return true;
+    const cursor = composer ? through - 1 : visible ? previous : Math.max(session.sharedThrough, own);
+    const page = this.validatePage(await read('submissions', { ...args, cursor, limit: composer ? 1 : 20 }));
+    if (!held() || !same(session.sharedReplyFence(), fence)) return !composer || !held();
     const item = page.items.find(item => item.topic_id === args.topic_id && same(item.source_ref, args.source_ref) &&
-      (visible ? item.reply_through === previous : item.draft_id === editor.draft.id &&
+      (composer ? item.seq === through && item.send_status === 'committed' && Number.isSafeInteger(item.reply_through) :
+        visible ? item.reply_through === previous : item.draft_id === editor.draft.id &&
         item.draft_generation === editor.draft.generation && item.draft_revision >= editor.draft.revision));
     if (!item) {
       if (!visible && page.next_cursor !== null) { session.sharedThrough = page.next_cursor; return false; }
       return true;
     }
     if (item.send_status !== 'committed') return true;
-    const submission = await read('submission', { submission_id: item.id });
-    if (!held() || !bound(await read('bootstrap', {})) || !held() || submission?.id !== item.id ||
-        submission.draft_revision !== item.draft_revision || submission.send_operation_id !== item.send_operation_id) return true;
-    if (!await session.acceptSharedSend(state.draft, submission, fence, held, visible ? { previous, through } : null)) return true;
+    const forCycle = composer && (item.dossier_cycle ?? item.reply_through) !== previous
+      ? await this.displacingDossier(args, previous, through, read, () => held() && same(session.sharedReplyFence(), fence))
+      : item;
+    if (!forCycle) return !composer || !held() || same(session.sharedReplyFence(), fence);
+    const readExact = async row => {
+      const submission = await read('submission', { submission_id: row.id });
+      return submission?.id === row.id && submission.draft_revision === row.draft_revision &&
+        submission.send_operation_id === row.send_operation_id ? submission : null;
+    };
+    const submission = await readExact(forCycle);
+    const latest = forCycle === item ? submission : await readExact(item);
+    if (!held() || !bound(await read('bootstrap', {})) || !held() || !submission || !latest) return true;
+    if (!await session.acceptSharedSend(state.draft, submission, fence, held, visible
+      ? { previous, through, replacedThrough: forCycle.reply_through, latest } : null)) {
+      return !composer || !held() || same(session.sharedReplyFence(), fence);
+    }
     session.sharedThrough = page.through;
     return { retired: true, presentation: p, reader: Boolean(reader) };
+  }
+
+  async displacingDossier(args, previous, through, read, current) {
+    let cursor = previous;
+    while (current()) {
+      const page = this.validatePage(await read('submissions', { ...args, cursor, limit: 20 }));
+      if (!current()) return null;
+      const sent = page.items.find(item => item.topic_id === args.topic_id && same(item.source_ref, args.source_ref) &&
+        Number.isSafeInteger(item.seq) && item.seq > cursor && item.seq <= through && item.send_status === 'committed' &&
+        (item.dossier_cycle ?? item.reply_through) === previous);
+      if (sent) return sent;
+      if (page.next_cursor === null || page.next_cursor <= cursor || page.next_cursor >= through) return null;
+      cursor = page.next_cursor;
+    }
+    return null;
   }
 
   validateState(state, sourceRef, topicId) {
@@ -270,14 +306,22 @@ export class EditorRegistry {
     const initial = { ...(remote ?? { id: crypto.randomUUID(), revision: 0,
       ...(context.kind === 'reply' ? { generation: crypto.randomUUID() } : {}) }) };
     const through = this.pages.get(key)?.reply_through;
-    if (this.bootstrap.actor_kind === 'human' && context.kind === 'reply' && context.sourceRef.kind === 'message' &&
+    if (this.bootstrap.actor_kind === 'human' && context.kind === 'reply' && ['message', 'topic'].includes(context.sourceRef.kind) &&
         Number.isSafeInteger(through)) initial.reply_through = through;
     const editor = row ? restoreEditor(context, initial, row.snapshot) : new Editor(context, initial);
     editor.observedReplyCommit = this.observedReplyCommit;
+    editor.isSetAside = id => this.submissionAside(editor, id);
+    let dossierWasPending = editor.dossierSendPending;
     const session = new EditorSession(editor, { api: this.api, journal: this.journal, authority: this.runtime.current,
       runtime: this.runtime, snapshot: row?.snapshot,
       publicationHeld: id => this.publicationHeld(editor, id),
-      changed: current => { this.scheduleRecovery(session); this.changed(current); },
+      changed: current => {
+        const pending = current.dossierSendPending;
+        if (dossierWasPending && !pending && current.dirty && current.restoredVersion !== current.localVersion &&
+            !current.conflict && !current.unavailable && !current.authorityRecovery) this.schedule(current);
+        dossierWasPending = pending;
+        this.scheduleRecovery(session); this.changed(current);
+      },
       published: (current, item, timing) => this.published(current, item, timing),
       persisted: (saved, snapshot) => {
         const row = { id: this.journal.id(editor.key), writerId: this.journal.writerId, stamp: 'eligibility',
@@ -292,6 +336,8 @@ export class EditorRegistry {
       } });
     this.sessions.set(key, session);
     session.sharedThrough = this.pages.get(key)?.through ?? 0;
+    if (context.sourceRef.kind === 'topic' && editor.visibleReply && through > editor.draft.reply_through)
+      session.sharedRefreshDue = true;
     Object.defineProperties(editor, { reviewWriterId: { value: this.journal.writerId }, reviewAuthority: { get: () => session.authority } });
     session.registered = () => this.sessions.get(key) === session && !this.disposed;
     // From here this writing can be in doubt, so the page is told now, as
@@ -687,8 +733,11 @@ export class EditorRegistry {
     return newest;
   }
   publicationHeld(editor, id) {
-    return this.asideChanges.has(id) || this.asides.has(id) ||
-      this.pages.get(editor.key)?.aside?.some(item => item.id === id);
+    return this.asideChanges.has(id) || this.submissionAside(editor, id);
+  }
+
+  submissionAside(editor, id) {
+    return this.asides.has(id) || this.pages.get(editor.key)?.aside?.some(item => item.id === id);
   }
 
   confirmationWork(session, item) {
@@ -1089,7 +1138,7 @@ export class EditorRegistry {
         else this.asideChanges.delete(id);
         if (!this.disposed && this.sessions.get(editor.key) === session) {
           if (aside && !this.publicationHeld(editor, id)) this.scheduleRecovery(session);
-          this.changed(editor);
+          session.changed(editor);
         }
       }
     }

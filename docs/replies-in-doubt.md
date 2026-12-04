@@ -1,5 +1,17 @@
 # Replies in doubt
 
+The new-dossier box starts a root message in the current topic. Its Send also
+freezes the writing shown on that device, including when another device saved
+a different version. Saving while typing still checks the draft revision.
+Core keeps the shared draft readable and writable through preparation. On
+publication it clears the matching slot and retains the displaced saved words
+in private draft history, including a save made while publication was pending.
+A refused publication leaves the slot intact. The sending device keeps its
+visible words for retry, and another device clears its matching editor only
+after confirming the publication and keeping any displaced local words.
+Draft history is available from that topic's new-dossier box. The history and
+refresh are scoped to the writer and topic.
+
 A reply the person sent is in doubt while nobody can say it went: its send was
 not confirmed, or it was refused. The page shows a "Review N replies" button
 only then, from one answer, `EditorRegistry.doubt(editor)` in

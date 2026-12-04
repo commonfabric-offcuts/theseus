@@ -3,6 +3,8 @@ import { currentImages, imageBarrier, freezeImages, readableUploads, refusedAtDr
 // Private writing state. DOM, transport and persistence are separate owners.
 const copy = value => structuredClone(value);
 const emptyWriting = () => ({ body: '', attachments: [], quotes: [], addressees: [], caret: { start: 0, end: 0 } });
+// Older pending sends can be confirmed without these visible-draft fields.
+const visibleDossier = item => item.sourceRef?.kind === 'topic' && Number.isSafeInteger(item.snapshot?.reply_through);
 // The writing: every field a person's input changes, each as it is when
 // nothing is written. edit takes exactly these, and moving or emptying the
 // writing (outcome-conversation.mjs) goes by the same list, so no field the
@@ -84,7 +86,12 @@ export class Editor {
 
   get dirty() { return this.localVersion > this.ackVersion; }
   get visibleReply() {
-    return this.context.kind === 'reply' && this.sourceRef.kind === 'message' && Number.isSafeInteger(this.draft.reply_through);
+    return this.context.kind === 'reply' && ['message', 'topic'].includes(this.sourceRef.kind) && Number.isSafeInteger(this.draft.reply_through);
+  }
+  get dossierSendPending() {
+    return this.sourceRef.kind === 'topic' && this.submissions.some(item => !item.detached &&
+      visibleDossier(item) && ['preparing', 'prepared'].includes(item.status) &&
+      !this.isSetAside?.(item.id) && !(item.prepareReceipt?.result?.seq < this.draft.reply_through));
   }
   get holdsReplyWriting() {
     return written(this.draft) || this.draft.quotes.length > 0 || currentImages(this).length > 0;
@@ -278,9 +285,9 @@ export class Editor {
   }
 
   restoreRefused(item) {
-    if (item.status !== 'refused' || item.detached || this.localVersion !== item.localVersion ||
+    if (item.status !== 'refused' || item.detached || !item.snapshot || this.localVersion !== item.localVersion ||
         holdsWriting(this.draft) || this.imageReservation || this.imageBusy || this.uploadOpaque ||
-        this.conflict || this.authorityRecovery) return false;
+        (visibleDossier(item) ? this.sendConflict : this.conflict) || this.authorityRecovery) return false;
     for (const field of WRITING_FIELDS) if (Object.hasOwn(item.snapshot, field)) this.draft[field] = copy(item.snapshot[field]);
     this.replyEdit = this.visibleReply && item.snapshot.reply_through === this.draft.reply_through &&
       Number.isSafeInteger(item.replyEditCommit) ? { through: this.draft.reply_through, commit: item.replyEditCommit } : null;
@@ -290,10 +297,25 @@ export class Editor {
     return true;
   }
 
-  acceptSend(receipt) {
+  acceptSend(receipt, { bindDraft = true } = {}) {
     const item = this.submissions.find(entry => this.matches(receipt, entry.sendOperationId, 'message.send'));
     if (!item || !item.preparationConfirmed || !['committed', 'rejected'].includes(receipt.status)) return false;
     if (receipt.status === 'committed' && receipt.result?.submission_id !== item.id) return false;
+    if (receipt.status === 'committed' && visibleDossier(item)) {
+      const prepared = item.prepareReceipt?.result, next = receipt.result.next_draft;
+      if (!prepared || typeof next?.id !== 'string' || prepared.draft_revision > 0 && next.id !== prepared.draft_id ||
+          next.reply_through !== prepared.seq ||
+          !Number.isSafeInteger(next.revision) || next.revision <= prepared.draft_revision ||
+          typeof next.generation !== 'string' || next.generation === prepared.draft_generation) return false;
+      if (bindDraft && this.draft.id === prepared.draft_id && this.draft.reply_through === next.reply_through) {
+        this.draft.id = next.id;
+        this.draft.revision = next.revision;
+        this.draft.generation = next.generation;
+        const remote = this.conflict?.remote;
+        if (this.conflict?.error?.code === 'REVISION_CONFLICT' && remote?.id === next.id &&
+            remote.revision === next.revision && remote.generation === next.generation) this.conflict = null;
+      }
+    }
     item.receipt = copy(receipt);
     item.status = receipt.status === 'committed' ? 'confirmed' : 'refused';
     // A's outcome has no authority over B's writing or its save state.
@@ -324,6 +346,8 @@ export function restoreEditor(context, serverDraft, journal) {
   const kept = journal.format === 2 || journal.localVersion > journal.ackVersion || unsettled || journal.conflict;
   if (kept) {
     for (const field of ['sourceRef', 'draft', 'localVersion', 'ackVersion', 'submissions', 'conflict']) editor[field] = copy(journal[field]);
+    if (context.sourceRef.kind === 'topic' && !Number.isSafeInteger(editor.draft.reply_through) &&
+        Number.isSafeInteger(serverDraft?.reply_through)) editor.draft.reply_through = serverDraft.reply_through;
     // A successor whose prepare reply was lost must first reconcile preparation.
     // A different server revision in a known generation is a visible conflict.
     if (serverDraft && editor.draft.generation && !(journal.conflict && !Object.hasOwn(journal.conflict, 'remote')) &&

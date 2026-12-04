@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { Api } from '../web/api.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
+import { restoreEditor } from '../web/editor.mjs';
 import { RecoveryJournal } from '../web/journal.mjs';
 import { fixtureControl } from './fixture_control.mjs';
 
@@ -33,7 +34,9 @@ async function fixture(t) {
     const registry = new EditorRegistry({ api, bootstrap, journal, saveDelayMs: 30000, maxSaveDelayMs: 60000,
       observedReplyCommit: () => observed.get(name) });
     registries.push(registry);
-    const p = await registry.initializeCard(ref, { id: 't1' }), editor = p.editors.reply;
+    const p = await (ref.kind === 'topic' ? registry.initializeInline({ id: 't1' }) :
+      registry.initializeCard(ref, { id: 't1' }));
+    const editor = p.editors.reply;
     return { registry, p, editor, session: registry.sessionFor(editor), journal, rows, storage };
   };
   const a = await tab('A'); a.editor.edit({ body: '1072 exact shared writing' }); await a.registry.flush(a.editor);
@@ -60,6 +63,95 @@ test('1072 never-sent shared writing stays in both sessions with no submission s
   const f = await fixture(t), before = copy(f.b.editor.draft);
   await f.refresh(); assert.deepEqual(f.b.editor.draft, before); assert.deepEqual(f.a.editor.draft, before);
   assert.equal(f.reads.some(r => r.name === 'submissions'), false);
+});
+
+test('409 the send receipt binds the next draft without clearing or acknowledging new typing', async t => {
+  const f = await fixture(t), topic = { kind: 'topic', id: 't1' };
+  const peer = await f.tab('dossier-peer', topic), sender = await f.tab('dossier-sender', topic);
+  peer.editor.edit({ body: 'Saved on the other device' });
+  assert.equal((await peer.session.save()).status, 'committed');
+  sender.editor.edit({ body: 'The visible dossier to send' });
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  let arrived;
+  const prepareDone = new Promise(resolve => { arrived = resolve; });
+  const command = f.api.command.bind(f.api);
+  f.api.command = async envelope => {
+    if (envelope.kind === 'message.send') { arrived(); await wait; }
+    return command(envelope);
+  };
+  const sending = sender.session.send();
+  let beforeReceipt;
+  try {
+    await Promise.race([prepareDone, sending]);
+    assert.equal((await f.state(topic)).draft.body, 'Saved on the other device');
+    sender.editor.edit({ body: 'New typing after Send' });
+    assert.equal(await sender.session.save(), null);
+    assert.equal((await f.state(topic)).draft.body, 'Saved on the other device');
+    beforeReceipt = sender.session.snapshot();
+  } finally { release(); }
+  const sent = await sending;
+  assert.equal(sent.receipt.status, 'committed', JSON.stringify(sent.receipt));
+  assert.equal(sender.editor.draft.body, 'New typing after Send');
+  assert.equal(sender.editor.dirty, true);
+  assert.equal(sender.editor.draft.generation, sent.receipt.result.next_draft.generation);
+  const state = await f.state(topic);
+  const reloaded = restoreEditor(sender.editor.context, { ...state.draft, reply_through: state.submissions.reply_through }, beforeReceipt);
+  assert.equal(reloaded.conflict.error.code, 'REVISION_CONFLICT');
+  assert.ok(reloaded.acceptSend(sent.receipt));
+  assert.equal(reloaded.conflict, null);
+  assert.equal(reloaded.saveTicket('next-save').draft.body, 'New typing after Send');
+  assert.equal((await sender.session.save()).status, 'committed');
+  assert.equal((await f.state(topic)).draft.body, 'New typing after Send');
+  const result = await peer.registry.refreshSharedReply('t1', f.reader, () => true, true);
+  assert.equal(result.retired, true);
+  assert.equal(peer.editor.draft.body, 'New typing after Send', 'the old editor picks up the separate new shared draft');
+});
+
+test('409 a confirmed Set aside lets the originating composer save and send again', async t => {
+  const f = await fixture(t), sender = await f.tab('dossier-sender', { kind: 'topic', id: 't1' });
+  const command = f.api.command.bind(f.api);
+  let interrupted = true;
+  f.api.command = async envelope => {
+    if (interrupted && envelope.kind === 'message.send') throw Error('Connection lost before delivery');
+    return command(envelope);
+  };
+  sender.editor.edit({ body: 'Kept after an interrupted Send' });
+  const earlier = await sender.session.send();
+  assert.equal(earlier.status, 'prepared');
+  assert.equal(sender.editor.dossierSendPending, true);
+  await sender.registry.setAside(sender.editor, earlier.id, true);
+  assert.equal(sender.editor.dossierSendPending, false);
+  assert.equal(sender.editor.draft.body, 'Kept after an interrupted Send');
+  assert.equal((await sender.session.save()).status, 'committed');
+  interrupted = false;
+  const next = await sender.session.send();
+  assert.equal(next.receipt.status, 'committed', JSON.stringify(next.receipt));
+  const source = await f.api.view('source', { kind: 'message', id: next.receipt.result.message_id });
+  assert.equal(source.body, 'Kept after an interrupted Send');
+});
+
+test('409 a composer that missed two sends keeps old words against the send that displaced them', async t => {
+  const f = await fixture(t), topic = { kind: 'topic', id: 't1' };
+  const sender = await f.tab('dossier-sender', topic), peer = await f.tab('dossier-offline', topic);
+  const offline = 'These words were typed before either dossier was sent';
+  peer.editor.edit({ body: offline });
+  sender.editor.edit({ body: 'First dossier' });
+  const first = await sender.session.send();
+  assert.equal(first.receipt.status, 'committed');
+  sender.editor.edit({ body: 'Second dossier' });
+  const second = await sender.session.send();
+  assert.equal(second.receipt.status, 'committed');
+  sender.editor.edit({ body: 'Current draft after both sends' });
+  assert.equal((await sender.session.save()).status, 'committed');
+
+  const result = await peer.registry.refreshSharedReply('t1', f.reader, () => true, true);
+  assert.equal(result.retired, true);
+  assert.equal(peer.editor.draft.body, 'Current draft after both sends');
+  assert.equal(peer.editor.draft.reply_through, second.receipt.result.next_draft.reply_through);
+  const history = await f.api.view('reply_draft_history', { source_ref: topic, topic_id: 't1' });
+  assert.deepEqual(history.items.filter(entry => entry.versions.some(version => version.body === offline))
+    .map(entry => entry.replaced_by.id), [first.receipt.result.message_id]);
 });
 
 test('1072 prepared but unsent is not a committed send', async t => {
