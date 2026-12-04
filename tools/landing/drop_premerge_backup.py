@@ -2,8 +2,7 @@
 """drop_premerge_backup.py LANDING_FOLDER [--check]
 
 After a landing whose deploy released its merge, deletes the landing's own pre-merge bundle (BACKUP-VERIFIED.json),
-which the deploy's own backup, taken about a minute later, supersedes: each landing deletes its pre-merge backup once
-the deploy's backup has verified. The deploy's bundle (deploy/04-backup.json) is first
+when the deploy's retention pass did not keep it among the newest two. The deploy's bundle (deploy/04-backup.json) is first
 verified with backup.inspect from the code that wrote it (the merge's first parent, the release that was live, exported
 by git archive into a scratch folder, since inspect requires the bundle's schema to be its own) against the digest the
 deploy printed; that read never writes.
@@ -76,6 +75,12 @@ plan = {'at': datetime.datetime.now().astimezone().isoformat(), 'release': relea
         'deploy_media_rows': len(manifest['media']), 'dropped': pre, 'check_only': CHECK}
 if not present:
     plan.update(already_absent=True, dropped_absent=True)
+retention = D / '13-backup-retention.json'
+if present and retention.is_file():
+    kept_bundles = json.loads(retention.read_text()).get('kept', [])
+    if Path(pre).name in kept_bundles:
+        print(json.dumps(dict(plan, retained=True, dropped=None)))
+        sys.exit(0)
 if CHECK:
     print(json.dumps(plan)); sys.exit(0)
 receipt = F / 'PREMERGE-DROPPED.json'

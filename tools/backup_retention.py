@@ -97,5 +97,8 @@ def prune(backups, fresh, landing_work=None):
                 result['skipped'].append({'name': name, 'reason': str(error)})
             else:
                 result['removed'].append(name)
-    result['free_bytes_after'] = _free_bytes(backups)
+    try:
+        result['free_bytes_after'] = _free_bytes(backups)
+    except OSError as error:
+        result['free_bytes_error'] = str(error)
     return result

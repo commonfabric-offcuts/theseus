@@ -123,6 +123,14 @@ class DropPremergeBackup(unittest.TestCase):
             ))
             env['THESEUS_LANDING_CONFIG'] = str(config)
             argv = [sys.executable, '-I', str(DROP), str(landing)]
+            premerge.mkdir()
+            save(deploy / '13-backup-retention.json', {'kept': [premerge.name, deploy_bundle.name]})
+            protected = subprocess.run(argv, check=True, capture_output=True, text=True, env=env)
+            self.assertTrue(json.loads(protected.stdout)['retained'])
+            self.assertTrue(premerge.is_dir())
+            self.assertFalse((landing / 'PREMERGE-DROPPED.json').exists())
+            premerge.rmdir()
+            save(deploy / '13-backup-retention.json', {'kept': [deploy_bundle.name], 'removed': [premerge.name]})
             check = subprocess.run([*argv, '--check'], check=True, capture_output=True, text=True, env=env)
             self.assertTrue(json.loads(check.stdout)['already_absent'])
             receipt = landing / 'PREMERGE-DROPPED.json'

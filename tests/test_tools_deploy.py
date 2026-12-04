@@ -816,6 +816,7 @@ class FullDeploy(Restarting):
         self.assertEqual(opened, ["http://127.0.0.1:%d/api/bootstrap" % self.port, "http://127.0.0.1:%d/" % self.port])
 
     def test_a_verified_deploy_records_retention_after_the_release_branch_step(self):
+        self.config = self.config._replace(release_branch='release/fixture')
         host = FakeHost(self.config)
         backups = self.config.instance / 'backups'
         backups.mkdir()
@@ -833,6 +834,12 @@ class FullDeploy(Restarting):
                 fresh = Path(ast.literal_eval(destination))
                 fresh.mkdir()
                 (fresh / 'manifest.json').write_text('{}')
+                self.assertIn("recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])", argv[-1])
+            if argv[:1] == ['git']:
+                if 'ls-remote' in argv:
+                    return subprocess.CompletedProcess(argv, 0, SHA + '\trefs/heads/release/fixture\n', '')
+                if 'fetch' in argv or 'push' in argv:
+                    return subprocess.CompletedProcess(argv, 0, '', '')
             return host(argv, **kwargs)
 
         publish = deploy.publish_release_branch
@@ -843,7 +850,7 @@ class FullDeploy(Restarting):
 
         with mock.patch.object(deploy, 'publish_release_branch', publish_while_old_bundle_is_present):
             self.run_deploy(run)
-        self.assertIn('12-release-branch', self.records())
+        self.assertTrue(json.loads((self.evidence / '12-release-branch.json').read_text())['success'])
         receipt = json.loads((self.evidence / '13-backup-retention.json').read_text())
         self.assertEqual(receipt['removed'], [old.name])
         self.assertEqual(len(receipt['kept']), 2)

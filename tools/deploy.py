@@ -1077,12 +1077,15 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
 
     # 3. A fresh backup with the code that wrote the database.
     backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
+    verify_backup = ("recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+                     if planned is not None and config.release_branch else "")
     probe = run([config.python, "-I", "-B", "-c", (
         "import sys,json; sys.path.insert(0, %r)\n"
         "from aim_next.profile import load_profile\nfrom aim_next import recovery\n"
         "p = load_profile(%r)\n"
         "r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r)\n"
-        "print(json.dumps(r, default=str))") % (str(config.live), str(config.server_profile), str(backup_dir))])
+        "%s"
+        "print(json.dumps(r, default=str))") % (str(config.live), str(config.server_profile), str(backup_dir), verify_backup)])
     record(evidence, "04-backup", {"path": str(backup_dir), "exit": probe.returncode, "stdout": probe.stdout, "stderr": probe.stderr})
     require(probe.returncode == 0, "the backup failed")
     if keep_host:
@@ -1181,10 +1184,8 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                                     " && ".join(" ".join(argv) for argv in commands[len(writes) - 1:])))
 
     # 9. Publish only a verified, recorded NEW release; a restart never moves the remote branch.
-    if planned is not None:
-        publish_release_branch(config, sha, evidence)
-        if backup_dir.parent.exists():
-            keep_deploy_backups(config, backup_dir, train, evidence)
+    if planned is not None and publish_release_branch(config, sha, evidence):
+        keep_deploy_backups(config, backup_dir, train, evidence)
 
 
 def keep_deploy_backups(config, fresh, train, evidence):
@@ -1218,7 +1219,7 @@ def publish_release_branch(config, sha, evidence):
     if not config.release_branch:
         result["why"] = "no release_branch configured; the branch was not moved"
         record(evidence, "12-release-branch", result)
-        return
+        return False
     ref = "refs/heads/" + config.release_branch
 
     def git(step, *args):
@@ -1251,6 +1252,7 @@ def publish_release_branch(config, sha, evidence):
         raise Refused("%s; %s is live and its release record is kept" % (error, sha[:12]))
     finally:
         record(evidence, "12-release-branch", result)
+    return True
 
 
 def main(argv=None):
