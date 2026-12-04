@@ -616,6 +616,19 @@ jobs:
                   if not batch or len(items) >= doc["total_count"]:
                       return items
                   page += 1
+          def fetch_history_commit(run):
+              sha = run.get("head_sha")
+              if not isinstance(sha, str) or not hex40.fullmatch(sha):
+                  raise CouldNotRead("GitHub names no valid history head for run %d" % run["id"])
+              git = ["git", "-C", candidate_root]
+              # An earlier push can be outside the current branch after a reset. Only the recorded commit qualifies.
+              fetched = subprocess.run(git + ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", sha],
+                                       capture_output=True)
+              if fetched.returncode:
+                  raise CouldNotRead("GitHub's recorded head %s for run %d could not be fetched from origin" % (sha, run["id"]))
+              resolved = subprocess.run(git + ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], capture_output=True)
+              if resolved.returncode or resolved.stdout.strip() != sha.encode("ascii"):
+                  raise CouldNotRead("the fetched commit for run %d differs from GitHub's recorded head %s" % (run["id"], sha))
           try:
               # Only the protected controller executes. The history run's catalog is Git data read by its AST parser.
               controller = runpy.run_path(controller_path)
@@ -708,6 +721,7 @@ jobs:
                       except zipfile.BadZipFile as error:
                           raise CouldNotRead("artifact %s of run %d is not a readable archive: %s" % (name, run["id"], error))
                       record["artifacts"].append({key: artifact.get(key) for key in ("id", "name", "size_in_bytes", "digest")})
+                  fetch_history_commit(run)
                   try:
                       missing = controller["history_missing_steps"](
                           os.path.join(history, record["dir"], "release-check", "summary.json"),

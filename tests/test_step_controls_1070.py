@@ -116,6 +116,9 @@ class StepControlsCase(unittest.TestCase):
         return folder, run
 
     def collect(self, folders, omit_combined=()):
+        origin = self.root / 'origin.git'
+        self.git('clone', '--quiet', '--bare', '--no-local', str(self.repo), str(origin))
+        self.git('remote', 'add', 'origin', str(origin))
         history = self.root / 'history'
         producer = self.root / 'producer.json'
         producer.write_text(json.dumps({'producer': {'created_at': '2026-11-22T06:00:00Z', 'run_id': '99'},
