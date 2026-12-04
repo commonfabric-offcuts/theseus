@@ -435,6 +435,7 @@ def awaiting_fields(db, actor, topic, items):
 
 _LATEST_STACK_JOIN = ("(SELECT json_extract(a.value,'$.into') FROM message_acts a WHERE a.message_id=m.id "
                       "AND a.kind='join' AND a.owner='' ORDER BY revision DESC LIMIT 1)")
+_MIN_ROOT_BATCH = 8
 
 
 class StackRoots:
@@ -446,6 +447,8 @@ class StackRoots:
         # Read only the distinct edges reached from the opening window. Leave
         # ordering, memoization and cycle/depth decisions to root().
         frontier = set(ids) - self.parents.keys() - self.roots.keys()
+        if len(frontier) < _MIN_ROOT_BATCH:
+            return
         for _ in range(JOIN_DEPTH):
             if not frontier:
                 return

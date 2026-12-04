@@ -23,6 +23,9 @@ class DossierAncestryParity(unittest.TestCase):
                                        PRIMARY KEY(message_id, kind, owner, revision));
             CREATE TABLE message_removals (message_id TEXT PRIMARY KEY, kind TEXT);
         """)
+        self.siblings = ["independent-%d" % i for i in range(8)]
+        for sibling in self.siblings:
+            self.message(sibling)
 
     def message(self, id, parent=None, *, topic="t", author="owner", private_to=None):
         self.db.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?)", (id, topic, parent, author, private_to))
@@ -35,7 +38,8 @@ class DossierAncestryParity(unittest.TestCase):
         for batch in (False, True):
             roots = StackRoots(self.db, actor)
             if batch:
-                roots.prefetch(ids)
+                roots.prefetch(ids + self.siblings)
+                self.assertIn(ids[0], roots.parents)
             self.assertEqual([roots.root(mid) for mid in ids], expected)
 
     def test_batch_follows_only_same_topic_visible_parents_and_current_joins(self):
@@ -77,7 +81,7 @@ class DossierAncestryParity(unittest.TestCase):
                 for id, refusal in (("three", "too deep"), ("cycle-a", "cyclic join")):
                     roots = StackRoots(self.db, "owner")
                     if batch:
-                        roots.prefetch([id])
+                        roots.prefetch([id] + self.siblings)
                     with self.assertRaisesRegex(Refusal, refusal):
                         roots.root(id)
 
