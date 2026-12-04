@@ -1407,10 +1407,9 @@ outcome and keeps the same candidate and time limits.
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name
 with the typed prefix wins. The seek uses the active tag-name index under
-the existing search time budget. A topic offers names and counts from its
-eligible things and the outcome's links, with local counts capped at 100+.
-Outcome search uses the saved total,
-and Search everywhere sums counts for the same
-name across outcomes in Search everywhere. Word matches and their paging
-stay the same. The pencil puts the suggestion above the word results.
+the existing search time budget. Search suggests tags on searchable dossiers.
+The topic scope counts its dossiers and caps the count at 100+. Outcome search
+uses the dossier subtotal, and Search everywhere sums those subtotals for the
+same name. The picker and Tags panel count every eligible kind. Word matches
+and their paging stay the same. The pencil puts the suggestion above the word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
