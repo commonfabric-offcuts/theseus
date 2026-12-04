@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+assert.ok(out && ['chromium', 'webkit'].includes(engine));
+await mkdir(out, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
+    const phone = width === 390, topic_id = 'rail-move-' + width;
+    const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
+      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(10000);
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Trail survey' }] });
+    let serial = 0;
+    const commit = async args => {
+      const receipt = await control({ topic_id, operation_id: topic_id + '-' + ++serial, ...args });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result;
+    };
+    const post = (body, join = false) => commit({ method: 'agent_message', sender: agent, source: 'topic', read: true,
+      body, join, divergence_reason: 'An independent survey dossier.' });
+    const act = (message_id, kind, args) => commit({ method: 'stack_act', sender: actor, message_id, kind, args });
+    const kept = await post('Survey index', true);
+    await act(kept.message_id, 'message.star', { starred: true });
+    await act(kept.message_id, 'stack.aside', { through: kept.seq, clear_new: true });
+    const dossiers = [];
+    for (const title of ['Permissions', 'Route history', 'Equipment', 'Weather', 'Mileage', 'West ford',
+      'Trail notes', 'Creek crossing', 'North ridge', 'Field journal', 'Survey map'])
+      dossiers.push((await post(title)).message_id);
+
+    const rail = page.locator('#things');
+    const row = id => rail.locator('button[data-open-dossier="' + id + '"]');
+    const section = id => page.locator('#messages > .reply-stack[data-stack="' + id + '"]');
+    const order = () => rail.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(row => row.dataset.openDossier));
+    const place = request => new URL(request.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'stack.place';
+    const writes = [], neighborReads = [];
+    page.on('request', request => {
+      if (place(request)) writes.push(request.postDataJSON());
+      if (new URL(request.url()).pathname === '/api/view' && ['topic_dossiers', 'topic_messages'].includes(request.postDataJSON()?.name))
+        neighborReads.push(request.postDataJSON());
+    });
+    const replyToPlace = () => {
+      const receipt = page.waitForResponse(answer => place(answer.request())).then(answer => answer.json());
+      receipt.catch(() => {});
+      return receipt;
+    };
+    const [near, target, after, earlier] = dossiers.slice().reverse();
+    const notice = rail.locator('.dossier-set-notice');
+    const emptyMove = async id => {
+      await row(id).press('Meta+ArrowDown');
+      await notice.getByText('Open it in the feed to move it.', { exact: true }).waitFor();
+    };
+    await page.goto(origin + '/?topic=' + topic_id);
+    await page.locator('body[data-ready=true]').waitFor();
+    if (phone) await page.locator('#things-open').tap();
+    await row(target).waitFor();
+    await section(earlier).waitFor();
+    assert.deepEqual((await order()).slice(0, 4), [near, target, after, earlier]);
+
+    const unblock = Promise.withResolvers();
+    const hold = async route => {
+      if (!place(route.request())) return route.fallback();
+      await unblock.promise;
+      await route.continue();
+    };
+    await page.route('**/api/command', hold);
+    try {
+      await row(target).focus();
+      const sent = page.waitForRequest(place), answered = replyToPlace();
+      sent.catch(() => {});
+      await page.keyboard.down('Meta');
+      await page.keyboard.down('ArrowDown');
+      assert.equal((await sent).postDataJSON().target.message_id, target);
+      await page.keyboard.down('ArrowDown');
+      await page.keyboard.up('ArrowDown');
+      await page.keyboard.up('Meta');
+      const heading = rail.locator('.things-sec[data-key=dossiers] > summary > button');
+      await heading.focus();
+      unblock.resolve();
+      assert.equal((await answered).status, 'committed');
+      await rail.locator('button[data-open-dossier][aria-posinset="3"]').and(row(target)).waitFor();
+      assert.equal(await heading.evaluate(el => el === document.activeElement), true, 'late reply keeps new focus');
+      assert.equal(writes.length, 1, 'holding the key only sends the first move');
+      assert.deepEqual((await order()).slice(0, 4), [near, after, target, earlier]);
+      assert.equal(await section(target).evaluate((el, id) => el.previousElementSibling?.dataset.stack === id, after), true);
+      await row(target).focus();
+      await page.mouse.move(5, 5);
+      await page.screenshot({ path: join(out, engine + '-' + width + '-' + colorScheme + '.png') });
+    } finally {
+      unblock.resolve();
+      await page.unroute('**/api/command', hold);
+    }
+
+    const movedUp = replyToPlace();
+    await row(target).press('Meta+ArrowUp');
+    const upReceipt = await movedUp;
+    assert.equal(upReceipt.status, 'committed');
+    await rail.locator('button[data-open-dossier][aria-posinset="2"]').and(row(target)).waitFor();
+    assert.equal(await row(target).evaluate(el => el === document.activeElement), true, 'moving up keeps focus on the moved rail row');
+    assert.deepEqual((await order()).slice(0, 4), [near, target, after, earlier]);
+
+    await row(after).press('Shift+ArrowDown');
+    assert.equal(await row(after).getAttribute('aria-selected'), 'true');
+    await row(after).press('Meta+ArrowUp');
+    assert.equal(writes.length, 2, 'Command-Up on a selected row leaves the set in place');
+    await page.keyboard.press('Escape');
+
+    await row(kept.message_id).waitFor();
+    await emptyMove(kept.message_id);
+    const oldest = dossiers[0];
+    await row(oldest).waitFor();
+    assert.equal(await section(oldest).count(), 0);
+    const reads = neighborReads.length;
+    await emptyMove(oldest);
+    assert.equal(writes.length, 2);
+    assert.equal(neighborReads.length, reads, 'the shortcut never loads an older dossier');
+    const shown = await page.locator('#messages > .reply-stack').evaluateAll(sections => sections.map(el => el.dataset.stack));
+    const edge = shown.at(-1);
+    assert.ok(edge && (await order()).indexOf(edge) < (await order()).indexOf(oldest));
+    await emptyMove(edge);
+    assert.equal(writes.length, 2, 'the shortcut will not move across an unloaded neighbor');
+    assert.equal(neighborReads.length, reads);
+
+    const forward = Promise.withResolvers();
+    const holdStale = async route => {
+      if (!place(route.request())) return route.fallback();
+      await forward.promise;
+      await route.continue();
+    };
+    await page.route('**/api/command', holdStale);
+    try {
+      const sent = page.waitForRequest(place), answered = replyToPlace();
+      sent.catch(() => {});
+      await row(target).press('Meta+ArrowDown');
+      const stale = (await sent).postDataJSON();
+      assert.equal(stale.target.message_id, target);
+      const remote = await act(target, 'stack.place', { key: 10000 });
+      forward.resolve();
+      const refusal = await answered;
+      assert.equal(refusal.status, 'rejected');
+      assert.equal(refusal.error.code, 'REVISION_CONFLICT');
+      const view = await control({ method: 'agent_view', actor, name: 'stack_positions',
+        args: { topic_id, message_ids: [target] } });
+      assert.equal(view.items[0].stack_position.order_key, remote.key);
+      await rail.locator('button[data-open-dossier][aria-posinset="1"]').and(row(target)).waitFor();
+    } finally {
+      forward.resolve();
+    }
+    await page.unroute('**/api/command', holdStale);
+    const olderUndo = replyToPlace();
+    await row(target).press('Meta+z');
+    assert.equal((await olderUndo).error.code, 'REVISION_CONFLICT');
+    assert.equal(writes.at(-1).expected.place_revision, upReceipt.result.place_revision,
+      'the refused move left no Undo and the older move uses its own receipt');
+    const final = await control({ method: 'agent_view', actor, name: 'stack_positions',
+      args: { topic_id, message_ids: [target] } });
+    assert.equal(final.items[0].stack_position.order_key, 10000, 'Undo preserves the later placement');
+    if (phone) await page.locator('#things-close').tap();
+    await section(target).locator('.message-card').focus();
+    await page.keyboard.press('Meta+Enter');
+    const editor = page.locator('#writing-body:visible, #inline-writing-body:visible');
+    await editor.waitFor();
+    const beforeEditing = writes.length;
+    await editor.press('Meta+ArrowDown');
+    assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+    assert.equal(writes.length, beforeEditing, 'the editor keeps Command-Down');
+    await page.close();
+    console.log(engine + ' ' + width + ' ' + colorScheme + ': shared move, repeat, late focus, selection, unloaded neighbor and stale revision passed');
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
+}
