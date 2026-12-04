@@ -981,6 +981,7 @@ class MessageEdit:
         """Holding begins: every unsettled agent delivery of the message moves from 'pending' to 'held', the same row,
         uncounted as an acknowledgment uncounts it. It is not an acknowledgment: no change, no operation, nothing
         settled or read through, no wake answered. To the scheduler it is a departure (_eligibility_changed)."""
+        self._refresh_files_on_messages(db, [message_id])
         for row in db.execute("SELECT d.id,d.recipient_id,d.group_id,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
                               "JOIN actors a ON a.id=d.recipient_id WHERE d.message_id=? AND d.state='pending' AND a.kind='agent' ORDER BY d.seq",
                               (message_id,)).fetchall():
@@ -998,6 +999,7 @@ class MessageEdit:
         is told again, and it is due now, or when a live claim ends. Returns how many rows it released."""
         if db.execute("UPDATE message_edit_sessions SET released_ms=? WHERE message_id=? AND released_ms IS NULL", (now, message_id)).rowcount == 0:
             return 0
+        self._refresh_files_on_messages(db, [message_id])
         rows = db.execute("SELECT d.*,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
                           "WHERE d.message_id=? AND d.state='held' ORDER BY d.seq", (message_id,)).fetchall()
         lowest, released = {}, 0
