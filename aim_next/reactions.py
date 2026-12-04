@@ -292,8 +292,7 @@ class Reactions:
         """Member answered that ask alone. When the topic's wait on them is from it, the wait moves to their next open ask
         there, else ends (a wait someone said stays). Whether the wait changed."""
         from . import owner_signal
-        explicit = (member == owner_signal.RECIPIENT
-                    and owner_signal.clear_said_wait(db, topic["id"], message["id"]))
+        explicit = owner_signal.clear_said_wait(db, topic["id"], member, message["id"])
         row = db.execute("SELECT said,ask_message_id FROM topic_waiting WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
         if row is None or row["ask_message_id"] != message["id"]:
             return explicit
