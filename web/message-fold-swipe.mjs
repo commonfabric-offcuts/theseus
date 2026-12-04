@@ -145,7 +145,10 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     if (!finger) return;
     const touch = [...event.touches].find(each => each.identifier === finger.id);
     const across = event.touches.length === 1 ? sidewaysMotion(finger, touch) : null;
-    if (across === null) {
+    const down = touch ? Math.abs(touch.clientY - finger.y) : 0;
+    if (finger.act.horizontal && across !== null && !finger.direction && Math.max(Math.abs(across), down) > 8)
+      finger.direction = Math.abs(across) > down ? 'across' : 'down';
+    if (across === null || finger.direction === 'down') {
       // Withdraw the visual preview now, but report the outcome on release.
       if (!finger.previewStopped) {
         finger.previewStopped = true;
@@ -153,9 +156,9 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
       }
       return;
     }
-    if (suppressShortClick && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - finger.y))) finger.slid = true;
+    if ((suppressShortClick || finger.act.horizontal) && Math.abs(across) > Math.max(8, down)) finger.slid = true;
     if (!finger.drag || finger.previewStopped) return;
-    const moving = accepts(across) && Math.abs(across) > Math.abs(touch.clientY - finger.y);
+    const moving = accepts(across) && (!finger.act.horizontal || across > 0) && Math.abs(across) > down;
     finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS);
   }, { passive: true });
   surface.addEventListener('touchcancel', cancel, { passive: true });
@@ -164,9 +167,12 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     const began = finger; finger = null;
     const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === began.id);
     const across = sidewaysMotion(began, touch);
-    const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS;
-    endDrag(began, accepted);
-    if (suppressShortClick && (began.slid ||
+    const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS &&
+      (!began.act.horizontal || (!began.previewStopped && across > 0));
+    if (accepted && began.act.horizontal) began.drag?.move(across, true);
+    if (!accepted || !began.act.horizontal) endDrag(began, accepted);
+    if ((suppressShortClick || began.act.horizontal) && (began.slid ||
+        began.act.horizontal && began.previewStopped && began.direction === 'down' ||
         across !== null && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - began.y)))) event.preventDefault();
     if (accepted) {
       event.preventDefault();

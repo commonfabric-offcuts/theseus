@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium', widthArg] = process.argv.slice(2);
+const widths = widthArg ? [Number(widthArg)] : [1280, 390];
+await mkdir(out, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const width of widths) {
+    const topic_id = `phone-swipe-${width}`, colorScheme = width === 390 ? 'dark' : 'light';
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Walking notes' }] });
+    let serial = 0;
+    const commit = async request => {
+      const receipt = await control({ ...request, topic_id, operation_id: `${topic_id}-${++serial}` });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result;
+    };
+    const post = (body, extra = {}) => commit({ method: 'agent_message', sender: 'person', source: 'topic',
+      body, read: true, divergence_reason: 'An independent swipe fixture.', ...extra });
+    const unstarred = await post('Weather log');
+    const kept = await post('Creek crossing');
+    await post('A reply to the starred dossier', {
+      sender: agent, reply_to: kept.message_id, join: true, reply_without_quote: 'Fixture reply.',
+    });
+    await commit({ method: 'stack_act', sender: actor, kind: 'message.star',
+      message_id: kept.message_id, args: { starred: true } });
+    await post('Vegetation survey');
+
+    const page = await browser.newPage({ viewport: { width, height: 870 }, colorScheme, hasTouch: true, isMobile: width === 390 });
+    page.setDefaultTimeout(6000);
+    const requests = [], errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (request.url().endsWith('/api/command')) requests.push(request.postDataJSON());
+    });
+    const outcome = (kind, id) => page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/command')) return false;
+      const request = response.request().postDataJSON();
+      return request?.kind === kind && request.target.message_id === id;
+    }).then(response => response.json());
+    const archives = () => requests.filter(each => each?.kind === 'stack.aside');
+    await page.goto(origin + '/?topic=' + topic_id);
+    await page.locator('body[data-ready=true]').waitFor();
+    const folder = ({ message_id }) => page.locator(`#messages>.reply-stack[data-dossier="${message_id}"]`);
+    const plain = folder(unstarred), starred = folder(kept);
+    const band = folder => folder.locator(':scope > .feed-dossier-swipe-band');
+    const title = folder => folder.locator('.stack-head .stack-name').first();
+    const flight = page.locator('.feed-dossier-swipe-flight');
+    const toast = page.locator('.kept-dossier-toast');
+    const cdp = engine === 'chromium' ? await page.context().newCDPSession(page) : null;
+    async function finger(surface) {
+      await surface.scrollIntoViewIfNeeded();
+      const box = await surface.boundingBox();
+      assert.ok(box);
+      const origin = { x: Math.round(box.x + 12), y: Math.round(box.y + box.height / 2) };
+      async function dispatch(type, dx = 0, dy = 0) {
+        const at = { x: origin.x + dx, y: origin.y + dy };
+        if (cdp) {
+          const touchPoints = type === 'touchEnd' || type === 'touchCancel' ? [] : [at];
+          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+        } else {
+          // Playwright WebKit exposes taps, but no touch-drag protocol.
+          await surface.evaluate((target, { type, x, y }) => {
+            const touch = { identifier: 1, target, clientX: x, clientY: y };
+            const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
+            Object.defineProperties(event, {
+              touches: { value: type === 'touchEnd' || type === 'touchCancel' ? [] : [touch] },
+              changedTouches: { value: [touch] },
+            });
+            target.dispatchEvent(event);
+          }, { type, ...at });
+        }
+      }
+      await dispatch('touchStart');
+      return {
+        move: (dx, dy) => dispatch('touchMove', dx, dy),
+        lift: (dx, dy) => dispatch('touchEnd', dx, dy),
+        cancel: () => dispatch('touchCancel'),
+      };
+    }
+
+    let pull = await finger(title(plain));
+    await pull.move(65);
+    await band(plain).waitFor();
+    assert.equal(await band(plain).textContent(), 'Archive');
+    assert.equal(await band(plain).getAttribute('data-ready'), null);
+    assert.equal(await plain.evaluate(node => getComputedStyle(node).translate), '65px');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await pull.move(95);
+    await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
+    await pull.move(65);
+    await band(plain).locator('xpath=self::*[@data-ready]').waitFor({ state: 'detached' });
+    await pull.lift(65);
+    await band(plain).waitFor({ state: 'detached' });
+    assert.equal(archives().length, 0, 'lifting short sends no Archive');
+    assert.equal(await plain.locator('.stack-rename-input').count(), 0, 'short swipe does not turn into a click');
+
+    pull = await finger(title(plain));
+    await pull.move(0, 23);
+    await pull.move(93, 23);
+    await pull.lift(93, 23);
+    assert.equal(await band(plain).count(), 0, 'vertical motion first does not show the band');
+    assert.equal(archives().length, 0, 'vertical motion first cannot turn into an Archive');
+
+    pull = await finger(title(plain));
+    await pull.move(95);
+    await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
+    await pull.cancel();
+    await band(plain).waitFor({ state: 'detached' });
+    assert.equal(archives().length, 0, 'touchcancel makes no write');
+
+    pull = await finger(title(plain));
+    await pull.move(80);
+    await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
+    assert.equal(archives().length, 0, 'meeting the threshold waits for lift');
+    await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
+    const archive = outcome('stack.aside', unstarred.message_id);
+    await pull.lift(80);
+    await flight.waitFor();
+    assert.equal((await archive).status, 'committed');
+    assert.equal(archives().length, 1);
+    assert.equal(archives()[0].args.clear_new, true);
+    await toast.getByText('Archived “Weather log”').waitFor();
+    await flight.waitFor({ state: 'detached' });
+    const undo = outcome('stack.aside', unstarred.message_id);
+    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    assert.equal((await undo).result.through, null);
+    await title(plain).waitFor();
+
+    pull = await finger(title(starred));
+    await pull.move(96);
+    await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
+    assert.equal(await band(starred).textContent(), 'Keep');
+    assert.equal(archives().length, 2);
+    await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-keep.png`) });
+    const keep = outcome('stack.aside', kept.message_id);
+    await pull.lift(96);
+    assert.equal((await keep).status, 'committed');
+    await toast.getByText('Kept “Creek crossing” in Open dossiers').waitFor();
+    assert.equal(await flight.count(), 0, 'Keep does not send a copy flying');
+    const restore = outcome('stack.aside', kept.message_id);
+    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    assert.equal((await restore).result.through, null);
+
+    // An intervening archive revision refuses the original gesture. The
+    // folder comes back and the refused gesture leaves no success or Undo.
+    await page.route('**/api/command', async route => {
+      const data = route.request().postDataJSON();
+      if (data?.kind === 'stack.aside' && data.target.message_id === unstarred.message_id) {
+        data.expected.aside_revision += 100;
+        await route.continue({ postData: JSON.stringify(data) });
+      } else await route.continue();
+    });
+    pull = await finger(title(plain));
+    await pull.move(96);
+    await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
+    const refused = outcome('stack.aside', unstarred.message_id);
+    await pull.lift(96);
+    assert.equal((await refused).error.code, 'REVISION_CONFLICT');
+    await title(plain).waitFor();
+    await flight.waitFor({ state: 'detached' });
+    assert.equal(await toast.count(), 0);
+    assert.equal(archives().length, 5);
+    assert.deepEqual(errors, []);
+    await cdp?.detach();
+    await page.close();
+    console.log(`PASS ${engine} ${width}: threshold, return, vertical start, cancellation, Archive, Keep and Undo`);
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
+}

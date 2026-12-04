@@ -795,3 +795,17 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 @media (max-width: 760px) {
   .starred-fold-feedback > button { min-width: 44px; min-height: 44px; }
 }
+
+/* The phone title follows the finger, opening a band at its original edge. */
+@property --feed-swipe-x{syntax:"<length>";inherits:true;initial-value:0px}
+#messages>.reply-stack .stack-head{touch-action:pan-y pinch-zoom}
+#messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
+.reply-stack[data-feed-dossier-swipe]{translate:var(--feed-swipe-x) 0}
+.reply-stack>.feed-dossier-swipe-band{inset:calc(-1 * var(--stack-tab-h)) auto 0 calc(-1 * var(--feed-swipe-x));
+  width:var(--feed-swipe-x);box-sizing:border-box;align-items:flex-start;padding:.55rem .35rem;
+  gap:.25rem;white-space:nowrap;overflow:hidden;border-radius:var(--stack-r-tab) 0 0 var(--stack-r)}
+.feed-dossier-swipe-band>svg{flex:none}
+.feed-dossier-swipe-flight{position:fixed;inset:0;pointer-events:none;overflow:clip;z-index:25}
+.feed-dossier-swipe-flight>.reply-stack{position:absolute;margin:0;box-sizing:border-box}
+.feed-dossier-swipe-flight>.feed-dossier-swipe-band{box-sizing:border-box;align-items:flex-start;
+  padding:.55rem .35rem;gap:.25rem;white-space:nowrap;border-radius:var(--stack-r-tab) var(--stack-r-tab) var(--stack-r) var(--stack-r)}
