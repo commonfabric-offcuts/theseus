@@ -254,6 +254,30 @@ class OwnerSignalCase(ReaderCase):
                                        target=target, actor="tony"))
             self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
 
+    def test_access_loss_resolves_the_generated_question_before_a_new_wait(self):
+        self.configure_second_wait_recipient()
+        recipient = "other-reader"
+        settings = sender_settings(self.path, "test-instance", recipient=recipient)
+        start = time.time_ns() // 1_000_000 + 1000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("wait-access-revoked") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            args = {"state": "waiting", "waiting_on": [recipient]}
+            old = self.set_state(dict(args, note="Before access changed"), actor="owner")["wait_message_id"]
+            scope = {"workspace_id": "w1"}
+            for present in (False, True):
+                workspace = self.store.view("owner", "workspace", scope)["workspace"]
+                self.committed(self.command("workspace.member_set", {"actor_id": recipient, "present": present},
+                                            scope, {"workspace_revision": workspace["version"]}))
+            new = self.set_state(dict(args, note="After access changed"), actor="owner")["wait_message_id"]
+            self.assertNotEqual(old, new)
+            self.assertEqual(self.source({"kind": "message", "id": old}, actor=recipient)["question"]["state"], "resolved")
+            clock.return_value += 60_000
+            batch = self.store.claim_owner_signal(guard, token, {recipient: settings.revision})["batch"]
+            self.assertIsNotNone(batch)
+            self.assertEqual(batch["notice_ids"], [f"ask:{new}:{recipient}"])
+
     def test_an_explicit_wait_reuses_an_open_ask_and_its_reply_clears_both(self):
         ask = self.ask("Proceed now?")
         start = self.set_state({"state": "waiting", "note": "Waiting for the decision", "waiting_on": ["tony"]})
@@ -283,8 +307,25 @@ class OwnerSignalCase(ReaderCase):
         self.assertTrue(all(row[1] and row[2] for row in both))
         retired = self.committed(self.command("agent.retire", target={"actor_id": agent}))
         self.assertEqual(self.sql(waiting), [both[1]])
+        self.committed(self.command("message.post", {"body": "My part is done", "reply_to": both[1][1]},
+                                    target={"topic_id": "t1"}, actor="tony"))
+        self.assertEqual(self.sql(waiting), [])
         self.committed(self.command("agent.retire_undo", target={"retirement_id": retired["retirement_id"]}))
-        self.assertEqual(self.sql(waiting), both)
+        self.assertEqual(self.sql(waiting), [both[0]])
+
+    def test_undo_respects_an_explicit_end_to_topic_waiting(self):
+        self.configure_second_wait_recipient()
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        agent = self.committed(self.command("workspace.agent_invite", {"name": "Wait asker", "harness": "codex"},
+                                           {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))["agent"]["id"]
+        self.participation(agent, True)
+        self.set_state({"state": "waiting", "waiting_on": ["other-reader"]}, actor=agent)
+        retired = self.committed(self.command("agent.retire", target={"actor_id": agent}))
+        self.set_state({"state": "active", "note": "We no longer need an answer"}, actor="owner")
+        self.committed(self.command("agent.retire_undo", target={"retirement_id": retired["retirement_id"]}))
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
+        self.assertEqual(self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state_note"],
+                         "We no longer need an answer")
 
     def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):
         origin = "https://example.ts.net:5193"

@@ -239,13 +239,10 @@ class TopicState:
                            "ON CONFLICT(topic_id,actor_id) DO UPDATE SET said=1,state_ms=excluded.state_ms",
                            [(member, topic["id"]) for member in waiting])
             for recipient in sorted(wait_sources.keys() - set(waiting)):
-                source = wait_sources[recipient]
-                owner_signal.clear_wait_source(db, topic_id, recipient)
-                if source["generated"]:
-                    message = db.execute("SELECT id,seq,author_id,addressees,topic_id,private_to FROM messages WHERE id=?",
-                                         (source["message_id"],)).fetchone()
-                    affected.extend(self._close_question(db, actor or message["author_id"], topic, message, "resolved"))
+                message, changes = self._end_explicit_wait(db, actor, topic, recipient, wait_sources[recipient])
+                if message is not None:
                     resolved.append(message)
+                    affected.extend(changes)
             if operation_id is not None and not args.get("archived", topic["archived"]):
                 candidates = [member for member in waiting if member != actor and member not in wait_sources]
                 for recipient in owner_signal.wait_recipients(db, self.path, self.instance_id, candidates):
@@ -298,6 +295,16 @@ class TopicState:
         owner_signal.bind_wait_source(db, topic_id, recipient, sent["message_id"], generated=True, by=actor)
         return sent, affected
 
+    def _end_explicit_wait(self, db, actor, topic, recipient, source):
+        if source is None:
+            return None, []
+        owner_signal.clear_wait_source(db, topic["id"], recipient)
+        if not source["generated"]:
+            return None, []
+        message = db.execute("SELECT id,seq,author_id,addressees,topic_id,private_to FROM messages WHERE id=?",
+                             (source["message_id"],)).fetchone()
+        return message, self._close_question(db, actor or message["author_id"], topic, message, "resolved")
+
     def _may_say(self, db, topic, actor):
         """Whether actor, who can read topic, may say where it stands: its creator,
         whoever organises the outcome, its participants and whoever has written in it.
@@ -331,9 +338,9 @@ class TopicState:
                 raise Refusal("INVALID_RECIPIENT", "%s cannot read this topic, so it cannot wait on them" % member)
         return sorted(members)
 
-    def _unwait(self, db, member, scope, scope_id):
+    def _unwait(self, db, actor, member, scope, scope_id):
         """Take member off the waiting list of each topic they can no longer read, among
-        the topics whose `scope` ("id" or "workspace_id") is scope_id; return those topics.
+        the topics whose `scope` ("id" or "workspace_id") is scope_id; return each topic and its resolved question.
 
         Every command that takes away read access calls this, so a topic waits only on
         someone who can read it. In a conversation each open ask to them goes too
@@ -343,15 +350,18 @@ class TopicState:
         topics = db.execute("SELECT t.*,w.owner_id FROM topic_waiting q JOIN topics t ON t.id=q.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                             "WHERE q.actor_id=:actor AND t." + scope + "=:scope AND NOT " + READABLE,
                             {"actor": member, "scope": scope_id}).fetchall()
+        unwaited = []
         for topic in topics:
             for link in db.execute("SELECT ask_id FROM ask_cover_links WHERE topic_id=? AND actor_id=? AND active=1", (topic["id"], member)).fetchall():
                 self._set_linked_wait(db, member, link["ask_id"], False)
             db.execute("DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=?", (topic["id"], member))
-            owner_signal.clear_wait_source(db, topic["id"], member)
+            source = owner_signal.wait_source(db, topic["id"], member)
+            question, _ = self._end_explicit_wait(db, actor, topic, member, source)
             if topic["kind"] == "conversation":
                 db.execute("DELETE FROM conversation_waits WHERE actor_id=? AND ask_id IN (SELECT id FROM messages WHERE topic_id=?)",
                            (member, topic["id"]))
-        return topics
+            unwaited.append((topic, question))
+        return unwaited
 
     def _ask(self, db, topic, author, message_id, sent_ms, asked):
         """Make the topic wait on each person a message asks; return those it newly waits on.
