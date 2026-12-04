@@ -133,6 +133,46 @@ class DelegationMigrationCase(unittest.TestCase):
                 self.sql(statement)
         self.assertEqual(self.sql('PRAGMA foreign_key_check'), [])
 
+    def test_operator_writer_upgrade_and_rollback_preserve_existing_records(self):
+        self.pipeline()
+        self.grant()
+        self.sql("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony'),('another','human','Other person')")
+        self.migrate('85')
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.grant(writer='tony')
+        initial_schema, initial_rows = schema(self.path), everything(self.path)
+        self.assertEqual(self.migrate(SCHEMA_VERSION)['from_version'], '85')
+        self.assertEqual(self.sql('SELECT principal_id,writer_id FROM delegation_grants'), [('owner', 'agent-a')])
+        self.migrate('85')
+        self.assertEqual(schema(self.path), initial_schema)
+        self.assertEqual(everything(self.path), initial_rows)
+
+        self.migrate(SCHEMA_VERSION)
+        self.grant(writer='tony')
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.grant(writer='another')
+        self.assertEqual(self.sql('SELECT principal_id,writer_id FROM delegation_grants ORDER BY seq'),
+                         [('owner', 'agent-a'), ('owner', 'tony')])
+        with self.assertRaises(MigrationError) as refused:
+            self.migrate('85')
+        self.assertEqual(refused.exception.code, 'RECORDS_WOULD_BE_LOST')
+        self.assertEqual(self.sql('PRAGMA foreign_key_check'), [])
+
+    def test_operator_can_be_attributed_in_each_receipt(self):
+        stage = self.pipeline()
+        self.sql("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony'),('another','human','Other person')")
+        for table in WRITE_TABLES:
+            with self.subTest(table=table):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.write_as_agent(table, stage, writer='another')
+                self.write_as_agent(table, stage, writer='tony')
+                self.assertIn(('tony',), self.sql(f'SELECT DISTINCT writer_id FROM {table}'))
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.sql(f'UPDATE {table} SET writer_id=NULL WHERE writer_id=?', ('tony',))
+        with self.assertRaises(MigrationError) as refused:
+            self.migrate('85')
+        self.assertEqual(refused.exception.code, 'RECORDS_WOULD_BE_LOST')
+
     def test_upgrade_and_empty_rollback_preserve_historical_actors_and_attribution(self):
         stage = self.pipeline()
         self.write_as_agent('pipeline_stage_entries', stage, writer=None)

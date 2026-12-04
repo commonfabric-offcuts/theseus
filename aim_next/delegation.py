@@ -21,6 +21,7 @@ CLI_VERBS = frozenset({'post', 'reply', 'add', 'add-source', 'item-edit', 'move'
                        'combine', 'move-piece', 'enter-stage', 'stage-note', 'finish'})
 DELEGATED_OPERATION = 'delegated-operation:'
 DELEGATED_SEND = 'delegated-send:'
+OPERATOR_WRITER = 'tony'
 current_act = ContextVar('delegated_act', default=None)
 SUBMISSION_AUTHOR = "coalesce(json_extract(s.metadata,'$.delegated_send[1]'),s.actor_id)"
 
@@ -226,6 +227,33 @@ WRITER_COLLISIONS = (
     'old.seq=NEW.seq OR old.id=NEW.id OR (old.author_id=NEW.author_id AND old.operation_id=NEW.operation_id)',
 )
 
+
+def _writer_type(allow_operator):
+    if allow_operator:
+        return f"(kind='agent' OR (kind='human' AND id='{OPERATOR_WRITER}'))"
+    return "kind='agent'"
+
+
+def _grant_actor_trigger(allow_operator=False):
+    error = ('a grant binds a human principal and an eligible writer' if allow_operator
+             else 'a grant binds a human principal and agent writer')
+    return (
+        'CREATE TRIGGER grant_people_and_agents BEFORE INSERT ON delegation_grants '
+        "WHEN NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.principal_id AND kind='human') "
+        f"OR NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND {_writer_type(allow_operator)}) "
+        f"BEGIN SELECT RAISE(ABORT,'{error}'); END"
+    )
+
+
+def _keep_writer_on_replace_trigger(table, conflict, allow_operator=False):
+    return (
+        f'CREATE TRIGGER {table}_keep_writer_on_replace BEFORE INSERT ON {table} '
+        f"WHEN (NEW.writer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND {_writer_type(allow_operator)})) "
+        f'OR EXISTS (SELECT 1 FROM {table} old WHERE old.writer_id IS NOT NULL AND ({conflict})) '
+        "BEGIN SELECT RAISE(ABORT,'invalid delegated writer or replacement'); END"
+    )
+
+
 DELEGATION_UP = [
     'CREATE TABLE delegation_grants ('
     'seq INTEGER PRIMARY KEY AUTOINCREMENT, '
@@ -235,10 +263,7 @@ DELEGATION_UP = [
     "granted_ms INTEGER NOT NULL CHECK(typeof(granted_ms)='integer' AND granted_ms>=0), "
     "revoked_ms INTEGER CHECK(revoked_ms IS NULL OR (typeof(revoked_ms)='integer' AND revoked_ms>=granted_ms)))",
     'CREATE UNIQUE INDEX one_live_delegation ON delegation_grants(workspace_id,principal_id,writer_id) WHERE revoked_ms IS NULL',
-    'CREATE TRIGGER grant_people_and_agents BEFORE INSERT ON delegation_grants '
-    "WHEN NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.principal_id AND kind='human') "
-    "OR NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND kind='agent') "
-    "BEGIN SELECT RAISE(ABORT,'a grant binds a human principal and agent writer'); END",
+    _grant_actor_trigger(),
     'CREATE TRIGGER grant_scope_kept BEFORE UPDATE OF seq,workspace_id,principal_id,writer_id,granted_ms ON delegation_grants '
     "BEGIN SELECT RAISE(ABORT,'immutable grant scope'); END",
     'CREATE TRIGGER grant_revoked_once BEFORE UPDATE OF revoked_ms ON delegation_grants '
@@ -258,10 +283,7 @@ for table, conflict in zip(WRITE_TABLES, WRITER_COLLISIONS):
         f'CREATE TRIGGER {table}_keep_writer_on_delete BEFORE DELETE ON {table} '
         "WHEN OLD.writer_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'immutable delegated writer'); END",
         # REPLACE does not fire DELETE triggers on the default connection.
-        f'CREATE TRIGGER {table}_keep_writer_on_replace BEFORE INSERT ON {table} '
-        "WHEN (NEW.writer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND kind='agent')) "
-        f'OR EXISTS (SELECT 1 FROM {table} old WHERE old.writer_id IS NOT NULL AND ({conflict})) '
-        "BEGIN SELECT RAISE(ABORT,'invalid delegated writer or replacement'); END",
+        _keep_writer_on_replace_trigger(table, conflict),
     ])
 
 DELEGATION_DOWN = tuple(
@@ -272,3 +294,19 @@ DELEGATION_DOWN = tuple(
 
 DELEGATION_OCCUPIED = 'SELECT EXISTS (SELECT 1 FROM delegation_grants)' + ''.join(
     f' OR EXISTS (SELECT 1 FROM {table} WHERE writer_id IS NOT NULL)' for table in WRITE_TABLES)
+
+
+def _replace_writer_triggers(allow_operator):
+    yield 'DROP TRIGGER grant_people_and_agents'
+    yield _grant_actor_trigger(allow_operator)
+    for table, conflict in zip(WRITE_TABLES, WRITER_COLLISIONS):
+        yield f'DROP TRIGGER {table}_keep_writer_on_replace'
+        yield _keep_writer_on_replace_trigger(table, conflict, allow_operator)
+
+
+DELEGATION_OPERATOR_UP = list(_replace_writer_triggers(True))
+DELEGATION_OPERATOR_DOWN = tuple(_replace_writer_triggers(False))
+DELEGATION_OPERATOR_OCCUPIED = 'SELECT ' + ' OR '.join(
+    f"EXISTS (SELECT 1 FROM {table} r JOIN actors a ON a.id=r.writer_id WHERE a.kind='human')"
+    for table in ('delegation_grants', *WRITE_TABLES)
+)
