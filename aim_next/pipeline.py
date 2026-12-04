@@ -38,6 +38,7 @@ from .piece_freeze import PieceFreezes
 from .piece_landing_path import PieceLandingPaths, UNCHECKED_FORECAST, forecast_wait
 from .ordinary_landing import combined_offer, landing_live_base, offer_state
 from .judgment import SHA
+from .blocking import ASK_COLUMNS
 
 
 # A stage entry keeps its past: once left, nothing in it changes, but (version 30) the derived end _settle wrote on a
@@ -758,10 +759,21 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         return {"workspace_id": workspace["id"], "pipeline_revision": version, "stages": len(stages)}, [
             {"kind": "pipeline", "id": workspace["id"], "version": version}]
 
+    def _item_hands_on(self, db, workspace_id, number):
+        key = "pipeline.hands_on:%s:%d" % (workspace_id, number)
+        return db.execute("SELECT 1 FROM metadata WHERE key=?", (key,)).fetchone() is not None
+
+    def _set_item_hands_on(self, db, workspace_id, number, value):
+        key = "pipeline.hands_on:%s:%d" % (workspace_id, number)
+        if _flag(value, "hands_on"):
+            db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES (?, '1')", (key,))
+        else:
+            db.execute("DELETE FROM metadata WHERE key=?", (key,))
+
     def _command_pipeline_item_add(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         allowed = {"title", "description", "size", "section", "candidate_group", "raised_by", "raised_note", "needs", "sources",
-                   "gathering", "after", "part"}
+                   "gathering", "after", "part", "hands_on"}
         if set(target) != {"workspace_id"} or set(args) - allowed:
             raise Refusal("INVALID_ARGUMENT", "An item has a title, words, size, section, who raised it, what it needs and where it came from")
         workspace = self._workspace(db, actor, target["workspace_id"])
@@ -796,7 +808,11 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                     position, self._needs(args.get("needs", [])), self._gathering(db, actor, args.get("gathering"))))
         self._add_sources(db, actor, workspace["id"], number, sources, ms)
         self._take_into_pipeline(db, actor, workspace["id"], [row[0] for row in sources if row[0]], number, part, added=False)
-        self._event(db, workspace["id"], number, "added", actor, {"section": section, "group": group}, ms)
+        event = {"section": section, "group": group}
+        if "hands_on" in args:
+            self._set_item_hands_on(db, workspace["id"], number, args["hands_on"])
+            event["hands_on"] = args["hands_on"]
+        self._event(db, workspace["id"], number, "added", actor, event, ms)
         version = self._bump(db, workspace["id"], number)
         return {"workspace_id": workspace["id"], "number": number, "pipeline_revision": version}, [
             {"kind": "pipeline_item", "id": "%s:%d" % (workspace["id"], number), "version": 1}]
@@ -821,7 +837,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
 
     def _command_pipeline_item_edit(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        allowed = {"title", "description", "size", "candidate_group", "raised_by", "raised_note", "needs", "gathering"}
+        allowed = {"title", "description", "size", "candidate_group", "raised_by", "raised_note", "needs", "gathering", "hands_on"}
         if set(target) != {"workspace_id", "number"} or not args or set(args) - allowed:
             raise Refusal("INVALID_ARGUMENT", "Change an item's title, words, size, group, who raised it, what it needs or where it gathers")
         workspace = self._workspace(db, actor, target["workspace_id"])
@@ -854,9 +870,15 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         if "gathering" in args:
             changes["gathering"] = self._gathering(db, actor, args["gathering"])
         before = {key: item[key] for key in changes}
-        db.execute("UPDATE pipeline_items SET " + ",".join("%s=?" % key for key in changes) + ",version=version+1 WHERE workspace_id=? AND number=?",
+        assignments = ["%s=?" % key for key in changes] + ["version=version+1"]
+        db.execute("UPDATE pipeline_items SET " + ",".join(assignments) + " WHERE workspace_id=? AND number=?",
                    tuple(changes.values()) + (workspace["id"], item["number"]))
-        self._event(db, workspace["id"], item["number"], "edited", actor, {"before": before, "after": changes})
+        after = dict(changes)
+        if "hands_on" in args:
+            before["hands_on"] = self._item_hands_on(db, workspace["id"], item["number"])
+            self._set_item_hands_on(db, workspace["id"], item["number"], args["hands_on"])
+            after["hands_on"] = args["hands_on"]
+        self._event(db, workspace["id"], item["number"], "edited", actor, {"before": before, "after": after})
         version = self._bump(db, workspace["id"], item["number"])
         return {"workspace_id": workspace["id"], "number": item["number"], "pipeline_revision": version}, []
 
@@ -1635,6 +1657,38 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 view["payload"] = dict(payload, because_message_id=None)
         return view
 
+    def _forecast_people_waits(self, db, actor, workspace_id, number, piece, cache):
+        if "forecast_people" not in cache:
+            cache["forecast_people"] = dict(db.execute(
+                "SELECT id,name FROM actors WHERE kind='human' AND enabled=1"))
+        people = cache["forecast_people"]
+        waiting = set()
+        subjects = db.execute(
+            "SELECT " + ASK_COLUMNS + ",t.kind AS topic_kind,t.workspace_id AS topic_workspace FROM message_subjects s "
+            "JOIN messages m ON m.id=s.message_id JOIN topics t ON t.id=m.topic_id "
+            "WHERE s.workspace_id=? AND s.kind='item' AND s.ref=? AND m.intent='ask' AND m.private_to IS NULL",
+            (workspace_id, str(number)))
+        for message in subjects:
+            topic = {"id": message["topic_id"], "kind": message["topic_kind"], "workspace_id": message["topic_workspace"]}
+            recipients = people.keys() & json.loads(message["addressees"])
+            if recipients and not withheld(message["id"]):
+                try:
+                    self._message_access(db, actor, message["id"])
+                except Refusal:
+                    continue
+                waiting.update(member for member in recipients if self._ask_waits(db, topic, message, member))
+        for ask in (piece or {}).get("held", ()):
+            recipients = people.keys() & ask["waiting_on"]
+            if not recipients or ask["withheld"]:
+                continue
+            try:
+                message = self._message_access(db, actor, ask["message_id"])
+            except Refusal:
+                continue
+            if message["private_to"] is None:
+                waiting.update(recipients)
+        return sorted({name for member in waiting if (name := " ".join(people[member].split())[:100])})
+
     def _item_view(self, db, actor, workspace, pipeline, row, releases, asks, pieces, cache, full=False):
         number = row["number"]
         shipped = self._shipped(db, pipeline, row, releases)
@@ -1657,8 +1711,13 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                 "dropped": ({"by": placed["by"], "ms": placed["ms"], "event": placed["event"]}
                             if row["section"] == "dropped" and placed else None),
                 "version": row["version"]}
+        if self._item_hands_on(db, workspace["id"], number):
+            item["hands_on"] = True
         if pipeline["ships_in_releases"] and not shipped and row["section"] in ("now", "next"):
             item["forecast"] = dict(piece["forecast"] if piece else UNCHECKED_FORECAST)
+            waiting_for = self._forecast_people_waits(db, actor, workspace["id"], number, piece, cache)
+            if waiting_for:
+                item["waiting_for"] = waiting_for
         if full:
             item["events"] = [self._event_view(db, actor, event)
                               for event in db.execute("SELECT * FROM pipeline_events WHERE workspace_id=? AND number=? ORDER BY seq",

@@ -14,6 +14,7 @@ const waitWords = new Map([
   ['local_comparison', 'waiting for the Node comparison with live'],
   ['hosted_evidence', 'waiting for its judged evidence'],
   ['holding_ask', 'held by an Ask'],
+  ['hands_on', 'hands-on work, so estimated without a landing'],
   ['landing_offer', 'waiting for its landing offer to go out'],
   ['landing_slot', 'waiting for the landing slot'],
 ]);
@@ -47,6 +48,12 @@ function validProjectedRow(row, version) {
   if (!Number.isFinite(row?.gap_minutes) || row.gap_minutes < 0) return false;
   const fields = version === 5 ? ['gap_minutes', 'waiting_on'] : ['gap_minutes'];
   if (version === 5 && !waitWords.has(row.waiting_on)) return false;
+  if (version === 5 && Object.hasOwn(row, 'waiting_for')) {
+    if (row.waiting_on !== 'holding_ask' || row.gap_minutes !== 0 || !Array.isArray(row.waiting_for) ||
+        !row.waiting_for.length || !row.waiting_for.every(name => typeof name === 'string' &&
+          name.trim() && [...name].length <= 100)) return false;
+    fields.push('waiting_for');
+  }
   if (objectWith(row, ['items', ...fields])) {
     return Array.isArray(row.items) && row.items.length && row.items.every(item =>
       objectWith(item, ['number', 'title', 'size']) && id(item.number) && titleText(item.title) && itemSize(item.size));
@@ -91,6 +98,10 @@ export function parseReleaseChart(source) {
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
   if (data?.version >= 3) fields.push('projected_at_ms', 'projected');
   if (data?.version >= 4) fields.push('first_predictions', 'release_predictions');
+  if (data?.version === 5 && Object.hasOwn(data, 'more_waiting')) {
+    if (data.more_waiting !== true) return null;
+    fields.push('more_waiting');
+  }
   if (!objectWith(data, fields) ||
       ![1, 2, 3, 4, 5].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
       !positive(data.lead_cap_minutes) || !Array.isArray(data.releases) ||
@@ -165,6 +176,7 @@ function projectedLabel(row, time) {
   const items = row.item_numbers ? row.item_numbers.map(value => Array.isArray(value) ?
     `#${value[0]}–#${value[1]}` : `#${value}`).join(', ') :
     row.items.map(item => `#${item.number} ${item.title} · ${item.size ?? 'unsized'}`).join(' · ');
+  if (row.waiting_for) return `Projected · ${items} · waiting on ${row.waiting_for.join(', ')}`;
   const wait = waitWords.has(row.waiting_on) ? ` · ${waitWords.get(row.waiting_on)}` : '';
   return `Projected · ${items} · about ${clock.format(time)}${wait} · projected gap ${inMinutes(row.gap_minutes)}`;
 }
@@ -194,14 +206,18 @@ function paintLabel(doc, line, label, projected) {
 function paintSavedPassage(doc, readout, span, expected) {
   const gap = span.text.lastIndexOf(' · projected gap ');
   const at = gap > 0 ? span.text.lastIndexOf(' · ', gap - 1) : -1;
-  if (expected === undefined || at < 0) {
+  const first = 'Projected';
+  if (!span.text.startsWith(first + ' · ')) {
     readout.replaceChildren(literalTextAt(doc, span.text, span.start));
     return;
   }
-  const first = 'Projected';
   const prefix = doc.createElement('strong');
   prefix.className = 'release-chart-forecast-prefix';
   prefix.append(literalTextAt(doc, first, span.start));
+  if (expected === undefined || at < 0) {
+    readout.replaceChildren(prefix, literalTextAt(doc, span.text.slice(first.length), span.start + first.length));
+    return;
+  }
   // The reader's clock is presentation text between two slices of the stored passage.
   readout.replaceChildren(prefix, literalTextAt(doc, span.text.slice(first.length, at), span.start + first.length),
     ` · about ${clock.format(expected)}`, literalTextAt(doc, span.text.slice(at), span.start + at));
@@ -232,7 +248,8 @@ function trackMark(doc, chart, readout, { passages, button, times, time, forecas
       quoteSpans.set(readout, saved);
       quoteSpans.set(button, saved);
       const projected = active.getAttribute('data-projected');
-      paintSavedPassage(doc, readout, saved.span, projected === null ? undefined : forecast?.times[projected]);
+      const expected = projected !== null && !forecast?.rows[projected]?.waiting_for ? forecast?.times[projected] : undefined;
+      paintSavedPassage(doc, readout, saved.span, expected);
       return;
     }
     const label = active?.getAttribute('aria-label') ?? '';
@@ -316,7 +333,7 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
       const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-projected': index,
         role: 'button', tabindex: 0, 'aria-label': forecast.labels[index] });
       point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: height - TOP }));
-      if (rolling) {
+      if (rolling && !row.waiting_for) {
         const level = Math.min(BOTTOM - 1, y(row.gap_minutes));
         point.append(svg(doc, 'rect', { class: 'release-chart-forecast-mark', x: x - 10, y: level,
           width: 20, height: BOTTOM - level, 'data-value': row.gap_minutes }));
@@ -327,7 +344,7 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
       point.append(svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' },
         `#${number}`),
       svg(doc, 'text', { class: 'release-chart-forecast-label', x, y: BOTTOM + 26, 'text-anchor': 'middle' },
-        `~${axisTime(forecast.times[index])}`));
+        row.waiting_for ? 'Waiting' : `~${axisTime(forecast.times[index])}`));
       chart.append(point);
     });
     chart.append(svg(doc, 'line', { class: 'release-chart-forecast-boundary', x1: boundary, x2: boundary, y1: 0, y2: height,
@@ -488,7 +505,8 @@ export function releaseChart(source, doc, offset = null) {
     summary.className = 'release-chart-projection-summary';
     const history = data.releases.length === 1 ? 'the last release' : `the last ${data.releases.length} releases`;
     const projection = times.length === 1 ? 'the next one projected' : `the next ${times.length} projected`;
-    summary.textContent = `Dev delivery across ${history}, and ${projection}.`;
+    summary.textContent = `Dev delivery across ${history}, and ${projection}.` +
+      (data.more_waiting ? " More items waiting on a person aren't shown." : '');
     wrapper.append(summary);
   }
   const frames = [];
