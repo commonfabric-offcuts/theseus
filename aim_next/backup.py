@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -29,26 +31,42 @@ def media_rows(db):
     return rows
 
 
+@contextmanager
+def reading_bundle(bundle):
+    """Keep a completed backup in place while an operation reads it."""
+    with ExitStack() as stack:
+        folder = io.canonical(str(bundle))
+        try:
+            fd = stack.enter_context(io.opened(folder, directory=True, code='BUNDLE_INVALID'))
+        except OSError as error:
+            raise RecoveryError('BUNDLE_INVALID') from error
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RecoveryError('BUNDLE_BUSY', retryable=True) from error
+        yield
+
+
 def inspect(bundle_path, *, expected_digest=None):
     """Read/verify a completed bundle. Never opens a writable Store or changes it."""
     try:
         root = io.canonical(bundle_path)
-        io.checked(root, True, 'BUNDLE_INVALID')
-        manifest, digest = io.read_record(root/'manifest.json', MANIFEST_LIMIT)
-        require(expected_digest is None or digest == expected_digest, 'BUNDLE_INVALID')
-        require(set(manifest) == {'v', 'metadata', 'database', 'media'} and type(manifest['v']) is int
-                and manifest['v'] == 1, 'BUNDLE_INVALID')
-        io.hash_file(root/'data.sqlite3', expected=manifest['database'], code='BUNDLE_INVALID')
-        with io.connection(root/'data.sqlite3', code='BUNDLE_INVALID') as db:
-            db.execute('BEGIN')
-            require(io.metadata(db, 'BUNDLE_INVALID') == manifest['metadata'], 'BUNDLE_INVALID')
-            require(media_rows(db) == manifest['media'], 'BUNDLE_INVALID')
-        io.checked(root/'media', True, 'BUNDLE_INVALID')
-        for row in manifest['media']:
-            io.hash_file(root/'media'/row['name'], expected={k: row[k] for k in ('size', 'sha256')}, code='BUNDLE_INVALID')
-        return manifest
+        with reading_bundle(root):
+            manifest, digest = io.read_record(root/'manifest.json', MANIFEST_LIMIT)
+            require(expected_digest is None or digest == expected_digest, 'BUNDLE_INVALID')
+            require(set(manifest) == {'v', 'metadata', 'database', 'media'} and type(manifest['v']) is int
+                    and manifest['v'] == 1, 'BUNDLE_INVALID')
+            io.hash_file(root/'data.sqlite3', expected=manifest['database'], code='BUNDLE_INVALID')
+            with io.connection(root/'data.sqlite3', code='BUNDLE_INVALID') as db:
+                db.execute('BEGIN')
+                require(io.metadata(db, 'BUNDLE_INVALID') == manifest['metadata'], 'BUNDLE_INVALID')
+                require(media_rows(db) == manifest['media'], 'BUNDLE_INVALID')
+            io.checked(root/'media', True, 'BUNDLE_INVALID')
+            for row in manifest['media']:
+                io.hash_file(root/'media'/row['name'], expected={k: row[k] for k in ('size', 'sha256')}, code='BUNDLE_INVALID')
+            return manifest
     except RecoveryError as error:
-        if error.code == 'INVALID_REQUEST':
+        if error.code in ('INVALID_REQUEST', 'BUNDLE_BUSY'):
             raise
         raise RecoveryError('BUNDLE_INVALID') from error
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, UnicodeError, RecursionError) as error:

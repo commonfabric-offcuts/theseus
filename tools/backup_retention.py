@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import datetime
+import fcntl
+import json
+import os
+import re
+import shutil
+import stat
+from pathlib import Path
+
+
+BUNDLE_NAME = re.compile(r'[a-z][a-z0-9-]*-(\d{8}T\d{6})')
+LANDING_NAME = re.compile(r'[1-9][0-9]*-land')
+
+
+def _free_bytes(folder):
+    volume = os.statvfs(folder)
+    return volume.f_bavail * volume.f_frsize
+
+
+def _timestamp(name):
+    match = BUNDLE_NAME.fullmatch(name)
+    if match:
+        try:
+            return datetime.datetime.strptime(match[1], '%Y%m%dT%H%M%S')
+        except ValueError:
+            pass
+    return None
+
+
+def _landing_bundles(work, backups):
+    protected = set()
+    for folder in work.iterdir():
+        if not LANDING_NAME.fullmatch(folder.name) or folder.is_symlink() or not folder.is_dir():
+            continue
+        verified = folder / 'BACKUP-VERIFIED.json'
+        if not verified.exists():
+            continue
+        deploy_end = folder / 'DEPLOY-END.json'
+        if deploy_end.exists() and json.loads(deploy_end.read_text()).get('exit') == 0:
+            continue
+        path = Path(json.loads(verified.read_text())['bundle_path'])
+        if path.parent == backups:
+            protected.add(path)
+    return protected
+
+
+def _remove(path, identity):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for entry in (os.fstat(fd), path.lstat()):
+            if (entry.st_dev, entry.st_ino) != identity:
+                raise OSError('the bundle directory changed during the retention pass')
+        shutil.rmtree(path)
+    finally:
+        os.close(fd)
+
+
+def prune(backups, fresh, landing_work=None):
+    """Keep the newest two completed bundles and report protected or unexpected entries."""
+    backups, fresh = Path(backups), Path(fresh)
+    result = {'kept': [], 'removed': [], 'skipped': [], 'free_bytes_before': None, 'free_bytes_after': None}
+    if backups.is_symlink() or not backups.is_dir() or fresh.parent != backups or fresh.is_symlink() or not fresh.is_dir():
+        result['reason'] = 'The fresh backup and its containing directory did not resolve to ordinary folders.'
+        return result
+
+    manifest = fresh / 'manifest.json'
+    if manifest.is_symlink() or not manifest.is_file():
+        result['reason'] = 'The fresh backup has no completion manifest.'
+        return result
+    result['free_bytes_before'] = _free_bytes(backups)
+    protected = _landing_bundles(Path(landing_work), backups) if landing_work is not None else set()
+    candidates = []
+    for path in backups.iterdir():
+        info = path.lstat()
+        stamp = _timestamp(path.name)
+        if stamp is None or not stat.S_ISDIR(info.st_mode):
+            result['skipped'].append({'name': path.name, 'reason': 'unexpected name or file type'})
+        elif (path / 'manifest.json').is_symlink() or not (path / 'manifest.json').is_file():
+            result['skipped'].append({'name': path.name, 'reason': 'completion manifest unavailable'})
+        else:
+            candidates.append((stamp, path.name, path, (info.st_dev, info.st_ino)))
+    candidates.sort(reverse=True)
+    for index, (_stamp, name, path, identity) in enumerate(candidates):
+        if index < 2 or path == fresh:
+            result['kept'].append(name)
+        elif path in protected or (landing_work is None and name.startswith('pre-merge-')):
+            result['skipped'].append({'name': name, 'reason': 'an unfinished landing can still need this backup'})
+        else:
+            try:
+                _remove(path, identity)
+            except BlockingIOError:
+                result['skipped'].append({'name': name, 'reason': 'the bundle is in use'})
+            except OSError as error:
+                result['skipped'].append({'name': name, 'reason': str(error)})
+            else:
+                result['removed'].append(name)
+    result['free_bytes_after'] = _free_bytes(backups)
+    return result

@@ -12,7 +12,7 @@ and times a disposable deploy from requesting the server stop through candidate 
 A copy is bound to its own scratch authority and its people access is fenced before migration or serving. The fence
 reports counts. Read checks report shapes and fingerprints. Every copy and scratch authority is deleted at the end,
 and the deletion is read back. The migration runs in its own process with WORKTREE's code on its path."""
-import argparse, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import argparse, fcntl, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,6 +31,9 @@ if args.round_trip and not (args.base and args.proposed_merge):
 BACKUP, OUT, REHEARSE = args.backup.resolve(), args.out.resolve(), args.rehearse.resolve()
 KIT_CHECKOUT = Path(__file__).resolve().parents[2]
 ROUND_TRIP = args.round_trip
+# Keep the source present until the rehearsal and any media-copy child are done.
+BACKUP_FD = os.open(BACKUP, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+fcntl.flock(BACKUP_FD, fcntl.LOCK_SH | fcntl.LOCK_NB)
 # The board's own landing seat reads the rehearsed copy; a board without a 'warp' actor has no binding for it.
 ACTOR = config.get('seat') or 'warp'
 # Optionally restrict the search for the newest readable root to one topic.
@@ -217,7 +220,8 @@ def child(wt, home, code, argv, tag):
     started = int(time.time() * 1000)
     # The cache location is named on the command line: -I would ignore PYTHONPYCACHEPREFIX, and -B only stops writes.
     head = ['/usr/bin/python3', '-B', '-X', 'pycache_prefix=' + str(home / 'pyc'), '-c']
-    r = subprocess.run([*head, code, *argv], capture_output=True, text=True, env=env, cwd=str(home))
+    r = subprocess.run([*head, code, *argv], capture_output=True, text=True, env=env, cwd=str(home),
+                       pass_fds=(BACKUP_FD,))
     lines = [line for line in r.stdout.splitlines() if line.startswith('{')]
     answer = json.loads(lines[-1]) if r.returncode == 0 and lines else None
     stdout, stderr = OUT / 'runs' / (tag + '.stdout'), OUT / 'runs' / (tag + '.stderr')

@@ -10,7 +10,7 @@ deploy printed; that read never writes.
 Anything unexpected refuses with exit 2 and deletes nothing. --check verifies and prints the plan without deleting.
 Writes PREMERGE-DROPPED.json in the folder, created exclusively, and keeps the bundle's manifest.json there as
 PREMERGE-MANIFEST.json."""
-import datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import datetime, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -57,27 +57,52 @@ rx = re.compile(r'^pre-merge-.+-(\d{8}T\d{6})$'); dx = re.compile(r'^pre-deploy-
 pm, dm = rx.match(os.path.basename(pre)), dx.match(os.path.basename(deploy_path))
 if not (pm and dm and os.path.dirname(pre) == B and os.path.dirname(deploy_path) == B and pre != deploy_path):
     refuse('unexpected bundle names or folders')
-if not (os.path.isdir(pre) and not os.path.islink(pre)):
-    refuse('the pre-merge bundle is not a plain folder (already dropped?)')
 if not dm.group(1) > pm.group(1):
     refuse('the deploy backup is not later than the pre-merge one')
+try:
+    lease = os.open(pre, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except FileNotFoundError:
+    lease = None
+except OSError:
+    refuse('the pre-merge bundle is not a plain folder')
+if lease is not None:
+    try:
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        refuse('the pre-merge bundle is in use')
+present = lease is not None
 plan = {'at': datetime.datetime.now().astimezone().isoformat(), 'release': released[0]['release'], 'merge': merge,
         'deploy_records': D.name, 'deploy_bundle': deploy_path, 'deploy_digest': deploy_digest, 'deploy_inspected_with': parent,
         'deploy_media_rows': len(manifest['media']), 'dropped': pre, 'check_only': CHECK}
+if not present:
+    plan.update(already_absent=True, dropped_absent=True)
 if CHECK:
     print(json.dumps(plan)); sys.exit(0)
-fd = os.open(str(F / 'PREMERGE-DROPPED.json'), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-# The bundle's manifest (its database hash and every media row's size and sha256) stays in the folder, so the record
-# of what was dropped can be checked against the digest BACKUP-VERIFIED.json names after the bundle is gone.
-kept = F / 'PREMERGE-MANIFEST.json'
-shutil.copyfile(os.path.join(pre, 'manifest.json'), str(kept))
-plan['manifest_kept'] = str(kept)
-plan['manifest_sha256'] = hashlib.sha256(kept.read_bytes()).hexdigest()
-# A cloned bundle shares its media blocks with the live media, so deleting it frees only what it held alone.
-volume = os.statvfs(B); plan['free_bytes_before_drop'] = volume.f_bavail * volume.f_frsize
-shutil.rmtree(pre)
-plan['dropped_absent'] = not os.path.exists(pre)
-volume = os.statvfs(B); plan['free_bytes_after_drop'] = volume.f_bavail * volume.f_frsize
+receipt = F / 'PREMERGE-DROPPED.json'
+try:
+    fd = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+except FileExistsError:
+    earlier = json.loads(receipt.read_text())
+    fields = ('release', 'merge', 'deploy_bundle', 'deploy_digest', 'dropped')
+    if not present and earlier.get('dropped_absent') is True and all(earlier.get(key) == plan[key] for key in fields):
+        print(json.dumps(earlier))
+        sys.exit(0)
+    refuse('a different pre-merge removal receipt is already present')
 with os.fdopen(fd, 'w') as out:
+    if present:
+        # Keep the manifest so the removed bundle can still be checked against its recorded digest.
+        kept = F / 'PREMERGE-MANIFEST.json'
+        shutil.copyfile(os.path.join(pre, 'manifest.json'), str(kept))
+        plan['manifest_kept'] = str(kept)
+        plan['manifest_sha256'] = hashlib.sha256(kept.read_bytes()).hexdigest()
+        # Cloned media shares disk blocks with the live store.
+        volume = os.statvfs(B)
+        plan['free_bytes_before_drop'] = volume.f_bavail * volume.f_frsize
+        shutil.rmtree(pre)
+        plan['dropped_absent'] = not os.path.exists(pre)
+        volume = os.statvfs(B)
+        plan['free_bytes_after_drop'] = volume.f_bavail * volume.f_frsize
     out.write(json.dumps(plan, indent=1) + '\n')
+if lease is not None:
+    os.close(lease)
 print(json.dumps(plan))

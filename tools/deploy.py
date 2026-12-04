@@ -50,6 +50,7 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
+from tools import backup_retention
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
@@ -1182,6 +1183,26 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     # 9. Publish only a verified, recorded NEW release; a restart never moves the remote branch.
     if planned is not None:
         publish_release_branch(config, sha, evidence)
+        if backup_dir.parent.exists():
+            keep_deploy_backups(config, backup_dir, train, evidence)
+
+
+def keep_deploy_backups(config, fresh, train, evidence):
+    work = None
+    if train is not None:
+        landing = Path(train).resolve().parent
+        if backup_retention.LANDING_NAME.fullmatch(landing.name):
+            work = landing.parent
+    try:
+        settings = os.environ.get('THESEUS_LANDING_CONFIG')
+        if work is None and settings:
+            landing = json.loads(Path(settings).read_text())
+            if Path(landing['instance']).resolve() == config.instance.resolve():
+                work = Path(landing['work']).resolve()
+        result = backup_retention.prune(fresh.parent, fresh, work)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        result = {'removed': [], 'reason': str(error)}
+    record(evidence, '13-backup-retention', result)
 
 
 def publish_release_branch(config, sha, evidence):

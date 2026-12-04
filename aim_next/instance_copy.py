@@ -9,7 +9,7 @@ import time
 
 from . import recovery_io as io
 from .authority import prepare_authority, publish_initial
-from .backup import inspect
+from .backup import inspect, reading_bundle
 from .migrations import STEPS
 from .passkey_records import PASSKEY_RECORDS_UP
 from .passkey_recovery import fence_people_access
@@ -59,14 +59,15 @@ def create_dev_copy(bundle_path, bundle_digest, destination):
     require(isinstance(bundle_digest, str) and re.fullmatch(r"[0-9a-f]{64}", bundle_digest), "INVALID_REQUEST")
     require(not target.is_relative_to(bundle) and not bundle.is_relative_to(target), "INVALID_REQUEST")
     io.checked(target.parent, True, "INVALID_REQUEST")
-    manifest = inspect(str(bundle), expected_digest=bundle_digest)
-    target.mkdir(mode=0o700)
-    database = target / "data.sqlite3"
-    media = target / "data.sqlite3.media"
-    media.mkdir(mode=0o700)
-    io.copy_file(bundle / "data.sqlite3", database, manifest["database"])
-    for item in manifest["media"]:
-        io.copy_file(bundle / "media" / item["name"], media / item["name"], {key: item[key] for key in ("size", "sha256")})
+    with reading_bundle(bundle):
+        manifest = inspect(str(bundle), expected_digest=bundle_digest)
+        target.mkdir(mode=0o700)
+        database = target / "data.sqlite3"
+        media = target / "data.sqlite3.media"
+        media.mkdir(mode=0o700)
+        io.copy_file(bundle / "data.sqlite3", database, manifest["database"])
+        for item in manifest["media"]:
+            io.copy_file(bundle / "media" / item["name"], media / item["name"], {key: item[key] for key in ("size", "sha256")})
     io.flush_path(media, True)
     io.flush_path(target, True)
     io.flush_path(target.parent, True)
