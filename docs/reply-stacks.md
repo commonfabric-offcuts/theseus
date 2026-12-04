@@ -1414,3 +1414,13 @@ and Search everywhere sums counts for the same
 name across outcomes in Search everywhere. Word matches and their paging
 stay the same. The pencil puts the suggestion above the word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
+
+Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`
+and the expected `tag_revision` for that name. Read the revision with
+`dossier_tag_names` using the same `media_id` and `topic_id`. A tag belongs to
+the reader's file in one topic, even when multiple messages there carry it.
+A carrier in another topic can have its own tag. Unsend, an edit hold, a move
+and operator attachment removal can leave a file with no readable carrier in
+the topic. The assignment then rests until a carrier is readable there again.
+An edit hold ends when it is saved or closed, or a writer records its lapse.
+Dossier Trash leaves the file's tags available.
