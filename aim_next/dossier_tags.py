@@ -389,12 +389,17 @@ class DossierTags:
             (actor, workspace if workspace is not None else topic))]
         if roots:
             self._refresh_dossier_tags(db, roots, actor=actor)
+        self._refresh_page_tag_access(db, actor, workspace=workspace, topic=topic)
 
     def _command_stack_tag(self, db, actor, envelope):
         self._tag_reader(db, actor)
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"message_id"} or set(args) != {"name", "applied"} or type(args["applied"]) is not bool:
-            raise Refusal("INVALID_ARGUMENT", "Name one dossier and one tag to set or clear")
+        if set(args) != {"name", "applied"} or type(args["applied"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Name one tag and whether to set it or clear it")
+        if set(target) == {"page_id", "topic_id"}:
+            return self._command_page_tag(db, actor, envelope)
+        if set(target) != {"message_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one dossier or one page in its current topic")
         message, topic = self._tag_root(db, actor, target["message_id"])
         name, key = _tag_name(args["name"])
         applied = args["applied"]
@@ -465,10 +470,23 @@ class DossierTags:
 
     def _view_dossier_tag_names(self, db, actor, args):
         self._tag_reader(db, actor)
-        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        workspace = args.get("workspace_id")
         root = args.get("message_id")
-        if root is not None and self._tag_root(db, actor, root)[1]["workspace_id"] != workspace["id"]:
-            raise Refusal("INVALID_ARGUMENT", "The dossier is in another outcome")
+        if {"page_id", "topic_id"} & args.keys():
+            if root is not None or not {"page_id", "topic_id"} <= args.keys():
+                raise Refusal("INVALID_ARGUMENT", "Choose one page in its current topic")
+            page, topic = self._tag_page(db, actor, args["topic_id"], args["page_id"])
+            if workspace != topic["workspace_id"]:
+                raise Refusal("INVALID_ARGUMENT", "The page is in another outcome")
+            join = ("LEFT JOIN resource_tags g ON g.target_kind='page' AND g.target_id=:root AND g.file_topic_id='' "
+                    "AND g.workspace_id=n.workspace_id AND g.actor_id=n.actor_id AND g.name_key=n.name_key ")
+            root = page["id"]
+        else:
+            workspace = self._workspace(db, actor, workspace)["id"]
+            if root is not None and self._tag_root(db, actor, root)[1]["workspace_id"] != workspace:
+                raise Refusal("INVALID_ARGUMENT", "The dossier is in another outcome")
+            join = ("LEFT JOIN target_tags g ON g.target_kind='dossier' AND g.target_id=:root "
+                    "AND g.actor_id=n.actor_id AND g.name_key=n.name_key ")
         cursor = args.get("cursor")
         last_used, last_key = _tag_cursor(cursor, "Invalid tag name cursor")
         limit = args.get("limit", 10 if cursor is None else TAG_NAME_PAGE)
@@ -478,10 +496,9 @@ class DossierTags:
         if len(prefix) > NAME_LENGTH:
             raise Refusal("INVALID_ARGUMENT", "A tag name is at most 40 characters")
         query = ("SELECT n.name_key AS key,n.name,n.dossier_count,n.shown_count,n.used_ms,coalesce(g.revision,0) AS tag_revision,"
-                 "coalesce(g.state='applied',0) AS applied FROM tag_names n LEFT JOIN target_tags g "
-                 "ON g.target_kind='dossier' AND g.target_id=:root AND g.actor_id=n.actor_id AND g.name_key=n.name_key "
-                 "WHERE n.actor_id=:actor AND n.workspace_id=:workspace")
-        params = {"actor": actor, "workspace": workspace["id"], "root": root, "prefix": prefix.casefold(),
+                 "coalesce(g.state='applied',0) AS applied FROM tag_names n " + join
+                 + "WHERE n.actor_id=:actor AND n.workspace_id=:workspace")
+        params = {"actor": actor, "workspace": workspace, "root": root, "prefix": prefix.casefold(),
                   "last_used": last_used, "last_key": last_key, "limit": limit + 1}
         candidates = query + " AND n.shown_count>0"
         if prefix:
@@ -501,6 +518,6 @@ class DossierTags:
         exact = db.execute(query + " AND n.name_key=:prefix", params).fetchone() if prefix else None
         items = [dict(row, applied=bool(row["applied"])) for row in rows[:limit]]
         next_cursor = [items[-1]["used_ms"], items[-1]["key"]] if len(rows) > limit else None
-        return {"instance_id": self.instance_id, "workspace_id": workspace["id"],
+        return {"instance_id": self.instance_id, "workspace_id": workspace,
                 "items": items, "next_cursor": next_cursor,
                 "exact": dict(exact, applied=bool(exact["applied"])) if exact else None}
