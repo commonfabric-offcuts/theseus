@@ -36,6 +36,7 @@ try {
     const a = await post('Creek crossing', { join: true });
     const reply = await post('The crossing is clear.', { reply_to: a.message_id, reply_without_quote: 'Additional field detail.' });
     const b = await post('North trail');
+    const trailReply = await post('The north trail is marked.', { reply_to: b.message_id, reply_without_quote: 'Additional field detail.' });
     const c = await post('Survey notes');
     await commit({ method: 'stack_act', sender: actor, message_id: reply.message_id,
       kind: 'message.star', args: { starred: true } });
@@ -76,42 +77,45 @@ try {
     await snap('keep-menu');
     await page.keyboard.press('Escape');
 
-    // Star receipts redraw the loaded reply while its saved positions can stay stale.
-    const pausePositions = route => route.request().postDataJSON().name === 'stack_positions'
-      ? route.abort() : route.continue();
-    await page.route('**/api/view', pausePositions);
-    const star = section(a).locator(`[data-id="${reply.message_id}"] .card-star`);
-    for (const [starred, words, glyph] of [
-      [false, 'Archive', 'archive'],
-      [true, 'Keep in Open dossiers', 'dossier'],
+    // Keep the original projections in place until both loaded star transitions are checked.
+    const savedPositions = await control({ method: 'agent_view', actor, name: 'stack_positions',
+      args: { topic_id, message_ids: [a, reply, b, trailReply, c].map(each => each.message_id) } });
+    const preservePositions = route => {
+      const read = route.request().method() === 'POST' && route.request().postDataJSON();
+      if (read?.name !== 'stack_positions') return route.continue();
+      const items = savedPositions.items.filter(each => read.args.message_ids.includes(each.message_id));
+      return route.fulfill({ json: { ...savedPositions, items } });
+    };
+    await page.route('**/api/view', preservePositions);
+    for (const [dossier, message, starred, words, glyph] of [
+      [a, reply, false, 'Archive', 'archive'],
+      [b, trailReply, true, 'Keep in Open dossiers', 'dossier'],
+      [a, reply, true, 'Keep in Open dossiers', 'dossier'],
+      [b, trailReply, false, 'Archive', 'archive'],
     ]) {
-      if (starred) {
-        await page.unroute('**/api/view', pausePositions);
-        await page.reload();
-        await page.locator('body[data-ready=true]').waitFor();
-        await section(a).locator('[data-tool=aside][aria-label=Archive]').waitFor({ state: 'attached' });
-        await page.route('**/api/view', pausePositions);
-      }
+      const stack = section(dossier);
+      const star = stack.locator(`[data-id="${message.message_id}"] .card-star`);
       await star.evaluate(button => button.closest('.message-card').focus());
       await star.waitFor();
       const receipt = page.waitForResponse(response => {
         const request = response.request();
         if (new URL(request.url()).pathname !== '/api/command') return false;
         const command = request.postDataJSON();
-        return command.kind === 'message.star' && command.target.message_id === reply.message_id &&
+        return command.kind === 'message.star' && command.target.message_id === message.message_id &&
           command.args.starred === starred;
       });
       await press(star);
       assert.equal((await (await receipt).json()).status, 'committed');
-      await section(a).locator(`[data-tool=aside][aria-label="${words}"]`).waitFor({ state: 'attached' });
-      assert.equal(await keptTool.locator('svg').getAttribute('data-glyph'), glyph);
-      await menuFor(a);
+      const titleTool = stack.locator(`[data-tool=aside][aria-label="${words}"]`);
+      await titleTool.waitFor({ state: 'attached' });
+      assert.equal(await titleTool.locator('svg').getAttribute('data-glyph'), glyph);
+      await menuFor(dossier);
       const choice = menu.locator('[data-menu-key=aside]');
       assert.equal(await choice.getAttribute('data-menu-label'), words);
       assert.equal(await choice.locator('svg').getAttribute('data-glyph'), glyph);
       await page.keyboard.press('Escape');
     }
-    await page.unroute('**/api/view', pausePositions);
+    await page.unrouteAll({ behavior: 'wait' });
 
     if (phone) await press(page.locator('#things-open'));
     const rail = page.locator('#things');
