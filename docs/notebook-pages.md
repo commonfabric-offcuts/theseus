@@ -305,3 +305,21 @@ restores it with another revision. A deleted page leaves listings and the
 reader's starred outline, while its immutable history, personal stars and
 private writing remain. Exact old source/attachment links report deletion
 until restored. See [Notebook Cards](decks.md) for menu behavior.
+
+## Personal tags in a topic Notebook
+
+The Notebook tag command stays disabled until moving a page can settle its tags.
+Send `stack.tag` with `target: {page_id, topic_id}`, `args: {name, applied}`
+and the expected `tag_revision`. Revision zero means no previous assignment
+for that name. To read a previously cleared revision, use `dossier_tag_names`
+with `workspace_id`, `topic_id`, `page_id` and the name as `prefix`.
+
+The existing `memory_items` read carries each person's `tags` on topic pages.
+Each mark has its normalized `key`, display `name` and `tag_revision`.
+Core emits the actor-scoped `memory_tags` change keyed by topic. The Things
+rail already refreshes its current reads on Live commits. Agents receive no
+marks or tag revisions.
+
+Deleting a page rests its tags. Restoring it wakes tags for readers who can
+still open it. Tags are personal, so a copy has no inherited assignments.
+Undoing the copy rests any tags added to the copy after it was made.
