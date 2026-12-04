@@ -2294,7 +2294,11 @@ function feedOf() {
 function openFeedDossierMenu(item, anchor, first = [], at = null) {
   const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
   const copy = menu?.copyChoice?.(item, { say: anchor, cover });
-  return openMessageMenu({ anchor, at, items: messageMenuItems(item, null, anchor, copy ? [...first, copy] : first), label: 'This message', sheet: true });
+  const items = messageMenuItems(item, null, anchor, copy ? [...first, copy] : first);
+  // The folded title bar has no visible Keep label of its own.
+  const keep = first.length && items.find(choice => choice.key === 'aside' && choice.glyph === 'dossier');
+  if (keep) keep.showLabel = true;
+  return openMessageMenu({ anchor, at, items, label: 'This message', sheet: true });
 }
 // The topic's feed and its Team, drawn or not, with any other
 // parts of the page named. The New message sheet rests in the feed, just above

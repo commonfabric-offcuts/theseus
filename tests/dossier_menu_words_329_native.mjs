@@ -48,7 +48,7 @@ try {
       const anchor = section(dossier);
       if (phone) {
         await anchor.locator('.stack-who').first().tap();
-        await anchor.locator('[data-tool=menu]').tap();
+        await anchor.locator('.stack-tools [data-tool=menu]').tap();
       } else {
         await anchor.locator('.stack-head').first().click({ button: 'right' });
       }
@@ -63,7 +63,12 @@ try {
       await snap('keep-button');
     }
     await menuFor(a);
-    await menu.getByRole('menuitemcheckbox', { name: 'Keep in Open dossiers ⌘→', exact: true }).waitFor();
+    const keep = phone
+      ? menu.locator('.palette-rows').getByRole('menuitem', { name: 'Keep in Open dossiers', exact: true })
+      : menu.getByRole('menuitemcheckbox', { name: 'Keep in Open dossiers ⌘→', exact: true });
+    await keep.waitFor();
+    assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
+    if (phone) await keep.locator('.menu-keys').getByText('⌘→', { exact: true }).waitFor();
     assert.equal(await menu.getByRole('menuitemcheckbox', { name: 'Archive ⌘→', exact: true }).count(), 0);
     const trash = menu.getByRole('menuitem', { name: 'Move to Trash', exact: true });
     await trash.waitFor();
