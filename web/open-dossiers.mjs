@@ -3,6 +3,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
+import { finishRailWheel, wheelSwipe } from './message-fold-swipe.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -65,8 +66,7 @@ export class OpenDossiers {
       if (!this.popup.contains(event.target) || event.target === this.popup && this.media.matches) this.close(false);
     };
     this.onKey = event => {
-      if (event.key === 'Escape' && this.wheel) {
-        this.finishWheel(false);
+      if (event.key === 'Escape' && this.finishWheel(false, true)) {
         event.preventDefault();
         return;
       }
@@ -79,7 +79,10 @@ export class OpenDossiers {
     this.onPointerMove = event => {
       if (event.movementX || event.movementY) this.finishWheel();
     };
-    this.onVisibility = () => this.shown();
+    this.onVisibility = () => {
+      if (doc.visibilityState === 'visible') this.shown();
+      else this.finishWheel(false);
+    };
     this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position(); };
     this.onMedia = () => { if (this.popup.open) this.close(true); };
     doc.addEventListener('pointerdown', this.onPointer, true);
@@ -114,6 +117,7 @@ export class OpenDossiers {
   }
 
   mountRail(part, open, visible) {
+    finishRailWheel(this.rail?.list.box, false);
     this.rail?.list.cancelMenu();
     this.rail = { part, visible, list: this.list() };
     part.body.append(this.rail.list.box);
@@ -142,6 +146,7 @@ export class OpenDossiers {
 
   close(focus) {
     if (!this.popup.open) return;
+    finishRailWheel(this.popList.box, false);
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
     this.popList.cancelMenu();
     if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
@@ -279,33 +284,21 @@ export class OpenDossiers {
     }
   }
 
-  finishWheel(accept = true) {
-    const wheel = this.wheel;
-    if (!wheel) return;
-    this.win.clearTimeout(wheel.timeout);
-    this.wheel = null;
-    if (accept && wheel.across >= 80 && this.keptRow(wheel.row) && !this.editorsOwnInput(wheel.row)) flashKeptRow(wheel.row);
+  finishWheel(accept = true, caughtOnly = false) {
+    return finishRailWheel(this.popList?.box, accept, caughtOnly) ||
+      finishRailWheel(this.rail?.list.box, accept, caughtOnly);
   }
 
   listenForKeptSwipe(box) {
     box.addEventListener('wheel', event => {
-      const row = this.keptRow(event.target);
-      if (!row || event.ctrlKey || event.metaKey || this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? box.clientWidth : 1;
-      const across = -event.deltaX * unit;
-      if (Math.abs(event.deltaY * unit) > Math.abs(across)) { this.finishWheel(false); return; }
-      if (!across) return;
-      event.preventDefault();
-      if (this.wheel?.row !== row) this.finishWheel(false);
-      const wheel = this.wheel ??= { row, across: 0, trailing: 0 };
-      wheel.across = Math.max(0, wheel.across + across);
-      wheel.trailing = across > 0 && across < 2 ? wheel.trailing + 1 : 0;
-      this.win.clearTimeout(wheel.timeout);
-      if (wheel.across >= 80 && wheel.trailing >= 4) {
-        this.finishWheel();
-        return;
-      }
-      wheel.timeout = this.win.setTimeout(() => this.finishWheel(), 600);
+      if (this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
+      wheelSwipe(box, event, target => {
+        const row = this.keptRow(target);
+        if (!row) return null;
+        return () => {
+          if (this.keptRow(row) && !this.editorsOwnInput(row)) flashKeptRow(row);
+        };
+      }, across => across < 0, { release: true });
     }, { passive: false });
 
     let press = null, swiped = false;
