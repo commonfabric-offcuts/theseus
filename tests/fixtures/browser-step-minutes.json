@@ -1,5 +1,5 @@
 {
- "source": "Mode durations from the complete browser shard summaries for Checks attempt 1.",
+ "source": "Mode durations from the retained browser shard summaries for Checks attempt 1.",
  "runs": {
   "46799527199": {
    "tested_commit": "73ad9730625bf062afe8754e11e948d53dfaa096",
@@ -105,6 +105,92 @@
     "native-webkit-invite": 20.705,
     "native-duties": 10.248,
     "native-reader-mutations": 5.568
+   }
+  },
+  "47428306137": {
+   "tested_commit": "586b22c12f5eb7b7d9c0b281e37dfe5f065c6bf7",
+   "tree": "b119ef9342a595eab07cd5b412b5739dbaf38567",
+   "mode_seconds": {
+    "native-asks": 35.098,
+    "native-card-marks": 184.943,
+    "native-cleanup": 47.908,
+    "native-colors": 650.124,
+    "native-compose": 4.76,
+    "native-connected": 54.432,
+    "native-conversation": 215.144,
+    "native-correction": 137.641,
+    "native-duties": 10.949,
+    "native-fence-copy": 959.173,
+    "native-forms": 24.691,
+    "native-freshness": 203.491,
+    "native-health": 94.19,
+    "native-images": 151.969,
+    "native-inline": 110.939,
+    "native-journal": 9.318,
+    "native-light": 99.524,
+    "native-list": 58.495,
+    "native-live": 308.542,
+    "native-navigation": 242.411,
+    "native-pipeline": 40.911,
+    "native-reader": 7.382,
+    "native-reader-anchor-control": 4.239,
+    "native-reader-finished": 7.07,
+    "native-reader-keyboard": 5.528,
+    "native-reader-mutations": 4.135,
+    "native-reading": 1597.253,
+    "native-sources": 29.705,
+    "native-targets": 60.066,
+    "native-wakes": 7.232,
+    "native-webkit-colors": 578.236,
+    "native-webkit-device": 8.809,
+    "native-webkit-health": 69.072,
+    "native-webkit-invite": 30.062,
+    "native-webkit-new-line": 7.518,
+    "native-webkit-pipeline": 23.413,
+    "native-webkit-reading": 1663.727,
+    "native-webkit-targets": 61.477,
+    "native-webkit-whispers": 38.129,
+    "native-whispers": 23.694,
+    "native-work": 16.995
+   },
+   "parts": {
+    "native-notebook/1": {
+     "seconds": 670.899,
+     "cases": 207
+    },
+    "native-notebook/2": {
+     "seconds": 849.934,
+     "cases": 116
+    },
+    "native-rail/1": {
+     "seconds": 802.274,
+     "cases": 124
+    },
+    "native-rail/2": {
+     "seconds": 1155.443,
+     "cases": 131
+    },
+    "native-webkit-notebook/1": {
+     "seconds": 555.97,
+     "cases": 211
+    },
+    "native-webkit-notebook/2": {
+     "seconds": 875.779,
+     "cases": 116
+    },
+    "native-webkit-rail/1": {
+     "seconds": 970.216,
+     "cases": 124
+    },
+    "native-webkit-rail/2": {
+     "seconds": 1027.958,
+     "cases": 121
+    }
+   },
+   "excluded": {
+    "native-openings": "The fixture stopped before reporting a case.",
+    "native-header": "The fixture reported an incomplete body.",
+    "native-reader-review-gaps": "The screenshot timeout interrupted restoration."
    }
   }
  }
