@@ -133,9 +133,12 @@ OUTCOME_LIMIT_WORDS = "{title} has 1,000 tags in use, the most it holds. Use one
 
 # An applied row has already passed its writer's reachability checks. The
 # resource schema gives outcome-wide links one row per reader and name.
-TOPIC_TAG_ASSIGNMENTS = (
+TOPIC_DOSSIER_ASSIGNMENTS = (
     "FROM target_tags INDEXED BY target_tags_scope WHERE actor_id=:actor AND workspace_id=:workspace "
-    "AND name_key={key} AND target_kind='dossier' AND topic_id=:topic AND state!='cleared' AND state='applied'",
+    "AND name_key={key} AND target_kind='dossier' AND topic_id=:topic AND state!='cleared' AND state='applied'"
+)
+TOPIC_TAG_ASSIGNMENTS = (
+    TOPIC_DOSSIER_ASSIGNMENTS,
     "FROM resource_tags INDEXED BY resource_tags_shown WHERE actor_id=:actor AND workspace_id=:workspace "
     "AND name_key={key} AND topic_id=:topic AND state='applied'",
     "FROM resource_tags INDEXED BY resource_tags_shown WHERE actor_id=:actor AND workspace_id=:workspace "

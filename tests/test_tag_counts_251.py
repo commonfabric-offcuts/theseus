@@ -62,14 +62,14 @@ class TagCountsTest(ReaderCase):
         names = self.read("dossier_tag_names", workspace_id="w1")["items"]
         self.assertEqual({r["key"]: (r["dossier_count"], r["shown_count"]) for r in names},
                          {"keep": (2, 3), "link only": (0, 1)})
-        self.assertEqual(self.read("search", query="keep", everywhere=True)["tag_suggestion"], {"name": "Keep", "count": 3})
+        self.assertEqual(self.read("search", query="keep", everywhere=True)["tag_suggestion"], {"name": "Keep", "count": 2})
         for topic in ("t1", "t2"):
             tags = self.read("dossier_topic_tags", topic_id=topic)
             self.assertEqual(tags["total"], 2)
             self.assertEqual({r["key"]: r["count"] for r in tags["items"]}, {"keep": 2, "link only": 1})
-            self.assertEqual(self.read("search", query="keep", topic_id=topic)["tag_suggestion"], {"name": "Keep", "count": 2})
+            self.assertEqual(self.read("search", query="keep", topic_id=topic)["tag_suggestion"], {"name": "Keep", "count": 1})
             search = self.read("search", query="tag:", topic_id=topic)["tag_suggestions"]
-            self.assertEqual({r["name"]: r["count"] for r in search if not r["place"]}, {"Keep": 2, "Link only": 1})
+            self.assertEqual({r["name"]: r["count"] for r in search if not r["place"]}, {"Keep": 1})
 
         self.assertEqual([r["name"] for r in self.read("dossier_topic_tags", "other-reader", topic_id="t1")["items"]],
                          ["Personal"])
@@ -80,11 +80,11 @@ class TagCountsTest(ReaderCase):
         self.sql("WITH RECURSIVE links(id) AS (VALUES(501) UNION ALL SELECT id+1 FROM links WHERE id<600) "
                  "INSERT INTO resource_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,"
                  "target_seq,state,revision,changed_ms) SELECT 'owner','w1','keep','link',id,NULL,id,'applied',1,200 FROM links")
-        capped = {"name": "Keep", "count": 100, "count_more": True}
-        self.assertEqual(self.read("search", query="keep", topic_id="t1")["tag_suggestion"], capped)
-        self.assertIn(dict(capped, place=False), self.read("search", query="tag:", topic_id="t1")["tag_suggestions"])
+        dossier = {"name": "Keep", "count": 1}
+        self.assertEqual(self.read("search", query="keep", topic_id="t1")["tag_suggestion"], dossier)
+        self.assertIn(dict(dossier, place=False), self.read("search", query="tag:", topic_id="t1")["tag_suggestions"])
         self.assertEqual(self.read("search", query="keep", workspace_id="w1")["tag_suggestion"],
-                         {"name": "Keep", "count": 103})
+                         {"name": "Keep", "count": 2})
         with self.assertRaises(MigrationError) as refusal:
             migrate(self.path, "test-instance", self.binding, BEFORE)
         self.assertEqual(refusal.exception.code, "RECORDS_WOULD_BE_LOST")

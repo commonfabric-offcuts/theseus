@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.page_tags import PAGE_TAG_UP
 from aim_next.store import SCHEMA_VERSION
@@ -52,9 +54,8 @@ class PageTagsTest(ReaderCase):
         self.rejected(self.store.view("agent-a", "dossier_tag_names", dict(workspace_id="w1", page_id="page", topic_id="t1")),
                       "FORBIDDEN")
         self.assertEqual(self.read("dossier_topic_tags", topic_id="t1")["items"][0]["count"], 1)
-        expected = {"name": "Fieldwork", "count": 1}
-        self.assertIn(dict(expected, place=False), self.read("search", query="tag:", topic_id="t1")["tag_suggestions"])
-        self.assertEqual(self.read("search", query="field", workspace_id="w1")["tag_suggestion"], expected)
+        self.assertNotIn("tag_suggestion", self.read("search", query="field", workspace_id="w1"))
+        self.assertFalse(any(not row["place"] for row in self.read("search", query="tag:", topic_id="t1")["tag_suggestions"]))
         self.assertNotIn("tag_suggestion", self.read("search", "agent-a", query="field", topic_id="t1"))
 
         self.rejected(self.tag(name="Fieldwork", applied=False, revision=0), "REVISION_CONFLICT")
@@ -66,6 +67,47 @@ class PageTagsTest(ReaderCase):
         self.assertEqual(cleared["exact"]["tag_revision"], 2)
         self.committed(self.tag(name="fieldwork", revision=2))
         self.assertEqual(self.pages()["page"]["tags"][0]["name"], "Fieldwork")
+
+    def open_topic(self, topic, workspace="w1"):
+        opening = "opening-" + topic
+        self.committed(self.command("opening.save", {"workspace_id": workspace, "topic_id": topic, "title": "Second",
+            "participants": [], "body": "", "attachments": []}, {"opening_id": opening}, {"opening_revision": 0}))
+        self.committed(self.command("opening.publish", target={"opening_id": opening}, expected={"opening_revision": 1}))
+
+    def test_search_requires_a_dossier_in_the_selected_scope(self):
+        self.committed(self.memory("page"))
+        self.committed(self.tag(name="Fieldwork"))
+        self.open_topic("t2")
+        root = self.committed(self.command("message.post", {"body": "A dossier tagged Fieldwork"}, {"topic_id": "t2"}))["message_id"]
+        self.committed(self.command("stack.tag", {"name": "Fieldwork", "applied": True}, {"message_id": root},
+                                    {"tag_revision": 0}))
+        self.assertNotIn("tag_suggestion", self.read("search", query="field", topic_id="t1"))
+        self.assertFalse(any(not row["place"] for row in self.read("search", query="tag:", topic_id="t1")["tag_suggestions"]))
+        self.assertEqual(self.read("search", query="field", topic_id="t2")["tag_suggestion"], {"name": "Fieldwork", "count": 1})
+        expected = {"name": "Fieldwork", "count": 1}
+        self.assertEqual(self.read("search", query="field", workspace_id="w1")["tag_suggestion"], expected)
+        self.assertEqual(self.read("search", query="field", everywhere=True)["tag_suggestion"], expected)
+        self.assertIn(dict(expected, place=False), self.read("search", query="tag:", workspace_id="w1")["tag_suggestions"])
+        self.committed(self.command("stack.tag", {"name": "Fieldwork", "applied": True},
+                                    {"message_id": self.opening["id"]}, {"tag_revision": 0}))
+        self.assertEqual(self.read("search", query="field", topic_id="t1")["tag_suggestion"], expected)
+        self.assertIn(dict(expected, place=False), self.read("search", query="tag:", topic_id="t1")["tag_suggestions"])
+        panel = self.read("dossier_topic_tags", topic_id="t1")["items"][0]
+        self.assertEqual((panel["name"], panel["count"]), ("Fieldwork", 2))
+        self.assertEqual(self.read("dossier_tag_names", workspace_id="w1")["items"][0]["shown_count"], 3)
+
+    def test_everywhere_ignores_a_page_only_outcome_when_ranking_and_counting(self):
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Other outcome", "team": []}))
+        self.open_topic("w2-topic", "w2")
+        self.committed(self.memory("page", actor="owner", scope={"kind": "topic", "id": "w2-topic"}))
+        for name, used in (("Forest", 100), ("Forestage", 200)):
+            with patch("aim_next.dossier_tags._now_ms", return_value=used):
+                self.committed(self.command("stack.tag", {"name": name, "applied": True},
+                    {"message_id": self.opening["id"]}, {"tag_revision": 0}))
+        with patch("aim_next.page_tags._now_ms", return_value=300):
+            self.committed(self.tag(name="Forest", topic="w2-topic"))
+        self.assertEqual(self.read("search", query="fore", everywhere=True)["tag_suggestion"], {"name": "Forestage", "count": 1})
+        self.assertEqual(self.read("search", query="forest", everywhere=True)["tag_suggestion"], {"name": "Forest", "count": 1})
 
     def test_delete_restore_batch_undo_and_copy_undo_settle_all_readers(self):
         self.participation("other-reader", True)
