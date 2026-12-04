@@ -10,7 +10,7 @@ import time
 import uuid
 
 from . import recovery_io as io
-from .backup import backup, inspect
+from .backup import backup, inspect, reading_bundle
 from .authority import ANCHOR_FIELDS
 from .passkey_recovery import fence_people_access, require_people_fenced
 from .recovery_io import RecoveryError, require
@@ -533,19 +533,20 @@ def _activate(request, timings):
             return _cutover(request, claim, timings)
     # A verified bundle pins the authority spelling before permanent control
     # creation. Published retries above never need the original or bundle.
-    manifest = _inspect_request(request, timings)
-    _bootstrap_control(request, timings)
-    with _claim(request, create=True) as claim:
-        with _fence(request, 'readback', timings) as fence:
-            state = _state(request, claim, fence, timings, confirm=True)
-        if state['status'] == 'published':
-            return state
-        require(state['status'] != 'stale', 'STALE')
-        if claim.fresh:
-            _prepare(request, claim, timings, manifest)
-        else:
-            require(state['status'] == 'prepared', 'PREPARATION_INCOMPLETE')
-        return _cutover(request, claim, timings)
+    with reading_bundle(request['bundle_path']):
+        manifest = _inspect_request(request, timings)
+        _bootstrap_control(request, timings)
+        with _claim(request, create=True) as claim:
+            with _fence(request, 'readback', timings) as fence:
+                state = _state(request, claim, fence, timings, confirm=True)
+            if state['status'] == 'published':
+                return state
+            require(state['status'] != 'stale', 'STALE')
+            if claim.fresh:
+                _prepare(request, claim, timings, manifest)
+            else:
+                require(state['status'] == 'prepared', 'PREPARATION_INCOMPLETE')
+            return _cutover(request, claim, timings)
 
 
 def _cutover(request, claim, timings):
