@@ -4902,7 +4902,6 @@ async function initialize() {
     location.replace('/');
   });
   guide.offer($('instance-label'));
-  refreshDirectory();
   document.addEventListener('focusin', event => {
     const list = event.target?.getAttribute?.('list');
     if (list === 'directory-names') refreshDirectory();
@@ -4919,6 +4918,7 @@ async function initialize() {
     } catch { /* Core did not confirm new ownership; ordinary reads keep their refusal. */ }
   }
   if (!['topic', 'conversation'].includes(route.kind)) {
+    void refreshDirectory();
     await initializeOutcomePage(route);
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
     return;
@@ -4932,6 +4932,7 @@ async function initialize() {
     try { route = await resolveTopicLink(route, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id }) ?? route; }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
     if (!['topic', 'conversation'].includes(route.kind)) {
+      void refreshDirectory();
       await initializeOutcomePage(route);
       if (['root', 'workspace'].includes(route.kind)) run(() => initializeUnfinished(route));
       return;
@@ -4970,6 +4971,8 @@ async function initialize() {
   // Both saved checkpoints precede the separate view reads on other routes.
   const checkpoint = opening ? opening.checkpoint : await initialViews({ api, bootstrap, topicId, load: async () => {} });
   const actorCheckpoint = opening ? opening.actorCheckpoint : await actorBaseline({ api, bootstrap });
+  // The directory's snapshot must follow the checkpoint that covers its changes.
+  void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
   views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => stackFeed?.shelf?.refresh() });
