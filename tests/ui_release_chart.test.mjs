@@ -112,6 +112,22 @@ test('a person-held forecast has no ETA or gap bar and keeps a quotable wait', (
   assert.equal(parseReleaseChart(JSON.stringify({ ...data, projected: [{ ...held, gap_minutes: 10 }] })), null);
 });
 
+test('a full forecast indicates the waits outside the chart while showing the next buildable estimate', () => {
+  const held = Array.from({ length: 9 }, (_, index) => ({
+    items: [{ number: index + 1, title: 'Held work', size: 'small' }],
+    gap_minutes: 0, waiting_on: 'holding_ask', waiting_for: ['Tony'],
+  }));
+  const buildable = { items: [{ number: 11, title: 'Build this', size: 'small' }],
+    gap_minutes: 20, waiting_on: 'build' };
+  const data = { ...snapshot(), version: 5, projected_at_ms: deployed + 10 * 60000,
+    projected: [...held, buildable], more_waiting: true, first_predictions: [], release_predictions: {} };
+  const cover = coverSheet(chartDocument(), { stands: fence(data), waiting: [] }, { nameOf: id => id });
+  assert.match(cover.querySelector('.release-chart-projection-summary').textContent, /More items are waiting[.]$/);
+  const points = cover.querySelectorAll('.release-chart-stop').filter(node => node.getAttribute('data-projected') === '9');
+  assert.equal(points.length, 2);
+  for (const point of points) assert.match(point.getAttribute('aria-label'), /#11 Build this.*about .*20 min$/);
+});
+
 test('a cover draws capped values and a median from one inert release snapshot', () => {
   const doc = miniDocument();
   const data = snapshot([row(7, { gap_minutes: 80, lead_minutes: 150, items: [

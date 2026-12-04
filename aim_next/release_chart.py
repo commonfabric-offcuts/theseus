@@ -120,33 +120,46 @@ def _pipeline_items(view, args, page):
         page = view('pipeline', dict(args, cursor=cursor))
 
 
-def _forecast_groups(view, workspace):
+def _ordered_forecast_groups(view, workspace):
     args = {'workspace_id': workspace, 'section': 'now'}
     head = view('pipeline', args)
     if not (head.get('pipeline') or {}).get('enabled'):
-        return []
+        return
     now = {item['number']: item for item in _pipeline_items(view, args, head)}
     seen = set(now)
     release = head.get('release_piece')
     pieces = ([release] if release else []) + head.get('pieces', [])
-    groups = []
+    now_groups = 0
     for piece in pieces:
         members = [now.pop(number) for number in piece['items'] if number in now]
         if members:
-            groups.append(members)
-            if len(groups) == MAX_PROJECTED:
-                return groups
-    groups.extend([item] for item in islice(now.values(), MAX_PROJECTED - len(groups)))
-    remaining = MAX_PROJECTED - len(groups)
-    if remaining:
-        args = {'workspace_id': workspace, 'section': 'next', 'limit': remaining}
-        for item in _pipeline_items(view, args, view('pipeline', args)):
-            if item['number'] not in seen:
-                groups.append([item])
-                seen.add(item['number'])
-                if len(groups) == MAX_PROJECTED:
-                    break
-    return groups
+            yield members
+            now_groups += 1
+    for item in now.values():
+        yield [item]
+        now_groups += 1
+    remaining = MAX_PROJECTED - now_groups
+    args = {'workspace_id': workspace, 'section': 'next', 'limit': remaining if remaining > 0 else MAX_PROJECTED}
+    for item in _pipeline_items(view, args, view('pipeline', args)):
+        if item['number'] not in seen:
+            yield [item]
+            seen.add(item['number'])
+
+
+def _forecast_groups(view, workspace, *, person_waits):
+    ordered = _ordered_forecast_groups(view, workspace)
+    groups = list(islice(ordered, MAX_PROJECTED))
+    if not person_waits or len(groups) < MAX_PROJECTED or any(
+            not any(item.get('waiting_for') for item in group) for group in groups):
+        return groups, False
+    # All visible slots would be held. Look for the first buildable estimate
+    # using the normal bounded pipeline pages, keeping only a full chart's rows.
+    more_waiting = False
+    for group in ordered:
+        if not any(item.get('waiting_for') for item in group):
+            return [*groups[:-1], group], True
+        more_waiting = True
+    return groups, more_waiting
 
 
 def _chart_json(value):
@@ -331,10 +344,14 @@ def snapshot(view, workspace, *, version=4):
             _sample_steps(record, reviews, samples)
     estimates = {size: median(values) for size, values in by_size.items() if len(values) >= MIN_SIZE_SAMPLES}
     fallback = releases[-1]['median_10_minutes'] or 0
-    projected = _projected_rows(_forecast_groups(view, workspace), estimates, fallback, samples, version)
-    return {'version': version, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
-            'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
-            'projected_at_ms': projected_at, 'projected': projected}
+    groups, more_waiting = _forecast_groups(view, workspace, person_waits=version == 5)
+    projected = _projected_rows(groups, estimates, fallback, samples, version)
+    chart = {'version': version, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
+             'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases,
+             'projected_at_ms': projected_at, 'projected': projected}
+    if more_waiting:
+        chart['more_waiting'] = True
+    return chart
 
 
 def _parts(stands):

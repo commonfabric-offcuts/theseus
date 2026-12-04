@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.profile import write_profile
-from aim_next.release_chart import MINUTE_MS, PROJECTED_CHARS, _projected_rows, snapshot, update_stands
+from aim_next.release_chart import MAX_PROJECTED, MINUTE_MS, PROJECTED_CHARS, _projected_rows, snapshot, update_stands
 from aim_next.releases import write_release
 from reader_fixture import ReaderCase
 from test_pipeline_steering import PipelineCase
@@ -361,12 +361,15 @@ class ReleaseChartTest(unittest.TestCase):
 
 
 class PipelineForecastCase(PipelineCase):
-    def test_chart_takes_hands_on_and_person_holds_from_the_pipeline(self):
+    def setUp(self):
+        super().setUp()
         self.committed(self.on(ships_in_releases=True))
         self.store.record_release({'release': 1, 'commit': 'a' * 40, 'items': [], 'source': 'backfill',
                                    'deployed_at': '2026-11-06T05:28:35-08:00'})
         self.store.record_release({'release': 2, 'commit': 'b' * 40, 'items': [], 'source': 'backfill',
                                    'deployed_at': '2026-11-06T05:48:35-08:00'})
+
+    def test_chart_takes_hands_on_and_person_holds_from_the_pipeline(self):
         hands_on = self.add('Check a phone', size='small', hands_on=True)
         build = self.add('Make a code change', size='small')
 
@@ -404,6 +407,35 @@ class PipelineForecastCase(PipelineCase):
         self.assertEqual(self.item(hands_on)['version'], version + 1)
         self.assertNotIn('hands_on', self.item(hands_on))
         self.assertEqual(chart()['projected'][0]['waiting_on'], 'landing_path')
+
+
+    def test_a_full_window_of_person_waits_leaves_room_for_the_first_buildable_estimate(self):
+        held = [self.add(f'Wait {number}', size='small') for number in range(MAX_PROJECTED)]
+        buildable = self.add('A buildable item', size='small')
+        for number in held:
+            topic = f'person-hold-{number}'
+            self.build_topic(topic)
+            self.post('Ready for this step?', topic=topic, intent='ask', addressees=['owner'],
+                      subjects=[{'kind': 'item', 'ref': number}],
+                      ask_wait={'root_id': None, 'cover_revision': 0, 'questions': [
+                          {'actor_id': 'owner', 'text': 'Ready for this step?', 'options': ['Ready', 'Later'],
+                           'default': 'Later', 'reason': None}]})
+
+        def view(name, args):
+            return self.store.view('agent-b', name, args)
+
+        with patch('aim_next.release_chart._now_ms', return_value=1_800_000_000_000):
+            with_holds = snapshot(view, 'w1', version=5)
+            self.assertTrue(with_holds['more_waiting'])
+            self.assertEqual([row['items'][0]['number'] for row in with_holds['projected']], [*held[:-1], buildable])
+            self.assertTrue(all(row['gap_minutes'] == 0 for row in with_holds['projected'][:-1]))
+            for number in held:
+                self.committed(self.move(number, section='later'))
+            without_holds = snapshot(view, 'w1', version=5)
+        self.assertNotIn('more_waiting', without_holds)
+        self.assertEqual(with_holds['projected'][-1], without_holds['projected'][0])
+        self.assertEqual(sum(row['gap_minutes'] for row in with_holds['projected']),
+                         without_holds['projected'][0]['gap_minutes'])
 
 
 class ReleaseChartCLITest(ReaderCase):

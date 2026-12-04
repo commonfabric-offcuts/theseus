@@ -75,6 +75,12 @@ if mode == 'forecast-person':
     DATA['projected'][1].update(gap_minutes=0, waiting_on='holding_ask', waiting_for=['Tony'])
     DATA['projected'][1]['items'][0]['title'] = 'Check on the phone'
     DATA['projected'][2]['waiting_on'] = 'hands_on'
+if mode == 'forecast-person-overflow':
+    DATA.update(version=5, more_waiting=True)
+    for row in DATA['projected'][:-1]:
+        row.update(gap_minutes=0, waiting_on='holding_ask', waiting_for=['Tony'])
+    DATA['projected'][-1].update(gap_minutes=20, waiting_on='build',
+                                 items=[{'number': 211, 'title': 'Build the next change', 'size': 'small'}])
 if mode in ('forecast-sparse', 'forecast-sparse-short'):
     DATA['releases'] = DATA['releases'][-1:]
 count = 3000 if scale == 'large' else 2

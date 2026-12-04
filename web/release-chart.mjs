@@ -98,6 +98,10 @@ export function parseReleaseChart(source) {
   const fields = ['version', 'kind', 'gap_cap_minutes', 'lead_cap_minutes', 'releases'];
   if (data?.version >= 3) fields.push('projected_at_ms', 'projected');
   if (data?.version >= 4) fields.push('first_predictions', 'release_predictions');
+  if (data?.version === 5 && Object.hasOwn(data, 'more_waiting')) {
+    if (data.more_waiting !== true) return null;
+    fields.push('more_waiting');
+  }
   if (!objectWith(data, fields) ||
       ![1, 2, 3, 4, 5].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
       !positive(data.lead_cap_minutes) || !Array.isArray(data.releases) ||
@@ -501,7 +505,8 @@ export function releaseChart(source, doc, offset = null) {
     summary.className = 'release-chart-projection-summary';
     const history = data.releases.length === 1 ? 'the last release' : `the last ${data.releases.length} releases`;
     const projection = times.length === 1 ? 'the next one projected' : `the next ${times.length} projected`;
-    summary.textContent = `Dev delivery across ${history}, and ${projection}.`;
+    summary.textContent = `Dev delivery across ${history}, and ${projection}.` +
+      (data.more_waiting ? ' More items are waiting.' : '');
     wrapper.append(summary);
   }
   const frames = [];
