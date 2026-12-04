@@ -207,6 +207,8 @@ export class Freshness {
         // The person's private note or saved reply on a message changed, here or on another device (item 127,
         // docs/topic-reading.md): its key names the message, whose card says whether it has them.
         if (item.resource_kind === 'yours' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('yours:' + item.resource_id, item.version);
+        if (item.resource_kind === 'dossier_draft' && item.resource_id === this.topicId && integer(item.version))
+          this.invalidate('dossier_draft', item.version);
         if (['file_tags', 'file_carriers'].includes(item.resource_kind) && item.resource_id === this.topicId && integer(item.version)) {
           this.invalidate('files', item.version);
         }

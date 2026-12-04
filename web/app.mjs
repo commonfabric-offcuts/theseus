@@ -250,6 +250,8 @@ const reviewState = editor => {
       !(attempt.begin_response?.recorded === true && attempt.begin_response.status === 'rejected'))));
   const recovery = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) || editor.uploadOpaque ||
     editor.imageStorageError || editor.recoveryDiscovery || editor.cleanupError || unsettled || retained;
+  if (!recovery && editor.visibleReply && editor.context.sourceRef?.kind === 'topic' && presentationFor(editor)?.replyDraftHistory)
+    return { hidden: false, text: 'Draft history', title: 'See earlier drafts for this topic', history: true };
   return { hidden: !recovery, text: 'Check recovery', title: recovery ? 'Check saved writing and connection recovery' : '' };
 };
 const paintVersionButton = (button, editor) => {
@@ -280,25 +282,26 @@ function version(label, writing, detail = '') {
   section.append(node('pre', writing ?? 'No saved version here')); return section;
 }
 async function showReplyDraftHistory(item, presentation, opener) {
-  const serial = beginReview('Discarded reply drafts', opener);
+  const source_ref = presentation?.surface === 'inline' ? presentation.editors.reply.context.sourceRef : { kind: 'message', id: item.id };
+  const dossier = source_ref.kind === 'topic';
+  const serial = beginReview(dossier ? 'Draft history' : 'Discarded reply drafts', opener);
   review.classList.add('reply-draft-history');
   $('review-keep').hidden = true;
   const owner = registry;
   const current = () => registry === owner && !owner.disposed && serial === reviewSerial && review.open;
-  const source_ref = { kind: 'message', id: item.id };
   const topic_id = presentation?.editors.reply?.context.topicId ?? item.topic_id;
   const host = $('review-content');
   async function draw(cursor) {
     const page = validate(await foregroundRead(owner.cleanup,
       options => api.view('reply_draft_history', { source_ref, topic_id, cursor, limit: 10 }, options), current));
     if (!current()) return;
-    if (page.source_ref?.id !== item.id || page.topic_id !== topic_id || !Array.isArray(page.items))
-      throw Error('This history belongs to a different reply.');
+    if (page.source_ref?.kind !== source_ref.kind || page.source_ref?.id !== source_ref.id || page.topic_id !== topic_id || !Array.isArray(page.items))
+      throw Error('This history belongs to a different draft.');
     for (const { versions, replaced_by: sent } of page.items) {
       for (const draft of versions) {
         const section = node('section');
         const context = node('p', draft.saved ? 'Saved draft' : 'Unsaved words', 'muted');
-        const link = node('a', 'your reply');
+        const link = node('a', dossier ? 'your dossier' : 'your reply');
         link.href = messageLink(sent.topic_id, sent.id);
         link.addEventListener('click', closeReview);
         context.append(' · replaced by ', link, ' at ', timeNode(sent.sent_ms, document));
@@ -814,7 +817,8 @@ function changed(editor) {
     if (replaced || settled) {
       if (replaced) checkedReplacedReplies.add(replaced);
       session.sharedRefreshDue = false;
-      freshness.invalidate(`yours:${editor.sourceRef.id}`, 0, true); freshness.request();
+      const key = editor.sourceRef.kind === 'topic' ? 'dossier_draft' : `yours:${editor.sourceRef.id}`;
+      freshness.invalidate(key, 0, true); freshness.request();
     }
   }
   const version = registry.localTopicVersion(editor);
@@ -4682,7 +4686,8 @@ async function retrySource() {
 }
 function enableFreshness(checkpoint, actorCheckpoint = null) {
   if (!checkpoint) { updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' }); return; }
-  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }];
+  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 },
+    { key: 'dossier_draft', version: 0 }];
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, actorCheckpoint,
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
     keys: item => views.keys(item), refreshKeys, status: updateStatus, live,
@@ -4690,6 +4695,13 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
       if (key === 'actors') { await refreshDirectory(true); return current(); }
+      if (key === 'dossier_draft') {
+        const result = await registry.refreshSharedReply(topic.id, read, current, true);
+        if (result?.retired && current() && inline?.presentation === result.presentation) {
+          inline.drawEditor(); inline.paintRecipients(); inline.paintStatus();
+        }
+        return result !== false;
+      }
       if (['topic', 'acts', 'dossier_move'].includes(key) || /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
@@ -4807,6 +4819,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
   document.addEventListener('visibilitychange', () => freshness.setVisible(document.visibilityState === 'visible'));
   window.addEventListener('online', () => { if (document.visibilityState === 'visible') freshness.request(); topicState?.reconnected(); });
   views.resetStars();
+  const composer = registry.inline?.editors.reply;
+  if (composer?.visibleReply && registry.sessionFor(composer).sharedRefreshDue)
+    freshness.invalidate('dossier_draft', 0, true);
   freshness.setVisible(document.visibilityState === 'visible');
 }
 // What could not be done for want of Theseus is done again once Theseus has
@@ -5289,7 +5304,8 @@ async function initialize() {
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
     sent: (p, result, current) => landOnMessage(result.receipt.result.message_id, ++landingSerial, current),
-    review: (editor, p, opener) => run(() => showVersions(editor, opener, p)),
+    review: (editor, p, opener) => run(() => reviewState(editor).history
+      ? showReplyDraftHistory(null, p, opener) : showVersions(editor, opener, p)),
     renderPending: () => paintReview(),
     retry: () => run(retryInline),
     people: whisperPeople,
