@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const engine = process.argv[2];
 const oneTrip = process.argv.includes('--one-trip');
+const evidence = process.env.AIM_RETURN_EVIDENCE;
 const { AIM_PLAYWRIGHT_CORE, AIM_CHROME_FOR_TESTING, AIM_TEST_PASSKEY_PYTHON } = process.env;
 assert.ok(['chromium', 'webkit'].includes(engine) && AIM_PLAYWRIGHT_CORE && AIM_TEST_PASSKEY_PYTHON);
 assert.ok(engine !== 'chromium' || AIM_CHROME_FOR_TESTING);
@@ -36,6 +37,26 @@ async function visibility(page, state) {
   }, state);
 }
 
+async function focus(page, type) {
+  await page.evaluate(event => window.dispatchEvent(new Event(event)), type);
+}
+
+async function watchFrames(page) {
+  await page.evaluate(() => {
+    window.returnFrames = new Promise(resolve => {
+      let frames = 0, hidden = 0;
+      const end = performance.now() + 500;
+      function frame(now) {
+        frames++;
+        if (getComputedStyle(document.body).display === 'none') hidden++;
+        if (now < end) requestAnimationFrame(frame);
+        else resolve({ frames, hidden });
+      }
+      requestAnimationFrame(frame);
+    });
+  });
+}
+
 async function heldBootstrap(page) {
   const requested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/bootstrap', { timeout: 12_000 });
   const arrived = Promise.withResolvers();
@@ -60,6 +81,11 @@ try {
   const playwright = await import(pathToFileURL(resolve(AIM_PLAYWRIGHT_CORE, 'index.mjs')));
   browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: AIM_CHROME_FOR_TESTING } : {});
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  await context.addInitScript(() => {
+    window.addEventListener('storage', event => {
+      if (window.holdPeopleStorage && event.key?.startsWith('theseus-people-session-change')) event.stopImmediatePropagation();
+    }, true);
+  });
   async function setCookie(person) {
     const value = await control('return_session', { person });
     await context.addCookies([{ url: origin, name: '__Host-theseus-session', value, secure: true, httpOnly: true, sameSite: 'Lax' }]);
@@ -97,13 +123,43 @@ try {
   });
   const isView = response => new URL(response.url()).pathname === '/api/view';
   page.on('response', response => { if (isView(response)) viewResponses.push(response); });
+  const windowReturn = await heldBootstrap(page);
+  try {
+    await focus(page, 'blur');
+    await watchFrames(page);
+    await focus(page, 'focus');
+    await windowReturn.seen;
+    assert.equal(await privateMessage.isVisible(), true, 'window focus leaves the confirmed account visible');
+    assert.equal(await draft.isVisible(), true);
+    if (evidence && engine === 'chromium') {
+      const viewport = page.viewportSize();
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: viewport.height });
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          await page.screenshot({ path: resolve(evidence, `window-return-${width}-${colorScheme}.png`) });
+        }
+      }
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: null });
+    }
+    const frames = await page.evaluate(() => window.returnFrames);
+    assert.ok(frames.frames > 1 && frames.hidden === 0, JSON.stringify(frames));
+  } finally { await windowReturn.release(); }
+  await page.waitForLoadState('networkidle');
+  assert.deepEqual(requests.filter(path => path === '/api/bootstrap'), ['/api/bootstrap']);
+  requests.length = 0;
+
   await visibility(page, 'hidden');
   const quiet = await heldBootstrap(page);
   try {
+    await watchFrames(page);
     await visibility(page, 'visible');
     await quiet.seen;
-    assert.equal(await privateMessage.isVisible(), false);
-    assert.equal(await draft.isVisible(), false);
+    assert.equal(await privateMessage.isVisible(), true);
+    assert.equal(await draft.isVisible(), true);
+    const frames = await page.evaluate(() => window.returnFrames);
+    assert.ok(frames.frames > 1 && frames.hidden === 0, JSON.stringify(frames));
     assert.equal(await control('post_during_return'), 'committed');
     assert.deepEqual(requests.filter(path => path === '/api/bootstrap'), ['/api/bootstrap']);
     if (oneTrip) assert.equal(requests.includes('/'), false);
@@ -127,19 +183,68 @@ try {
   }
   assert.deepEqual(await page.evaluate(() => window.returnNotices), []);
   if (oneTrip) {
+    await focus(page, 'focus');
+    await page.waitForLoadState('networkidle');
     assert.deepEqual(requests.filter(path => path === '/' || path === '/api/bootstrap'), ['/api/bootstrap']);
   }
 
-  await visibility(page, 'hidden');
+  const inaccessible = await heldBootstrap(page);
+  const storage = await page.evaluateHandle(() => Object.getOwnPropertyDescriptor(window, 'localStorage'));
+  try {
+    await page.evaluate(() => Object.defineProperty(window, 'localStorage', {
+      get() { throw new Error('storage unavailable'); }, configurable: true,
+    }));
+    await focus(page, 'blur');
+    await focus(page, 'focus');
+    await inaccessible.seen;
+    assert.equal(await privateMessage.isVisible(), false);
+    assert.equal(await draft.isVisible(), false);
+  } finally {
+    await inaccessible.release();
+    await page.evaluate(descriptor => Object.defineProperty(window, 'localStorage', descriptor), storage);
+    await storage.dispose();
+  }
+  await privateMessage.waitFor();
+  await page.waitForLoadState('networkidle');
+
   const otherTab = await context.newPage();
-  await setCookie('bob');
   await otherTab.goto(origin);
   await otherTab.locator('body[data-ready=true]').waitFor();
+  const change = async (phase, id, delay = 30_000) => otherTab.evaluate(({ phase, id, delay }) => {
+    const marker = 'theseus-people-session-change';
+    const key = marker + ':pending:' + id;
+    if (phase === 'start') {
+      localStorage.setItem(key, String(Date.now() + delay));
+      localStorage.setItem(marker, id);
+    } else {
+      localStorage.setItem(marker, id + '-settled');
+      localStorage.removeItem(key);
+    }
+  }, { phase, id, delay });
+
+  await change('start', 'failed');
+  await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
+  assert.equal(await privateMessage.isVisible(), false, 'an active account change covers at the storage signal');
+  await change('settle', 'failed');
+  await privateMessage.waitFor();
+  await change('start', 'abandoned', 750);
+  await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
+  await privateMessage.waitFor();
+
+  await page.evaluate(() => { window.holdPeopleStorage = true; });
+  await visibility(page, 'hidden');
+  await change('start', 'changed');
+  await setCookie('bob');
   requests.length = 0;
+  await visibility(page, 'visible');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).display), 'none',
+    'the synchronous marker covers the first frame with storage delivery delayed');
+  assert.equal(await draft.isVisible(), false);
+  assert.deepEqual(requests, [], 'no confirmation or private read starts while the change is pending');
   const changed = await heldBootstrap(page);
   try {
-    // The cookie has changed in the other tab, with no storage event delivered to this one yet.
-    await visibility(page, 'visible');
+    await page.evaluate(() => { window.holdPeopleStorage = false; });
+    await change('settle', 'changed');
     await changed.seen;
     assert.equal(await privateMessage.isVisible(), false);
     assert.equal(await draft.isVisible(), false);
@@ -149,7 +254,7 @@ try {
   assert.equal(await privateMessage.isVisible(), false);
   assert.equal(await draft.isVisible(), false);
   assert.equal(requests.includes('/api/view'), false);
-  console.log(`${engine}: quiet return, catch-up and changed-cookie fence passed${oneTrip ? ' with one-trip confirmation' : ''}`);
+  console.log(`${engine}: quiet window and tab returns, catch-up, missing storage, failed/abandoned changes and delayed changed-cookie delivery passed${oneTrip ? ' with one-trip confirmation' : ''}`);
 } finally {
   await browser?.close();
   fixtureProcess.stdin.end();

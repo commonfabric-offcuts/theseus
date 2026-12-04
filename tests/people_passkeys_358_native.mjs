@@ -108,6 +108,19 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     const prior = (await alice.context.cookies()).find(item => item.name === cookieName);
     const bearer = await page.locator('meta[name="aim-next-session"]').getAttribute('content');
+    const witness = await alice.context.newPage();
+    await witness.addInitScript(() => {
+      window.holdSessionStorage = true;
+      window.addEventListener('storage', event => {
+        if (window.holdSessionStorage && event.key?.startsWith('theseus-people-session-change')) event.stopImmediatePropagation();
+      }, true);
+    });
+    await witness.goto(origin + `/?topic=${topic}`);
+    await witness.locator('body[data-ready=true]').waitFor();
+    await witness.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
     await page.locator('.person-account summary').click();
     await page.locator('#person-sign-out').click();
     await page.getByRole('heading', {name: 'Sign in', exact: true}).waitFor();
@@ -123,6 +136,15 @@ try {
     }
     await page.goto(origin + destination);
     await page.getByText('Then you’ll go to the message you opened.').waitFor();
+    await page.evaluate(() => {
+      const original = Response.prototype.json;
+      Response.prototype.json = async function () {
+        if (new URL(this.url).pathname === '/api/auth/sign-in/verify') {
+          await new Promise(resolve => { window.finishVerification = resolve; });
+        }
+        return original.call(this);
+      };
+    });
     let releaseReader;
     const readerHeld = new Promise(resolve => { releaseReader = resolve; });
     let reportReader;
@@ -147,7 +169,20 @@ try {
     try {
       const returned = page.waitForRequest(request => request.isNavigationRequest() && request.url() === origin + destination);
       await passkeyButton.tap();
+      await page.waitForFunction(() => typeof window.finishVerification === 'function');
+      const duringVerify = (await alice.context.cookies()).find(item => item.name === cookieName);
+      assert.ok(duringVerify?.value && duringVerify.value !== prior.value, 'the new cookie arrived before the body was consumed');
+      const duringReturn = await witness.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        return getComputedStyle(document.body).display;
+      });
+      assert.equal(duringReturn, 'none', 'the old page covers before the first frame while the sign-in response is held');
+      await witness.evaluate(() => { window.holdSessionStorage = false; });
+      await page.evaluate(() => window.finishVerification());
       assert.equal((await returned).url(), origin + destination);
+      await witness.locator('body[data-ready=true]:not([data-people-checking]):not([data-people-session])').waitFor();
+      await witness.close();
       await Promise.race([readerRequested, page.waitForSelector('#reader[open]')]);
       const card = page.locator('#messages .message-card').first();
       await card.waitFor({ state: 'attached' });

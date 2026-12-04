@@ -158,7 +158,7 @@ import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
-import { signalPeopleSession } from './people-session-change.mjs';
+import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
 import { showLine, lineText } from './lines.mjs';
 
 // Each page is one run of this module (in-place-navigation.mjs). A run that a
@@ -4784,6 +4784,19 @@ async function initialize() {
   }
   if (cachedRun && bootstrap?.build !== shell.build) { shell.leave(); return; }
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
+  let identity = null;
+  renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
+    unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pendingUntil
+      ? identity.check('marker') : pausePeopleSession(reason)),
+    personChange: () => identity?.generation() ?? 0,
+    adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
+  if (bootstrap.person) {
+    guardPeopleHistory(document, window);
+    identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
+      current: () => !retired, resumed: resumeSession, readMarker: () => readPeopleSessionMarker(window),
+      confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
+    shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
+  }
   if (!actionTimings) {
     try {
       actionTimings = new ActionTimings({ instanceId: bootstrap.instance_id,
@@ -4810,17 +4823,6 @@ async function initialize() {
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();
   paragraphSwitch=new ParagraphSwitch({doc:document,preferences:textDisplayPreferences,changed:redrawTextDisplay,current:()=>!retired&&shell.page===thisRun});
-  // Every page, the phone check among them, takes the restarted server's session in place.
-  let identity = null;
-  renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
-    unavailable: reason => run(() => pausePeopleSession(reason)), personChange: () => identity?.generation() ?? 0,
-    adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
-  if (bootstrap.person) {
-    guardPeopleHistory(document, window);
-    identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
-      current: () => !retired, resumed: resumeSession });
-    shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
-  }
   // The phone check is a page of its own: no topic, no live updates (docs/device-evidence.md).
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
@@ -4866,8 +4868,7 @@ async function initialize() {
   $('instance-label').textContent = `${bootstrap.actor} · ${bootstrap.instance_id}`;
   personAccount($('instance-label'), bootstrap.person, async () => {
     await peopleWriting('keepPeopleWriting');
-    await endPeopleSession(api);
-    signalPeopleSession(window);
+    await changePeopleSession(window, () => endPeopleSession(api));
     await pausePeopleSession('signed-out');
     location.replace('/');
   });

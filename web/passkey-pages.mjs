@@ -1,4 +1,4 @@
-import { safeDestination, signalPeopleSession } from './people-session-change.mjs';
+import { changePeopleSession, safeDestination } from './people-session-change.mjs';
 export { safeDestination } from './people-session-change.mjs';
 
 const BUTTON_AGE = 240_000;
@@ -139,9 +139,9 @@ export function mountPasskeyPage(doc, win) {
         await post(kind, 'verify', { setup_token: setupToken, challenge_id: ticket, credential: encoded });
         finishedSetup('ready', 'Your passkey is ready', 'Continue with it to open Theseus. Next time, open Theseus and choose Sign in with a passkey.');
       } else {
-        const answer = await post(kind, 'verify', { challenge_ticket: ticket, credential: encoded, return: destination });
+        const answer = await changePeopleSession(win, () =>
+          post(kind, 'verify', { challenge_ticket: ticket, credential: encoded, return: destination }));
         leaving = true;
-        signalPeopleSession(win);
         win.location.replace(safeDestination(answer.location));
       }
     } catch (error) {
