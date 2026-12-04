@@ -323,3 +323,9 @@ marks or tag revisions.
 Deleting a page rests its tags. Restoring it wakes tags for readers who can
 still open it. Tags are personal, so a copy has no inherited assignments.
 Undoing the copy rests any tags added to the copy after it was made.
+
+A page moved to another topic in the same outcome carries its tags to that
+topic. Each tag is visible only while its reader can open the destination
+Notebook. Moving to an outcome Notebook or to a different outcome rests the
+original assignments in their own outcome. Returning to an eligible topic
+there wakes them. Move Undo uses the same rules at the restored location.
