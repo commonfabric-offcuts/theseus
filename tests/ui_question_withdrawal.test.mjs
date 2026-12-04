@@ -128,7 +128,8 @@ test('actual private-scope freshness notice invalidates only that withdrawal ide
   const f = new Freshness({ api: {}, bootstrap, topicId: 'topic', checkpoint: cursor(2), actorCheckpoint: cursor(1), read() {}, keys() {}, refresh() {} });
   await f.readWhispers(async (name, args) => {
     assert.equal(name, 'changes'); assert.deepEqual(args.scope, scope);
-    return { instance_id: 'fixture', scope, items: [{ seq: 2, resource_kind: 'withdrawal', resource_id: 'ask', version: 1 }], has_more: false, checkpoint: cursor(2) };
+    return { instance_id: 'fixture', scope, baseline: false, has_more: false, continuation: null,
+      covered_versions: {}, checkpoint: cursor(2), items: [{ seq: 2, resource_kind: 'withdrawal', resource_id: 'ask', version: 1 }] };
   }, () => true);
   assert.deepEqual([...f.dirty.keys()], ['withdrawal:ask']);
 });

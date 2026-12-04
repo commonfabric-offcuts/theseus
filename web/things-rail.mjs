@@ -603,9 +603,10 @@ export class ThingsRail {
   ready(handles) {
     if (handles.route?.kind !== 'topic') { this.begin(false, handles.route); return; }
     if (!handles.topic) return;
+    // Core sends media carrier changes only to human readers.
+    if (handles.bootstrap.actor_kind !== 'human') this.kept.delete(handles.topic.id);
     this.handles = handles;
     if (handles.openDossiers) handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
-    this.kept.delete(handles.topic.id);
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');
@@ -640,15 +641,26 @@ export class ThingsRail {
   // A message was edited (docs/message-edit.md): its words, and the previews, pull requests and lines read from
   // them, are kept with the version of its topic, which an edit does not move. Each place holding it is read again.
   messageEdited(id) {
+    this.pendingMessages?.add(id);
     let held = false;
-    for (const [place, kept] of this.kept) if (kept.value.messages.some(message => message.id === id)) { this.kept.delete(place); held = true; }
-    if (held) this.changed();
+    for (const [place, kept] of this.kept) {
+      if (!kept.value.messages.some(message => message.id === id)) continue;
+      this.filesChanged(place);
+      held = true;
+    }
     return held;
   }
-  filesChanged() {
+  filesChanged(id = this.topicId) {
+    if (id) this.kept.delete(id); else this.kept.clear();
+    if (id && id !== this.topicId) return;
     this.serial += 1;
-    this.kept.delete(this.topicId);
     this.changed();
+  }
+  fileWorkspaceChanged(workspaceId) {
+    for (const [id, kept] of this.kept) {
+      if (kept.value.place.workspaceId === workspaceId) this.kept.delete(id);
+    }
+    if (this.handles?.workspaceId === workspaceId) this.filesChanged(this.topicId);
   }
   shown() { if (this.handles && this.stale && this.shows()) this.reload(); }
   // Nothing of the topic before stays on screen: every section goes,
@@ -695,10 +707,13 @@ export class ThingsRail {
     const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view) : Promise.resolve(null)) : settle(Promise.resolve(undefined));
     const places = [this.topicPlace(handles)].filter(place => readable(place.id));
     if (serial !== this.serial || handles !== this.handles) return true;
-    const reads = places.map(place => settle(this.readPlace(view, place, 24)));
+    const reads = places.map(place => settle(this.readPlace(view, place, 24, tools)));
     const [pipe, notes, toolsRead, linksRead, ...found] = await Promise.all([pipeline, notebook, tools, links, ...reads]);
     if (serial !== this.serial || handles !== this.handles) return true;
     const failed = [pipe, notes, toolsRead, linksRead, ...found].filter(read => read.error && !denied(read.error));
+    if (!readable(topicId) || denied(toolsRead.error)) {
+      this.kept.delete(topicId); this.clear(); return true;
+    }
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
     const images = new Map();
     for (const read of found) for (const image of read.value?.images ?? []) if (!images.has(image.attachment.id)) images.set(image.attachment.id, { ...image, place: read.value.place });
@@ -730,25 +745,43 @@ export class ThingsRail {
   // The open topic alone, at the version the page last read it at (it says when that moves: topicChanged).
   topicPlace(handles) {
     const topic = handles.currentTopic?.() ?? handles.topic;
-    return { id: topic.id, title: topic.title, version: topic.version };
+    return { id: topic.id, title: topic.title, version: topic.version, workspaceId: handles.workspaceId };
   }
   // One place's newest messages and its images, read again only when its
   // topic has moved on since (a message, a state), so a commit elsewhere
   // reads nothing here.
-  async readPlace(view, place, limit) {
-    const kept = this.kept.get(place.id);
-    if (kept && place.version !== undefined && kept.version === place.version && kept.limit === limit) return { ...kept.value, place };
+  async readPlace(view, place, limit, topicAccess) {
     const serial = this.serial;
+    const covered = () => this.handles?.fileChangesCovered?.() ?? true;
+    const kept = this.kept.get(place.id);
+    if (kept && place.version !== undefined && kept.version === place.version && kept.limit === limit) {
+      // The already-required tools read confirms access after the route's
+      // opening snapshot. A cached pair cannot replace that authorization.
+      if (!covered()) await this.handles?.awaitFileChanges?.();
+      const accessError = (await topicAccess)?.error;
+      if (accessError && readFailure(accessError).kind !== 'retry') throw accessError;
+      if (serial !== this.serial) throw Error('The rail read was superseded.');
+      if (!accessError && covered() && this.kept.get(place.id) === kept) return { ...kept.value, place };
+    }
+    const keep = this.handles?.fileChangesTracked?.() ?? true;
+    // Message-scoped changes do not identify their topic. Match changes
+    // that arrive during a read against the messages it actually returned.
+    const pending = this.pendingMessages = new Set();
     const [messages, images] = await Promise.allSettled([
       view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
       view('topic_images', { topic_id: place.id, limit, include_pdfs: true }),
     ]);
+    if (this.pendingMessages === pending) this.pendingMessages = null;
     // The pass owns both reads even if one fails. A queued reload starts
     // only after the other has settled, and a partial pair never enters kept.
     if (messages.status === 'rejected') throw messages.reason;
     if (images.status === 'rejected') throw images.reason;
     const value = { place, messages: messages.value.items ?? [], images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
-    if (serial === this.serial) this.kept.set(place.id, { version: place.version, limit, value });
+    if (serial === this.serial && value.messages.some(message => pending.has(message.id))) {
+      this.filesChanged(place.id);
+      throw Error('The rail read was superseded.');
+    }
+    if (keep && serial === this.serial) this.kept.set(place.id, { version: place.version, limit, value });
     return value;
   }
   // The Notebook's pages from its first, as many as the person has asked for

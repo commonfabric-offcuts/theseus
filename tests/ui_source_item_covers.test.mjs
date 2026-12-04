@@ -98,9 +98,11 @@ test('757 opaque source-cover change refreshes only this loaded topic and forces
   const f = new Freshness({ bootstrap, topicId: 't1', checkpoint: { after_seq: 4 }, actorCheckpoint: checkpoint(1) });
   const invalidated = [];
   f.invalidate = (...args) => invalidated.push(args);
-  await f.readWhispers(async () => ({ instance_id: 'synthetic', scope, items: [
-    { resource_kind: 'source_cover', resource_id: 'elsewhere', version: 1 },
-    { resource_kind: 'source_cover', resource_id: 't1', version: 1 }], has_more: false, checkpoint: checkpoint(4) }), () => true);
+  await f.readWhispers(async () => ({ instance_id: 'synthetic', scope, baseline: false, has_more: false, continuation: null,
+    covered_versions: {}, checkpoint: checkpoint(4), items: [
+      { seq: 2, resource_kind: 'source_cover', resource_id: 'elsewhere', version: 1 },
+      { seq: 3, resource_kind: 'source_cover', resource_id: 't1', version: 1 },
+    ] }), () => true);
   assert.deepEqual(invalidated, [['acts', 0, true]], 'only loaded relevant topic refreshes, even without a new cover act');
 });
 

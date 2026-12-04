@@ -343,9 +343,18 @@ open. Escape closes the menu, then clears selection, then closes the sheet.
 Folds are kept per section on this browser. A section takes its kept fold as
 it appears, and stays as the person leaves it after that. The rail reads only while it is
 on screen, and reads a place's messages and images again only when that topic
-has moved on (its version), when the page has read it again. A topic the
-page can no longer read is not read here either, and what the rail showed and
-kept of it goes as the page hides the topic's messages. It shows beside the page at 1181px and wider, as a panel from the
+has moved on (its version), when one of its files changes, or after an
+update gap. On an in-place return, the rail checks the reader's actor
+changes through the opening checkpoint and confirms topic access before
+showing a saved pair. A file-tag or carrier change drops the pair for its topic,
+even when that topic is closed. Changes to the messages that supply Files,
+Links and PRs also expire the affected pair. A missed update window drops
+every saved pair before updates resume. Changes to the reader's workspace
+access expire that workspace's saved pairs. Agent readers get fresh Files
+reads on return because media carrier changes reach human readers only.
+If Tools is temporarily unavailable, Files use their own access-checked reads.
+The rail drops a topic's saved reads when access is lost. It shows beside the
+page at 1181px and wider, as a panel from the
 right between 761px and 1180px, and as a sheet from the bottom on a phone.
 Below 1181px it opens from "Pipeline & pages" in the header, and Escape or a
 tap on the dimmed page closes it. Beside it the outcome's name gives way
