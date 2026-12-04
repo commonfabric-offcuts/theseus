@@ -308,7 +308,7 @@ until restored. See [Notebook Cards](decks.md) for menu behavior.
 
 ## Personal tags in a topic Notebook
 
-The Notebook tag command stays disabled until moving a page can settle its tags.
+A person who can read a topic Notebook can set or clear their own page tags.
 Send `stack.tag` with `target: {page_id, topic_id}`, `args: {name, applied}`
 and the expected `tag_revision`. Revision zero means no previous assignment
 for that name. To read a previously cleared revision, use `dossier_tag_names`
@@ -323,3 +323,9 @@ marks or tag revisions.
 Deleting a page rests its tags. Restoring it wakes tags for readers who can
 still open it. Tags are personal, so a copy has no inherited assignments.
 Undoing the copy rests any tags added to the copy after it was made.
+
+A page moved to another topic in the same outcome carries its tags to that
+topic. Each tag is visible only while its reader can open the destination
+Notebook. Moving to an outcome Notebook or to a different outcome rests the
+original assignments in their own outcome. Returning to an eligible topic
+there wakes them. Move Undo uses the same rules at the restored location.
