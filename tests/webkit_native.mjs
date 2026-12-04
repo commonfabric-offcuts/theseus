@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { readingColorsCheck } from './reader_colors_native.mjs';
 import { whispersChecks } from './whisper_native.mjs';
 import { notebookChecks } from './notebook_pages_native.mjs';
+import { nativeModePartition } from './native_mode_partition.mjs';
 import { pipelineChecks } from './pipeline_native.mjs';
 import { railChecks } from './outcome_rail_native.mjs';
 import { setAsideChecks } from './set_aside_native.mjs';
@@ -42,7 +43,8 @@ import { healthChecks } from './health_native.mjs';
 import { targetsChecks } from './targets_native.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const [chromePath, evidencePath, mode, caseFilter] = process.argv.slice(2);
+const [chromePath, evidencePath, mode, caseFilter, part] = process.argv.slice(2);
+const partition = nativeModePartition(mode, part, caseFilter);
 assert.ok(['--colors', '--whispers', '--notebook', '--rail', '--pipeline', '--device', '--new-line', '--reading', '--invite', '--health', '--targets'].includes(mode), `a WebKit mode, not ${mode}`);
 assert.ok(evidencePath && path.isAbsolute(evidencePath), 'an absolute evidence directory');
 const playwrightPath = process.env.AIM_PLAYWRIGHT_CORE;
@@ -522,6 +524,7 @@ try {
     offered.add(name);
     if (name in SKIPPED) return;
     if (caseFilter && !new RegExp(caseFilter).test(name)) return;
+    if (partition && !partition.accepts(name)) return;
     const started = Date.now();
     try { await action(); results.push({ name, passed: true, engine: 'webkit', ms: Date.now() - started }); }
     catch (error) {
@@ -625,6 +628,7 @@ try {
     await deviceChecks({ check, page, until, control, view, facts, shot, observations });
   }
   for (const name of Object.keys(SKIPPED)) if (!offered.has(name)) results.push({ name, passed: false, engine: 'webkit', error: 'skipped for WebKit but no module offers this check any more' });
+  partition?.verify();
   bodyCompleted = true;
 } catch (error) {
   // The teardown's own assertion may replace this exception; the report keeps it.
@@ -641,6 +645,7 @@ try {
   } catch (error) { teardownError = String(error?.stack ?? error); }
   const report = await readingFixtureReport({ mode, engine: 'webkit', webkitVersion: version, chromeArgumentIgnored: chromePath ?? null,
     qualifications: [...qualifications], skipped: SKIPPED, hashes, results, bodyCompleted, bodyError, teardownError, observations, owned: { fixturePid: fixture.pid, origin: facts?.origin }, fixtureExitCode, fixtureErrors, browserClosed }, evidencePath);
+  if (partition) report.browserPart = partition.evidence();
   await writeFile(path.join(evidencePath, 'native.json'), JSON.stringify(report, null, 2));
   assert.deepEqual(report.fixtureTeardown?.errors ?? [], [], 'fixture teardown evidence is complete and clean');
   assert.equal(teardownError, null, teardownError);

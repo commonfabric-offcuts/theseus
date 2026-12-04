@@ -50,9 +50,9 @@ env:
   # The versions the Mac's harnesses run against (the release check's summaries name them).
   CHROME_VERSION: 156.0.8078.47
   PLAYWRIGHT_VERSION: 1.63.0
-  # Item 813: six browser shards separate the long native-reading suite.
+  # Item 416: twelve browser shards divide the long Rail and Notebook modes.
   # Four Python partitions, Node, deploy refusals and replay have independent jobs and limits.
-  BROWSER_SHARDS: 6
+  BROWSER_SHARDS: 12
 
 jobs:
   plan:
@@ -127,6 +127,7 @@ jobs:
         shell: bash
         env:
           AIM_PYTHON_SHARD_FILES: ${{ matrix.python_shard && toJSON(matrix.files) || '' }}
+          AIM_BROWSER_PARTS: ${{ toJSON(matrix.browser_parts || fromJSON('{}')) }}
         run: |
           set -euo pipefail
           # The quarantine is read at the event's base: a pull request's base, or the commit a push moved the branch from.
@@ -270,7 +271,7 @@ jobs:
           python3 - shards release-check/summary.json <<'PY'
           import glob, hashlib, json, os, re, sys
           sys.path.insert(0, '.')
-          from tools import release_check as check
+          from tools import browser_parts, release_check as check
           shards_dir, out = sys.argv[1], sys.argv[2]
           paths = sorted(glob.glob(os.path.join(shards_dir, "check-*", "summary.json")))
           docs = [json.load(open(p)) for p in paths]
@@ -323,8 +324,9 @@ jobs:
               sys.exit("the shards checked different commits: %s" % sorted(map(str, commits)))
           plan = json.loads(env.get('PLAN_SHARDS') or '[]')
           try:
+              split_modes = browser_parts.planned_parts(plan)
               steps, required, jobs, missing_jobs, missing = check.combine_unit_results(docs, plan, receipts)
-          except check.Refused as error:
+          except (check.Refused, ValueError) as error:
               sys.exit(str(error))
           # A timed-out job may never upload its summary. Its job log still holds completed run_step records.
           # These are diagnostic evidence, not a substitute for a finished shard or its checked-out-tree proof.
@@ -362,7 +364,8 @@ jobs:
                       step = present[0]
                   else:
                       step = result
-                      steps.append(step)
+                      if step["name"] not in split_modes:
+                          steps.append(step)
                   step.update(shard=job["name"], cancelled_at=cancelled_at, result_source="github-job-log",
                               github_job=job["id"], logged_at=match[1])
               cancelled_shards.append({"shard": job["name"], "job": job["id"], "cancelled_at": cancelled_at,

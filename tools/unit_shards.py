@@ -405,7 +405,7 @@ def unit_main(argv=None):
 import os
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import release_check as check, ci_input_reads
+from tools import browser_parts, release_check as check, ci_input_reads
 
 
 def scope_record(base, changed, chosen, notes):
@@ -440,20 +440,31 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
             why = 'full run: scope unavailable: %s' % error
     native = scoped['steps'] if scoped is not None else ['native-' + step.name for step in check.NATIVE_STEPS]
     measured = measured or {}
-    known = sorted(measured.values())
+    known = sorted(minutes for name, minutes in measured.items() if '/' not in name)
     median = known[len(known) // 2] if known else 1.0
-    loads = [[0.0, []] for _ in range(browser_shards)]
-    for name in sorted(native, key=lambda n: -measured.get(n, median)):
-        lightest = min(loads, key=lambda b: b[0])
-        lightest[0] += measured.get(name, median)
+    # Scoped train admission uses the original whole-mode receipts. A full
+    # Checks run can divide the long modes and still prove every case.
+    split = browser_parts.MODES & set(native) if browser_shards >= 12 and scoped is None else set()
+    assignments = [
+        (name, part, measured.get(f'{name}/{part}', measured.get(name, median) / 2))
+        for name in native if name in split for part in (1, 2)
+    ] + [(name, None, measured.get(name, median)) for name in native if name not in split]
+    loads = [[0.0, [], {}] for _ in range(browser_shards)]
+    for name, part, minutes in sorted(assignments, key=lambda job: -job[2]):
+        lightest = min((load for load in loads if name not in load[1]), key=lambda load: load[0])
+        lightest[0] += minutes
         lightest[1].append(name)
+        if part is not None:
+            lightest[2][name] = part
     # Item 666: derive the browser cap from the selected deal, including scoped PRs.
-    longest = max(load for load, names in loads)
+    longest = max(load for load, _, _ in loads)
     timeout = math.ceil(longest * 1.5)
     shards = [{'name': 'browser %d of %d (about %.0f min)' % (i + 1, browser_shards, load), 'steps': ','.join(names),
                'minutes': round(load, 1), 'timeout_minutes': timeout,
-               'timeout_source': 'ceil(longest dealt %.1f minutes * 1.5); .github/check-weights.json sources' % longest}
-              for i, (load, names) in enumerate(loads) if names]
+               'timeout_source': 'ceil(longest dealt %.1f minutes * 1.5); .github/check-weights.json sources' % longest,
+               **({'browser_parts': parts} if parts else {})}
+              for i, (load, names, parts) in enumerate(loads) if names]
+    assert browser_parts.planned_parts(shards) == split
     if weights is None:
         weights = select_python_weights(root, json.loads((root / '.github/check-weights.json').read_text()))
     for job in jobs(root, weights):
@@ -462,7 +473,7 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
     shards.append({'name': 'wake replay', 'steps': check.WAKE_REPLAY, 'timeout_minutes': 45})
     expected = set(check.REQUIRED) - set(scoped['not_run'] if scoped else [])
     ordinary = [s for shard in shards if not shard.get('python_shard') for s in shard['steps'].split(',')]
-    assert sorted(ordinary + ['python-units']) == sorted(expected)
+    assert sorted(ordinary + ['python-units']) == sorted([*expected, *split])
     return {'shards': shards, 'scoped': scoped, 'why': why}
 
 
