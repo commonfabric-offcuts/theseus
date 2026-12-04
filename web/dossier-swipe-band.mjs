@@ -83,8 +83,8 @@ export function foldDossierRow(row, focus = row.ownerDocument.activeElement) {
     next.focus({ preventScroll: true });
   }
   const after = doc.activeElement;
-  return () => {
+  return (restoreFocus = true) => {
     item.hidden = false;
-    if (focused && row.isConnected && doc.activeElement === after) row.focus({ preventScroll: true });
+    if (restoreFocus && focused && row.isConnected && doc.activeElement === after) row.focus({ preventScroll: true });
   };
 }
