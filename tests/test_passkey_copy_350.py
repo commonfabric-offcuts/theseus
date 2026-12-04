@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from aim_next import Store, admin, instance_copy, migrations
 from aim_next.contract import Refusal
+from aim_next.passkey_records import PASSKEY_RECORDS_UP
 from aim_next.recovery_io import RecoveryError
 from aim_next.store import SCHEMA_VERSION
 import test_passkey_recovery_349 as people
@@ -73,7 +74,7 @@ class PasskeyCopyCase(unittest.TestCase):
         with self.assertRaises(RecoveryError):
             instance_copy.bind_copied_database(str(self.path), self.store.instance_id, str(new_authority))
         self.assertFalse(new_authority.exists())
-        before = "84"  # A copy made before the passkey tables existed.
+        before = next(step[0] for step in migrations.STEPS if step[2] is PASSKEY_RECORDS_UP)
         migrations.migrate(self.path, self.store.instance_id, self.store.binding, before)
         legacy = self.root / "legacy.sqlite3"
         shutil.copyfile(self.path, legacy)

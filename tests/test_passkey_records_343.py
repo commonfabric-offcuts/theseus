@@ -3,12 +3,13 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
-from aim_next.migrations import MigrationError, migrate
+from aim_next.migrations import MigrationError, STEPS, migrate
+from aim_next.passkey_records import PASSKEY_RECORDS_UP
 import test_store as fixtures
 from tests.migration_fixtures import schema
 
 
-BEFORE, AFTER = "84", "85"
+BEFORE, AFTER = next(step[:2] for step in STEPS if step[2] is PASSKEY_RECORDS_UP)
 TABLES = {"person_passkeys", "person_setup_links", "person_sessions", "person_challenges"}
 
 

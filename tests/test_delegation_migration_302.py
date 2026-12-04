@@ -3,14 +3,15 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
-from aim_next.delegation import WRITE_TABLES
-from aim_next.migrations import MigrationError, migrate
+from aim_next.delegation import DELEGATION_OPERATOR_UP, WRITE_TABLES
+from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import SCHEMA_VERSION
 import test_store as fixture
 from tests.migration_fixtures import everything, schema
 
 
 BEFORE, AFTER = '83', '84'
+OPERATOR_BEFORE, OPERATOR_AFTER = next(step[:2] for step in STEPS if step[2] is DELEGATION_OPERATOR_UP)
 
 
 class DelegationMigrationCase(unittest.TestCase):
@@ -137,24 +138,24 @@ class DelegationMigrationCase(unittest.TestCase):
         self.pipeline()
         self.grant()
         self.sql("INSERT INTO actors(id,kind,name) VALUES ('tony','human','Tony'),('another','human','Other person')")
-        self.migrate('85')
+        self.migrate(OPERATOR_BEFORE)
         with self.assertRaises(sqlite3.IntegrityError):
             self.grant(writer='tony')
         initial_schema, initial_rows = schema(self.path), everything(self.path)
-        self.assertEqual(self.migrate(SCHEMA_VERSION)['from_version'], '85')
+        self.assertEqual(self.migrate(OPERATOR_AFTER)['from_version'], OPERATOR_BEFORE)
         self.assertEqual(self.sql('SELECT principal_id,writer_id FROM delegation_grants'), [('owner', 'agent-a')])
-        self.migrate('85')
+        self.migrate(OPERATOR_BEFORE)
         self.assertEqual(schema(self.path), initial_schema)
         self.assertEqual(everything(self.path), initial_rows)
 
-        self.migrate(SCHEMA_VERSION)
+        self.migrate(OPERATOR_AFTER)
         self.grant(writer='tony')
         with self.assertRaises(sqlite3.IntegrityError):
             self.grant(writer='another')
         self.assertEqual(self.sql('SELECT principal_id,writer_id FROM delegation_grants ORDER BY seq'),
                          [('owner', 'agent-a'), ('owner', 'tony')])
         with self.assertRaises(MigrationError) as refused:
-            self.migrate('85')
+            self.migrate(OPERATOR_BEFORE)
         self.assertEqual(refused.exception.code, 'RECORDS_WOULD_BE_LOST')
         self.assertEqual(self.sql('PRAGMA foreign_key_check'), [])
 
@@ -170,7 +171,7 @@ class DelegationMigrationCase(unittest.TestCase):
                 with self.assertRaises(sqlite3.IntegrityError):
                     self.sql(f'UPDATE {table} SET writer_id=NULL WHERE writer_id=?', ('tony',))
         with self.assertRaises(MigrationError) as refused:
-            self.migrate('85')
+            self.migrate(OPERATOR_BEFORE)
         self.assertEqual(refused.exception.code, 'RECORDS_WOULD_BE_LOST')
 
     def test_upgrade_and_empty_rollback_preserve_historical_actors_and_attribution(self):
