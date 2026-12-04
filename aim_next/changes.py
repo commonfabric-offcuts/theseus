@@ -52,7 +52,7 @@ class Changes:
         if scope["kind"] == "actor":
             if scope["id"] != actor:
                 raise Refusal("FORBIDDEN", "Only your own private changes are readable")
-            return {}, [scope]
+            return {}, [scope, {"kind": "directory", "id": self.instance_id}]
         if scope["kind"] == "topic":
             record = self._topic(db, actor, scope["id"])
             return {"topic": record["version"]}, [scope, {"kind": "outcome", "id": record["workspace_id"]}]

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OutcomeChanges, outcomeInvalidation } from '../web/outcome-refresh.mjs';
+import { recordedInvalidation } from '../web/recorded-refresh.mjs';
+import { sidebarInvalidation } from '../web/sidebar-refresh.mjs';
 
 const bootstrap = { instance_id: 'fixture', actor: 'reader', authority: { authority_id: 'a', authority_epoch: 'e' }, transport: { read_admission: {
   version: 1, header: 'X-AIM-Read-Class', foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 }, background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 } } } };
@@ -34,6 +36,16 @@ test('923 scoped change keys map to the existing list owners, leaving private wr
   assert.deepEqual([...outcomeInvalidation([], [key('memory_star')])], ['pages']);
   assert.deepEqual([...outcomeInvalidation([], [key('acts')])], ['stars', 'counts', 'tags']);
   assert.equal(outcomeInvalidation([key('new-public-key')], []).has('workspace'), true);
+});
+
+test('a directory update refreshes names without invalidating unrelated lists', () => {
+  const item = { resource_kind: 'actors', resource_id: 'fixture', version: 1 };
+  const windows = [{ scope: { kind: 'actor', id: 'reader' }, items: [item] }];
+  assert.deepEqual([...outcomeInvalidation([], [item])], ['actors']);
+  assert.equal(outcomeInvalidation([{ resource_kind: 'workspace' }], [item]).has('actors'), true);
+  assert.equal(outcomeInvalidation([], [{ resource_kind: 'participation' }, item]).has('actors'), true);
+  assert.deepEqual([...recordedInvalidation(windows)], []);
+  assert.deepEqual([...sidebarInvalidation(windows, {})], []);
 });
 
 test('923 B2 ordinary commits never dirty the global outcomes list', () => {

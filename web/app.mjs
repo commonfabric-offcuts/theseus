@@ -4562,12 +4562,14 @@ async function retrySource() {
 }
 function enableFreshness(checkpoint, actorCheckpoint = null) {
   if (!checkpoint) { updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' }); return; }
+  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }];
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, actorCheckpoint,
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
-    keys: item => views.keys(item), refreshKeys: () => views.refreshKeys(), status: updateStatus, live,
+    keys: item => views.keys(item), refreshKeys, status: updateStatus, live,
     authorityLost: (binding, failure) => registry.parkAuthority(binding, failure.code), denied: checkAvailability,
-    rebuild: async (_read, current) => { if (current()) for (const item of views.refreshKeys()) freshness.invalidate(item.key, item.version, true); },
+    rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
+      if (key === 'actors') { await refreshDirectory(true); return current(); }
       if (['topic', 'acts', 'dossier_move'].includes(key) || /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
@@ -4900,7 +4902,6 @@ async function initialize() {
     location.replace('/');
   });
   guide.offer($('instance-label'));
-  refreshDirectory();
   document.addEventListener('focusin', event => {
     const list = event.target?.getAttribute?.('list');
     if (list === 'directory-names') refreshDirectory();
@@ -4917,6 +4918,7 @@ async function initialize() {
     } catch { /* Core did not confirm new ownership; ordinary reads keep their refusal. */ }
   }
   if (!['topic', 'conversation'].includes(route.kind)) {
+    void refreshDirectory();
     await initializeOutcomePage(route);
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
     return;
@@ -4930,6 +4932,7 @@ async function initialize() {
     try { route = await resolveTopicLink(route, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id }) ?? route; }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
     if (!['topic', 'conversation'].includes(route.kind)) {
+      void refreshDirectory();
       await initializeOutcomePage(route);
       if (['root', 'workspace'].includes(route.kind)) run(() => initializeUnfinished(route));
       return;
@@ -4968,6 +4971,8 @@ async function initialize() {
   // Both saved checkpoints precede the separate view reads on other routes.
   const checkpoint = opening ? opening.checkpoint : await initialViews({ api, bootstrap, topicId, load: async () => {} });
   const actorCheckpoint = opening ? opening.actorCheckpoint : await actorBaseline({ api, bootstrap });
+  // The directory's snapshot must follow the checkpoint that covers its changes.
+  void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
   views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => stackFeed?.shelf?.refresh() });
@@ -5767,8 +5772,10 @@ async function refreshSeatPeople() {
 // The directory feeds every field that adds someone to a team or topic; it is
 // read at start and again whenever such a field is focused.
 let directoryRead = null, directoryPeople = [];
-function refreshDirectory() {
-  directoryRead ??= readDirectory(api, bootstrap.instance_id).then(({ items }) => {
+async function refreshDirectory(fresh = false) {
+  // A pre-existing lookup may have started before the change we are applying.
+  while (fresh && directoryRead) await directoryRead.catch(() => {});
+  directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items }) => {
     fillNames($('directory-names'), items);
     directoryPeople = items;
     teamPanel?.paintChoices(); participantsPanel?.paintChoices();
@@ -5782,8 +5789,8 @@ function refreshDirectory() {
     if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice(); }
     if (inline?.editor) { inline.paintRecipients(); inline.paintChoice(); }
   })
-    .catch(() => {}).finally(() => { directoryRead = null; });
-  return directoryRead;
+    .finally(() => { directoryRead = null; });
+  return fresh ? directoryRead : directoryRead.catch(() => {});
 }
 // A visible page reloads its lists after each commit and when shown again; a
 // hidden one waits, as its reads do. load() settles false, or fails, when a
@@ -6262,7 +6269,7 @@ async function initializeOutcomePage(route) {
         shell.topicChanged();
       }
       if(!outcomeReferences)outcomeReferences=outcomePages(route.id,()=>run(reload));
-      const jobs = [['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',()=>targets.load()],
+      const jobs = [['actors',()=>refreshDirectory(true)], ['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',()=>targets.load()],
         ['tools',()=>outcomeTools.load()], ['tags',()=>outcomeTags?.load()], ['references',()=>outcomeReferences.load()],
         ['pipeline',()=>paintPipelineLine($('pipeline-line'),{workspace:route.id,read:pipelineView})]];
       return (await Promise.all([rails,...jobs.filter(([key])=>dirty.has(key)).map(([,read])=>read())])).every(read=>read!==false);

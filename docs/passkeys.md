@@ -58,6 +58,40 @@ its own transaction. A lookup records an expired session's end reason.
 
 ## End access
 
+### People administration
+
+The configured Mac server actor can manage People through either listener.
+The people listener compares the actor from the verified session with the
+Mac listener's configured actor. Core rechecks the active session in each
+transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
+
+- `people_admin {cursor?, limit?}` lists people, including people who are
+  switched off. Rows carry `id`, `name`, `enabled` and `operator`.
+- `people_passkeys {person_id, cursor?, limit?}` lists recorded passkeys with
+  their ID, creation time and last use. Revoked and suspended times may be null.
+- `people_sessions {person_id, cursor?, limit?}` lists current live sessions,
+  with the credential ID and creation, last-use and expiry times.
+- `people.register` takes `args: {name}`, registers a unique name for the
+  new person, and issues their first setup link in the same commit.
+  The result includes the person's identity and the same setup fields as
+  `people.setup_link`. Registration and access changes publish an `actors`
+  directory change in the reader's actor changes window.
+- `people.setup_link` takes `target: {person_id}` and uses the configured
+  people listener origin. A committed result gives its expiry. The original
+  response adds `result.setup_url`. A replay or operation read cannot reveal
+  the URL again.
+- `people.revoke_passkey` takes `target: {person_id, credential_id}` and ends
+  sessions for that credential.
+- `people.sign_out_all` takes `target: {person_id}` and ends their sessions.
+- `people.set_enabled` takes `target: {person_id}` and `args: {enabled}`.
+  Switching off ends their sessions. Switching back on allows a fresh sign-in.
+  The Mac operator can revoke their own passkeys and sign out their own
+  sessions. Their actor stays enabled so the Mac door remains available.
+
+People commands take the normal authority fence and operation ID.
+Credential keys, token digests, and setup secrets stay out of all list and
+operation reads. The view cursors use the last returned item's ID.
+
 Signing out ends the current device's session. The local operator can use
 `aim-next-admin passkey-list --profile /absolute/operator.json --person ID`
 to find a credential, then `aim-next-admin passkey-revoke --profile /absolute/operator.json --credential ID`
