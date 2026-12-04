@@ -399,6 +399,7 @@ export class Shell {
   topicChanged() { if (this.handles) for (const listener of this.listeners) listener.topicChanged?.(); }
   // A message was edited (docs/message-edit.md): an edit moves no topic's version, so what a rail keeps of a
   // topic by its version is read again where it holds the message.
+  filesChanged() { if (this.handles) for (const listener of this.listeners) listener.filesChanged?.(); }
   messageEdited(id) { if (this.handles) for (const listener of this.listeners) listener.messageEdited?.(id); }
   // listener: { begin(feed, route), ready(handles), topicChanged(), messageEdited(id), leaving(from) }; each hears
   // every run, and leaving(from) every move in place as it begins, from what began it (null for back and forward).

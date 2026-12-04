@@ -605,6 +605,7 @@ export class ThingsRail {
     if (!handles.topic) return;
     this.handles = handles;
     if (handles.openDossiers) handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+    this.kept.delete(handles.topic.id);
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');
@@ -643,6 +644,11 @@ export class ThingsRail {
     for (const [place, kept] of this.kept) if (kept.value.messages.some(message => message.id === id)) { this.kept.delete(place); held = true; }
     if (held) this.changed();
     return held;
+  }
+  filesChanged() {
+    this.serial += 1;
+    this.kept.delete(this.topicId);
+    this.changed();
   }
   shown() { if (this.handles && this.stale && this.shows()) this.reload(); }
   // Nothing of the topic before stays on screen: every section goes,
@@ -698,11 +704,12 @@ export class ThingsRail {
     for (const read of found) for (const image of read.value?.images ?? []) if (!images.has(image.attachment.id)) images.set(image.attachment.id, { ...image, place: read.value.place });
     // The image inventory serves previews. Other attachments already arrive
     // in the bounded topic message read and link back to their own message.
-    for (const message of messages) {
-      if (message.withheld || message.removal || message.preview || message.topic_id !== topicId) continue;
+    for (const message of [...messages].reverse()) {
+      if (message.withheld || message.topic_id !== topicId) continue;
       for (const attachment of message.attachments ?? []) {
-        if (attachment.inline || attachment.content_type === 'application/pdf' || images.has(attachment.id)) continue;
-        images.set(attachment.id, { attachment, download: true, source_ref: { kind: 'message', id: message.id },
+        if (message.unavailable_file_ids?.includes(attachment.id) || attachment.inline ||
+            attachment.content_type === 'application/pdf' || images.has(attachment.id)) continue;
+        images.set(attachment.id, { attachment, tags: message.file_tags?.[attachment.id], download: true, source_ref: { kind: 'message', id: message.id },
           topic_id: topicId, sent_ms: message.sent_ms, author_id: message.author_id });
       }
     }
@@ -730,6 +737,7 @@ export class ThingsRail {
   async readPlace(view, place, limit) {
     const kept = this.kept.get(place.id);
     if (kept && place.version !== undefined && kept.version === place.version && kept.limit === limit) return { ...kept.value, place };
+    const serial = this.serial;
     const [messages, images] = await Promise.allSettled([
       view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
       view('topic_images', { topic_id: place.id, limit, include_pdfs: true }),
@@ -739,7 +747,7 @@ export class ThingsRail {
     if (messages.status === 'rejected') throw messages.reason;
     if (images.status === 'rejected') throw images.reason;
     const value = { place, messages: messages.value.items ?? [], images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
-    this.kept.set(place.id, { version: place.version, limit, value });
+    if (serial === this.serial) this.kept.set(place.id, { version: place.version, limit, value });
     return value;
   }
   // The Notebook's pages from its first, as many as the person has asked for
@@ -985,7 +993,7 @@ export class ThingsRail {
     if (!images.length) return this.files?.available()
       ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
       : null;
-    return { sum: String(images.length), key: JSON.stringify(['img', images.map(image => [image.source_ref.id, image.attachment.id, image.attachment.sha256])]), node: () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
+    return { sum: String(images.length), key: JSON.stringify(['img', images.map(image => [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags])]), node: () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
       const attachment = image.attachment;
       if (attachment.content_type === 'application/pdf') {
         const name = attachment.name;
