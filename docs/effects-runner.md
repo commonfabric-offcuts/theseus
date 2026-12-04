@@ -313,7 +313,7 @@ carry STORE_OPEN_UNCONFIRMED at startup, in the parent and in the broker child.
 Native signal checks cover arrival after the wait timeout is selected and
 observe the actual signal kevent. Removing the signal filter must fail that
 prompt-wake check; a pre-wait stop flag alone does not establish this property.
-## Signal delivery for Tony
+## Signal delivery
 
 The runner reads optional `owner-signal.json` next to its instance database
 at startup. The operator-owned JSON has the instance's `instance_id`, the
@@ -322,17 +322,17 @@ board's HTTPS `origin`, and the absolute `script` path to the board account's
 revisions to each recipient. See [Signal sender settings](tools.md#signal-sender-settings-on-the-mac).
 Disposable instances can use a fixture sender.
 
-Core records committed Asks to Tony and new explicit waits when the instance
-has valid sender settings. This keeps instances without a sender from
+Core records one notice for each configured person addressed by a committed
+Ask. New explicit topic waits still create a question for Tony. This keeps instances without a sender from
 accumulating notices they cannot deliver. Health omits Signal on those
 instances. The legacy configuration retires queued notices from before the sender
 settings were written or installed. With a `recipients` map, the retirement
 boundary is the selected script's installation or modification time. Fresh notices
-wait for a runner started with the current Tony settings. The detached worker verifies
+wait for a runner started with the recipient's current settings. The detached worker verifies
 that the batch and its sender still match those settings before taking the
 send fence. The runner also retires notices older than 24 hours before sending
-and groups notices from the first minute into as few Signals as fit the
+and groups one person's notices from the first minute into as few Signals as fit the
 sender's character limit. Each notice keeps its reply link. Core records a send after the worker
 saves the script's receipt. Confirmed failures retry with backoff. Health shows
-queued notices, retries, and deliveries whose receipts could not be confirmed.
+queued notices, retries, and deliveries whose receipts could not be confirmed for each person.
 An unconfirmed receipt stays visible for the operator to reconcile.

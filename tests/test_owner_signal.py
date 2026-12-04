@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.health import report_lines
-from aim_next.owner_signal import ACTIVE, NOTICE, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
+from aim_next.owner_signal import ACTIVE, NOTICE, PENDING, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
 from aim_next.owner_signal_transport import SenderSettings, SignalTransport, deliver, sender_settings
 from reader_fixture import ReaderCase
 
@@ -31,9 +31,9 @@ class OwnerSignalCase(ReaderCase):
         settings.start()
         self.addCleanup(settings.stop)
 
-    def fixture_settings(self, db_path, instance_id):
+    def fixture_settings(self, db_path, instance_id, *, recipient="tony"):
         # Most cases use a clock close to zero and test the queue's transitions.
-        sender = active_sender(db_path, instance_id)
+        sender = active_sender(db_path, instance_id, recipient=recipient)
         return sender._replace(activated_ms=0) if sender else None
 
     def configure_sender(self, origin="https://example.ts.net", script=None):
@@ -140,6 +140,12 @@ class OwnerSignalCase(ReaderCase):
                 patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
                 patch("aim_next.owner_signal.active_sender", wraps=active_sender):
             legacy = self.ask("A queued notice predating sender activation")
+            old_id, new_id = f"ask:{legacy}", f"ask:{legacy}:tony"
+            with sqlite3.connect(self.path) as db:
+                db.execute("UPDATE metadata SET key=?,value=json_remove(json_set(value,'$.id',?),'$.recipient') "
+                           "WHERE key=?", (NOTICE + old_id, old_id, NOTICE + new_id))
+                db.execute("UPDATE metadata SET key=replace(key,?,?),value=? WHERE key GLOB ? AND value=?",
+                           (new_id, old_id, old_id, PENDING + "*", new_id))
             self.sender_config.unlink()
             self.ask("A decision while the sender is absent")
             self.assertNotIn("owner_signal", self.store.view("tony", "health", {}))
@@ -157,7 +163,7 @@ class OwnerSignalCase(ReaderCase):
                 self.assertEqual(archived, [(1,)])
                 clock.return_value += 60_000
                 batch = self.claim(guard, token)["batch"]
-                self.assertEqual(batch["notice_ids"], ["ask:" + current])
+                self.assertEqual(batch["notice_ids"], [f"ask:{current}:tony"])
                 self.assertNotIn(legacy, batch["body"])
 
     def test_configured_sender_retires_expired_notices_before_batching_fresh_ones(self):
@@ -173,7 +179,7 @@ class OwnerSignalCase(ReaderCase):
                 self.assertEqual(len(self.notices()), 2)
                 clock.return_value += 60_000
                 batch = self.claim(guard, token)["batch"]
-                self.assertEqual(batch["notice_ids"], ["ask:" + new])
+                self.assertEqual(batch["notice_ids"], [f"ask:{new}:tony"])
                 self.assertNotIn(old, batch["body"])
 
     def test_a_said_wait_creates_one_exact_reply_target_and_a_reply_closes_it(self):
@@ -263,6 +269,8 @@ class OwnerSignalCase(ReaderCase):
                 self.assertNotIn("owner_signal", health["red"])
                 lines = report_lines(health, str)
                 self.assertIn("Signal to Tony: 1 may not have arrived", lines)
+                self.assertIn("  Signal didn't say whether it arrived, so it isn't sent again, in case it reaches Tony twice. "
+                              "If it isn't on Tony's phone, everything it said is on the board.", lines)
                 self.assertFalse(any(line.startswith("  - Signal to Tony") for line in lines))
                 self.assertEqual(self.claim(guard, token)["status"], "idle")
 
@@ -287,7 +295,7 @@ class OwnerSignalCase(ReaderCase):
                 clock.return_value = 130_000
                 retry = self.claim(guard, token)["batch"]
                 self.assertEqual(retry["body"], f"owner needs you: Revised question {origin}/?topic=t1&message={retained}")
-                self.assertEqual(retry["notice_ids"], ["ask:" + retained])
+                self.assertEqual(retry["notice_ids"], [f"ask:{retained}:tony"])
                 self.store.finish_owner_signal(guard, token, retry["id"], 2, "not_sent")
                 workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
                 self.committed(self.command("workspace.member_set", {"actor_id": "tony", "present": False},
@@ -384,7 +392,7 @@ class OwnerSignalCase(ReaderCase):
                 clock.return_value += 60_000
                 self.assertEqual(self.claim(guard, token)["status"], "idle")
                 batch = self.store.claim_owner_signal(guard, token, new_revision)["batch"]
-                self.assertEqual(batch["notice_ids"], ["ask:" + fresh])
+                self.assertEqual(batch["notice_ids"], [f"ask:{fresh}:tony"])
                 self.assertIn("https://new.example.ts.net/", batch["body"])
                 run_worker(worker_argv(new_sender, batch, clock.return_value))
                 self.assertEqual(new_sender.advance(batch, clock.return_value), "sent")
@@ -408,7 +416,7 @@ class OwnerSignalCase(ReaderCase):
                 refused = self.store.claim_owner_signal(guard, token, old.revision)
                 self.assertEqual((refused["status"], refused["batch"]), ("idle", None))
                 batch = self.store.claim_owner_signal(guard, token, new.revision)["batch"]
-                self.assertEqual(batch["notice_ids"], ["ask:" + ask])
+                self.assertEqual(batch["notice_ids"], [f"ask:{ask}:tony"])
 
     def test_the_detached_worker_rechecks_the_bound_store_at_the_start_fence(self):
         origin = "https://example.ts.net"
@@ -549,7 +557,8 @@ class OwnerSignalCase(ReaderCase):
                 self.store.finish_owner_signal(guard, token, owner_batch["id"], owner_batch["attempt"], "sent")
                 self.assertEqual(self.store.runner_schedule(
                     [], signal_sender_revision=owner_settings.revision)["owner_signal_due_ms"], start + 120_000)
-                self.assertEqual(self.store.view("tony", "health", {})["owner_signal"]["queued"], 1)
+                people = self.store.view("tony", "health", {})["owner_signal"]["recipients"]
+                self.assertEqual({row["recipient"]: row["queued"] for row in people}, {"tony": 1, "other-reader": 1})
                 self.assertIn(queued_owner_ask, [message for _, message, _ in self.notices()])
 
                 mismatched = other_batch(2, new_other, notice_id=owner_batch["notice_ids"][0])
@@ -563,6 +572,78 @@ class OwnerSignalCase(ReaderCase):
                 self.assertEqual(other_log.read_text().splitlines(), [batch["body"]])
                 self.assertNotIn(notice["body"], batch["body"])
                 self.assertIn(f"{origin}/?topic=t1&message={ask}", batch["body"])
+
+    def test_committed_ask_sends_one_recipient_batch_per_person_and_rechecks_access(self):
+        scripts, sent_markers = {}, {}
+        for actor in ("tony", "other-reader"):
+            scripts[actor] = self.path.parent / f"script-{actor}"
+            sent_markers[actor] = self.path.parent / f"sent-{actor}"
+            payload_check = ('case "$1" in *"Only the sender"*) ;; *) exit 2;; esac\n' if actor == "tony" else
+                             'case "$1" in "owner asks you https://example.ts.net/?topic=t1&message=m-"*) ;; *) exit 2;; esac\n')
+            scripts[actor].write_text("#!/bin/sh\n" + payload_check + ": > " + shlex.quote(str(sent_markers[actor]))
+                                      + "\nprintf 'sent: fixture applied\\n'\n")
+            scripts[actor].chmod(0o700)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO workspace_members VALUES ('w1','other-reader')")
+        origin = "https://example.ts.net"
+        self.sender_config.write_text(json.dumps({
+            "instance_id": "test-instance", "origin": origin, "script": str(scripts["tony"]),
+            "recipients": {"other-reader": {"script": str(scripts["other-reader"]), "ask_text": False}},
+        }))
+        profile = SimpleNamespace(db_path=self.path, instance_id="test-instance", binding=self.binding)
+        transport = SignalTransport.configured(profile)
+        revisions = transport.revisions
+        self.assertEqual(set(revisions), {"tony", "other-reader"})
+        start = time.time_ns() // 1_000_000 + 1000
+
+        def deliver_batch(batch):
+            with patch("aim_next.owner_signal_transport.subprocess.Popen") as launcher:
+                self.assertIsNone(transport.advance(batch, clock.return_value))
+                argv = launcher.call_args.args[0]
+            run = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            result = transport.advance(batch, clock.return_value)
+            self.assertEqual(self.store.finish_owner_signal(
+                guard, token, batch["id"], batch["attempt"], result)["status"], "recorded")
+            return result
+
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("per-person-claim") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            ask = self.send("Only the sender with Ask text on gets these words",
+                            addressees=["tony", "other-reader"], intent="ask")["id"]
+            self.assertEqual(self.store.runner_schedule(
+                [], signal_sender_revisions=revisions)["owner_signal_due_ms"], start + 60_000)
+            health = self.store.view("tony", "health", {})
+            self.assertEqual({row["recipient"]: row["queued"] for row in health["owner_signal"]["recipients"]},
+                             {"tony": 1, "other-reader": 1})
+            clock.return_value += 60_000
+            for _ in revisions:
+                batch = self.store.claim_owner_signal(guard, token, revisions)["batch"]
+                self.assertIsNotNone(batch, "Both configured recipients must get their own batch")
+                recipient = batch["recipient"]
+                self.assertEqual(batch["notice_ids"], [f"ask:{ask}:{recipient}"])
+                if recipient == "other-reader":
+                    self.assertEqual(batch["body"], f"owner asks you {origin}/?topic=t1&message={ask}")
+                self.assertEqual(deliver_batch(batch), "sent")
+                self.assertTrue(sent_markers[recipient].exists())
+            sent_markers["other-reader"].unlink()
+
+            revoked = self.send("The recipient loses access before the worker starts",
+                                addressees=["other-reader"], intent="ask")["id"]
+            self.store.renew_runner(guard, token, lease_ms=120_000)
+            clock.return_value += 60_000
+            captured = self.store.claim_owner_signal(guard, token, revisions)["batch"]
+            self.assertIsNotNone(captured, "An Ask to the other recipient alone must be claimable")
+            self.assertEqual(captured["recipient"], "other-reader")
+            self.assertEqual(captured["notice_ids"], [f"ask:{revoked}:other-reader"])
+            workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+            self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": False},
+                                        target={"workspace_id": "w1"},
+                                        expected={"workspace_revision": workspace["version"]}))
+            self.assertEqual(deliver_batch(captured), "not_sent")
+            self.assertFalse(sent_markers["other-reader"].exists())
 
 
 class SignalMessageTest(unittest.TestCase):

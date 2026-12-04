@@ -1248,16 +1248,33 @@ def main():
                     elif freshness and request["method"] == "owner_signal_preview":
                         from aim_next import owner_signal
                         current = store()
+                        signal_config = root / "owner-signal.json"
+                        other = "fixture-signal-person"
+                        if request["enabled"]:
+                            current.register_actor("tony", "human", "Tony")
+                            current.register_actor(other, "human", "Cynthia")
+                            script = root / "fixture-signal"
+                            script.write_text("#!/bin/sh\nexit 0\n")
+                            script.chmod(0o700)
+                            signal_config.write_text(json.dumps({
+                                "instance_id": instance, "origin": "https://example.ts.net", "script": str(script),
+                                "recipients": {other: {"script": str(script), "ask_text": False}},
+                            }))
                         with current.runner_guard("fixture-owner-signal") as guard:
                             def preview(db, now):
-                                for state in ("retry", "unknown"):
-                                    key = owner_signal.ACTIVE + "fixture-" + state
+                                for suffix, recipient, state in (("retry", "tony", "retry"),
+                                                                 ("unknown", "tony", "unknown"),
+                                                                 ("other", other, "unknown")):
+                                    key = owner_signal.ACTIVE + "fixture-" + suffix
                                     if request["enabled"]:
-                                        owner_signal._write(db, key, {"state": state, "due_ms": now})
+                                        owner_signal._write(db, key, {"state": state, "due_ms": now,
+                                                                     "recipient": recipient})
                                     else:
                                         db.execute("DELETE FROM metadata WHERE key=?", (key,))
                                 return {"ready": True}, True
                             answer = current._effect(guard, preview)
+                        if not request["enabled"]:
+                            signal_config.unlink(missing_ok=True)
                     elif freshness and request["method"] == "health":
                         # The fixture agent's wakes through Core's own runner acts, for
                         # the Health page (docs/health.md). "start" gives it a queue

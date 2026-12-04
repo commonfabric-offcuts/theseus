@@ -44,10 +44,20 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           }, 'Signal delivery appears in Health');
           assert.ok(shown.top.includes('Signal to Tony: 1 message will try again, and 1 may not have arrived.'));
           assert.match(line(shown, 'owner-signal').summary, /1 will try again · 1 may not have arrived/);
+          const other = line(shown, 'owner-signal:fixture-signal-person');
+          assert.equal(other?.summary, 'Signal to Cynthia: 1 may not have arrived');
+          assert.equal(other?.bad, false);
           assert.equal((await readLink(p)).red, true);
           await p.evaluate(`document.querySelector('details[data-key="owner-signal"]').open = true`);
           const opened = line(await readPage(p), 'owner-signal');
           assert.match(opened.details.join(' '), /up to an hour.*everything it said is on the board/);
+          await p.evaluate(`(() => {
+            document.querySelector('details[data-key="owner-signal"]').open = false;
+            document.querySelector('details[data-key="owner-signal:fixture-signal-person"]').open = true;
+            return true;
+          })()`);
+          const otherOpened = line(await readPage(p), 'owner-signal:fixture-signal-person');
+          assert.match(otherOpened.details.join(' '), /reaches Cynthia twice\. If it isn't on Cynthia's phone/);
           assert.equal(await p.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true);
           await shot(p, name);
         }

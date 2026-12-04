@@ -875,7 +875,8 @@ class Runner:
             return {"status": "recorded"}, True
         return self._effect(guard, action)
 
-    def runner_schedule(self, recipients, *, signal_sender_revision=None, queue_hint=False):
+    def runner_schedule(self, recipients, *, signal_sender_revision=None, signal_sender_revisions=None,
+                        queue_hint=False):
         """Bounded scheduling facts for the routed recipients, not evidence of runner ownership."""
         from .store import _connect
         routed = _routed(recipients)
@@ -896,8 +897,11 @@ class Runner:
                               "hosted_controls": {agent: self._hosted_control_read(db, agent) for agent in json.loads(routed)}}
                     if state["reason_code"] is not None:
                         result["reason_code"] = state["reason_code"]
-                    if owner_signal.matching_sender(self.path, self.instance_id, signal_sender_revision):
-                        due = owner_signal.next_due(db, now)
+                    revisions = (signal_sender_revisions if signal_sender_revisions is not None
+                                 else {owner_signal.RECIPIENT: signal_sender_revision})
+                    senders = owner_signal.matching_senders(self.path, self.instance_id, revisions)
+                    if senders:
+                        due = owner_signal.next_due(db, now, senders)
                         if due is not None:
                             result["owner_signal_due_ms"] = due
                     return result
@@ -918,18 +922,20 @@ class Runner:
                 and self._ask_waits(db, topic, message, recipient))
 
     def claim_owner_signal(self, guard, runner_token, sender_revision):
+        revisions = (sender_revision if isinstance(sender_revision, dict)
+                     else {owner_signal.RECIPIENT: sender_revision})
+
         def action(db, now):
             ownership = self._ownership(self._runner_state(db), guard, runner_token, now)
             if ownership != "running":
                 return {"status": ownership}, False
-            sender = owner_signal.matching_sender(self.path, self.instance_id, sender_revision)
-            if sender is None:
+            senders = owner_signal.matching_senders(self.path, self.instance_id, revisions)
+            if not senders:
                 return {"status": "idle", "batch": None}, False
 
-            def actionable(topic, message):
-                return self._owner_signal_actionable(db, topic, message)
-            cutoff = max(sender.activated_ms, now - owner_signal.MAX_NOTICE_AGE_MS)
-            batch, changed = owner_signal.claim(db, now, sender, actionable, cutoff)
+            def actionable(topic, message, recipient):
+                return self._owner_signal_actionable(db, topic, message, recipient)
+            batch, changed = owner_signal.claim(db, now, senders, actionable)
             return {"status": "claimed" if batch else "idle", "batch": batch}, changed
         return self._effect(guard, action)
 
@@ -953,7 +959,7 @@ class Runner:
                 def actionable(topic, message):
                     return self._owner_signal_actionable(db, topic, message, recipient)
 
-                cutoff = max(sender.activated_ms, delivery._now_ms() - owner_signal.MAX_NOTICE_AGE_MS)
+                cutoff = owner_signal.notice_cutoff(sender, delivery._now_ms())
                 body = owner_signal.startable_body(db, batch_id, attempt, sender, actionable, cutoff,
                                                    recipient=recipient)
                 return take_fence(), body
