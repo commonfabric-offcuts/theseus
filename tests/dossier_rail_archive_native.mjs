@@ -48,8 +48,14 @@ async function swipe(page, row, phone, preview = async () => {}) {
 async function checkBusySwipe(page, popup, phone, first, second, overlapReads, calls) {
   const firstRow = popup.locator(`[data-open-dossier="${first.message_id}"]`);
   const secondRow = popup.locator(`[data-open-dossier="${second.message_id}"]`);
+  const sameRow = first.message_id === second.message_id;
   const releaseFirstWrite = Promise.withResolvers();
-  const releaseReads = new Map([first, second].map(item => [item.message_id, Promise.withResolvers()]));
+  const firstRead = Promise.withResolvers(), secondRead = Promise.withResolvers();
+  let firstSelectionHeld = false, cleaningUp = false;
+  const continueRoute = async route => {
+    try { await route.continue(); }
+    catch (error) { if (!cleaningUp) throw error; }
+  };
   const archiveId = call => call?.kind === 'stack.batch' && call.args.act === 'stack.aside'
     ? call.args.targets[0].message_id : undefined;
   const waitFor = match => {
@@ -62,17 +68,28 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
     call?.name === 'dossier_selection' && call.args.message_ids[0] === item.message_id);
   const holdSelection = async route => {
     const call = route.request().postDataJSON();
-    if (call?.name === 'dossier_selection') await releaseReads.get(call.args.message_ids[0])?.promise;
-    return route.continue();
+    if (call?.name !== 'dossier_selection') return continueRoute(route);
+    const id = call.args.message_ids[0];
+    let gate;
+    if (id === first.message_id && !firstSelectionHeld) {
+      firstSelectionHeld = true;
+      gate = firstRead;
+    } else if (id === second.message_id) gate = secondRead;
+    if (!gate) return continueRoute(route);
+    const response = await route.fetch();
+    await gate.promise;
+    try { await route.fulfill({ response }); }
+    catch (error) { if (!cleaningUp) throw error; }
   };
   const holdWrite = async route => {
     if (archiveId(route.request().postDataJSON()) === first.message_id) await releaseFirstWrite.promise;
-    return route.continue();
+    return continueRoute(route);
   };
   if (overlapReads) await page.route('**/api/view', holdSelection);
   await page.route('**/api/command', holdWrite);
   try {
     await setTimeout(310);
+    if (sameRow) await firstRow.focus();
     const firstWrite = waitFor(call => archiveId(call) === first.message_id);
     const firstSelection = overlapReads ? waitForSelection(first) : firstWrite;
     await firstRow.scrollIntoViewIfNeeded();
@@ -82,14 +99,33 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
     const secondSelection = overlapReads ? waitForSelection(second) : null;
     await secondRow.scrollIntoViewIfNeeded();
     await swipe(page, secondRow, phone);
+    let focusAfterFold;
     if (overlapReads) {
-      releaseReads.get(first.message_id).resolve();
+      firstRead.resolve();
       await firstWrite;
       await secondSelection;
-      releaseReads.get(second.message_id).resolve();
+      if (sameRow) {
+        await firstRow.waitFor({ state: 'hidden', timeout: 6000 });
+        assert.equal(await firstRow.evaluate(node => node.ownerDocument.activeElement === node), false);
+        focusAfterFold = await page.evaluateHandle(() => document.activeElement);
+      }
+      secondRead.resolve();
     }
     await popup.getByText('A dossier change is still running. Swipe again when it finishes.', { exact: true })
       .waitFor({ timeout: 5000 });
+    if (sameRow) {
+      assert.equal(await firstRow.isVisible(), false, 'the repeated swipe leaves the pending fold in place');
+      assert.equal(await page.evaluate(focused => document.activeElement === focused, focusAfterFold), true,
+        'the repeated swipe leaves focus where the pending fold put it');
+      const undo = popup.getByRole('button', { name: 'Undo ⌘Z', exact: true });
+      assert.equal(await undo.count(), 0, 'the pending write has not offered Undo yet');
+      releaseFirstWrite.resolve();
+      await firstRow.waitFor({ state: 'detached', timeout: 6000 });
+      assert.equal(calls.filter(call => archiveId(call) === first.message_id).length, 1);
+      await undo.waitFor({ timeout: 6000 });
+      await focusAfterFold.dispose();
+      return;
+    }
     assert.equal(await secondRow.isVisible(), true, 'the busy swipe leaves its row in place');
     assert.equal(calls.filter(call => archiveId(call) === second.message_id).length, 0);
     releaseFirstWrite.resolve();
@@ -103,8 +139,10 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
     await secondRow.waitFor({ state: 'detached', timeout: 6000 });
     assert.equal(calls.filter(call => archiveId(call) === second.message_id).length, 1);
   } finally {
+    cleaningUp = true;
     releaseFirstWrite.resolve();
-    for (const read of releaseReads.values()) read.resolve();
+    firstRead.resolve();
+    secondRead.resolve();
     await page.unrouteAll({ behavior: 'wait' });
   }
 }
@@ -134,6 +172,8 @@ try {
       for (const [suffix, first, second] of [['pending', 'River gauge', 'Ridge trail'], ['reads', 'Trail marker', 'Pine ridge']]) {
         busyPairs.push([await post(`-${suffix}-first`, first), await post(`-${suffix}-second`, second), suffix === 'reads']);
       }
+      const repeated = await post('-repeated', 'Redwood grove');
+      busyPairs.push([repeated, repeated, true]);
     }
     const keepReadFails = race === 'keep-with-failed-read';
     if (mode === 'keep' || race === 'unstar-after-write' || keepReadFails) {

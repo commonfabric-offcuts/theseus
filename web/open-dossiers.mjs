@@ -332,26 +332,27 @@ export class OpenDossiers {
       const alive = () => this.epoch === epoch && this.readCurrent();
       const current = () => alive() && row.isConnected;
       let expectedFocus = focus;
+      let foldState;
       const fold = () => {
         const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
         const hadFocus = this.doc.activeElement === focus;
         const restores = rows.map(button => foldDossierRow(button, focus));
         if (hadFocus) expectedFocus = this.doc.activeElement;
-        this.archiveFolds.set(id, { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) });
+        foldState = { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
+        this.archiveFolds.set(id, foldState);
       };
       const restoreRefused = () => {
-        const held = this.archiveFolds.get(id);
+        if (!foldState || this.archiveFolds.get(id) !== foldState) return;
         this.archiveFolds.delete(id);
-        held?.restore(true);
-        if (held && alive()) this.paint();
+        foldState.restore(true);
+        if (alive()) this.paint();
       };
       this.archiveRow(id, {
         alive, current, fold, kept: promisedKeep,
         refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
         committed: undo => {
           if (!alive()) return;
-          const held = this.archiveFolds.get(id);
-          if (held) held.settled = true;
+          if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
           const archived = `Archived “${projection.title}”`, keep = keptArchiveWords(projection.title);
           const notice = this.showUndo(promisedKeep ? keep : archived, undo);
           this.invalidate();
@@ -361,7 +362,7 @@ export class OpenDossiers {
               notice.firstElementChild.textContent = kept ? keep : archived;
               if (!kept && current()) {
                 fold();
-                this.archiveFolds.get(id).settled = true;
+                foldState.settled = true;
                 this.invalidate();
               }
             }
