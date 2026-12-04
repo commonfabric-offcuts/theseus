@@ -88,6 +88,15 @@ try {
       await capture(cynthia, width, 'reader');
       await cynthia.keyboard.press('Escape');
       await reader.waitFor({state: 'hidden'});
+      if (width === 1280) {
+        await cynthia.goto(people + '/?workspace=w1');
+        const latest = cynthia.locator(`.outcome-topic-card[data-topic-id="${topic}"] .outcome-topic-latest`);
+        await latest.getByText('for Cynthia', {exact: true}).waitFor();
+        assert.match(await latest.textContent(), /Tony\s*for Cynthia/);
+        await capture(cynthia, width, 'outcome');
+        await cynthia.goto(people + '/?topic=' + topic);
+        await cynthia.locator('body[data-ready=true]').waitFor();
+      }
       await start.click();
       await composer.getByRole('textbox', {name: 'Message'}).fill('This will be refused after the grant ends.');
       if (width === 390) await cynthia.locator('#rail-open').click();
