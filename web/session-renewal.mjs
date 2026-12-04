@@ -7,7 +7,7 @@
 // when the session it holds is the server's, and null when the server cannot
 // be reached or offers no session for this instance and person (so nothing
 // changed). Renewals asked for while one runs share it.
-import { answered, sessionRefused } from './api.mjs';
+import { answered, Deadline, sessionRefused } from './api.mjs';
 
 const PLACEHOLDER = '__AIM_SESSION_TOKEN__';
 // The server writes the token HTML-escaped (Python's html.escape with quotes).
@@ -28,28 +28,44 @@ export class SessionRenewal {
     Object.assign(this, { api, live, bootstrap, makeApi, adopted, unavailable, fetcher, personChange });
     this.running = null;
   }
-  renew() {
-    if (!this.running) this.running = this.read().finally(() => { this.running = null; });
+  renew({ signal, ...options } = {}) {
+    if (signal?.aborted) return Promise.resolve(null);
+    if (!this.running) {
+      const deadline = new Deadline(options.passiveSession ? 5000 : 10000, 'The session check did not finish.');
+      const abort = () => deadline.controller.abort();
+      signal?.addEventListener('abort', abort, { once: true });
+      this.running = deadline.bound(this.read({ ...options, signal: deadline.signal })).catch(error => {
+        if (!deadline.signal.aborted) throw error;
+        return null;
+      }).finally(() => {
+        signal?.removeEventListener('abort', abort);
+        this.running = null;
+      });
+    }
     return this.running;
   }
-  async read() {
+  async read({ passiveSession, signal, onRefused } = {}) {
     const change = this.personChange();
+    const options = { signal, ...(passiveSession ? { passiveSession, readClass: 'background' } : {}) };
     if (this.bootstrap.person) {
       const current = this.api.token;
       try {
-        return this.confirm(await this.makeApi(current).bootstrap(), current, change);
+        const answer = await this.makeApi(current).bootstrap(options);
+        return signal?.aborted ? null : this.confirm(answer, current, change);
       } catch (error) {
-        if (!sessionRefused(error) || change !== this.personChange()) return null;
+        if (signal?.aborted || !sessionRefused(error) || change !== this.personChange()) return null;
+        onRefused?.();
       }
     }
     let token, html;
     try {
-      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store' });
+      const response = await this.fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal,
+        ...(passiveSession ? { headers: { 'X-AIM-Session-Check': 'passive' } } : {}) });
       if (!response.ok) return null;
       html = await response.text();
       token = sessionIn(html);
     } catch { return null; }
-    if (change !== this.personChange()) return null;
+    if (signal?.aborted || change !== this.personChange()) return null;
     if (!token) {
       if (this.bootstrap.person && peopleSignInPage(html)) this.unavailable('signed-out');
       return null;
@@ -59,7 +75,10 @@ export class SessionRenewal {
     if (token === this.api.token && !this.bootstrap.person) return 'current';
     // The new session must speak for the same instance and person before any
     // writing or read goes through it.
-    try { return this.confirm(await this.makeApi(token).bootstrap(), token, change); }
+    try {
+      const answer = await this.makeApi(token).bootstrap(options);
+      return signal?.aborted ? null : this.confirm(answer, token, change);
+    }
     catch { return null; }
   }
   confirm(answer, token, change) {
