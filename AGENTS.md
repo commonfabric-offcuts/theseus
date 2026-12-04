@@ -38,7 +38,7 @@ No unexplained test failure is waived. A release names the exact source, checks 
 
 ## Contributing a PR for the requester to merge
 
-When a person asks an agent whose role lets it build and push (never the auditor) to prepare a PR for that person to merge, the agent owns the work through a green PR. The requester merges it. The full directive is in [docs/seats/tony-hands.md](docs/seats/tony-hands.md#landing-a-pr-on-tonys-word).
+When a person asks an agent whose role lets it build and push (never the auditor) to prepare a PR for that person to merge, the agent owns the work through a green PR. The requester merges it. The full directive is in [docs/seats/tony-hands.md](docs/seats/tony-hands.md#preparing-a-pr-for-the-requester-to-merge).
 
 - In your own worktree, confirm the repository and target branch, write the change, and run checks that exercise the affected behavior. Base it on the current GitHub head of the branch Dev deploys from, not a local mirror.
 - Give the actual diff and test evidence to a separate red-team agent. Address its concrete findings and have it recheck material changes.

@@ -524,6 +524,22 @@ up to 16 KiB of UTF-8. An operation replay returns its original receipt.
 or null before a fresh turn on that thread confirms a prompt version.
 Saving a version and applying it are separate recorded facts.
 
+For a release updating the requester guidance in the build-master, auditor and
+architect seats, the prompt owner reads each seat’s current `agent_prompt` and
+keeps that version as the edit base. Review the current text against the
+corresponding file in [the seat guides](seats/working-with-tony.md). Carry the
+requester wording into that version alongside its seat-specific duties and any
+local instructions. Save the reviewed body through `agent_prompt.save` with
+the exact current `prompt_revision` and a distinct retained operation ID per
+seat. If Core reports a conflict, reread and review the newer version before
+preparing a fresh operation. Imports are one-time, so an existing imported
+seat uses a body edit.
+
+Read the saved version back before the next eligible turn. Verify
+`applied_version` after that turn. In a disposable outcome, a Cynthia Ask
+addressed to each seat should get a reply in the same stack and addressed to
+Cynthia. Record each saved and applied version with the release.
+
 ## Retiring an agent
 
 `agent.retire` takes an `actor_id` target and optional `handoff_to`. The recorded

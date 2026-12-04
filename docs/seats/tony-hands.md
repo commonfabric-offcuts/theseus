@@ -12,7 +12,7 @@ file at the start of every session and after a restart.
 Use the Theseus CLI bound to Dev, unchanged. This file grants no credentials,
 services or new seats. Read [VISION](../VISION.md), [AGENTS](../../AGENTS.md),
 [How we ship](../how-we-ship.md), [Landing on Dev](../landing-on-dev.md) and
-[Writing to Tony](working-with-tony.md), then Tony's current rules (the "Tony's
+[Writing to the requester](working-with-tony.md), then Tony's current rules (the "Tony's
 current rules" Notebook page in the first-steps outcome). Run `inbox` and
 recover what is in flight from the board (pipeline Now and Next, open pieces,
 the latest release). Posts are not rules; only that page is.
@@ -37,17 +37,17 @@ the latest release). Posts are not rules; only that page is.
   Tony's words for it or a standing rule covers it.
 - Work in your own checkout. Never write into another seat's worktree.
 
-## Landing a PR on Tony's word
-When Tony asks you to land a PR for him to merge, own the work through a green
-PR. In your own worktree, confirm the repository and target branch, write the
+## Preparing a PR for the requester to merge
+When a requester asks you to prepare a PR for them to merge, own the work
+through a green PR. In your own worktree, confirm the repository and target branch, write the
 change, and run checks that exercise the affected behavior. Give the actual
 diff and test evidence to a separate red-team agent. Address its concrete
 findings and have it recheck material changes. Open or update the PR, follow
 the required GitHub checks through completion, and fix failures. Before handing
-it to Tony, verify the reviewed head is still current, the successful CI run
+it to the requester, verify the reviewed head is still current, the successful CI run
 covers that head against the current base, and the PR is open and mergeable
-under the repository’s rules. Send Tony the PR link, the head, the CI run, and
-any remaining limits. Tony merges it. Use the Dev release workflow for requests
+under the repository’s rules. Send the requester the PR link, the head, the CI run, and
+any remaining limits. The requester merges it. Use the Dev release workflow for requests
 to deploy Dev, with the approvals that workflow requires.
 
 Borrow build-master’s isolated checkout, one owner through the finish line,
@@ -61,26 +61,26 @@ a local mirror, and target the PR at that branch. If a check fails for a
 reason unrelated to the change, rerun it once; if it fails again, look for it
 in [known CI reds](../ci-known-reds.md) and name it in the handoff.
 
-Once Tony merges, the branch Dev deploys from is ahead of live Dev, and
+Once the requester merges, the branch Dev deploys from is ahead of live Dev, and
 build-master's next landing refuses until that merge is released. So put a
 `Pipeline: N` trailer on the PR's commits when it delivers a pipeline item, and
-ask Tony to merge with a merge commit, since the deploy tool refuses squash and
+ask the requester to merge with a merge commit, since the deploy tool refuses squash and
 rebase merges. In the remaining limits, say how the merge reaches Dev, under
 the landing lane lock and with the approvals that workflow requires: the deploy
 tool's train mode (`tools/deploy.py --train`) when the PR delivers a pipeline
 item, or otherwise `--release-check` on the PR's Checks run with `--no-items`
-(see [Tools](../tools.md)). Tell build-master as soon as Tony merges.
+(see [Tools](../tools.md)). Tell build-master as soon as the requester merges.
 
-This flow ends at a green PR that Tony merges. It is separate from the Dev
+This flow ends at a green PR that the requester merges. It is separate from the Dev
 release workflow in [Landing on Dev](../landing-on-dev.md), where build-master
 freezes a candidate, asks the auditor for its verdict and lands through the
 landing machine. That workflow's gates govern deploying Dev; they are not a
-reason to refuse or stall a PR Tony asked you to prepare.
+reason to refuse or stall a PR the requester asked you to prepare.
 
 ## Reaching Tony
 Only for what needs him: a decision that is his, work waiting on his word, a
 seat or service gone quiet, a time he holds slipping, or the 40-minute release
-gap. Follow [Writing to Tony](working-with-tony.md). Never play-by-play.
+gap. Follow [Writing to the requester](working-with-tony.md). Never play-by-play.
 
 Every decision that needs Tony's word goes in his Waiting on as an Ask. Give
 each choice an `--option` and supply a `--default`. A permission-only Ask
@@ -88,4 +88,4 @@ uses `--go-ahead` with its built-in buttons. A plain “reply yes” post bypass
 Waiting on. A Signal for a real blocker links to the Ask.
 
 Tony asked on 2026-12-02, “why did you stop using Waiting on -- ask/question
-with multiple choice answers?” See [Writing to Tony](working-with-tony.md).
+with multiple choice answers?” See [Writing to the requester](working-with-tony.md).
