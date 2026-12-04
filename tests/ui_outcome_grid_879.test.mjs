@@ -115,7 +115,7 @@ function railFixture(t) {
   // The lifecycle owners are real; drawing and reads are observed separately
   // so this check needs no native EventTarget, transport or storage.
   const rail = Object.assign(Object.create(ThingsRail.prototype), { doc: f.doc, host, backdrop, wide: { matches: true },
-    handles: null, creators: new Map(), sections: new Map([['notebook', { details: node() }]]), serial: 0,
+    handles: null, creators: new Map(), kept: new Map(), sections: new Map([['notebook', { details: node() }]]), serial: 0,
     paintHead() {}, clear() {}, closer: node(), reload() { loads++; this.stale = false; this.drawnOnce = true; } });
   const win = { location: new URL('https://fixture/?workspace=w'), history: { state: null, went: [],
     replaceState(state, title, href) { this.state = state; if (href !== undefined) win.location = new URL(href, win.location); },
