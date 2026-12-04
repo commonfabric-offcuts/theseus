@@ -39,6 +39,8 @@ export class OpenDossiers {
     this.items = new Map();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
+    this.swipeSerial = 0;
+    this.popupEpoch = 0;
     this.sections = new Map();
     this.atLine = new Set();
     this.countAt = -1;
@@ -144,6 +146,7 @@ export class OpenDossiers {
 
   open(heading) {
     if (!this.readCurrent()) return;
+    this.popupEpoch++;
     if (this.media.matches) this.popup.showModal();
     else { this.popup.show(); this.position(); }
     this.button.setAttribute('aria-expanded', 'true');
@@ -160,6 +163,7 @@ export class OpenDossiers {
 
   close(focus) {
     if (!this.popup.open) return;
+    this.popupEpoch++;
     finishRailWheel(this.popList.box, false);
     this.popList.cancelSwipe();
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
@@ -318,16 +322,21 @@ export class OpenDossiers {
     const row = target?.closest?.(ROW), projection = this.items.get(row?.dataset.openDossier);
     if (!row?.isConnected || !projection || projection.kept || !this.archiveRow || this.editorsOwnInput(target) ||
         !this.readCurrent()) return null;
+    const swipe = ++this.swipeSerial;
+    const promisedKeep = projection.starred;
     const act = () => {
       if (!row.isConnected || !row.getClientRects().length || this.items.get(projection.root_id)?.kept ||
           this.editorsOwnInput(row) || !this.readCurrent()) return;
-      const id = projection.root_id, focus = this.doc.activeElement, epoch = this.epoch;
+      const id = projection.root_id, focus = this.doc.activeElement, epoch = this.epoch, popupEpoch = this.popupEpoch;
       const focusFeed = this.focusKept?.(id);
       const alive = () => this.epoch === epoch && this.readCurrent();
       const current = () => alive() && row.isConnected;
+      let expectedFocus = focus;
       const fold = () => {
         const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
+        const hadFocus = this.doc.activeElement === focus;
         const restores = rows.map(button => foldDossierRow(button, focus));
+        if (hadFocus) expectedFocus = this.doc.activeElement;
         this.archiveFolds.set(id, { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) });
       };
       const restoreRefused = () => {
@@ -337,22 +346,34 @@ export class OpenDossiers {
         if (held && alive()) this.paint();
       };
       this.archiveRow(id, {
-        title: projection.title, alive, current, fold,
+        title: projection.title, alive, current, fold, kept: promisedKeep,
         refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
-        committed: (undo, kept) => {
+        committed: undo => {
           if (!alive()) return;
           const held = this.archiveFolds.get(id);
           if (held) held.settled = true;
+          const archived = `Archived “${projection.title}”`, keep = keptArchiveWords(projection.title);
+          const notice = this.showUndo(promisedKeep ? keep : archived, undo);
           this.invalidate();
-          if (kept && this.doc.activeElement === focus) {
-            this.close(false);
-            focusFeed?.();
-          }
-          this.showUndo(kept ? keptArchiveWords(projection.title) : `Archived “${projection.title}”`, undo);
+          return kept => {
+            if (!alive() || this.toast !== notice) return;
+            if (kept !== promisedKeep) {
+              notice.firstElementChild.textContent = kept ? keep : archived;
+              if (!kept && current()) {
+                fold();
+                this.archiveFolds.get(id).settled = true;
+                this.invalidate();
+              }
+            }
+            if (kept && this.swipeSerial === swipe && this.popupEpoch === popupEpoch && this.doc.activeElement === expectedFocus) {
+              this.close(false);
+              focusFeed?.();
+            }
+          };
         },
       }).catch(this.failed);
     };
-    act.drag = dossierSwipeBand(row, projection.starred ? { icon: 'dossier', label: 'Keep' } : undefined);
+    act.drag = dossierSwipeBand(row, promisedKeep ? { icon: 'dossier', label: 'Keep' } : undefined);
     return act;
   }
 
@@ -362,6 +383,7 @@ export class OpenDossiers {
       wheelSwipe(box, event, target => {
         const row = this.keptRow(target);
         if (!row) return this.swipeArchive(target);
+        this.swipeSerial++;
         return () => {
           if (this.keptRow(row) && !this.editorsOwnInput(row)) flashKeptRow(row);
         };
@@ -432,6 +454,7 @@ export class OpenDossiers {
       if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
     }, { once: true });
     if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), 6500);
+    return notice;
   }
 
   dismissUndo() {
@@ -477,11 +500,18 @@ export class OpenDossiers {
     const { list, rows, note, more } = view;
     const label = `Open dossiers${this.count === undefined ? '' : ', ' + this.count}`;
     if (list.getAttribute('aria-label') !== label) list.setAttribute('aria-label', label);
+    // Remove rows that have left the list before ordering the survivors.
+    // Moving the newly focused neighbor past an archived row would blur it.
+    for (const [id, { item, button }] of rows) {
+      if (this.items.has(id)) continue;
+      if (this.activeMenu?.anchor === button) this.activeMenu.close(false);
+      if (this.doc.activeElement === button) foldDossierRow(button);
+      item.remove();
+      rows.delete(id);
+    }
     let next = list.firstElementChild;
-    const removed = new Set(rows.keys());
     for (const row of this.items.values()) {
       const id = row.root_id;
-      removed.delete(id);
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
       controls.item.hidden = this.archiveFolds.has(id);
@@ -493,12 +523,6 @@ export class OpenDossiers {
       }
       if (controls.item !== next) list.insertBefore(controls.item, next);
       next = controls.item.nextElementSibling;
-    }
-    for (const id of removed) {
-      const { item, button } = rows.get(id);
-      if (this.activeMenu?.anchor === button) this.activeMenu.close(false);
-      item.remove();
-      rows.delete(id);
     }
     const remaining = Math.max(0, (this.listCount ?? 0) - this.items.size);
     const loadingMore = Boolean(this.moreRequest) && !this.error;

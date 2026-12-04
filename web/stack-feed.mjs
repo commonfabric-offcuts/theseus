@@ -1559,19 +1559,21 @@ export class StackFeed {
       instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
       item: { ...item, acts: { ...item.acts, aside_revision: undoRevision } }, args,
     });
-    this.act('stack.aside', item, args, [], { quiet: true, committed, envelope,
-      recorded: undo ? result => {
-        if (result.changed && !this.gone) {
-          archiveRevision = result.aside_revision;
-          if (kept) this.keptArchive(title, undo);
-        } else undo.discard();
-      } : null,
-      refused: () => {
-        undo?.discard();
-        if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
-          focused.focus({ preventScroll: true });
-      },
-    });
+    const callbacks = { quiet: true };
+    if (committed) callbacks.committed = committed;
+    if (envelope) callbacks.envelope = envelope;
+    if (undo) callbacks.recorded = result => {
+      if (result.changed === true && !this.gone) {
+        archiveRevision = result.aside_revision;
+        if (kept) this.keptArchive(title, undo);
+      } else undo.discard();
+    };
+    if (undo || kept) callbacks.refused = () => {
+      undo?.discard();
+      if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
+        focused.focus({ preventScroll: true });
+    };
+    this.act('stack.aside', item, args, [], callbacks);
     if (undoable && !below) this.remember(restore);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange());

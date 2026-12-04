@@ -1,6 +1,7 @@
 import { glyph } from './glyphs.mjs';
 
 const returning = new WeakMap();
+const previewOwner = new WeakMap();
 
 export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = {}) {
   const item = row.parentElement, doc = row.ownerDocument;
@@ -10,6 +11,8 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
   band.append(glyph(icon, doc, 16), label);
   const clear = () => {
     band.remove();
+    if (previewOwner.get(row) !== clear) return;
+    previewOwner.delete(row);
     delete item.dataset.swipeBand;
     row.style.removeProperty('translate');
   };
@@ -17,7 +20,7 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
   return {
     move(distance, ready) {
       const previous = returning.get(row);
-      if (previous) {
+      if (previous && (previous.clear === clear || row.isConnected && distance > 0)) {
         returning.delete(row);
         previous.motion.cancel();
         previous.clear();
@@ -26,6 +29,11 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
         shift = 0;
         clear();
         return;
+      }
+      const owner = previewOwner.get(row);
+      if (owner !== clear) {
+        owner?.();
+        previewOwner.set(row, clear);
       }
       if (!band.isConnected) item.prepend(band);
       item.dataset.swipeBand = '';
@@ -36,6 +44,10 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
     },
     stopPreview() { this.end(false); },
     end(accepted) {
+      if (previewOwner.get(row) !== clear) {
+        shift = 0;
+        return;
+      }
       const pending = returning.get(row);
       if (pending?.clear === clear) {
         if (!accepted) return;
