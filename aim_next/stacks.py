@@ -446,7 +446,7 @@ class StackRoots:
     def prefetch(self, ids):
         # Read only the distinct edges reached from the opening window. Leave
         # ordering, memoization and cycle/depth decisions to root().
-        frontier = set(ids) - self.parents.keys() - self.roots.keys()
+        frontier = {mid for mid in ids if mid not in self.parents and mid not in self.roots}
         if len(frontier) < _MIN_ROOT_BATCH:
             return
         for _ in range(JOIN_DEPTH):
@@ -464,7 +464,7 @@ class StackRoots:
                 self.parents[row["child"]] = parent
                 if parent:
                     next_ids.add(parent)
-            frontier = next_ids - self.parents.keys() - self.roots.keys()
+            frontier = {mid for mid in next_ids if mid not in self.parents and mid not in self.roots}
 
     def _parent(self, mid):
         if mid in self.parents:
