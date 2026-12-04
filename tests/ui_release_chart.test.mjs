@@ -122,7 +122,7 @@ test('a full forecast indicates the waits outside the chart while showing the ne
   const data = { ...snapshot(), version: 5, projected_at_ms: deployed + 10 * 60000,
     projected: [...held, buildable], more_waiting: true, first_predictions: [], release_predictions: {} };
   const cover = coverSheet(chartDocument(), { stands: fence(data), waiting: [] }, { nameOf: id => id });
-  assert.match(cover.querySelector('.release-chart-projection-summary').textContent, /More items are waiting[.]$/);
+  assert.match(cover.querySelector('.release-chart-projection-summary').textContent, /More items waiting on a person aren't shown[.]$/);
   const points = cover.querySelectorAll('.release-chart-stop').filter(node => node.getAttribute('data-projected') === '9');
   assert.equal(points.length, 2);
   for (const point of points) assert.match(point.getAttribute('aria-label'), /#11 Build this.*about .*20 min$/);

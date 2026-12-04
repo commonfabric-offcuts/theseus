@@ -506,7 +506,7 @@ export function releaseChart(source, doc, offset = null) {
     const history = data.releases.length === 1 ? 'the last release' : `the last ${data.releases.length} releases`;
     const projection = times.length === 1 ? 'the next one projected' : `the next ${times.length} projected`;
     summary.textContent = `Dev delivery across ${history}, and ${projection}.` +
-      (data.more_waiting ? ' More items are waiting.' : '');
+      (data.more_waiting ? " More items waiting on a person aren't shown." : '');
     wrapper.append(summary);
   }
   const frames = [];
