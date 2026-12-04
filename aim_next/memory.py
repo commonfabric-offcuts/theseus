@@ -474,6 +474,7 @@ class Memory(MemoryTransfers):
         scope = self._memory_scope(db, actor, args.get("owner_scope"))
         limit = _page_size(args)
         reader_kind = actor_kind(db, actor)
+        agent = reader_kind == "agent"
         tag_marks = reader_kind == "human" and scope["kind"] == "topic"
         rows = db.execute("SELECT i.*,r.author_id,r.draft,substr(r.title,1,256) AS title,substr(r.body,1,1024) AS body,length(CAST(r.body AS BLOB)) AS body_bytes,"
                           "coalesce(k.revision,0) AS read_revision" + (PAGE_MARKS if tag_marks else "")
@@ -483,7 +484,7 @@ class Memory(MemoryTransfers):
                           dict(actor=actor, kind=scope["kind"], scope=scope["id"], after=args.get("cursor", 0), limit=limit + 1)).fetchall()
         items, size = [], 1024
         for row in rows[:limit]:
-            withheld = bool(row["draft"]) and reader_kind == "agent"
+            withheld = bool(row["draft"]) and agent
             body = "" if withheld else _preview(row["body"])
             item = {"id": row["id"], "seq": row["seq"], "owner_scope": scope,
                     "title": _preview(row["title"], 256), "body": body,
