@@ -82,3 +82,42 @@ test('the rail starts with a secondary in flight and a refused rail pass release
   first.resolve();
   await deferred;
 });
+
+test('a file change supersedes a cached image and message read at the same topic version', async () => {
+  const kept = new Map();
+  const rail = { kept, serial: 0, topicId: 'topic', changed() {} };
+  const readPlace = ThingsRail.prototype.readPlace.bind(rail);
+  const filesChanged = ThingsRail.prototype.filesChanged.bind(rail);
+  const place = { id: 'topic', version: 3 };
+  const first = pending();
+  const previous = readPlace(name => name === 'topic_messages' ? Promise.resolve({ items: [] }) : first.promise, place, 24);
+  filesChanged();
+  first.resolve({ items: [{ topic_id: 'topic', attachment: { id: 'file' }, tags: [] }] });
+  await previous;
+  assert.equal(rail.serial, 1, "the overtaken paint is invalidated");
+  assert.equal(kept.has('topic'), false, 'a superseded result never repopulates the cache');
+  const tags = [{ key: 'keep', name: 'Keep', tag_revision: 1 }];
+  let reads = 0;
+  const view = async name => {
+    reads++;
+    return { items: name === 'topic_images' ? [{ topic_id: 'topic', attachment: { id: 'file' }, tags }] : [] };
+  };
+  assert.deepEqual((await readPlace(view, place, 24)).images[0].tags, tags);
+  await readPlace(view, place, 24);
+  assert.equal(reads, 2, 'the existing pair is reused until another file change');
+  filesChanged();
+  await readPlace(view, place, 24);
+  assert.equal(reads, 4);
+});
+
+test('a Files read overtaken by another rail run cannot repopulate the topic cache', async () => {
+  const rail = { kept: new Map(), serial: 1 };
+  const place = { id: 'topic', version: 3 };
+  const images = pending();
+  const previous = ThingsRail.prototype.readPlace.call(rail, name =>
+    name === 'topic_messages' ? Promise.resolve({ items: [] }) : images.promise, place, 24);
+  rail.serial += 1;
+  images.resolve({ items: [] });
+  await previous;
+  assert.equal(rail.kept.has(place.id), false);
+});

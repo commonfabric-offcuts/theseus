@@ -4741,6 +4741,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
         return true;
       }
       if (key.startsWith('edit:')) return messageEdited(key, version, read, current);
+      if (key === 'files') { shell.filesChanged(); return true; }
       // The edit session of one of the person's messages moved (docs/message-edit.md): another device may have taken it.
       if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing.sessionChanged(version); return true; }
       if (key !== 'neighbors') {

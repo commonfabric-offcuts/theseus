@@ -459,6 +459,8 @@ class Conversation:
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
         if snapshot["attachments"]:
             self._refresh_file_tags(db, [item["id"] for item in snapshot["attachments"]], topics=[topic_id])
+            if not counts:
+                self._announce_file_carriers(db, [(topic_id, actor, private)])
         cover_affected = []
         if basis is not None and not record_only and not snapshot.get('part'):
             from . import answer_recovery
@@ -977,6 +979,7 @@ class Conversation:
         self._block_fields(db, items)
         self._withdrawal_fields(db, items)
         self._removal_fields(db, actor, items)
+        self._mark_message_files(db, actor, topic["id"], items)
         self._question_fields(db, actor, items)
         from .ask_choice_views import reply_choice
         for item in items:
@@ -1001,6 +1004,19 @@ class Conversation:
         # envelope too, dropping only the far end of this traversal. Markers
         # from dropped rows never reach the shared exposure boundary.
         byte_limit = LIMITS["summary_utf8_bytes"] - (4096 if dossier_preview_ids is not None else 0)
+        marked_files = [item for item in items if item.get("file_tags")]
+        if marked_files and len(_json(plain(answer)).encode("utf-8")) > byte_limit:
+            from .file_tags import FILE_MARK_PREVIEW
+
+            for item in marked_files:
+                marks = item["file_tags"]
+                item["file_tag_counts"] = {media: len(tags) for media, tags in marks.items()}
+                item["file_tags"] = {media: tags[:FILE_MARK_PREVIEW] for media, tags in marks.items()}
+            for optional_field in ("file_tags", "file_tag_counts"):
+                if len(_json(plain(answer)).encode("utf-8")) <= byte_limit:
+                    break
+                for item in marked_files:
+                    del item[optional_field]
         while len(_json(plain(answer)).encode("utf-8")) > byte_limit:
             if args.get("message_ids") is not None:
                 raise Refusal("VIEW_TOO_LARGE", "The named messages cannot fit in one bounded response")
@@ -1018,6 +1034,23 @@ class Conversation:
                 answer["next_cursor"] = items[0 if backwards else -1]["seq"]
         from .dossier_positions import pack_positions
         return pack_positions(answer, args, byte_limit=LIMITS["summary_utf8_bytes"])
+
+    def _mark_message_files(self, db, actor, topic, items):
+        from .file_tags import file_carrier_pairs, file_marks
+
+        pairs = [(item["id"], attachment["id"]) for item in items for attachment in item["attachments"]]
+        visible = file_carrier_pairs(db, actor, pairs)
+        human = self._actor_kind(db, actor) == "human"
+        marks = file_marks(db, actor, topic, [media for _, media in visible]) if human else {}
+        for item in items:
+            eligible, unavailable = [], []
+            for attachment in item["attachments"]:
+                media = attachment["id"]
+                (eligible if (item["id"], media) in visible else unavailable).append(media)
+            if unavailable:
+                item["unavailable_file_ids"] = unavailable
+            if human and eligible:
+                item["file_tags"] = {media: marks[media] for media in eligible if media in marks}
 
     def _named_messages(self, db, actor, topic, ids):
         """The ids topic_messages was asked for, each once: one to 100 messages of this topic the actor can see, or a
@@ -1070,17 +1103,37 @@ class Conversation:
                             or (pdfs_here and content_type == "application/pdf")):
                         found.append((row["seq"], {"source_ref": {"kind": "message", "id": row["id"]}, "topic_id": row["topic_id"],
                                                    "author_id": row["author_id"], "sent_ms": row["sent_ms"], "attachment": attachment}))
-        # One entry per file: the newest message that carries it.
+        from .file_tags import add_image_file_marks, file_carrier_pairs, file_marks
+        visible = file_carrier_pairs(db, actor, [
+            (item["source_ref"]["id"], item["attachment"]["id"]) for _, item in found
+        ])
         items, seen = [], set()
-        for _, item in sorted(found, key=lambda pair: -pair[0]):
-            if item["attachment"]["id"] in seen:
+        # The Files rail belongs to the requested topic. Its results use
+        # topic-local identity and eligible carriers. The writing picker
+        # still draws from both topics and deduplicates the image itself.
+        found.sort(key=lambda pair: (include_pdfs and pair[1]["topic_id"] != topic["id"], -pair[0]))
+        for _, item in found:
+            media = item["attachment"]["id"]
+            ident = (item["topic_id"], media) if include_pdfs else media
+            carrier = (item["source_ref"]["id"], media)
+            if ident in seen or carrier not in visible:
                 continue
-            seen.add(item["attachment"]["id"])
+            seen.add(ident)
             items.append(item)
             if len(items) == limit:
                 break
-        return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
-                "topics": [place["id"] for place in topics], "window": IMAGE_WINDOW}
+        answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
+                  "topics": [place["id"] for place in topics], "window": IMAGE_WINDOW}
+        if self._actor_kind(db, actor) == "human" and items:
+            remaining = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
+            if remaining > 0:
+                marks = {
+                    place["id"]: file_marks(db, actor, place["id"], [
+                        item["attachment"]["id"] for item in items if item["topic_id"] == place["id"]
+                    ]) for place in topics
+                }
+                add_image_file_marks(items, marks, remaining)
+        return answer
 
     def _effective_reasons(self, db, delivery):
         rows = db.execute("SELECT r.reason,r.participant_epoch,p.active,p.epoch FROM delivery_reasons r LEFT JOIN topic_participants p ON p.topic_id=r.topic_id AND p.actor_id=? WHERE r.delivery_id=? ORDER BY r.reason", (delivery["recipient_id"], delivery["id"])).fetchall()
