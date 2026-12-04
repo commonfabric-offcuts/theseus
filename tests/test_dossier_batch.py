@@ -177,7 +177,7 @@ class DossierBatchTest(StackCase):
         self.assertEqual(act["previous"], {"through": None})
         self.assertEqual(act["previous_order"]["key"], former["order_key"])
         self.assertEqual(act["order"]["key"], read(second)["order_key"])
-        self.assertNotEqual(act["previous_order"], act["order"])
+        self.assertEqual(act["previous_order"], act["order"])
         self.assertEqual(act["after_revision"], 1)
         self.assertEqual(self.changes_since(before), [("actor", "owner", "t1", result["acts_version"])])
         self.refusals(self.batch("stack.aside", targets), [(first, "REVISION_CONFLICT"), (second, "REVISION_CONFLICT")])

@@ -918,12 +918,21 @@ class Stacks:
             if namer != actor:
                 code, words = NOT_THE_NAMER[why]
                 raise Refusal(code, words % namer if "%s" in words else words)
+        prior = self._act_value(db, message["id"], kind, owner) or NONE[kind]
+        if kind == "aside":
+            prior = dict(prior)
+            order_after = prior.pop("order_after", None)
+            if "key" in value:
+                current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
+                reply_after_archive = prior["through"] is not None and current_order["tie"] > prior["through"]
+                if reply_after_archive or (order_after is not None and current_order != order_after):
+                    raise Refusal("REVISION_CONFLICT", "The dossier order changed after this archive action")
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         if kind == "aside" and args.get("clear_new") is True or kind == "trash" and through is not None:
             result["cleared_new"] = self._clear_archive_new(db, actor, message, through)
             if kind == "trash":
                 result["through"] = through
-        same = (self._act_value(db, message["id"], kind, owner) or NONE[kind]) == value
+        same = prior == value
         if kind == "place":
             root = StackRoots(db, actor).root(message["id"])
             order = dossier_order.rank(db, actor, message["topic_id"], root)
@@ -956,6 +965,17 @@ class Stacks:
         """Records an act as its next row and tells who hears of it: a personal act its reader, a shared one
         everyone who reads the message. Returns the row's id, the version the change is announced at. tell: False
         leaves the telling to the caller, which records several rows and tells once, at the last."""
+        if kind == "aside":
+            root, topic = message["id"], message["topic_id"]
+            if order and value["through"] is None:
+                dossier_order.returning(db, actor, topic, root, value.get("key"))
+            elif order and "key" in value:
+                _, others = _dossier(db, actor, root)
+                if others is not None and others > value["through"]:
+                    dossier_order.returning(db, actor, topic, root, value["key"])
+            # An archive boundary and its order can change independently.
+            # Bind positional Undo to the actual rank left by this act.
+            value = {**value, "order_after": dossier_order.rank(db, actor, topic, root)}
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",
                              (kind, message["id"], message["topic_id"], message["seq"], owner, actor,
                               json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
@@ -963,11 +983,6 @@ class Stacks:
             self._index_cover_wait(db, message, value)
         if kind == "place":
             dossier_order.placed(db, actor, message, value)
-        elif kind == "aside" and order:
-            # A star returns above More without writing or changing its dossier key (10322).
-            latest, others = _dossier(db, actor, message["id"])
-            if value["through"] is None or (others is not None and others > value["through"]):
-                dossier_order.returning(db, actor, message["topic_id"], message["id"], value.get("key"))
         if not tell:
             return version
         for reader in [actor] if owner else self._message_readers(db, message, actor):

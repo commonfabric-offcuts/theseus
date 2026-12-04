@@ -360,6 +360,21 @@ async function cell(browser, facts, seed, engine, width) {
       release.resolve();
       await page.unroute('**/api/command', refuse);
     }
+    if (!baseline) {
+      await scroll(page, inner, .5);
+      const [anchor, target] = await visibleRows(page);
+      assert.ok(anchor && target && anchor !== target, 'two rows are in view before the live reply');
+      const before = await spot(page, anchor);
+      await committed({ method: 'agent_message', topic_id: seed.topic, sender: facts.agent, source: 'topic',
+        operation_id: `${seed.topic}-raise-dossier`, reply_to: target,
+        reply_without_quote: 'The update applies to the whole field observation.', body: 'Field note updated.' });
+      await page.waitForFunction(({ selector, root }) => document.querySelector(selector)?.dataset.openDossier === root,
+        { selector: railRows, root: target });
+      const after = await spot(page, anchor);
+      stableAnchor(before, after, 'visible reply raises another row');
+      assert.equal(await row(page, target).count(), 1);
+      result.replyOrder = { anchor, target, before, after };
+    }
     assert.deepEqual(faults, []);
     if (!baseline) {
       result.refill = {};
