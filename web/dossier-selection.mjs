@@ -85,6 +85,12 @@ export class DossierSelection {
     return el && this.host.contains(el) ? el : null;
   }
 
+  dossierTargets(event) {
+    const row = this.target(event), item = row && itemFor(row);
+    if (!item || LINK_NOUNS[item.section]) return null;
+    return { row, ids: this.has(row) ? [...this.ids] : [item.id], section: item.section };
+  }
+
   pointer(event) {
     if (event.button !== 0 || !event.shiftKey || event.ctrlKey || event.altKey) return;
     const el = this.target(event);

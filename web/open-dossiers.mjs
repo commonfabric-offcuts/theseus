@@ -3,6 +3,7 @@ import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
+import { closeUp } from './fold-motion.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -31,6 +32,7 @@ export class OpenDossiers {
   constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc = title.ownerDocument, win = doc.defaultView }) {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc, win });
     this.items = new Map();
+    this.archivedFromRail = new Set();
     this.sections = new Map();
     this.atLine = new Set();
     this.countAt = -1;
@@ -271,6 +273,10 @@ export class OpenDossiers {
       event.preventDefault();
       event.stopImmediatePropagation();
     } else if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
+      // The rail owns focused Trash and actions on its selection. Its
+      // standalone popup and the kept-row Archive flash still belong here.
+      if (row === focused && this.rail?.list.box.contains(row) &&
+          (event.key === 'Backspace' || row.getAttribute('aria-selected') === 'true')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;
@@ -376,6 +382,10 @@ export class OpenDossiers {
     await (unread ? this.jumpUnread(id) : this.jump(id));
   }
 
+  closeRailArchiveGap(ids) {
+    for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
+  }
+
   paint() {
     if (this.rail) {
       const { part } = this.rail;
@@ -383,7 +393,17 @@ export class OpenDossiers {
       if (part.sum.textContent !== String(count)) part.sum.textContent = count;
     }
     this.paintList(this.popList);
-    if (this.rail) this.paintList(this.rail.list);
+    if (this.rail) {
+      const view = this.rail.list;
+      let closed = false;
+      for (const id of this.archivedFromRail) {
+        const row = this.items.get(id);
+        if (!row || row.kept) this.archivedFromRail.delete(id);
+        if (!row && view.rows.has(id)) closed = true;
+      }
+      if (closed) closeUp(view.list, () => this.paintList(view));
+      else this.paintList(view);
+    }
     if (this.popup.open && !this.media.matches) this.position();
   }
 
@@ -488,6 +508,7 @@ export class OpenDossiers {
     this.menuRequest = null;
     this.epoch++;
     this.items.clear();
+    this.archivedFromRail.clear();
     this.cursor = null;
     this.moreRequest = null;
     this.count = undefined;
