@@ -224,6 +224,29 @@ try {
       assert.equal(writes.at(-1).target.message_id, kept.message_id, 'a kept row still accepts its hover shortcut');
     }
 
+    // With no newer focus, a confirmed feed Trash moves to the next title.
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    const feedSections = page.locator('#messages > .reply-stack:visible');
+    const order = await feedSections.evaluateAll(rows => rows.map(row => row.dataset.dossier));
+    const rootAt = order.indexOf(root);
+    assert.ok(rootAt >= 0);
+    const adjacent = order[rootAt + 1] ?? order[rootAt - 1];
+    assert.ok(adjacent);
+    await focus(toggle);
+    const nextTrash = replyToTrash();
+    await page.keyboard.press('Meta+Backspace');
+    assert.equal((await nextTrash).status, 'committed');
+    const neighboringTitle = feedSections.and(page.locator(`[data-dossier="${adjacent}"]`))
+      .locator(':scope > .stack-toggle:focus, :scope > .stack-frame-head .stack-name:focus');
+    await neighboringTitle.waitFor();
+    await page.screenshot({ path: join(out, engine + '-' + width + '-' + colorScheme + '-neighbor.png') });
+    const nextUndo = replyToTrash();
+    await undo();
+    assert.equal((await nextUndo).status, 'committed');
+    await section.waitFor();
+    await neighboringTitle.waitFor();
+
     const deckId = topic_id + '-deck';
     await commit({ method: 'outcome_reference', item_id: deckId, title: 'Survey notebook',
       body: '## Working copy\n\nOld notes\n\n## Field notes\n\nCurrent notes\n' });

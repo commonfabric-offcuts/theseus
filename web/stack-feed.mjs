@@ -188,12 +188,15 @@ export class StackFeed {
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
     earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
-    keepArchivedStarred = false, unsent = () => false, keptArchive = () => {}, doc = document }) {
+    keepArchivedStarred = false, unsent = () => false, keptArchive = () => {},
+    focusOpenHeading = null, currentDossier = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
     this.keptArchive = keptArchive;
+    this.focusOpenHeading = focusOpenHeading;
+    this.currentDossier = currentDossier;
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
@@ -331,6 +334,8 @@ export class StackFeed {
     const active = this.doc.activeElement;
     const focusedEntry = this.list.contains(active) && (entryOf(this.list, active) ??
       this.entryFor(active?.closest?.('.reply-stack')?.dataset.stack));
+    const previousStacks = this.state.stacks;
+    const focusedStack = focusedEntry && this.focusOpenHeading ? this.stackFor(focusedEntry.dataset.id) : null;
     this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
@@ -379,7 +384,8 @@ export class StackFeed {
     } }));
     if (focusedEntry && this.state.trashed?.has(focusedEntry.dataset.id) &&
         [active, this.doc.body, null].includes(this.doc.activeElement)) {
-      this.focusAfterRemoval(Number(focusedEntry.dataset.seq));
+      if (focusedStack) this.focusAfterDossier(dossierOf(focusedStack), previousStacks)();
+      else this.focusAfterRemoval(Number(focusedEntry.dataset.seq));
     }
     for (const entry of entries(this.list)) {
       const card = cardIn(entry), item = messages.get(card.dataset.id);
@@ -404,17 +410,23 @@ export class StackFeed {
       this.list.focus({ preventScroll: true });
     }
   }
-  focusAfterKeep(root) {
-    const stacks = this.state.stacks;
+  focusAfterDossier(root, stacks = this.state.stacks) {
     const at = stacks.findIndex(stack => dossierOf(stack) === root);
     const order = [...stacks.slice(at + 1), ...stacks.slice(0, Math.max(0, at)).reverse()]
       .filter(stack => dossierOf(stack) !== root).map(stack => stack.id);
     return () => {
       if (this.gone) return;
-      const shown = new Set(shownStacks(this.state).filter(stack => !this.state.below.has(stack.id)).map(stack => stack.id));
+      const shown = new Map(shownStacks(this.state).filter(stack => !this.state.below.has(stack.id))
+        .map(stack => [stack.id, stack]));
       const next = order.find(id => shown.has(id));
-      if (next) this.focusOn(next);
-      else {
+      if (next) {
+        const title = this.state.sections?.get(next)?.querySelector(':scope > .stack-toggle, :scope > .stack-frame-head .stack-name');
+        if (title?.getClientRects().length) {
+          title.focus({ preventScroll: true, focusVisible: true });
+          revealSelection(title);
+        } else this.focusOn(next);
+        this.currentDossier?.(dossierOf(shown.get(next)));
+      } else if (!this.focusOpenHeading?.()) {
         this.list.tabIndex = -1;
         this.list.focus({ preventScroll: true });
       }
@@ -1527,8 +1539,11 @@ export class StackFeed {
     if (!found) return false;
     const { item, position } = found, root = item.id;
     const kept = below && this.keepArchivedStarred && this.state.starred.has(root);
-    const moveFocus = kept && focus ? this.focusAfterKeep(root) : null;
-    const focused = moveFocus ? this.doc.activeElement : null;
+    const active = focus ? this.doc?.activeElement : null;
+    const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
+    const keepFocus = undoRevision !== undefined && this.currentDossier && activeDossier && activeDossier !== root;
+    const moveFocus = below && focus && !keepFocus && (kept || this.focusOpenHeading) ? this.focusAfterDossier(root) : null;
+    const focused = moveFocus ? active : null;
     let displaced = null;
     // Below More through the newest message of the dossier the page has seen.
     const through = restoreThrough !== undefined ? restoreThrough : below ? this.observedThrough(root, position.at.messages) : null;
@@ -1581,21 +1596,21 @@ export class StackFeed {
         if (kept) this.keptArchive(title, undo);
       } else undo.discard();
     };
-    if (undo || kept) callbacks.refused = () => {
+    if (undo || moveFocus) callbacks.refused = () => {
       undo?.discard();
-      if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
+      if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced) {
         focused.focus({ preventScroll: true });
+        if (activeDossier && this.doc.activeElement === focused) this.currentDossier?.(activeDossier);
+      }
     };
     this.act('stack.aside', item, args, [], callbacks);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange());
-    // Focus goes to More where the page's one view draws it (Only new does
-    // not); there the dossier keeps it, on the first message the view draws.
-    if (focus) {
-      // Archived, it is on the shelf: the focus goes with it to its replica.
+    if (focus && !keepFocus) {
+      // Workspaces without Open dossiers still return focus to their local archive view.
       const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
-      if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
-      else if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
+      if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
+      else if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });
       else this.focusOn(stack.id);
     }
@@ -1660,9 +1675,9 @@ export class StackFeed {
       event.preventDefault();
       this.undo(); return;
     }
-    const toggle = at.classList?.contains('stack-toggle');
-    const entry = toggle ? this.entryFor(at.closest('.reply-stack')?.dataset.stack) : entryOf(this.list, at);
-    if (!entry || !(toggle || at === cardIn(entry) || at.classList?.contains('fold-line'))) return;
+    const title = at.classList?.contains('stack-toggle') || at.matches?.('.stack-frame-head .stack-name');
+    const entry = title ? this.entryFor(at.closest('.reply-stack')?.dataset.stack) : entryOf(this.list, at);
+    if (!entry || !(title || at === cardIn(entry) || at.classList?.contains('fold-line'))) return;
     // Deck and editors keep Command-Backspace. In the feed it belongs to
     // the visible stop holding the key press, even if focus moves while Core answers.
     if (trash) {
@@ -1683,12 +1698,13 @@ export class StackFeed {
       if (this.fold(entry, action === 'right' ? 'open' : 'fold')) event.preventDefault();
       return;
     }
-    if (action === 'fold-message') return this.foldKey(event, entry, toggle);
+    if (action === 'fold-message') return this.foldKey(event, entry, title);
     event.preventDefault();
     if (action === 'undo') return this.undo();
     // The shared map's Command-Right opens other panes; in the feed it
     // archives this dossier, including when its child message has the keys.
     if (action === 'open') {
+      if (event.repeat) return;
       const found = stackOf(this.list, entry);
       if (!found) return false;
       return this.setAside(found.stack, true);

@@ -450,18 +450,21 @@ export class ThingsRail {
     else if (!horizontal && grid.classList.contains('things-thumbs')) consume();
     else if (action === 'left' && panes.step('things', 'left', this.doc)) consume();
   }
-  // The shared tree chooses a neighbour only for an Archive dossier that
-  // vanished. Other missing rows retain KeyTree's normal place fallback.
+  // Keep the cursor among dossier neighbors when an individual row disappears.
   missingRow(key, previous, rows) {
-    if (!key?.startsWith('archive:')) return null;
+    const openPrefix = 'section:dossiers|dossier:';
+    const open = key?.startsWith(openPrefix);
+    const prefix = open ? openPrefix : 'archive:';
+    if (!key?.startsWith(prefix)) return null;
     const at = previous.findIndex(row => row.key === key);
     if (at < 0) return null;
     const present = new Map(rows.map(row => [row.key, row]));
+    const heading = open ? present.get('section:dossiers') : null;
+    if (open && !heading?.expanded) return null;
     // A whole shelf hidden by layout keeps its place for when it returns.
-    // Only an individual removal among surviving old dossiers reanchors.
-    if (!previous.some(row => row.key.startsWith('archive:') && present.has(row.key))) return null;
+    if (!open && !previous.some(row => row.key.startsWith(prefix) && present.has(row.key))) return null;
     return [...previous.slice(at + 1), ...previous.slice(0, at).reverse()]
-      .map(row => present.get(row.key)).find(Boolean) ?? null;
+      .filter(row => !open || row.key.startsWith(prefix)).map(row => present.get(row.key)).find(Boolean) ?? heading ?? null;
   }
   // Each section shown, and under an open one what can be pressed in it.
   treeRows() {

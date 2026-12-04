@@ -2263,6 +2263,8 @@ function feedOf() {
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     keptArchive: (title, undo) => showKeptDossierUndo(keptArchiveWords(title), undo),
+    focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
+    currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
     starsChanged: () => {
       if (!views?.dossierPaging) return;
@@ -5149,11 +5151,13 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       trash: (root, row) => keptDossierAct(root, row, 'trash'),
       focusKept: root => {
-        const focus = feedOf().focusAfterKeep(root);
+        const focus = feedOf().focusAfterDossier(root);
         return () => { panes.things?.leave(); focus(); };
       },
-      undo: () => {
-        if (!stackFeed?.undoBatch('rail-dossier-shortcut') && !stackFeed?.undoBatch('kept-dossier')) return false;
+      undo: atHeading => {
+        const undone = atHeading ? stackFeed?.undo() :
+          stackFeed?.undoBatch('rail-dossier-shortcut') || stackFeed?.undoBatch('kept-dossier');
+        if (!undone) return false;
         openDossiers.dismissUndo();
         return true;
       }, failed });

@@ -27,6 +27,11 @@ for (const selected of ['root', 'child']) test('705/1037 selected '+selected+' a
   const f = fixture(); assert.equal(f.key(cardIn(f.feed.entryFor(selected))), true);
   assert.deepEqual(f.acts, [['aside', 'root', true]]);
 });
+test('a held Command-Right does not archive the dossier now holding focus', () => {
+  const f = fixture();
+  assert.equal(f.key(cardIn(f.feed.entryFor('child')), { repeat: true }), true);
+  assert.deepEqual(f.acts, []);
+});
 test('705 no selection and writing keep their keys', () => {
   const f = fixture(); assert.equal(f.key(f.doc.body), false);
   const writing = f.doc.createElement('textarea'); f.list.append(writing);

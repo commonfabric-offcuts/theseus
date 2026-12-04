@@ -76,6 +76,42 @@ test('a late unstar corrects the row and toast without focusing a neighbor durin
   assert.notEqual(doc.activeElement, next, 'the old fold does not focus the newer swipe’s row');
 });
 
+test('the last dossier can hand focus to the count button before counts arrive', () => {
+  const doc = miniDocument(), button = doc.createElement('button');
+  button.hidden = true;
+  const view = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, button, popup: { open: false }, popList: { rows: new Map() }, current: 'm-last',
+    rail: { visible: () => false },
+  });
+  assert.equal(view.focusHeading(), true);
+  assert.equal(doc.activeElement, button);
+  assert.equal(button.hidden, false);
+  assert.equal(button.getAttribute('aria-label'), 'Open dossiers');
+  assert.equal(view.current, null);
+});
+
+test('the Open dossiers popup heading takes Undo while its editor keeps the key', () => {
+  const doc = miniDocument(), popup = doc.createElement('dialog'), heading = doc.createElement('h2');
+  const input = doc.createElement('input'), box = doc.createElement('div'), undos = [];
+  popup.root = true;
+  popup.open = true;
+  popup.append(heading, input, box);
+  const view = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, popup, heading, button: doc.createElement('button'), popList: { box },
+    undo: atHeading => { undos.push(atHeading); return true; },
+  });
+  const press = target => {
+    target.focus();
+    const event = { key: 'z', metaKey: true, target, defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {} };
+    view.keptKey(event);
+    return event.defaultPrevented;
+  };
+  assert.equal(press(heading), true);
+  assert.equal(press(input), false);
+  assert.deepEqual(undos, [true]);
+});
+
 test('Open dossiers counts kept rows without adding them to the feed total', async () => {
   const kept = { ...firstPage[0], starred: true, kept: true };
   const items = [kept, ...firstPage.slice(1)];

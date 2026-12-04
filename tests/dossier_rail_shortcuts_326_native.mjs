@@ -63,10 +63,10 @@ try {
     const toast = page.locator('.kept-dossier-toast');
     const press = locator => phone ? locator.tap() : locator.click();
     const capture = name => page.screenshot({ path: join(out, `${label}-${name}.png`), animations: 'disabled' });
-    const undo = async act => {
+    const undo = async (act, words = 'Put back the dossier set.') => {
       const { receipt } = await after(act, 'stack.batch_undo');
       assert.equal(receipt.status, 'committed');
-      await notice.getByText('Put back the dossier set.', { exact: true }).waitFor();
+      await notice.getByText(words, { exact: true }).waitFor();
     };
     const undoToast = () => press(toast.getByRole('button', { name: 'Undo ⌘Z', exact: true }));
     const beforeHeader = writes.filter(request => request.kind === 'stack.batch').length;
@@ -102,20 +102,32 @@ try {
     assert.deepEqual(trashed.envelope.args.targets.map(target => target.message_id), [creek.message_id]);
     await toast.getByText('Moved “Creek crossing” to Trash', { exact: true }).waitFor();
     await capture('trash');
-    await undo(() => page.keyboard.press('Meta+z'));
+    await undo(() => page.keyboard.press('Meta+z'), 'Took “Creek crossing” out of Trash');
     await row(creek).waitFor();
 
     await row(creek).click({ modifiers: ['Shift'] });
     await row(trail).click({ modifiers: ['Meta'] });
+    const openBefore = await section.locator('button[data-open-dossier]').evaluateAll(rows =>
+      rows.map(button => button.dataset.openDossier));
+    const trailAt = openBefore.indexOf(trail.message_id);
+    const neighbor = [...openBefore.slice(trailAt + 1), ...openBefore.slice(0, trailAt).reverse()]
+      .find(id => id !== creek.message_id);
+    assert.ok(neighbor);
     const batch = await after(() => row(trail).press('Meta+Backspace'));
     assert.equal(batch.receipt.status, 'committed');
     assert.equal(batch.envelope.args.act, 'stack.trash');
     assert.deepEqual(new Set(batch.envelope.args.targets.map(target => target.message_id)),
       new Set([creek.message_id, trail.message_id]));
     await toast.getByText('Moved 2 dossiers to Trash', { exact: true }).waitFor();
+    const next = row({ message_id: neighbor });
+    await next.and(section.locator('button:focus[aria-current=true]')).waitFor();
+    const inFeed = page.locator(`#messages .reply-stack[data-dossier="${neighbor}"]:visible`);
+    if (await inFeed.count())
+      await inFeed.and(page.locator('[data-open-dossier-focus]')).waitFor();
     await capture('set-trash');
-    await undo(undoToast);
+    await undo(() => page.keyboard.press('Meta+z'), 'Took 2 dossiers out of Trash');
     await row(trail).waitFor();
+    await next.and(section.locator('button:focus[aria-current=true]')).waitFor();
 
     const beforeKept = writes.filter(request => request.kind === 'stack.batch').length;
     await row(kept).press('Meta+ArrowRight');

@@ -26,10 +26,9 @@ const drawn = page => page.evaluate(() => {
       folder: r.dataset.folder, sheets: r.dataset.sheets, card: r.style.getPropertyValue('--replica-card'), popup: r.getAttribute('aria-haspopup') })) : [],
     feed: [...document.querySelectorAll('#messages .reply-stack')].filter(shown).map(s => s.dataset.stack),
     more: [...document.querySelectorAll('#messages .stack-more')].some(shown), ghosts: document.querySelectorAll('.shelf-ghost').length,
-    focused: document.activeElement?.closest?.('.shelf-dossier')?.dataset.id ?? null,
-    focusedMore: Boolean(document.activeElement?.classList?.contains('stack-more')),
+    focusedTitle: document.activeElement?.matches('.stack-toggle, .stack-frame-head .stack-name') ? document.activeElement.closest('.reply-stack')?.dataset.stack : null,
     focusedStack: document.activeElement?.closest?.('#messages .reply-stack')?.dataset.stack ?? null,
-    earlier: shown(document.getElementById('more-messages')) };
+    earlier: shown(document.querySelector('button[data-window-gap="dossiers"]')) };
 });
 try {
   const facts = await control({ method: 'ready' });
@@ -44,19 +43,37 @@ try {
       said('three', { join: true, body: 'The third dossier, with a reply.' }),
       said('reply', { reply_to: 'three', reply_without_quote: 'A reply in the third.', body: 'The reply in the third dossier.' })]);
     const away = await seed(there, [said('elsewhere', { join: true, body: 'Another topic, nothing archived.' })]);
-    // A topic longer than the page first loads, for Earlier messages beside the shelf.
+    // A topic longer than the page first loads, for Show earlier dossiers beside the shelf.
     const long = `shelf-${scheme}-long`, older = await seed(long, Array.from({ length: 34 }, (_, n) => said('m' + n, { join: true, read: n === 33, body: `Older check ${n}.` })));
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme });
-    // Each replica's card colour as it first reaches the page, before any later redraw can repair it.
+    // Each replica's sheet colour when it first reaches the page.
     // And every flight: how many copies flew, and the most in the air at once.
     // And any ResizeObserver loop the page reports (the shelf turning on or off resizes the rail it watches).
     await context.addInitScript(() => { window.roLoops = []; addEventListener('error', e => { if (/ResizeObserver loop/.test(e.message)) window.roLoops.push(e.message); }); });
     await context.addInitScript(() => { window.firstCards = []; window.flights = 0; window.mostInAir = 0; new MutationObserver(records => { for (const r of records) for (const n of r.addedNodes) {
-      const replica = n.querySelector?.('.shelf-dossier'); if (replica) window.firstCards.push(replica.style.getPropertyValue('--replica-card'));
+      const replica = n.querySelector?.('.shelf-dossier');
+      if (replica) window.firstCards.push(getComputedStyle(replica.querySelector('.shelf-sheet:last-child')).backgroundColor);
       if (n.classList?.contains('shelf-ghost')) { window.flights += 1; window.mostInAir = Math.max(window.mostInAir, document.querySelectorAll('.shelf-ghost').length); } } })
       .observe(document, { childList: true, subtree: true }); });
-    const page = await context.newPage(), pageErrors = []; page.on('pageerror', e => pageErrors.push(e.message));
-    page.on('console', m => { if (/ResizeObserver loop/.test(m.text())) pageErrors.push('console: ' + m.text()); }); page.setDefaultTimeout(5000);
+    const page = await context.newPage(), pageErrors = [], departureCancellations = [];
+    let leaving = false;
+    const loadDocument = async action => {
+      leaving = true;
+      try {
+        await action();
+        await page.locator('body[data-ready=true]').waitFor();
+      } finally {
+        leaving = false;
+      }
+    };
+    page.on('pageerror', error => {
+      // WebKit reports an outgoing document's cancelled reads as access-control errors.
+      if (engine === 'webkit' && leaving && /\/api\/view due to access control checks\.$/.test(error.message))
+        departureCancellations.push(error.message);
+      else pageErrors.push(error.message);
+    });
+    page.on('console', m => { if (/ResizeObserver loop/.test(m.text())) pageErrors.push('console: ' + m.text()); });
+    page.setDefaultTimeout(5000);
     const seen = []; let error;
     const becomes = async (test, why) => { await page.waitForFunction(() => true); const end = Date.now() + 5000;
       for (let d; Date.now() < end;) { d = await drawn(page); if (test(d)) return d; await page.waitForTimeout(40); } throw Error(why + ': ' + JSON.stringify(await drawn(page))); };
@@ -65,28 +82,60 @@ try {
     const archive = async (id, on = page) => { const tool = on.locator(`${section(id)} [aria-label="Archive"]`).first();
       await on.locator(section(id)).first().hover(); await tool.click(); };
     try {
-      await page.goto(`${facts.origin}/?topic=${here}`); await page.locator('body[data-ready=true]').waitFor();
+      await loadDocument(() => page.goto(`${facts.origin}/?topic=${here}`));
       let d = await becomes(d => d.feed.includes(ids.one) && d.feed.includes(ids.three), 'the feed draws its dossiers');
       assert.equal(d.shelfShown, false, 'Archive and Trash are empty'); seen.push('no shelf before archiving');
       const one = (await nameOf(ids.one)).trim(), three = (await nameOf(ids.three)).trim();
+      const oneColor = await page.locator(`${section(ids.one)} .message-card`).first()
+        .evaluate(card => getComputedStyle(card).backgroundColor);
+      const archivedIndex = d.feed.indexOf(ids.one);
+      const neighbor = d.feed[archivedIndex + 1] ?? d.feed[archivedIndex - 1];
+      assert.ok(neighbor, 'a feed dossier remains beside the one to archive');
       await archive(ids.one);
       d = await becomes(d => d.replicas.length === 1 && !d.feed.includes(ids.one) && d.ghosts === 0, 'the dossier lands on the shelf');
       assert.deepEqual(d.replicas.map(r => [r.id, r.title, r.folder, r.sheets]), [[ids.one, one, 'false', '1']], 'its replica: its title, one sheet, no folder');
+      assert.equal(await page.evaluate(() => window.firstCards[0]), oneColor, 'a loaded archive replica starts with its card color');
       assert.ok(await page.evaluate(() => window.flights) >= 1, 'the first archive into an empty shelf flies');
-      assert.equal(d.focused, ids.one, 'the focus goes with it to its replica: ' + await page.evaluate(() => { const a = document.activeElement; return a ? `${a.tagName}#${a.id}.${a.className}` : 'none'; }));
+      assert.equal(d.focusedTitle, neighbor, 'focus goes to the neighboring feed title bar: ' + JSON.stringify(d));
       assert.ok(d.feed.includes(ids.two) && d.feed.includes(ids.three), 'the other dossiers stay in the feed');
       assert.equal(d.more, false, 'the feed draws no Archived (N)'); seen.push('archived: replica, focus, feed');
-      // The one-key undo works where the focus went: on the replica.
+      // The one-key undo works from the neighboring dossier.
       await page.keyboard.press('Meta+z');
-      d = await becomes(d => d.replicas.length === 0 && d.feed.includes(ids.one), 'Cmd-Z at the replica puts the dossier back');
+      d = await becomes(d => d.replicas.length === 0 && d.feed.includes(ids.one), 'Cmd-Z at the neighboring title bar puts the dossier back');
       await page.waitForFunction(() => !document.querySelector('.shelf-ghost'));
-      await archive(ids.one);
-      d = await becomes(d => d.replicas.length === 1 && !d.feed.includes(ids.one) && d.ghosts === 0, 'archived again'); seen.push('Cmd-Z at the replica undoes');
+      const archiveWrites = [];
+      const trackArchive = request => {
+        if (new URL(request.url()).pathname !== '/api/command') return;
+        const command = request.postDataJSON();
+        if (command?.kind === 'stack.aside') archiveWrites.push(command.target.message_id);
+      };
+      page.on('request', trackArchive);
+      await page.locator(`${section(ids.one)} .stack-frame-head .stack-name`).focus();
+      await page.keyboard.down('Meta');
+      try {
+        await page.keyboard.down('ArrowRight');
+        await becomes(d => d.focusedTitle === neighbor, 'Command-Right moves focus to the neighboring title');
+        await page.keyboard.down('ArrowRight');
+        d = await becomes(d => d.replicas.length === 1 && !d.feed.includes(ids.one) && d.ghosts === 0, 'one Archive after a held key');
+        assert.deepEqual(archiveWrites, [ids.one]);
+        assert.equal(d.focusedTitle, neighbor);
+      } finally {
+        await page.keyboard.up('ArrowRight');
+        await page.keyboard.up('Meta');
+        page.off('request', trackArchive);
+      }
+      seen.push('Cmd-Z at the neighboring title bar undoes; a held Command-Right sends one Archive');
       // Undone while it still flies: its flight goes with its replica, and only the flight back is in the air.
       await page.keyboard.press('Meta+z'); d = await becomes(d => d.replicas.length === 0 && d.feed.includes(ids.one) && d.ghosts === 0, 'undone');
       await page.evaluate(() => { window.mostInAir = 0; window.flights = 0; });
-      await page.evaluate(id => { document.querySelector(`#messages .reply-stack[data-stack="${id}"] [aria-label="Archive"]`).click();
-        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true, cancelable: true })); }, ids.one);
+      const archived = page.waitForResponse(answer => new URL(answer.url()).pathname === '/api/command' &&
+        answer.request().postDataJSON()?.kind === 'stack.aside');
+      await page.evaluate(id => document.querySelector(
+        `#messages .reply-stack[data-stack="${id}"] [aria-label="Archive"]`).click(), ids.one);
+      assert.equal((await (await archived).json()).status, 'committed');
+      // Core has supplied the revision for Undo. Leave the flight running.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      await page.keyboard.press('Meta+z');
       d = await becomes(d => d.replicas.length === 0 && d.feed.includes(ids.one) && d.ghosts === 0, 'undone mid-flight');
       assert.equal(await page.evaluate(() => window.mostInAir), 1, 'undone mid-flight: one copy in the air at a time');
       // The shelf emptied: the next archive flies again.
@@ -107,11 +156,14 @@ try {
       await elsewhere.close();
       await page.locator(`.shelf-dossier[data-id="${ids.two}"]`).click();
       d = await becomes(d => d.replicas.length === 2 && d.feed.includes(ids.two) && d.ghosts === 0, 'brought back'); seen.push('archived elsewhere keeps Core order');
-      await page.reload(); await page.locator('body[data-ready=true]').waitFor();
+      await loadDocument(() => page.reload());
       d = await becomes(d => d.replicas.length === 2 && d.feed.includes(ids.two), 'after a reload, Core holds both archived');
       assert.deepEqual(d.feed.filter(id => id === ids.one || id === ids.three), [], 'the feed never shows an archived dossier'); seen.push('reload keeps the shelf');
       const firstCards = await page.evaluate(() => window.firstCards);
-      assert.ok(firstCards.length >= 2 && firstCards.every(card => card && card !== 'rgba(0, 0, 0, 0)'), 'on the first drawing each replica takes its card\'s colour: ' + JSON.stringify(firstCards)); seen.push('replica colours on first drawing');
+      // A reload gets the Archive projection before it has any source cards.
+      assert.ok(firstCards.length >= 2 && firstCards.every(card => card && card !== 'rgba(0, 0, 0, 0)'),
+        'each projected replica draws a visible sheet immediately: ' + JSON.stringify(firstCards));
+      seen.push('loaded and projected replica colours on first drawing');
       await page.locator(`.shelf-dossier[data-id="${ids.one}"]`).click({ button: 'right' });
       assert.deepEqual(await page.locator('.message-menu-list [role^=menuitem]').allTextContents(), ['Bring back', 'Move to trash'], 'the Archived context menu offers both actions');
       await page.keyboard.press('Escape');
@@ -131,12 +183,21 @@ try {
       // Brought back elsewhere while its menu is open here: the menu goes, and the keys go to the shelf, not the page's body.
       await page.locator(`.shelf-dossier[data-id="${ids.one}"]`).click({ button: 'right' }); assert.equal(await menuOpen(), 1, 'the menu opens once more');
       assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest('.message-menu-list'))), true, 'the menu holds the keys');
-      const tab = await context.newPage(); tab.on('pageerror', e => pageErrors.push('tab: ' + e.message)); tab.setDefaultTimeout(5000);
-      await tab.goto(`${facts.origin}/?topic=${here}`); await tab.locator('body[data-ready=true]').waitFor();
-      await tab.locator(`.shelf-dossier[data-id="${ids.one}"]`).click(); await tab.close();
-      d = await becomes(d => d.replicas.length === 1 && d.feed.includes(ids.one), 'brought back in another tab');
+      // The other client sends the restore without taking browser focus away from the open menu.
+      const restored = await control({ method: 'stack_act', sender: facts.actor, topic_id: here,
+        message_id: ids.one, kind: 'stack.aside', args: { through: null }, operation_id: here + '-remote-restore' });
+      assert.equal(restored.status, 'committed');
+      d = await becomes(d => d.replicas.length === 1, 'brought back by another client');
       assert.equal(await menuOpen(), 0, 'its menu went with it');
       assert.equal(await page.evaluate(() => document.activeElement?.closest('.shelf-dossier')?.dataset.id ?? document.activeElement?.tagName), ids.three, 'the keys went to the shelf');
+      // On the fresh page the restored dossier loads with the others above More.
+      await loadDocument(() => page.reload());
+      await becomes(d => d.feed.includes(ids.one), 'the restored dossier loads in the feed');
+      // Load the remaining projected dossier before testing the feed's local Archived disclosure.
+      await page.locator(`.shelf-dossier[data-id="${ids.three}"]`).click();
+      await becomes(d => d.feed.includes(ids.three) && d.ghosts === 0, 'the projected dossier loads when restored');
+      await archive(ids.three);
+      await becomes(d => d.replicas.length === 1 && d.ghosts === 0, 'third dossier re-archived from the loaded feed');
       await archive(ids.one); d = await becomes(d => d.replicas.length === 2 && d.ghosts === 0, 'archived again');
       await page.locator(`.shelf-dossier[data-id="${ids.three}"]`).focus(); seen.push('menu removed under the keys');
       // A double-click brings back the one replica pressed, not the next one closing up under the second click.
@@ -191,8 +252,7 @@ try {
       for (const [ghost, at] of [[aims.ghosts[0], aims.first], [aims.ghosts[1], aims.second]]) assert.ok(Math.abs(ghost.left - at.left) < 3 && Math.abs(ghost.top - at.top) < 3, 'each flight ends on its own replica: ' + JSON.stringify(aims));
       d = await becomes(d => d.replicas.length === 3 && d.ghosts === 0, 'both land');
       assert.deepEqual(d.replicas.map(r => r.id), [ids.one, ids.two, ids.three]); seen.push('two flights at once land on their own replicas');
-      // Where the rail is not beside the page, the shelf is not drawn: the feed keeps Archived (N) and the focus after
-      // Archive goes to More, as before the shelf. Back beside the page, the shelf is drawn again.
+      // Where the rail is not beside the page, the feed keeps Archived (N).
       const notBeside = async (why, enter, leave) => {
         await enter();
         d = await becomes(d => !d.shelfShown && d.more, `${why}: the feed keeps Archived (N)`);
@@ -205,17 +265,20 @@ try {
       await notBeside('a 1000px window', () => page.setViewportSize({ width: 1000, height: 900 }), () => page.setViewportSize({ width: 1280, height: 900 }));
       await notBeside('the Notebook docked', () => page.evaluate(() => document.body.classList.add('notebook-docked')), () => page.evaluate(() => document.body.classList.remove('notebook-docked')));
       await notBeside('the rail hidden', () => page.evaluate(() => { document.getElementById('things').hidden = true; }), () => page.evaluate(() => { document.getElementById('things').hidden = false; }));
-      // Archive at 1000px: no flight into the corner, the focus on More.
+      // Archive at 1000px without a visible shelf. The fixture's opening dossier stays in the feed.
       await page.locator(`.shelf-dossier[data-id="${ids.two}"]`).click(); await becomes(d => d.feed.includes(ids.two) && d.ghosts === 0, 'brought back to archive at 1000px');
-      await page.setViewportSize({ width: 1000, height: 900 }); await becomes(d => !d.shelfShown && d.more, 'at 1000px');
+      await page.setViewportSize({ width: 1000, height: 900 });
+      d = await becomes(d => !d.shelfShown && d.more, 'at 1000px');
+      const narrowNeighbor = d.feed.find(id => id !== ids.two);
+      assert.ok(narrowNeighbor);
       await page.evaluate(() => { window.flew = 0; new MutationObserver(r => { for (const x of r) for (const g of x.addedNodes) if (g.classList?.contains('shelf-ghost')) window.flew += 1; }).observe(document.body, { childList: true }); });
       await archive(ids.two);
-      d = await becomes(d => d.focusedMore, 'archived at 1000px: the focus on More');
+      d = await becomes(d => d.focusedTitle === narrowNeighbor, 'archived at 1000px: focus goes to the surviving title');
       assert.equal(await page.evaluate(() => window.flew), 0, 'nothing flies where the shelf is not drawn');
       // Opened at that width, Archived (N) stays out of the feed once the shelf is drawn beside it.
       await page.locator('#messages .stack-more').click(); await becomes(d => d.feed.includes(ids.one), 'opened at 1000px');
       await page.setViewportSize({ width: 1280, height: 900 });
-      d = await becomes(d => d.shelfShown && !d.feed.includes(ids.one) && !d.feed.includes(ids.two), 'widened: on the shelf alone, not in the feed too'); seen.push('rail not beside: Archived (N), focus on More, no flight');
+      d = await becomes(d => d.shelfShown && !d.feed.includes(ids.one) && !d.feed.includes(ids.two), 'widened: on the shelf alone, not in the feed too'); seen.push('rail not beside: Archived (N), focus on a surviving title, no flight');
       // The phone's Pipeline & pages sheet is the phone's, whatever the shelf holds.
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator('#things-open').click();
@@ -253,17 +316,40 @@ try {
         assert.equal(d.shelves <= 1, true, `one shelf in the rail after moving to ${to}, not ${d.shelves}`);
       }
       seen.push('one shelf across in-place moves');
+      const singleton = `shelf-${scheme}-singleton`;
+      await control({ method: 'navigation_topics', topics: [{ id: singleton, title: 'One open dossier' }] });
+      await loadDocument(() => page.goto(`${facts.origin}/?topic=${singleton}`));
+      d = await becomes(d => d.feed.length === 1, 'the singleton topic has only its opening dossier');
+      const last = d.feed[0];
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await becomes(d => d.feed.includes(last), 'one open dossier before Archive');
+        const receipt = page.waitForResponse(answer => new URL(answer.url()).pathname === '/api/command' &&
+          answer.request().postDataJSON()?.kind === 'stack.aside');
+        receipt.catch(() => {});
+        await page.locator(`${section(last)} .stack-frame-head .stack-name`).press('Meta+ArrowRight');
+        assert.equal((await (await receipt).json()).status, 'committed');
+        const heading = width === 390 ? '#open-dossiers-count' : '#things details[data-key="dossiers"] > summary';
+        await page.locator(`${heading}:focus`).waitFor();
+        await becomes(d => !d.feed.includes(last) && d.ghosts === 0, 'the last archive settles while the heading keeps focus');
+        await page.locator(`${heading}:focus`).waitFor();
+        await page.screenshot({ path: `${evidence}/${engine}-${width}-${scheme}-last-focus.png` });
+        await page.keyboard.press('Meta+z');
+        await becomes(d => d.feed.includes(last), 'Undo works from the Open dossiers heading');
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+      seen.push('last Archive and Undo from the wide heading and narrow count');
       // A topic longer than the page loads, with a dossier archived: Earlier messages still loads older messages.
-      await page.goto(`${facts.origin}/?topic=${long}`); await page.locator('body[data-ready=true]').waitFor();
+      await loadDocument(() => page.goto(`${facts.origin}/?topic=${long}`));
       d = await becomes(d => d.feed.includes(older.m33) && d.earlier, 'the long topic offers earlier messages');
       await archive(older.m33);
       d = await becomes(d => d.replicas.length === 1 && d.ghosts === 0, 'archived in the long topic');
-      assert.equal(d.earlier, true, 'with the shelf drawn, Earlier messages is still there'); seen.push('earlier messages beside the shelf');
+      assert.equal(d.earlier, true, 'with the shelf drawn, Show earlier dossiers is still there'); seen.push('earlier messages beside the shelf');
       await page.screenshot({ path: `${evidence}/${key}.png` });
       assert.deepEqual(await page.evaluate(() => window.roLoops), [], 'no ResizeObserver loop as the shelf turns on and off');
       assert.deepEqual(pageErrors, []);
     } catch (e) { error = e; await page.screenshot({ path: `${evidence}/${key}-failed.png` }).catch(() => {}); }
-    results.push({ key, seen, error: error ? String(error.stack ?? error) : null }); await context.close();
+    results.push({ key, seen, departureCancellations, error: error ? String(error.stack ?? error) : null }); await context.close();
   }
 } catch (e) { failure = String(e.stack ?? e); }
 finally {

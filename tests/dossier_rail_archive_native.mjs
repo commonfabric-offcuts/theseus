@@ -481,6 +481,28 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  if (mode === 'archive') {
+    const topic_id = 'only-dossier-popup';
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'One open dossier' }] });
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 860 }, colorScheme: 'dark', hasTouch: true, isMobile: true,
+    });
+    page.setDefaultTimeout(8500);
+    await page.goto(origin + '/?topic=' + topic_id);
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.locator('#open-dossiers-count').click();
+    const popup = page.locator('#open-dossiers-popup[open]');
+    const row = popup.locator('button[data-open-dossier]');
+    await row.waitFor();
+    await row.focus();
+    await swipe(page, row, true);
+    await popup.getByRole('button', { name: 'Undo ⌘Z', exact: true }).waitFor();
+    await popup.locator('h2:focus').waitFor();
+    await page.keyboard.press('Meta+z');
+    await row.waitFor();
+    assert.equal(await popup.locator('h2:focus').count(), 1, 'Undo keeps the popup heading focused');
+    await page.close();
+  }
   console.log(mode === 'race' ? 'Cross-tab star and unstar, confirmed focus, and Undo after a failed read passed.'
     : mode === 'keep' ? 'Keep band, toast, Undo, and feed focus passed.'
     : 'Rail archive, fresh positions, fold/refusal, replay, one Undo, and busy swipe retries passed.');
