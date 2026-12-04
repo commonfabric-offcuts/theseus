@@ -832,6 +832,8 @@ def main():
                                   "freshness": freshness, "agent": "fixture-notebook-agent" if freshness else None}
                         if request.get("runtime_evidence"):
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
+                    elif request["method"] == "people_directory_register_398":
+                        answer = store().register_actor("fixture-new-person", "human", "Fixture New Person")
                     elif reading785_runtime is not None and request["method"] == "reading_785_runtime":
                         answer = reading785_runtime.select(request["phase"])
                     elif request["method"] == "item_674_runtime":

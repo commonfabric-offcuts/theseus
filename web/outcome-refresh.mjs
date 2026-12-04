@@ -2,7 +2,7 @@
 // the repaint; these cursors confer no authority and persist nowhere.
 import { scopedChangesPage, supportsAdmission, readFailure } from './freshness.mjs';
 
-export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags']);
+export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors']);
 export function outcomeInvalidation(workspace, actor) {
   const dirty = new Set(), add = (...names) => names.forEach(name => dirty.add(name));
   for (const item of workspace) {
@@ -15,10 +15,11 @@ export function outcomeInvalidation(workspace, actor) {
     else if (kind === 'pipeline') add('pipeline', 'targets', 'topics', 'counts');
     else if (kind === 'hosted_seat') add('team');
     else if (kind.startsWith('tool_')) add('tools');
-    else for (const name of outcomeReads()) if (name !== 'outcomes') dirty.add(name); // Unknown keys reread local panels, not the global list.
+    else for (const name of outcomeReads()) if (name !== 'outcomes' && name !== 'actors') dirty.add(name); // Unknown keys reread local panels, not the global list.
   }
   for (const item of actor) {
     const kind = item.resource_kind;
+    if (kind === 'actors') add('actors');
     if (kind === 'workspace' || kind === 'participation') return outcomeReads();
     if (['waiting', 'delivery', 'mark'].includes(kind)) add('topics', 'standing', 'counts');
     if (kind === 'outcome_order') add('outcomes');
