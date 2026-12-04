@@ -442,7 +442,9 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
     measured = measured or {}
     known = sorted(minutes for name, minutes in measured.items() if '/' not in name)
     median = known[len(known) // 2] if known else 1.0
-    split = browser_parts.MODES & set(native) if browser_shards >= 12 else set()
+    # Scoped train admission uses the original whole-mode receipts. A full
+    # Checks run can divide the long modes and still prove every case.
+    split = browser_parts.MODES & set(native) if browser_shards >= 12 and scoped is None else set()
     assignments = [
         (name, part, measured.get(f'{name}/{part}', measured.get(name, median) / 2))
         for name in native if name in split for part in (1, 2)
