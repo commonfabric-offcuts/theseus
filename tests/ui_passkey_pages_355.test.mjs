@@ -67,7 +67,8 @@ test('sign-in explains an unavailable account-change lock before sending verific
   }, { locks: false });
   await turn();
   await f.click();
-  assert.match(f.nodes['passkey-error'].textContent, /can’t safely change accounts/);
+  assert.equal(f.nodes['passkey-error'].textContent,
+    'Sign-in didn’t start: this browser can’t change accounts safely right now. Try again, or open Theseus in another browser.');
   assert.deepEqual(f.moves, []);
   assert.ok(f.calls.every(({ path }) => path.endsWith('/options')));
 });

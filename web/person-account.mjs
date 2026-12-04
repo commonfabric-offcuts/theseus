@@ -1,5 +1,4 @@
 import { peopleSignInPage } from './session-renewal.mjs';
-import { peopleSessionUnavailable } from './people-session-change.mjs';
 
 export async function endPeopleSession(api, fetcher = (...args) => globalThis.fetch(...args), signal) {
   try {
@@ -36,7 +35,9 @@ export function personAccount(label, person, signOut) {
     try {
       await signOut();
     } catch (error) {
-      status.textContent = error.code === 'PEOPLE_SESSION_UNAVAILABLE' ? peopleSessionUnavailable : 'Sign out didn’t finish. Try again.';
+      status.textContent = error.code === 'PEOPLE_SESSION_UNAVAILABLE'
+        ? 'Sign out didn’t start: this browser can’t change accounts safely right now. Try again.'
+        : 'Sign out didn’t finish. Try again.';
       status.hidden = false;
     } finally {
       button.disabled = false;

@@ -10,9 +10,8 @@ export function safeDestination(value) {
 const notice = 'theseus-people-session-change';
 const pendingPrefix = notice + ':pending:';
 const pendingTime = 30_000;
-export const peopleSessionUnavailable = 'This browser can’t safely change accounts right now. Try again or open Theseus in another browser.';
 
-const changeUnavailable = () => Object.assign(new Error(peopleSessionUnavailable), { code: 'PEOPLE_SESSION_UNAVAILABLE' });
+const changeUnavailable = () => Object.assign(new Error('People session change unavailable.'), { code: 'PEOPLE_SESSION_UNAVAILABLE' });
 
 export function readPeopleSessionMarker(win) {
   try {

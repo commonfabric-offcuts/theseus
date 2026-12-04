@@ -122,6 +122,12 @@ try {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await page.locator('.person-account summary').click();
+    await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
+    const signOutRequests = requests.filter(url => url.endsWith('/api/auth/sign-out')).length;
+    await page.locator('#person-sign-out').click();
+    await page.getByText('Sign out didn’t start: this browser can’t change accounts safely right now. Try again.', { exact: true }).waitFor();
+    assert.equal(requests.filter(url => url.endsWith('/api/auth/sign-out')).length, signOutRequests);
+    await page.evaluate(() => { delete navigator.locks; });
     await page.locator('#person-sign-out').click();
     await page.getByRole('heading', {name: 'Sign in', exact: true}).waitFor();
     assert.equal((await alice.context.cookies()).some(cookie => cookie.name === cookieName), false);
@@ -139,7 +145,7 @@ try {
     await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
     const priorVerifications = requests.filter(url => url.endsWith('/api/auth/sign-in/verify')).length;
     await passkeyButton.tap();
-    await page.getByText('This browser can’t safely change accounts right now.', { exact: false }).waitFor();
+    await page.getByText('Sign-in didn’t start: this browser can’t change accounts safely right now.', { exact: false }).waitFor();
     assert.equal(requests.filter(url => url.endsWith('/api/auth/sign-in/verify')).length, priorVerifications);
     const evidence = process.env.AIM_RETURN_EVIDENCE;
     if (evidence) {
