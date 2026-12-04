@@ -136,10 +136,12 @@ reader, as in a dossier (item 648). It is the same act as Fold in
 the topic folds to its row. A starred or already folded message stays as it
 is. A drag on code or a table scrolling sideways scrolls it instead; vertical
 scrolls, left swipes and gestures in the writing fold nothing. The phone's
-finger crosses 80 pixels with at most 40 pixels vertically; a trackpad uses
+finger releases at least 80 pixels across and at most 40 pixels vertically; a trackpad uses
 the dossier's natural-scrolling direction and 80-pixel threshold, once per
 gesture. A gesture interrupted by another source opening acts on neither.
 The existing fold command owns optimistic display, refusal and recovery.
+The swipe recognizers report the current distance and threshold to their
+feedback, then whether the gesture was accepted when it ends.
 For a starred message, phone and trackpad swipes resist by up to 24 px and
 spring back in .32 seconds. The existing star pulses to 1.35× and back in
 .42 seconds. A quiet line under the header says “★ Starred, so it stays open”
