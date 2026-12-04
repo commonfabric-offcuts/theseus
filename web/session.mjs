@@ -106,17 +106,21 @@ export class EditorSession {
   sharedReplyFence() {
     const e = this.editor, images = currentImages(e);
     const visible = e.visibleReply;
+    const retiredDossierAttempt = item => e.sourceRef.kind === 'topic' &&
+      (item.status === 'refused' || e.isSetAside?.(item.id));
     const imageWork = visible
       ? imageBarrier(e) || this.uploads?.running?.size || images.some(image => !this.uploads?.pinned?.(image))
       : uploadWork(e) || images.some(image => !e.passiveImages || image.origin !== 'retained-ref' || image.bytes_ref || image.attempts.length);
     if (e.context.kind !== 'reply' || !e.draft.generation || (!visible && (!(e.draft.revision > 0) || e.dirty)) ||
         (visible ? e.sendConflict : e.conflict) || this.sends.size ||
         e.unavailable || this.recovery || imageWork || this.registered?.() === false ||
-        e.submissions.some(item => item.detached || item.status !== 'confirmed' && !(visible && replacedReply(item))) ||
+        e.submissions.some(item => item.detached || item.status !== 'confirmed' &&
+          !(visible && (replacedReply(item) || retiredDossierAttempt(item)))) ||
         this.attempts.some(entry => entry.detached || entry.receipt?.status !== 'committed' &&
           !(visible && (entry.envelope.kind === keepDiscarded ||
             entry.envelope.kind === 'draft.save' && !entry.receipt ||
-            ['REVISION_CONFLICT', 'REPLY_ALREADY_PREPARED'].includes(entry.receipt?.error?.code)))) ||
+            ['REVISION_CONFLICT', 'REPLY_ALREADY_PREPARED'].includes(entry.receipt?.error?.code) ||
+            e.submissions.some(item => item.id === entry.submissionId && retiredDossierAttempt(item))))) ||
         !['initial', 'complete'].includes(this.authority.continuity) || !['initial', 'complete'].includes(this.runtime.current.continuity) ||
         !same(authorityPair(this.authority), authorityPair(this.runtime.current))) return null;
     const snapshot = meaningfulSnapshot(this.snapshot());
@@ -135,8 +139,9 @@ export class EditorSession {
           receipt.operation_id !== submission.send_operation_id || receipt.result?.submission_id !== submission.id ||
           typeof receipt.result?.message_id !== 'string') return false;
       if (visible) {
+        const slot = e.sourceRef.kind === 'topic' ? receipt.result.next_draft?.id : submission.draft_id;
         if (!e.visibleReply || visible.previous !== old.reply_through || visible.through <= visible.previous ||
-            remote.id !== submission.draft_id || remote.generation === submission.draft_generation ||
+            remote.id !== slot || remote.generation === submission.draft_generation ||
             remote.revision <= submission.draft_revision) return false;
         const writing = [old, ...e.submissions.filter(item => replacedReply(item) &&
           item.snapshot.reply_through === visible.previous).map(item => item.snapshot)];
@@ -146,8 +151,14 @@ export class EditorSession {
           const pending = this.attempts.find(entry => entry.envelope.kind === keepDiscarded &&
             entry.envelope.args.submission_id === submission.id && same(entry.envelope.args.writing, words));
           const entry = pending ?? this.attempt(this.envelope(keepDiscarded, `discarded:${submission.id}:${this.id()}`, {},
-            { reply_through: visible.previous }, { submission_id: submission.id, writing: words }));
-          if ((await this.dispatch(entry))?.status !== 'committed' || !current() || !same(this.sharedReplyFence(), fence)) return false;
+            { reply_through: visible.replacedThrough ?? visible.previous }, { submission_id: submission.id, writing: words }));
+          const kept = await this.dispatch(entry);
+          if (!current() || !same(this.sharedReplyFence(), fence)) return false;
+          if (kept?.status !== 'committed') {
+            if (e.sourceRef.kind === 'topic' && !kept && entry.error?.retryable !== false)
+              throw Object.assign(Error('Draft history could not be confirmed. Your writing is kept.'), { retryable: true });
+            return false;
+          }
         }
       } else if (remote.id !== old.id || remote.generation === old.generation || !(remote.revision > old.revision) ||
           submission.draft_id !== old.id || submission.draft_generation !== old.generation ||
@@ -386,7 +397,7 @@ export class EditorSession {
       let accepted;
       if (entry.ticket) accepted = this.editor.acceptSave(entry.ticket, receipt, { bindDraft: false }) || receipt.status === 'rejected';
       else if (entry.envelope.kind === 'submission.prepare') accepted = this.editor.acceptPreparation(receipt, { bindDraft: false });
-      else accepted = this.editor.acceptSend(receipt);
+      else accepted = this.editor.acceptSend(receipt, { bindDraft: false });
       if (!accepted) {
         entry.error = { code: 'RECEIPT_MISMATCH', message: 'The historical answer does not match the retained attempt.', retryable: false };
         await this.persist(timing); return false;
@@ -509,7 +520,7 @@ export class EditorSession {
   save() {
     return this.enqueue(async () => {
       await this.persist();
-      if (this.recovery) return null;
+      if (this.recovery || this.editor.dossierSendPending) return null;
       const prior = this.unsettledSave();
       if (prior) await this.dispatch(prior);
       if (this.unsettledSave() || !this.editor.dirty) return null;
@@ -528,6 +539,7 @@ export class EditorSession {
       if (this.publicationHeld(previous.id)) throw Error('Finish reviewing the earlier reply before sending. Your writing is kept.');
       return this.sends.get(previous.id) ?? this.start(previous, options, true);
     }
+    if (this.editor.dossierSendPending) throw Error('Check the earlier send first. Your writing is kept.');
     const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
       replySource: options.replySource, replyArchiveConfirmed: options.replyArchiveConfirmed });
     item.authority = authorityPair(this.authority);
