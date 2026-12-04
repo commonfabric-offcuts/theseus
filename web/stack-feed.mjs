@@ -1,4 +1,4 @@
-import { wheelSwipe } from './message-fold-swipe.mjs';
+import { touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mjs';
 import { checkedView } from './freshness.mjs';
 import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
@@ -228,25 +228,12 @@ export class StackFeed {
     // A message swiped to the right on a phone folds to its row, and its row
     // swiped to the left unfolds it; a drag on something that scrolls
     // sideways scrolls it instead. Native selection handles keep their drag.
-    list.addEventListener('touchstart', event => {
-      const touch = event.touches?.length === 1 ? event.touches[0] : null;
-      this.swipe?.drag?.end();
-      this.swipe = touch && doc.getSelection()?.isCollapsed !== false && !scrollsSideways(event.target, list) ? {
-        id: touch.identifier, x: touch.clientX, y: touch.clientY, target: event.target, drag: this.starredDragAt(event.target),
-      } : null;
-    }, { passive: true });
-    list.addEventListener('touchmove', event => {
-      const start = this.swipe;
-      if (!start?.drag) return;
-      const touch = [...event.touches].find(each => each.identifier === start.id);
-      if (event.touches.length !== 1 || !touch || Math.abs(touch.clientY - start.y) > 40 || doc.getSelection()?.isCollapsed === false) {
-        start.drag.end(); start.drag = null; return;
-      }
-      const across = touch.clientX - start.x;
-      start.drag.move(across > Math.abs(touch.clientY - start.y) ? across : 0);
-    }, { passive: true });
-    list.addEventListener('touchcancel', () => { this.swipe?.drag?.end(); this.swipe = null; }, { passive: true });
-    list.addEventListener('touchend', event => this.swiped(event), { passive: false });
+    this.cancelSwipe = touchSwipe(list, target => {
+      if (scrollsSideways(target, list)) return null;
+      const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
+      act.drag = this.starredDragAt(target);
+      return act;
+    });
     // Two fingers across a laptop's trackpad do the same. Not passive: while a
     // swipe over a message goes across, the page keeps it from the browser,
     // which would otherwise go back or forward a page.
@@ -677,7 +664,7 @@ export class StackFeed {
   // the reader does next, and what it says lands on the page it left
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
-    this.gone = true; this.starredFoldFeedback?.clear(); this.swipe?.drag?.end();
+    this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     this.shelf?.leave(); if (!this.doubts.size) this.deafen();
   }
   // Hearing each time Theseus answers anything (api.mjs heard), at most once.
@@ -1552,16 +1539,6 @@ export class StackFeed {
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
     if (!gesture.item) return this.refuseFold('Nothing to fold here');
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
-  }
-  swiped(event) {
-    const start = this.swipe;
-    this.swipe = null;
-    start?.drag?.end();
-    const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === start?.id);
-    const across = touch && start ? touch.clientX - start.x : 0;
-    if (!start || this.doc.getSelection()?.isCollapsed === false || Math.abs(across) < 80 || Math.abs(touch.clientY - start.y) > 40) return;
-    event.preventDefault();
-    this.swipeAct(start.target, across > 0, event.altKey);
   }
   // Feed and Reader share the wheel burst. The action still belongs to
   // the surface and target where the gesture began.

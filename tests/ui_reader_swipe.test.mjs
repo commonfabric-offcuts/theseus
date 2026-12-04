@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Reader } from '../web/reader.mjs';
+import { StackFeed } from '../web/stack-feed.mjs';
 
-function setup(t) {
+function setup(t, feedFeedback = null) {
   const previous = globalThis.window;
   globalThis.window = { getSelection: () => ({ isCollapsed: true }) };
   t.after(() => { globalThis.window = previous; });
   const events = new Map(), calls = [];
   const doc = Object.assign(new EventTarget(), {
+    getSelection: () => window.getSelection(),
     defaultView: { innerHeight: 568, getComputedStyle: at => ({ overflowX: at.overflowX ?? 'visible' }) },
     addEventListener() { assert.fail('the wheel observer must outlive the page run'); },
   });
@@ -17,7 +19,14 @@ function setup(t) {
   const source = { source_ref: { kind: 'message', id: 'm1' } };
   const r = { dialog: { open: true }, source, presentation: {}, sourceBody: surface, callbacks: { foldMessage: s => calls.push(s) } };
   assert.equal(typeof Reader.prototype.bindSwipe, 'function', 'item 648: the Reader binds native swipe events');
-  Reader.prototype.bindSwipe.call(r);
+  if (feedFeedback) {
+    doc.createElement = () => ({ setAttribute() {} });
+    doc.body = { append() {} };
+    const feed = new StackFeed({ list: surface, doc });
+    feed.starredDragAt = () => feedFeedback;
+    feed.swipeAct = (target, folds) => calls.push({ target, folds });
+    t.after(() => feed.deafen());
+  } else Reader.prototype.bindSwipe.call(r);
   let stamp = 0;
   const fire = (name, data = {}, onSurface = true) => {
     stamp += 20;
@@ -44,6 +53,64 @@ test('item 648: a right finger swipe and a natural trackpad swipe fold once, mom
   f.wheel(-40); f.wheel(-100); f.wheel(200);
   assert.deepEqual(f.calls, [f.r.source]);
   f.gap(); f.wheel(-100); assert.equal(f.calls.length, 2);
+});
+
+test('319 drag feedback tracks the threshold and closes once on release, cancellation, or wheel commit', t => {
+  const f = setup(t), feedback = [];
+  f.r.callbacks.starredFoldDrag = () => ({
+    move: (distance, ready) => feedback.push(['move', distance, ready]),
+    stopPreview: () => feedback.push(['stop preview']),
+    end: accepted => feedback.push(['end', accepted]),
+  });
+  const touchAt = x => ({ identifier: 1, clientX: x, clientY: 50 });
+  const start = () => f.fire('touchstart', { touches: [touchAt(20)] });
+  const move = x => f.fire('touchmove', { touches: [touchAt(x)] });
+  const release = x => f.fire('touchend', { changedTouches: [touchAt(x)] });
+
+  start(); move(75); release(75);
+  assert.deepEqual(feedback.splice(0), [['move', 55, false], ['end', false]]);
+  assert.equal(f.calls.length, 0);
+  start(); move(100);
+  assert.equal(f.calls.length, 0);
+  release(100);
+  assert.deepEqual(feedback.splice(0), [['move', 80, true], ['end', true]]);
+  assert.equal(f.calls.length, 1);
+
+  start(); move(65); f.fire('touchcancel'); release(120);
+  assert.deepEqual(feedback.splice(0), [['move', 45, false], ['end', false]]);
+  assert.equal(f.calls.length, 1);
+  start(); move(65);
+  f.fire('touchmove', { touches: [{ ...touchAt(65), clientY: 100 }] });
+  assert.deepEqual(feedback, [['move', 45, false], ['stop preview']]);
+  move(100); release(100);
+  assert.deepEqual(feedback.splice(0), [['move', 45, false], ['stop preview'], ['end', true]]);
+  assert.equal(f.calls.length, 2);
+  f.wheel(-42); f.wheel(-38); f.wheel(-90); f.gap(); f.wheel(8, 30);
+  assert.deepEqual(feedback, [['move', 42, false], ['move', 80, true], ['end', true]]);
+  assert.equal(f.calls.length, 3);
+});
+
+test('319 feed touch drift stops the preview and still reports the accepted release', t => {
+  const seen = [];
+  const f = setup(t, { move: (distance, ready) => seen.push(['move', distance, ready]),
+    stopPreview: () => seen.push(['stop preview']), end: accepted => seen.push(['end', accepted]) });
+  const at = (clientX, clientY) => ({ identifier: 1, clientX, clientY });
+  const drift = () => {
+    f.fire('touchstart', { touches: [at(20, 50)] });
+    f.fire('touchmove', { touches: [at(65, 50)] });
+    f.fire('touchmove', { touches: [at(65, 100)] });
+    f.fire('touchmove', { touches: [at(100, 50)] });
+  };
+  drift();
+  assert.deepEqual(seen, [['move', 45, false], ['stop preview']]);
+  assert.equal(f.fire('touchend', { changedTouches: [at(100, 50)] }), true);
+  assert.deepEqual(seen.splice(0), [['move', 45, false], ['stop preview'], ['end', true]]);
+  assert.deepEqual(f.calls, [{ target: f.target, folds: true }]);
+  drift();
+  f.fire('touchcancel');
+  assert.equal(f.fire('touchend', { changedTouches: [at(100, 50)] }), false);
+  assert.deepEqual(seen, [['move', 45, false], ['stop preview'], ['end', false]]);
+  assert.equal(f.calls.length, 1);
 });
 
 test('215 a consumed wheel stream crosses the rail and keeps the existing 250 ms boundary', t => {
