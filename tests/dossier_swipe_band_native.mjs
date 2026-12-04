@@ -112,10 +112,39 @@ try {
     assert.deepEqual(lateReturn, { cancelled: true, count: 1, ready: true, translate: '104px' },
       'a superseded return completing late cannot clear the new band');
     assert.equal(await band.count(), 0);
+
+    await setTimeout(260);
+    const lateTouch = await row.evaluate(async node => {
+      const { dossierSwipeBand } = await import('/dossier-swipe-band.mjs');
+      const { touchSwipe } = await import('/message-fold-swipe.mjs');
+      const box = node.closest('.open-dossiers-list');
+      let touchActions = 0;
+      touchSwipe(box, () => Object.assign(() => { touchActions++; }, { drag: dossierSwipeBand(node) }));
+      const touch = (type, clientX, clientY) => {
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperty(event, 'touches', { value: [{ identifier: 1, clientX, clientY }] });
+        node.dispatchEvent(event);
+      };
+      const state = () => ({ bands: node.parentElement.querySelectorAll('.dossier-swipe-band[data-ready]').length,
+        marker: node.parentElement.hasAttribute('data-swipe-band'), translate: node.style.translate });
+      touch('touchstart', 20, 50);
+      touch('touchmove', 84, 50);
+      touch('touchmove', 84, 100);
+      node.dispatchEvent(new WheelEvent('wheel', { deltaX: -104, bubbles: true, cancelable: true }));
+      const caught = state();
+      touch('touchcancel', 84, 100);
+      const afterCancel = state();
+      box.release();
+      return { caught, afterCancel, touchActions };
+    });
+    const caught = { bands: 1, marker: true, translate: '104px' };
+    assert.deepEqual(lateTouch, { caught, afterCancel: caught, touchActions: 0 },
+      'the old touch terminal cannot clear a caught wheel preview');
+    await row.waitFor({ state: 'hidden' });
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log('Archive band threshold, cancellation, late return, plain fold, and refusal focus passed.');
+  console.log('Archive band threshold, overlapping cancellation, late return, plain fold, and refusal focus passed.');
 } finally {
   await browser?.close();
   fixture.stdin.end();
