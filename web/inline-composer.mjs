@@ -768,7 +768,7 @@ export class InlineComposer {
       if (archive === null || !this.admits(p, editor)) return;
       editor.edit(sending(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(this.cardReply && p.source?.whisper) }));
       const draft = editor.draft, sent = this.callbacks.send(editor, p, archive);
-      if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus(); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
+      if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion,
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };

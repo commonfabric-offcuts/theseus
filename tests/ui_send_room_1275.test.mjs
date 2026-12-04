@@ -154,3 +154,9 @@ test('1275 zero-delta default pending keeper does not issue a scroll',()=>{
   const f=fixture();keepPendingSendPlace(f.list,()=>{}, {scroll:()=>assert.fail('zero delta cannot scroll')});
   assert.equal(f.scrolls.length,0);assert.equal(f.doc.activeElement,f.card);
 });
+
+test('413 a focused submission outside the viewport does not own placement compensation',()=>{
+  const f=fixture({cardTop:1600,height:3000});
+  keepPendingSendPlace(f.list,()=>{f.move(-100);f.doc.activeElement=f.doc.body;});
+  assert.equal(f.doc.activeElement,f.card);assert.deepEqual(f.scrolls,[]);
+});

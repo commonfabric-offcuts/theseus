@@ -17,6 +17,7 @@ const fixture = t => {
       nextElementSibling:{get(){const children=this.parent?.children??[];return children[children.indexOf(this)+1]??null;}},
       previousElementSibling:{get(){const children=this.parent?.children??[];return children[children.indexOf(this)-1]??null;}},firstElementChild:{get(){return this.children.find(c=>typeof c==='object')??null;}},lastElementChild:{get(){return this.children.filter(c=>typeof c==='object').at(-1)??null;}}});
     n.getClientRects=()=>n.hidden?[]:[{top:40,bottom:80}];
+    n.getBoundingClientRect=()=>({top:40,bottom:80});
     n.contains=other=>n===other||[...n.descendants()].includes(other);
     n.after=(...nodes)=>{for(const node of nodes)n.parent.insertBefore(node,n.nextElementSibling);};
     n.before=node=>n.parent.insertBefore(node,n);
@@ -182,14 +183,16 @@ test('1249 access retirement disposes local visuals without erasing submission o
   assert.deepEqual(f.item,before);assert.equal(f.editor.draft.body,'later B');
 });
 
-test('1249 a canonical page arriving before its receipt reconciles at the local position without a duplicate',t=>{
+test('413 receipt of an already placed card transfers focus without moving the card or viewport',t=>{
   const f=fixture(t);f.paint();const local=f.card();local.focus();
-  const message=confirm(f),canonical=f.doc.createElement('div');canonical.dataset.id=message.id;canonical.className='message-card';f.host.prepend(canonical);
-  let top=100,scrolls=[];assert.ok(pending.reconcilePlacedSend);
+  const message=confirm(f),canonical=f.doc.createElement('div'),between=f.doc.createElement('div');
+  canonical.dataset.id=message.id;canonical.className='message-card';f.host.prepend(canonical,between);
+  let top=100,scrolls=[];
+  canonical.focus=options=>{assert.deepEqual(options,{preventScroll:true});f.doc.activeElement=canonical;};
   pending.keepPendingSendPlace(f.host,()=>{const result=pending.reconcilePlacedSend(f.host,[f.editor],message,canonical,{topicId:'t'});top=120;return result;},
     {top:()=>top,scroll:delta=>scrolls.push(delta)});
-  assert.equal(f.host.children.length,1);assert.equal(f.host.children[0],canonical);assert.equal(f.doc.activeElement,canonical);assert.deepEqual(scrolls,[20]);
-  f.paint({placed:()=>true});assert.equal(f.host.children.length,1);
+  assert.deepEqual(f.host.children,[canonical,between]);assert.equal(f.doc.activeElement,canonical);assert.deepEqual(scrolls,[]);
+  f.paint({placed:()=>true});assert.deepEqual(f.host.children,[canonical,between]);
 });
 
 test('1249 retained image preview checks frozen operation binding before and after an asynchronous read',async()=>{

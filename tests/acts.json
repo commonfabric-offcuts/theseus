@@ -2865,8 +2865,8 @@
    "break": [
     [
      "web/stack-feed.mjs",
-     "    for (const item of mine) this.state.kept.add(item.id);\n    this.arrange();\n",
-     "    for (const item of mine) this.state.kept.add(item.id);\n    queueMicrotask(() => this.arrange());\n"
+     "    for (const item of mine) this.state.kept.add(item.id);\n    this.arrange(reading);\n",
+     "    for (const item of mine) this.state.kept.add(item.id);\n    queueMicrotask(() => this.arrange(reading));\n"
     ]
    ],
    "check": {
@@ -2955,8 +2955,8 @@
    "break": [
     [
      "web/stack-feed.mjs",
-     "    for (const item of mine) this.state.kept.add(item.id);\n    this.arrange();",
-     "    this.arrange();\n    for (const item of mine) this.state.kept.add(item.id);"
+     "    for (const item of mine) this.state.kept.add(item.id);\n    this.arrange(reading);",
+     "    this.arrange(reading);\n    for (const item of mine) this.state.kept.add(item.id);"
     ]
    ],
    "check": {

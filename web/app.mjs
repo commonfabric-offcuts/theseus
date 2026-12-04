@@ -135,7 +135,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
@@ -555,17 +555,22 @@ function pendingSendTarget(ref) {
   // stackFor includes folded/earlier/source heads absent from messageEntries.
   return section?.isConnected ? section.querySelector(':scope > .stack-replies') : null;
 }
-function focusPendingSend(item) {
+function focusPendingSend(item, current = () => true, fallback = null) {
+  if (!current()) return;
   const canonical = item.status === 'confirmed' && messageEntries.get(item.receipt?.result?.message_id);
-  const card = pendingSendCard(item.id) ?? (canonical ? cardIn(canonical) : null);
-  if (card) { card.tabIndex = -1; card.scrollIntoView({ block: 'nearest', behavior: 'instant' }); card.focus({ preventScroll: true }); }
+  const pending = pendingSendCard(item.id);
+  const card = pending ?? (canonical && !canonical.hidden ? cardIn(canonical) : null);
+  const target = card?.getClientRects().length ? card : fallback?.getClientRects().length ? fallback
+    : document.activeElement === document.body ? $('main') : null;
+  const active = document.activeElement;
+  if (target?.isConnected && !(target.contains(active) && active?.getClientRects().length)) target.focus({ preventScroll: true });
 }
 async function handoffReaderSend(p, editor, item, current, owns) {
   const access = listAccessEpoch, destination = topic;
   const available = () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending() &&
     topic === destination && listAccessEpoch === access && !item.detached && !editor.unavailable && !editor.conflict && !editor.authorityRecovery &&
     item.authority?.authority_id === registry.runtime.current.authority_id && item.authority?.authority_epoch === registry.runtime.current.authority_epoch;
-  if (!current() || !available() || !pendingSendCard(item.id)) return false;
+  if (!current() || !available() || !pendingSendCard(item.id)?.getClientRects().length) return false;
   // close keeps both registered editors locally; its predicate fences input
   // and Reader state that could change during that keep. No command is awaited.
   const finish = cardReplies?.trackReaderHandoff(p, editor, item);
@@ -585,9 +590,9 @@ function paintSubmittedWriting() {
   if (current()) for (const editor of editors) for (const item of editor.submissions ?? []) {
     const id = item.status === 'confirmed' ? item.receipt?.result?.message_id : null;
     const canonical = id && messageEntries.get(id), message = id && views.messages.get(id);
-    if (canonical && message && pendingSendCard(item.id)) keepPendingSendPlace($('messages'),
+    if (canonical?.isConnected && message && drawn($('messages'), id) && pendingSendCard(item.id)) keepListAnchor(
       () => reconcilePlacedSend($('messages'), editors, message, canonical, { topicId: topic.id, authority: registry.runtime.current, current }),
-      { current, restore: restorePendingSendPlace });
+      null, { incoming: true });
   }
   keepPendingSendPlace($('messages'), () => paintPendingSends($('messages'), editors, {
     topicId: topic.id,
@@ -615,7 +620,9 @@ function paintSubmittedWriting() {
         if (source) cardReplies?.open(item.sourceRef.id, source).catch(error => status(error));
       }
     },
-  }), { current, restore: restorePendingSendPlace });
+  }), { current, restore: (card, top) => {
+    if (!anchorDepth) restorePendingSendPlace(card, top);
+  } });
   if (current()) for (const editor of editors) for (const item of editor.submissions ?? []) {
     if (pendingSendCard(item.id)?.isConnected) timingCall(registry.sessionFor?.(editor)?.timingFor?.(item), 'endpoint', 'send_pending_dom');
   }
@@ -649,15 +656,13 @@ function placeSubmittedWriting(editor, item) {
       views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor });
     }
     if (current()) {
-      const pending = pendingSendCard(item.id);
-      if (pending && document.activeElement === pending) {
-        const card = landOn(id, { full: true });
-        card?.focus({ preventScroll: true });
-      }
       paintSubmittedWriting();
-      if (messageEntries.get(id)?.isConnected) timingCall(timing, 'endpoint', 'send_canonical_dom');
+      if (messageEntries.get(id)?.isConnected && drawn($('messages'), id)) {
+        timingCall(timing, 'endpoint', 'send_canonical_dom');
+        return true;
+      }
     }
-    return current() && Boolean(messageEntries.get(id)?.isConnected);
+    return false;
   })().catch(() => false);
   submittedPlacements.set(item.id, task);
   task.then(placed => {
@@ -1340,13 +1345,13 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // More keeps its existing landing rule. A card no longer drawn hands the hold
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
-let savedDossierHold = null, readingGesture = 0;
+let savedDossierHold = null, listEndHold = null, readingGesture = 0;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-  document.addEventListener(kind, () => { readingGesture++; savedDossierHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
+  document.addEventListener(kind, () => { readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
 }
 function actedListCard(mark) {
   if (!mark || mark.list !== $('messages') || mark.views !== views) return null;
@@ -1359,12 +1364,12 @@ function actedListCard(mark) {
     .find(node => node.getClientRects().length) : card.getClientRects().length ? card : entry;
   return node?.getClientRects().length && node.getBoundingClientRect().height > 0 ? { entry, node, mark } : null;
 }
-function captureListAnchor() {
+function captureListAnchor({ closingWriting = false, reading = null } = {}) {
   const at = document.activeElement, list = $('messages');
-  const writing = inline?.root.contains(at) && registry.isCurrent(registry.inline);
-  const field = !writing && $('main').contains(at) && typingField(at) && inView(at);
+  const writing = !closingWriting && inline?.root.contains(at) && registry.isCurrent(registry.inline) && inView(inline.field);
+  const field = !closingWriting && !writing && $('main').contains(at) && typingField(at) && inView(at);
   const acted = !writing && !field ? actedListCard(listActAnchor) : null;
-  const first = writing || field || acted ? null : firstInView();
+  const first = writing || field || acted ? null : reading ?? firstInView();
   const loading = first?.dataset.line === 'older';
   const anchor = writing ? inline.field : field ? at : acted ? acted.node : loading ? list : first;
   const control = anchor === list && (first?.dataset.line === 'older') ? first : null;
@@ -1413,9 +1418,9 @@ function recordListArrivals(saved, revised = []) {
 // Record geometry in document coordinates: scrolling is a separate owner.
 function arrivalLayout(saved) {
   const nodes = [saved.list, ...entries(saved.list)];
-  return new Map(nodes.map(node => {
+  return new Map(nodes.flatMap(node => {
     const box = node.getBoundingClientRect();
-    return [node, { top: box.top + window.scrollY, left: box.left, width: box.width, height: box.height }];
+    return box.height > 0 ? [[node, { top: box.top + window.scrollY, left: box.left, width: box.width, height: box.height }]] : [];
   }));
 }
 function releaseRetiredAnchorReferences(saved) {
@@ -1443,6 +1448,11 @@ function retainArrivalAnchor(saved, anchor = saved.anchor) {
   saved.arrivalLayout = arrivalLayout(saved);
   anchorHold = saved;
 }
+function currentArrival(entry, item) {
+  const current = views.messages.get(item.id);
+  return current && current.topic_id === item.topic_id && revisionOf(current) === revisionOf(item) &&
+    current.removal?.kind === item.removal?.kind && messageEntries.get(item.id) === entry;
+}
 // A size notification is evidence only when the recorded arrivals' own height
 // explains every displaced card and the list. No residual page layout is held.
 function arrivalLayoutChanged(saved) {
@@ -1450,24 +1460,29 @@ function arrivalLayoutChanged(saved) {
   const before = saved.arrivalLayout, after = arrivalLayout(saved), growth = new Map();
   if (!before || before.size !== after.size) return null;
   for (const [entry, item] of saved.arrivalOwners) {
-    if (views.messages.get(item.id) !== item || messageEntries.get(item.id) !== entry ||
+    if (!currentArrival(entry, item) ||
         !entry.isConnected || !drawn(saved.list, item.id) || !before.has(entry) || !after.has(entry)) return null;
     growth.set(entry, after.get(entry).height - before.get(entry).height);
   }
+  const total = [...growth.values()].reduce((sum, height) => sum + height, 0);
+  let shift = 0;
   for (const [node, old] of before) {
     const box = after.get(node);
     if (!box || box.left !== old.left || box.width !== old.width) return null;
-    const height = node === saved.list ? [...growth.values()].reduce((sum, n) => sum + n, 0) : growth.get(node) ?? 0;
-    const shift = node === saved.list ? 0 : [...growth].reduce((sum, [entry, n]) => sum +
-      (entry !== node && (entry.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) ? n : 0), 0);
+    const height = node === saved.list ? total : growth.get(node) ?? 0;
     if (box.height - old.height !== height || box.top - old.top !== shift) return null;
+    if (node !== saved.list) shift += height;
   }
   return [...growth.values()].some(n => n !== 0);
 }
-function restoreListAnchor(saved) {
+function restoreListAnchor(saved, { painted = false } = {}) {
   if (!saved || retired || !saved.list.isConnected || saved.list.hidden) return;
   // An arrival restoration may not reverse a scroll made since its capture.
-  if (saved.arrivals?.size && saved.y !== window.scrollY) { anchorHold = null; return; }
+  if (saved.arrivals?.size && saved.y !== window.scrollY) {
+    const end = Math.max(0, document.documentElement.scrollHeight - innerHeight);
+    const clampedByPaint = painted && end < saved.y && Math.abs(end - window.scrollY) <= 1;
+    if (!clampedByPaint) { anchorHold = null; return; }
+  }
   const { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, acted } = saved;
   const landing = saved.dossierLanding;
   const section = landing && landing === savedDossierHold && landing.serial === landingSerial && dossierSection(landing.root);
@@ -1485,7 +1500,18 @@ function restoreListAnchor(saved) {
       : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined;
     const top = section ? landing.offset : line ? line.top : tops.get(anchor);
     const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct), Boolean(section));
-    if (!section || Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
+    if (Math.abs(delta) > (section ? 1 : 0)) {
+      const y = window.scrollY, wanted = y + delta;
+      // A whole-pixel scroll port can truncate fractional deltas. Round to
+      // the nearest available pixel so consecutive paints do not add drift.
+      const requested = Number.isInteger(y) ? Math.round(wanted) : wanted;
+      if (requested !== y) window.scrollBy({ top: requested - y, behavior: 'instant' });
+      // A bounded feed can add its next gap control after the message paint.
+      // Reuse the same reading position if that paint restores scroll range.
+      if (saved.retryEnd && !section && hold === anchor && wanted - window.scrollY > 1) {
+        listEndHold = { anchor, views, y: window.scrollY, top: tops.get(anchor), point: line, gesture: readingGesture };
+      }
+    }
     if (section) landing.y = window.scrollY;
     retainArrivalAnchor(saved, section || anchor);
   } else if (anchorHold === saved) anchorHold = null;
@@ -1497,7 +1523,7 @@ function restoreListAnchor(saved) {
   }
 }
 function rememberListAnchor(landing = false) {
-  if (landing) anchorHold = null;
+  if (landing) { anchorHold = null; listEndHold = null; }
   if (retired || !$('messages')?.isConnected) return;
   paintNewAbove();
   anchorWatch?.observe();
@@ -1543,7 +1569,7 @@ function releaseTopArrivals(absorb = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
-function keepListAnchor(paint, act = null, revised = []) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false } = {}) {
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const paintHeld = () => {
     if (act) {
@@ -1558,11 +1584,30 @@ function keepListAnchor(paint, act = null, revised = []) {
     }
 
     // Nested stack arrangements belong to the same repaint and the same hold.
-    if (anchorDepth || anchorActing && !act) return paint();
+    if (anchorDepth || anchorActing && !act && !incoming) return paint();
     // Each paint captures its own list and arrival identities. A saved
     // dossier replaces only the element and position used for restoration.
+    if (anchorHold) {
+      const changed = arrivalLayoutChanged(anchorHold);
+      if (changed) restoreListAnchor(anchorHold);
+      else if (changed === null) anchorHold = null;
+    }
+    const previous = anchorHold;
     anchorHold = null;
-    const saved = captureListAnchor();
+    const olderAnchor = previous?.anchor;
+    const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
+      drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
+    const saved = captureListAnchor({ closingWriting, reading });
+    if ((incoming || closingWriting) && saved.y > 0) saved.baseline = true;
+    const end = listEndHold;
+    listEndHold = null;
+    saved.retryEnd = incoming;
+    if (!act && end && end.anchor === saved.anchor && end.views === views && end.y === saved.y && end.gesture === readingGesture) {
+      saved.tops.set(end.anchor, end.top);
+      saved.point = end.point;
+      saved.baseline = true;
+      saved.retryEnd = true;
+    }
     const landing = act ? null : savedDossierHold;
     if (landing) {
       if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
@@ -1574,15 +1619,22 @@ function keepListAnchor(paint, act = null, revised = []) {
     finally {
       recordListArrivals(saved, revised);
       if (saved.arrivals?.size) holdTopArrivals(saved);
-      anchorDepth--; restoreListAnchor(saved); rememberListAnchor();
+      for (const [entry, item] of previous?.arrivalOwners ?? []) {
+        if (currentArrival(entry, item) && !saved.arrivals?.has(entry)) {
+          saved.arrivals ??= new Map();
+          saved.arrivals.set(entry, item);
+        }
+      }
+      anchorDepth--; restoreListAnchor(saved, { painted: true });
+      rememberListAnchor();
     }
   };
   // A local submission may be the visible reading owner while it is absent
   // from canonical selectors. Nested paints and deliberate acts keep theirs.
-  return !act && !anchorDepth && !anchorActing ? keepPendingSendPlace(list, paintHeld, {
+  return !act && !anchorDepth && (!anchorActing || incoming) ? keepPendingSendPlace(list, paintHeld, {
     current: () => Boolean(registry && views && !registry.disposed && !retired && !topicUnavailable &&
       !authorityReviewPending() && views === sourceViews && listAccessEpoch === access),
-    restore: restorePendingSendPlace,
+    restore: restorePendingSendPlace, keepPageAnchor: true,
   }) : paintHeld();
 }
 function paintNewAbove() {
@@ -1631,9 +1683,9 @@ function watchListAnchor() {
   anchorWatch?.stop();
   const list = $('messages'), main = $('main'), observed = new Set();
   const settle = () => {
-    if (retired || anchorDepth) return;
+    if (retired || anchorDepth || anchorActing) return;
     const saved = anchorHold;
-    const changed = saved && !anchorActing && saved.y === window.scrollY ? arrivalLayoutChanged(saved) : null;
+    const changed = saved ? arrivalLayoutChanged(saved) : null;
     if (changed) restoreListAnchor(saved);
     else if (changed === null) anchorHold = null;
     rememberListAnchor();
@@ -1644,19 +1696,17 @@ function watchListAnchor() {
     for (const node of observed) if (!wanted.has(node)) { sizes.unobserve(node); observed.delete(node); }
     for (const node of wanted) if (!observed.has(node)) { sizes.observe(node); observed.add(node); }
   };
-  // This broad observer can INVALIDATE ownership, never create it. Mutation
-  // outside the actual arrival entries includes sheet/Reader/composer layout.
-  const mutations = new MutationObserver((records = []) => {
-    if (records.some(record => record.type === 'attributes' && ['class', 'style'].includes(record.attributeName) ||
-      ![...(anchorHold?.arrivalOwners?.keys() ?? [])].some(entry => entry.contains(record.target)))) anchorHold = null;
-    settle();
-  });
+  // A mutation alone says nothing about position. Focus styling and the
+  // arrival paint itself can produce records without changing geometry.
+  const mutations = new MutationObserver(settle);
   mutations.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   const scrolled = event => {
     if (anchorDepth) return;
     // Own compensation's delayed event already has the saved y. Any changed
     // page offset or nested scroller invalidates; a scroll handler never restores.
-    if (anchorHold?.y !== window.scrollY || event?.target && event.target !== document && event.target !== window) anchorHold = null;
+    const nested = event?.target && event.target !== document && event.target !== window;
+    if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
+    if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
     if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
     rememberListAnchor();
   };
@@ -1664,15 +1714,14 @@ function watchListAnchor() {
   // A frame callback also covers handlers that stop the event's bubbling.
   let actionFrame = 0;
   const acted = () => {
-    anchorHold = null;
     anchorActing = true;
     // This owner only records the action frame. Each deliberate destination
     // releases its arrivals itself; writing and card acts keep them hidden.
     if (!actionFrame) actionFrame = requestAnimationFrame(() => {
-      actionFrame = 0; anchorActing = false; rememberListAnchor();
+      actionFrame = 0; anchorActing = false; settle();
     });
   };
-  const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend', 'focusin'];
+  const acts = ['pointerdown', 'click', 'keydown', 'input', 'wheel', 'touchstart', 'touchmove', 'touchend'];
   for (const kind of acts) document.addEventListener(kind, acted, true);
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
@@ -1681,7 +1730,7 @@ function watchListAnchor() {
     roomy?.(); roomy = null;
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
-    anchorActing = false; anchorHold = null;
+    anchorActing = false; anchorHold = null; listEndHold = null;
     for (const kind of acts) document.removeEventListener(kind, acted, true);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', acted);
     main.removeEventListener('scroll', scrolled, true);
@@ -1796,7 +1845,7 @@ function paintViews(kind, reactionId = null) {
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
-    keepListAnchor(() => repaintEdited(revised, edits), null, revised); return;
+    keepListAnchor(() => repaintEdited(revised, edits), null, { revised, incoming: true }); return;
   }
   // The person's own note or saved reply on a message, saved, emptied or sent here or elsewhere: its card's marks (item 127).
   if (kind === 'yours') { keepListAnchor(() => repaintYours(views.takeYours())); return; }
@@ -1804,23 +1853,27 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'line') { keepListAnchor(placeLine); return; }
   if (kind === 'topic') {
     if (authorityReviewPending()) return;
-    topicUnavailable = false;
-    topic = views.topic;
-    if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
-      questionStates.archived = Boolean(topic.archived);
-      freshness?.invalidate('acts', 0, true);
-    }
-    shell.topicChanged();
-    // The panel paints the header with the newest topic it has seen.
-    if (topicState) topicState.paint(topic, views.participants); else paintHeader(topic);
-    if (registry.inline) { registry.inline.topic = structuredClone(topic); inline.$('destination').textContent = `To ${topic.title}`; }
-    topicRail?.updateCurrent(topic);
-    paintParticipants(topic, views.participants);
-    drawFeed(true);
-    if (registry?.current?.topicUpdatesPaused) { registry.current.topicUpdatesPaused = false; reader.paintStatus(); }
-    paintMarks(); noteRead(); return;
+    keepListAnchor(() => {
+      topicUnavailable = false;
+      topic = views.topic;
+      if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
+        questionStates.archived = Boolean(topic.archived);
+        freshness?.invalidate('acts', 0, true);
+      }
+      shell.topicChanged();
+      // The panel paints the header with the newest topic it has seen.
+      if (topicState) topicState.paint(topic, views.participants); else paintHeader(topic);
+      if (registry.inline) { registry.inline.topic = structuredClone(topic); inline.$('destination').textContent = `To ${topic.title}`; }
+      topicRail?.updateCurrent(topic);
+      paintParticipants(topic, views.participants);
+      drawFeed(true);
+      if (registry?.current?.topicUpdatesPaused) { registry.current.topicUpdatesPaused = false; reader.paintStatus(); }
+      paintMarks();
+    }, null, { incoming: true });
+    noteRead(); return;
   }
   const paint = () => keepListAnchor(() => {
+  const reading = kind === 'messages' ? readingLatest($('messages'), id => messageEntries.get(id)) : null;
   if (kind === 'messages' && views.windowOptions) { releaseWindowReferences(); syncDossierHeads(); }
   // Newest first, so where each new card goes is at or after where the one before it went.
   const renderedMessages = kind === 'messages' ? feedMessages() : null;
@@ -1832,7 +1885,7 @@ function paintViews(kind, reactionId = null) {
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
     let card = messageEntries.get(item.id);
     if (!card) {
-      const adoption = registry && adoptPendingSend($('messages'), [...registry.sessions.values()].map(session => session.editor), item, {
+      const adoption = registry && !stackFeed?.state.only && adoptPendingSend($('messages'), [...registry.sessions.values()].map(session => session.editor), item, {
         topicId: topic.id, authority: registry.runtime.current,
         current: () => !retired && !registry.disposed && !topicUnavailable && !authorityReviewPending(),
       });
@@ -1913,7 +1966,7 @@ function paintViews(kind, reactionId = null) {
     learnReply(views.messages, item, bootstrap.actor);
   }
   // The stacks are drawn with the new messages in before any of them is dealt with (stack-feed.mjs, arrived).
-  if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()]); paintCardReading(); }
+  if (kind === 'messages') { syncDossierHeads(); feedOf().arrived([...views.messages.values()], reading); paintCardReading(); }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
     placeLine(); menu?.paint(); paintDossierSourceStatus();
@@ -1921,11 +1974,8 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  });
-  if (kind === 'messages') keepPendingSendPlace($('messages'), paint, {
-    current: () => !retired && !topicUnavailable && !authorityReviewPending(),
-    restore: restorePendingSendPlace,
-  }); else paint();
+  }, null, { incoming: kind === 'messages' });
+  paint();
   if (kind === 'messages') noteRead();
 }
 // Each admitted canonical message's entry; local submitted writing is separate.
@@ -3886,11 +3936,14 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     const item = views.messages.get(id), entry = messageEntries.get(id);
     if (!item || !entry) continue;
     const card = cardIn(entry);
-    if (deferReleaseCard(card, item, () => repaintEdited([id], edits, true), {
+    const applyAfterPress = (release = false) => {
+      if (!retired) keepListAnchor(() => repaintEdited([id], edits, release), null, { revised: [id], incoming: true });
+    };
+    if (deferReleaseCard(card, item, () => applyAfterPress(true), {
       force: releaseUpdate,
       protect: () => reader?.dialog.open && reader.source?.source_ref?.id === id,
       current: () => !retired && messageEntries.get(id) === entry && views.messages.get(id) === item && !item.removal })) continue;
-    if (deferFencePaint(card, () => repaintEdited([id], edits))) continue;
+    if (deferFencePaint(card, () => applyAfterPress())) continue;
     paintCardAuthor(card.querySelector(':scope > .message-author'), item);
     paintReplyContext(card, item);
     const preview = card.querySelector(':scope > .message-preview');
@@ -5301,10 +5354,10 @@ async function initialize() {
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
-    pending: (_p, _editor, item) => Boolean(pendingSendCard(item.id)),
+    pending: (_p, _editor, item) => Boolean(pendingSendCard(item.id)?.getClientRects().length),
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pendingFocus: focusPendingSend,
-    sent: (p, result, current) => landOnMessage(result.receipt.result.message_id, ++landingSerial, current),
+    sent: (_p, result, current) => focusPendingSend(result, current),
     review: (editor, p, opener) => run(() => reviewState(editor).history
       ? showReplyDraftHistory(null, p, opener) : showVersions(editor, opener, p)),
     renderPending: () => paintReview(),
@@ -5411,8 +5464,9 @@ async function initialize() {
     authority: () => registry.runtime.current, current: () => !retired && !registry.disposed && !authorityReviewPending() });
   cardReplies = new CardReplies({ template: $('inline-composer'), registry, topic: () => topic,
     mount: paint => savedDossierHold ? keepListAnchor(paint) : paint(),
+    holdSend: paint => keepListAnchor(paint, null, { incoming: true, closingWriting: true }),
     callbacks: { ...inline.callbacks, notebook: null, recipientsPainted: null, retry: retryCard,
-      sent: (result, current) => landOnMessage(result.receipt.result.message_id, ++landingSerial, current) }, offer: offerAuthor, discover, say: status,
+      sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
     changed: id => {
       const feed = stackFeed;
       // The Fold action arranges immediately after keeping its draft. Other

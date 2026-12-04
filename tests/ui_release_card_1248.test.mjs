@@ -130,7 +130,8 @@ test('1248 actual app wires initial cards and named revision updates without a h
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
   assert.match(app, /paintReleaseCard\(card, item\)/);
   assert.match(app, /deferReleaseCard\(reader\.sourceBody, latest, apply/);
-  assert.match(app, /deferReleaseCard\(card, item, \(\) => repaintEdited\(\[id\], edits, true\)/);
+  assert.match(app, /deferReleaseCard\(card, item, \(\) => applyAfterPress\(true\)/);
+  assert.match(app, /keepListAnchor\(\(\) => repaintEdited\(\[id\], edits, release\), null, \{ revised: \[id\], incoming: true \}\)/);
   assert.doesNotMatch(readFileSync(new URL('../web/release-card.mjs', import.meta.url), 'utf8'), /api\.(command|view)|release_card_history|setInterval/);
 });
 test('1248 actual unavailable-source lifecycle retires queued controls and fences the captured app apply', () => {

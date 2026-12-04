@@ -104,6 +104,23 @@ test('941 refused keeping leaves the Reader and card alone', async () => {
 // Successor contract: a reachable pending card allows ordinary Reader Send to
 // leave after local keeping. Legacy no-handoff surfaces above retain recovery.
 const turn = () => new Promise(resolve=>setImmediate(resolve));
+test('413 Reader returning to a card finishes after its early pending handoff was unavailable',async()=>{
+  const f=fixture();
+  f.reader.callbacks.pending=()=>false;
+  const sending=f.reader.send(false);
+  assert.equal(f.calls.length,1);
+  f.resolve({status:'confirmed'});await sending;
+  assert.equal(f.calls[1][0],'sent');assert.equal(f.calls[1][1],f.p);assert.equal(f.calls[1][3],true);
+});
+for(const change of ['focus','selection'])test('413 delayed fallback preserves Reader '+change,async()=>{
+  const f=fixture(),selection={isCollapsed:true};
+  const doc={activeElement:{},getSelection:()=>selection};f.reader.dialog={ownerDocument:doc};
+  f.reader.callbacks.pending=()=>false;
+  const sending=f.reader.send(false);
+  if(change==='focus')doc.activeElement={};else selection.isCollapsed=false;
+  f.resolve({status:'confirmed'});await sending;
+  assert.equal(f.calls.length,1);
+});
 for (const fromCard of [false,true]) for (const stay of [false,true]) test(`1249 Reader pending handoff (${fromCard?'card origin':'direct'}, ${stay?'explicit stay':'ordinary Send'})`,async t=>{
   const f=fixture({fromCard});t.after(()=>f.resolve({status:'prepared'}));let keep,closed=false;
   const kept=new Promise(resolve=>keep=resolve);

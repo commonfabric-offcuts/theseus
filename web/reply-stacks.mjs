@@ -25,7 +25,7 @@ import { keepOnEscape } from './keep-on-escape.mjs';
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, stackCover, starredDossiers, dossierOf, trashedDossiers } from './stack-order.mjs';
+import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, stackCover, starredDossiers, dossierOf, trashedDossiers, newestReply } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { paintRemoval } from './message-removal.mjs';
@@ -70,7 +70,7 @@ const coverTools = new WeakMap();
 export function forgetStackMessages(list, retained) {
   const state = states.get(list); if (!state) return;
   readingFrames.delete(list);
-  for (const name of ['kept', 'unreadKept', 'newOpen', 'peeked', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows']) {
+  for (const name of ['kept', 'unreadKept', 'reading', 'newOpen', 'peeked', 'earlier', 'whole', 'waiting', 'filled', 'revealedFilled', 'apart', 'sourceRoots', 'writing', 'folded', 'starred', 'coordination', 'coordinationHere', 'below', 'earlierRows', 'contextRows']) {
     const set = state[name]; if (set) for (const id of set) if (!retained.has(id)) set.delete(id);
   }
   // Sections still own their DOM until arrange moves surviving children and
@@ -87,6 +87,24 @@ export function forgetStackMessages(list, retained) {
 // Every message entry in the list, in the page's order: each stack's head,
 // then its replies, folded ones included.
 export const entries = list => [...list.querySelectorAll(ENTRIES)];
+
+// Sample before admitting new entries, which can move a previously visible
+// reply even before its dossier is rearranged.
+export function readingLatest(list, entryFor) {
+  const state = stackState(list), visible = new Set(), doc = list.ownerDocument;
+  if (list.hidden || doc.visibilityState === 'hidden' || doc.querySelector('dialog:modal')) return visible;
+  const win = doc.defaultView, top = win.visualViewport?.offsetTop ?? 0;
+  const bottom = top + (win.visualViewport?.height ?? win.innerHeight);
+  for (const stack of state.stacks) {
+    if (parts.get(state.sections.get(stack.id))?.toggle.dataset.state !== 'folded') continue;
+    const seq = newestReply(stack), item = stack.replies.find(reply => reply.seq === seq);
+    const entry = item && entryFor(item.id), card = entry && cardIn(entry);
+    if (!card?.isConnected || entry.hidden || card.dataset.folded === 'true') continue;
+    const box = card.getBoundingClientRect();
+    if (box.height > 0 && box.bottom > top && box.top < bottom) visible.add(item.id);
+  }
+  return visible;
+}
 
 // An open dossier has two distinct stops: its header control, then its
 // original message. A folded dossier's compact head is followed by its
@@ -176,7 +194,7 @@ export function stackState(list) {
       if (left || top) scrolled.set(box, { left, top });
       else scrolled.delete(box);
     }, { capture: true, passive: true });
-    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), newOpen: new Set(), contextRows: new Set(), peeked: new Set(), here: new Map(), renaming: null,
+    const state = { scrolled, levels: new Map(), savedLevels: new Map(), kept: new Set(), unreadKept: new Set(), reading: new Set(), newOpen: new Set(), contextRows: new Set(), peeked: new Set(), here: new Map(), renaming: null,
     stacks: [], sections: new Map(), folded: new Set(), coordination: new Set(), showCoordination: false, coordinationHere: new Set(), below: new Set(), viewer: null, again: () => {}, waiting: new Set(), trashed: new Set(), trashedRoots: new Set(),
     checking: new Map(), earlier: new Set(), whole: new Set(), earlierRows: new Set(), held: new Map(), starred: new Set(), filling: null, filled: new Set(), revealedFilled: new Set(), apart: new Set() };
     indexedStacks(state, state.stacks);
@@ -247,7 +265,7 @@ export function setLevel(state, stack, level, { save = false } = {}) {
   state.levels.set(stack.id, level);
   state.newOpen?.delete(stack.id);
   state.peeked.delete(stack.id);
-  for (const item of stack.replies) { state.kept.delete(item.id); state.unreadKept.delete(item.id); state.peeked.delete(item.id); }
+  for (const item of stack.replies) { state.kept.delete(item.id); state.unreadKept.delete(item.id); state.reading?.delete(item.id); state.peeked.delete(item.id); }
   if (level !== 'open') {
     state.filling?.recollapsed.add(stack.dossier);
     for (const item of [stack.head, ...stack.replies]) state.revealedFilled?.delete(item.id);
@@ -294,7 +312,7 @@ export function drawn(list, id) {
   if (stack && view.hidden(stack)) return false;
   const item = found?.item ?? { id };
   if (view.only) return Boolean(view.only(item));
-  return !stack || item === stack.head || shown(stack, item, { level: levelOf(state, stack.id), kept: each => state.kept.has(each.id), writing: each => state.writing?.has(each.id), newReply: each => state.unreadKept.has(each.id), newOpen: state.newOpen?.has(stack.id) ?? null, revealed: each => state.revealedFilled.has(each.id), earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null });
+  return !stack || item === stack.head || shown(stack, item, { level: levelOf(state, stack.id), kept: each => state.kept.has(each.id), writing: each => state.writing?.has(each.id), newReply: each => state.unreadKept.has(each.id), reading: each => state.reading.has(each.id), newOpen: state.newOpen?.has(stack.id) ?? null, revealed: each => state.revealedFilled.has(each.id), earlier: state.earlier.has(stack.id), held: state.held.get(stack.id) ?? null });
 }
 // The page as stepping reads it (stack-order.mjs, pageOf and stepTarget).
 export const stackPage = (state, messages = null) => pageOf(state.stacks, shownView(state),
@@ -1178,7 +1196,7 @@ function paintStack(section, stack, byId, context) {
       desired.push(button);
     }
   }
-  const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen });
+  const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, reading: item => state.reading.has(item.id), revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen });
   if (loadEarlier && (drawnOpen || single)) {
     const button = line(section, 'earlier-replies', () => {
       const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
@@ -1459,6 +1477,16 @@ export function arrangeStacks(list, messages, options = {}) {
   fill(state, paged);
   const gathered = withDossierHeads(ordered(gather(paged, { viewer, filled: state.filled, apart: state.apart })), messages, { apart: state.apart, sourceRoots });
   const stacks = visibleStacks(gathered, viewer);
+  if (options.reading?.size) {
+    const previous = drawnIndexes.get(state);
+    for (const stack of stacks) {
+      const seq = newestReply(stack), latest = stack.replies.find(reply => reply.seq === seq);
+      if (!latest || previous.has(latest.id)) continue;
+      for (const item of stack.replies) {
+        if (latest.seq > item.seq && options.reading.has(item.id)) state.reading.add(item.id);
+      }
+    }
+  }
   for (const [from, to] of reheaded(state.stacks, stacks)) rehead(state, from, to);
   state.stacks = stacks;
   // Hydrate the existing Core projection without performing an explicit gesture:
