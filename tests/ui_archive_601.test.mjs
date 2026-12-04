@@ -104,6 +104,7 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   const items = new Map(['kept', 'ordinary'].map((id, index) => [id, { id, seq: index + 1 }]));
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     list: {}, keepArchivedStarred: true, undos: [], messages: () => items,
+    instanceId: 'fixture', authority: () => ({ authority_id: 'authority', authority_epoch: 1 }),
     archiveShelf: () => null, arrange() {}, say() {}, focusOn() {}, dossierName: id => id,
     rootOf: stack => ({ item: items.get(stack.id), position: { through: null, at: { messages: 2 } } }),
     act: (_kind, item, args, _others, callbacks) => sent.push({ id: item.id, args, callbacks }),
@@ -114,7 +115,8 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   keep();
   assert.equal(feed.undo(), false, 'Undo waits for the Keep receipt');
   feed.setAside({ id: 'ordinary' }, true, { focus: false });
-  sent[0].callbacks.recorded({ changed: true });
+  sent[0].callbacks.recorded({ changed: true, aside_revision: 3 });
+  sent[1].callbacks.recorded({ changed: true, aside_revision: 4 });
   assert.equal(notices.length, 1);
   assert.equal(feed.undo(), true);
   assert.equal(sent.at(-1).id, 'ordinary', 'the newer Archive is still first');

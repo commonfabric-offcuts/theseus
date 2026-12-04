@@ -33,6 +33,7 @@ try {
     const trail = await post('North trail');
     const marker = await post('Survey marker');
     const journal = phone ? null : await post('Field journal');
+    const map = phone ? null : await post('Survey map');
     if (journal) await commit({ method: 'agent_message', sender: agent, reply_to: journal.message_id, read: true,
       reply_without_quote: 'Fixture reply.', body: 'A reply makes the journal a feed dossier.' });
     const writes = [];
@@ -109,6 +110,19 @@ try {
       assert.equal(undone.receipt.status, 'committed');
       assert.equal(undone.request.expected.aside_revision, single.receipt.result.aside_revision);
       await notice.getByText('Brought back “Field journal”', { exact: true }).waitFor();
+
+      const swiped = await after('stack.batch', async () => {
+        await row(map).hover();
+        const box = await row(map).boundingBox();
+        await page.mouse.wheel(-105, 0);
+        await page.mouse.move(box.x + 25, box.y + box.height / 2);
+      });
+      assert.equal(swiped.receipt.status, 'committed');
+      await row(map).waitFor({ state: 'detached' });
+      const undoSwipe = await after('stack.batch_undo', railUndo);
+      assert.equal(undoSwipe.receipt.status, 'committed');
+      assert.equal(undoSwipe.request.target.operation_id, swiped.request.operation_id);
+      await notice.getByText('Brought back “Survey map”', { exact: true }).waitFor();
     }
 
     const stale = await archive();
