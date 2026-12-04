@@ -4277,13 +4277,13 @@ async function landKeptDossier(projection, row, unread = false) {
 function openKeptDossierMenu(item, projection, row, at) {
   const { id, topic_id } = item, title = projection.title, roster = openDossiers;
   const showUndo = (words, undo) => {
-    if (openDossiers === roster) showKeptDossierUndo(words, undo);
+    if (openDossiers === roster) showKeptDossierUndo(words, undo, title);
   };
   const items = [
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     { label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await keptDossierAct(id, row, 'unstar');
-      showUndo(`Star taken off, so “${title}” moved to Archived`, undo);
+      showUndo(`Unstarred and archived “${title}”`, undo);
     } },
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },

@@ -1674,10 +1674,25 @@ export class StackFeed {
     const callbacks = { quiet: true };
     if (committed) callbacks.committed = committed;
     if (envelope) callbacks.envelope = envelope;
+    if (undo && phoneSwipe && this.keepArchivedStarred) {
+      const undoEntry = this.undos.at(-1);
+      callbacks.committed = result => {
+        // Use the position read after the receipt to tell whether a star
+        // still keeps this dossier in Open dossiers.
+        if (!this.gone && this.undos.includes(undoEntry) && asideRevision !== undefined) {
+          const latest = this.rootOf(stack)?.position;
+          const archived = latest?.aside_revision >= asideRevision
+            ? latest.aside_revision === asideRevision && latest.below && !latest.trashed && !latest.starred?.length
+            : !kept;
+          if (archived) this.showSwipeUndo(title, undo);
+        }
+        committed?.(result);
+      };
+    }
     if (undo) callbacks.recorded = result => {
       if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
         asideRevision = result.aside_revision;
-        if (!kept && phoneSwipe) this.showSwipeUndo(title, undo);
+        if (phoneSwipe && !this.keepArchivedStarred) this.showSwipeUndo(title, undo);
       } else undo.discard();
     };
     if (undo || moveFocus) callbacks.refused = () => {

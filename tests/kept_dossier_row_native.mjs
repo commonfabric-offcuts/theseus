@@ -39,6 +39,8 @@ try {
       body, read: true, divergence_reason: 'A separate test dossier.', ...extra });
     const act = (message_id, kind, args) => commit({ method: 'stack_act', sender: actor, message_id, kind, args });
     const kept = await post('Creek crossing', { join: true });
+    const dossierTitle = 'Survey notes for the creek crossing and the western ridge with its shelter';
+    await act(kept.message_id, 'stack.name', { name: dossierTitle });
     const reply = await post('Check the crossing this morning.', { reply_to: kept.message_id,
       reply_without_quote: 'Additional field detail.' });
     const ordinary = await post('Weather log');
@@ -108,7 +110,17 @@ try {
     assert.equal(await keptRow.evaluate(button => document.activeElement === button), true);
     await openMenu();
     await press(menu.getByRole('menuitem', { name: 'Unstar' }));
-    await toast.getByRole('status').filter({ hasText: 'Star taken off, so “Creek crossing” moved to Archived' }).waitFor();
+    const status = toast.getByRole('status', { name: `Unstarred and archived “${dossierTitle}”` });
+    await status.waitFor();
+    assert.equal(await status.textContent(), `Unstarred and archived “${dossierTitle.slice(0, 39).trimEnd()}…”`);
+    assert.ok(await status.evaluate(node => {
+      const title = node.querySelector('.dossier-notice-title');
+      const tail = document.createRange();
+      tail.selectNode(node.lastChild);
+      return title.getBoundingClientRect().width > 0 &&
+        tail.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1;
+    }), 'the title and Archive destination fit inside the notice');
+    assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
     await snap('unstar');
     await keptRow.waitFor({ state: 'detached' });
     assert.equal(writes.filter(request => request.kind === 'message.star' && request.args.starred === false).length, 2);
