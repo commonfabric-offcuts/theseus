@@ -674,9 +674,103 @@ def python_source_files(root, commit):
     return result
 
 
+BROWSER_PART_BOUNDARIES = {
+    'native-rail': 'rail item 944 laptop light:',
+    'native-webkit-rail': 'rail item 944 laptop light:',
+    'native-notebook': 'notebook item 644 390 light normal page:',
+    'native-webkit-notebook': 'notebook item 644 390 light normal page:',
+}
+BROWSER_PART_MODES = frozenset(BROWSER_PART_BOUNDARIES)
+
+
+def browser_part_assignment(parts, steps):
+    """Validate the mode-to-half mapping for one job."""
+    if not isinstance(parts, dict) or any(
+            name not in BROWSER_PART_MODES or name not in steps or type(index) is not int or index not in (1, 2)
+            for name, index in parts.items()):
+        raise ValueError('invalid browser half assignment')
+    return parts
+
+
+def planned_browser_parts(plan):
+    """Return logical split modes, rejecting missing halves or a second whole run."""
+    parts, whole = {}, set()
+    for job in plan:
+        steps = job['steps']
+        steps = steps.split(',') if isinstance(steps, str) else steps
+        selected = browser_part_assignment(job.get('browser_parts', {}), steps)
+        whole.update(set(steps) - set(selected))
+        for name, index in selected.items():
+            parts.setdefault(name, []).append(index)
+    if set(parts) & whole or any(sorted(indices) != [1, 2] for indices in parts.values()):
+        raise ValueError('browser mode needs exactly its two planned halves')
+    return set(parts)
+
+
+def browser_part_cases(name, part, index):
+    """Give the exact ordered identities owed by this producer receipt."""
+    if (not isinstance(part, dict) or set(part) != {'index', 'inventory', 'split'}
+            or type(part['index']) is not int or part['index'] != index):
+        raise ValueError('wrong browser half in the case report')
+    names, split = part['inventory'], part['split']
+    if (not isinstance(names, list) or any(not isinstance(name, str) or not name for name in names)
+            or len(set(names)) != len(names) or type(split) is not int or not 0 < split < len(names)):
+        raise ValueError('invalid browser case inventory')
+    boundary = BROWSER_PART_BOUNDARIES[name]
+    if [at for at, case in enumerate(names) if case.startswith(boundary)] != [split]:
+        raise ValueError('browser half does not use the reviewed boundary')
+    return names[:split] if index == 1 else names[split:]
+
+
+def join_browser_parts(name, parts):
+    """Build the logical result from two complete, disjoint case inventories."""
+    first, second = sorted(parts, key=lambda step: step['browser_part']['index'])
+    details = [part['browser_part'] for part in (first, second)]
+    cases = [browser_part_cases(name, part, index) for index, part in enumerate(details, 1)]
+    if details[0]['inventory'] != details[1]['inventory'] or details[0]['split'] != details[1]['split']:
+        raise ValueError(name + ': browser inventories disagree')
+    for part, expected in zip((first, second), cases):
+        counts = part['counts']
+        if (counts['tests'] != len(expected) or counts['pass'] + counts['fail'] != len(expected)
+                or len(counts['failed']) != counts['fail'] or not set(counts['failed']) <= set(expected)):
+            raise ValueError(name + ': browser counts disagree with the assigned half')
+    counts = {key: sum(part['counts'][key] for part in (first, second)) for key in ('tests', 'pass', 'fail')}
+    counts['failed'] = first['counts']['failed'] + second['counts']['failed']
+    counts['browser_closed'] = all(part['counts']['browser_closed'] is True for part in (first, second))
+    case_lines = [line for part in (first, second) for line in part['counts'].get('case_lines', [])]
+    if case_lines:
+        counts['case_lines'] = case_lines
+    result = {'name': name, 'tool': first['tool'], 'counts': counts,
+              'exit': max(part['exit'] for part in (first, second)),
+              'passed': all(part['passed'] is True for part in (first, second)),
+              'started_at': min(part['started_at'] for part in (first, second)),
+              'finished_at': max(part['finished_at'] for part in (first, second)),
+              'browser_parts': [first, second]}
+    if any('quarantine' in part for part in (first, second)):
+        records = [part.get('quarantine', {}) for part in (first, second)]
+        recorded_cases = {}
+        for record in records:
+            for case in record.get('cases', []):
+                if case['case'] not in recorded_cases or case['passed'] is not None:
+                    recorded_cases[case['case']] = case['passed']
+        result['quarantine'] = {
+            'cases': [{'case': name, 'passed': passed} for name, passed in recorded_cases.items()],
+            'held': [case for record in records for case in record.get('held', [])],
+            'unheld': [case for record in records for case in record.get('unheld', [])],
+            'green': all(part['passed'] is True or record.get('green') is True and not record.get('refused')
+                         for part, record in zip((first, second), records)),
+        }
+    return result
+
+
 def partition_plan(plan, required, root=None, commit=None, fresh=False):
     """One obligation per whole step, or the complete source-bound Python union."""
     assigned = plan_steps(plan)
+    try:
+        split_modes = planned_browser_parts(plan)
+    except ValueError as error:
+        raise Refused(str(error)) from error
+    require(split_modes <= set(required), 'unknown split browser mode')
     ordinary, parts, totals = [], {}, set()
     for index, (job, steps) in enumerate(zip(plan, assigned)):
         if job.get('compose_group'):
@@ -684,8 +778,9 @@ def partition_plan(plan, required, root=None, commit=None, fresh=False):
                     'invalid compose/partition assignment')
             continue
         if 'python_shard' not in job:
-            ordinary.extend(steps)
+            ordinary.extend(step for step in steps if step not in job.get('browser_parts', {}))
             continue
+        require(not job.get('browser_parts'), 'Python and browser partitions share a job')
         value = job['python_shard']
         require(steps == ['python-units'] and isinstance(value, str) and
                 re.fullmatch(r'[1-9][0-9]*/[1-9][0-9]*', value), 'invalid Python partition')
@@ -698,7 +793,7 @@ def partition_plan(plan, required, root=None, commit=None, fresh=False):
         require(isinstance(job.get('name'), str) and bool(job['name']), 'unnamed Python partition')
         parts[index] = {'index': number, 'total': total, 'files': sorted(files)}
         totals.add(total)
-    expected = set(required) - ({'native-compose'} if fresh else set())
+    expected = set(required) - split_modes - ({'native-compose'} if fresh else set())
     if parts:
         require(len(totals) == 1, 'inconsistent Python partition totals')
         total = next(iter(totals))
@@ -1028,7 +1123,10 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
         require(by_name.get('native-compose')==forward_step, 'fresh compose aggregate differs')
     plan = plan_steps(provenance['plan'])
     active = {i for i, steps in enumerate(plan) if set(steps) & selected}
-    expected_steps = {step for i in active for step in plan[i]}
+    split_modes = planned_browser_parts(provenance['plan'])
+    # An unselected split mode can share a needed job with a selected mode.
+    # Its other half is not needed to establish the selected history.
+    expected_steps = {step for i in active for step in plan[i]} - (split_modes - selected)
     entries = provenance['shards']
     if not partial:
         require(len(entries) == len(plan), 'missing shard provenance')
@@ -1047,6 +1145,7 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
             {name + '/summary.json' for name in artifacts}, 'combined artifact inventory differs')
     require({p.name for p in Path(shards).iterdir()} == set(artifacts), 'missing or extra downloaded shard')
     observed, ran, verified_parts, part_identities = [], [], {}, []
+    checked_browser_parts = {name: [] for name in split_modes & selected}
     for entry in entries:
         artifact = entry['artifact']
         if partial and artifact not in needed:
@@ -1070,6 +1169,11 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
         require(raw.get('only') == names and not raw.get('skipped'), 'invalid shard focus receipt')
         receipt_steps = receipt['shard']['steps']
         require((receipt_steps.split(',') if isinstance(receipt_steps, str) else receipt_steps) == plan[index], 'wrong producer shard assignment')
+        native_assignment = provenance['plan'][index].get('browser_parts', {})
+        if native_assignment:
+            require(receipt['shard'].get('name') == provenance['plan'][index]['name'], 'wrong browser partition job')
+        require({step['name'] for step in steps if 'browser_part' in step} == set(native_assignment),
+                'browser partition evidence differs from plan')
         partition = parts.get(index)
         if partition is not None:
             require(receipt['shard'].get('name') == provenance['plan'][index]['name'], 'wrong Python partition job')
@@ -1105,7 +1209,7 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
                 continue
             if partition is not None:
                 verified_parts[index] = dict(step, partition=raw['python_shard'])
-            else:
+            elif step['name'] not in native_assignment:
                 require(step == by_name[step['name']], 'aggregate step differs from original shard')
                 ran.append(step['name'])
             if step['name'] in NATIVE:
@@ -1120,6 +1224,26 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
                     require(selected_end is not None and [observation['end_state']] == selected_end['end_states'],
                             name + ': end state differs from selected base history')
                     observation['shared_incomplete'] = True
+                if name in native_assignment:
+                    half = native_assignment[name]
+                    native = NATIVE[name]
+                    argv = step.get('argv')
+                    require(isinstance(argv, list) and len(argv) == 6 + len(native.flags)
+                            and argv[1] == native.harness and tuple(argv[4:-2]) == tuple(native.flags)
+                            and argv[-2:] == ['', str(half)], name + ': wrong browser partition arguments')
+                    report = read_json(out / 'native' / native.name / native.results)
+                    evidence = report.get('browserPart')
+                    require(evidence == step.get('browser_part'), name + ': browser report differs from shard')
+                    try:
+                        expected_cases = browser_part_cases(name, evidence, half)
+                    except ValueError as error:
+                        raise Refused(str(error)) from error
+                    require(observation['end_state']['completed'] and
+                            [row['name'] for row in rows] == expected_cases, name + ': incomplete browser half')
+                    if name in selected:
+                        checked_browser_parts[name].append((step, observation))
+                        observed.append((name, rows, profile, raw['checkout']))
+                    continue
                 if mode_records is not None and name in selected:
                     mode_records.setdefault(name, []).append(observation)
                 observed.append((name, rows, profile, raw['checkout']))
@@ -1145,6 +1269,22 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
         require(aggregate['counts']['tests'] > 0, 'empty Python aggregate')
         require(by_name['python-units'] == aggregate, 'Python aggregate differs from verified parts')
         ran.append('python-units')
+    for name, pieces in checked_browser_parts.items():
+        require(len(pieces) == 2, name + ': missing verified browser half')
+        pieces.sort(key=lambda pair: pair[0]['browser_part']['index'])
+        try:
+            aggregate = join_browser_parts(name, [step for step, _ in pieces])
+        except (KeyError, TypeError, ValueError) as error:
+            raise Refused(f'{name}: {error}') from error
+        require(by_name[name] == aggregate, name + ': combined browser mode differs from its verified halves')
+        if mode_records is not None:
+            first, second = (observation for _, observation in pieces)
+            merged = dict(first, counts=aggregate['counts'], exit=aggregate['exit'], raw_passed=aggregate['passed'],
+                          results=first['results'] + second['results'])
+            merged['end_state'] = dict(first['end_state'], case_count=len(merged['results']),
+                                       end_assertion=first['end_state']['end_assertion'] or second['end_state']['end_assertion'])
+            mode_records.setdefault(name, []).append(merged)
+        ran.append(name)
     require(Counter(s for s in ran if not (fresh and s=='native-compose')) == Counter(s for s in expected_steps if not (fresh and s=='native-compose')) and (not fresh or ran.count('native-compose')==len(forward_receipts)), 'incomplete whole-run coverage')
     if not partial:
         require(unique(summary.get('failed'), 'combined failures') ==

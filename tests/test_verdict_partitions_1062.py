@@ -11,6 +11,128 @@ from tests import test_verdict_history as H
 C = H.CONTROLLER
 
 
+class BrowserPartitionPlan(unittest.TestCase):
+    def test_browser_halves_must_be_exactly_the_two_planned_jobs(self):
+        jobs = [
+            {'name': 'first', 'steps': 'native-rail', 'browser_parts': {'native-rail': 1}},
+            {'name': 'second', 'steps': 'native-rail', 'browser_parts': {'native-rail': 2}},
+            {'name': 'whole', 'steps': 'native-notebook'},
+        ]
+        self.assertEqual(C.partition_plan(jobs, {'native-rail', 'native-notebook'}), {})
+        for wrong_plan in (
+                jobs[1:],
+                [jobs[0], *jobs],
+                [*jobs, {'name': 'duplicate', 'steps': 'native-rail'}],
+                [dict(jobs[0], browser_parts={'native-rail': True}), *jobs[1:]]):
+            with self.subTest(wrong_plan=wrong_plan), self.assertRaises(C.Refused):
+                C.partition_plan(wrong_plan, {'native-rail', 'native-notebook'})
+
+class BrowserPartitionEvidence(unittest.TestCase):
+    git = H.VerdictHistoryCase.git
+
+    def setUp(self):
+        H.VerdictHistoryCase.setUp(self)
+        (self.repo / 'tools/release_check.py').write_text(
+            "NATIVE_STEPS = (NativeStep('rail','tests/reader.mjs',('--rail',),'native.json'),)\n"
+            "REQUIRED = ('native-rail','node-units','python-units')\n")
+        self.git('add', '.')
+        self.git('-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', 'commit', '-qm', 'native split')
+        self.sha = self.git('rev-parse', 'HEAD').strip()
+
+    def read(self, wrong_case=False, disagree=False, history_steps=None):
+        name = 'native-rail'
+        boundary = C.BROWSER_PART_BOUNDARIES[name]
+        inventory = ['rail first', boundary + ' second']
+        required = [name, 'node-units', 'python-units']
+        head = {'ref': 'refs/heads/release/live73', 'sha': self.sha}
+        run = {'id': 7, 'attempt': 1, 'workflow': 'Checks', 'event': 'push', 'repository': 'org/repo'}
+        base = {'ref': None, 'sha': None}
+        merge = {'sha': self.sha, 'tree': self.git('rev-parse', 'HEAD^{tree}').strip(),
+                 'first_parent': self.git('rev-parse', 'HEAD^').strip(), 'second_parent': None}
+        profile = {field: 'fixture' for field in C.PROFILE_FIELDS}
+        tools = {'release_check': C.blob(C.source(self.repo, self.sha, 'tools/release_check.py')),
+                 'harnesses': {'tests/reader.mjs': C.blob(C.source(self.repo, self.sha, 'tests/reader.mjs'))},
+                 **{field: profile[field] for field in ('python', 'node', 'chrome')}}
+        entries, plan, results, units = [], [], [], []
+        shards = self.root / 'shards'
+        tree = {'head': self.sha, 'changes': ''}
+        for index in (1, 2):
+            artifact = f'check-{index - 1}'
+            name_of_job = f'browser {index}'
+            out = shards / artifact
+            native = out / 'native/rail'
+            native.mkdir(parents=True)
+            part = {'index': index, 'split': 1,
+                    'inventory': ['rail different', inventory[1]] if disagree and index == 2 else inventory}
+            executed = 'rail wrong' if wrong_case and index == 2 else inventory[index - 1]
+            (native / 'native.json').write_text(json.dumps({
+                'results': [{'name': executed, 'passed': True}], 'browserPart': part,
+                'browserClosed': True, 'fixtureExitCode': 0, 'bodyCompleted': True, 'bodyError': None,
+            }))
+            (out / 'native-rail.log').write_text('case passed\n')
+            step = {'name': name, 'tool': 'tests/reader.mjs', 'exit': 0, 'passed': True,
+                    'started_at': '2026-11-01T00:00:00Z', 'finished_at': '2026-11-01T00:01:00Z',
+                    'argv': ['node', 'tests/reader.mjs', 'chrome', str(native), '--rail', '', str(index)],
+                    'counts': {'tests': 1, 'pass': 1, 'fail': 0, 'failed': [], 'browser_closed': True},
+                    'browser_part': part}
+            results.append(step)
+            if index == 1:
+                node = '# Subtest: node\nok 1 - node\n# tests 1\n# pass 1\n# fail 0\n'
+                python = 'test_case (test_fixture.Case) ... ok\n\nRan 1 test in 0.01s\n\nOK\n'
+                for unit, log, count in (('node-units', node, C.node_counts),
+                                         ('python-units', python, C.python_counts)):
+                    (out / (unit + '.log')).write_text(log)
+                    units.append({'name': unit, 'counts': count(log)[0], 'exit': 0, 'passed': True})
+            steps = [step, *units] if index == 1 else [step]
+            names = [row['name'] for row in steps]
+            raw = {'tool': C.TOOL, 'commit': self.sha, 'tree_unchanged': True, 'tree_after': tree,
+                   'checkout': '/fixture', 'only': names, 'required': required, 'tools': tools,
+                   'passed': True, 'steps': steps}
+            source = json.dumps(raw).encode()
+            (out / 'summary.json').write_bytes(source)
+            receipt = {'run': dict(run, workflow_sha=self.sha,
+                                    workflow_ref='org/repo/.github/workflows/checks.yml@refs/heads/release/live73'),
+                       'head': head, 'base': base, 'merge': merge, 'profile': profile,
+                       'summary_sha256': hashlib.sha256(source).hexdigest(),
+                       'shard': {'name': name_of_job, 'steps': names}}
+            (out / 'run.json').write_text(json.dumps(receipt))
+            entries.append({'artifact': artifact, 'commit': self.sha, 'tree_unchanged': True,
+                            'tools': tools, 'steps': names, 'receipt': receipt})
+            plan.append({'name': name_of_job, 'steps': ','.join(names), 'browser_parts': {name: index}})
+        # Use the honest combined step, independent of any disagreement injected above.
+        honest = [dict(step, browser_part=dict(step['browser_part'], inventory=inventory)) for step in results]
+        aggregate = C.join_browser_parts(name, honest)
+        summary = {'tool': C.TOOL, 'commit': self.sha, 'tree_unchanged': True, 'tree_after': tree,
+                   'required': required, 'passed': True, 'failed': [], 'steps': [aggregate, *units],
+                   'combined_from': [entry['artifact'] + '/summary.json' for entry in entries]}
+        provenance = {'run': entries[0]['receipt']['run'], 'base': base, 'head': head,
+                      'merge': merge, 'required': required, 'plan': plan,
+                      'checked': {'commit': self.sha, 'tree_unchanged': True}, 'shards': entries}
+        summary_file, provenance_file = self.root / 'summary.json', self.root / 'provenance.json'
+        summary_file.write_text(json.dumps(summary))
+        provenance_file.write_text(json.dumps(provenance))
+        return C.read_evidence(summary_file, provenance_file, shards, self.repo, self.sha, run, base, merge,
+                               history=history_steps is not None, history_steps=history_steps)
+
+    def test_both_browser_halves_complete_one_verified_mode(self):
+        rows, summary = self.read()
+        self.assertEqual([mode for mode, *_ in rows], ['native-rail', 'native-rail'])
+        self.assertEqual(summary['steps'][0]['counts']['tests'], 2)
+
+    def test_history_can_select_a_unit_job_which_shares_an_unselected_browser_half(self):
+        rows, summary = self.read(history_steps={'node-units'})
+        self.assertEqual(rows, [])
+        self.assertTrue(summary['passed'])
+
+    def test_browser_half_refuses_a_case_outside_its_inventory(self):
+        with self.assertRaisesRegex(C.Refused, 'incomplete browser half'):
+            self.read(wrong_case=True)
+
+    def test_browser_halves_refuse_different_inventories(self):
+        with self.assertRaisesRegex(C.Refused, 'browser inventories disagree'):
+            self.read(disagree=True)
+
+
 class PartitionEvidenceCase(unittest.TestCase):
     git = H.VerdictHistoryCase.git
 
