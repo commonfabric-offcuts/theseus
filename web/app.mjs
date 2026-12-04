@@ -4794,6 +4794,7 @@ async function initialize() {
     guardPeopleHistory(document, window);
     identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
+      parkSignedOut: () => pausePeopleSession('other-person'),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
     shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }

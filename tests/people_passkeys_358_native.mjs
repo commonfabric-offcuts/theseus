@@ -168,6 +168,8 @@ try {
     page.on('request', countRead);
     try {
       const returned = page.waitForRequest(request => request.isNavigationRequest() && request.url() === origin + destination);
+      // Report the actual failed assertion if the test closes the browser before the redirect.
+      void returned.catch(() => {});
       await passkeyButton.tap();
       await page.waitForFunction(() => typeof window.finishVerification === 'function');
       const duringVerify = (await alice.context.cookies()).find(item => item.name === cookieName);
@@ -181,7 +183,12 @@ try {
       await witness.evaluate(() => { window.holdSessionStorage = false; });
       await page.evaluate(() => window.finishVerification());
       assert.equal((await returned).url(), origin + destination);
-      await witness.locator('body[data-ready=true]:not([data-people-checking]):not([data-people-session])').waitFor();
+      const witnessBody = witness.locator('body[data-ready=true]:not([data-people-checking])');
+      await witnessBody.waitFor();
+      if (await witnessBody.getAttribute('data-people-session')) {
+        assert.equal(await witnessBody.getAttribute('data-people-session'), 'other-person');
+        assert.equal(await witness.getByText('A private fixture message.', { exact: true }).first().isVisible(), false);
+      }
       await witness.close();
       await Promise.race([readerRequested, page.waitForSelector('#reader[open]')]);
       const card = page.locator('#messages .message-card').first();

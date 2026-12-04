@@ -270,6 +270,24 @@ test('an expired marker stays pending until its browser lock is free', async () 
   assert.equal(checks, 2);
 });
 
+test('a new account change also conceals a page that had already signed out', async () => {
+  let marker = { value: 'pending', pending: true, recheckAt: null };
+  const doc = { title: 'Private outcome', visibilityState: 'visible', body: { dataset: { peopleSession: 'signed-out' } } };
+  const api = { signedOut: true };
+  const identity = guardPeopleIdentity(doc, { api, pause() {}, current: () => true,
+    renewal: { renew: () => assert.fail('sent a read from a signed-out page') },
+    readMarker: () => marker, confirmedMarker: () => 'original',
+    parkSignedOut: () => {
+      doc.body.dataset.peopleSession = 'other-person';
+      delete doc.body.dataset.peopleChecking;
+    } });
+  await identity.check('visible');
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  marker = { value: 'finished', pending: false, recheckAt: null };
+  await identity.check('marker');
+  assert.equal(doc.body.dataset.peopleSession, 'other-person');
+});
+
 test('a signed-out shell consumes rail choices, history and raw build checks without fetching', async () => {
   const doc = { body: { dataset: { peopleSession: 'signed-out' } } };
   const win = { location: { href: 'https://fixture.invalid/?topic=first',

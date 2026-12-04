@@ -68,7 +68,7 @@ export function guardPeopleHistory(doc, win) {
 
 export function guardPeopleIdentity(doc, {
   api, pause, renewal, current, resumed, readMarker = () => undefined,
-  confirmedMarker = () => undefined, confirmMarker = () => {}, win = globalThis,
+  confirmedMarker = () => undefined, confirmMarker = () => {}, parkSignedOut, win = globalThis,
 }) {
   let generation = 0, checking = null, title, observed, pendingTimer;
 
@@ -81,12 +81,14 @@ export function guardPeopleIdentity(doc, {
   }
 
   async function check(trigger) {
-    if (!current() || api.signedOut) return;
+    if (!current()) return;
     if (trigger === 'hidden') { generation++; return; }
     if (trigger === 'online' && !api.peopleChecking) return;
     const before = readMarker();
     const changed = before === undefined || before.value !== confirmedMarker();
     if (trigger === 'repeat' && before === undefined) return;
+    if (api.signedOut && !before?.pending && !doc.body.dataset.peopleChecking &&
+        (!changed || doc.body.dataset.peopleSession === 'other-person')) return;
     if ((trigger === 'marker' || trigger === 'repeat') &&
         !changed && !before?.pending && !doc.body.dataset.peopleChecking) return;
     if (!api.peopleChecking || !samePeopleSessionMarker(before, observed)) generation++;
@@ -98,12 +100,18 @@ export function guardPeopleIdentity(doc, {
       pendingTimer = waitForPeopleSession(win, before, () => void check('marker'));
       return;
     }
+    if (api.signedOut) {
+      // A signed-out page may still show writing for its previous reader.
+      // Keep that writing concealed when a new account change has settled.
+      await parkSignedOut();
+      return;
+    }
     if (doc.visibilityState !== 'visible' || checking === generation) return;
     const version = checking = generation;
     try {
       // A renewal begun before this return cannot confirm the current cookie.
       await renewal.running;
-      if (!current() || version !== generation) return;
+      if (!current() || version !== generation || api.signedOut) return;
       const result = await renewal.renew();
       if (!current() || version !== generation || api.signedOut) return;
       if (!samePeopleSessionMarker(before, readMarker())) {
