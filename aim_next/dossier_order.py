@@ -31,8 +31,8 @@ def rank(db, actor, topic, root):
 
 
 def put(db, actor, topic, root, key, tie, entry=False):
-    old = rank(db, actor, topic, root)
-    _save_rank(db, actor, topic, root, key, key if entry else old['entry_key'], tie)
+    entry_key = key if entry else rank(db, actor, topic, root)['entry_key']
+    _save_rank(db, actor, topic, root, key, entry_key, tie)
 
 
 def _save_rank(db, actor, topic, root, key, entry_key, tie):
@@ -64,24 +64,41 @@ def returning(db, actor, topic, root, key=None):
     put(db, actor, topic, root, edge(db, actor, topic, False) if key is None else key, old['tie'], entry=True)
 
 
+def raise_to_top(db, actor, topic, root, seq):
+    put(db, actor, topic, root, edge(db, actor, topic, True), seq, entry=True)
+
+
 def published(db, readers, message):
     """Only this publication's roots/readers are touched, inside its publication transaction."""
-    from .stacks import StackRoots, current_acts, EMPTY, MEMBERS
+    from .stacks import StackRoots, MEMBERS
     topic, seq = message['topic_id'], message['seq']
     for actor in readers:
         root = StackRoots(db, actor).root(message['id'])
         if root == message['id']:
-            put(db, actor, topic, root, edge(db, actor, topic, True), seq, entry=True)
+            raise_to_top(db, actor, topic, root, seq)
             continue
-        acts = current_acts(db, actor, [root], source_items=False).get(root, EMPTY)
-        through = acts['aside']
-        if through is None or message['author_id'] == actor or seq <= through:
+        if message['author_id'] == actor:
             continue
-        # The first other-visible reply after the boundary brings it back once.
-        previous = db.execute(MEMBERS + " SELECT max(m.seq) FROM members p JOIN messages m ON m.id=p.id "
-                              "WHERE m.author_id<>:actor AND m.seq<:seq", {'root': root, 'actor': actor, 'seq': seq}).fetchone()[0]
-        if previous is None or previous <= through:
-            returning(db, actor, topic, root)
+        trashed = db.execute(
+            "SELECT json_extract(value,'$.trashed') FROM message_acts "
+            "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1",
+            (root, actor)).fetchone()
+        if not trashed or not trashed[0]:
+            # The existing aside boundary still decides whether the dossier is open.
+            raise_to_top(db, actor, topic, root, seq)
+            continue
+        # Trash keeps its previous archival and Undo semantics.
+        aside = db.execute(
+            "SELECT json_extract(value,'$.through') FROM message_acts "
+            "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1",
+            (root, actor)).fetchone()
+        if aside and aside[0] is not None and seq > aside[0]:
+            earlier = db.execute(
+                MEMBERS + " SELECT 1 FROM members p JOIN messages m ON m.id=p.id "
+                "WHERE m.author_id<>:actor AND :through<m.seq AND m.seq<:seq LIMIT 1",
+                {"root": root, "actor": actor, "through": aside[0], "seq": seq}).fetchone()
+            if not earlier:
+                returning(db, actor, topic, root)
 
 
 def placed(db, actor, message, value):

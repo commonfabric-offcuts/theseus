@@ -842,7 +842,7 @@ class MessageEdit:
         arrival, so the message is unread for them and the New line finds it; a message between others counts nowhere
         for them, nor does a delivery in a subscription closed since, so those stay settled. The editor is an agent,
         and agents are never among them. Returns how many people it made unread again."""
-        row = db.execute("SELECT m.addressees,p.author_id AS answers FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id=?",
+        row = db.execute("SELECT m.seq,m.addressees,p.author_id AS answers FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id=?",
                          (message["id"],)).fetchone()
         addressees = json.loads(row["addressees"])
         count = 0
@@ -864,13 +864,18 @@ class MessageEdit:
             self._eligibility_changed(db, reader, 1)
             self._change(db, "actor", reader, "delivery", delivery["id"], 1)
             # This genuinely new unread ends the reader's saved boundary.
-            # Use Bring back's existing personal act, fence and bottom admission;
+            # Clear the saved boundary and admit the dossier at the top;
             # reading the message later must not hide its dossier again.
+            from .dossier_order import raise_to_top
             from .stacks import stack_positions
-            if stack_positions(db, reader, [message])[message["id"]]["below"]:
+            position = stack_positions(db, reader, [message])[message["id"]]
+            if position["below"]:
                 back = self._brought_back(db, reader, message)
+                trashed = position.get("trashed", False)
+                if not trashed:
+                    raise_to_top(db, reader, message["topic_id"], back["root"]["id"], row["seq"])
                 self._record_act(db, "aside", back["root"], reader, reader,
-                                 {"through": None}, back["aside_revision"])
+                                 {"through": None}, back["aside_revision"], order=trashed)
             count += 1
         return count
 

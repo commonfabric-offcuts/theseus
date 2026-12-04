@@ -67,7 +67,12 @@ def _batch_targets(targets, fields):
 def _snapshot(db, actor, message_id, kind):
     row = db.execute("SELECT value,revision FROM message_acts WHERE message_id=? AND kind=? AND owner=? "
                      "ORDER BY revision DESC LIMIT 1", (message_id, kind, actor)).fetchone()
-    return (json.loads(row["value"]), row["revision"]) if row else (NONE[kind], 0)
+    if row is None:
+        return NONE[kind], 0
+    value = json.loads(row["value"])
+    if kind == "aside":
+        value.pop("order_after", None)
+    return value, row["revision"]
 
 
 def _delta(message, kind, prior, revision):

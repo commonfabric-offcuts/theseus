@@ -138,7 +138,7 @@ class DossierBatchUndoTest(StackCase):
         former = order()
         forward = self.forward("stack.aside", [{"message_id": root, "revision": 0, "through": through}], clear_new=True)
         self.assertEqual(self.committed(forward)["cleared_new"][0]["deliveries"], 1)
-        self.assertNotEqual(order(), former)
+        self.assertEqual(order(), former)
         self.committed(self.act("stack.place", unrelated, {"key": 23}))
         self.committed(self.undo(forward))
         self.assertEqual(order(), former)
@@ -170,7 +170,7 @@ class DossierBatchUndoTest(StackCase):
                 delta = self.committed(forward)["changes"][1]["acts"][0]
                 prior, saved = delta["previous_order"], delta["order"]
                 self.assertEqual(prior["key"], 100)
-                self.assertNotEqual(prior, saved)
+                self.assertEqual(prior, saved)
                 self.committed(self.act("stack.place", target, {"key": 50}, revision=1))
                 self.committed(self.act("stack.place", target, {"key": saved["key"]}, revision=2))
                 order = self.sql("SELECT key,entry_key,tie FROM dossier_order WHERE actor_id='owner' AND root_id=?", (root,))

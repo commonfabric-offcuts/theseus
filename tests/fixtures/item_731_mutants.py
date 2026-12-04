@@ -32,7 +32,8 @@ def run():
             cache_control = str(Path(directory) / (label + '-control-pyc'))
             def check(cache):
                 env = dict(os.environ, PYTHONPYCACHEPREFIX=cache)
-                return subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_dossier_order.py'],
+                return subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests',
+                                       '-p', 'test_dossier_order.py', '-k', 'test_item_'],
                                       cwd=str(repo), env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             try:
                 path.write_bytes(changed)
@@ -47,6 +48,6 @@ def run():
                      'mutant_exit': red.returncode, 'mutant_log': red.stdout, 'control_exit': green.returncode, 'control_log': green.stdout,
                      'mutant_cache': cache_mutant, 'control_cache': cache_control}
             proofs.append(proof)
-            assert red.returncode != 0 and re.search(r'^FAIL: test_item_731_', red.stdout, re.M), proof
+            assert red.returncode != 0 and re.search(r'^FAIL: test_item_(731|415)_', red.stdout, re.M), proof
             assert green.returncode == 0, proof
     return proofs

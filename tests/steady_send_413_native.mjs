@@ -82,6 +82,34 @@ function command(request, kind) {
 }
 const record = fields => process.stdout.write(JSON.stringify(fields) + '\n');
 
+async function replyOrderCase(page, topic, { items }) {
+  const root = items[1].message_id;
+  const reading = card(page, items[4].message_id);
+  const leader = () => page.locator('#messages > .reply-stack[data-dossier]').first().getAttribute('data-dossier');
+  assert.notEqual(await leader(), root);
+  const second = await page.context().newPage();
+  try {
+    await second.goto(facts.origin + '/?topic=' + topic);
+    await card(second, items[6].message_id).waitFor({ state: 'visible' });
+    await page.bringToFront();
+    await position(page, reading, 4);
+    const before = await box(reading);
+    assert.ok(before.y > 0 && before.top < 6 && before.bottom > 0, JSON.stringify(before));
+    const update = await message(topic, 'dossier-raised', { reply_to: root,
+      reply_without_quote: 'This update answers the field note as a whole.' });
+    await page.waitForFunction(id => document.querySelector('#messages > .reply-stack[data-dossier]')?.dataset.dossier === id, root);
+    await card(page, update.message_id).waitFor({ state: 'attached' });
+    await frames(page);
+    const after = await box(reading);
+    exact(before.top, after.top, 'a dossier rising across the reading card preserves its screen position');
+    assert.equal(await leader(), root);
+    await second.bringToFront();
+    await second.waitForFunction(id => document.querySelector('#messages > .reply-stack[data-dossier]')?.dataset.dossier === id, root);
+    assert.equal(await card(second, update.message_id).count(), 1);
+    record({ phase: 'dossier rises', before, after, root, secondTab: true });
+  } finally { await second.close(); }
+}
+
 async function readCase(page, topic, { items }) {
   const below = await message(topic, 'below-viewport', { reply_to: items[6].message_id,
     reply_without_quote: 'Fixture reply to the whole note.' });
@@ -293,6 +321,7 @@ try {
       for (const width of widths) {
         const cases = [
           ['reading', readCase],
+          ['reply-order', replyOrderCase],
           ['inline-fast-top', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: false, at: 6 })],
           ['inline-delayed-middle', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: true, at: 3 })],
           ['reader-fast-middle', (page, topic, setup) => sendCase(page, topic, setup, { reader: true, delayed: false, at: 4 })],
