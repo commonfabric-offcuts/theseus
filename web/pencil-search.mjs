@@ -249,7 +249,7 @@ export class PencilSearch {
       option.className = 'pencil-search-word-tag';
       const label = doc.createElement('span'), count = doc.createElement('small');
       label.textContent = row.title;
-      count.textContent = ` · ${row.suggestion.count}`;
+      count.textContent = ` · ${row.suggestion.count}${row.suggestion.count_more ? '+' : ''}`;
       option.append(tagMark(doc, { class: 'glyph', 'data-glyph': 'tag', 'aria-hidden': 'true' }), label, count);
       option.tabIndex = 0;
       option.addEventListener('focus', () => this.select(index));
@@ -268,7 +268,7 @@ export class PencilSearch {
       option.append(title);
       if (Number.isSafeInteger(row.suggestion.count)) {
         const count = doc.createElement('small');
-        count.textContent = String(row.suggestion.count);
+        count.textContent = `${row.suggestion.count}${row.suggestion.count_more ? '+' : ''}`;
         option.append(count);
       }
       return option;

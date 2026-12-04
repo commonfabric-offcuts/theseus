@@ -149,7 +149,8 @@ class DossierTagsTest(ReaderCase):
         baseline, before_steps = read()
         with sqlite3.connect(self.path) as db:
             names = [("cleared-%05d" % i,) * 2 for i in range(10_000)]
-            db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,0,0,0)", names)
+            db.executemany("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
+                           "VALUES ('owner','w1',?,?,0,0,0)", names)
             db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'cleared',2,0,NULL "
                            "FROM messages WHERE id=?", [(name, older) for name, _ in names])
         actual, after_steps = read()
@@ -173,7 +174,8 @@ class DossierTagsTest(ReaderCase):
         roots = [self.post("Remaining dossier %d" % index) for index in range(49)]
         with sqlite3.connect(self.path) as db:
             names = ["existing-%03d" % i for i in range(980)]
-            db.executemany("INSERT INTO tag_names VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
+            db.executemany("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
+                           "VALUES ('owner','w1',?,?,1,1,0)", [(name, name) for name in names])
             db.executemany("INSERT INTO target_tags SELECT 'owner','w1',?,'dossier',id,'t1',seq,'applied',1,0,? FROM messages WHERE id=?",
                            [(name, 1 if i % 20 == 0 else None, roots[i // 20]) for i, name in enumerate(names)])
         full = self.tag(extra, "One name too many")
