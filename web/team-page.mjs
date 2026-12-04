@@ -1,6 +1,6 @@
 import { routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
-import { agentColor } from './author-colors.mjs';
+import { defaultColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
 import { retiredName } from './retired-actors.mjs';
 import { TeamManagement } from './team-management.mjs';
@@ -112,7 +112,7 @@ function holdRowWords(category, row, ordinal) {
 }
 
 export class TeamPage {
-  constructor({ host, workspace, read, reload, add, send, current = () => true, doc = host.ownerDocument, backHost = host, color = agentColor }) {
+  constructor({ host, workspace, read, reload, add, send, current = () => true, doc = host.ownerDocument, backHost = host, color = defaultColor }) {
     Object.assign(this, { host, workspace, read, reload, send, current, doc, color });
     this.back = el(doc, 'a', 'team-back', '← Outcome');
     this.back.href = routeHref({ kind: 'workspace', id: workspace });
@@ -289,8 +289,9 @@ export class TeamPage {
   }
 
   paintIdentityColors() {
-    for (const dot of this.host.querySelectorAll('[data-team-agent]')) {
-      dot.className = `team-identity-dot agent-${this.color(dot.dataset.teamAgent)}`;
+    for (const dot of this.host.querySelectorAll('[data-team-identity], [data-team-agent]')) {
+      const color = this.color(dot.dataset.teamIdentity ?? dot.dataset.teamAgent, dot.dataset.teamIdentityKind ?? 'agent');
+      dot.className = 'team-identity-dot' + (color ? ` agent-${color}` : '');
     }
   }
 
@@ -332,10 +333,10 @@ export class TeamPage {
     this.buttons.set(row.actor_id, new Map());
     const heading = el(doc, 'header', 'team-card-heading');
     const dot = el(doc, 'span', 'team-identity-dot'); dot.setAttribute('aria-hidden', 'true');
-    if (row.kind !== 'person') {
-      dot.dataset.teamAgent = row.actor_id;
-      dot.classList.add(`agent-${this.color(row.actor_id)}`);
-    }
+    dot.dataset.teamIdentity = row.actor_id;
+    dot.dataset.teamIdentityKind = row.kind === 'person' ? 'human' : 'agent';
+    const color = this.color(row.actor_id, dot.dataset.teamIdentityKind);
+    if (color) dot.classList.add(`agent-${color}`);
     const title = el(doc, 'h2', 'team-card-name', name);
     const kind = el(doc, 'span', 'team-kind', labels[row.kind] ?? '');
     const more = this.button(row, 'more', '⋯', () => this.menu(row), 'team-more quiet');

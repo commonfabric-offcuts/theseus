@@ -1,6 +1,6 @@
-import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
+import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 
-// The colors this reader chose for agents (docs/reading-colors.md, "Choosing
+// The colors this reader chose for people and agents (docs/reading-colors.md, "Choosing
 // an agent's color"), as Core keeps them: read with the colors view, changed
 // with color.set. The page reads them when it opens and again whenever it is
 // shown or focused, so a choice made on another device is there when the
@@ -20,9 +20,7 @@ export class AgentColors {
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit() { for (const listener of [...this.listeners]) listener(); }
 
-  // The color an agent's cards wear for this reader: their choice, or the
-  // agent's own.
-  color(agentId) { return this.choices.get(agentId)?.color ?? agentColor(agentId); }
+  color(id, kind = 'agent') { return this.chosen(id) ?? defaultColor(id, kind); }
   chosen(agentId) { return this.choices.get(agentId)?.color ?? null; }
 
   // Every page of the reader's choices; a load asked for while one runs runs
