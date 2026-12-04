@@ -2263,6 +2263,7 @@ function feedOf() {
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     keptArchive: (title, undo) => showKeptDossierUndo(keptArchiveWords(title), undo),
+    swipedArchive: (title, undo) => showKeptDossierUndo(`Archived “${title}”`, undo),
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',

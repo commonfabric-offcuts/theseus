@@ -7,6 +7,7 @@ import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mj
 import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
+import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -500,23 +501,12 @@ export class OpenDossiers {
   showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false,
     host = this.popup.open ? this.popup : this.doc.body } = {}) {
     this.dismissUndo();
-    const notice = this.toast = element(this.doc, 'div', 'release-toast kept-dossier-toast');
-    const status = element(this.doc, 'span');
-    status.setAttribute('role', 'status');
-    status.textContent = words;
-    notice.append(status);
-    if (undo) {
-      const button = element(this.doc, 'button');
-      button.type = 'button';
-      button.textContent = label;
-      button.onclick = () => { this.dismissUndo(); undo(); };
-      notice.append(' · ', button);
-    }
+    const notice = this.toast = dossierUndoNotice(this.doc, words, undo && (() => { this.dismissUndo(); undo(); }), label);
     host.append(notice);
     if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
       if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
     }, { once: true });
-    if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), 6500);
+    if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), DOSSIER_UNDO_MS);
     return notice;
   }
 

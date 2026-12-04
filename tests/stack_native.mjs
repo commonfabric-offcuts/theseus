@@ -3137,9 +3137,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // only the title bar (its head row) moves the dossier below More, and a swipe left there brings it back.
   if (engine === 'chrome') await check('reading stacks below More uses a real swipe on chrome on the title bar alone: a swipe on the last visible message folds it in place, as on any other message', async () => {
     const topic = 'stack-aside-swipe';
-    const ids = await seed(topic, [['root', {sender:other,join:true,addressees:[facts.actor],body:'A dossier to swipe.'}],
-      ['one', {sender:other,reply_to:'root',addressees:[facts.actor],body:'First visible reply.'}],
-      ['two', {sender:other,reply_to:'root',addressees:[facts.actor],body:'Last visible reply.'}]]);
+    const ids = await seed(topic, [['root', {sender:other,join:true,divergence_reason:'Seed a separate dossier for the swipe check.',addressees:[facts.actor],body:'A dossier to swipe.'}],
+      ['one', {sender:other,reply_to:'root',reply_without_quote:'Build the swipe fixture inside its dossier.',addressees:[facts.actor],body:'First visible reply.'}],
+      ['two', {sender:other,reply_to:'root',reply_without_quote:'Build the swipe fixture inside its dossier.',addressees:[facts.actor],body:'Last visible reply.'}]]);
     let p = await open('stack-aside-swipe', 'phone', topic, ids.root);
     const section = `#messages .reply-stack[data-stack="${ids.root}"]`;
     const drag = async (selector, way = 1) => {
@@ -3169,6 +3169,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     await drag(`${section} .stack-head`);
     await until(async () => (await actsOf(topic,ids.root))?.aside>0, 'a swipe on the dossier\'s title bar puts it below More');
     assert.equal((await actsOf(topic,ids.root))?.folded??false,false,'and folds no message of it');
+    await until(() => p.evaluate("!document.querySelector('.feed-dossier-swipe-flight')"), 'the Archive flight and the feed fold settle');
+    await centre(p, '.stack-more');
+    await until(() => p.evaluate(`(()=> {
+      const more = document.querySelector('.stack-more'), box = more.getBoundingClientRect();
+      return more.contains(document.elementFromPoint(box.x + Math.min(12, box.width / 2), box.y + Math.min(12, box.height / 2)));
+    })()`), 'More is clear for the next tap');
     await press(p,'phone','.stack-more');
     await drag(`${section} .stack-head`, -1);
     await until(async () => (await actsOf(topic,ids.root))?.aside===null,'a swipe left on its title bar below More brings it back');

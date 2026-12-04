@@ -129,7 +129,14 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
 export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false } = {}) {
   const doc = surface.ownerDocument;
   let finger = null;
-  const cancel = () => { endDrag(finger); finger = null; };
+  const otherContact = event => { if (event.touches.length !== 1) cancel(); };
+  const releaseFinger = () => {
+    const began = finger;
+    finger = null;
+    if (began?.act.horizontal) doc.removeEventListener('touchstart', otherContact, true);
+    return began;
+  };
+  const cancel = () => endDrag(releaseFinger());
   const sidewaysMotion = (start, touch) => {
     if (!touch || Math.abs(touch.clientY - start.y) > VERTICAL || doc.getSelection()?.isCollapsed === false) return null;
     return touch.clientX - start.x;
@@ -139,13 +146,18 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     const touch = event.touches?.length === 1 ? event.touches[0] : null;
     if (!touch || doc.getSelection()?.isCollapsed === false) return;
     const act = prepare(event.target);
-    if (act) finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act.drag };
+    if (!act) return;
+    finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act.drag };
+    if (act.horizontal) doc.addEventListener('touchstart', otherContact, { capture: true, passive: true });
   }, { passive: true });
   surface.addEventListener('touchmove', event => {
     if (!finger) return;
     const touch = [...event.touches].find(each => each.identifier === finger.id);
     const across = event.touches.length === 1 ? sidewaysMotion(finger, touch) : null;
-    if (across === null) {
+    const down = touch ? Math.abs(touch.clientY - finger.y) : 0;
+    if (finger.act.horizontal && across !== null && !finger.direction && Math.max(Math.abs(across), down) > 8)
+      finger.direction = Math.abs(across) > down ? 'across' : 'down';
+    if (across === null || finger.direction === 'down') {
       // Withdraw the visual preview now, but report the outcome on release.
       if (!finger.previewStopped) {
         finger.previewStopped = true;
@@ -153,20 +165,23 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
       }
       return;
     }
-    if (suppressShortClick && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - finger.y))) finger.slid = true;
+    if ((suppressShortClick || finger.act.horizontal) && Math.abs(across) > Math.max(8, down)) finger.slid = true;
     if (!finger.drag || finger.previewStopped) return;
-    const moving = accepts(across) && Math.abs(across) > Math.abs(touch.clientY - finger.y);
+    const moving = accepts(across) && (!finger.act.horizontal || across > 0) && Math.abs(across) > down;
     finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS);
   }, { passive: true });
   surface.addEventListener('touchcancel', cancel, { passive: true });
   surface.addEventListener('touchend', event => {
     if (!finger) return;
-    const began = finger; finger = null;
+    const began = releaseFinger();
     const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === began.id);
     const across = sidewaysMotion(began, touch);
-    const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS;
-    endDrag(began, accepted);
-    if (suppressShortClick && (began.slid ||
+    const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS &&
+      (!began.act.horizontal || (!began.previewStopped && across > 0 && event.touches?.length === 0));
+    if (accepted && began.act.horizontal) began.drag?.move(across, true);
+    if (!accepted || !began.act.horizontal) endDrag(began, accepted);
+    if ((suppressShortClick || began.act.horizontal) && (began.slid ||
+        began.act.horizontal && began.previewStopped && began.direction === 'down' ||
         across !== null && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - began.y)))) event.preventDefault();
     if (accepted) {
       event.preventDefault();

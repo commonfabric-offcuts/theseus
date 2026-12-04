@@ -69,7 +69,7 @@ export function foldInMotion(doc, entryOf, change, folding) {
 // Archived, its place stays empty for a beat after it lifts away, then the dossiers under it slide up together into
 // it; brought back, they slide down at once to make its room. change() redraws the feed.
 export const CLOSE_HOLD = 140, CLOSE_SLIDE = 260, CLOSE_EASE = 'cubic-bezier(.3,.7,.2,1)';
-export function closeUp(list, change) {
+export function closeUp(list, change, { holdFor = CLOSE_HOLD } = {}) {
   const view = list?.ownerDocument?.defaultView;
   if (!view || typeof list?.animate !== 'function' || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return change();
   const foot = view.innerHeight + 40;
@@ -80,9 +80,10 @@ export function closeUp(list, change) {
     const dy = top - now.top;
     if (Math.abs(dy) <= 0.5) continue;
     // Up into a void: held, then slid. Down to make room: slid at once.
-    const up = dy > 0, hold = up ? CLOSE_HOLD / (CLOSE_HOLD + CLOSE_SLIDE) : 0;
-    node.animate([{ transform: `translateY(${dy}px)` }, ...(up ? [{ transform: `translateY(${dy}px)`, offset: hold }] : []), { transform: 'translateY(0)' }],
-      { duration: up ? CLOSE_HOLD + CLOSE_SLIDE : CLOSE_SLIDE, easing: CLOSE_EASE });
+    const delay = dy > 0 ? holdFor : 0;
+    const hold = delay / (delay + CLOSE_SLIDE);
+    node.animate([{ transform: `translateY(${dy}px)` }, ...(delay ? [{ transform: `translateY(${dy}px)`, offset: hold }] : []), { transform: 'translateY(0)' }],
+      { duration: delay + CLOSE_SLIDE, easing: CLOSE_EASE });
   }
   return result;
 }
