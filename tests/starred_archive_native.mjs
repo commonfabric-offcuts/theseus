@@ -96,7 +96,9 @@ try {
   await wide.locator(section(offPage)).waitFor({ state: 'visible' });
   const selection = await control({ method: 'agent_view', actor: facts.actor, name: 'topic_open_dossiers',
     args: { topic_id: topic } });
-  assert.equal(selection.items.find(row => row.root_id === offPage).kept, true);
+  assert.equal(selection.items.find(row => row.root_id === offPage).kept, undefined);
+  await wide.keyboard.press('Meta+z');
+  await wide.locator(section(offPage)).waitFor({ state: 'hidden' });
   await wide.reload();
   await wide.locator('body[data-ready=true]').waitFor();
   await archive(plain);
@@ -104,9 +106,7 @@ try {
   await more.click();
   await narrowOrder([plain]);
 
-  await showOpen(wide);
-  await openRow(wide, starred).click();
-  await wide.locator(section(starred)).waitFor({ state: 'visible' });
+  // A later Unstar moves a still-kept dossier into Archived.
   await star(starred, false);
   await wide.locator(section(starred)).waitFor({ state: 'hidden' });
   await wideOrder([plain, starred]);
