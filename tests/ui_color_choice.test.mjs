@@ -6,12 +6,13 @@ import { AgentColors } from '../web/colors.mjs';
 import { openColorPicker } from '../web/color-picker.mjs';
 import { AGENT_PALETTE, cardClass } from '../web/author-colors.mjs';
 
-test('a card wears the color the reader chose for its agent; the reader\'s own and people\'s cards never do', () => {
+test('other people wear only a chosen color and the reader’s own card stays neutral', () => {
   const chosen = id => ({ fable: 'rose' })[id] ?? 'blue';
   assert.equal(cardClass({ author_id: 'fable', author_kind: 'agent' }, 'tony', chosen), 'message-card agent-card agent-rose');
   assert.equal(cardClass({ author_id: 'warp', author_kind: 'agent' }, 'tony', chosen), 'message-card agent-card agent-blue');
   assert.equal(cardClass({ author_id: 'tony', author_kind: 'human' }, 'tony', () => 'rose'), 'message-card own-message', 'your black is fixed');
-  assert.equal(cardClass({ author_id: 'dan', author_kind: 'human' }, 'tony', () => 'rose'), 'message-card', 'a person is never tinted');
+  assert.equal(cardClass({ author_id: 'dan', author_kind: 'human' }, 'tony', () => 'rose'), 'message-card person-card agent-rose', 'a person wears the chosen color');
+  assert.equal(cardClass({ author_id: 'dan', author_kind: 'human' }, 'tony'), 'message-card', 'a person has no default color');
   assert.equal(cardClass({ author_id: 'fable', author_kind: 'agent' }, 'tony'), 'message-card agent-card agent-green', 'with no choice, the agent\'s own');
 });
 

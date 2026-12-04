@@ -541,7 +541,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             fence.verify()
             self._check_instance(db)
             self._require_session_actor(actor)
-            self._actor(db, actor)
+            identity = self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
             if kind in PEOPLE_COMMANDS:
@@ -551,7 +551,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             writer = None
             act = None
             if "for_actor" in envelope:
-                if not delegation.enabled() or preflight is not None or effect is not None:
+                if not (delegation.enabled() or delegation.operator_writer(identity)) or preflight is not None or effect is not None:
                     raise Refusal('DELEGATION_DISABLED', 'Delegated commands are unavailable', recorded=False)
                 writer, actor = actor, envelope['for_actor']
             delegation.check_identity(db, writer, actor, envelope)
@@ -657,7 +657,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
-                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled() else {})}
+                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
+                                                         or delegation.operator_writer(identity) else {}),
+                        **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
             if view_name == "operation":
                 op_id = _identifier(args.get("operation_id"), "operation_id")
                 expected = args.get('expected_fingerprint')

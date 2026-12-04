@@ -93,7 +93,7 @@
   background: var(--muted);
 }
 .team-identity-dot { background: var(--ink); }
-.team-identity-dot[data-team-agent] { background: color-mix(in srgb, var(--agent-tag) 72%, var(--ink)); }
+.team-identity-dot:is([data-team-agent],[class*="agent-"]) { background: color-mix(in srgb, var(--agent-tag) 72%, var(--ink)); }
 .team-status-detail { color: var(--muted); font-size: .81rem; margin-inline-start: .98rem; }
 .team-card[data-tone=working] .team-status-dot { background: #23805e; }
 .team-card:is([data-tone=waiting], [data-tone=stale]) .team-status-dot { background: #c5882d; }

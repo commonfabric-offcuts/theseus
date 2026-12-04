@@ -834,6 +834,32 @@ def main():
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
                     elif request["method"] == "people_directory_register_398":
                         answer = store().register_actor("fixture-new-person", "human", "Fixture New Person")
+                    elif request["method"] == "people_colours_403":
+                        other, writer = "fixture-other-person", "fable"
+                        version = store().view(actor, "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                        command("workspace.member_set", "colours-other-member", {"actor_id": other, "present": True},
+                                {"workspace_id": "w1"}, {"workspace_revision": version})
+                        topic_revision = store().view(actor, "topic", {"topic_id": "t1"})["topic"]["version"]
+                        command("participation.set", "colours-other-participant", {"actor_id": other, "present": True},
+                                {"topic_id": "t1"}, {"topic_revision": topic_revision})
+                        own = agent_message({"operation_id": "colours-own", "sender": "person", "source": "topic",
+                                             "body": "The reader’s own message.", "divergence_reason": "A separate fixture subject."})
+                        direct = agent_message({"operation_id": "colours-direct", "sender": other, "source": "topic",
+                                                "body": "A message from another person.", "divergence_reason": "A separate fixture subject."})
+                        agent_message({"operation_id": "colours-writer", "sender": writer, "member": True, "source": "topic",
+                                       "body": "The writer’s own message.", "divergence_reason": "A separate fixture subject."})
+                        command("workspace.delegation_set", "colours-grant", {"writer_id": writer, "present": True},
+                                {"workspace_id": "w1"}, sender=other)
+                        delegated = store().command(writer, {
+                            "v": 1, "instance_id": instance, "operation_id": "colours-attributed",
+                            "kind": "message.post", "for_actor": other, "for_workspace": "w1", "target": {"topic_id": "t1"},
+                            "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}},
+                            "args": {"body": "Another person’s message, written on their behalf.",
+                                     "divergence_reason": "A separate fixture subject."},
+                        })
+                        assert delegated["status"] == "committed", delegated
+                        answer = {key: result["result"]["message_id"]
+                                  for key, result in (("own", own), ("direct", direct), ("delegated", delegated))}
                     elif reading785_runtime is not None and request["method"] == "reading_785_runtime":
                         answer = reading785_runtime.select(request["phase"])
                     elif request["method"] == "item_674_runtime":
