@@ -709,3 +709,18 @@ After both delegated-command slices are running, an operator can opt in on
 the executing Core process with `THESEUS_DELEGATED_ACTS=1`. The flag is
 per process. A direct-profile CLI runs Core locally. The default is off. Hosted
 CLI checks the broker's capability over the original actor binding.
+
+The board's operator can also grant their own work for the person who owns a
+shared outcome. In `workspace.delegation_set`, the operator supplies that
+person's `principal_id` and their own `writer_id`. The outcome owner can end the
+grant in the account menu or by setting `present` to false with the operator
+as writer. Pass the active grant's `grant_seq` to ensure a delayed end
+applies only to the grant the owner selected. The operator reads the grant
+with `operator_delegation {workspace_id}`. Owners read their active operator
+grants with `my_operator_grants {cursor, limit}`.
+
+The signed-in operator can use `for_actor` and `for_workspace` on a
+`message.post` envelope. Core checks the grant, the destination, and both
+people's access before writing. The operator can post on the board with
+agent delegation turned off. The byline names the writer and the person
+the message speaks for. Replies still go to its author.

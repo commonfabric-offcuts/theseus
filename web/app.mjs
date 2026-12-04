@@ -158,6 +158,7 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
+import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
 import { showLine, lineText } from './lines.mjs';
@@ -4902,6 +4903,18 @@ async function initialize() {
     await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
     await pausePeopleSession('signed-out');
     location.replace('/');
+  }, {
+    list: async () => {
+      const items = [];
+      let cursor = 0;
+      do {
+        const answer = validate(await api.view('my_operator_grants', { cursor }));
+        items.push(...answer.items);
+        cursor = answer.next_cursor;
+      } while (cursor !== null);
+      return items;
+    },
+    end: grant => endOperatorGrant(api, bootstrap, grant),
   });
   guide.offer($('instance-label'));
   document.addEventListener('focusin', event => {
@@ -5010,6 +5023,12 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier, failed });
   }
   paintHeader(topic);
+  operatorWriting($('topic-title').parentElement, {
+    api, bootstrap, topic,
+    current: () => !retired && !shell.peopleFenced && topic?.id === topicId && !topic.archived &&
+      !topicUnavailable && !outcomeReached && !authorityReviewPending(),
+    refresh: () => run(() => freshness?.request({ refresh: true })),
+  });
   // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
   // One for the topic being read: a topic reached in place replaces the one before, so its chips never paint here.
   settings ??= new TopicSettings({ dialog: $('topic-settings'), gear: $('settings-open'), heading: $('settings-title'), close: $('settings-close'),
