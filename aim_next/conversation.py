@@ -17,7 +17,7 @@ from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
 from .questions import record_exact_reply_start
 from .topic_reading import reading_fields, unread_groups, writing_fields
-from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier
+from .stacks import MEMBERS, StackRoots, current_acts, act_fields, awaiting_fields, record_wait_start, source_dossier, topic_stars
 from .message_edit import (current_words, edit_echo_for_source, edit_echo_summaries, edited, is_held, mark, plain, quoted_revision, reading, record_agent_exposure_start, revision,
                            struck, words, withheld)
 
@@ -782,7 +782,7 @@ class Conversation:
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
-        _, counts, gaps = page_roots(db, actor, topic["id"], window=window)
+        _, counts, gaps = page_roots(db, actor, topic, window=window)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
@@ -793,14 +793,16 @@ class Conversation:
         from .dossier_feed import PAGE_SIZE, REPLIES, cursor_key, key, page_roots, recent_members
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(PAGE_SIZE, _page_size(args))
-        roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")),
-                                     cursor_key(args.get("through")))
+        context = {}
+        roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
+                                     cursor_key(args.get("through")), context=context)
         members = recent_members(db, actor, topic["id"], roots[:limit])
         preview_ids = []
         for root, replies in members.items():
             preview_ids.append(root)
             preview_ids.extend(row["id"] for row in replies[:REPLIES])
-        answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=preview_ids)
+        answer = self._view_topic_messages(db, actor, {"topic_id": topic["id"]}, dossier_preview_ids=preview_ids,
+                                           dossier_context=context)
         handed = {item["id"] for item in answer["items"]}
         dossiers = []
         for root, replies in members.items():
@@ -826,13 +828,16 @@ class Conversation:
         from .dossier_feed import OPEN_LIST_SIZE, cursor_key, key, open_list_items, page_roots
         topic = self._topic(db, actor, args.get("topic_id"))
         limit = min(OPEN_LIST_SIZE, _page_size(args))
-        roots, counts, _ = page_roots(db, actor, topic["id"], limit, cursor_key(args.get("cursor")))
-        items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits)
+        context = {}
+        roots, counts, _ = page_roots(db, actor, topic, limit, cursor_key(args.get("cursor")),
+                                     include_kept=True, context=context)
+        stars = topic_stars(db, actor, topic["id"], context) if roots and topic["kind"] == "topic" else None
+        items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits, stars=stars)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                 "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}
 
-    def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None):
+    def _view_topic_messages(self, db, actor, args, *, dossier_preview_ids=None, dossier_context=None):
         topic = self._topic(db, actor, args.get("topic_id"))
         # Named messages are read alone: a page's position, size or form would be a second question.
         if args.get("message_ids") is not None and set(args) & {"cursor", "direction", "limit", "items", "audience"}:
@@ -983,7 +988,7 @@ class Conversation:
         # The reader's own private note and saved, unsent reply on each message (docs/topic-reading.md, item 127).
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
-        act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None)
+        act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.
         awaiting_fields(db, actor, topic, items)
         from .dossier_move import membership_revision

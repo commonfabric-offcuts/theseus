@@ -15,9 +15,8 @@ The choice survives reloads and devices. Existing unread messages and the
 reader's own new replies do not bring it back. A newer visible message by
 someone else in the same dossier does. Read state, answers and other readers
 never change. Links, search and Waiting can reveal a message without removing
-the choice. Explicit Bring back clears it, and so does the reader's star on a
-message of it; while the reader has a star in it, it stays above More for them
-(below, "A star holds it above More").
+the choice. Explicit Bring back clears it. A star changes where the archived
+dossier is listed while preserving the archive boundary.
 
 Command–Down Arrow in a topic feed or Conversation moves the selected dossier
 below More (705); a selected message moves its containing dossier. The selection
@@ -92,7 +91,7 @@ the page has not loaded is sent for one stand-in kept for that root, so it
 learns the revision the act before it left: Command-Z at once after a move is
 fenced on the move's own answer, as on a loaded root.
 
-## Starred dossiers in Archive
+## Archived dossiers with a star
 
 Archive and stars are personal and independent. Archive accepts a dossier
 with a starred message. Starring or unstarring an archived message leaves
@@ -100,10 +99,11 @@ the saved boundary and its revision alone. A newer visible reply and an
 explicit Bring back still return the dossier under the existing rules.
 
 Core positions include the reader's visible starred message IDs for the
-dossier, including messages outside the loaded page. Both Archive layouts
-put loaded dossiers that have a star above the other loaded dossiers and
-preserve their existing ordering within each group. Archive uses the existing
-loaded history and More to load older messages.
+dossier, including messages outside the loaded page. In a topic, an archive
+leaves a starred dossier in its place in Open dossiers. The feed and Archived
+exclude it, and its tagged row carries the same kept state. Unstarring its last
+star moves it to Archived. The Conversation keeps its existing Archive star
+ordering.
 
 Schema 38 adds `aside` to the existing act table plus reply/join edge indexes.
 Upgrade preserves act ids, revisions and the sequence high-water mark. Downgrade
