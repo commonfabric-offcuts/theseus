@@ -289,7 +289,7 @@ VIEWS = {
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},
     "dossier_archive": {"topic_id", "cursor", "limit"},
     "dossier_selection": {"topic_id", "message_ids", "tag_name"},
-    "dossier_tag_names": {"workspace_id", "message_id", "media_id", "topic_id", "prefix", "limit", "cursor"},
+    "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "prefix", "limit", "cursor"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
