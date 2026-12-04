@@ -1,4 +1,4 @@
-import { safeDestination, signalPeopleSession } from './people-session-change.mjs';
+import { changePeopleSession, safeDestination } from './people-session-change.mjs';
 export { safeDestination } from './people-session-change.mjs';
 
 const BUTTON_AGE = 240_000;
@@ -80,9 +80,9 @@ export function mountPasskeyPage(doc, win) {
     return true;
   }
 
-  async function post(kind, stage, body) {
+  async function post(kind, stage, body, signal) {
     const response = await win.fetch(`/api/auth/${kind}/${stage}`, { method: 'POST', cache: 'no-store',
-      credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
     const answer = await response.json();
     if (!response.ok || answer.error) throw Object.assign(new Error('The passkey request was refused.'), { code: answer.error?.code });
     return answer;
@@ -139,13 +139,15 @@ export function mountPasskeyPage(doc, win) {
         await post(kind, 'verify', { setup_token: setupToken, challenge_id: ticket, credential: encoded });
         finishedSetup('ready', 'Your passkey is ready', 'Continue with it to open Theseus. Next time, open Theseus and choose Sign in with a passkey.');
       } else {
-        const answer = await post(kind, 'verify', { challenge_ticket: ticket, credential: encoded, return: destination });
+        const answer = await changePeopleSession(win, signal =>
+          post(kind, 'verify', { challenge_ticket: ticket, credential: encoded, return: destination }, signal));
         leaving = true;
-        signalPeopleSession(win);
         win.location.replace(safeDestination(answer.location));
       }
     } catch (error) {
-      if (kind !== 'setup' || !setupRefusal(error.code)) tell(failureWords(kind));
+      if (error.code === 'PEOPLE_SESSION_UNAVAILABLE') {
+        tell('Sign-in didn’t start: this browser can’t change accounts safely right now. Try again, or open Theseus in another browser.');
+      } else if (kind !== 'setup' || !setupRefusal(error.code)) tell(failureWords(kind));
     } finally {
       busy = false;
       paintButton();
