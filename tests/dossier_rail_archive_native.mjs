@@ -45,6 +45,70 @@ async function swipe(page, row, phone, preview = async () => {}) {
   }
 }
 
+async function checkBusySwipe(page, popup, phone, first, second, overlapReads, calls) {
+  const firstRow = popup.locator(`[data-open-dossier="${first.message_id}"]`);
+  const secondRow = popup.locator(`[data-open-dossier="${second.message_id}"]`);
+  const releaseFirstWrite = Promise.withResolvers();
+  const releaseReads = new Map([first, second].map(item => [item.message_id, Promise.withResolvers()]));
+  const archiveId = call => call?.kind === 'stack.batch' && call.args.act === 'stack.aside'
+    ? call.args.targets[0].message_id : undefined;
+  const waitFor = match => {
+    const request = page.waitForRequest(entry => match(entry.postDataJSON()), { timeout: 6000 });
+    // A preceding assertion can fail while a route is still held.
+    request.catch(() => {});
+    return request;
+  };
+  const waitForSelection = item => waitFor(call =>
+    call?.name === 'dossier_selection' && call.args.message_ids[0] === item.message_id);
+  const holdSelection = async route => {
+    const call = route.request().postDataJSON();
+    if (call?.name === 'dossier_selection') await releaseReads.get(call.args.message_ids[0])?.promise;
+    return route.continue();
+  };
+  const holdWrite = async route => {
+    if (archiveId(route.request().postDataJSON()) === first.message_id) await releaseFirstWrite.promise;
+    return route.continue();
+  };
+  if (overlapReads) await page.route('**/api/view', holdSelection);
+  await page.route('**/api/command', holdWrite);
+  try {
+    await setTimeout(310);
+    const firstWrite = waitFor(call => archiveId(call) === first.message_id);
+    const firstSelection = overlapReads ? waitForSelection(first) : firstWrite;
+    await firstRow.scrollIntoViewIfNeeded();
+    await swipe(page, firstRow, phone);
+    await firstSelection;
+    await setTimeout(310);
+    const secondSelection = overlapReads ? waitForSelection(second) : null;
+    await secondRow.scrollIntoViewIfNeeded();
+    await swipe(page, secondRow, phone);
+    if (overlapReads) {
+      releaseReads.get(first.message_id).resolve();
+      await firstWrite;
+      await secondSelection;
+      releaseReads.get(second.message_id).resolve();
+    }
+    await popup.getByText('A dossier change is still running. Swipe again when it finishes.', { exact: true })
+      .waitFor({ timeout: 5000 });
+    assert.equal(await secondRow.isVisible(), true, 'the busy swipe leaves its row in place');
+    assert.equal(calls.filter(call => archiveId(call) === second.message_id).length, 0);
+    releaseFirstWrite.resolve();
+    await firstRow.waitFor({ state: 'detached', timeout: 6000 });
+    await setTimeout(310);
+    const retried = page.waitForResponse(response => archiveId(response.request().postDataJSON()) === second.message_id,
+      { timeout: 6000 });
+    await secondRow.scrollIntoViewIfNeeded();
+    await swipe(page, secondRow, phone);
+    assert.equal((await (await retried).json()).status, 'committed');
+    await secondRow.waitFor({ state: 'detached', timeout: 6000 });
+    assert.equal(calls.filter(call => archiveId(call) === second.message_id).length, 1);
+  } finally {
+    releaseFirstWrite.resolve();
+    for (const read of releaseReads.values()) read.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+}
+
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -65,6 +129,12 @@ try {
     };
     const other = await post('-other', 'Creek crossing', true);
     const root = await post('-archive', 'Weather log');
+    const busyPairs = [];
+    if (mode === 'archive') {
+      for (const [suffix, first, second] of [['pending', 'River gauge', 'Ridge trail'], ['reads', 'Trail marker', 'Pine ridge']]) {
+        busyPairs.push([await post(`-${suffix}-first`, first), await post(`-${suffix}-second`, second), suffix === 'reads']);
+      }
+    }
     const keepReadFails = race === 'keep-with-failed-read';
     if (mode === 'keep' || race === 'unstar-after-write' || keepReadFails) {
       const starred = await control({ method: 'stack_act', sender: actor, kind: 'message.star', message_id: root.message_id,
@@ -357,12 +427,15 @@ try {
     await popup.getByText(stale.error.details.refusals[0].message, { exact: true }).waitFor();
     await row.waitFor();
     assert.equal(await undo.count(), 0, 'a real stale placement adds no Undo');
+    await page.unroute('**/api/command');
+    for (const [first, second, overlapReads] of busyPairs)
+      await checkBusySwipe(page, popup, phone, first, second, overlapReads, calls);
     assert.deepEqual(errors, []);
     await page.close();
   }
   console.log(mode === 'race' ? 'Cross-tab star and unstar, confirmed focus, and Undo after a failed read passed.'
     : mode === 'keep' ? 'Keep band, toast, Undo, and feed focus passed.'
-    : 'Rail archive, fresh positions, fold/refusal, replay, and one Undo passed.');
+    : 'Rail archive, fresh positions, fold/refusal, replay, one Undo, and busy swipe retries passed.');
 } finally {
   await browser?.close();
   fixture.stdin.end();
