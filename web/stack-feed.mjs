@@ -51,7 +51,7 @@ export function stackActEnvelope({ instanceId, authority, kind, item, args, oper
   return { v: 1, instance_id: instanceId, operation_id: operationId, kind, target: { message_id: item.id },
     expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0, authority: { authority_id, authority_epoch } }, args };
 }
-const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
+const FEED_ACTIONS = ['trash', 'move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
 
 // Whether a touch began on something between it and the list that scrolls
 // sideways (a wide table, a block of code): a sideways drag there scrolls it.
@@ -1579,7 +1579,9 @@ export class StackFeed {
     const at = this.doc.activeElement;
     if (writing(at) || at?.closest?.('input, textarea, select, [contenteditable]') ||
         event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
-    const action = keyAction(event);
+    const trash = event.key === 'Backspace' && event.metaKey && !event.altKey && !event.ctrlKey &&
+      !event.shiftKey && !event.isComposing && !event.defaultPrevented;
+    const action = trash ? 'trash' : keyAction(event);
     if (!FEED_ACTIONS.includes(action) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;
     if (action === 'undo' && (at === this.state.more || at === this.list)) {
@@ -1602,9 +1604,11 @@ export class StackFeed {
     if (action === 'undo') return this.undo();
     // The shared map's Command-Right opens other panes; in the feed it
     // archives this dossier, including when its child message has the keys.
-    if (action === 'open') {
+    if (action === 'open' || action === 'trash') {
       const found = stackOf(this.list, entry);
-      return found ? this.setAside(found.stack, true) : false;
+      if (!found) return false;
+      if (action === 'trash') return event.repeat ? false : this.trashStack(found.stack);
+      return this.setAside(found.stack, true);
     }
     if (action === 'move-up' || action === 'move-down') return this.move(entry, action.slice(5));
     if (action === 'join-up' || action === 'join-down') return this.join(entry, action.slice(5), { anchor: at });
@@ -1637,6 +1641,7 @@ export class StackFeed {
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean(found?.head && position && !position.trashed),
+      keepOnArchive: this.keepArchivedStarred && Boolean(position?.starred?.length),
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
       found: Boolean(found), reader, phone, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
       splitSources: Boolean(found && this.readNamed),
