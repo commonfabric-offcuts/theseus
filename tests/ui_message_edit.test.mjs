@@ -156,7 +156,8 @@ test('an actor-scope edit change asks for its message to be read again; other pr
   const cursor = (after_seq, scope) => ({ v: 1, kind: 'checkpoint', instance_id: INSTANCE, actor_id: 'tony', authority_id: 'a', authority_epoch: 'e', scope, after_seq });
   const actor = { kind: 'actor', id: 'tony' };
   const f = new Freshness({ api: {}, bootstrap, topicId: 't1', checkpoint: cursor(10, { kind: 'topic', id: 't1' }), actorCheckpoint: cursor(5, actor), read: () => {}, keys: () => [], refresh: async () => true });
-  const answer = { instance_id: INSTANCE, scope: actor, has_more: false, continuation: null, checkpoint: cursor(10, actor), items: [
+  const answer = { instance_id: INSTANCE, scope: actor, baseline: false, has_more: false, continuation: null,
+    covered_versions: {}, checkpoint: cursor(10, actor), items: [
     { seq: 6, resource_kind: 'edit', resource_id: 'm1', version: 2 }, { seq: 7, resource_kind: 'delivery', resource_id: 'd1', version: 1 }] };
   await f.readWhispers(async () => answer, () => true);
   assert.deepEqual([...f.dirty.keys()], ['edit:m1']);
@@ -169,9 +170,14 @@ test('an actor-scope edit_session change asks the page editing that message to c
   const cursor = (after_seq, scope) => ({ v: 1, kind: 'checkpoint', instance_id: INSTANCE, actor_id: 'tony', authority_id: 'a', authority_epoch: 'e', scope, after_seq });
   const actor = { kind: 'actor', id: 'tony' };
   const f = new Freshness({ api: {}, bootstrap, topicId: 't1', checkpoint: cursor(10, { kind: 'topic', id: 't1' }), actorCheckpoint: cursor(5, actor), read: () => {}, keys: () => [], refresh: async () => true });
-  const answer = { instance_id: INSTANCE, scope: actor, has_more: false, continuation: null, checkpoint: cursor(10, actor), items: [
+  const answer = { instance_id: INSTANCE, scope: actor, baseline: false, has_more: false, continuation: null,
+    covered_versions: {}, checkpoint: cursor(10, actor), items: [
     { seq: 6, resource_kind: 'edit_session', resource_id: 'm1', version: 4 }, { seq: 7, resource_kind: 'delivery', resource_id: 'd1', version: 1 },
-    { seq: 8, resource_kind: 'edit_session', resource_id: null, version: 5 }, { seq: 9, resource_kind: 'whisper', resource_id: 't1', version: 3 }] };
+    { seq: 9, resource_kind: 'whisper', resource_id: 't1', version: 3 }] };
+  const malformed = { ...answer, items: [...answer.items, { seq: 10, resource_kind: 'edit_session', resource_id: null, version: 5 }] };
+  await assert.rejects(f.readWhispers(async () => malformed, () => true), { code: 'INVALID_FRESHNESS_VIEW' });
+  assert.equal(f.actorCheckpoint.after_seq, 5, 'a malformed actor change does not advance the cursor');
+  assert.equal(f.dirty.size, 0);
   await f.readWhispers(async () => answer, () => true);
   assert.deepEqual([...f.dirty.keys()], ['edit_session:m1', 'whisper:3'], 'a session change of a named message, and the whisper as before');
   assert.equal(f.dirty.get('edit_session:m1').version, 4);
@@ -1303,12 +1309,18 @@ test('an edit refresh that Core refuses leaves the card as it is, and does not s
 test('the right rail reads again each place that holds an edited message, and only those', async () => {
   const { ThingsRail } = await import('../web/things-rail.mjs');
   const changed = [];
-  const rail = { kept: new Map([
-    ['t1', { version: 3, limit: 24, value: { messages: [{ id: 'm1', body: 'https://github.com/acme/field/pull/1' }], images: [] } }],
-    ['t2', { version: 5, limit: 24, value: { messages: [{ id: 'm9', body: 'elsewhere' }], images: [] } }]]), changed: () => changed.push(true) };
-  assert.equal(ThingsRail.prototype.messageEdited.call(rail, 'm1'), true);
+  const rail = Object.assign(Object.create(ThingsRail.prototype), { handles: { topic: { id: 't1' } }, serial: 0,
+    kept: new Map([
+      ['t1', { version: 3, limit: 24, value: { messages: [{ id: 'm1', body: 'https://github.com/acme/field/pull/1' }], images: [] } }],
+      ['t2', { version: 5, limit: 24, value: { messages: [{ id: 'm9', body: 'elsewhere' }], images: [] } }],
+    ]), changed: () => changed.push(true) });
+  assert.equal(rail.messageEdited('m1'), true);
   assert.deepEqual([...rail.kept.keys()], ['t2'], 'the place holding it is read again; the other is kept');
   assert.equal(changed.length, 1, 'and the rail reads');
-  assert.equal(ThingsRail.prototype.messageEdited.call(rail, 'm404'), false, 'a message no place holds reads nothing');
+  assert.equal(rail.serial, 1, 'the edited active pair gets one invalidation');
+  assert.equal(rail.messageEdited('m404'), false, 'a message no place holds reads nothing');
+  assert.equal(rail.messageEdited('m9'), true, 'an off-topic edit discards its saved pair');
+  assert.deepEqual([...rail.kept.keys()], []);
   assert.equal(changed.length, 1);
+  assert.equal(rail.serial, 1, 'an off-topic edit does not supersede the active read');
 });

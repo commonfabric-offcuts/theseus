@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
 
 const pending = () => {
   let resolve;
@@ -120,4 +121,143 @@ test('a Files read overtaken by another rail run cannot repopulate the topic cac
   images.resolve({ items: [] });
   await previous;
   assert.equal(rail.kept.has(place.id), false);
+});
+
+test('411 an off-topic file change drops only the named pair across page runs', () => {
+  const shell = new Shell({ doc: null, win: null });
+  const rail = { topicId: 'b', kept: new Map([['a', {}], ['b', {}]]), serial: 1,
+    filesChanged: ThingsRail.prototype.filesChanged, changed: () => assert.fail('an off-topic event cannot restart this rail') };
+  shell.follow(rail);
+  const checkpoint = after_seq => ({ instance_id: 'instance', actor_id: 'reader', authority_id: 'a', authority_epoch: 'e', after_seq });
+  assert.deepEqual(shell.startFileChanges(checkpoint(5)), checkpoint(5));
+  assert.deepEqual(shell.startFileChanges(checkpoint(8)), checkpoint(5), 'route startup cannot skip unseen actor changes');
+  assert.equal(shell.fileChangesCovered(checkpoint(8)), false);
+  shell.filesChanged('a', 7);
+  shell.fileChangesRead(checkpoint(9));
+  assert.deepEqual([...rail.kept.keys()], ['b']);
+  assert.equal(rail.serial, 1);
+  assert.equal(shell.fileChangesCovered(checkpoint(8)), true);
+  shell.filesChanged('b', 8);
+  assert.ok(rail.kept.has('b'), 'a replay from the older opening cannot evict an already checked pair');
+});
+
+test('411 the saved pair waits for actor coverage before it is used on return', async () => {
+  const caughtUp = pending(), rail = { serial: 1, kept: new Map(), handles: null };
+  const place = { id: 'a', version: 4 }, calls = [];
+  const read = name => { calls.push(name); return {items: []}; };
+  const readPlace = ThingsRail.prototype.readPlace.bind(rail, read, place, 24);
+  await readPlace();
+  let covered = false, reused = false;
+  rail.handles = { fileChangesCovered: () => covered, awaitFileChanges: () => caughtUp.promise };
+  const reopening = readPlace().then(result => { reused = true; return result; });
+  await turn();
+  assert.equal(reused, false);
+  covered = true; caughtUp.resolve();
+  await reopening;
+  assert.deepEqual(calls, ['topic_messages', 'topic_images']);
+});
+
+test('411 a gap drops every saved pair and fences the in-flight fill', async () => {
+  const shell = new Shell({ doc: null, win: null });
+  const rail = { topicId: 'a', serial: 1, kept: new Map([['b', {}]]),
+    filesChanged: ThingsRail.prototype.filesChanged, changed() {} };
+  shell.follow(rail);
+  const images = pending();
+  const pendingRead = ThingsRail.prototype.readPlace.call(rail, name =>
+    name === 'topic_images' ? images.promise : { items: [] }, { id: 'a', version: 3 }, 24);
+  shell.fileChangesGap();
+  images.resolve({ items: [] });
+  await pendingRead;
+  assert.equal(rail.kept.size, 0);
+});
+
+test('411 a saved Files pair needs a current topic access check before paint', async () => {
+  const place = { id: 'a', version: 4 };
+  const rail = { serial: 2, kept: new Map([['a', { value: { messages: [], images: [{}] }, version: 4, limit: 24 }]]) };
+  const read = ThingsRail.prototype.readPlace.bind(rail, () => assert.fail('a refused destination cannot read files'), place, 24);
+  for (const code of ['FORBIDDEN', 'INVALID_BINDING', 'SESSION_REQUIRED']) {
+    const refusal = Object.assign(Error(code), { code });
+    await assert.rejects(read(Promise.resolve({ error: refusal })), { code });
+  }
+});
+
+test('411 a busy Tools read falls back to fresh Files reads', async () => {
+  const place = { id: 'a', version: 4 }, calls = [];
+  const rail = { serial: 2, kept: new Map([['a', { value: { messages: [], images: [{}] }, version: 4, limit: 24 }]]) };
+  const messages = [{ id: 'fresh' }], images = [{ topic_id: 'a', attachment: { id: 'new-image' } }];
+  const view = async name => {
+    calls.push(name);
+    return { items: name === 'topic_messages' ? messages : images };
+  };
+  const error = { code: 'SERVER_BUSY' };
+  const result = await ThingsRail.prototype.readPlace.call(rail, view, place, 24, Promise.resolve({ error }));
+  assert.deepEqual(calls, ['topic_messages', 'topic_images']);
+  assert.deepEqual(result, { place, messages, images });
+});
+
+test('411 the rail drops saved Files on an agent reader’s return', () => {
+  for (const actor_kind of ['human', 'agent']) {
+    const rail = {
+      kept: new Map([['a', {}], ['b', {}]]), clear() {}, shows: () => false,
+      folds: {}, sections: new Map([['notebook', { details: {} }]]), creators: new Map(),
+    };
+    ThingsRail.prototype.ready.call(rail, {
+      route: { kind: 'topic' }, topic: { id: 'a' }, bootstrap: { actor_kind },
+    });
+    assert.equal(rail.kept.has('a'), actor_kind === 'human');
+    assert.ok(rail.kept.has('b'));
+  }
+});
+
+test('411 a workspace access change drops its closed topics and fences its active reads', async () => {
+  const shell = new Shell({ doc: null, win: null });
+  let reloads = 0;
+  const place = (id, workspaceId) => ({ id, workspaceId, version: 4 });
+  const rail = {
+    handles: { workspaceId: 'y' }, topicId: 'b', serial: 1,
+    kept: new Map([
+      ['a', { value: { place: place('a', 'x') } }],
+      ['c', { value: { place: place('c', 'z') } }],
+    ]),
+    filesChanged: ThingsRail.prototype.filesChanged,
+    fileWorkspaceChanged: ThingsRail.prototype.fileWorkspaceChanged,
+    changed: () => { reloads++; },
+  };
+  shell.follow(rail);
+  const images = pending();
+  const reading = ThingsRail.prototype.readPlace.call(rail, name =>
+    name === 'topic_messages' ? { items: [] } : images.promise, place('b', 'y'), 24);
+  shell.fileWorkspaceChanged('x', 6);
+  assert.equal(reloads, 0);
+  assert.deepEqual([...rail.kept.keys()], ['c']);
+  shell.fileWorkspaceChanged('y', 7);
+  images.resolve({ items: [] });
+  await reading;
+  assert.equal(reloads, 1);
+  assert.deepEqual([...rail.kept.keys()], ['c']);
+  shell.fileChangesRead({ after_seq: 7 });
+  shell.fileWorkspaceChanged('y', 7);
+  assert.equal(reloads, 1);
+});
+
+test('411 a message edit discards only matching saved reads and fences an in-flight stale pair', async () => {
+  const shell = new Shell({ doc: null, win: null });
+  let reloads = 0;
+  const rail = { topicId: 'b', serial: 1,
+    kept: new Map([['a', { value: { messages: [{ id: 'ma' }] } }], ['c', { value: { messages: [{ id: 'mc' }] } }]]),
+    messageEdited: ThingsRail.prototype.messageEdited, filesChanged: ThingsRail.prototype.filesChanged,
+    changed: () => { reloads++; },
+  };
+  shell.follow(rail);
+  const pendingImages = pending();
+  const reading = ThingsRail.prototype.readPlace.call(rail, name =>
+    name === 'topic_messages' ? Promise.resolve({ items: [{ id: 'mb' }] }) : pendingImages.promise, { id: 'b', version: 1 }, 24);
+  shell.messageEdited('ma', 6);
+  assert.equal(reloads, 0);
+  assert.deepEqual([...rail.kept.keys()], ['c']);
+  shell.messageEdited('mb', 7);
+  pendingImages.resolve({ items: [] });
+  await assert.rejects(reading, /superseded/);
+  assert.equal(reloads, 1);
+  assert.deepEqual([...rail.kept.keys()], ['c']);
 });
