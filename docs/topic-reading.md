@@ -533,6 +533,17 @@ It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A kept row also carries `kept: true`.
+
+A kept row says “not in the feed” in its detail and accessible label.
+Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
+Tags…, Copy link and Move to Trash. The last Unstar moves the dossier to
+Archived and adds one Undo for the stars removed by that choice.
+
+Pressing the row brings the dossier into the feed and lands at its header.
+The unread badge lands at the oldest unread message in that dossier. The
+return uses the archive shelf’s 300 ms flight unless reduced motion is
+enabled. The confirmed move has one Undo, which restores its prior archive
+position.
 Titles use the dossier's name or a bounded
 opening line. Replies, attachments and cover contents stay out of the list.
 Opening a row outside the loaded feed uses the same named dossier read as

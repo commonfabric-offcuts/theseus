@@ -512,3 +512,25 @@ test('Trash arrangement uses the newest state of an off-page root for all admitt
   const { head, replies } = state.stacks.find(stack => stack.dossier === 'unloaded');
   assert.deepEqual([head, ...replies].map(item => item.id).sort(), [stale.id, newest.id]);
 });
+
+test('returning a kept dossier never shows a larger loaded count than the latest feed total', () => {
+  const doc = miniDocument(), feed = doc.byId('messages');
+  const paging = { counts: { open: 2 } };
+  const state = { stacks: ['a', 'b', 'c'].map(dossier => ({ id: dossier, dossier })),
+    below: new Set(), coordination: new Set() };
+  const node = (tag, words) => {
+    const control = doc.createElement(tag);
+    control.textContent = words ?? '';
+    return control;
+  };
+  const env = { views: { windowOptions() {}, dossierPaging: paging }, windowGapHost: null,
+    coldArrivals: null, topicUnavailable: false, node, $: () => feed, stackState: () => state, positionOf: () => null };
+  const panel = appFunctions('function paintWindowGaps', 'const movedDossiers', env,
+    '{ paintWindowGaps, host: () => windowGapHost }');
+
+  panel.paintWindowGaps();
+  assert.equal(panel.host().children.length, 0);
+  paging.counts.open = 3;
+  panel.paintWindowGaps();
+  assert.equal(panel.host().children[0].textContent, '3 of 3 shown');
+});

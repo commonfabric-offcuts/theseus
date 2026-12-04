@@ -28,8 +28,8 @@ function element(doc, tag, className) {
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, jumpUnread, menu, trash, undo, failed, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, menu, trash, undo, failed, doc, win });
+  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc, win });
     this.items = new Map();
     this.sections = new Map();
     this.atLine = new Set();
@@ -368,8 +368,10 @@ export class OpenDossiers {
     this.toast = null;
   }
 
-  async land(id, unread = false) {
-    if (!this.items.has(id) || !this.readCurrent()) return;
+  async land(row, unread = false) {
+    const id = row.dataset.openDossier, projection = this.items.get(id);
+    if (!projection || !this.readCurrent()) return;
+    if (projection.kept === true) return this.restore(projection, row, unread);
     this.close(false);
     await (unread ? this.jumpUnread(id) : this.jump(id));
   }
@@ -435,10 +437,10 @@ export class OpenDossiers {
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
         event.stopPropagation();
-        this.land(id, Boolean(this.items.get(id)?.unread)).catch(this.failed);
+        this.land(controls.button, Boolean(this.items.get(id)?.unread)).catch(this.failed);
       };
     }
-    controls.button.onclick = event => this.land(id, rail && landsOnUnread(event.target, event)).catch(this.failed);
+    controls.button.onclick = event => this.land(controls.button, rail && landsOnUnread(event.target, event)).catch(this.failed);
     item.append(controls.button);
     return { item, ...controls };
   }
