@@ -3,6 +3,7 @@
 import { listen } from './in-place-navigation.mjs';
 
 const ACROSS = 80, VERTICAL = 40, GAP = 250, SIDEWAYS_SLACK = 2;
+const RELEASE_IDLE = 600, FLICK_TAIL = 4;
 const CONTROL = 'a,button,input,textarea,select,[role=button],.reader-end';
 function sideways(target, surface) {
   for (let at = target; at && at !== surface; at = at.parentElement) {
@@ -29,18 +30,43 @@ function endDrag(state, accepted = false) {
   state.drag = null;
   drag?.end(accepted);
 }
-export function wheelSwipe(surface, event, prepare, accepts = () => true) {
+function settleWheel(doc, burst, accepted) {
+  const act = burst.act;
+  endDrag(burst, accepted);
+  burst.done = true;
+  burst.act = null;
+  burst.surface = null;
+  if (!watching.has(doc)) {
+    listen(doc, 'wheel', observeConsumedWheel, { capture: true, passive: true });
+    watching.add(doc);
+  }
+  if (accepted) act(burst.x, burst.option);
+}
+
+// The rail can hear a physical sign of release before its idle timer.
+export function finishRailWheel(surface, accept = true, caughtOnly = false) {
+  const doc = surface?.ownerDocument, burst = doc && bursts.get(doc);
+  if (!burst?.release || burst.surface !== surface || (caughtOnly && !burst.ready)) return false;
+  settleWheel(doc, burst, accept && burst.ready);
+  return true;
+}
+
+export function wheelSwipe(surface, event, prepare, accepts = () => true, { release = false } = {}) {
   const doc = surface.ownerDocument;
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
   const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? doc.defaultView.innerHeight : 1;
   const x = event.deltaX * unitX, y = event.deltaY * unitY;
   let burst = bursts.get(doc);
-  if (burst && event.timeStamp - burst.last >= GAP) {
+  const caught = burst?.release && burst.ready && burst.surface === surface;
+  if (burst && event.timeStamp - burst.last >= GAP && !caught) {
     endDrag(burst);
     bursts.delete(doc);
     burst = null;
   }
-  if (event.ctrlKey || event.metaKey) return;
+  if (event.ctrlKey || event.metaKey) {
+    finishRailWheel(surface, false);
+    return;
+  }
   if (Math.abs(y) > Math.abs(x)) {
     if (burst?.done) burst.last = event.timeStamp;
     else if (burst) {
@@ -56,16 +82,35 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true) {
   }
   if (!burst || burst.surface !== surface) {
     if (burst) endDrag(burst);
-    const act = prepare(event.target);
-    burst = { surface, x: 0, y: 0, act, drag: act?.drag, done: false };
+    const act = release && !accepts(x) ? null : prepare(event.target);
+    if (release && !act) { bursts.delete(doc); return; }
+    burst = { surface, x: 0, y: 0, act, drag: act?.drag, done: false, release, trailing: 0 };
     bursts.set(doc, burst);
   }
   burst.last = event.timeStamp;
   burst.x += x;
+  if (release && !accepts(burst.x)) burst.x = 0;
   burst.y += y;
   if (!burst.act) return;
   const across = accepts(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
   const ready = across && Math.abs(burst.x) >= ACROSS;
+  burst.ready = ready;
+  burst.option = event.altKey;
+  if (release) {
+    // Reversing the same gesture is also ours while the row has moved.
+    burst.owned ||= across || accepts(x);
+    if (burst.owned) event.preventDefault();
+    burst.drag?.move(across ? -burst.x : 0, ready);
+    burst.trailing = accepts(x) && Math.abs(x) < 2 ? burst.trailing + 1 : 0;
+    clearTimeout(burst.timer);
+    if (ready && burst.trailing >= FLICK_TAIL) settleWheel(doc, burst, true);
+    else burst.timer = setTimeout(() => {
+      if (bursts.get(doc) !== burst) return;
+      if (ready) settleWheel(doc, burst, true);
+      else { bursts.delete(doc); endDrag(burst); }
+    }, ready ? RELEASE_IDLE : GAP);
+    return;
+  }
   if (burst.drag) {
     burst.drag.move(across ? -burst.x : 0, ready);
     if (burst.timer != null) clearTimeout(burst.timer);
@@ -74,14 +119,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true) {
   if (!across) return;
   event.preventDefault();
   if (!ready) return;
-  const act = burst.act;
-  endDrag(burst, true);
-  burst.done = true; burst.act = null; burst.surface = null;
-  if (!watching.has(doc)) {
-    listen(doc, 'wheel', observeConsumedWheel, { capture: true, passive: true });
-    watching.add(doc);
-  }
-  act(burst.x, event.altKey);
+  settleWheel(doc, burst, true);
 }
 
 // A finger previews the same threshold and invokes its action only on release.
