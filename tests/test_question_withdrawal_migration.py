@@ -65,18 +65,20 @@ class WithdrawalMigrationCase(unittest.TestCase):
             self.assertEqual(refusal.exception.code, "SCHEMA_MISMATCH")
             self.assertIn("migrate", str(refusal.exception))
             self.assertEqual(digest(), unchanged)
-            result = migrate(path, "test-instance", binding)
+            result = migrate(path, "test-instance", binding, "55")
             self.assertEqual((result["from_version"], result["schema_version"]), ("54", "55"))
             self.assertEqual(records(), before)
             upgraded = digest()
-            self.assertFalse(migrate(path, "test-instance", binding)["migrated"])
+            self.assertFalse(migrate(path, "test-instance", binding, "55")["migrated"])
             self.assertEqual(digest(), upgraded)
             self.assertEqual(original("newer")["schema"], "55")
             self.assertEqual(digest(), upgraded)
             self.assertEqual(migrate(path, "test-instance", binding, "54")["schema_version"], "54")
             self.assertEqual(original("read")["schema"], "54")
             self.assertEqual(records(), before)
-            self.assertEqual(migrate(path, "test-instance", binding)["schema_version"], "55")
+            self.assertEqual(migrate(path, "test-instance", binding, "55")["schema_version"], "55")
+            # The current Store exercises replay only after the historical step was checked.
+            migrate(path, "test-instance", binding)
             store = Store(path, "test-instance", expected_binding=binding)
             request = {"v": 1, "instance_id": "test-instance", "operation_id": "after-upgrade", "kind": "message.withdraw",
                 "target": {"message_id": seed["asks"][0]}, "args": {},

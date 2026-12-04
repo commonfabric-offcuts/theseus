@@ -73,7 +73,7 @@ class PasskeyCopyCase(unittest.TestCase):
         with self.assertRaises(RecoveryError):
             instance_copy.bind_copied_database(str(self.path), self.store.instance_id, str(new_authority))
         self.assertFalse(new_authority.exists())
-        before = str(int(SCHEMA_VERSION) - 1)
+        before = "84"  # A copy made before the passkey tables existed.
         migrations.migrate(self.path, self.store.instance_id, self.store.binding, before)
         legacy = self.root / "legacy.sqlite3"
         shutil.copyfile(self.path, legacy)
