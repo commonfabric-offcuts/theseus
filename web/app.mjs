@@ -5756,6 +5756,7 @@ async function initialize() {
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
+    undoRailDossier: report => { if (stackFeed?.undoRailDossier(report)) openDossiers?.dismissUndo(); },
     undoNotebookBatch: () => stackFeed?.undoBatch('memory.batch'),
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),

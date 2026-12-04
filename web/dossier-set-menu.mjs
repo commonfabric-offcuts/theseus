@@ -389,11 +389,11 @@ export class DossierSetMenu {
       return;
     }
     const rowArchive = { ...callbacks, root };
-    rowArchive.undo = handles.rememberDossierUndo?.(() => {
+    rowArchive.undo = handles.rememberDossierUndo?.((at, report) => {
       this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id: rowArchive.forward },
-        args: {}, rowUndo: rowArchive });
+        args: {}, rowUndo: rowArchive, undoWords: report && `Brought back “${rowArchive.title}”` });
       return false;
-    }, { kind: 'kept-dossier',
+    }, { kind: 'kept-dossier', dossier: true,
       ready: () => Boolean(rowArchive.forward && this.current(handles) && !this.pending.has(this.scope(handles))) });
     try {
       const selection = await this.read({ handles, ids: [root], current });
@@ -415,7 +415,7 @@ export class DossierSetMenu {
     }
   }
 
-  remember(handles, operation_id, count, { notebook, files, links, shortcut } = {}) {
+  remember(handles, operation_id, count, { notebook, files, links, shortcut, undoWords } = {}) {
     const ready = () => {
       if (!this.current(handles)) return false;
       const pending = this.pending.get(this.scope(handles));
@@ -424,11 +424,11 @@ export class DossierSetMenu {
     };
     const undoKind = links ? 'workspace.link_batch_undo' : notebook ? 'memory.batch_undo' : 'stack.batch_undo';
     const undoTarget = links ? { workspace_id: handles.workspaceId, operation_id } : { topic_id: handles.topic.id, operation_id };
-    const undo = handles.rememberDossierUndo?.(() => {
-      this.send(handles, { kind: undoKind, target: undoTarget, args: {} });
+    const undo = handles.rememberDossierUndo?.((at, report) => {
+      this.send(handles, { kind: undoKind, target: undoTarget, args: {}, undoWords: report && undoWords });
       return false;
     }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
-      shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
+      shortcut ? 'rail-dossier-shortcut' : 'stack.batch', dossier: Boolean(undoWords) });
     if (shortcut?.key === 'trash') {
       const words = `Moved ${shortcut.title ? `“${shortcut.title}”` : dossierCount(count)} to Trash`;
       if (undo && handles.openDossiers) {
@@ -525,12 +525,20 @@ export class DossierSetMenu {
         rowArchive.undo?.discard();
         rowArchive.refused('The dossier was already archived.');
       }
-    } else if (kind === 'stack.batch_undo') this.message('Put back the dossier set.');
+    } else if (kind === 'stack.batch_undo') this.message(operation.undoWords || 'Put back the dossier set.');
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
     else if (linkUndo) this.message('Put back the link set.');
-    else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length,
-      { notebook, files: fileArchive, links: linkRemoval, shortcut: operation.session?.shortcut });
-    else if (linkRemoval) this.message('The selected links were already removed.');
+    else if (receipt.result.changed) {
+      const count = receipt.result.changes.length;
+      const session = operation.session;
+      const title = args.targets?.length === 1 && session?.anchor?.querySelector('.open-dossier-title, .shelf-title')?.textContent;
+      const names = session?.shortcut?.title || title;
+      const who = count === 1 && names ? `“${names}”` : dossierCount(count);
+      const undoWords = fileArchive ? null : args.act === 'stack.aside' ? `Brought back ${who}` :
+        args.act === 'stack.trash' ? `Took ${who} out of Trash` : null;
+      this.remember(handles, request.operation_id, count,
+        { notebook, files: fileArchive, links: linkRemoval, shortcut: session?.shortcut, undoWords });
+    } else if (linkRemoval) this.message('The selected links were already removed.');
     else if (notebook) this.message('Pages were already up to date.');
     else this.message('Dossiers were already up to date.');
     return receipt.result;

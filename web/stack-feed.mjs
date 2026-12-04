@@ -528,8 +528,8 @@ export class StackFeed {
   }
   // Says what just happened, for a screen reader.
   say(words) { this.said.textContent = ''; this.said.textContent = words; }
-  remember(undo, { ready, kind } = {}) {
-    const entry = { undo, ready, kind };
+  remember(undo, { ready, kind, dossier } = {}) {
+    const entry = { undo, ready, kind, dossier };
     this.undos.push(entry);
     if (this.undos.length > 50) this.undos.shift();
     const take = () => this.undo(null, entry);
@@ -558,19 +558,22 @@ export class StackFeed {
     const entry = this.undos.at(-1);
     return entry?.kind === kind && this.undo(null, entry);
   }
+  undoRailDossier(report) {
+    return this.undo(null, this.undos.findLast(entry => entry.dossier) ?? null, report);
+  }
   // ⌘Z, or Undo in ⋯ (at: the line of the message whose menu it was, where a
   // refusal is said when that message is of the dossier the undo acts on). An
   // undo that does nothing gives false: a Bring back's undo on a dossier
   // starred since is held (setAside, item 635), and its note says why, so
   // nothing says it was put back.
-  undo(at = null, entry = this.undos.at(-1)) {
+  undo(at = null, entry = this.undos.at(-1), report = null) {
     if (!entry) { this.say('Nothing to put back'); return false; }
     const index = this.undos.lastIndexOf(entry);
     if (index < 0) return false;
     const { undo, ready } = entry;
     if (ready?.() === false) return false;
     this.undos.splice(index, 1);
-    if (undo(at) !== false) this.say('Put back');
+    if (undo(at, report) !== false) this.say('Put back');
     return true;
   }
   // Shows an act on the message at once and sends it after the acts before it.
@@ -1392,7 +1395,7 @@ export class StackFeed {
       this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages) });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -1401,14 +1404,17 @@ export class StackFeed {
       if (this.gone) return;
       if (undoable && result.changed) {
         const saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
-        this.remember(() => {
-          this.setTrash(saved, !result.trashed, { undoable: false });
+        const title = this.dossierName(item.id) || messagePreview(item) || 'Dossier';
+        this.remember((at, report) => {
+          this.setTrash(saved, !result.trashed, { undoable: false,
+            restored: report && (() => report(`Took “${title}” out of Trash`)) });
           return false; // Trash announces the reversal on confirmation.
-        }, { kind: undoKind });
+        }, { kind: undoKind, dossier: trashed });
       }
       this.shelf?.trashChanged(result);
       this.press.after('stacks', () => this.arrange());
       this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
+      if (result.changed) restored?.();
     } }).catch(() => { if (!this.gone) this.shelf?.trash?.reload(); });
     return true;
   }
@@ -1508,7 +1514,7 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
-  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null } = {}) {
+  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -1527,18 +1533,37 @@ export class StackFeed {
     // Brought back from the shelf: where its replica sits now, for the flight back up.
     const from = !below ? this.shelf?.replicaRect(stack.id) ?? null : null;
     if (below) this.shelf?.putAway(stack.id); else this.shelf?.broughtBack(stack.id);
-    const restore = at => this.setAside(stack, position.through !== null,
-      { undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at });
-    const title = kept ? this.dossierName(root) || messagePreview(item) || 'Dossier' : '';
-    let keptConfirmed = false;
-    const undo = undoable && kept ? this.remember(restore, { kind: 'kept-dossier', ready: () => keptConfirmed }) : null;
-    this.act('stack.aside', item, { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
-      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) }, [], { quiet: true,
-      committed,
+    let archiveRevision;
+    const title = below && (this.dossierName(root) || messagePreview(item) || 'Dossier');
+    const restore = (at, report) => {
+      if (!report) return this.setAside(stack, position.through !== null, {
+        undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: archiveRevision,
+      });
+      const saved = { ...item, acts: { ...item.acts, aside_revision: archiveRevision } };
+      const placement = { through: position.through,
+        ...(typeof position.order_key === 'number' && { key: position.order_key }) };
+      this.confirmedAct('stack.aside', saved, placement, result => {
+        if (!this.gone && result.changed) {
+          this.shelf?.broughtBack(stack.id);
+          report(`Brought back “${title}”`);
+        }
+      }).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
+      return false;
+    };
+    const undo = undoable && below ? this.remember(restore, {
+      kind: kept ? 'kept-dossier' : undefined, dossier: true, ready: () => archiveRevision !== undefined,
+    }) : null;
+    const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
+      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };
+    const envelope = undoRevision === undefined ? null : stackActEnvelope({
+      instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
+      item: { ...item, acts: { ...item.acts, aside_revision: undoRevision } }, args,
+    });
+    this.act('stack.aside', item, args, [], { quiet: true, committed, envelope,
       recorded: undo ? result => {
-        if (result.changed === true && !this.gone) {
-          keptConfirmed = true;
-          this.keptArchive(title, undo);
+        if (result.changed && !this.gone) {
+          archiveRevision = result.aside_revision;
+          if (kept) this.keptArchive(title, undo);
         } else undo.discard();
       } : null,
       refused: () => {
@@ -1547,7 +1572,7 @@ export class StackFeed {
           focused.focus({ preventScroll: true });
       },
     });
-    if (undoable && !kept) this.remember(restore);
+    if (undoable && !below) this.remember(restore);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange());
     // Focus goes to More where the page's one view draws it (Only new does

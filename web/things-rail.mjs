@@ -471,12 +471,12 @@ export class ThingsRail {
   }
   act(action, row, rows) {
     if (action === 'undo') {
-      if (!this.dossierSelection?.has(row.el)) return false;
-      if (this.dossierSelection.section === 'notebook') return this.handles?.undoNotebookBatch?.() ?? false;
-      if (this.dossierSelection.section === 'images') return this.handles?.undoFileBatch?.() ?? false;
-      if (this.dossierSelection.section === 'previews') return this.handles?.undoLinkBatch?.() ?? false;
-      if (!this.dossierSelection.dossierSet) return false;
-      return this.handles?.undoFeed?.() ?? false;
+      const selected = this.dossierSelection?.has(row.el);
+      if (row.el.closest('[data-key=notebook]')) return selected ? this.handles?.undoNotebookBatch?.() ?? false : false;
+      if (selected && this.dossierSelection.section === 'images') return this.handles?.undoFileBatch?.() ?? false;
+      if (selected && this.dossierSelection.section === 'previews') return this.handles?.undoLinkBatch?.() ?? false;
+      this.handles?.undoRailDossier?.(words => this.dossierSetMenu.message(words));
+      return true;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
     if (action === 'left' && row.key?.startsWith('tag:') &&
