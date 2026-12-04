@@ -50,12 +50,7 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
   const secondRow = popup.locator(`[data-open-dossier="${second.message_id}"]`);
   const sameRow = first.message_id === second.message_id;
   const releaseFirstWrite = Promise.withResolvers();
-  const firstRead = Promise.withResolvers(), secondRead = Promise.withResolvers();
-  let firstSelectionHeld = false, cleaningUp = false;
-  const continueRoute = async route => {
-    try { await route.continue(); }
-    catch (error) { if (!cleaningUp) throw error; }
-  };
+  let cleaningUp = false;
   const archiveId = call => call?.kind === 'stack.batch' && call.args.act === 'stack.aside'
     ? call.args.targets[0].message_id : undefined;
   const waitFor = match => {
@@ -66,26 +61,14 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
   };
   const waitForSelection = item => waitFor(call =>
     call?.name === 'dossier_selection' && call.args.message_ids[0] === item.message_id);
-  const holdSelection = async route => {
-    const call = route.request().postDataJSON();
-    if (call?.name !== 'dossier_selection') return continueRoute(route);
-    const id = call.args.message_ids[0];
-    let gate;
-    if (id === first.message_id && !firstSelectionHeld) {
-      firstSelectionHeld = true;
-      gate = firstRead;
-    } else if (id === second.message_id) gate = secondRead;
-    if (!gate) return continueRoute(route);
-    const response = await route.fetch();
-    await gate.promise;
-    try { await route.fulfill({ response }); }
-    catch (error) { if (!cleaningUp) throw error; }
-  };
   const holdWrite = async route => {
     if (archiveId(route.request().postDataJSON()) === first.message_id) await releaseFirstWrite.promise;
-    return continueRoute(route);
+    try { await route.continue(); }
+    catch (error) { if (!cleaningUp) throw error; }
   };
-  if (overlapReads) await page.route('**/api/view', holdSelection);
+  if (overlapReads) await page.evaluate(([firstId, secondId]) => {
+    window.holdArchiveSelections(firstId, secondId);
+  }, [first.message_id, second.message_id]);
   await page.route('**/api/command', holdWrite);
   try {
     await setTimeout(310);
@@ -101,7 +84,7 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
     await swipe(page, secondRow, phone);
     let focusAfterFold;
     if (overlapReads) {
-      firstRead.resolve();
+      await page.evaluate(() => window.releaseArchiveSelection(0));
       await firstWrite;
       await secondSelection;
       if (sameRow) {
@@ -109,7 +92,7 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
         assert.equal(await firstRow.evaluate(node => node.ownerDocument.activeElement === node), false);
         focusAfterFold = await page.evaluateHandle(() => document.activeElement);
       }
-      secondRead.resolve();
+      await page.evaluate(() => window.releaseArchiveSelection(1));
     }
     await popup.getByText('A dossier change is still running. Swipe again when it finishes.', { exact: true })
       .waitFor({ timeout: 5000 });
@@ -141,10 +124,34 @@ async function checkBusySwipe(page, popup, phone, first, second, overlapReads, c
   } finally {
     cleaningUp = true;
     releaseFirstWrite.resolve();
-    firstRead.resolve();
-    secondRead.resolve();
+    if (overlapReads) await page.evaluate(() => {
+      window.releaseArchiveSelection(0);
+      window.releaseArchiveSelection(1);
+    });
     await page.unrouteAll({ behavior: 'wait' });
   }
+}
+
+// Delay only the two selection answers under test. Background view requests
+// still use the browser's normal transport and cancellation behavior.
+function delayArchiveSelections() {
+  const fetch = window.fetch.bind(window);
+  let pending;
+  window.holdArchiveSelections = (first, second) => {
+    pending = [first, second].map(id => ({ id, gate: Promise.withResolvers(), used: false }));
+  };
+  window.releaseArchiveSelection = index => { pending[index].gate.resolve(); };
+  window.fetch = (input, options) => {
+    const response = fetch(input, options);
+    if (!pending || new URL(input, location.href).pathname !== '/api/view' || typeof options?.body !== 'string')
+      return response;
+    const call = JSON.parse(options.body);
+    if (call.name !== 'dossier_selection') return response;
+    const held = pending.find(read => !read.used && read.id === call.args.message_ids[0]);
+    if (!held) return response;
+    held.used = true;
+    return Promise.all([response, held.gate.promise]).then(([answer]) => answer);
+  };
 }
 
 try {
@@ -183,6 +190,7 @@ try {
     }
     const options = { viewport: { width, height: 860 }, colorScheme, hasTouch: phone, isMobile: phone };
     const page = race ? await (await browser.newContext(options)).newPage() : await browser.newPage(options);
+    if (mode === 'archive') await page.addInitScript(delayArchiveSelections);
     page.setDefaultTimeout(8500);
     const calls = [], errors = [];
     page.on('pageerror', error => errors.push(error.message));
