@@ -534,6 +534,7 @@ try {
 } catch (error) {
   // The teardown's own assertion may replace this exception; the report keeps it.
   bodyError = String(error?.stack ?? error);
+  console.error(bodyError);
   // Kept on its own before the teardown, which may throw before the report is written.
   await writeFile(path.join(evidencePath, 'body-error.txt'), bodyError).catch(() => {});
   throw error;
