@@ -448,26 +448,33 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   folds the message to its row for the reader alone (x again unfolds it), ⇧⌘↑ and
   ⇧⌘↓ join it to the stack above or below for everyone, and ⌘Z puts the
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
-  on its message; after an archive they move to More. A screen reader hears
-  what happened.
-- **Put a dossier aside.** Swipe its header or last visible message right,
-  on a phone or with two fingers on a trackpad, to move it below More messages
-  for you on every device. The menu offers Move below More and Bring back
-  above More; ⌘Z undoes it. In the Reader the archive button beside the star
+  on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
+  hears what happened.
+- **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
+  or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
+  focused row or its selected set. ⌘Z undoes the last action, including
+  Archive, Trash or a move. After clicking or tapping a row in the right
+  rail’s Open dossiers section, press ⇧↓ on its feed title to select that
+  row and the next.
+- **Put a dossier aside.** On a laptop, swipe right with two fingers on
+  its title in the feed. The dossier archives as the swipe passes 80 pixels
+  across. On a phone, swipe the title at least 80 pixels to the right and
+  lift. Rows in Open dossiers swipe right too, on either device. A kept
+  row only flashes.
+  The menu offers Archive, Keep in Open dossiers for a starred dossier,
+  and Bring back. ⌘Z undoes the last action. In the Reader the archive button beside the star
   is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). Your own replies leave it there; a new reply from
   someone else brings it back. Other messages still swipe to fold individually.
-  A dossier holding a message you starred stays above More for you (item
-  635): the swipe, Move below More and the archive button show as ever, and a
-  press says "This dossier has a message you starred: unstar it to move it
-  below More" where it was, moving nothing; starring a message in a dossier
-  below More brings it back.
+  An archived dossier holding a starred message stays listed under Open
+  dossiers. Remove the star to list it under Archived.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
   line's start and end, ⌘↑ and ⌘↓ the writing's, and no stack moves. A pane not on screen (the
   outline behind "☰ Outcomes" on a phone, the right rail behind "Pipeline &
-  pages" below 1181px) is passed over: the keys never open a drawer or a
-  sheet. While one is open over the dimmed page, the keys never act on what
+  pages" below 1181px) is passed over by plain arrows. Shift-Down from a
+  feed title can reopen the right drawer to show the new selection. While
+  a drawer is open over the dimmed page, the keys never act on what
   it covers: ← on a folded section of the right rail's panel or sheet closes
   it and goes to the messages, and nothing under it takes the keys; with the
   keys on nothing, an arrow lands in the rail open over the page. Touch is unchanged; on an
@@ -506,7 +513,7 @@ rule above. (`web/arrow-reach.mjs`)
   at the page's end.
   On a message's bar ← and → move along its buttons, and ↑ and ↓ go on to the
   message above or below, as from the message. On a dossier's title bar glyphs
-  ← and → move along the title bar, from ⋯ to Move below More, Reply and the
+  ← and → move along the title bar, from ⋯ to Archive, Reply and the
   chevron, and past its end on to the pane beside; ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
 - **In a pane, off its keys.** On the logo block, the outline's chips, Keys,

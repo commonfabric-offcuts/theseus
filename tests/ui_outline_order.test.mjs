@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { placeIn, arrangeItems, moved, toSave, orderOf, movedWords, scopeOf, OrderBook } from '../web/outline-order.mjs';
-import { keyAction, writing, KEY_WORDS, MESSAGE_KEY_WORDS } from '../web/pane-keys.mjs';
+import { keyAction, writing, KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS } from '../web/pane-keys.mjs';
 
 test('what the person placed keeps their order; what they never placed goes where Core lists it, after the one before it', () => {
   assert.deepEqual(placeIn(['a', 'b', 'c', 'd'], []), ['a', 'b', 'c', 'd'], 'nothing placed: Core\'s order');
@@ -169,8 +169,9 @@ test('each key means one thing in the panes: arrows move, ⌘ arrows open, fold 
   assert.equal(keyAction(press('ArrowDown', { isComposing: true })), null, 'while composing a character');
   assert.deepEqual(KEY_WORDS.map(([keys]) => keys), ['↑ ↓', 'Return', '⌘→ ⌘←', '⇧⌘→ ⇧⌘←', '→ ←', '⌘Return', 'Option-D · Option-N · Option-S · Option-C · Option-M', '⌘↑ ⌘↓', '⌥-click · ⇧⌥-click', '⌘Z'], 'the legend names every key');
   assert.ok(KEY_WORDS.length >= 5 && KEY_WORDS.every(([keys, words]) => keys && /^[a-z]/.test(words) && !/\b[tw]-[0-9a-f]{6}/.test(words)), 'the legend is plain words');
-  // Under "In the messages", the stack keys, each one the key map gives a message.
-  assert.deepEqual(MESSAGE_KEY_WORDS.map(([keys]) => keys), ['↑ ↓', '⌘↑', '⌘↓', '⌘→', '→', '←', '⇧⌘↑ ⇧⌘↓', 'x', '⌘Z'], 'the messages\' legend gives Left and Right separate rows');
+  // The two legends include shortcuts owned by their individual panes.
+  assert.deepEqual(MESSAGE_KEY_WORDS.map(([keys]) => keys), ['↑ ↓', '⌘↑', '⌘↓', '⌘→', '⌘⌫', '⇧↓', '→', '←', '⇧⌘↑ ⇧⌘↓', 'x', '⌘Z']);
+  assert.deepEqual(DOSSIER_RAIL_KEY_WORDS.map(([keys]) => keys), ['⌘↑ ⌘↓', '⇧↑ ⇧↓', '⌘→', '⌘⌫', '⌘Z']);
   const withCommand = (key, more = {}) => keyAction({ key, metaKey: true, ...more });
   assert.deepEqual([withCommand('ArrowUp'), withCommand('ArrowDown'), keyAction(press('ArrowRight')), keyAction(press('ArrowLeft')), withCommand('ArrowUp', { shiftKey: true }), withCommand('ArrowDown', { shiftKey: true }), withCommand('z')],
     ['move-up', 'move-down', 'right', 'left', 'join-up', 'join-down', 'undo'], 'and the key map gives each its act');
