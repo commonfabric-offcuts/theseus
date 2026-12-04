@@ -3709,7 +3709,7 @@ function learnMessageRemoval({ message_id, removal }) {
   dossierHeads?.sync(views.messages, views.removals);
   views?.learnRemoval(message_id, removal);
   if (typeof stackFeed !== 'undefined') stackFeed?.shelf?.removed(message_id, removal);
-  if (removal.kind === 'unsent') refreshDossierCounts();
+  if (removal.kind === 'unsent' && views?.dossierPaging) refreshDossierCounts();
   const item = feedMessages().get(message_id), entry = messageEntries.get(message_id), card = cardIn(entry);
   if (entry) dropCardDocuments(entry);
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
