@@ -404,12 +404,14 @@ a topic's source or Notebook evidence, which everyone else sees as a message
 they can't open. Your own whisper is never any of these. An agent never starts
 a whisper; it only answers one.
 
-## Reaching Tony
+## Answering the requester
 
 Answer the person who asked in their existing reply stack. Quote the passage
 you are answering and address that person. When you need a decision on their
 request, ask them in that stack. A private request stays private and gets a
 reply in its existing private channel.
+
+### Escalating a decision Tony owns
 
 Keep an authorized private escalation to Tony separate from the answer to the
 requester. Share only the details needed for the escalation. A decision that
