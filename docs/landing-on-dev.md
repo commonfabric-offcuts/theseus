@@ -42,7 +42,10 @@
    and current execution changes from the landing specification. Saved test
    results in seat scratch follow the three-day evidence retention window.
    The comparison sets an explicit environment for the child suite and
-   records it with the command. A diagnostic invocation of
+   records it with the command. It resolves Node from the caller's PATH and
+   omits the current Codex home's per-session macOS shim directory from the
+   suite PATH. The remaining PATH entries stay in order and still bind the
+   result. A diagnostic invocation of
    `node_suite_check.sh` can set `--inherit-env` after the specification
    argument to use test selectors. Diagnostic results always run fresh
    and stay out of the landing cache.
