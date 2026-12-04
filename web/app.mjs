@@ -4188,7 +4188,68 @@ async function readOpenDossiers(args, current) {
   return answer;
 }
 
-async function menuOpenDossier(root, row, at, current) {
+async function readKeptDossierRoot(root, current) {
+  const topicId = topic.id;
+  const answer = checkedView(await registry.cleanup.list(options =>
+    api.view('topic_messages', { topic_id: topicId, message_ids: [root] }, options)), bootstrap.instance_id);
+  if (!current()) return null;
+  const item = answer.items?.[0];
+  if (answer.items?.length !== 1 || item.id !== root || item.topic_id !== topicId || item.withheld ||
+      item.removal || item.stack_position?.root_id !== root || item.stack_position.trashed)
+    throw Error('This dossier is unavailable or has moved.');
+  return item;
+}
+
+function keptDossierAct(root, row, action) {
+  return run(async () => {
+    const feed = feedOf(), topicId = topic.id, epoch = listAccessEpoch;
+    const current = () => canReadOpenDossiers() && topic.id === topicId && stackFeed === feed && listAccessEpoch === epoch;
+    return feed.onceKeptDossier(root, async () => {
+      const item = await readKeptDossierRoot(root, current);
+      if (!item || !row.isConnected) return;
+      const position = item.stack_position;
+      if (action === 'back') return feed.bringBackKeptDossier(item);
+      if (action === 'trash') return feed.setTrash(item, true, {
+        through: feed.observedThrough(root, position.at.messages), undoKind: 'kept-dossier',
+      });
+      if (!position.below || !position.starred?.length) return;
+      return feed.unstarKeptDossier(item, current);
+    });
+  });
+}
+
+function showKeptDossierUndo(words, undo) {
+  if (undo && canReadOpenDossiers()) openDossiers?.showUndo(words, undo);
+}
+
+function openKeptDossierMenu(item, projection, row, at) {
+  const { id, topic_id } = item, title = projection.title, roster = openDossiers;
+  const showUndo = (words, undo) => {
+    if (openDossiers === roster) showKeptDossierUndo(words, undo);
+  };
+  const items = [
+    { label: 'Back to the feed', glyph: 'back', act: async () => {
+      const result = await keptDossierAct(id, row, 'back');
+      showUndo(`Brought back “${title}”`, result?.undo);
+    } },
+    { label: 'Unstar', glyph: 'star', act: async () => {
+      const undo = await keptDossierAct(id, row, 'unstar');
+      showUndo(`Star taken off, so “${title}” moved to Archived`, undo);
+    } },
+    { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
+    { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
+    { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => keptDossierAct(id, row, 'trash') },
+  ];
+  return openMessageMenu({ anchor: row, at, items, label: 'Kept dossier', sheet: true, selectRow: false });
+}
+
+async function menuOpenDossier(root, row, at, current, projection) {
+  if (projection?.kept === true) {
+    const item = await readKeptDossierRoot(root, current);
+    if (item?.stack_position.below && item.stack_position.starred?.length) return openKeptDossierMenu(item, projection, row, at);
+    if (item) openDossiers?.invalidate();
+    return null;
+  }
   if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
   const item = current() && views.messages.get(root);
   if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, [], at);
@@ -5032,7 +5093,13 @@ async function initialize() {
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
-      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier, failed });
+      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier,
+      trash: (root, row) => keptDossierAct(root, row, 'trash'),
+      undo: () => {
+        if (!stackFeed?.undoBatch('kept-dossier')) return false;
+        openDossiers.dismissUndo();
+        return true;
+      }, failed });
   }
   paintHeader(topic);
   // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
