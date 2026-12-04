@@ -100,7 +100,25 @@ try {
   await laptop.locator('.reading-pane.person-pane.agent-rose').waitFor();
   await laptop.goto(origin + '/?workspace=w1');
   await ready(laptop);
-  await laptop.locator('[data-topic-id=t1] .outcome-topic-latest.agent-rose').waitFor();
+  const preview = laptop.locator('[data-topic-id=t1] .outcome-topic-latest.agent-rose');
+  await preview.waitFor();
+  const previewByline = preview.locator('.who');
+  assert.match(await previewByline.textContent(), /fable.*for fixture-other-person/i);
+  const previewColors = await previewByline.evaluate(byline => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--ink)';
+    probe.style.backgroundColor = 'var(--agent-tag)';
+    byline.append(probe);
+    const expected = getComputedStyle(probe);
+    const colors = {
+      writer: getComputedStyle(byline).color, ink: expected.color,
+      author: getComputedStyle(byline.querySelector('.delegated-for')).backgroundColor, tint: expected.backgroundColor,
+    };
+    probe.remove();
+    return colors;
+  });
+  assert.equal(previewColors.writer, previewColors.ink);
+  assert.equal(previewColors.author, previewColors.tint);
   await laptop.locator(`.outcome-agent[data-actor-id="${personId}"].agent-rose`).waitFor();
   await shot(laptop, 'people-colours-1280-light-outcome');
   await laptop.goto(origin + '/?team=w1');

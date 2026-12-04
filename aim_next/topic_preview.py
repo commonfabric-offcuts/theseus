@@ -44,7 +44,7 @@ def latest_by_topic(db, topic_ids):
     if not topic_ids:
         return {}
     rows = db.execute(
-        "SELECT s.topic_id,m.id,m.author_id,a.kind AS author_kind,m.sent_ms,"
+        "SELECT s.topic_id,m.id,m.author_id,m.writer_id,a.kind AS author_kind,m.sent_ms,"
         + revision("m") + " AS revision,r.kind AS removed,"
         + "CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", plain=True) + " END AS body "
         "FROM topic_summaries s JOIN messages m ON m.id=s.latest_message_id "
@@ -54,7 +54,7 @@ def latest_by_topic(db, topic_ids):
     latest = {}
     for row in rows:
         text, truncated = opening(row["body"])
-        latest[row["topic_id"]] = {
+        preview = {
             "id": row["id"], "revision": row["revision"],
             "author_id": row["author_id"], "author_kind": row["author_kind"],
             "sent_ms": row["sent_ms"],
@@ -62,4 +62,7 @@ def latest_by_topic(db, topic_ids):
             "truncated": truncated, "withheld": withheld(row["id"]),
             "removed": row["removed"] == "retracted",
         }
+        if row["writer_id"] is not None and not preview["withheld"] and not preview["removed"]:
+            preview["writer_id"] = row["writer_id"]
+        latest[row["topic_id"]] = preview
     return latest

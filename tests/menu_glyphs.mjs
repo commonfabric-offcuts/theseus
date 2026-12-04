@@ -38,11 +38,15 @@ const NAMED = [[/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'move
 // The glyph the item with these words carries, or null for words no menu offers.
 export const glyphOf = label => (Object.hasOwn(GLYPH_OF, label) ? GLYPH_OF[label] : NAMED.find(([words]) => words.test(label))?.[1] ?? null);
 
-// Each glyph as the approved design page draws it (item 602's design pass), by name: a line drawing on a 24-unit
+// Each glyph as its approved design draws it (starting with item 602), by name: a line drawing on a 24-unit
 // grid (vb, its viewBox, where it differs), stroked in the text's colour, sw wide, filled where fill; or a character,
 // text. The original catalog is written here; unwatched is rendered from a pinned shipped module. Neither reads
 // today's web/glyphs.mjs, so a drawing blanked, swapped or redrawn there fails these checks (misdrawn below).
 export const APPROVED = Object.freeze({
+  // Item 399, People mock v1: the 16px passkey-row key shown in the laptop
+  // and phone previews. Designer verified those previews in #6040 and approved
+  // their final page in #6045.
+  key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Item 66 uses the same plus in the Files and Links heads.
   add: { d: 'M12 5v14M5 12h14' },
   // Item 867: overlapping sheets for Copy text; a paint palette for Set color.

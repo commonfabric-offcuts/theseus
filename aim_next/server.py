@@ -31,7 +31,9 @@ from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
+from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
 from . import web_build
+from .delegation import OPERATOR_WRITER
 
 
 MEDIA_CHUNK = 65536
@@ -607,6 +609,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(401, 'PERSON_SESSION_REQUIRED', 'Sign in with a passkey.')
         return result
 
+    def _people_admin_store(self, store):
+        origin = (self.server.people_listener.origin if self.server.people_listener is not None
+                  else self.server.origin if self.person_request is not None else None)
+        return store._scope_people_operator(self.server.operator_actor, origin)
+
     def _body(self, limit=None):
         if self.headers.get("Transfer-Encoding"):
             raise RequestError(400, "INVALID_BODY", "A bounded JSON body is required.")
@@ -755,7 +762,8 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(404, "NOT_FOUND", "No such endpoint.")
         value = self._body()
         if path == "/api/command":
-            if set(value) != COMMAND_FIELDS:
+            operator_fields = COMMAND_FIELDS | {"for_actor", "for_workspace"}
+            if set(value) != COMMAND_FIELDS and (set(value) != operator_fields or self.request_actor != OPERATOR_WRITER):
                 raise RequestError(400, "INVALID_ENVELOPE", "Use the shared command envelope without an actor override.")
             # A read-through report is background work with a lane of its own,
             # so it never takes a command slot that a send or a save needs.
@@ -763,6 +771,8 @@ class Handler(BaseHTTPRequestHandler):
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
             act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
                    if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
+            if isinstance(value["kind"], str) and value["kind"] in PEOPLE_COMMANDS:
+                act = lambda store: self._people_admin_store(store).command(self.request_actor, value)
             result = self._store_call(act, command=True, lane=lane)
         else:
             if set(value) != {"name", "args"} or not isinstance(value["name"], str) or not isinstance(value["args"], dict):
@@ -777,6 +787,8 @@ class Handler(BaseHTTPRequestHandler):
             def view(store):
                 if value["name"] == "health":
                     return store.view(self.request_actor, "health", value["args"], probe_passkey_helper=False)
+                if value["name"] in PEOPLE_VIEWS:
+                    store = self._people_admin_store(store)
                 return store.view(self.request_actor, value["name"], value["args"])
 
             result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
@@ -998,6 +1010,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(503, "CAPABILITIES_UNAVAILABLE", "Whether the reader is a person or an agent could not be confirmed.")
             result = {"instance_id": self.server.instance_id, "actor": self.request_actor, "actor_kind": capabilities["actor_kind"],
                       "limits": capabilities["limits"], "authority": authority, "build": self.server.build.stamp}
+            if capabilities["actor_kind"] == "human" and self.request_actor == self.server.operator_actor:
+                result["people_admin"] = True
+            if capabilities.get("operator_delegation") is True:
+                result["operator_delegation"] = True
             if isinstance(capabilities.get("read_formats"), dict):
                 result["read_formats"] = capabilities["read_formats"]
             # Where the page's attention starts: a delivery naming the reader
@@ -1304,6 +1320,7 @@ def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.
     server.store_factory = store_factory
     server.instance_id = instance_id
     server.actor = actor
+    server.operator_actor = actor
     server.operator_name = next(iter((operator_name or '').split()), '')
     # The page's files, read once: the server serves this build until it stops (aim_next/web_build.py).
     server.build = web_build.load(web_root)
@@ -1359,14 +1376,14 @@ class PeopleHandler(Handler):
         if (write or origins) and origins != [origin]:
             raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
 
-    def _authenticate_person(self, supplied=None, *, required=True):
+    def _authenticate_person(self, supplied=None, *, required=True, touch=True):
         cookie = cookie_token(self.headers)
         if cookie is not None:
             ident = cookie.partition('.')[0]
             expected = 'Bearer ' + bearer(self.server.people_bearer_key, ident)
             if not required or (isinstance(supplied, str) and hmac.compare_digest(supplied.encode(), expected.encode())):
                 try:
-                    facts = self._store_call(lambda store: store.read_person_session(cookie),
+                    facts = self._store_call(lambda store: store.read_person_session(cookie, touch=touch),
                                              command=True, lane=self.server.session_read_slots, slot_wait=2.0)
                 except Refusal as error:
                     if required or error.code != 'PERSON_SESSION_REQUIRED':
@@ -1426,7 +1443,10 @@ class PeopleHandler(Handler):
         self._send(200, body, 'text/html; charset=utf-8')
 
     def _require_session(self, authorization):
-        self.person_request = self._authenticate_person(authorization)
+        path = urlsplit(self.path).path
+        passive = path == '/api/live' or (self.command == 'GET' and path == '/api/bootstrap'
+                                         and self.headers.get('X-AIM-Session-Check') == 'passive')
+        self.person_request = self._authenticate_person(authorization, touch=not passive)
 
     def _authorize(self, write=False):
         self._check_people_origin(write=write)
@@ -1439,7 +1459,8 @@ class PeopleHandler(Handler):
         path = unquote(urlsplit(self.path).path)
         self._check_people_origin(write=path == '/api/live')
         if path in ('/', '/index.html'):
-            person = self._authenticate_person(required=False)
+            person = self._authenticate_person(required=False,
+                                               touch=self.headers.get('X-AIM-Session-Check') != 'passive')
             if person is None:
                 return self._auth_page('passkey-sign-in')
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))
@@ -1496,6 +1517,7 @@ def create_people_listener(local, people_port, origin):
         setattr(people, name, getattr(local, name))
     people.sign_in_folder = local.sign_in_folder
     people.operator_name = local.operator_name
+    people.operator_actor = local.operator_actor
     people.live_feed = local.live_feed
     people.passkey_health = local.passkey_health
     local.people_listener = people

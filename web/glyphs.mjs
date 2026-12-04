@@ -75,6 +75,7 @@ const DRAWN = {
   move: { d: 'M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3' },
   // Start a topic from this: a speech bubble with a plus.
   topic: { d: 'M4 5h16v11H9l-5 4z M12 8v5 M9.5 10.5h5' },
+  key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Add to pipeline: a list with a plus.
   pipeline: { d: 'M4 6h10 M4 11h10 M4 16h6 M17 13v7 M13.5 16.5h7' },
   // Wide layout and Stacked layout: two panes.

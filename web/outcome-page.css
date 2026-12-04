@@ -66,6 +66,8 @@
   #outcome-page[data-outcome-wide] .outcome-topic-latest:not([hidden]){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.78rem;line-height:1.42;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] .outcome-topic-latest .who{font-weight:650;color:var(--op-author,var(--ink))}
   #outcome-page[data-outcome-wide] .outcome-topic-latest.person .who{color:var(--ink)}
+  #outcome-page[data-outcome-wide] .outcome-topic-latest .who:has(>.delegated-for){color:var(--ink)}
+  #outcome-page[data-outcome-wide] .outcome-topic-latest:not(.person) .who>.delegated-for{background:var(--agent-tag);border-color:transparent}
   #outcome-page[data-outcome-wide] .outcome-topic-meta{display:none}
   #outcome-page[data-outcome-wide] .outcome-topic-footer{margin-top:auto;display:flex;justify-content:space-between;gap:.6rem;white-space:nowrap;font-size:.72rem;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] .outcome-topic-state{overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:550}

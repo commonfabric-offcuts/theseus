@@ -6,7 +6,7 @@ For a design handoff, record the default, the action, the resulting state and th
 
 A guideline an agent has read shows only that it was available. Whether it was
 followed is shown by the check named beside it, or, where nothing automated can
-tell, by Tony trying a preview. Where no check exists yet, the entry says so;
+tell, by the requester trying a preview. Where no check exists yet, the entry says so;
 the gap is the next thing to build, not a claim.
 
 A check is named by its harness file, its release step (`native-…` steps run in
@@ -401,7 +401,7 @@ mark in a line beats a boxed button. Marks on a card sit in the card's own line.
   the tab giving back no more than ⋯ needs, at 320, 375 and 390 each way a
   touch shows it and on a laptop, light and dark.
 - Gap: a page check that counts the boxed controls showing before the person
-  acts is proposed and not built. Until then, Tony's preview holds this.
+  acts is proposed and not built. Until then, the requester's preview checks this.
 
 ## One meaning, one glyph
 
@@ -491,8 +491,8 @@ surface uses the token, not a raw colour.
 
 ## Preview first
 
-A new piece is put in front of Tony as a preview right after it is built, before
-review and tests, for him to click. It is served from the candidate's own files
+The requester gets a preview to try as soon as the piece is built, before
+review and tests. It is served from the candidate's own files
 on a copy of the live data, over the tailnet, so trying it changes nothing real.
 
 - Not a page check: this is how work moves through the pipeline (the Notebook
@@ -552,7 +552,7 @@ nothing scrolls sideways, and nothing depends on hover.
   and no card's words paint outside its own box.
 - `tests/device_native.mjs` (`native-webkit-device`): "device at a phone's width
   every phone check control is in reach by touch and nothing scrolls sideways".
-- A real phone: the phone check records what Tony's phone did with the names
+- A real phone: the phone check records what the tester's phone did with the names
   list, holding to select, the keyboard, a notification and the tailnet page,
   and posts it to a topic ([device-evidence.md](device-evidence.md)).
 - Gap: the reply-address box ("Someone else") is 29 px tall at phone width,
@@ -602,7 +602,7 @@ and what was kept. It never shows an error code or an id.
 ## One link per area
 
 Each area has one link that opens it, and that link is what gets shared and
-tried. Tony tries a preview from the one link he is given.
+tried. The requester tries the preview from that one link.
 
 - No automated check. Held by the release and preview tools, which each hand out
   one address.

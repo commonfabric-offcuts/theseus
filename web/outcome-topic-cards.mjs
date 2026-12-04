@@ -4,6 +4,7 @@ import { revealSelection } from './reveal.mjs';
 import { waitsOn, stateLabel } from './topic-state.mjs';
 import { defaultColor, messageColor } from './author-colors.mjs';
 import { retiredName } from './retired-actors.mjs';
+import { paintByline } from './message-attribution.mjs';
 
 // No read function or rail DOM: TopicRail.presentation() supplies values and
 // acts from the outline's one list owner, independent of its markup.
@@ -81,7 +82,8 @@ export class OutcomeTopicCards {
         card.onfocus = () => { this.lastTopicId = item.id; };
         const latest = item.latest_message;
         const color = latest ? messageColor(latest, presentation.reader, this.color) : null;
-        const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null]);
+        const writerName = latest?.writer_id ? this.named(latest.writer_id) : null;
+        const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null, writerName]);
         if (card.drawn !== signature) {
           const title = this.node('span', 'outcome-topic-title', item.title);
           paintMarks(title, item, presentation.reader);
@@ -97,6 +99,7 @@ export class OutcomeTopicCards {
             const person = latest.author_history;
             const who = this.node('b', 'who', latest.author_id === presentation.reader ? 'You'
               : person?.retired && person.actor_id === latest.author_id ? retiredName(person) : this.named(latest.author_id));
+            if (latest.writer_id) paintByline(who, latest, id => this.named(id));
             if (color) line.classList.add(`agent-${color}`);
             else line.classList.add('person');
             line.append(who, this.doc.createTextNode(' ' + latest.opening));

@@ -110,6 +110,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { HealthTeamLink, TeamPage } from './team-page.mjs';
+import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
@@ -157,6 +158,7 @@ import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { SessionRenewal } from './session-renewal.mjs';
 import { endPeopleSession, personAccount } from './person-account.mjs';
+import { endOperatorGrant, operatorWriting } from './operator-delegation.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from './people-signed-out.mjs';
 import { changePeopleSession, readPeopleSessionMarker } from './people-session-change.mjs';
 import { showLine, lineText } from './lines.mjs';
@@ -167,7 +169,7 @@ import { showLine, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -4575,12 +4577,14 @@ async function retrySource() {
 }
 function enableFreshness(checkpoint, actorCheckpoint = null) {
   if (!checkpoint) { updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' }); return; }
+  const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 }];
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, actorCheckpoint,
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
-    keys: item => views.keys(item), refreshKeys: () => views.refreshKeys(), status: updateStatus, live,
+    keys: item => views.keys(item), refreshKeys, status: updateStatus, live,
     authorityLost: (binding, failure) => registry.parkAuthority(binding, failure.code), denied: checkAvailability,
-    rebuild: async (_read, current) => { if (current()) for (const item of views.refreshKeys()) freshness.invalidate(item.key, item.version, true); },
+    rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
+      if (key === 'actors') { await refreshDirectory(true); return current(); }
       if (['topic', 'acts', 'dossier_move'].includes(key) || /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
@@ -4721,12 +4725,15 @@ function reached() { if (!api?.peopleChecking) registry?.resumeHeld(); }
 // stay, the live feed opens again under the new session (a socket opened
 // under the old one can still read live, half-open), waiting saves and held
 // replies go out, and stopped updates resume once.
-let renewal = null, reconnectRetried = null;
+let renewal = null, reconnectRetried = null, checkPeopleIdentity = null;
+let peopleAdminPage = null, stopPeopleAdminSessionCheck = null;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  stopPeopleAdminSessionCheck?.();
+  peopleAdminPage?.leave();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
     () => peopleWriting('keepPeopleWriting'), location);
@@ -4835,6 +4842,7 @@ async function initialize() {
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
       parkSignedOut: () => pausePeopleSession('other-person'),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
+    checkPeopleIdentity = identity.check;
     shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }
   if (!actionTimings) {
@@ -4872,7 +4880,12 @@ async function initialize() {
   shareLinksFrom(bootstrap.links?.origin);
   if (liveOffered(bootstrap) && !live) {
     live = new Live({ token });
-    live.listen(event => { if (event.kind === 'refused') run(reconnect); else if (event.state === 'live') reached(); });
+    live.listen(event => {
+      if (event.kind === 'refused') {
+        if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
+        run(reconnect);
+      } else if (event.state === 'live') reached();
+    });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') live.wake(); });
     window.addEventListener('online', () => live.wake());
     live.start();
@@ -4911,9 +4924,20 @@ async function initialize() {
     await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
     await pausePeopleSession('signed-out');
     location.replace('/');
+  }, {
+    list: async () => {
+      const items = [];
+      let cursor = 0;
+      do {
+        const answer = validate(await api.view('my_operator_grants', { cursor }));
+        items.push(...answer.items);
+        cursor = answer.next_cursor;
+      } while (cursor !== null);
+      return items;
+    },
+    end: grant => endOperatorGrant(api, bootstrap, grant),
   });
   guide.offer($('instance-label'));
-  refreshDirectory();
   document.addEventListener('focusin', event => {
     const list = event.target?.getAttribute?.('list');
     if (list === 'directory-names') refreshDirectory();
@@ -4930,6 +4954,7 @@ async function initialize() {
     } catch { /* Core did not confirm new ownership; ordinary reads keep their refusal. */ }
   }
   if (!['topic', 'conversation'].includes(route.kind)) {
+    void refreshDirectory();
     await initializeOutcomePage(route);
     if(['root','workspace'].includes(route.kind))run(()=>initializeUnfinished(route));
     return;
@@ -4943,6 +4968,7 @@ async function initialize() {
     try { route = await resolveTopicLink(route, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id }) ?? route; }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
     if (!['topic', 'conversation'].includes(route.kind)) {
+      void refreshDirectory();
       await initializeOutcomePage(route);
       if (['root', 'workspace'].includes(route.kind)) run(() => initializeUnfinished(route));
       return;
@@ -4981,6 +5007,8 @@ async function initialize() {
   // Both saved checkpoints precede the separate view reads on other routes.
   const checkpoint = opening ? opening.checkpoint : await initialViews({ api, bootstrap, topicId, load: async () => {} });
   const actorCheckpoint = opening ? opening.actorCheckpoint : await actorBaseline({ api, bootstrap });
+  // The directory's snapshot must follow the checkpoint that covers its changes.
+  void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
   views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => stackFeed?.shelf?.refresh() });
@@ -5016,6 +5044,12 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier, failed });
   }
   paintHeader(topic);
+  operatorWriting($('topic-title').parentElement, {
+    api, bootstrap, topic, writerName: displayActor(bootstrap.actor),
+    current: () => !retired && !shell.peopleFenced && topic?.id === topicId && !topic.archived &&
+      !topicUnavailable && !outcomeReached && !authorityReviewPending(),
+    refresh: () => run(() => freshness?.request({ refresh: true })),
+  });
   // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
   // One for the topic being read: a topic reached in place replaces the one before, so its chips never paint here.
   settings ??= new TopicSettings({ dialog: $('topic-settings'), gear: $('settings-open'), heading: $('settings-title'), close: $('settings-close'),
@@ -5780,8 +5814,10 @@ async function refreshSeatPeople() {
 // The directory feeds every field that adds someone to a team or topic; it is
 // read at start and again whenever such a field is focused.
 let directoryRead = null, directoryPeople = [];
-function refreshDirectory() {
-  directoryRead ??= readDirectory(api, bootstrap.instance_id).then(({ items }) => {
+async function refreshDirectory(fresh = false) {
+  // A pre-existing lookup may have started before the change we are applying.
+  while (fresh && directoryRead) await directoryRead.catch(() => {});
+  directoryRead ??= readDirectory(api, bootstrap.instance_id, { readClass: fresh ? 'foreground' : 'background' }).then(({ items }) => {
     fillNames($('directory-names'), items);
     directoryPeople = items;
     teamPanel?.paintChoices(); participantsPanel?.paintChoices();
@@ -5795,8 +5831,8 @@ function refreshDirectory() {
     if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice(); }
     if (inline?.editor) { inline.paintRecipients(); inline.paintChoice(); }
   })
-    .catch(() => {}).finally(() => { directoryRead = null; });
-  return directoryRead;
+    .finally(() => { directoryRead = null; });
+  return fresh ? directoryRead : directoryRead.catch(() => {});
 }
 // A visible page reloads its lists after each commit and when shown again; a
 // hidden one waits, as its reads do. load() settles false, or fails, when a
@@ -6104,6 +6140,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
   if(route.kind==='team')return initializeTeamPage(route);
+  if(route.kind==='people')return initializePeopleAdminPage();
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -6275,7 +6312,7 @@ async function initializeOutcomePage(route) {
         shell.topicChanged();
       }
       if(!outcomeReferences)outcomeReferences=outcomePages(route.id,()=>run(reload));
-      const jobs = [['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',()=>targets.load()],
+      const jobs = [['actors',()=>refreshDirectory(true)], ['team',()=>paintTeam(workspace,()=>reload(),members=>{outcomeMembers=members;outcomePageLayout.members(members);topicCards.repaint();})], ['standing',()=>stands(workspace)], ['targets',()=>targets.load()],
         ['tools',()=>outcomeTools.load()], ['tags',()=>outcomeTags?.load()], ['references',()=>outcomeReferences.load()],
         ['pipeline',()=>paintPipelineLine($('pipeline-line'),{workspace:route.id,read:pipelineView})]];
       return (await Promise.all([rails,...jobs.filter(([key])=>dirty.has(key)).map(([,read])=>read())])).every(read=>read!==false);
@@ -6382,6 +6419,13 @@ async function initializeHealthPage() {
   const team = new HealthTeamLink({ host: ways, instanceId: bootstrap.instance_id,
     key: () => live?.state === 'live' ? live.outcomes ?? null : null,
     read: async args => checkedView(await api.view('workspaces', args, { readClass: 'foreground' }), bootstrap.instance_id) });
+  if (bootstrap.people_admin === true) {
+    const people = document.createElement('a');
+    people.className = 'work-through-link';
+    people.href = routeHref({kind: 'people'});
+    people.textContent = 'People';
+    team.toggle.after(people);
+  }
   const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,current:()=>!retired,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
@@ -6421,6 +6465,79 @@ async function initializeWorkThroughPage() {
   await page.refresh();
   readClass='background';
   document.body.dataset.ready='true';
+}
+
+async function initializePeopleAdminPage() {
+  if (bootstrap.people_admin !== true) return initializeHealthPage();
+  status('');
+  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
+  document.querySelector('.rail').hidden = true;
+  $('topic-people').hidden = true;
+  $('topic-title').textContent = 'People';
+  document.body.dataset.teamPage = '';
+  document.body.dataset.peoplePage = '';
+  const header = $('topic-title').closest('.topic-header');
+  const back = document.createElement('a');
+  back.className = 'team-back';
+  back.href = routeHref({ kind: 'health' });
+  back.textContent = '← Health';
+  header.before(back);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'primary';
+  add.textContent = '+ Add a person';
+  add.setAttribute('aria-expanded', 'false');
+  header.querySelector('.title-row').append(add);
+  const host = $('team-page');
+  host.hidden = false;
+  let visible = true;
+  const page = peopleAdminPage = new PeopleAdminPage({
+    host, add, instanceId: bootstrap.instance_id, read: pipelineView,
+    readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
+    send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
+    current: () => visible && !retired && !api.signedOut,
+  });
+  let stopListening, timer, checking;
+  const needsCheck = () => page.current() && document.visibilityState === 'visible' && (!live?.connected || host.hidden);
+  async function checkSession() {
+    if (!needsCheck() || checking) return;
+    const controller = checking = new AbortController();
+    try {
+      // A refused bearer can also mean the listener restarted. Keep the
+      // roster covered while renewal determines whether the session ended.
+      const options = { passiveSession: true, signal: controller.signal,
+        onRefused: () => { if (page.current()) host.hidden = add.hidden = true; } };
+      const result = api.peopleChecking ? await checkPeopleIdentity('passive', options) : await renewal.renew(options);
+      if (result && page.current() && !api.peopleChecking) host.hidden = add.hidden = false;
+    } finally {
+      checking = null;
+      scheduleCheck();
+    }
+  }
+  function scheduleCheck() {
+    clearTimeout(timer);
+    if (needsCheck() && !checking) timer = setTimeout(() => void checkSession(), 30000);
+  }
+  if (bootstrap.person) {
+    stopListening = live?.listen(event => {
+      if (event.kind === 'state') scheduleCheck();
+      if (event.kind === 'refused') void checkSession();
+    });
+    document.addEventListener('visibilitychange', scheduleCheck);
+    scheduleCheck();
+    stopPeopleAdminSessionCheck = () => {
+      clearTimeout(timer);
+      checking?.abort();
+      stopListening?.();
+      document.removeEventListener('visibilitychange', scheduleCheck);
+    };
+  }
+  window.addEventListener('pagehide', () => { visible = false; stopPeopleAdminSessionCheck?.(); page.leave(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) { visible = true; void page.load(); }
+  });
+  await page.load();
+  document.body.dataset.ready = 'true';
 }
 
 async function initializeTeamPage(route) {

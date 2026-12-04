@@ -1,7 +1,7 @@
-# Writing to Tony on this deployment
+# Writing to the requester
 
-Tony owns the outcomes on this Mac. Every seat that writes to him follows these
-rules, on top of the [agent guide](../agent-guide.md). A Claude Code session
+Tony owns the Dev queue and its operator decisions on this Mac. Every seat
+uses these reply rules with the [agent guide](../agent-guide.md). A Claude Code session
 also loads this Mac's `~/.claude/CLAUDE.md`, which covers the labs Topics board,
 the AIM Discord bot and Signal. A Codex chat loads `~/.codex/AGENTS.md`, which
 covers Topics and the Discord bot but not Signal, and a hosted seat loads
@@ -9,11 +9,13 @@ neither, so the Signal rule is stated here.
 
 Use [the supplied runtime and task paths](../runtime-roots.md) for the selected Theseus invocation and current task destinations.
 
-## Requests from other people
+## Reply in the request’s stack
 
 Answer the person who asked in their existing reply stack. Quote the passage
-you are answering and address the requester by name. Use an Ask to that person
-when you need their decision. Keep a private request in its existing private
+you are answering. Address the reply to the author of the request.
+Use an Ask to that person when you need their decision. For a choice, give
+each choice an `--option` and supply a `--default`. For permission, use
+`--go-ahead` with its built-in buttons. Keep a private request in its existing private
 channel. Report what changed and what the requester can verify there.
 
 If a decision genuinely needs Tony, use the authorized private escalation
@@ -37,8 +39,7 @@ for agents running on the Mac.
 - Reply under his message, quoting the passage you answer, in plain words. Start
   with `@tony` when the message is for him.
 - When build-master, Auditor, Designer, Architect, or tony-hands needs Tony's
-  answer, use an Ask with `--option` for each choice and `--default` for the
-  action you can take by default. For permission to act, use `--go-ahead`.
+  answer, use the choice or permission Ask described above.
 - Take every time from the clock (`date`, a record's own timestamp), in Pacific
   time. Never type a minute from memory.
 - Put a 👍 (`thumb MESSAGE`) on his message first. When a simple ask is done, the

@@ -8,7 +8,7 @@ import json
 import os
 from typing import NamedTuple
 
-from .contract import Refusal, _identifier, _json
+from .contract import Refusal, _identifier, _json, _page_size
 
 # Deployment opts in once both command slices are live.
 ENABLED = None
@@ -21,6 +21,7 @@ CLI_VERBS = frozenset({'post', 'reply', 'add', 'add-source', 'item-edit', 'move'
                        'combine', 'move-piece', 'enter-stage', 'stage-note', 'finish'})
 DELEGATED_OPERATION = 'delegated-operation:'
 DELEGATED_SEND = 'delegated-send:'
+OPERATOR_WRITER = 'tony'
 current_act = ContextVar('delegated_act', default=None)
 SUBMISSION_AUTHOR = "coalesce(json_extract(s.metadata,'$.delegated_send[1]'),s.actor_id)"
 
@@ -34,6 +35,10 @@ class Act(NamedTuple):
 
 def enabled():
     return ENABLED if ENABLED is not None else os.environ.get('THESEUS_DELEGATED_ACTS') == '1'
+
+
+def operator_writer(actor):
+    return actor["id"] == OPERATOR_WRITER and actor["kind"] == "human"
 
 
 def writer_for(actor):
@@ -162,28 +167,70 @@ class DelegatedActs:
     def _command_workspace_delegation_set(self, db, actor, envelope):
         from .delivery import _now_ms
         target, args = envelope['target'], envelope['args']
-        if set(target) != {'workspace_id'} or set(args) != {'writer_id', 'present'} or type(args['present']) is not bool:
+        required = {'writer_id', 'present'}
+        if (set(target) != {'workspace_id'} or not required <= set(args)
+                or set(args) - required - {'principal_id', 'grant_seq'} or type(args['present']) is not bool):
             raise Refusal('INVALID_ARGUMENT', 'Name an outcome, the writer, and whether the grant is present')
         workspace = self._workspace(db, actor, target['workspace_id'])
         writer = _identifier(args['writer_id'], 'writer_id')
-        if self._actor(db, actor)['kind'] != 'human':
+        identity = self._actor(db, actor)
+        if identity['kind'] != 'human':
             raise Refusal('FORBIDDEN', 'Only a person can grant their own acts')
-        if args['present'] and not enabled():
+        principal = actor
+        operator_grant = 'principal_id' in args
+        if operator_grant:
+            principal = _identifier(args['principal_id'], 'principal_id')
+            if (not operator_writer(identity) or writer != actor or principal == actor
+                    or principal != workspace['owner_id'] or self._actor(db, principal)['kind'] != 'human'):
+                raise Refusal('FORBIDDEN', 'Only the operator can grant themselves writing for the person who owns this outcome')
+        if args['present'] and not (operator_grant or enabled()):
             raise Refusal('DELEGATION_DISABLED', 'Delegated commands are unavailable', recorded=False)
         row = db.execute("SELECT seq,granted_ms FROM delegation_grants WHERE workspace_id=? AND principal_id=? "
-                         "AND writer_id=? AND revoked_ms IS NULL", (workspace['id'], actor, writer)).fetchone()
+                         "AND writer_id=? AND revoked_ms IS NULL", (workspace['id'], principal, writer)).fetchone()
+        if 'grant_seq' in args:
+            seq = args['grant_seq']
+            if args['present'] or type(seq) is not int or seq < 1:
+                raise Refusal('INVALID_ARGUMENT', 'Choose the active grant to end')
+            if row is not None and row['seq'] != seq:
+                raise Refusal('REVISION_CONFLICT', 'The active grant changed. Read it again before ending it.')
         if args['present']:
             self._refuse_if_closed(db, actor, workspace['id'])
             member = db.execute('SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?',
                                 (workspace['id'], writer)).fetchone()
-            if member is None or self._actor(db, writer)['kind'] != 'agent':
-                raise Refusal('FORBIDDEN', 'Choose an active agent on this outcome’s team')
+            if member is None or not operator_grant and self._actor(db, writer)['kind'] != 'agent':
+                raise Refusal('FORBIDDEN', 'The writer must be on this outcome’s team' if operator_grant
+                              else 'Choose an active agent on this outcome’s team')
             if row is None:
                 db.execute('INSERT INTO delegation_grants(workspace_id,principal_id,writer_id,granted_ms) VALUES (?,?,?,?)',
-                           (workspace['id'], actor, writer, _now_ms()))
+                           (workspace['id'], principal, writer, _now_ms()))
         elif row is not None:
             db.execute('UPDATE delegation_grants SET revoked_ms=? WHERE seq=?', (max(row['granted_ms'], _now_ms()), row['seq']))
-        return {'workspace_id': workspace['id'], 'principal_id': actor, 'writer_id': writer, 'present': args['present']}, []
+        return {'workspace_id': workspace['id'], 'principal_id': principal, 'writer_id': writer, 'present': args['present']}, []
+
+    def _view_operator_delegation(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get('workspace_id'))
+        principal = workspace['owner_id']
+        if not operator_writer(self._actor(db, actor)) or principal == actor:
+            raise Refusal('FORBIDDEN', 'Only the operator can look up writing for another person here')
+        person = self._actor(db, principal)
+        if person['kind'] != 'human':
+            raise Refusal('FORBIDDEN', 'The outcome needs a person as its owner')
+        present = db.execute('SELECT 1 FROM delegation_grants WHERE workspace_id=? AND principal_id=? '
+                             'AND writer_id=? AND revoked_ms IS NULL',
+                             (workspace['id'], principal, actor)).fetchone() is not None
+        return {'instance_id': self.instance_id, 'workspace_id': workspace['id'], 'principal_id': principal,
+                'principal_name': person['name'], 'present': present}
+
+    def _view_my_operator_grants(self, db, actor, args):
+        limit = _page_size(args)
+        rows = db.execute(
+            'SELECT w.id AS workspace_id,w.title,g.seq,g.writer_id,a.name AS writer_name FROM workspaces w '
+            'JOIN delegation_grants g ON g.workspace_id=w.id AND g.principal_id=w.owner_id '
+            'JOIN actors a ON a.id=g.writer_id WHERE w.owner_id=? AND g.writer_id=? '
+            "AND g.revoked_ms IS NULL AND a.kind='human' AND g.seq>? ORDER BY g.seq LIMIT ?",
+            (actor, OPERATOR_WRITER, args.get('cursor', 0), limit + 1)).fetchall()
+        return {'instance_id': self.instance_id, 'items': [dict(row) for row in rows[:limit]],
+                'next_cursor': rows[limit - 1]['seq'] if len(rows) > limit else None}
 
     def _delegation_workspace(self, db, writer, envelope):
         kind, target = envelope['kind'], envelope['target']
@@ -197,10 +244,17 @@ class DelegatedActs:
         raise Refusal('DELEGATION_SCOPE', 'This command is outside the delegated acts', recorded=False)
 
     def _delegation_scope(self, db, writer, principal, envelope):
-        if self._actor(db, writer)['kind'] != 'agent' or self._actor(db, principal)['kind'] != 'human':
-            raise Refusal('DELEGATION_REQUIRED', 'This act needs an agent writer and a person’s grant', recorded=False)
+        identity = self._actor(db, writer)
+        operator = operator_writer(identity)
+        if (not (operator or identity['kind'] == 'agent') or self._actor(db, principal)['kind'] != 'human'
+                or writer == principal):
+            raise Refusal('DELEGATION_REQUIRED', 'This act needs an eligible writer and a person’s grant', recorded=False)
+        if operator and envelope['kind'] != 'message.post':
+            raise Refusal('DELEGATION_SCOPE', 'The operator can post a message for the outcome owner', recorded=False)
         workspace = self._delegation_workspace(db, writer, envelope)
-        self._workspace(db, principal, workspace)
+        outcome = self._workspace(db, principal, workspace)
+        if operator and outcome['owner_id'] != principal:
+            raise Refusal('DELEGATION_REQUIRED', 'The operator writes for the person who owns this outcome', recorded=False)
         if workspace != envelope.get('for_workspace'):
             raise Refusal('DELEGATION_SCOPE', 'The actual destination changed from the captured outcome', recorded=False)
         # Check current membership even if a direct delivery once let the writer read a topic.
@@ -226,6 +280,33 @@ WRITER_COLLISIONS = (
     'old.seq=NEW.seq OR old.id=NEW.id OR (old.author_id=NEW.author_id AND old.operation_id=NEW.operation_id)',
 )
 
+
+def _writer_type(allow_operator):
+    if allow_operator:
+        return f"(kind='agent' OR (kind='human' AND id='{OPERATOR_WRITER}'))"
+    return "kind='agent'"
+
+
+def _grant_actor_trigger(allow_operator=False):
+    error = ('a grant binds a human principal and an eligible writer' if allow_operator
+             else 'a grant binds a human principal and agent writer')
+    return (
+        'CREATE TRIGGER grant_people_and_agents BEFORE INSERT ON delegation_grants '
+        "WHEN NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.principal_id AND kind='human') "
+        f"OR NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND {_writer_type(allow_operator)}) "
+        f"BEGIN SELECT RAISE(ABORT,'{error}'); END"
+    )
+
+
+def _keep_writer_on_replace_trigger(table, conflict, allow_operator=False):
+    return (
+        f'CREATE TRIGGER {table}_keep_writer_on_replace BEFORE INSERT ON {table} '
+        f"WHEN (NEW.writer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND {_writer_type(allow_operator)})) "
+        f'OR EXISTS (SELECT 1 FROM {table} old WHERE old.writer_id IS NOT NULL AND ({conflict})) '
+        "BEGIN SELECT RAISE(ABORT,'invalid delegated writer or replacement'); END"
+    )
+
+
 DELEGATION_UP = [
     'CREATE TABLE delegation_grants ('
     'seq INTEGER PRIMARY KEY AUTOINCREMENT, '
@@ -235,10 +316,7 @@ DELEGATION_UP = [
     "granted_ms INTEGER NOT NULL CHECK(typeof(granted_ms)='integer' AND granted_ms>=0), "
     "revoked_ms INTEGER CHECK(revoked_ms IS NULL OR (typeof(revoked_ms)='integer' AND revoked_ms>=granted_ms)))",
     'CREATE UNIQUE INDEX one_live_delegation ON delegation_grants(workspace_id,principal_id,writer_id) WHERE revoked_ms IS NULL',
-    'CREATE TRIGGER grant_people_and_agents BEFORE INSERT ON delegation_grants '
-    "WHEN NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.principal_id AND kind='human') "
-    "OR NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND kind='agent') "
-    "BEGIN SELECT RAISE(ABORT,'a grant binds a human principal and agent writer'); END",
+    _grant_actor_trigger(),
     'CREATE TRIGGER grant_scope_kept BEFORE UPDATE OF seq,workspace_id,principal_id,writer_id,granted_ms ON delegation_grants '
     "BEGIN SELECT RAISE(ABORT,'immutable grant scope'); END",
     'CREATE TRIGGER grant_revoked_once BEFORE UPDATE OF revoked_ms ON delegation_grants '
@@ -258,10 +336,7 @@ for table, conflict in zip(WRITE_TABLES, WRITER_COLLISIONS):
         f'CREATE TRIGGER {table}_keep_writer_on_delete BEFORE DELETE ON {table} '
         "WHEN OLD.writer_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'immutable delegated writer'); END",
         # REPLACE does not fire DELETE triggers on the default connection.
-        f'CREATE TRIGGER {table}_keep_writer_on_replace BEFORE INSERT ON {table} '
-        "WHEN (NEW.writer_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM actors WHERE id=NEW.writer_id AND kind='agent')) "
-        f'OR EXISTS (SELECT 1 FROM {table} old WHERE old.writer_id IS NOT NULL AND ({conflict})) '
-        "BEGIN SELECT RAISE(ABORT,'invalid delegated writer or replacement'); END",
+        _keep_writer_on_replace_trigger(table, conflict),
     ])
 
 DELEGATION_DOWN = tuple(
@@ -272,3 +347,19 @@ DELEGATION_DOWN = tuple(
 
 DELEGATION_OCCUPIED = 'SELECT EXISTS (SELECT 1 FROM delegation_grants)' + ''.join(
     f' OR EXISTS (SELECT 1 FROM {table} WHERE writer_id IS NOT NULL)' for table in WRITE_TABLES)
+
+
+def _replace_writer_triggers(allow_operator):
+    yield 'DROP TRIGGER grant_people_and_agents'
+    yield _grant_actor_trigger(allow_operator)
+    for table, conflict in zip(WRITE_TABLES, WRITER_COLLISIONS):
+        yield f'DROP TRIGGER {table}_keep_writer_on_replace'
+        yield _keep_writer_on_replace_trigger(table, conflict, allow_operator)
+
+
+DELEGATION_OPERATOR_UP = list(_replace_writer_triggers(True))
+DELEGATION_OPERATOR_DOWN = tuple(_replace_writer_triggers(False))
+DELEGATION_OPERATOR_OCCUPIED = 'SELECT ' + ' OR '.join(
+    f"EXISTS (SELECT 1 FROM {table} r JOIN actors a ON a.id=r.writer_id WHERE a.kind='human')"
+    for table in ('delegation_grants', *WRITE_TABLES)
+)

@@ -3,7 +3,22 @@ from __future__ import annotations
 from .contract import LIMITS, Refusal, _identifier, _json
 
 
+PEOPLE_COMMANDS = {
+    "people.register": "_command_people_register",
+    "people.setup_link": "_command_people_setup_link",
+    "people.revoke_passkey": "_command_people_revoke_passkey",
+    "people.sign_out_all": "_command_people_sign_out_all",
+    "people.set_enabled": "_command_people_set_enabled",
+}
+PEOPLE_VIEWS = {
+    "people_admin": {"cursor", "limit"},
+    "people_passkeys": {"person_id", "cursor", "limit"},
+    "people_sessions": {"person_id", "cursor", "limit"},
+}
+
+
 COMMANDS = {
+    **PEOPLE_COMMANDS,
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
@@ -187,6 +202,7 @@ EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
+EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_record"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_compare"] = "piece_revision"
@@ -196,6 +212,7 @@ REQUIRED_EXPECTED["schedule.save"] = "schedule_revision"
 REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
+    **PEOPLE_VIEWS,
     "agent_roles": {"actor_id", "before_version", "limit"},
     "role_stations": {"workspace_id"},
     "search": {"query", "workspace_id", "topic_id", "everywhere", "kinds", "limit", "more"},
@@ -218,6 +235,7 @@ VIEWS = {
     "assessment": {"assessment_id"}, "assessments": {"topic_id","cursor","limit"},
     "changes": {"scope", "cursor", "limit", "windows", "project"},
     "capabilities": set(), "operation": {"operation_id", "expected_fingerprint", "for_actor", "for_workspace"}, "workspace": {"workspace_id"},
+    "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids"},
     "outcome_light": {"workspace_id"},
@@ -401,7 +419,10 @@ def _view_arguments(name, args):
             elif not (isinstance(cursor, str) and cursor.startswith('h:') and len(cursor) <= 21 and cursor[2:].isascii()
                       and cursor[2:].isdigit() and int(cursor[2:]) <= 9223372036854775807):
                 raise Refusal('INVALID_ARGUMENT', 'Invalid retired roster cursor')
-        elif name in ("workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
+        elif name == "people_passkeys":
+            from .passkey_end import credential_bytes
+            credential_bytes(cursor)
+        elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
                     "workspace_team_holds"):
             if cursor != "":
                 _identifier(cursor, "cursor")

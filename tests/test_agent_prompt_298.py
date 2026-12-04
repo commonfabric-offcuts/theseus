@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from io import StringIO
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from aim_next import agent_prompts
+from aim_next import agent_prompts, cli
+from aim_next.profile import write_profile
 import test_store as fixture
 
 
@@ -57,6 +59,54 @@ class AgentPromptCase(unittest.TestCase):
         source.start()
         self.addCleanup(source.stop)
         return seats
+
+    def test_requester_prompt_revision_and_reply_route_for_each_seat(self):
+        seats = Path(__file__).resolve().parents[1] / 'docs' / 'seats'
+        self.store.register_actor('cynthia', 'human', 'Cynthia')
+        for seat in ('build-master', 'auditor', 'architect'):
+            with self.subTest(seat=seat):
+                self.store.register_actor(seat, 'agent', seat)
+                body = (seats / (seat + '.md')).read_text()
+                self.assertIn('address the reply to the author of the request.', body)
+                prior = 'Prior role, retained in prompt history.'
+                self.committed(self.save({'body': prior}, agent=seat, op=seat + '-prior'))
+                request = {'body': body}
+                operation = seat + '-requester-guidance'
+                saved = self.save(request, 1, agent=seat, op=operation)
+                self.assertEqual(self.committed(saved)['version'], 2)
+                self.assertEqual(self.save(request, 1, agent=seat, op=operation), saved)
+                self.assertEqual(self.prompt(agent=seat, version=1)['prompt']['body'], prior)
+                self.assertEqual(self.prompt(agent=seat)['prompt']['body'], body)
+                self.refusal(self.save(request, 1, agent=seat), 'REVISION_CONFLICT')
+
+                self.committed(self.command('workspace.create',
+                    {'id': seat, 'title': 'Disposable requester check', 'team': ['cynthia', seat]}))
+                topic = self.store.view('cynthia', 'conversation', {'workspace_id': seat})['conversation']['topic_id']
+                ask = self.committed(self.command('message.post',
+                    {'body': 'Where does my fixture request stand?', 'intent': 'ask', 'addressees': [seat]},
+                    {'topic_id': topic}, actor='cynthia'))['message_id']
+                delivery = next(item for item in self.store.view(seat, 'deliveries', {})['items']
+                                if item['source_ref']['id'] == ask)
+                reading = self.store.view(seat, 'topic_messages', {'topic_id': topic})
+                source = next(row for row in reading['items'] if row['id'] == ask)
+                self.assertEqual(source['author_id'], 'cynthia')
+                self.assertEqual(delivery['source_ref']['id'], source['id'])
+                profile = self.path.parent / (seat + '.json')
+                write_profile(profile, self.path, self.store.instance_id, seat, binding=self.binding)
+                stdout, stderr = StringIO(), StringIO()
+                code = cli.main(['--profile', str(profile), 'reply', ask, '--tells', source['author_id'],
+                    '--quote-revision', str(source['revision']), '--quote-start', '0',
+                    '--quote-end', str(len(source['body'])), '--operation', seat + '-reply',
+                    'Your fixture request is ready to verify.'], stdout=stdout, stderr=stderr)
+                self.assertEqual(code, 0, stderr.getvalue())
+                after = self.store.view('cynthia', 'topic_messages', {'topic_id': topic})
+                answer = next(row for row in after['items'] if row['reply_to'] == ask)
+                self.assertEqual((answer['author_id'], answer['addressees'], answer['intent']),
+                                 (seat, ['cynthia'], 'tell'))
+                self.assertTrue(any(item['source_ref']['id'] == answer['id']
+                                    for item in self.store.view('cynthia', 'deliveries', {})['items']))
+                self.assertFalse(any(item['source_ref']['id'] == answer['id']
+                                     for item in self.store.view('tony', 'deliveries', {})['items']))
 
     def test_save_cas_replay_and_bounded_history_keep_exact_versions(self):
         self.assertEqual(self.prompt()['current_version'], 0)

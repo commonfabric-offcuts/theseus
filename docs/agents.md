@@ -388,7 +388,7 @@ team in `items`, ordered by actor ID. The existing outcome access rule and
 128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
 or open Team in Health and choose an active outcome you can
 read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
-Everyone, Hosted and On Tony's Mac filter that snapshot in place. Hosted
+The Everyone, Hosted and On Tony's Mac filters work on that snapshot. Hosted
 includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
@@ -524,6 +524,22 @@ up to 16 KiB of UTF-8. An operation replay returns its original receipt.
 or null before a fresh turn on that thread confirms a prompt version.
 Saving a version and applying it are separate recorded facts.
 
+For a release updating the requester guidance in the build-master, auditor and
+architect seats, the prompt owner reads each seat’s current `agent_prompt` and
+keeps that version as the edit base. Review the current text against the
+corresponding file in [the seat guides](seats/working-with-tony.md). Carry the
+requester wording into that version alongside its seat-specific duties and any
+local instructions. Save the reviewed body through `agent_prompt.save` with
+the exact current `prompt_revision` and a distinct retained operation ID per
+seat. If Core reports a conflict, reread and review the newer version before
+preparing a fresh operation. Imports are one-time, so an existing imported
+seat uses a body edit.
+
+Read the saved version back before the next eligible turn. Verify
+`applied_version` after that turn. In a disposable outcome, a Cynthia Ask
+addressed to each seat should get a reply in the same stack and addressed to
+Cynthia. Record each saved and applied version with the release.
+
 ## Retiring an agent
 
 `agent.retire` takes an `actor_id` target and optional `handoff_to`. The recorded
@@ -658,8 +674,9 @@ the people they addressed. The host checks the selected holder again
 before starting a claimed wake. The quiet period uses the selected
 agent's latest hosted turn even if the outcome changed coordinators.
 
-The owner Signal is addressed to the reserved human Tony identity. Agent
-role assignments leave that recipient fixed.
+Signal notices go to the person addressed by a committed Ask or explicit
+wait, using that recipient’s configured sender. The legacy sender is for
+`tony`. Agent role assignments leave those recipient settings in place.
 
 ## Acting for a person
 
@@ -709,3 +726,18 @@ After both delegated-command slices are running, an operator can opt in on
 the executing Core process with `THESEUS_DELEGATED_ACTS=1`. The flag is
 per process. A direct-profile CLI runs Core locally. The default is off. Hosted
 CLI checks the broker's capability over the original actor binding.
+
+The board's operator can also grant their own work for the person who owns a
+shared outcome. In `workspace.delegation_set`, the operator supplies that
+person's `principal_id` and their own `writer_id`. The outcome owner can end the
+grant in the account menu or by setting `present` to false with the operator
+as writer. Pass the active grant's `grant_seq` to ensure a delayed end
+applies only to the grant the owner selected. The operator reads the grant
+with `operator_delegation {workspace_id}`. Owners read their active operator
+grants with `my_operator_grants {cursor, limit}`.
+
+The signed-in operator can use `for_actor` and `for_workspace` on a
+`message.post` envelope. Core checks the grant, the destination, and both
+people's access before writing. The operator can post on the board with
+agent delegation turned off. The byline names the writer and the person
+the message speaks for. Replies still go to its author.

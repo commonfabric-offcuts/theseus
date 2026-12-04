@@ -17,7 +17,7 @@ from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
 from .openings import Openings, OPENING_SCHEMA
 from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHEMA, MESSAGE_TIME_SCHEMA, WRITTEN_SCHEMA
-from .validation import COMMANDS, _command_envelope, _view_arguments
+from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, _now_ms
 from . import initialization
@@ -90,12 +90,13 @@ from .agent_prompts import AgentPrompts, PROMPT_SCHEMA
 from .agent_roles import AgentRoles, ROLE_SCHEMA
 from .retirements import Retirements, RETIREMENT_UP
 from . import delegation
-from .delegation import DELEGATION_UP, DelegatedActs
+from .delegation import DELEGATION_OPERATOR_UP, DELEGATION_UP, DelegatedActs
 from .passkey_records import PASSKEY_RECORDS_UP
 from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
-SCHEMA_VERSION = "85"
+from .people_admin import PeopleAdmin
+SCHEMA_VERSION = "86"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -191,7 +192,8 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                 db.execute(statement)
             for statement in (SEARCH_FRESH + TAG_SCHEMA + media_removal.REMOVAL_SCHEMA + TOOL_USAGE_UP +
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
-                              PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP):
+                              PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
+                              DELEGATION_OPERATOR_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -236,7 +238,7 @@ from .hosted_recovery import HostedRecovery
 from .team import Team
 
 
-class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
+class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedActs, Search, ScheduleDefinitions, ReleaseCards, ActionPerformance, CurrentRule, PieceClock, HostedRecovery, WorkspaceLinks, MentionReach, RailDimming, Onboarding, Assessments, HostedControl, Drafts, Openings, Delivery, Conversation, Runner, Memory, Media, RoutePins, Changes, TopicState, Marks, Colors, OutcomeColors, Responsibility, Sources, WakeHealth, Health, Releases, Checks, OutcomeKind, OutcomeEnd,
             OutcomeLight, StandingConversation, Pipeline, Reactions, OutlineOrder, Stacks, Covers, CoverRefresh, DossierMove, DossierTags, DossierBatch, DossierSelection, AskCover, Blocking, MessageEdit, Invites, Tools, Withdrawal, RefreshDelivery, Questions, AnswerDelivery, Removal, HostedSeats, Team, AgentRoles, AgentPrompts, HostedPrompts, Retirements):
     def __init__(self, db_path, expected_instance_id, *, expected_binding, machine=None, tools=None):
         self.path = Path(db_path).resolve()
@@ -248,6 +250,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
         self.instance_id = _identifier(expected_instance_id, "instance_id")
         self._authority = Authority(self.path, self.instance_id, expected_binding)
         self._person_access = None
+        self._people_operator = None
         opening_error = None
         try:
             with self._authority.shared() as fence:
@@ -287,7 +290,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
         self._authority.wait_for_runner_guard()
 
     def register_actor(self, actor_id, kind, name):
-        """Operator registration of one enabled actor; never a command or an HTTP route."""
+        """Register one enabled actor from the local operator program."""
         _identifier(actor_id, "actor_id")
         if kind not in ("human", "agent"):
             raise Refusal("INVALID_ARGUMENT", "An actor is a human or an agent")
@@ -295,12 +298,20 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
             raise Refusal("INVALID_ARGUMENT", "An actor needs a name")
 
         def write(db):
-            if db.execute("SELECT 1 FROM actors WHERE id=?", (actor_id,)).fetchone():
-                raise Refusal("ACTOR_EXISTS", "This actor ID is already registered")
-            db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (actor_id, kind, name))
+            self._register_actor(db, actor_id, kind, name)
             return True
         self._operator_write(write, "registered", "registration")
         return {"instance_id": self.instance_id, "actor": {"id": actor_id, "kind": kind, "name": name, "enabled": True}}
+
+    def _register_actor(self, db, actor_id, kind, name):
+        if db.execute("SELECT 1 FROM actors WHERE id=?", (actor_id,)).fetchone():
+            raise Refusal("ACTOR_EXISTS", "This actor ID is already registered")
+        db.execute("INSERT INTO actors(id,kind,name) VALUES (?,?,?)", (actor_id, kind, name))
+        self._actor_directory_change(db)
+        return {"id": actor_id, "kind": kind, "name": name, "enabled": True}
+
+    def _actor_directory_change(self, db):
+        self._change(db, "directory", self.instance_id, "actors", self.instance_id, self._commit_seq(db) + 1)
 
     def record_release(self, record):
         """Operator record of one release (docs/releases.md); never a command or an HTTP route."""
@@ -410,6 +421,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
         scoped._person_access = (token, person_id)
         return scoped
 
+    def _scope_people_operator(self, operator_id, origin):
+        """Carry trusted listener configuration into the People transaction."""
+        scoped = copy(self)
+        scoped._people_operator = (operator_id, origin)
+        return scoped
+
     @property
     def person_actor(self):
         return self._person_access[1] if self._person_access is not None else None
@@ -488,6 +505,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
         return self._receipt(envelope, "rejected", recorded, error=error)
 
     def command(self, actor, envelope):
+        if isinstance(envelope, dict) and envelope.get("kind") in ("people.register", "people.setup_link"):
+            return self._people_link_command(actor, envelope)
         if isinstance(envelope, dict) and envelope.get('kind') == 'agent_prompt.save':
             args = envelope.get('args')
             if isinstance(args, dict) and set(args) == {'seat_file'} and args['seat_file'] is True:
@@ -522,13 +541,17 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
             fence.verify()
             self._check_instance(db)
             self._require_session_actor(actor)
-            self._actor(db, actor)
+            identity = self._actor(db, actor)
             if envelope["expected"]["authority"] != {"authority_id": fence.record["authority_id"], "authority_epoch": fence.record["epoch"]}:
                 raise AuthorityError("AUTHORITY_CHANGED", "This act belongs to another authority epoch; reconcile it without changing its captured binding")
+            if kind in PEOPLE_COMMANDS:
+                self._require_people_operator(db, actor)
+                if "for_actor" in envelope:
+                    raise Refusal("FORBIDDEN", "People administration cannot be delegated", recorded=False)
             writer = None
             act = None
             if "for_actor" in envelope:
-                if not delegation.enabled() or preflight is not None or effect is not None:
+                if not (delegation.enabled() or delegation.operator_writer(identity)) or preflight is not None or effect is not None:
                     raise Refusal('DELEGATION_DISABLED', 'Delegated commands are unavailable', recorded=False)
                 writer, actor = actor, envelope['for_actor']
             delegation.check_identity(db, writer, actor, envelope)
@@ -634,7 +657,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
                 return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
-                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled() else {})}
+                        "actor_name": identity["name"], **({"delegated_acts": True} if delegation.enabled()
+                                                         or delegation.operator_writer(identity) else {}),
+                        **({"operator_delegation": True} if delegation.operator_writer(identity) else {})}
             if view_name == "operation":
                 op_id = _identifier(args.get("operation_id"), "operation_id")
                 expected = args.get('expected_fingerprint')
