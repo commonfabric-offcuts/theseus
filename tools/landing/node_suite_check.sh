@@ -19,9 +19,27 @@ OUT=$(cd "$OUT" && pwd -P) || exit 2
 suite_cache="$SCRATCH/node-suite-results"
 cache_allowed=yes
 suite_launcher=(/usr/bin/env -i)
+suite_path() {
+  local pending="$1:" entry kept= separator= codex_home="${CODEX_HOME:-}"
+  # Codex replaces this shim directory when the runner restarts. Resolve Node
+  # through the caller's PATH, then keep the suite environment stable.
+  while [ -n "$pending" ]; do
+    entry=${pending%%:*}
+    pending=${pending#*:}
+    if [[ "$codex_home" = /* && "$entry" = "${codex_home%/}/tmp/arg0-macos"/codex-arg0[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]] ]]; then
+      continue
+    fi
+    kept="$kept$separator$entry"
+    separator=:
+  done
+  printf '%s' "$kept"
+}
 case "${5:-}" in
   '') for key in PATH HOME TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TZ USER LOGNAME; do
-        if value=$(/usr/bin/printenv "$key"); then suite_launcher+=("$key=$value"); fi
+        if value=$(/usr/bin/printenv "$key"); then
+          if [ "$key" = PATH ]; then value=$(suite_path "$value"); fi
+          suite_launcher+=("$key=$value")
+        fi
       done ;;
   --inherit-env) cache_allowed=no; suite_launcher=(/usr/bin/env) ;;
   *) echo "unknown suite option: $5"; exit 2 ;;
