@@ -88,6 +88,14 @@ try {
         assert.equal(reply.status, 'committed', JSON.stringify(reply));
         lateReply = reply.result;
       }
+      if (attempt === 5) {
+        for (const [suffix, through] of [['archive', root.seq], ['restore', null]]) {
+          const otherTab = await control({ method: 'stack_act', topic_id, sender: actor,
+            operation_id: topic_id + '-remote-' + suffix, message_id: root.message_id,
+            kind: 'stack.aside', args: { through } });
+          assert.equal(otherTab.status, 'committed', JSON.stringify(otherTab));
+        }
+      }
       return route.continue();
     });
     await page.goto(origin + '/?topic=' + topic_id);
@@ -166,6 +174,21 @@ try {
     assert.equal(afterLateReply.through, root.seq, 'Archive keeps the boundary the reader observed');
     assert.equal(afterLateReply.below, false, 'an unread later reply keeps the dossier above More');
     await row.waitFor();
+    await undo.click();
+    await undo.waitFor({ state: 'detached' });
+    await setTimeout(310);
+    const archiveReceipt = page.waitForResponse(response => {
+      const request = response.request();
+      return new URL(response.url()).pathname === '/api/command' && request.postDataJSON()?.kind === 'stack.batch';
+    });
+    await swipe(page, row, phone);
+    const stale = await (await archiveReceipt).json();
+    assert.equal(stale.status, 'rejected');
+    assert.equal(stale.error.code, 'BATCH_REFUSED');
+    assert.equal(stale.error.details.refusals[0].code, 'REVISION_CONFLICT');
+    await popup.getByText(stale.error.details.refusals[0].message, { exact: true }).waitFor();
+    await row.waitFor();
+    assert.equal(await undo.count(), 0, 'a real stale placement adds no Undo');
     assert.deepEqual(errors, []);
     await page.close();
   }
