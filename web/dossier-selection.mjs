@@ -20,7 +20,13 @@ const COUNTERS = {
   previews: '.things-sec[data-key=previews] .sum',
 };
 const LINK_NOUNS = { notebook: 'Notebook page', images: 'file', previews: 'link' };
+const DOSSIER_ROW = ROWS.filter(([, , section]) => !LINK_NOUNS[section]).map(([selector]) => selector).join(', ');
 const phoneRails = new WeakMap();
+
+export function dossierRailRow(target) {
+  const row = target?.closest?.(DOSSIER_ROW);
+  return row?.closest('#things') ? row : null;
+}
 
 export function phoneRailSelection(anchor) {
   const selection = phoneRails.get(anchor?.closest?.('#things'));
@@ -83,6 +89,13 @@ export class DossierSelection {
   target(event) {
     const el = event.target.closest?.(ROW);
     return el && this.host.contains(el) ? el : null;
+  }
+
+  dossierTargets(event) {
+    const row = dossierRailRow(event.target);
+    if (!row || !this.host.contains(row)) return null;
+    const item = itemFor(row);
+    return { row, ids: this.has(row) ? [...this.ids] : [item.id], section: item.section };
   }
 
   pointer(event) {
