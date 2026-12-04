@@ -5,6 +5,7 @@ import { EditorRegistry } from '../web/app-session.mjs';
 import { editorKey } from '../web/editor.mjs';
 import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
+import { changePeopleSession, readPeopleSessionMarker, waitForPeopleSession } from '../web/people-session-change.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from '../web/people-signed-out.mjs';
 
 const signIn = '<meta name="theseus-sign-in" content="required">';
@@ -135,7 +136,7 @@ test('browser history conceals a cached page before reading the current actor ag
   assert.equal(reloads, 1);
 });
 
-test('returning without a session notice fences the prior page until the writer is confirmed', async () => {
+test('returning without readable session storage keeps the cover until the writer is confirmed', async () => {
   const doc = { title: 'Private outcome', visibilityState: 'hidden', body: { dataset: {} } };
   const api = new Api('a-new-token', () => assert.fail('the fenced page sent a read'));
   const checks = [], resumed = [];
@@ -147,11 +148,13 @@ test('returning without a session notice fences the prior page until the writer 
     current: () => true, resumed: result => resumed.push(result) });
 
   await identity.check('hidden');
-  assert.equal(doc.body.dataset.peopleChecking, 'true');
-  assert.equal(doc.title, 'Theseus');
+  assert.equal(doc.body.dataset.peopleChecking, undefined);
+  assert.equal(doc.title, 'Private outcome');
   assert.equal(checks.length, 0);
   doc.visibilityState = 'visible';
   const offline = identity.check('visible');
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  assert.equal(doc.title, 'Theseus');
   await Promise.resolve();
   const controller = new AbortController();
   const waiting = api.view('topic', {}, { signal: controller.signal });
@@ -179,6 +182,120 @@ test('returning without a session notice fences the prior page until the writer 
   checks.shift().reject(new TypeError('Network unavailable.'));
   await focus;
   assert.equal(doc.body.dataset.peopleChecking, 'true');
+});
+
+test('a confirmation begun on an ordinary return cannot uncover a pending account change', async () => {
+  let marker = { value: 'original', pending: false, recheckAt: null };
+  let confirmed = marker.value;
+  const doc = { title: 'Private outcome', visibilityState: 'visible', body: { dataset: {} } };
+  const api = { peopleChecking: false };
+  const replies = [];
+  const renewal = { renew: () => new Promise(resolve => replies.push(resolve)) };
+  const identity = guardPeopleIdentity(doc, { api, renewal, pause() {}, current: () => true, resumed() {},
+    readMarker: () => marker, confirmedMarker: () => confirmed, confirmMarker: value => { confirmed = value; } });
+  const ordinary = identity.check('visible');
+  assert.equal(doc.body.dataset.peopleChecking, undefined);
+  assert.equal(api.peopleChecking, true);
+  await Promise.resolve();
+  marker = { value: 'started', pending: true, recheckAt: null };
+  // The storage event has not reached the page when the earlier check answers.
+  replies.shift()('current');
+  await ordinary;
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  assert.equal(confirmed, 'original');
+  assert.equal(replies.length, 0);
+
+  marker = { value: 'settled', pending: false, recheckAt: null };
+  const settled = identity.check('marker');
+  await Promise.resolve();
+  replies.shift()('current');
+  await settled;
+  assert.equal(doc.body.dataset.peopleChecking, undefined);
+  assert.equal(api.peopleChecking, false);
+  assert.equal(confirmed, 'settled');
+});
+
+test('overlapping account changes keep independent pending markers even when one fails', async () => {
+  const entries = new Map();
+  let id = 0;
+  const win = {
+    crypto: { randomUUID: () => String(++id) },
+    navigator: { locks: { request: async (key, handle) => handle({ name: key }) } },
+    localStorage: {
+      get length() { return entries.size; },
+      key: index => [...entries.keys()][index],
+      getItem: key => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, value),
+      removeItem: key => entries.delete(key),
+    },
+  };
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  const signingIn = changePeopleSession(win, () => {
+    assert.equal(readPeopleSessionMarker(win).pending, true);
+    return first.promise;
+  });
+  const retrying = changePeopleSession(win, () => second.promise);
+  first.reject(new Error('sign-in refused'));
+  await assert.rejects(signingIn, /sign-in refused/);
+  assert.equal(readPeopleSessionMarker(win).pending, true);
+  second.resolve('signed in');
+  assert.equal(await retrying, 'signed in');
+  assert.deepEqual(readPeopleSessionMarker(win), { value: '4', pending: false, recheckAt: null });
+});
+
+test('an unowned account change neither writes a marker nor sends the request', async () => {
+  const storage = { setItem: () => assert.fail('wrote a marker without a browser lock') };
+  const refusedLocks = { request: async () => { throw new Error('lock refused'); } };
+  for (const locks of [undefined, refusedLocks]) {
+    await assert.rejects(changePeopleSession({ navigator: { locks }, localStorage: storage },
+      () => assert.fail('sent an unowned account request')), { code: 'PEOPLE_SESSION_UNAVAILABLE' });
+  }
+});
+
+test('an expired marker stays pending until its browser lock is free', async () => {
+  const key = 'theseus-people-session-change:pending:stuck';
+  const entries = new Map([[key, String(Date.now() - 1)]]);
+  let held = true, callback, checks = 0;
+  const win = {
+    navigator: { locks: { request: async (name, options, acquired) => {
+      assert.equal(name, key);
+      assert.equal(options.ifAvailable, true);
+      return acquired(held ? null : {});
+    } } },
+    setTimeout: action => { callback = action; },
+    localStorage: {
+      get length() { return entries.size; },
+      key: index => [...entries.keys()][index],
+      getItem: name => entries.get(name) ?? null,
+      removeItem: name => entries.delete(name),
+    },
+  };
+  for (const holding of [true, false]) {
+    held = holding;
+    assert.equal(readPeopleSessionMarker(win).pending, true);
+    waitForPeopleSession(win, readPeopleSessionMarker(win), () => { checks++; });
+    await callback();
+    assert.equal(readPeopleSessionMarker(win).pending, holding);
+  }
+  assert.equal(checks, 2);
+});
+
+test('a new account change also conceals a page that had already signed out', async () => {
+  let marker = { value: 'pending', pending: true, recheckAt: null };
+  const doc = { title: 'Private outcome', visibilityState: 'visible', body: { dataset: { peopleSession: 'signed-out' } } };
+  const api = { signedOut: true };
+  const identity = guardPeopleIdentity(doc, { api, pause() {}, current: () => true,
+    renewal: { renew: () => assert.fail('sent a read from a signed-out page') },
+    readMarker: () => marker, confirmedMarker: () => 'original',
+    parkSignedOut: () => {
+      doc.body.dataset.peopleSession = 'other-person';
+      delete doc.body.dataset.peopleChecking;
+    } });
+  await identity.check('visible');
+  assert.equal(doc.body.dataset.peopleChecking, 'true');
+  marker = { value: 'finished', pending: false, recheckAt: null };
+  await identity.check('marker');
+  assert.equal(doc.body.dataset.peopleSession, 'other-person');
 });
 
 test('a signed-out shell consumes rail choices, history and raw build checks without fetching', async () => {
@@ -323,15 +440,22 @@ for (const kind of ['view', 'attachment']) {
   }
 }
 
-test('a session notice conceals the retained rails between page runs', () => {
-  const doc = { title: 'Private outcome', body: { dataset: {} } };
-  let runs = 0, reloads = 0;
-  const win = { location: { reload() {
+test('a session notice conceals the retained rails between page runs', async () => {
+  const doc = { title: 'Private outcome', visibilityState: 'visible', body: { dataset: {} } };
+  let runs = 0, reloads = 0, timer;
+  const entries = new Map([['theseus-people-session-change', 'original']]);
+  const win = { setTimeout(action) { timer = action; }, clearTimeout() {},
+    navigator: { locks: { request: async (key, options, callback) => callback(null) } }, localStorage: {
+    get length() { return entries.size; },
+    key: index => [...entries.keys()][index],
+    getItem: key => entries.get(key) ?? null,
+  }, location: { reload() {
     assert.equal(doc.body.dataset.peopleChecking, 'true');
     assert.equal(doc.title, 'Theseus');
     reloads++;
   } } };
   const shell = new Shell({ doc, win });
+  shell.peopleMarker = 'original';
   shell.peopleSessionChanged();
   assert.equal(reloads, 0, 'local pages ignore people session notices');
   shell.watchPeopleSession(() => { runs++; });
@@ -340,8 +464,20 @@ test('a session notice conceals the retained rails between page runs', () => {
   assert.equal(reloads, 0);
   shell.peopleChanged = null;
   shell.peopleSessionChanged('hidden');
+  shell.peopleSessionChanged('visible');
+  assert.equal(doc.body.dataset.peopleChecking, undefined);
+  assert.equal(reloads, 0, 'a normal return keeps the rails and the in-place move');
+  entries.set('theseus-people-session-change:pending:next', String(Date.now() + 30_000));
+  entries.set('theseus-people-session-change', 'next');
+  shell.peopleSessionChanged('marker');
   assert.equal(doc.body.dataset.peopleChecking, 'true');
   assert.equal(reloads, 0);
-  shell.peopleSessionChanged('visible');
+  entries.set('theseus-people-session-change:pending:next', String(Date.now() - 1));
+  await timer();
+  assert.equal(doc.body.dataset.peopleChecking, 'true', 'the expired marker cannot uncover retained rails while held');
+  assert.equal(reloads, 0);
+  entries.delete('theseus-people-session-change:pending:next');
+  entries.set('theseus-people-session-change', 'settled');
+  shell.peopleSessionChanged('marker');
   assert.equal(reloads, 1);
 });

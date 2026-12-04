@@ -112,6 +112,7 @@ def recent_members(db, actor, topic_id, roots):
     ancestry = StackRoots(db, actor)
     complete = len(recent) < probe
     try:
+        ancestry.prefetch(row["id"] for row in recent)
         for row in recent:
             root = ancestry.root(row["id"])
             found = replies.get(root)

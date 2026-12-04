@@ -346,10 +346,14 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
     return {mid: cache[source_items, mid] for mid in requested if cache.get((source_items, mid)) is not None}
 
 
-def act_fields(db, actor, items):
+def act_fields(db, actor, items, *, batch_roots=False):
     """Add `acts` to every item of one page of a topic's messages."""
     context = {}
-    found = current_acts(db, actor, [item["id"] for item in items], context=context)
+    ids = [item["id"] for item in items]
+    if batch_roots:
+        context['roots'] = StackRoots(db, actor)
+        context['roots'].prefetch(ids)
+    found = current_acts(db, actor, ids, context=context)
     for item in items:
         item["acts"] = found.get(item["id"], dict(EMPTY))
     positions = stack_positions(db, actor, items, context=context)
@@ -429,9 +433,52 @@ def awaiting_fields(db, actor, topic, items):
         item["awaiting_reply"] = others[root] is None or others[root] < item["seq"]
 
 
+_LATEST_STACK_JOIN = ("(SELECT json_extract(a.value,'$.into') FROM message_acts a WHERE a.message_id=m.id "
+                      "AND a.kind='join' AND a.owner='' ORDER BY revision DESC LIMIT 1)")
+_MIN_ROOT_BATCH = 8
+
+
 class StackRoots:
     def __init__(self, db, actor):
         self.db, self.actor, self.roots = db, actor, {}
+        self.parents = {}
+
+    def prefetch(self, ids):
+        # Read only the distinct edges reached from the opening window. Leave
+        # ordering, memoization and cycle/depth decisions to root().
+        frontier = {mid for mid in ids if mid not in self.parents and mid not in self.roots}
+        if len(frontier) < _MIN_ROOT_BATCH:
+            return
+        for _ in range(JOIN_DEPTH):
+            if not frontier:
+                return
+            rows = self.db.execute(
+                "SELECT m.id AS child, p.id, p.author_id, p.private_to, r.kind AS removal "
+                "FROM json_each(?) wanted CROSS JOIN messages m ON m.id=wanted.value "
+                "LEFT JOIN messages p ON p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to) "
+                "AND p.topic_id=m.topic_id LEFT JOIN message_removals r ON r.message_id=p.id",
+                (json.dumps(sorted(frontier)),))
+            next_ids = set()
+            for row in rows:
+                parent = row["id"] if row["id"] and visible(row, self.actor) and row["removal"] != "unsent" else None
+                self.parents[row["child"]] = parent
+                if parent:
+                    next_ids.add(parent)
+            frontier = {mid for mid in next_ids if mid not in self.parents and mid not in self.roots}
+
+    def _parent(self, mid):
+        if mid in self.parents:
+            return self.parents[mid]
+        row = self.db.execute("SELECT m.topic_id,m.reply_to," + _LATEST_STACK_JOIN +
+                              " AS joined FROM messages m WHERE m.id=?", (mid,)).fetchone()
+        parent = row["joined"] or row["reply_to"]
+        if not parent:
+            return None
+        above = self.db.execute("SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?", (parent,)).fetchone()
+        from .removal import unsent
+        if above and above["topic_id"] == row["topic_id"] and visible(above, self.actor) and not unsent(self.db, parent):
+            return parent
+        return None
 
     def root(self, mid):
         path, seen, at = [], set(), mid
@@ -442,13 +489,8 @@ class StackRoots:
             if at in seen:
                 raise Refusal("STACK_CHANGED", "This dossier has a cyclic join; read it again")
             path.append(at); seen.add(at)
-            row = self.db.execute("SELECT m.id,m.topic_id,m.reply_to,(SELECT json_extract(a.value,'$.into') FROM message_acts a WHERE a.message_id=m.id AND a.kind='join' AND a.owner='' ORDER BY revision DESC LIMIT 1) AS joined FROM messages m WHERE m.id=?", (at,)).fetchone()
-            parent = row["joined"] or row["reply_to"]
+            parent = self._parent(at)
             if not parent:
-                break
-            above = self.db.execute("SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?", (parent,)).fetchone()
-            from .removal import unsent
-            if not above or above["topic_id"] != row["topic_id"] or not visible(above, self.actor) or unsent(self.db, parent):
                 break
             at = parent
         else:

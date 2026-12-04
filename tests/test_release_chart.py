@@ -12,13 +12,31 @@ from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.profile import write_profile
-from aim_next.release_chart import MINUTE_MS, PROJECTED_CHARS, snapshot, update_stands
+from aim_next.release_chart import MAX_PROJECTED, MINUTE_MS, PROJECTED_CHARS, _projected_rows, snapshot, update_stands
 from aim_next.releases import write_release
 from reader_fixture import ReaderCase
+from test_pipeline_steering import PipelineCase
 from tools.landing.landing_path_reading import Recorder
 
 
 class ReleaseChartTest(unittest.TestCase):
+    def test_hands_on_and_person_held_items_use_different_forecast_inputs(self):
+        ordinary = {'number': 2, 'title': 'Build this change', 'size': 'small',
+                    'forecast': {'path': 'ordinary', 'waiting_on': 'build'}}
+        hands_on = {'number': 1, 'title': 'Check on a phone', 'size': 'small', 'hands_on': True}
+        held = dict(hands_on, waiting_for=['Tony'])
+        steps = {'ordinary': [(10 * MINUTE_MS, 30 * MINUTE_MS)],
+                 'judged': [(12 * MINUTE_MS, 40 * MINUTE_MS)]}
+
+        def forecast(*items):
+            return _projected_rows([[item] for item in items], {'small': 12}, 30, steps, 5)
+
+        self.assertEqual(forecast(hands_on)[0]['gap_minutes'], 12)
+        held_row, buildable = forecast(held, ordinary)
+        self.assertEqual(held_row['gap_minutes'], 0)
+        self.assertEqual(held_row['waiting_for'], ['Tony'])
+        self.assertEqual(buildable['gap_minutes'], forecast(ordinary)[0]['gap_minutes'])
+
     def test_builds_median_before_window_and_uses_first_build_of_the_last_piece(self):
         now, records, item_reads = 1_800_000_000_000, [], []
         for release in range(1, 57):
@@ -340,6 +358,84 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual([row['release'] for row in data['releases']], [3])
         self.assertEqual(data['release_predictions'], {'2': 23 * MINUTE_MS, '3': 27 * MINUTE_MS})
         self.assertEqual(update(clipped, final)[0], full)
+
+
+class PipelineForecastCase(PipelineCase):
+    def setUp(self):
+        super().setUp()
+        self.committed(self.on(ships_in_releases=True))
+        self.store.record_release({'release': 1, 'commit': 'a' * 40, 'items': [], 'source': 'backfill',
+                                   'deployed_at': '2026-11-06T05:28:35-08:00'})
+        self.store.record_release({'release': 2, 'commit': 'b' * 40, 'items': [], 'source': 'backfill',
+                                   'deployed_at': '2026-11-06T05:48:35-08:00'})
+
+    def test_chart_takes_hands_on_and_person_holds_from_the_pipeline(self):
+        hands_on = self.add('Check a phone', size='small', hands_on=True)
+        build = self.add('Make a code change', size='small')
+
+        def view(name, args):
+            return self.store.view('agent-b', name, args)
+
+        def chart():
+            return snapshot(view, 'w1', version=5)
+
+        projected = chart()['projected']
+        self.assertEqual(projected[0]['waiting_on'], 'hands_on')
+        self.assertEqual(projected[0]['gap_minutes'], 20)
+
+        ask = self.post('Is the phone ready?', intent='ask', addressees=['owner'],
+                        subjects=[{'kind': 'item', 'ref': hands_on}],
+                        ask_wait={'root_id': None, 'cover_revision': 0, 'questions': [
+                            {'actor_id': 'owner', 'text': 'Is the phone ready?', 'options': ['Ready', 'Later'],
+                             'default': 'Later', 'reason': None}]})
+        self.assertEqual(self.item(hands_on)['waiting_for'], ['owner'])
+        held_chart = chart()
+        held, next_item = held_chart['projected']
+        self.assertEqual(held['waiting_for'], ['owner'])
+        self.assertEqual(held['gap_minutes'], 0)
+        self.assertEqual(next_item['items'][0]['number'], build)
+        self.assertIn('Check a phone · waiting on owner', update_stands('', held_chart))
+
+        self.committed(self.move(hands_on, section='later'))
+        self.assertEqual(chart()['projected'], [next_item])
+        self.committed(self.move(hands_on, section='next', above=build))
+        self.post('The phone is ready', actor='owner', reply_to=ask, reply_without_quote='Direct answer')
+        self.assertNotIn('waiting_for', self.item(hands_on))
+        self.assertEqual(chart()['projected'], projected)
+        version = self.item(hands_on)['version']
+        self.committed(self.edit(hands_on, hands_on=False))
+        self.assertEqual(self.item(hands_on)['version'], version + 1)
+        self.assertNotIn('hands_on', self.item(hands_on))
+        self.assertEqual(chart()['projected'][0]['waiting_on'], 'landing_path')
+
+
+    def test_a_full_window_of_person_waits_leaves_room_for_the_first_buildable_estimate(self):
+        held = [self.add(f'Wait {number}', size='small') for number in range(MAX_PROJECTED)]
+        buildable = self.add('A buildable item', size='small')
+        for number in held:
+            topic = f'person-hold-{number}'
+            self.build_topic(topic)
+            self.post('Ready for this step?', topic=topic, intent='ask', addressees=['owner'],
+                      subjects=[{'kind': 'item', 'ref': number}],
+                      ask_wait={'root_id': None, 'cover_revision': 0, 'questions': [
+                          {'actor_id': 'owner', 'text': 'Ready for this step?', 'options': ['Ready', 'Later'],
+                           'default': 'Later', 'reason': None}]})
+
+        def view(name, args):
+            return self.store.view('agent-b', name, args)
+
+        with patch('aim_next.release_chart._now_ms', return_value=1_800_000_000_000):
+            with_holds = snapshot(view, 'w1', version=5)
+            self.assertTrue(with_holds['more_waiting'])
+            self.assertEqual([row['items'][0]['number'] for row in with_holds['projected']], [*held[:-1], buildable])
+            self.assertTrue(all(row['gap_minutes'] == 0 for row in with_holds['projected'][:-1]))
+            for number in held:
+                self.committed(self.move(number, section='later'))
+            without_holds = snapshot(view, 'w1', version=5)
+        self.assertNotIn('more_waiting', without_holds)
+        self.assertEqual(with_holds['projected'][-1], without_holds['projected'][0])
+        self.assertEqual(sum(row['gap_minutes'] for row in with_holds['projected']),
+                         without_holds['projected'][0]['gap_minutes'])
 
 
 class ReleaseChartCLITest(ReaderCase):
