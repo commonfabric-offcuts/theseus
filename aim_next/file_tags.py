@@ -6,7 +6,7 @@ from .contract import READABLE, Refusal, _identifier
 from .delivery import _now_ms
 from .dossier_tags import _act_version
 from .resource_tags import set_resource_tag, settle_resource_tag
-from .whispers import VISIBLE
+from .whispers import NOT_UNSENT, VISIBLE
 
 
 FILE_TAG_UP = [
@@ -45,10 +45,9 @@ FILE_TAG_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM resource_tags WHERE target_kin
 
 # A release (including a lapse observed by a writer) changes the carrier
 # and the tag counts together. The ordinary message keeps its attachment.
-FILE_CARRIER_VISIBLE = VISIBLE + (
-    " AND NOT EXISTS (SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id "
-    "AND h.state='open' AND h.released_ms IS NULL)"
-)
+FILE_CARRIER_UNHELD = ("NOT EXISTS (SELECT 1 FROM message_edit_sessions h WHERE h.message_id=m.id "
+                       "AND h.state='open' AND h.released_ms IS NULL)")
+FILE_CARRIER_VISIBLE = VISIBLE + " AND " + FILE_CARRIER_UNHELD
 FILE_AVAILABLE = (
     "i.state='ready' AND NOT EXISTS (SELECT 1 FROM attachment_removals r WHERE r.media_id=i.id)"
 )
@@ -64,6 +63,36 @@ def visible_file_carrier(db, actor, topic, media):
         + READABLE + " AND " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE + " LIMIT 1",
         dict(media=media, topic=topic, actor=actor),
     ).fetchone()
+
+
+def file_carrier_pairs(db, actor, pairs):
+    """Check just the attachment/message pairs in an already bounded read."""
+    if not pairs:
+        return set()
+    rows = db.execute(
+        "SELECT m.id,i.id FROM json_each(:pairs) a CROSS JOIN messages m ON m.id=json_extract(a.value,'$[0]') "
+        "JOIN media_intents i ON i.id=json_extract(a.value,'$[1]') "
+        "JOIN message_file_carriers s ON s.media_id=i.id AND s.topic_id=m.topic_id AND s.message_id=m.id "
+        "WHERE " + FILE_CARRIER_VISIBLE + " AND " + FILE_AVAILABLE,
+        dict(pairs=json.dumps(pairs), actor=actor),
+    )
+    return {tuple(row) for row in rows}
+
+
+def file_marks(db, actor, topic, media_ids):
+    if not media_ids:
+        return {}
+    marks = {}
+    for target, key, name, revision in db.execute(
+        "SELECT g.target_id,g.name_key,n.name,g.revision FROM json_each(?) a "
+        "CROSS JOIN resource_tags g INDEXED BY resource_file_marks ON g.target_id=a.value "
+        "JOIN tag_names n USING(actor_id,workspace_id,name_key) "
+        "WHERE g.target_kind='file' AND g.state='applied' AND g.topic_id=? AND g.actor_id=? "
+        "ORDER BY g.name_key",
+        (json.dumps(sorted(set(media_ids))), topic, actor),
+    ):
+        marks.setdefault(target, []).append(dict(key=key, name=name, tag_revision=revision))
+    return marks
 
 
 class FileTags:
@@ -119,6 +148,55 @@ class FileTags:
         ).fetchall()
         self._refresh_file_tags(db, [row["media_id"] for row in rows],
                                 topics=topics if topics is not None else {row["topic_id"] for row in rows})
+
+    def _announce_file_carriers(self, db, messages):
+        touched = set()
+        for topic, author, recipient in messages:
+            if recipient is None:
+                readers = db.execute(
+                    "SELECT a.id FROM ("
+                    "SELECT w.owner_id AS id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=:topic "
+                    "UNION SELECT creator_id FROM topics WHERE id=:topic "
+                    "UNION SELECT m.actor_id FROM topics t JOIN workspace_members m ON m.workspace_id=t.workspace_id "
+                    "WHERE t.id=:topic UNION SELECT actor_id FROM topic_participants WHERE topic_id=:topic AND active=1"
+                    ") r CROSS JOIN actors a ON r.id=a.id WHERE a.kind='human'", {"topic": topic},
+                )
+            else:
+                readers = db.execute(
+                    "SELECT a.id FROM actors a JOIN topics t ON t.id=:topic JOIN workspaces w ON w.id=t.workspace_id "
+                    "WHERE a.id IN (:author,:recipient) AND a.kind='human' AND " + READABLE.replace(":actor", "a.id"),
+                    dict(topic=topic, author=author, recipient=recipient),
+                )
+            touched.update((actor, topic) for (actor,) in readers)
+        if touched:
+            version = _act_version(db)
+            for actor, topic in sorted(touched):
+                self._change(db, "actor", actor, "file_carriers", topic, version)
+
+    def _announce_message_files(self, db, message_ids, *, from_topic=None):
+        # A hold changes eligibility even though the carrier is held by the
+        # time this runs. A private move only changes the visible inventory.
+        moved = " AND m.private_to IS NOT NULL AND " + FILE_CARRIER_UNHELD if from_topic is not None else ""
+        messages = db.execute(
+            "SELECT DISTINCT m.topic_id,m.author_id,m.private_to FROM json_each(?) selected "
+            "CROSS JOIN messages m ON m.id=selected.value WHERE " + NOT_UNSENT + moved +
+            " AND EXISTS (SELECT 1 FROM json_each(m.attachments) a "
+            "JOIN media_intents i ON i.id=json_extract(a.value,'$.id') "
+            "JOIN message_file_carriers s ON s.media_id=i.id AND s.topic_id=m.topic_id AND s.message_id=m.id "
+            "WHERE " + FILE_AVAILABLE + ")", (json.dumps(message_ids),),
+        ).fetchall()
+        if from_topic is not None:
+            messages += [(from_topic, author, recipient) for _, author, recipient in messages]
+        self._announce_file_carriers(db, messages)
+
+    def _announce_removed_files(self, db, ids):
+        self._announce_file_carriers(db, db.execute(
+            "SELECT DISTINCT m.topic_id,CASE WHEN m.private_to IS NOT NULL THEN m.author_id END,m.private_to "
+            "FROM json_each(?) a "
+            "CROSS JOIN message_file_carriers s ON s.media_id=a.value CROSS JOIN messages m ON m.id=s.message_id "
+            "WHERE NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
+            (json.dumps(ids),),
+        ))
 
     def _refresh_file_tag_access(self, db, actor, *, workspace=None, topic=None):
         if self._actor_kind(db, actor) != "human":

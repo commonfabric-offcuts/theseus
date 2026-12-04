@@ -178,6 +178,8 @@ class DossierMove:
                    [destination["id"]] + ids)
         self._refresh_dossier_tags(db, ids)
         self._refresh_files_on_messages(db, ids, topics=(source["id"], destination["id"]))
+        if message["private_to"] is not None:
+            self._announce_message_files(db, ids, from_topic=source["id"])
         self._move_waits(db, found, source, destination, waiting, removed)
         # Membership retains unsent history, while shared summaries count only
         # readable public messages. Retractions remain readable original words.

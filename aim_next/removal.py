@@ -178,6 +178,8 @@ class Removal:
             self._end_session(db, message, session, 'closed')
             db.execute('UPDATE message_edit_sessions SET released_ms=? WHERE message_id=?', (now, message['id']))
         self._refresh_files_on_messages(db, [message['id']])
+        if session and session["released_ms"] is None and kind == "retracted":
+            self._announce_message_files(db, [message["id"]])
         db.execute('UPDATE message_marks SET revision=revision+1 WHERE message_id=? AND revision%2=1', (message['id'],))
         notices = 0
         if kind == 'retracted':

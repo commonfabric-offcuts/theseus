@@ -1424,3 +1424,7 @@ and operator attachment removal can leave a file with no readable carrier in
 the topic. The assignment then rests until a carrier is readable there again.
 An edit hold ends when it is saved or closed, or a writer records its lapse.
 Dossier Trash leaves the file's tags available.
+A person's existing image, PDF and message attachment reads include tag marks
+on eligible files. A message keeps its attachment description when its file
+carrier is unavailable to the Files rail. The Files rail invalidates its
+cached reads when its reader's file tags or its eligible carriers change.
