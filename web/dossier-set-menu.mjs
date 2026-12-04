@@ -221,6 +221,10 @@ export class DossierSetMenu {
 
   menu(session, state, status, focusKey) {
     const { handles, ids, anchor, at } = session, size = ids.length;
+    const kept = handles.topic.kind === 'topic' ? state.items.filter(item => item.starred).length : 0;
+    const archived = size - kept;
+    const archiveLabel = kept === 0 ? `Archive ${size}` :
+      archived === 0 ? `Keep ${kept} in Open dossiers` : `Archive ${archived}, keep ${kept}`;
     const starred = !state.items.every(item => item.starred);
     const run = (act, options, targets, key) => () => {
       if (session.current()) this.batch(session, act, options, state.items.map(targets), key);
@@ -237,7 +241,7 @@ export class DossierSetMenu {
       } });
     }
     items.push({ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session) }, {
-      key: 'aside', label: `Move ${size} below More`, glyph: 'archive',
+      key: 'aside', label: archiveLabel, glyph: 'archive',
       act: run('stack.aside', { clear_new: true }, item => batchTarget(item, item.aside_revision, { through: item.through }), 'aside'),
     }, {
       key: 'trash', label: `Move ${size} to Trash`, glyph: 'trash',

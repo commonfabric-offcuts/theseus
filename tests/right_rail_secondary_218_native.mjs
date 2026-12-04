@@ -649,7 +649,7 @@ try {
     const setView = (message_ids = ids) => view('dossier_selection', { message_ids });
     const moveMenu = await openSet(open(ids[1]), 3, 'secondary');
     assert.deepEqual(await moveMenu.getByRole('menuitem').allTextContents(),
-      ['Star 3', 'Tags…', 'Copy links', 'Move 3 below More', 'Move 3 to Trash']);
+      ['Star 3', 'Tags…', 'Copy links', 'Archive 3', 'Move 3 to Trash']);
     assert.deepEqual(selections.at(-1), { topic_id: topic, message_ids: [ids[0], ids[2], ids[1]] });
     if (engine === 'chromium') {
       for (const colorScheme of ['light', 'dark']) {
@@ -915,7 +915,7 @@ try {
     await open(archiveRight.message_id).click({ modifiers: ['Meta'] });
     await expectSelection(2);
     await openSet(open(archiveRight.message_id), 2);
-    await menu.getByRole('menuitem', { name: 'Move 2 below More', exact: true }).click();
+    await menu.getByRole('menuitem', { name: 'Archive 2', exact: true }).click();
     await page.getByText('Changed 2 dossiers.', { exact: true }).waitFor();
     assert.equal(batches.at(-1).args.act, 'stack.aside');
     assert.equal(batches.at(-1).args.clear_new, true);

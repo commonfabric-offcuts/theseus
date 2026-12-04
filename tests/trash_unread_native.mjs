@@ -89,7 +89,7 @@ try {
         await dossier.locator('.stack-who').first().tap();
         await dossier.locator('[data-tool=menu]').tap();
       } else await card.click({ button: 'right', position: { x: 30, y: 17 } });
-      const move = page.getByRole('menuitem', { name: 'Move to trash', exact: true });
+      const move = page.getByRole('menuitem', { name: 'Move to Trash', exact: true });
       await move.waitFor();
       await mark(label + '-mark-root', root);
       await mark(label + '-mark-other', other);
