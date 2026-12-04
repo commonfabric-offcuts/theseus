@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -125,6 +126,39 @@ try {
       assert.equal(undoSwipe.receipt.status, 'committed');
       assert.equal(undoSwipe.request.target.operation_id, swiped.request.operation_id);
       await notice.getByText('Brought back “Survey map”', { exact: true }).waitFor();
+
+      const olderCommitted = Promise.withResolvers(), releaseOlder = Promise.withResolvers();
+      const holdRailArchive = async route => {
+        const request = route.request().postDataJSON();
+        if (request.kind !== 'stack.batch' || request.args.act !== 'stack.aside') return route.continue();
+        const response = await route.fetch();
+        olderCommitted.resolve((await response.json()).status);
+        await releaseOlder.promise;
+        await route.fulfill({ response });
+      };
+      await page.route('**/api/command', holdRailArchive);
+      const older = archive();
+      older.catch(() => {});
+      let newer;
+      try {
+        assert.equal(await Promise.race([olderCommitted.promise, setTimeout(6000, 'missing', { ref: false })]), 'committed');
+        await feedRow.hover();
+        await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), feedSelector);
+        newer = await after('stack.aside', () => page.keyboard.press('Meta+ArrowRight'));
+        assert.equal(newer.receipt.status, 'committed');
+      } finally {
+        releaseOlder.resolve();
+      }
+      const olderRail = await older;
+      await page.unroute('**/api/command', holdRailArchive);
+      const undoNewer = await after('stack.aside', railUndo);
+      assert.equal(undoNewer.receipt.status, 'committed');
+      assert.equal(undoNewer.request.target.message_id, journal.message_id);
+      assert.equal(undoNewer.request.expected.aside_revision, newer.receipt.result.aside_revision);
+      const undoOlder = await after('stack.batch_undo', railUndo);
+      assert.equal(undoOlder.receipt.status, 'committed');
+      assert.equal(undoOlder.request.target.operation_id, olderRail.request.operation_id);
+      await row(trail).waitFor();
     }
 
     const stale = await archive();

@@ -1400,22 +1400,30 @@ export class StackFeed {
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
-    this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], { quiet: true, committed: result => {
-      if (this.gone) return;
-      if (undoable && result.changed) {
-        const saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
-        const title = this.dossierName(item.id) || messagePreview(item) || 'Dossier';
-        this.remember((at, report) => {
-          this.setTrash(saved, !result.trashed, { undoable: false,
-            restored: report && (() => report(`Took “${title}” out of Trash`)) });
-          return false; // Trash announces the reversal on confirmation.
-        }, { kind: undoKind });
-      }
-      this.shelf?.trashChanged(result);
-      this.press.after('stacks', () => this.arrange());
-      this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
-      if (result.changed) restored?.();
-    } }).catch(() => { if (!this.gone) this.shelf?.trash?.reload(); });
+    let saved;
+    const title = undoable && (this.dossierName(item.id) || messagePreview(item) || 'Dossier');
+    const undo = undoable ? this.remember((_at, report) => {
+      this.setTrash(saved, !saved.acts.trashed, { undoable: false, restored: report && (result => {
+        report(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`);
+      }) });
+      return false; // Trash announces the reversal on confirmation.
+    }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
+    this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], {
+      quiet: true,
+      recorded: undo ? result => {
+        if (result.changed && Number.isSafeInteger(result.trash_revision) && !this.gone)
+          saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
+        else undo.discard();
+      } : null,
+      refused: undo?.discard,
+      committed: result => {
+        if (this.gone) return;
+        this.shelf?.trashChanged(result);
+        this.press.after('stacks', () => this.arrange());
+        this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
+        if (result.changed) restored?.(result);
+      },
+    }).catch(() => { if (!this.gone) this.shelf?.trash?.reload(); });
     return true;
   }
   trashPending(id, kind, field) {
@@ -1533,25 +1541,30 @@ export class StackFeed {
     // Brought back from the shelf: where its replica sits now, for the flight back up.
     const from = !below ? this.shelf?.replicaRect(stack.id) ?? null : null;
     if (below) this.shelf?.putAway(stack.id); else this.shelf?.broughtBack(stack.id);
-    let archiveRevision;
-    const title = below && (this.dossierName(root) || messagePreview(item) || 'Dossier');
+    let asideRevision;
+    const title = undoable && (this.dossierName(root) || messagePreview(item) || 'Dossier');
     const restore = (at, report) => {
       if (!report) return this.setAside(stack, position.through !== null, {
-        undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: archiveRevision,
+        undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: asideRevision,
       });
-      const saved = { ...item, acts: { ...item.acts, aside_revision: archiveRevision } };
+      const saved = { ...item, acts: { ...item.acts, aside_revision: asideRevision } };
       const placement = { through: position.through,
         ...(typeof position.order_key === 'number' && { key: position.order_key }) };
       this.confirmedAct('stack.aside', saved, placement, result => {
         if (!this.gone && result.changed) {
-          this.shelf?.broughtBack(stack.id);
-          report(`Brought back “${title}”`);
+          if (result.through === null) {
+            this.shelf?.broughtBack(stack.id);
+            report(`Brought back “${title}”`);
+          } else {
+            this.shelf?.putAway(stack.id);
+            report(`Archived “${title}”`);
+          }
         }
       }).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
       return false;
     };
-    const undo = undoable && below ? this.remember(restore, {
-      kind: kept ? 'kept-dossier' : undefined, ready: () => archiveRevision !== undefined,
+    const undo = undoable ? this.remember(restore, {
+      kind: kept ? 'kept-dossier' : undefined, ready: () => asideRevision !== undefined,
     }) : null;
     const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
       ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };
@@ -1564,7 +1577,7 @@ export class StackFeed {
     if (envelope) callbacks.envelope = envelope;
     if (undo) callbacks.recorded = result => {
       if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
-        archiveRevision = result.aside_revision;
+        asideRevision = result.aside_revision;
         if (kept) this.keptArchive(title, undo);
       } else undo.discard();
     };
@@ -1574,7 +1587,6 @@ export class StackFeed {
         focused.focus({ preventScroll: true });
     };
     this.act('stack.aside', item, args, [], callbacks);
-    if (undoable && !below) this.remember(restore);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange());
     // Focus goes to More where the page's one view draws it (Only new does

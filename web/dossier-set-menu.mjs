@@ -105,6 +105,7 @@ export class DossierSetMenu {
     const title = ids.length === 1 && anchor.querySelector('.open-dossier-title, .shelf-title')?.textContent;
     const current = () => this.current(handles) && anchor.isConnected;
     const session = { handles, ids, current, sameSet: () => false, shortcut: { key, title } };
+    const dossierUndo = session.dossierUndo = this.reserveUndo(handles, session);
     try {
       const state = await this.read(session);
       if (!state) return;
@@ -112,6 +113,8 @@ export class DossierSetMenu {
       await this.changeDossiers(session, state.items, key);
     } catch (error) {
       if (current()) this.message(error.message);
+    } finally {
+      if (!dossierUndo.started) dossierUndo.undo?.discard?.();
     }
   }
 
@@ -376,8 +379,10 @@ export class DossierSetMenu {
   batch(session, act, options, targets, key) {
     const { handles } = session, limit = this.selection.limit;
     if (!session.current() || !targets.length || targets.length > limit) return;
+    const dossierUndo = !session.files && ['stack.aside', 'stack.trash'].includes(act)
+      ? session.dossierUndo ?? this.reserveUndo(handles, session) : null;
     return this.send(handles, { kind: 'stack.batch', target: { topic_id: handles.topic.id },
-      args: { act, ...options, targets }, session, key });
+      args: { act, ...options, targets }, session, key, dossierUndo });
   }
 
   async archiveRow(root, callbacks) {
@@ -416,20 +421,30 @@ export class DossierSetMenu {
     }
   }
 
-  remember(handles, operation_id, count, { notebook, files, links, shortcut, undoWords } = {}) {
+  reserveUndo(handles, { notebook, files, links, shortcut } = {}) {
+    const entry = {};
     const ready = () => {
       if (!this.current(handles)) return false;
       const pending = this.pending.get(this.scope(handles));
       if (pending && !pending.running) this.retryNotice(handles, pending);
-      return !pending;
+      return !pending && Boolean(entry.operationId);
     };
     const undoKind = links ? 'workspace.link_batch_undo' : notebook ? 'memory.batch_undo' : 'stack.batch_undo';
-    const undoTarget = links ? { workspace_id: handles.workspaceId, operation_id } : { topic_id: handles.topic.id, operation_id };
-    const undo = handles.rememberDossierUndo?.((at, report) => {
-      this.send(handles, { kind: undoKind, target: undoTarget, args: {}, undoWords: report && undoWords });
+    entry.undo = handles.rememberDossierUndo?.((_at, report) => {
+      const target = links ? { workspace_id: handles.workspaceId } : { topic_id: handles.topic.id };
+      this.send(handles, { kind: undoKind, target: { ...target, operation_id: entry.operationId },
+        args: {}, undoWords: report && entry.words });
       return false;
     }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
       shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
+    return entry;
+  }
+
+  remember(handles, operation_id, count, options, entry = null) {
+    const { notebook, files, links, shortcut, undoWords } = options;
+    entry ??= this.reserveUndo(handles, options);
+    Object.assign(entry, { operationId: operation_id, words: undoWords });
+    const { undo } = entry;
     if (shortcut?.key === 'trash') {
       const words = `Moved ${shortcut.title ? `“${shortcut.title}”` : dossierCount(count)} to Trash`;
       if (undo && handles.openDossiers) {
@@ -445,10 +460,15 @@ export class DossierSetMenu {
   }
 
   async send(handles, operation) {
-    if (!this.current(handles)) { operation.rowArchive?.undo?.discard(); return; }
+    const { rowArchive, dossierUndo } = operation;
+    const discardUndo = () => {
+      rowArchive?.undo?.discard();
+      dossierUndo?.undo?.discard?.();
+    };
+    if (!this.current(handles)) { discardUndo(); return; }
     const scope = this.scope(handles), retained = this.pending.get(scope);
     if (retained && retained !== operation) {
-      operation.rowArchive?.undo?.discard();
+      discardUndo();
       if (!retained.running) this.retryNotice(handles, retained, true);
       else if (operation.rowArchive) operation.rowArchive.refused(archiveBusyMessage);
       else if (operation.session?.shortcut)
@@ -456,7 +476,7 @@ export class DossierSetMenu {
       return;
     }
     if (retained?.running) return;
-    const { kind, target, args, rowArchive, rowUndo } = operation;
+    const { kind, target, args, rowUndo } = operation;
     const { instance_id, authority: { authority_id, authority_epoch } } = handles.bootstrap;
     const request = operation.request ??= { v: 1, instance_id, operation_id: crypto.randomUUID(), kind, target, args,
       expected: { authority: { authority_id, authority_epoch } } };
@@ -469,6 +489,7 @@ export class DossierSetMenu {
         handles.captureArchiveReading?.(message_id, through, target.topic_id));
     }
     this.pending.set(scope, operation);
+    if (dossierUndo) dossierUndo.started = true;
     operation.running = true;
     let receipt;
     try {
@@ -492,12 +513,12 @@ export class DossierSetMenu {
       return;
     }
     this.pending.delete(scope);
-    if (!this.current(handles)) { rowArchive?.undo?.discard(); return; }
+    if (!this.current(handles)) { discardUndo(); return; }
     const notebook = kind.startsWith('memory.');
     if (receipt.status !== 'committed') {
+      discardUndo();
       const problem = receipt.error, session = operation.session;
       if (rowArchive) {
-        rowArchive.undo?.discard();
         rowArchive.refused(problem?.details?.refusals?.[0]?.message ?? problem?.message ?? 'Nothing changed.');
         return;
       }
@@ -546,10 +567,13 @@ export class DossierSetMenu {
       const undoWords = fileArchive ? null : args.act === 'stack.aside' ? `Brought back ${who}` :
         args.act === 'stack.trash' ? `Took ${who} out of Trash` : null;
       this.remember(handles, request.operation_id, count,
-        { notebook, files: fileArchive, links: linkRemoval, shortcut: session?.shortcut, undoWords });
+        { notebook, files: fileArchive, links: linkRemoval, shortcut: session?.shortcut, undoWords }, dossierUndo);
     } else if (linkRemoval) this.message('The selected links were already removed.');
     else if (notebook) this.message('Pages were already up to date.');
-    else this.message('Dossiers were already up to date.');
+    else {
+      discardUndo();
+      this.message('Dossiers were already up to date.');
+    }
     return receipt.result;
   }
 
