@@ -4,7 +4,23 @@ export async function dossierCommandDown705Checks(
   { check, until, view, control, facts, shot, observations, engine },
   { seed, open, centre, press, card, words, into }
 ) {
-  const init = `(()=>{window.commands705=[];const f=fetch;window.fetch=function(input,options){let b;try{b=JSON.parse(options?.body)}catch{};if(b?.kind)commands705.push(b);return f.call(this,input,options)}})()`;
+  const init = `(() => {
+    window.commands705 = [];
+    window.receipts705 = {};
+    const send = window.fetch;
+    window.fetch = async function(input, options) {
+      let command;
+      try { command = JSON.parse(options?.body); } catch {}
+      if (command?.kind) window.commands705.push(command);
+      const response = await send.call(this, input, options);
+      if (command?.kind === 'stack.aside') {
+        response.clone().json().then(receipt => {
+          window.receipts705[command.operation_id] = receipt.status;
+        }).catch(() => {});
+      }
+      return response;
+    };
+  })()`;
   for (const surface of ['topic', 'conversation']) for (const device of ['laptop', 'phone']) for (const theme of ['light', 'dark']) {
     const name = `reading item 705 ${surface} ${device} ${theme}: Command Right archives Return selection (1037)`;
     await check(name, async () => {
@@ -66,11 +82,14 @@ export async function dossierCommandDown705Checks(
         assert.equal((await position(ids.child)).below, true);
         assert.equal((await position(ids.other)).below, false);
         assert.equal((await position(ids.root, 'aim-core')).below, false, 'the move remains personal');
-        if (starred && surface === 'topic') {
-          const open = await view('topic_open_dossiers', { topic_id: topic });
-          assert.ok(open.items.some(item => item.root_id === ids.root && item.kept));
-          await until(() => p.evaluate(`document.activeElement?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.other)}`),
-            'focus stays on the remaining feed dossier');
+        if (surface === 'topic') {
+          if (starred) {
+            const open = await view('topic_open_dossiers', { topic_id: topic });
+            assert.ok(open.items.some(item => item.root_id === ids.root && item.kept));
+          }
+          await until(() => p.evaluate(`document.activeElement?.matches('.stack-toggle, .stack-frame-head .stack-name') &&
+            document.activeElement.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.other)}`),
+            'focus stays on the remaining feed title bar');
         } else {
           const replica = `.shelf-dossier[data-id="${ids.root}"]`;
           await until(() => p.evaluate(`(() => {
@@ -80,6 +99,8 @@ export async function dossierCommandDown705Checks(
           })()`), 'focus goes to the archived dossier on the shelf or to More');
         }
         phases.push(label);
+        await until(() => p.evaluate(`window.receipts705[${JSON.stringify(sent[0].operation_id)}] === 'committed'`),
+          'the browser receives the Archive receipt before trying Undo');
         await p.key('z', 4);
         await until(async () => (await position(ids.root)).below === false, 'real Command Z restores the whole dossier');
         phases.push('Undo ' + label);

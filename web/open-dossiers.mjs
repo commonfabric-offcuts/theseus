@@ -60,7 +60,7 @@ export class OpenDossiers {
     this.popup = element(doc, 'dialog', 'open-dossiers-popup');
     this.popup.id = 'open-dossiers-popup';
     this.popup.setAttribute('aria-label', 'Open dossiers');
-    const heading = element(doc, 'h2');
+    const heading = this.heading = element(doc, 'h2');
     heading.textContent = 'Open dossiers';
     heading.tabIndex = -1;
     this.popList = this.list();
@@ -103,6 +103,12 @@ export class OpenDossiers {
       if (doc.visibilityState === 'visible') this.shown();
       else this.finishWheel(false);
     };
+    this.onFocus = ({ target }) => {
+      if (!this.ringedDossier) return;
+      const inList = this.popList.box.contains(target) || this.rail?.list.box.contains(target);
+      if (inList) this.markRailFocus();
+      else this.ringRailDossier(null);
+    };
     this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position(); };
     this.onMedia = () => { if (this.popup.open) this.close(true); };
     doc.addEventListener('pointerdown', this.onPointer, true);
@@ -110,6 +116,7 @@ export class OpenDossiers {
     doc.addEventListener('keydown', this.onEscape);
     win.addEventListener('keydown', this.onBackspace);
     doc.addEventListener('pointermove', this.onPointerMove, true);
+    doc.addEventListener('focusin', this.onFocus, true);
     doc.addEventListener('visibilitychange', this.onVisibility);
     win.addEventListener('resize', this.onResize);
     this.media.addEventListener('change', this.onMedia);
@@ -165,6 +172,25 @@ export class OpenDossiers {
     const width = this.popup.offsetWidth;
     this.popup.style.top = `${Math.min(box.bottom + 6, Math.max(8, this.win.innerHeight - this.popup.offsetHeight - 8))}px`;
     this.popup.style.left = `${Math.max(8, Math.min(box.left, this.win.innerWidth - width - 8))}px`;
+  }
+
+  focusHeading() {
+    const heading = this.popup.open ? this.heading :
+      this.rail?.visible() ? this.rail.part.details.querySelector(':scope > summary') : null;
+    const focus = { preventScroll: true, focusVisible: true };
+    if (heading?.getClientRects().length) heading.focus(focus);
+    if (!heading || this.doc.activeElement !== heading) {
+      // The last archive can settle before the header's first count arrives.
+      if (this.button.hidden) {
+        this.button.textContent = 'Open dossiers';
+        this.button.setAttribute('aria-label', 'Open dossiers');
+        this.button.hidden = false;
+      }
+      this.button.focus(focus);
+      if (this.doc.activeElement !== this.button) return false;
+    }
+    this.setCurrent(null);
+    return true;
   }
 
   close(focus) {
@@ -316,19 +342,25 @@ export class OpenDossiers {
 
   keptKey(event) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    const active = this.doc.activeElement, undo = event.key.toLowerCase() === 'z';
+    const headingUndo = undo && event.target === active &&
+      (active === this.button || active === this.heading);
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
-        writing(event.target) && !event.target.closest(ROW)) return;
-    const active = this.doc.activeElement;
+        writing(event.target) && !event.target.closest(ROW) && !headingUndo) return;
+    if (undo) {
+      if (!active?.closest('#things, #outline, #notebook-sheet-dialog') && this.undo?.(headingUndo)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
     const railRow = dossierRailRow(active);
     if (railRow && (event.key === 'Backspace' ||
         event.key === 'ArrowRight' && (!this.keptRow(railRow) || railRow.getAttribute('aria-selected') === 'true'))) return;
     const focused = active?.closest?.(ROW);
     const hovered = (this.popup.open ? this.popList : this.rail?.list)?.box.querySelector(`${ROW}:hover`);
     const row = this.keptRow(focused ?? hovered);
-    if (event.key.toLowerCase() === 'z' && !this.doc.activeElement?.closest('#things, #outline, #notebook-sheet-dialog') && this.undo?.()) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    } else if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
+    if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;
@@ -364,7 +396,10 @@ export class OpenDossiers {
         const foldFocus = moveFocus ? focus : null;
         const hadFocus = foldFocus && this.doc.activeElement === foldFocus;
         const restores = rows.map(button => foldDossierRow(button, foldFocus));
-        if (hadFocus) expectedFocus = this.doc.activeElement;
+        if (hadFocus) {
+          expectedFocus = this.doc.activeElement;
+          this.markRailFocus();
+        }
         foldState = { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
         this.archiveFolds.set(id, foldState);
       };
@@ -533,7 +568,10 @@ export class OpenDossiers {
     for (const [id, { item, button }] of rows) {
       if (this.items.has(id)) continue;
       if (this.activeMenu?.anchor === button) this.activeMenu.close(false);
-      if (this.doc.activeElement === button) foldDossierRow(button);
+      if (this.doc.activeElement === button) {
+        foldDossierRow(button, button, sibling => this.items.has(sibling.querySelector(ROW)?.dataset.openDossier));
+        this.markRailFocus();
+      }
       item.remove();
       rows.delete(id);
     }
@@ -585,12 +623,32 @@ export class OpenDossiers {
   }
 
   setCurrent(id) {
-    if (!id || this.current === id) return;
+    if (this.current === id) return;
     for (const view of [this.popList, this.rail?.list]) {
       view?.rows.get(this.current)?.button.removeAttribute('aria-current');
       view?.rows.get(id)?.button.setAttribute('aria-current', 'true');
     }
     this.current = id;
+  }
+
+  markRailFocus() {
+    const id = this.doc.activeElement?.dataset?.openDossier;
+    if (id || !this.items.size) this.setCurrent(id ?? null);
+    this.ringRailDossier(id);
+  }
+
+  ringRailDossier(id) {
+    this.ringedDossier = id;
+    this.paintRailRing();
+  }
+
+  paintRailRing() {
+    const section = this.ringedDossier
+      ? [...this.sections ?? []].find(([, id]) => id === this.ringedDossier)?.[0] : null;
+    if (section === this.ringedSection) return;
+    this.ringedSection?.removeAttribute('data-open-dossier-focus');
+    this.ringedSection = section;
+    section?.setAttribute('data-open-dossier-focus', '');
   }
 
   observeSections(sections) {
@@ -599,6 +657,7 @@ export class OpenDossiers {
     }
     for (const [node] of sections) if (!this.sections.has(node)) this.observer?.observe(node);
     this.sections = sections;
+    if (this.ringedDossier) this.paintRailRing();
   }
 
   watchSections() {
@@ -611,6 +670,7 @@ export class OpenDossiers {
         if (entry.isIntersecting && this.sections.has(entry.target)) this.atLine.add(entry.target);
         else this.atLine.delete(entry.target);
       }
+      if (this.ringedDossier || this.doc.activeElement?.matches('#messages :is(.stack-toggle, .stack-frame-head .stack-name)')) return;
       for (const [node, id] of this.sections) if (this.atLine.has(node)) {
         this.setCurrent(id);
         break;
@@ -628,6 +688,8 @@ export class OpenDossiers {
     this.menuRequest = null;
     this.epoch++;
     this.items.clear();
+    this.setCurrent(null);
+    this.ringRailDossier(null);
     this.archivedFromRail.clear();
     this.archiveFolds.clear();
     this.cursor = null;
@@ -652,6 +714,7 @@ export class OpenDossiers {
     this.doc.removeEventListener('keydown', this.onEscape);
     this.win.removeEventListener('keydown', this.onBackspace);
     this.doc.removeEventListener('pointermove', this.onPointerMove, true);
+    this.doc.removeEventListener('focusin', this.onFocus, true);
     this.doc.removeEventListener('visibilitychange', this.onVisibility);
     this.win.removeEventListener('resize', this.onResize);
     this.media.removeEventListener?.('change', this.onMedia);

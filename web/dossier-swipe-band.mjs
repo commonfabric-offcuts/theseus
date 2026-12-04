@@ -71,14 +71,16 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
 
 // Fold the row in place while Core decides. Restore only focus that this
 // fold moved, so a person can keep working elsewhere while the write runs.
-export function foldDossierRow(row, focus = row.ownerDocument.activeElement) {
+export function foldDossierRow(row, focus = row.ownerDocument.activeElement, eligible = () => true) {
   const item = row.parentElement, list = item.parentElement, doc = row.ownerDocument;
   const focused = focus === row && doc.activeElement === row;
   item.hidden = true;
   if (focused) {
     const siblings = [...list.children], at = siblings.indexOf(item);
-    const neighbor = [...siblings.slice(at + 1), ...siblings.slice(0, at).reverse()].find(sibling => !sibling.hidden);
-    const next = neighbor?.querySelector('button') ?? row.closest('dialog')?.querySelector('h2') ?? list;
+    const neighbor = [...siblings.slice(at + 1), ...siblings.slice(0, at).reverse()]
+      .find(sibling => !sibling.hidden && eligible(sibling));
+    const next = neighbor?.querySelector('button') ?? row.closest('dialog')?.querySelector('h2') ??
+      row.closest('details')?.querySelector(':scope > summary') ?? list;
     if (next === list) list.tabIndex = -1;
     next.focus({ preventScroll: true });
   }

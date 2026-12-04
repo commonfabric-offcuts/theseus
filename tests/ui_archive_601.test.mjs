@@ -177,6 +177,60 @@ for (const stale of [false, true]) test(stale
   if (stale) assert.deepEqual(item.acts, { aside: 2, aside_revision: 5 });
 });
 
+function archiveFocus(before) {
+  const { doc, list } = page();
+  const title = id => {
+    const section = doc.createElement('div'), control = doc.createElement('button');
+    section.className = 'reply-stack';
+    section.dataset.dossier = id;
+    section.append(control);
+    list.append(section);
+    return control;
+  };
+  const a = title('first'), b = title('next'), c = title('later');
+  const item = { id: 'first', topic_id: 'topic', seq: 2, acts: { aside_revision: 1 } };
+  const commands = [], current = [];
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    doc, list, instanceId: 'fixture', authority: () => ({ authority_id: 'authority', authority_epoch: 1 }),
+    undos: [], messages: () => new Map([[item.id, item]]), archiveShelf: () => null,
+    rootOf: () => ({ item, position: { through: before, at: { messages: 2 } } }),
+    focusOpenHeading() {}, currentDossier: id => current.push(id),
+    focusAfterDossier: () => () => { b.focus(); feed.currentDossier('next'); },
+    focusOn() { a.focus(); }, arrange() {}, say() {}, dossierName: () => 'First dossier',
+    act: (_kind, _item, args, _others, callbacks) => commands.push({ args, callbacks }),
+  });
+  Object.defineProperty(feed, 'state', { value: { starred: new Set(), peeked: new Set(), here: new Map() } });
+  return { doc, feed, commands, current, a, b, c, item };
+}
+
+test('Undo of Bring back re-archives the original dossier and keeps a surviving title focused', () => {
+  const { doc, feed, commands, current, c, item } = archiveFocus(2);
+  feed.setAside(item, false);
+  commands[0].callbacks.recorded({ changed: true, aside_revision: 2 });
+  c.focus();
+  assert.equal(feed.undo(), true);
+  assert.equal(commands[1].args.through, 2);
+  assert.equal(doc.activeElement, c);
+  assert.deepEqual(current, []);
+});
+
+test('a refused feed Archive restores both the original focus and current row while it owns them', () => {
+  const { doc, feed, commands, current, a, b, c, item } = archiveFocus(null);
+  a.focus();
+  feed.setAside(item, true);
+  assert.equal(doc.activeElement, b);
+  commands[0].callbacks.refused();
+  assert.equal(doc.activeElement, a);
+  assert.deepEqual(current, ['next', 'first']);
+  assert.equal(feed.undos.length, 0);
+
+  feed.setAside(item, true);
+  c.focus();
+  commands[1].callbacks.refused();
+  assert.equal(doc.activeElement, c);
+  assert.deepEqual(current, ['next', 'first', 'next']);
+});
+
 test('601 actual Reader paint names Archive and Bring back with the exact message count', () => {
   const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
   const body = app.match(/function paintReaderAside\(\) \{([\s\S]*?)\n\}/)[1];
