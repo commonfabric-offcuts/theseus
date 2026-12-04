@@ -110,6 +110,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { HealthTeamLink, TeamPage } from './team-page.mjs';
+import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
@@ -167,7 +168,7 @@ import { showLine, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -4710,12 +4711,13 @@ function reached() { if (!api?.peopleChecking) registry?.resumeHeld(); }
 // stay, the live feed opens again under the new session (a socket opened
 // under the old one can still read live, half-open), waiting saves and held
 // replies go out, and stopped updates resume once.
-let renewal = null, reconnectRetried = null;
+let renewal = null, reconnectRetried = null, peopleAdminPage = null;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  peopleAdminPage?.leave();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
     () => peopleWriting('keepPeopleWriting'), location);
@@ -6098,6 +6100,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
   if(route.kind==='team')return initializeTeamPage(route);
+  if(route.kind==='people')return initializePeopleAdminPage();
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -6376,6 +6379,13 @@ async function initializeHealthPage() {
   const team = new HealthTeamLink({ host: ways, instanceId: bootstrap.instance_id,
     key: () => live?.state === 'live' ? live.outcomes ?? null : null,
     read: async args => checkedView(await api.view('workspaces', args, { readClass: 'foreground' }), bootstrap.instance_id) });
+  if (bootstrap.people_admin === true) {
+    const people = document.createElement('a');
+    people.className = 'work-through-link';
+    people.href = routeHref({kind: 'people'});
+    people.textContent = 'People';
+    team.toggle.after(people);
+  }
   const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,current:()=>!retired,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
@@ -6415,6 +6425,43 @@ async function initializeWorkThroughPage() {
   await page.refresh();
   readClass='background';
   document.body.dataset.ready='true';
+}
+
+async function initializePeopleAdminPage() {
+  if (bootstrap.people_admin !== true) return initializeHealthPage();
+  status('');
+  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
+  document.querySelector('.rail').hidden = true;
+  $('topic-people').hidden = true;
+  $('topic-title').textContent = 'People';
+  document.body.dataset.teamPage = '';
+  document.body.dataset.peoplePage = '';
+  const header = $('topic-title').closest('.topic-header');
+  const back = document.createElement('a');
+  back.className = 'team-back';
+  back.href = routeHref({ kind: 'health' });
+  back.textContent = '← Health';
+  header.before(back);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'primary';
+  add.textContent = '+ Add a person';
+  add.setAttribute('aria-expanded', 'false');
+  header.querySelector('.title-row').append(add);
+  const host = $('team-page');
+  host.hidden = false;
+  let visible = true;
+  const page = peopleAdminPage = new PeopleAdminPage({
+    host, add, instanceId: bootstrap.instance_id, read: pipelineView,
+    send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
+    current: () => visible && !retired && !api.signedOut,
+  });
+  window.addEventListener('pagehide', () => { visible = false; page.leave(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) { visible = true; void page.load(); }
+  });
+  await page.load();
+  document.body.dataset.ready = 'true';
 }
 
 async function initializeTeamPage(route) {

@@ -73,7 +73,7 @@ def measured_modules(packed, source):
     return {**packed, module: code}
 
 
-def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False, outline_return=False):
+def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False, outline_return=False, people_admin=False):
     root = Path(temporary).resolve()
     ledger = None
     if production_seed:
@@ -103,7 +103,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
                    check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(str(cert), str(key))
-    live = (path, (root / 'control' / 'authority.json',)) if measure_topics or return_check else None
+    live = (path, (root / 'control' / 'authority.json',)) if measure_topics or return_check or people_admin else None
     original_startup = server.web_build._startup_modules
     def startup_with_retry_probe(web_root, source):
         return measured_modules(original_startup(web_root, source), source)
@@ -157,11 +157,11 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
         listener.server_close()
         thread.join(2)
 
-    def return_session(person):
+    def return_session(person, device='return-check'):
         # Start with a signed-in fixture account so WebKit and Chrome exercise the same HTTP session checks.
-        assert person in ('alice', 'bob')
+        assert person in ('alice', 'bob') or people_admin and person == 'owner'
         ident, secret = passkey_setup.encoded(token_bytes(18)), token_bytes(32)
-        key = f'{person}-return-check'.encode()
+        key = f'{person}-{device}'.encode()
         now = int(time() * 1000)
         with sqlite3.connect(path) as db:
             db.execute('INSERT OR IGNORE INTO person_passkeys(credential_id,person_id,user_handle,public_key,sign_count,'
@@ -175,8 +175,8 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
     def control(request):
         nonlocal listener, thread
         operation = request['operation']
-        if return_check and operation == 'return_session':
-            return return_session(request['person'])
+        if (return_check or people_admin) and operation == 'return_session':
+            return return_session(request['person'], request.get('device', 'return-check'))
         if outline_return and operation == 'revise_outline_page':
             revision = request['revision']
             return commit(f'outline-page-revise-{revision}', 'memory.revise', {'item_id': 'outline-first-page'},
@@ -281,12 +281,14 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
           patch.object(server.PeopleHandler, '_authenticate_person', timed_authentication)
           if measure_topics else nullcontext()):
         local_thread = None
-        if measure_topics:
+        if measure_topics or people_admin:
             local_thread = Thread(target=local.serve_forever, kwargs={'poll_interval': .03}, daemon=True)
             local_thread.start()
         listener, thread = start()
         try:
             facts = {'origin': origin, 'topic': topic, 'message': message}
+            if people_admin:
+                facts['local'] = local.origin
             if measure_topics:
                 facts.update(local=local.origin, topics=topics, viewer=viewer, shape=ledger and ledger['production_shape'])
             print(json.dumps(facts), flush=True)
@@ -312,4 +314,5 @@ if __name__ == '__main__':
         outline_return = '--outline-return' in sys.argv
         fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv or outline_return,
                 return_check='--return-check' in sys.argv or outline_return, outline_return=outline_return,
+                people_admin='--people-admin' in sys.argv,
                 production_seed=os.environ.get('AIM_TOPIC_OPENING_SEED') if '--measure-topics' in sys.argv else None)
