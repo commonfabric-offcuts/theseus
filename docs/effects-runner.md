@@ -324,9 +324,9 @@ Disposable instances can use a fixture sender.
 
 Core records one notice for each configured person addressed by a committed
 Ask. An explicit topic wait uses that person's open Ask if there is one, or
-creates a question for them. This applies to each configured person and to Tony's
-existing board waits even without a sender. Answering or removing one explicit
-wait leaves the others in place. Instances without a sender queue no Signal
+creates a question for them. The legacy `tony` recipient also gets a board
+question without a configured sender. Answering or removing one explicit wait
+leaves the others in place. Instances without a sender queue no Signal
 notices and omit Signal in Health. The legacy configuration retires queued
 notices from before the sender settings were written or installed. With a
 `recipients` map, the retirement

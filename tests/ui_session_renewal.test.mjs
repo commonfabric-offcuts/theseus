@@ -26,7 +26,8 @@ function fixture({ html = page('new'), answers = { new: bootstrap }, ok = true, 
 test('a page whose session the server no longer holds takes the new one, for its reads and its live feed', async () => {
   const f = fixture();
   assert.equal(await f.renewal.renew(), 'renewed');
-  assert.deepEqual(f.fetched, [['/', { credentials: 'same-origin', cache: 'no-store' }]]);
+  assert.deepEqual(f.fetched, [['/', { credentials: 'same-origin', cache: 'no-store', signal: f.fetched[0][1].signal }]]);
+  assert.ok(f.fetched[0][1].signal instanceof AbortSignal);
   assert.deepEqual(f.asked, ['new'], 'the new session is asked who it speaks for first');
   assert.equal(f.api.token, 'new');
   assert.equal(f.live.token, 'new');
@@ -73,6 +74,26 @@ test('renewals asked for while one is under way share it, and a later one reads 
     fixture.hold = false;
     assert.equal(await f.renewal.renew(), 'current');
     assert.equal(f.fetched.length, 2);
+  } finally { fixture.hold = false; }
+});
+
+test('a stalled renewal releases the shared check and ignores a late bearer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  fixture.hold = true;
+  try {
+    const f = fixture();
+    const first = f.renewal.renew();
+    assert.equal(f.renewal.renew({ passiveSession: true }), first);
+    t.mock.timers.tick(10000);
+    assert.equal(await first, null);
+    assert.equal(f.fetched[0][1].signal.aborted, true);
+    assert.equal(f.renewal.running, null);
+    f.release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.api.token, 'old');
+    fixture.hold = false;
+    assert.equal(await f.renewal.renew({ passiveSession: true }), 'renewed');
+    assert.deepEqual(f.fetched[1][1].headers, { 'X-AIM-Session-Check': 'passive' });
   } finally { fixture.hold = false; }
 });
 

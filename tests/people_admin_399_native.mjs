@@ -163,34 +163,98 @@ try {
   await added.getByRole('button', { name: 'Done', exact: true }).click();
 
   await page.unroute('**/api/command');
-  const lostAdds = [];
+  const lostAdds = [], receiptReads = [];
+  let interrupt;
   await page.route('**/api/command', async route => {
     const request = route.request().postDataJSON();
     if (request.kind === 'people.register') {
       lostAdds.push(request);
-      if (lostAdds.length === 1) {
-        const answer = await route.fetch();
-        assert.equal((await answer.json()).status, 'committed');
+      if (interrupt) {
+        if (interrupt !== 'undispatched') {
+          const answer = await route.fetch();
+          assert.equal((await answer.json()).status, interrupt);
+        }
+        interrupt = null;
         await route.abort();
         return;
       }
     }
     await route.continue();
   });
-  await page.getByRole('button', { name: '+ Add a person' }).click();
-  await name.fill('Fixture Interrupted Add');
+  page.on('request', req => {
+    if (req.url().endsWith('/api/view') && req.postDataJSON()?.name === 'operation') receiptReads.push(req.postDataJSON().args.operation_id);
+  });
+  const openAdd = page.getByRole('button', { name: '+ Add a person' });
   const addAndLink = page.getByRole('button', { name: 'Add and make a setup link' });
+  const uncertain = page.getByText('Could not confirm the add. Try the same name again to recover its result.');
+  for (const [suffix, dismiss] of [
+    ['Cancel', () => page.locator('.people-add').getByRole('button', { name: 'Cancel' }).click()],
+    ['Escape', () => page.keyboard.press('Escape')],
+    ['Other Action', async () => {
+      await added.getByRole('button', { name: 'Switch off…' }).click();
+      await added.getByRole('button', { name: 'Switch off', exact: true }).click();
+      await added.getByText('✓ Switched Fixture New Person off.').waitFor();
+    }],
+  ]) {
+    const words = 'Fixture Interrupted Add ' + suffix;
+    interrupt = 'committed';
+    await openAdd.click();
+    await name.fill(words);
+    await addAndLink.click();
+    await uncertain.waitFor();
+    assert.equal(await name.isEditable(), false);
+    const recovered = card(page, words);
+    assert.equal(await recovered.count(), 0);
+    await dismiss();
+    await name.waitFor({ state: 'detached' });
+    await openAdd.click();
+    await recovered.getByText(/the link is unavailable/).waitFor({ timeout: 5000 });
+    assert.equal(receiptReads.at(-1), lostAdds.at(-1).operation_id);
+    assert.equal(lostAdds.filter(request => request.args.name === words).length, 1);
+    assert.equal(await recovered.count(), 1);
+    await recovered.getByRole('button', { name: 'Done', exact: true }).click();
+  }
+  assert.equal(receiptReads.length, 3);
+  process.stdout.write('PASS committed Add reconciles by exact receipt after Cancel, Escape and another completed action\n');
+
+  interrupt = 'undispatched';
+  await openAdd.click();
+  const retryName = 'Fixture Add To Retry';
+  await name.fill(retryName);
   await addAndLink.click();
-  await page.getByText('Could not confirm the add. Try the same name again to recover its result.').waitFor();
+  await uncertain.waitFor();
+  const original = lostAdds.at(-1);
+  await page.keyboard.press('Escape');
+  await openAdd.click();
+  await uncertain.waitFor();
+  assert.equal(receiptReads.at(-1), original.operation_id);
+  assert.equal(await name.inputValue(), retryName);
   assert.equal(await name.isEditable(), false);
+  assert.equal(lostAdds.at(-1), original);
   await addAndLink.click();
-  const recovered = card(page, 'Fixture Interrupted Add');
-  await recovered.getByText(/the link is unavailable/).waitFor();
-  assert.equal(lostAdds.length, 2);
-  assert.equal(lostAdds[0].operation_id, lostAdds[1].operation_id);
-  assert.deepEqual(lostAdds[0].args, lostAdds[1].args);
-  assert.equal(await recovered.count(), 1);
-  await recovered.getByRole('button', { name: 'Done', exact: true }).click();
+  const retried = card(page, retryName);
+  await retried.locator('.people-link-address').waitFor();
+  assert.deepEqual(lostAdds.at(-1), original);
+  await retried.getByRole('button', { name: 'Done', exact: true }).click();
+
+  interrupt = 'rejected';
+  await openAdd.click();
+  await name.fill('Fixture Alice');
+  await addAndLink.click();
+  await uncertain.waitFor();
+  const rejected = lostAdds.at(-1).operation_id;
+  await page.keyboard.press('Escape');
+  await openAdd.click();
+  await page.getByText("There's already someone called Fixture Alice.").waitFor();
+  assert.equal(await name.isEditable(), true);
+  assert.equal(receiptReads.at(-1), rejected);
+  await name.fill('Fixture Corrected Name');
+  await addAndLink.click();
+  const corrected = card(page, 'Fixture Corrected Name');
+  await corrected.locator('.people-link-address').waitFor();
+  assert.notEqual(lostAdds.at(-1).operation_id, rejected);
+  await corrected.getByRole('button', { name: 'Done', exact: true }).click();
+  process.stdout.write('PASS unknown Add retains its exact retry and a recorded refusal allows a corrected name\n');
 
   // Confirm remote session loss while a one-time address is still on screen.
   await person.getByRole('button', { name: 'New setup link…' }).tap();

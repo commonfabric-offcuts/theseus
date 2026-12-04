@@ -411,7 +411,7 @@ export class Api {
     if (this.peopleChecking) return this.waitForPeople(signal).then(() => this.acceptPeopleRead(answer, signal));
     return answer;
   }
-  async attempt(path, data, { signal, readClass, timing } = {}) {
+  async attempt(path, data, { signal, readClass, timing, passiveSession } = {}) {
     if (this.signedOut || this.peopleChecking) throw signInNeeded();
     const request = timingCall(timing, 'requestId'), operation = data?.operation_id ?? null;
     timingCall(timing, 'link', operation);
@@ -427,6 +427,7 @@ export class Api {
         method: data === undefined ? 'GET' : 'POST',
         credentials: 'same-origin', cache: 'no-store',
         headers: { Authorization: `Bearer ${this.token}`, ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(path === '/api/bootstrap' && passiveSession ? { 'X-AIM-Session-Check': 'passive' } : {}),
           ...((path === '/api/view' || path === '/api/bootstrap') && readClass ? { 'X-AIM-Read-Class': readClass } : {}) },
         ...(data === undefined ? {} : { body: JSON.stringify(data) }),
         ...(signal ? { signal } : {}),

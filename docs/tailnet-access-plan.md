@@ -30,7 +30,7 @@ media and operation semantics remain unchanged.
 The ready line names both configured addresses without a session token. Serve
 is configured with `--bg --https=5192 http://127.0.0.1:5192`, retaining every
 existing route and no Funnel entry. Tailnet access policy is the access boundary;
-this remains Tony's single-actor instance, just as the local endpoint is.
+both endpoints use the same configured operator profile in this deployment.
 
 ## Bounded proof and delivery
 

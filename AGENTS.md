@@ -36,16 +36,16 @@ Before pushing a draft or starting a full run, follow the [GitHub Checks rules](
 
 No unexplained test failure is waived. A release names the exact source, checks performed, remaining limits and the new instance/remote revision; existing AIM is not replaced as an incidental deployment step. Preserve local untracked work. Push reviewed code to GitHub as part of delivery; never push unrelated branches with --all or --mirror.
 
-## Contributing a PR for Tony to merge
+## Contributing a PR for the requester to merge
 
-When Tony asks an agent whose role lets it build and push (never the auditor) to land a PR for him to merge, that agent owns the work through a green PR, and Tony merges it. The full directive is in [docs/seats/tony-hands.md](docs/seats/tony-hands.md#landing-a-pr-on-tonys-word).
+When a person asks an agent whose role lets it build and push (never the auditor) to prepare a PR for that person to merge, the agent owns the work through a green PR. The requester merges it. The full directive is in [docs/seats/tony-hands.md](docs/seats/tony-hands.md#preparing-a-pr-for-the-requester-to-merge).
 
 - In your own worktree, confirm the repository and target branch, write the change, and run checks that exercise the affected behavior. Base it on the current GitHub head of the branch Dev deploys from, not a local mirror.
 - Give the actual diff and test evidence to a separate red-team agent. Address its concrete findings and have it recheck material changes.
 - Open or update the PR, follow the required GitHub checks through completion, and fix failures. If a failure is unrelated to the change, rerun it once; if it recurs, look for it in [docs/ci-known-reds.md](docs/ci-known-reds.md) and name it in the handoff.
-- Before handing it to Tony, verify the reviewed head is still current, the successful CI run covers that head against the current base, and the PR is open and mergeable under the repository's rules.
-- Send Tony the PR link, the head, the CI run and any remaining limits.
-- A merge puts the branch Dev deploys from ahead of live Dev, and build-master's next landing refuses until the merge is released. Put a `Pipeline: N` trailer on commits that deliver an item, ask for a merge commit (the deploy tool refuses squash and rebase merges), say in the limits how it reaches Dev (`tools/deploy.py --train` for an item, otherwise `--release-check` on the PR's Checks run with `--no-items`; see [docs/tools.md](docs/tools.md)), and tell build-master when Tony merges.
+- Before handing it to the requester, verify the reviewed head is still current, the successful CI run covers that head against the current base, and the PR is open and mergeable under the repository's rules.
+- Send the requester the PR link, the head, the CI run and any remaining limits.
+- A merge puts the branch Dev deploys from ahead of live Dev, and build-master's next landing refuses until the merge is released. Put a `Pipeline: N` trailer on commits that deliver an item, ask for a merge commit (the deploy tool refuses squash and rebase merges), say in the limits how it reaches Dev (`tools/deploy.py --train` for an item, otherwise `--release-check` on the PR's Checks run with `--no-items`; see [docs/tools.md](docs/tools.md)), and tell build-master when the requester merges.
 - After an interruption, resume from the original request and the recorded branch, PR, reviewer findings and CI run. If access, an independent reviewer or a check is blocked, name the blocker and keep ownership.
 
 This flow ends at a green PR. A request to deploy Dev uses the Dev release workflow in [docs/landing-on-dev.md](docs/landing-on-dev.md), with the approvals that workflow requires.

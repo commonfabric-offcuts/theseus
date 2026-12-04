@@ -268,6 +268,22 @@ class HostCase(unittest.TestCase):
         return final
 
 
+class HostedTurnIdentityCase(HostCase):
+    turns = [{"hold": "steer"}]
+
+    def test_handed_dispatch_and_end_name_the_same_seat_and_turn(self):
+        runner = self.runner()
+        self.open_topic("Start a turn.")
+        started = runner.event("host_dispatch", outcome="handed", mode="start")
+        self.post("Continue in the same turn.")
+        steered = runner.event("host_dispatch", outcome="handed", mode="steer")
+        ended = runner.event("host_turn_end", status="completed")
+        self.assertEqual((started["actor_id"], started["thread"], started["turn"]),
+                         (AGENT, self.thread, ended["turn"]))
+        self.assertEqual((steered["actor_id"], steered["thread"], steered["turn"]),
+                         (AGENT, self.thread, ended["turn"]))
+
+
 class HostedProofCase(HostCase):
     """Design §9.1, S1-S6, on one isolated instance."""
 

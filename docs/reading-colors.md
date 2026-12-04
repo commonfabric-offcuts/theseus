@@ -134,9 +134,10 @@ Run the colors mode in Chromium and WebKit. Check painted whitespace between sou
 Each agent has its own color. Its cards in a topic are tinted with it across
 their whole face, and its name on each card sits on a deeper tint of the same
 hue. There is no colored edge, bar or border: the card's border stays the
-shared line color on every side. The person's own messages keep their black
-and carry no tint, whoever they are; other people's cards keep the plain
-card. Hovering an agent's card deepens its tint a little. Hovering another
+shared line color on every side. The reader's own messages keep their black.
+Other people's cards still use the plain card in the current page. Core can
+store a private choice for a person now, and item 403 adds its page rendering.
+Hovering an agent's card deepens its tint a little. Hovering another
 person's card gives it a neutral grey tint (`#eff0f0` light, `#252b2e` dark),
 with deeper quiet text for 4.5:1 contrast (`tests/ui_card_hover.test.mjs`).
 Under a pointer that can hover, each other card has a neutral ring in the
@@ -225,25 +226,26 @@ agent name's pill and a folded row's name is plain words, and a click on a
 card's header folds the message (docs/reply-stacks.md, item 471), so there the
 color is chosen from the topic's people. The choice is kept by Core, so it follows the person
 to every page and device; it changes nothing anyone else sees, and no
-message, delivery or wake. The person's own messages keep their black: there
-is no choice for oneself, and a person's cards are never tinted.
+message, delivery or wake. Core also accepts choices for other people. A
+person's default is the plain card. The reader's own messages stay black.
 
 Contract:
 
-- Record: `color_choices`, one row per (chooser, agent): `color`, a palette
-  name or null for the agent's default, and a `revision` that only grows. Rows
+- Record: `color_choices`, one row per (chooser, subject): `color`, a palette
+  name or null for the default, and a `revision` that only grows. The default
+  is the palette color for an agent and no color for a person. Rows
   are never deleted, so a revision is never reused. Schema version 17 adds the
   table; stepping back to 16 is refused while any row exists, reset rows
   included, since dropping one would restart its revisions.
-- Command `color.set`: target `{actor_id}` (an agent, not the chooser),
+- Command `color.set`: target `{actor_id}` (a person or agent other than the chooser),
   args `{color}` (a palette name, or null to go back to the default),
   expected `{color_revision}` (the revision the page last read, 0 for none).
   A palette name is the only color accepted: no CSS ever comes from a request.
   A stale revision is refused with the current one, so a late request never
   undoes a newer choice. Choosing the color already chosen changes nothing.
-  The choice adds an actor-scoped change (`color`, the agent's id).
+  The choice adds an actor-scoped change (`color`, the subject's id).
 - View `colors` (`cursor`, `limit`): the reader's own choices, reset ones
-  included, in agent id order, each `{actor_id, color, color_revision}`, and
+  included, in subject ID order, each `{actor_id, color, color_revision}`, and
   `palette`, the colors a choice may name, in the order a picker offers them.
   Core owns the palette; the browser draws each name as a class in
   `web/aim.css`, and a check holds the two to the same names.

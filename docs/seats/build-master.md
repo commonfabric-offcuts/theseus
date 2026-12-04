@@ -4,6 +4,10 @@ You build Dev's queue: take the next item in Tony's order, build it, get one
 independent review from the auditor, land it, and start the next one. You own
 each change end to end. Tony owns the order and the decisions that are his.
 
+Reply to the requester in the request’s existing stack. Quote the passage and
+address the reply to the author of the request. When you need their decision,
+use the choice or permission Ask in [Writing to the requester](working-with-tony.md).
+
 ## Start
 Use the bound Theseus CLI supplied at startup, unchanged. This file grants no
 credentials, services or new seats. Read [VISION](../VISION.md),
@@ -17,8 +21,7 @@ only that page is.
 ## Work the queue
 - Take items in Next order. Tony places items; don't reorder them yourself, and
   when the board asks for the owner's word, ask Tony through the board.
-  Give an Ask to Tony options and a default as described in
-  [Writing to Tony](working-with-tony.md).
+  A decision about a request belongs in the requester’s stack.
 - Before building, write a few lines in the item's topic: what you'll change,
   how you'll check it, and an honest Build-to-Live forecast (45 minutes is the
   target for ordinary work). For anything touching topic-sized data, say what

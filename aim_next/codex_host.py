@@ -791,8 +791,11 @@ class Host:
         running = steered if reason == "not_steerable" else work.thread.active_turn if reason in PROCESS_ENDED else None
         # Logged once Core holds the settlement, so the log never runs ahead of the record.
         self.settle(outcome, turn, reason, None if running is None else {"thread_id": work.thread.id, "turn_id": running})
+        identity = ({"actor_id": work.thread.actor, "thread": turn["thread_id"], "turn": turn["turn_id"]}
+                    if outcome == "handed" and turn is not None else {})
         self.log.write("dispatch", attempt=work.claim["attempt_id"], outcome=outcome, reason=reason,
-                       mode=turn["mode"] if turn else None, ms=int((self.monotonic() - work.started) * 1000))
+                       mode=turn["mode"] if turn else None, ms=int((self.monotonic() - work.started) * 1000),
+                       **identity)
 
     def _request(self, work, method, params, handler):
         """Every request a dispatch sends. Once Core's lease ended first, none is sent: the dispatch settles late."""

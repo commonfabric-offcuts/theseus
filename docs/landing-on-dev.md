@@ -28,6 +28,13 @@
    offer against the current reading and holds. A changed live base needs a new carry and
    comparison. Development checks enter through
    `tools/lane_lock.py run --label LABEL -- COMMAND`.
+   Immediately before a deploy that restarts the runner, the kit waits up
+   to 120 seconds for other hosted seats' turns to finish. It uses the
+   configured landing seat and the turn identities in the runner log.
+   A handed start or steer identifies an open turn. An end closes that
+   exact turn, and a late steer leaves it closed.
+   A dispatch from an older runner whose log cannot identify its seat
+   still counts toward the wait.
    The Node comparison can reuse a complete result for each side when its
    clean source tree, Node executable path and version, and suite command
    match. It records the source of each reused result and runs a fresh suite
@@ -35,7 +42,10 @@
    and current execution changes from the landing specification. Saved test
    results in seat scratch follow the three-day evidence retention window.
    The comparison sets an explicit environment for the child suite and
-   records it with the command. A diagnostic invocation of
+   records it with the command. It resolves Node from the caller's PATH and
+   omits the current Codex home's per-session macOS shim directory from the
+   suite PATH. The remaining PATH entries stay in order and still bind the
+   result. A diagnostic invocation of
    `node_suite_check.sh` can set `--inherit-env` after the specification
    argument to use test selectors. Diagnostic results always run fresh
    and stay out of the landing cache.
