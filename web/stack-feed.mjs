@@ -1532,7 +1532,8 @@ export class StackFeed {
     const title = kept ? this.dossierName(root) || messagePreview(item) || 'Dossier' : '';
     let keptConfirmed = false;
     const undo = undoable && kept ? this.remember(restore, { kind: 'kept-dossier', ready: () => keptConfirmed }) : null;
-    const callbacks = { quiet: true, ...(committed && { committed }) };
+    const callbacks = { quiet: true };
+    if (committed) callbacks.committed = committed;
     if (undo) callbacks.recorded = result => {
       if (result.changed === true && !this.gone) {
         keptConfirmed = true;

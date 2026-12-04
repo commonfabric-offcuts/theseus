@@ -405,7 +405,6 @@ export class DossierSetMenu {
         callbacks.refused('The dossier changed. Choose it again.');
         return;
       }
-      rowArchive.starred = item.starred;
       return await this.send(handles, { kind: 'stack.batch', target: { topic_id: handles.topic.id },
         args: { act: 'stack.aside', clear_new: true, targets: [batchTarget(item, item.aside_revision, { through: item.through })] },
         rowArchive });
@@ -462,7 +461,7 @@ export class DossierSetMenu {
     const linkRemoval = kind === 'workspace.link_batch_remove';
     const linkUndo = kind === 'workspace.link_batch_undo';
     if ((rowArchive || fileArchive) && !operation.finishArchive) {
-      if (rowArchive && !rowArchive.starred) rowArchive.fold();
+      rowArchive?.fold();
       operation.finishArchive = args.targets.map(({ message_id, through }) =>
         handles.captureArchiveReading?.(message_id, through, target.topic_id));
     }
@@ -520,7 +519,14 @@ export class DossierSetMenu {
     if (rowArchive) {
       if (receipt.result.changed) {
         rowArchive.forward = request.operation_id;
-        rowArchive.committed(rowArchive.undo, rowArchive.starred);
+        const showKept = rowArchive.committed(rowArchive.undo);
+        if (showKept) {
+          const after = receipt.result.changes[0].acts[0].after_revision;
+          // The receipt settles Archive and owns Undo. A star can change
+          // independently, so only a fresh position can confirm Keep.
+          const position = await this.confirmArchivePosition(handles, rowArchive.root, after);
+          if (position?.starred.length && this.current(handles)) showKept();
+        }
       } else {
         rowArchive.undo?.discard();
         rowArchive.refused('The dossier was already archived.');
@@ -534,6 +540,19 @@ export class DossierSetMenu {
     else if (notebook) this.message('Pages were already up to date.');
     else this.message('Dossiers were already up to date.');
     return receipt.result;
+  }
+
+  async confirmArchivePosition(handles, root, revision) {
+    const topic_id = handles.topic.id;
+    try {
+      const page = await handles.view('stack_positions', { topic_id, message_ids: [root] }, 'foreground');
+      const row = Array.isArray(page?.items) && page.items.length === 1 ? page.items[0] : null;
+      const position = row?.stack_position;
+      if (page?.instance_id === handles.bootstrap.instance_id && page.topic_id === topic_id && row?.message_id === root &&
+          position?.root_id === root && position.aside_revision === revision && position.below === true &&
+          position.trashed !== true && Array.isArray(position.starred)) return position;
+    } catch { /* The confirmed Archive and its Undo do not depend on this read. */ }
+    return null;
   }
 
   retryNotice(handles, operation, requested = false) {

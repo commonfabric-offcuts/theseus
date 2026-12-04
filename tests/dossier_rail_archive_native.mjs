@@ -48,8 +48,13 @@ async function swipe(page, row, phone, preview = async () => {}) {
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
-    const phone = width === 390, topic_id = `rail-${mode}-${width}`;
+  const cells = mode === 'race' ? [
+    [1280, 'light', 'star-before-write'], [390, 'dark', 'unstar-after-write'],
+    [1280, 'light', 'star-with-failed-read'], [1280, 'light', 'star-with-newer-swipe'],
+    [1280, 'light', 'star-with-reopened-popup'],
+  ] : [[1280, 'light'], [390, 'dark']];
+  for (const [width, colorScheme, race] of cells) {
+    const phone = width === 390, topic_id = `rail-${race ?? mode}-${width}`;
     await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes' }] });
     const post = async (key, body, join = false) => {
       const receipt = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
@@ -60,12 +65,13 @@ try {
     };
     const other = await post('-other', 'Creek crossing', true);
     const root = await post('-archive', 'Weather log');
-    if (mode === 'keep') {
+    if (mode === 'keep' || race === 'unstar-after-write') {
       const starred = await control({ method: 'stack_act', sender: actor, kind: 'message.star', message_id: root.message_id,
         operation_id: topic_id + '-star', args: { starred: true } });
       assert.equal(starred.status, 'committed');
     }
-    const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme, hasTouch: phone, isMobile: phone });
+    const options = { viewport: { width, height: 860 }, colorScheme, hasTouch: phone, isMobile: phone };
+    const page = race ? await (await browser.newContext(options)).newPage() : await browser.newPage(options);
     page.setDefaultTimeout(8500);
     const calls = [], errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -108,6 +114,47 @@ try {
       }
       return route.continue();
     });
+    let archiveId;
+    const positionStarted = Promise.withResolvers(), finishPosition = Promise.withResolvers();
+    const newerSwipe = race === 'star-with-newer-swipe', reopened = race === 'star-with-reopened-popup';
+    if (race) {
+      const otherTab = await page.context().newPage();
+      await otherTab.goto(`${origin}/?topic=${topic_id}&message=${root.message_id}`);
+      const star = otherTab.locator('#reader[open] #reader-star');
+      const unstar = race === 'unstar-after-write';
+      assert.equal(await star.getAttribute('aria-pressed'), String(unstar));
+      await page.bringToFront();
+      await page.route('**/api/command', async route => {
+        const request = route.request().postDataJSON();
+        if (request.kind !== 'stack.batch' || request.args.act !== 'stack.aside') return route.continue();
+        assert.ok(calls.some(call => call.name === 'dossier_selection' && call.args.message_ids[0] === root.message_id));
+        let received = unstar ? await route.fetch() : null;
+        const starReceipt = otherTab.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+          response.request().postDataJSON()?.kind === 'message.star');
+        await star.click();
+        const result = await (await starReceipt).json();
+        assert.equal(result.status, 'committed');
+        assert.equal(result.result.starred, !unstar);
+        received ??= await route.fetch();
+        assert.equal((await received.json()).status, 'committed');
+        archiveId = request.operation_id;
+        await route.fulfill({ response: received });
+      });
+      await page.route('**/api/view', async route => {
+        const request = route.request().postDataJSON();
+        if (archiveId && request.name === 'stack_positions' && request.args.message_ids.length === 1 &&
+            request.args.message_ids[0] === root.message_id) {
+          if (race === 'star-with-failed-read') {
+            await route.abort('connectionreset');
+            positionStarted.resolve();
+            return;
+          }
+          positionStarted.resolve();
+          if (newerSwipe || reopened) await finishPosition.promise;
+        }
+        return route.continue();
+      });
+    }
     await page.goto(origin + '/?topic=' + topic_id);
     await page.locator('body[data-ready=true]').waitFor();
     await page.locator('#open-dossiers-count').click();
@@ -137,6 +184,59 @@ try {
         'vertical drift withdraws the preview and the later horizontal excursion suppresses a click');
       await popup.locator('.dossier-swipe-band').waitFor({ state: 'detached' });
       assert.equal(attempt, 0, 'a sub-threshold release does not archive');
+    }
+    if (race) {
+      const kept = race === 'star-before-write' || newerSwipe || reopened;
+      const feed = page.locator(`#messages .reply-stack[data-stack="${root.message_id}"]`);
+      const toast = page.locator('.kept-dossier-toast', {
+        hasText: kept ? 'Kept “Weather log” in Open dossiers' : 'Archived “Weather log”',
+      });
+      const heading = popup.getByRole('heading', { name: 'Open dossiers' });
+      if (reopened) await heading.focus();
+      await swipe(page, row, phone);
+      assert.equal(await Promise.race([positionStarted.promise.then(() => true), setTimeout(5000, false, { ref: false })]), true,
+        `a scoped post-write position read was attempted for ${race}`);
+      if (newerSwipe) {
+        await setTimeout(260);
+        const next = popup.locator(`[data-open-dossier="${other.message_id}"]`);
+        const { x, y, height } = await next.boundingBox();
+        await page.mouse.move(x + 26, y + height / 2);
+        await page.mouse.wheel(-105, 0);
+        await popup.locator('.dossier-swipe-band[data-ready]').waitFor();
+        finishPosition.resolve();
+      } else if (reopened) {
+        await page.keyboard.press('Escape');
+        await popup.waitFor({ state: 'hidden' });
+        await page.locator('#open-dossiers-count').click();
+        await heading.waitFor();
+        finishPosition.resolve();
+      }
+      await toast.waitFor();
+      await feed.waitFor({ state: 'hidden' });
+      if (newerSwipe) {
+        assert.equal(await popup.isVisible(), true, 'the earlier Keep does not close an in-progress swipe');
+        assert.equal(await popup.locator('.dossier-swipe-band[data-ready]').count(), 1);
+        await page.keyboard.press('Escape');
+      } else if (reopened) {
+        assert.equal(await popup.isVisible(), true, 'the earlier Keep does not close a reopened popup');
+        assert.equal(await heading.evaluate(node => document.activeElement === node), true);
+      } else if (kept) {
+        await page.locator(`#messages .reply-stack[data-stack="${other.message_id}"]:focus-within`).waitFor();
+        assert.equal(await popup.isVisible(), false);
+      } else {
+        assert.equal(await popup.isVisible(), true, 'ordinary or unconfirmed placement keeps the popup open');
+        await row.waitFor({ state: race === 'unstar-after-write' ? 'detached' : 'visible' });
+        assert.equal(await popup.evaluate(node => node.contains(document.activeElement)), true,
+          'ordinary or unconfirmed placement leaves focus in the rail');
+      }
+      const reverse = page.waitForRequest(request => new URL(request.url()).pathname === '/api/command' &&
+        request.postDataJSON()?.kind === 'stack.batch_undo');
+      await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+      assert.equal((await reverse).postDataJSON().target.operation_id, archiveId);
+      await feed.waitFor();
+      assert.deepEqual(errors, []);
+      await page.context().close();
+      continue;
     }
     if (mode === 'keep') {
       const section = root => page.locator(`#messages .reply-stack[data-stack="${root}"]`);
@@ -247,7 +347,8 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log(mode === 'keep' ? 'Keep band, toast, Undo, and feed focus passed.'
+  console.log(mode === 'race' ? 'Cross-tab star and unstar, confirmed focus, and Undo after a failed read passed.'
+    : mode === 'keep' ? 'Keep band, toast, Undo, and feed focus passed.'
     : 'Rail archive, fresh positions, fold/refusal, replay, and one Undo passed.');
 } finally {
   await browser?.close();
