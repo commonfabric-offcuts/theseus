@@ -6,8 +6,9 @@ pixels across. On a phone, swipe the title at least 80 pixels to the right
 and lift. Rows in Open dossiers swipe right too, on either device. A kept
 row only flashes.
 Swiping a message itself uses the personal fold. The menu offers Archive
-(or Keep in Open dossiers for a starred dossier) and Bring back. Command-Z
-reverses the act. More works even with no older page.
+and Bring back. In a topic, the Archive action for a starred dossier is
+named Keep in Open dossiers. Command-Z reverses the act. More works even
+with no older page.
 The Reader offers the same act as an archive button beside the message's star,
 labelled with the count of the messages that move with it, the page's one stack
 of the dossier, its first message loaded or not, and any older message of it

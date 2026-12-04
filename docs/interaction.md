@@ -461,13 +461,14 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   across. On a phone, swipe the title at least 80 pixels to the right and
   lift. Rows in Open dossiers swipe right too, on either device. A kept
   row only flashes.
-  The menu offers Archive, Keep in Open dossiers for a starred dossier,
-  and Bring back. ⌘Z undoes the last action. In the Reader the archive button beside the star
+  The menu offers Archive and Bring back. In a topic, the Archive action
+  for a starred dossier is named Keep in Open dossiers. ⌘Z undoes the last
+  action. In the Reader the archive button beside the star
   is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). Your own replies leave it there; a new reply from
   someone else brings it back. Other messages still swipe to fold individually.
-  An archived dossier holding a starred message stays listed under Open
-  dossiers. Remove the star to list it under Archived.
+  In a topic, an archived dossier with any starred message stays listed
+  under Open dossiers. Remove its last star to move it to Archived.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
   line's start and end, ⌘↑ and ⌘↓ the writing's, and no stack moves. A pane not on screen (the
