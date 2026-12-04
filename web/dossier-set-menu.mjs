@@ -2,6 +2,7 @@ import { openDossierTagPicker } from './dossier-tag-picker.mjs';
 import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 import { imageAddress } from './image-rail-menu.mjs';
+import { dossierNoticeWords } from './dossier-undo-notice.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
@@ -43,14 +44,14 @@ export class DossierSetMenu {
     this.notice = null;
   }
 
-  message(words, button = null) {
+  message(words, button = null, dossierTitle) {
     const doc = this.host.ownerDocument;
     this.notice?.remove();
     this.notice = doc.createElement('div');
     this.notice.className = 'dossier-set-notice';
     const status = doc.createElement('span');
     status.setAttribute('role', 'status');
-    status.textContent = words;
+    dossierNoticeWords(status, words, dossierTitle);
     this.notice.append(status);
     if (button) {
       const control = doc.createElement('button');
@@ -450,9 +451,9 @@ export class DossierSetMenu {
       if (undo && handles.openDossiers) {
         this.notice?.remove();
         this.notice = null;
-        return handles.openDossiers.showUndo(words, undo);
+        return handles.openDossiers.showUndo(words, undo, { dossierTitle: shortcut.title ?? '' });
       }
-      this.message(words, undo && { label: 'Undo ⌘Z', act: undo });
+      this.message(words, undo && { label: 'Undo ⌘Z', act: undo }, shortcut.title ?? '');
     } else {
       this.message(`${links ? 'Removed' : files ? 'Archived' : 'Changed'} ${(links ? linkCount : notebook ? pageCount : dossierCount)(count)}.`,
         undo && { label: 'Undo', act: undo });

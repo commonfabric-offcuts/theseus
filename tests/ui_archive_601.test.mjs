@@ -100,7 +100,7 @@ test('322 a loaded kept dossier stays out of the feed, More and the archive proj
 });
 
 test('367 a confirmed Keep reserves its Undo order and a no-op or refusal creates no Undo', () => {
-  const sent = [], notices = [];
+  const sent = [];
   const items = new Map(['kept', 'ordinary'].map((id, index) => [id, { id, seq: index + 1 }]));
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }),
@@ -109,7 +109,6 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
     archiveShelf: () => null, arrange() {}, say() {}, focusOn() {}, dossierName: id => id,
     rootOf: stack => ({ item: items.get(stack.id), position: { through: null, at: { messages: 2 } } }),
     act: (_kind, item, args, _others, callbacks) => sent.push({ id: item.id, args, callbacks }),
-    keptArchive: (_title, undo) => notices.push(undo),
   });
   Object.defineProperty(feed, 'state', { value: { starred: new Set(['kept']), peeked: new Set(), here: new Map() } });
   const keep = () => feed.setAside({ id: 'kept' }, true, { focus: false });
@@ -118,7 +117,6 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   feed.setAside({ id: 'ordinary' }, true, { focus: false });
   sent[0].callbacks.recorded({ changed: true, aside_revision: 3 });
   sent[1].callbacks.recorded({ changed: true, aside_revision: 4 });
-  assert.equal(notices.length, 1);
   assert.equal(feed.undo(), true);
   assert.equal(sent.at(-1).id, 'ordinary', 'the newer Archive is still first');
   assert.equal(feed.undo(), true);
@@ -127,17 +125,16 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
     keep();
     settle(sent.at(-1).callbacks);
     assert.equal(feed.undos.length, 0);
-    assert.equal(notices.length, 1);
   }
 });
 
 for (const stale of [false, true]) test(stale
   ? '367 a feed Keep Undo carries its receipt revision after a newer Archive'
-  : '367 a recorded Keep offers Undo before a failed positions read', async () => {
+  : '367 a recorded Keep enables keyboard Undo before a failed positions read', async () => {
   const commands = [], reported = [];
   const item = { id: 'kept', topic_id: 'topic', seq: 2, acts: { aside: null, aside_revision: 2 } };
   const readError = Error('Connection failed during the positions read');
-  let undo, undoBeforeRead;
+  let undoReadyBeforeRead;
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }), viewer: 'reader',
     list: {}, keepArchivedStarred: true, clock: () => 1, messages: () => new Map([[item.id, item]]),
@@ -145,7 +142,6 @@ for (const stale of [false, true]) test(stale
     settled() {}, arrange() {}, say() {}, focusOn() {}, reread() {}, paintNotice() {},
     archiveShelf: () => null, dossierName: () => 'Weather log',
     rootOf: () => ({ item, position: { through: null, at: { messages: 2 } } }),
-    keptArchive: (_title, reverse) => { undo = reverse; },
     status: error => reported.push(error),
     commandOf(envelope) {
       commands.push(envelope);
@@ -160,17 +156,17 @@ for (const stale of [false, true]) test(stale
     },
     async refreshPositions() {
       if (commands.length !== 1) return;
-      undoBeforeRead = typeof undo;
+      undoReadyBeforeRead = feed.undos.at(-1)?.ready();
       throw readError;
     },
   });
   Object.defineProperty(feed, 'state', { value: { starred: new Set([item.id]), peeked: new Set(), here: new Map() } });
   feed.setAside(item, true, { focus: false });
   await feed.chain;
-  assert.equal(undoBeforeRead, 'function');
+  assert.equal(undoReadyBeforeRead, true);
   assert.deepEqual(reported, [readError]);
   if (stale) Object.assign(item.acts, { aside: 2, aside_revision: 5 });
-  assert.equal(undo(), true);
+  assert.equal(feed.undo(), true);
   await feed.chain;
   assert.equal(commands[1].args.through, null);
   assert.equal(commands[1].expected.aside_revision, 3);
