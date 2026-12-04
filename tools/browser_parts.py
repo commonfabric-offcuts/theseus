@@ -48,6 +48,24 @@ def case_names(name, part, index):
     return names[:split] if index == 1 else names[split:]
 
 
+def reviewed_cases(name, step, index, native, report, inventory):
+    """Bind one original producer half to a separately reviewed case list."""
+    argv = step.get('argv')
+    if (not isinstance(argv, list) or len(argv) != 6 + len(native.flags)
+            or argv[1] != native.harness or argv[4:] != [*native.flags, '', str(index)]):
+        raise ValueError(name + ': wrong browser partition arguments')
+    part = report.get('browserPart')
+    if part != step.get('browser_part'):
+        raise ValueError(name + ': browser report differs from shard')
+    selected = case_names(name, part, index)
+    reviewed = {row['name']: row for row in inventory}
+    if (len(reviewed) != len(inventory) or set(reviewed) != set(part['inventory'])
+            or report.get('bodyCompleted') is not True or report.get('bodyError') is not None
+            or [row['name'] for row in report['results']] != selected):
+        raise ValueError(name + ': incomplete or unreviewed browser half')
+    return [reviewed[one] for one in selected]
+
+
 def join(name, parts):
     """Build the logical result from two complete, disjoint case inventories."""
     first, second = sorted(parts, key=lambda step: step['browser_part']['index'])

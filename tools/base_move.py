@@ -15,7 +15,7 @@ import tempfile
 import tarfile
 from collections import Counter
 
-from tools import ci_known_reds as ci, release_check
+from tools import browser_parts, ci_known_reds as ci, release_check
 
 
 class Refused(Exception):
@@ -445,9 +445,13 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
         require(Counter(summary.get('combined_from', [])) == Counter(n + '/summary.json' for n in names),
                 'source shard inventory differs')
         plan = ci.plan_steps(provenance['plan'])
+        try:
+            split_modes = browser_parts.planned_parts(provenance['plan'])
+        except ValueError as error:
+            raise Refused('base move: ' + str(error)) from error
         coverage = Counter(s for shard in plan for s in shard)
         require(set(coverage) == set(required)
-                and all(count == 1 or name == 'python-units' for name, count in coverage.items())
+                and all(count == 1 or name == 'python-units' or name in split_modes for name, count in coverage.items())
                 and set(names) == {'check-%d' % i for i in range(len(plan))}, 'source shard plan differs')
         partitioned = coverage['python-units'] > 1 or any('python_shard' in job for job in provenance['plan'])
         python_parts, python_keys, python_files, python_indices = [], set(), set(), set()
@@ -544,6 +548,7 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
                                'shards': python_parts}
             require(canonical(by_name['python-units']) == canonical(combined_python), 'source Python aggregate differs')
         ran, reds, raw_steps, reports = [], [], [], []
+        verified_browser_parts = {name: [] for name in split_modes}
         for shard in shards:
             name = shard['artifact']; out = root / name
             raw = read(name + '/summary.json'); receipt = read(name + '/run.json')
@@ -567,22 +572,39 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
             assignment = receipt.get('shard', {}).get('steps')
             if isinstance(assignment, str):
                 assignment = assignment.split(',')
-            require(assignment == selected == plan[int(name.split('-')[1])], 'source shard assignment differs')
+            index = int(name.split('-')[1])
+            require(assignment == selected == plan[index], 'source shard assignment differs')
+            job = provenance['plan'][index]
+            halves = job.get('browser_parts', {})
+            require({step['name'] for step in steps if 'browser_part' in step} == set(halves)
+                    and (not halves or receipt['shard'].get('name') == job.get('name')),
+                    'source browser partition differs from its planned job')
             require(shard.get('commit') == tested and shard.get('tree_unchanged') is True
                     and shard.get('tools') == tools and shard.get('steps') == selected, 'source shard provenance differs')
             for step in steps:
-                name = step['name']; ran.append(name)
-                require((partitioned and name == 'python-units') or by_name.get(name) == step,
-                        'source aggregate step differs')
+                name = step['name']
+                if name not in halves:
+                    ran.append(name)
+                    require((partitioned and name == 'python-units') or by_name.get(name) == step,
+                            'source aggregate step differs')
                 require(isinstance(inventory[name], (list, dict)) and bool(inventory[name]), 'empty source inventory')
                 if name in ci.NATIVE:
-                    require(release_check.ran_whole(step), 'partial source browser mode')
-                    rows = ci.cases(step, out, inventory[name])
+                    native = ci.NATIVE[name]
+                    report = read(shard['artifact'] + '/native/' + native.name + '/' + native.results)
+                    expected = inventory[name]
+                    if name in halves:
+                        try:
+                            expected = browser_parts.reviewed_cases(name, step, halves[name], native, report, expected)
+                        except (KeyError, TypeError, ValueError) as error:
+                            raise Refused('base move: ' + str(error)) from error
+                        verified_browser_parts[name].append(step)
+                    else:
+                        require(release_check.ran_whole(step), 'partial source browser mode')
+                    rows = ci.cases(step, out, expected)
                     for row in rows:
                         if row['passed'] is False and not (row.get('expectedFailure') and row.get('mutationCaught') is True):
                             words(row.get('error'))
                             reds.append({'step': name, 'case': ci.identity(row), 'observed': row})
-                    report = read(shard['artifact'] + '/native/' + ci.NATIVE[name].name + '/' + ci.NATIVE[name].results)
                     teardown(report); reports.append(report)
                     # Persistence also needs its ordered start/result log.
                     counts, good = release_check.native_counts(ci.NATIVE[name], out / 'native' / ci.NATIVE[name].name,
@@ -603,6 +625,13 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
             require(raw.get('passed') is all(s['passed'] for s in steps), 'source raw verdict differs')
         if partitioned:
             ran = [name for name in ran if name != 'python-units'] + ['python-units']
+        for name, parts in verified_browser_parts.items():
+            try:
+                combined_browser = browser_parts.join(name, parts)
+            except (KeyError, TypeError, ValueError) as error:
+                raise Refused(f'base move: {name}: {error}') from error
+            require(canonical(by_name[name]) == canonical(combined_browser), 'source browser aggregate differs')
+            ran.append(name)
         require(Counter(ran) == Counter(required), 'incomplete source shard coverage')
         require(summary.get('passed') is all(s['passed'] for s in summary['steps']), 'source aggregate verdict differs')
         report_hashes(reports, git, tested)

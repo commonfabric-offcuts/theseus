@@ -51,6 +51,16 @@ class BrowserShards(unittest.TestCase):
         unsplit = max(job['minutes'] for job in self.plan(count=6) if job['name'].startswith('browser '))
         self.assertLessEqual(max(self.browser_loads(browser)), unsplit)
 
+    def test_scoped_rail_keeps_the_whole_mode_required_by_train_admission(self):
+        base, head = 'a' * 40, 'b' * 40
+        event = {'pull_request': {'base': {'sha': base}, 'head': {'sha': head}}}
+        selected = {'steps': ['native-rail'],
+                    'not_run': [step for step in release_check.REQUIRED if step.startswith('native-') and step != 'native-rail']}
+        with mock.patch.object(check_plan.ci_input_reads, 'pr_record', return_value=selected):
+            plan = check_plan.plan(ROOT, 'pull_request', event, head, 12)['shards']
+        self.assertFalse(browser_parts.planned_parts(plan))
+        self.assertEqual(sum(job['steps'] == 'native-rail' for job in plan), 1)
+
     def browser_loads(self, shards):
         weights = json.loads((ROOT / '.github/check-weights.json').read_text())['minutes']
         return [round(sum(weights[f'{name}/{shard["browser_parts"][name]}']
