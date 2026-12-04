@@ -5,6 +5,8 @@ import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
+import { closeUp } from './fold-motion.mjs';
+import { dossierRailRow } from './dossier-selection.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -36,6 +38,7 @@ export class OpenDossiers {
     Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, doc, win });
     this.items = new Map();
     this.archiveFolds = new Map();
+    this.archivedFromRail = new Set();
     this.sections = new Map();
     this.atLine = new Set();
     this.countAt = -1;
@@ -281,7 +284,11 @@ export class OpenDossiers {
   keptKey(event) {
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
         writing(event.target) && !event.target.closest(ROW)) return;
-    const focused = this.doc.activeElement?.closest?.(ROW);
+    const active = this.doc.activeElement;
+    const railRow = dossierRailRow(active);
+    if (railRow && (event.key === 'Backspace' ||
+        event.key === 'ArrowRight' && (!this.keptRow(railRow) || railRow.getAttribute('aria-selected') === 'true'))) return;
+    const focused = active?.closest?.(ROW);
     const hovered = (this.popup.open ? this.popList : this.rail?.list)?.box.querySelector(`${ROW}:hover`);
     const row = this.keptRow(focused ?? hovered);
     if (event.key.toLowerCase() === 'z' && this.undo?.()) {
@@ -432,6 +439,10 @@ export class OpenDossiers {
     await (unread ? this.jumpUnread(id) : this.jump(id));
   }
 
+  closeRailArchiveGap(ids) {
+    for (const id of ids) if (this.rail?.list.rows.has(id)) this.archivedFromRail.add(id);
+  }
+
   paint() {
     if (this.rail) {
       const { part } = this.rail;
@@ -439,7 +450,17 @@ export class OpenDossiers {
       if (part.sum.textContent !== String(count)) part.sum.textContent = count;
     }
     this.paintList(this.popList);
-    if (this.rail) this.paintList(this.rail.list);
+    if (this.rail) {
+      const view = this.rail.list;
+      let closed = false;
+      for (const id of this.archivedFromRail) {
+        const row = this.items.get(id);
+        if (!row || row.kept) this.archivedFromRail.delete(id);
+        if (!row && view.rows.has(id)) closed = true;
+      }
+      if (closed) closeUp(view.list, () => this.paintList(view));
+      else this.paintList(view);
+    }
     if (this.popup.open && !this.media.matches) this.position();
   }
 
@@ -547,6 +568,7 @@ export class OpenDossiers {
     this.epoch++;
     this.items.clear();
     this.archiveFolds.clear();
+    this.archivedFromRail.clear();
     this.cursor = null;
     this.moreRequest = null;
     this.count = undefined;

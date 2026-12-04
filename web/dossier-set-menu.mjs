@@ -98,6 +98,22 @@ export class DossierSetMenu {
     }
   }
 
+  async shortcut(anchor, ids, key) {
+    const handles = this.handles();
+    if (!handles?.topic || !this.current(handles)) return;
+    const title = ids.length === 1 && anchor.querySelector('.open-dossier-title, .shelf-title')?.textContent;
+    const current = () => this.current(handles) && anchor.isConnected;
+    const session = { handles, ids, current, sameSet: () => false, shortcut: { key, title } };
+    try {
+      const state = await this.read(session);
+      if (!state) return;
+      if (state.unavailable.length) return this.message(`Nothing changed. ${dossierCount(state.unavailable.length)} could not be used.`);
+      await this.changeDossiers(session, state.items, key);
+    } catch (error) {
+      if (current()) this.message(error.message);
+    }
+  }
+
   async read(session, tagName) {
     if (!session.current()) return null;
     if (session.files) return this.readFiles(session);
@@ -242,10 +258,10 @@ export class DossierSetMenu {
     }
     items.push({ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session) }, {
       key: 'aside', label: archiveLabel, glyph: 'archive',
-      act: run('stack.aside', { clear_new: true }, item => batchTarget(item, item.aside_revision, { through: item.through }), 'aside'),
+      act: () => this.changeDossiers(session, state.items, 'aside'),
     }, {
       key: 'trash', label: `Move ${size} to Trash`, glyph: 'trash',
-      act: run('stack.trash', { trashed: true }, item => batchTarget(item, item.trash_revision, { through: item.through }), 'trash'),
+      act: () => this.changeDossiers(session, state.items, 'trash'),
     });
     this.show(session, items, `${dossierCount(size)} selected`, status, focusKey);
   }
@@ -349,6 +365,13 @@ export class DossierSetMenu {
     if (next) this.open(next, at, { status: words, tags, focusKey });
   }
 
+  changeDossiers(session, items, key) {
+    const archive = key === 'aside';
+    return this.batch(session, archive ? 'stack.aside' : 'stack.trash',
+      archive ? { clear_new: true } : { trashed: true },
+      items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
+  }
+
   batch(session, act, options, targets, key) {
     const { handles } = session, limit = this.selection.limit;
     if (!session.current() || !targets.length || targets.length > limit) return;
@@ -392,7 +415,7 @@ export class DossierSetMenu {
     }
   }
 
-  remember(handles, operation_id, count, { notebook, files, links } = {}) {
+  remember(handles, operation_id, count, { notebook, files, links, shortcut } = {}) {
     const ready = () => {
       if (!this.current(handles)) return false;
       const pending = this.pending.get(this.scope(handles));
@@ -404,9 +427,20 @@ export class DossierSetMenu {
     const undo = handles.rememberDossierUndo?.(() => {
       this.send(handles, { kind: undoKind, target: undoTarget, args: {} });
       return false;
-    }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' : 'stack.batch' });
-    this.message(`${links ? 'Removed' : files ? 'Archived' : 'Changed'} ${(links ? linkCount : notebook ? pageCount : dossierCount)(count)}.`,
-      undo && { label: 'Undo', act: undo });
+    }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
+      shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
+    if (shortcut?.key === 'trash') {
+      const words = `Moved ${shortcut.title ? `“${shortcut.title}”` : dossierCount(count)} to Trash`;
+      if (undo && handles.openDossiers) {
+        this.notice?.remove();
+        this.notice = null;
+        return handles.openDossiers.showUndo(words, undo);
+      }
+      this.message(words, undo && { label: 'Undo ⌘Z', act: undo });
+    } else {
+      this.message(`${links ? 'Removed' : files ? 'Archived' : 'Changed'} ${(links ? linkCount : notebook ? pageCount : dossierCount)(count)}.`,
+        undo && { label: 'Undo', act: undo });
+    }
   }
 
   async send(handles, operation) {
@@ -415,6 +449,8 @@ export class DossierSetMenu {
     if (retained && retained !== operation) {
       operation.rowArchive?.undo?.discard();
       if (!retained.running) this.retryNotice(handles, retained, true);
+      else if (operation.session?.shortcut)
+        this.message('A dossier change is still running. Press the shortcut again when it finishes.');
       return;
     }
     if (retained?.running) return;
@@ -478,6 +514,8 @@ export class DossierSetMenu {
       return;
     }
     if (fileArchive || rowArchive) for (const finish of operation.finishArchive) finish?.();
+    if (operation.session?.shortcut?.key === 'aside' && receipt.result.changed)
+      handles.openDossiers?.closeRailArchiveGap(args.targets.map(target => target.message_id));
     handles.menuChanged();
     if (rowArchive) {
       if (receipt.result.changed) {
@@ -491,7 +529,7 @@ export class DossierSetMenu {
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
     else if (linkUndo) this.message('Put back the link set.');
     else if (receipt.result.changed) this.remember(handles, request.operation_id, receipt.result.changes.length,
-      { notebook, files: fileArchive, links: linkRemoval });
+      { notebook, files: fileArchive, links: linkRemoval, shortcut: operation.session?.shortcut });
     else if (linkRemoval) this.message('The selected links were already removed.');
     else if (notebook) this.message('Pages were already up to date.');
     else this.message('Dossiers were already up to date.');

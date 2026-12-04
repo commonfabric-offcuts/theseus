@@ -5153,7 +5153,7 @@ async function initialize() {
         return () => { panes.things?.leave(); focus(); };
       },
       undo: () => {
-        if (!stackFeed?.undoBatch('kept-dossier')) return false;
+        if (!stackFeed?.undoBatch('rail-dossier-shortcut') && !stackFeed?.undoBatch('kept-dossier')) return false;
         openDossiers.dismissUndo();
         return true;
       }, failed });
