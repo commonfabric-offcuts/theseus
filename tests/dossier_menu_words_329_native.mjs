@@ -76,6 +76,43 @@ try {
     await snap('keep-menu');
     await page.keyboard.press('Escape');
 
+    // Star receipts redraw the loaded reply while its saved positions can stay stale.
+    const pausePositions = route => route.request().postDataJSON().name === 'stack_positions'
+      ? route.abort() : route.continue();
+    await page.route('**/api/view', pausePositions);
+    const star = section(a).locator(`[data-id="${reply.message_id}"] .card-star`);
+    for (const [starred, words, glyph] of [
+      [false, 'Archive', 'archive'],
+      [true, 'Keep in Open dossiers', 'dossier'],
+    ]) {
+      if (starred) {
+        await page.unroute('**/api/view', pausePositions);
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await section(a).locator('[data-tool=aside][aria-label=Archive]').waitFor({ state: 'attached' });
+        await page.route('**/api/view', pausePositions);
+      }
+      await star.evaluate(button => button.closest('.message-card').focus());
+      await star.waitFor();
+      const receipt = page.waitForResponse(response => {
+        const request = response.request();
+        if (new URL(request.url()).pathname !== '/api/command') return false;
+        const command = request.postDataJSON();
+        return command.kind === 'message.star' && command.target.message_id === reply.message_id &&
+          command.args.starred === starred;
+      });
+      await press(star);
+      assert.equal((await (await receipt).json()).status, 'committed');
+      await section(a).locator(`[data-tool=aside][aria-label="${words}"]`).waitFor({ state: 'attached' });
+      assert.equal(await keptTool.locator('svg').getAttribute('data-glyph'), glyph);
+      await menuFor(a);
+      const choice = menu.locator('[data-menu-key=aside]');
+      assert.equal(await choice.getAttribute('data-menu-label'), words);
+      assert.equal(await choice.locator('svg').getAttribute('data-glyph'), glyph);
+      await page.keyboard.press('Escape');
+    }
+    await page.unroute('**/api/view', pausePositions);
+
     if (phone) await press(page.locator('#things-open'));
     const rail = page.locator('#things');
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
@@ -114,7 +151,7 @@ try {
     assert.equal(writes.filter(request => request.kind === 'stack.trash').at(-1)?.target.message_id, b.message_id);
     assert.deepEqual(errors, []);
     await page.close();
-    console.log(`${engine} ${label}: kept dossier wording, mixed Archive and one batch, plus Trash shortcut passed.`);
+    console.log(`${engine} ${label}: both live star transitions, mixed Archive and one batch, plus Trash shortcut passed.`);
   }
 } finally {
   await browser?.close();

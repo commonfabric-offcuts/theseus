@@ -605,7 +605,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }) {
   reply.onclick = () => state.on?.reply?.(stack);
   // Core sends where a dossier sits with its messages; a page from a Core without positions has nowhere to move it.
   const below = position?.below;
-  const keepOnArchive = state.keepArchivedStarred && Boolean(position?.starred?.length);
+  const keepOnArchive = state.keepArchivedStarred && archivedStarred(state, stack);
   const asideGlyph = below ? 'back' : keepOnArchive ? 'dossier' : 'archive';
   aside.hidden = !position;
   nameTool(aside, dossierArchiveLabel(below, keepOnArchive));
