@@ -1,5 +1,5 @@
 {
- "about": "Item 666, 17 Nov 2026: maximum finished step minutes across Checks runs 44007172971, 44044963750 and 44099688612, supplied in the brief step-times.json (consecutive step-result timestamps). Each source sample is below. The cancelled run contributes only finished steps. Largest first onto the lightest of four shards; unmeasured modes use the upper median measured weight (1.1 minutes today), or 1 minute with no measurements, so new modes run. Refresh from full-run artifacts when modes change.",
+ "about": "Item 666, 17 Nov 2026: maximum finished step minutes across Checks runs 44007172971, 44044963750 and 44099688612, supplied in the brief step-times.json (consecutive step-result timestamps). Each source sample is below. The cancelled run contributes only finished steps. Largest first onto the lightest of four shards; unmeasured modes use the upper median measured weight (1.1 minutes today), or 1 minute with no measurements, so new modes run. Refresh from full-run artifacts when modes change. Item 416 adds half-mode weights from later Dev browser case receipts plus 0.5 minutes for setup.",
  "minutes": {
   "native-asks": 0.2,
   "native-card-marks": 1.7,
@@ -48,9 +48,25 @@
   "native-webkit-targets": 1.4,
   "native-webkit-whispers": 0.5,
   "native-whispers": 0.7,
-  "native-work": 0.2
+  "native-work": 0.2,
+  "native-rail/1": 19.6,
+  "native-rail/2": 22.7,
+  "native-notebook/1": 12.2,
+  "native-notebook/2": 15.1,
+  "native-webkit-rail/1": 17.9,
+  "native-webkit-rail/2": 19.9,
+  "native-webkit-notebook/1": 13.8,
+  "native-webkit-notebook/2": 14.8
  },
  "sources": {
+  "native-rail/1": [{"run": 47359590512, "source_step": "native-rail", "cases": 124, "minutes": 19.1}, {"run": 47359570978, "source_step": "native-rail", "cases": 124, "minutes": 16.4}],
+  "native-rail/2": [{"run": 47359590512, "source_step": "native-rail", "cases": 131, "minutes": 22.2}, {"run": 47359570978, "source_step": "native-rail", "cases": 131, "minutes": 21.9}],
+  "native-notebook/1": [{"run": 47359590512, "source_step": "native-notebook", "cases": 207, "minutes": 11.3}, {"run": 47359570978, "source_step": "native-notebook", "cases": 207, "minutes": 11.7}],
+  "native-notebook/2": [{"run": 47359590512, "source_step": "native-notebook", "cases": 116, "minutes": 14.6}, {"run": 47359570978, "source_step": "native-notebook", "cases": 116, "minutes": 14.1}],
+  "native-webkit-rail/1": [{"run": 47359590512, "source_step": "native-webkit-rail", "cases": 124, "minutes": 16.7}, {"run": 47359570978, "source_step": "native-webkit-rail", "cases": 124, "minutes": 17.4}],
+  "native-webkit-rail/2": [{"run": 47359590512, "source_step": "native-webkit-rail", "cases": 121, "minutes": 18.5}, {"run": 47359570978, "source_step": "native-webkit-rail", "cases": 121, "minutes": 19.4}],
+  "native-webkit-notebook/1": [{"run": 47359590512, "source_step": "native-webkit-notebook", "cases": 211, "minutes": 13.3}, {"run": 47359570978, "source_step": "native-webkit-notebook", "cases": 211, "minutes": 12.4}],
+  "native-webkit-notebook/2": [{"run": 47359590512, "source_step": "native-webkit-notebook", "cases": 116, "minutes": 14.3}, {"run": 47359570978, "source_step": "native-webkit-notebook", "cases": 116, "minutes": 13.5}],
   "native-asks": [
    {
     "run": "44007172971",

@@ -432,6 +432,15 @@ def ran_whole(step):
     flags and no case filter after them."""
     native = {"native-" + one.name: one for one in NATIVE_STEPS}.get(step.get("name"))
     argv = step.get("argv")
+    parts = step.get('browser_parts')
+    if parts is not None and native is not None:
+        from tools import browser_parts
+        try:
+            return all(isinstance(part.get('argv'), list) and part['argv'][1] == native.harness
+                       and part['argv'][4:] == [*native.flags, '', str(part['browser_part']['index'])]
+                       for part in parts) and browser_parts.join(step['name'], parts) == step
+        except (KeyError, TypeError, ValueError, IndexError):
+            return False
     return (native is not None and isinstance(argv, list) and len(argv) == 4 + len(native.flags) and argv[1] == native.harness
             and list(argv[4:]) == list(native.flags))
 
@@ -556,6 +565,12 @@ def combine_unit_results(docs, plan, receipts):
     The plan is an obligation even when a cancelled job wrote no summary. File
     coverage is checked before adding counts, so half a suite is never Python.
     """
+    from tools import browser_parts
+    try:
+        split_modes = browser_parts.planned_parts(plan)
+    except ValueError as error:
+        raise Refused(str(error)) from error
+    native_parts = {name: [] for name in split_modes}
     required = sorted(set(name for job in plan for name in job['steps'].split(',')) |
                       {name for doc in docs for name in doc.get('required', [])})
     steps = [step for doc in docs for step in doc.get('steps', [])]
@@ -573,6 +588,15 @@ def combine_unit_results(docs, plan, receipts):
         if present:
             doc, _ = matches[0]
             present = sorted(s['name'] for s in doc.get('steps', [])) == sorted(job['steps'].split(','))
+            assignments = job.get('browser_parts', {})
+            if present and (assignments or any('browser_part' in result for result in doc['steps'])):
+                observed = {result['name']: result['browser_part'].get('index')
+                            for result in doc['steps'] if isinstance(result.get('browser_part'), dict)}
+                present = observed == assignments
+                if present:
+                    for result in doc['steps']:
+                        if result['name'] in assignments:
+                            native_parts[result['name']].append(result)
             if job.get('python_shard'):
                 index, total = map(int, job['python_shard'].split('/'))
                 actual = doc.get('python_shard') or {}
@@ -581,7 +605,8 @@ def combine_unit_results(docs, plan, receipts):
                 if present:
                     parts.append(dict(doc['steps'][0], partition=actual))
         jobs.append({'name': name, 'steps': job['steps'].split(','), 'missing': not present,
-                     **({'python_shard': job['python_shard']} if job.get('python_shard') else {})})
+                     **({'python_shard': job['python_shard']} if job.get('python_shard') else {}),
+                     **({'browser_parts': job['browser_parts']} if job.get('browser_parts') else {})})
         if not present:
             missing_jobs.append(name)
     if partitions:
@@ -604,6 +629,13 @@ def combine_unit_results(docs, plan, receipts):
                           'passed': counts['tests'] > 0 and all(
                               p.get('passed') is True and p['counts'].get('tests', -1) >= 0 for p in parts),
                           'shards': parts})
+    steps = [step for step in steps if step['name'] not in split_modes]
+    for name, parts_for_mode in sorted(native_parts.items()):
+        if len(parts_for_mode) == 2:
+            try:
+                steps.append(browser_parts.join(name, parts_for_mode))
+            except (KeyError, TypeError, ValueError) as error:
+                raise Refused(f'{name}: {error}') from error
     names = [step['name'] for step in steps]
     if len(names) != len(set(names)):
         raise Refused('a step ran in two shards: %s' % sorted(n for n in set(names) if names.count(n) > 1))
@@ -667,6 +699,13 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             raise Refused(str(error))
         if names != ['python-units']:
             raise Refused('--python-shard runs only python-units')
+    from tools import browser_parts
+    try:
+        halves = browser_parts.assignment(json.loads(os.environ.get('AIM_BROWSER_PARTS', '{}')), names)
+    except ValueError as error:
+        raise Refused(str(error)) from error
+    if halves and only is None:
+        raise Refused('browser halves are named by an explicit shard plan')
     if repeats < 1:
         raise Refused("--repeats is at least 1")
     skipped, ran_all, scoped_record = None, None, None
@@ -758,9 +797,22 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             step = native[name]
             evidence = out / "native" / step.name
             evidence.mkdir(parents=True)
-            result = run_step(name, [node, step.harness, chrome, str(evidence)] + list(step.flags),
-                              root, out, lambda text: native_counts(step, evidence, text), step.harness,
+            argv = [node, step.harness, chrome, str(evidence)] + list(step.flags)
+            half = halves.get(name)
+            if half is not None:
+                argv += ['', str(half)]
+            result = run_step(name, argv, root, out, lambda text: native_counts(step, evidence, text), step.harness,
                               playwright=playwright if step.harness in PLAYWRIGHT_HARNESSES else None)
+            if half is not None:
+                try:
+                    report = json.loads((evidence / step.results).read_text())
+                    part = report['browserPart']
+                    if [row['name'] for row in report['results']] != browser_parts.case_names(name, part, half):
+                        raise ValueError('executed cases differ from the assigned browser half')
+                    result['browser_part'] = part
+                except (OSError, KeyError, TypeError, ValueError) as error:
+                    result['passed'] = False
+                    result['browser_part_error'] = str(error)
             # A harness's stack names the checkout as node resolved it.
             record = (quarantine.judge_step(result, out, entries, root, commit, str(Path(root).resolve()))
                       if entries is not None else None)
