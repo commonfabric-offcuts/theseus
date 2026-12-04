@@ -55,7 +55,7 @@ class RetirementUndo(RetirementHandoff):
         topics = {row['topic_id'] for row in participants + waiting + questions + linked}
         for source in self._retirement_signal_sources(db, agent):
             topic_id, ask = source['topic_id'], source['id']
-            recipient = owner_signal.RECIPIENT
+            recipient = source['recipient']
             wait = db.execute('SELECT * FROM topic_waiting WHERE topic_id=? AND actor_id=?', (topic_id, recipient)).fetchone()
             conversation = db.execute('SELECT 1 FROM conversation_waits WHERE ask_id=? AND actor_id=?', (ask, recipient)).fetchone()
             link = db.execute('SELECT active FROM ask_cover_links WHERE ask_id=? AND actor_id=?', (ask, recipient)).fetchone()
@@ -73,6 +73,8 @@ class RetirementUndo(RetirementHandoff):
             after = db.execute('SELECT version,' + TOPIC_STATE + ' FROM topics WHERE id=?', (topic['id'],)).fetchone()
             topic['after_version'] = after['version']
             topic['after_state'] = list(after)[1:]
+        for source in snapshot['signals']:
+            source['after_slot'] = self._signal_wait_slot(db, source['topic_id'], source['recipient'])
         state = {'state': 'holding', 'undo_until_ms': deadline, 'snapshot': snapshot}
         db.executemany('INSERT INTO metadata(key,value) VALUES (?,?)', [
             (STATE_PREFIX + retirement_id, _json(state)), (_due_key(retirement_id, deadline), retirement_id),
@@ -204,7 +206,32 @@ class RetirementUndo(RetirementHandoff):
                    'VALUES (?,?,?,?,?,?)',
                    (row['topic_id'], row['actor_id'], row['state_ms'], topic['archived'], int(said), ask))
 
-    def _restore_retirement_waits(self, db, retirement, snapshot, unchanged, signal_unchanged):
+    @staticmethod
+    def _signal_wait_slot(db, topic, recipient):
+        row = db.execute('SELECT * FROM topic_waiting WHERE topic_id=? AND actor_id=?', (topic, recipient)).fetchone()
+        return {'wait': dict(row) if row else None, 'source': owner_signal.wait_source(db, topic, recipient)}
+
+    def _signal_wait_can_restore(self, db, source, recipient, unchanged, legacy_unchanged):
+        identity = source['topic_id']
+        if 'after_slot' not in source:
+            return identity in legacy_unchanged
+        if identity not in unchanged or source['after_slot'] != self._signal_wait_slot(db, identity, recipient):
+            return False
+        try:
+            topic = self._topic(db, recipient, identity)
+        except Refusal:
+            return False
+        ask = source['id']
+        if topic['replaced_by'] is not None or self._closed(db, topic['workspace_id']) is not None:
+            return False
+        if not self._retirement_open_ask(db, ask, identity):
+            return False
+        from .reactions import answered_yes
+        message = db.execute('SELECT id,author_id,seq,go_ahead FROM messages WHERE id=?', (ask,)).fetchone()
+        return not (answered_yes(self._reaction_row(db, recipient, ask, 'thumb'))
+                    or self._answered_since(db, topic, recipient, message))
+
+    def _restore_retirement_waits(self, db, retirement, snapshot, unchanged, legacy_signal_unchanged):
         agent, owner = retirement['actor_id'], retirement['retired_by']
         readable = set()
         for source in snapshot['topics']:
@@ -233,10 +260,12 @@ class RetirementUndo(RetirementHandoff):
         for identity in sorted(linked - conversations):
             topic = db.execute('SELECT * FROM topics WHERE id=?', (identity,)).fetchone()
             self._sync_linked_attention(db, topic, agent)
-        restored_signals = set()
+        restored_signals = {}
         for source in snapshot['signals']:
-            topic, ask, recipient = source['topic_id'], source['id'], owner_signal.RECIPIENT
-            if topic not in signal_unchanged or source['wait'] is None:
+            topic, ask = source['topic_id'], source['id']
+            recipient = source.get('recipient', owner_signal.RECIPIENT)
+            if source['wait'] is None or not self._signal_wait_can_restore(
+                    db, source, recipient, unchanged, legacy_signal_unchanged):
                 continue
             if source['author_id'] == agent and not self._retirement_open_ask(db, ask, topic):
                 continue
@@ -246,7 +275,7 @@ class RetirementUndo(RetirementHandoff):
             if source['linked']:
                 self._set_linked_wait(db, recipient, ask, True, by=owner, notify_writer=False)
             self._restore_retirement_wait(db, source['wait'], said=bool(source['wait']['said']), replace=True)
-            restored_signals.add(topic)
+            restored_signals.setdefault(topic, set()).add(recipient)
         return readable, restored_signals
 
     def _restore_retired_deliveries(self, db, retirement, now):
@@ -320,7 +349,7 @@ class RetirementUndo(RetirementHandoff):
         if hold['state'] != 'holding' or _now_ms() >= hold['undo_until_ms']:
             raise Refusal('RETIREMENT_UNDO_CLOSED', 'The retirement’s Undo minute has ended')
         agent, snapshot = retirement['actor_id'], hold['snapshot']
-        unchanged, signal_unchanged = set(), set()
+        unchanged, legacy_signal_unchanged = set(), set()
         for source in snapshot['topics']:
             row = db.execute('SELECT version,' + TOPIC_STATE + ' FROM topics WHERE id=?', (source['id'],)).fetchone()
             state = list(row)[1:]
@@ -329,10 +358,11 @@ class RetirementUndo(RetirementHandoff):
             if state == source['after_state'] or source['state'] == 'waiting' and state == ['active', '', None, None, None]:
                 unchanged.add(source['id'])
             if row['version'] == source['after_version']:
-                signal_unchanged.add(source['id'])
+                legacy_signal_unchanged.add(source['id'])
         db.execute('UPDATE actors SET enabled=1 WHERE id=?', (agent,))
         self._restore_retirement_teams(db, retirement, snapshot)
-        readable, restored_signals = self._restore_retirement_waits(db, retirement, snapshot, unchanged, signal_unchanged)
+        readable, restored_signals = self._restore_retirement_waits(
+            db, retirement, snapshot, unchanged, legacy_signal_unchanged)
         count = self._restore_retired_deliveries(db, retirement, _now_ms())
         self._remove_retired_teams(db, agent, snapshot)
         self._undo_staged_handoff(db, retirement)
@@ -347,6 +377,8 @@ class RetirementUndo(RetirementHandoff):
             self._mark_retired_topic(db, topic['id'], version)
             if topic['id'] in readable:
                 self._change(db, 'actor', agent, 'waiting', topic['id'], version)
+            for recipient in sorted(restored_signals.get(topic['id'], ())):
+                self._change(db, 'actor', recipient, 'waiting', topic['id'], version)
         for member in snapshot['participants']:
             version = db.execute('SELECT version FROM topics WHERE id=?', (member['topic_id'],)).fetchone()[0]
             self._change(db, 'actor', agent, 'participation', member['topic_id'], version)

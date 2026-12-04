@@ -1002,8 +1002,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, DelegatedActs, Search, Sc
             self._settle_unreadable_corrections(db, member)
             # A topic they can no longer read, the conversation among them, stops waiting on them;
             # touching it advances the outcome too.
-            for topic in self._unwait(db, member, "workspace_id", workspace["id"]):
-                self._change(db, "actor", member, "waiting", topic["id"], self._touch_topic(db, topic))
+            for topic, question in self._unwait(db, actor, member, "workspace_id", workspace["id"]):
+                topic_version = self._touch_topic(db, topic)
+                self._change(db, "actor", member, "waiting", topic["id"], topic_version)
+                if question is not None:
+                    self._question_changed(db, actor, question, topic_version)
         version = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace["id"],)).fetchone()[0]
         self._outcome_change(db, workspace["id"], version)
         self._change(db, "actor", member, "workspace", workspace["id"], version)

@@ -143,9 +143,9 @@ class DossierMove:
         if delivery_count > MAX_DELIVERIES:
             raise Refusal("DOSSIER_TOO_LARGE", "This dossier has too many delivery records to move in one act; nothing was moved")
         from . import owner_signal
-        wait_source = owner_signal.wait_source(db, source["id"])
-        if wait_source and wait_source["message_id"] in ids:
-            owner_signal.clear_said_wait(db, source["id"], wait_source["message_id"])
+        for recipient, wait_source in owner_signal.wait_sources(db, source["id"]).items():
+            if wait_source["message_id"] in ids:
+                owner_signal.clear_said_wait(db, source["id"], recipient, wait_source["message_id"])
         waiting = db.execute("SELECT q.*,m.seq AS ask_seq FROM topic_waiting q JOIN messages m ON m.id=q.ask_message_id WHERE q.topic_id=?", (source["id"],)).fetchall()
         next_revision = fields["move_revision"] + 1
         move = db.execute("INSERT INTO dossier_moves(root_id,from_topic_id,topic_id,actor_id,operation_id,revision,at_ms) VALUES (?,?,?,?,?,?,?)",

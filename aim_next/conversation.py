@@ -179,14 +179,16 @@ class Conversation:
                    (topic["id"], member, int(present), epoch, responsibility, revision))
         if old is None or bool(old["active"]) != present:
             self._refresh_tag_access(db, member, topic=topic["id"])
-        unwaited = not present and self._unwait(db, member, "id", topic["id"])
+        unwaited = [] if present else self._unwait(db, actor, member, "id", topic["id"])
         if not present:
             # Leaving the topic may take messages from them: corrections of those go too (message_edit.py).
             self._settle_unreadable_corrections(db, member)
         version = self._touch_topic(db, topic)
         self._change(db, "actor", member, "participation", topic["id"], version)
-        if unwaited:
+        for _, question in unwaited:
             self._change(db, "actor", member, "waiting", topic["id"], version)
+            if question is not None:
+                self._question_changed(db, actor, question, version)
         return {"topic_id": topic["id"], "actor_id": member, "present": present, "epoch": epoch,
                 "responsibility": responsibility, "responsibility_revision": revision, "version": version}, [{"kind": "topic", "id": topic["id"], "version": version}]
 

@@ -344,10 +344,14 @@ class Retirements(RetirementUndo):
 
     def _retirement_signal_sources(self, db, agent):
         return db.execute(
-            "SELECT m.id,m.seq,m.topic_id,m.author_id,k.key,k.value FROM metadata k "
+            "SELECT m.id,m.seq,m.topic_id,m.author_id,k.key,k.value,"
+            "coalesce(json_extract(k.value,'$.recipient'),?) AS recipient FROM metadata k "
             "JOIN messages m ON m.id=json_extract(k.value,'$.message_id') "
-            "JOIN topics t ON t.id=m.topic_id WHERE k.key>=? AND k.key<? AND (m.author_id=? OR t.state_by=?)",
-            (*owner_signal._range(owner_signal.WAIT_SOURCE), agent, agent)).fetchall()
+            "JOIN topics t ON t.id=m.topic_id "
+            "WHERE ((k.key>=? AND k.key<?) OR (k.key>=? AND k.key<?)) "
+            "AND (m.author_id=? OR coalesce(json_extract(k.value,'$.by'),t.state_by)=?)",
+            (owner_signal.RECIPIENT, *owner_signal._range(owner_signal.WAIT_SOURCE),
+             *owner_signal._range(owner_signal.PERSON_WAIT_SOURCE), agent, agent)).fetchall()
 
     def _retire_waits(self, db, actor, agent):
         waiting = {row[0] for row in db.execute('SELECT topic_id FROM topic_waiting WHERE actor_id=?', (agent,))}
@@ -362,23 +366,23 @@ class Retirements(RetirementUndo):
         db.execute('DELETE FROM topic_waiting WHERE actor_id=?', (agent,))
 
         explicit = self._retirement_signal_sources(db, agent)
-        signal_topics = set()
+        signal_topics = {}
         for message in explicit:
             topic = db.execute('SELECT * FROM topics WHERE id=?', (message['topic_id'],)).fetchone()
-            recipient = owner_signal.RECIPIENT
+            recipient = message['recipient']
             if message['author_id'] == agent:
                 self._set_linked_wait(db, recipient, message['id'], False, by=actor, notify_writer=False)
                 db.execute('DELETE FROM conversation_waits WHERE ask_id=? AND actor_id=?', (message['id'], recipient))
                 self._topic_ask_answered(db, topic, recipient, message)
             else:
-                owner_signal.clear_said_wait(db, topic['id'], message['id'])
+                owner_signal.clear_said_wait(db, topic['id'], recipient, message['id'])
             if topic['kind'] == 'conversation':
                 self._sync_waits(db, topic, [recipient])
             else:
                 self._sync_linked_attention(db, topic, recipient)
                 db.execute('DELETE FROM topic_waiting WHERE topic_id=? AND actor_id=? '
                            'AND said=0 AND ask_message_id IS NULL', (topic['id'], recipient))
-            signal_topics.add(topic['id'])
+            signal_topics.setdefault(topic['id'], set()).add(recipient)
         return waiting, signal_topics
 
     def _command_agent_retire(self, db, actor, envelope):
@@ -426,7 +430,7 @@ class Retirements(RetirementUndo):
             self._refresh_tag_access(db, agent, workspace=identity)
             self._sync_participants(db, identity)
         waiting, signal_topics = self._retire_waits(db, actor, agent)
-        for topic in sorted(waiting | participation | signal_topics):
+        for topic in sorted(waiting | participation | signal_topics.keys()):
             if topic in waiting or topic in signal_topics:
                 db.execute("UPDATE topics SET state='active',state_note='',state_by=NULL,state_ms=NULL,state_message_id=NULL "
                            "WHERE id=? AND state='waiting' AND NOT EXISTS (SELECT 1 FROM topic_waiting WHERE topic_id=topics.id)", (topic,))
@@ -438,8 +442,8 @@ class Retirements(RetirementUndo):
                 self._change(db, 'actor', agent, 'participation', topic, version)
             if topic in waiting:
                 self._change(db, 'actor', agent, 'waiting', topic, version)
-            if topic in signal_topics:
-                self._change(db, 'actor', owner_signal.RECIPIENT, 'waiting', topic, version)
+            for recipient in sorted(signal_topics.get(topic, ())):
+                self._change(db, 'actor', recipient, 'waiting', topic, version)
         for identity in teams:
             version = db.execute('SELECT version FROM workspaces WHERE id=?', (identity,)).fetchone()[0]
             self._outcome_change(db, identity, version)

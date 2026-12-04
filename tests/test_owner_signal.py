@@ -47,6 +47,14 @@ class OwnerSignalCase(ReaderCase):
     def settings(self):
         return active_sender(self.path, "test-instance")
 
+    def configure_second_wait_recipient(self):
+        script = str(self.path.parent / "signal-fixture.sh")
+        self.sender_config.write_text(json.dumps({
+            "instance_id": "test-instance", "origin": "https://example.ts.net", "script": script,
+            "recipients": {"other-reader": {"script": script, "ask_text": False}},
+        }))
+        self.sql("INSERT INTO workspace_members VALUES ('w1','other-reader')")
+
     def notices(self):
         return self.sql("SELECT json_extract(value,'$.topic_id'),json_extract(value,'$.message_id'),"
                         "json_extract(value,'$.author_id') FROM metadata "
@@ -206,6 +214,70 @@ class OwnerSignalCase(ReaderCase):
         self.assertEqual(source["question"]["state"], "resolved")
         self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
 
+    def test_explicit_waits_claim_each_persons_question_and_clear_independently(self):
+        self.configure_second_wait_recipient()
+        recipients = ["other-reader", "tony"]
+        revisions = {who: sender_settings(self.path, "test-instance", recipient=who).revision for who in recipients}
+        target = {"topic_id": "t1"}
+        start = time.time_ns() // 1_000_000 + 1000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("explicit-waits-per-person") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            self.set_state({"state": "waiting", "note": "Please check your part", "waiting_on": recipients})
+            asks = dict(self.sql("SELECT actor_id, ask_message_id FROM topic_waiting WHERE topic_id='t1'"))
+            self.assertEqual(set(asks), set(recipients))
+            self.assertEqual(len(set(asks.values())), 2)
+            self.set_state({"note": "The same two answers are still needed"})
+            self.assertEqual(len(self.notices()), 2)
+
+            clock.return_value += 60_000
+            claimed = set()
+            for _ in recipients:
+                batch = self.store.claim_owner_signal(guard, token, revisions)["batch"]
+                self.assertIsNotNone(batch)
+                recipient = batch["recipient"]
+                ask = asks[recipient]
+                self.assertEqual(batch["notice_ids"], [f"ask:{ask}:{recipient}"])
+                self.assertTrue(batch["body"].endswith(f"?topic=t1&message={ask}"))
+                self.assertEqual("Please check your part" in batch["body"], recipient == "tony")
+                claimed.add(recipient)
+                self.assertEqual(self.store.finish_owner_signal(
+                    guard, token, batch["id"], batch["attempt"], "sent")["status"], "recorded")
+            self.assertEqual(claimed, set(recipients))
+
+            self.set_state({"waiting_on": ["tony"]})
+            removed = self.source({"kind": "message", "id": asks["other-reader"]}, actor="other-reader")
+            self.assertEqual(removed["question"]["state"], "resolved")
+            self.assertEqual(self.sql("SELECT actor_id,said FROM topic_waiting WHERE topic_id='t1'"), [("tony", 1)])
+            self.committed(self.command("message.post", {"body": "Checked", "reply_to": asks["tony"]},
+                                       target=target, actor="tony"))
+            self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
+
+    def test_access_loss_resolves_the_generated_question_before_a_new_wait(self):
+        self.configure_second_wait_recipient()
+        recipient = "other-reader"
+        settings = sender_settings(self.path, "test-instance", recipient=recipient)
+        start = time.time_ns() // 1_000_000 + 1000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value), \
+                self.store.runner_guard("wait-access-revoked") as guard:
+            token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+            args = {"state": "waiting", "waiting_on": [recipient]}
+            old = self.set_state(dict(args, note="Before access changed"), actor="owner")["wait_message_id"]
+            scope = {"workspace_id": "w1"}
+            for present in (False, True):
+                workspace = self.store.view("owner", "workspace", scope)["workspace"]
+                self.committed(self.command("workspace.member_set", {"actor_id": recipient, "present": present},
+                                            scope, {"workspace_revision": workspace["version"]}))
+            new = self.set_state(dict(args, note="After access changed"), actor="owner")["wait_message_id"]
+            self.assertNotEqual(old, new)
+            self.assertEqual(self.source({"kind": "message", "id": old}, actor=recipient)["question"]["state"], "resolved")
+            clock.return_value += 60_000
+            batch = self.store.claim_owner_signal(guard, token, {recipient: settings.revision})["batch"]
+            self.assertIsNotNone(batch)
+            self.assertEqual(batch["notice_ids"], [f"ask:{new}:{recipient}"])
+
     def test_an_explicit_wait_reuses_an_open_ask_and_its_reply_clears_both(self):
         ask = self.ask("Proceed now?")
         start = self.set_state({"state": "waiting", "note": "Waiting for the decision", "waiting_on": ["tony"]})
@@ -220,6 +292,40 @@ class OwnerSignalCase(ReaderCase):
                                    target={"topic_id": "t1"}, actor="tony"))
         topic = self.store.view("tony", "topic", {"topic_id": "t1"})["topic"]
         self.assertEqual((topic["waiting_on"], topic["asks"]), ([], []))
+
+    def test_retiring_one_waits_asker_and_undo_leave_the_other_wait_intact(self):
+        self.configure_second_wait_recipient()
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        agent = self.committed(self.command("workspace.agent_invite", {"name": "Second asker", "harness": "codex"},
+                                           {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))["agent"]["id"]
+        self.participation(agent, True)
+        self.set_state({"state": "waiting", "note": "Tony's part", "waiting_on": ["tony"]}, actor="owner")
+        self.set_state({"note": "Also check the other part", "waiting_on": ["tony", "other-reader"]}, actor=agent)
+        waiting = "SELECT actor_id,ask_message_id,said FROM topic_waiting WHERE topic_id='t1' ORDER BY actor_id"
+        both = self.sql(waiting)
+        self.assertEqual([row[0] for row in both], ["other-reader", "tony"])
+        self.assertTrue(all(row[1] and row[2] for row in both))
+        retired = self.committed(self.command("agent.retire", target={"actor_id": agent}))
+        self.assertEqual(self.sql(waiting), [both[1]])
+        self.committed(self.command("message.post", {"body": "My part is done", "reply_to": both[1][1]},
+                                    target={"topic_id": "t1"}, actor="tony"))
+        self.assertEqual(self.sql(waiting), [])
+        self.committed(self.command("agent.retire_undo", target={"retirement_id": retired["retirement_id"]}))
+        self.assertEqual(self.sql(waiting), [both[0]])
+
+    def test_undo_respects_an_explicit_end_to_topic_waiting(self):
+        self.configure_second_wait_recipient()
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        agent = self.committed(self.command("workspace.agent_invite", {"name": "Wait asker", "harness": "codex"},
+                                           {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))["agent"]["id"]
+        self.participation(agent, True)
+        self.set_state({"state": "waiting", "waiting_on": ["other-reader"]}, actor=agent)
+        retired = self.committed(self.command("agent.retire", target={"actor_id": agent}))
+        self.set_state({"state": "active", "note": "We no longer need an answer"}, actor="owner")
+        self.committed(self.command("agent.retire_undo", target={"retirement_id": retired["retirement_id"]}))
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [])
+        self.assertEqual(self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state_note"],
+                         "We no longer need an answer")
 
     def test_claim_reuses_the_durable_batch_and_retries_a_confirmed_failure(self):
         origin = "https://example.ts.net:5193"

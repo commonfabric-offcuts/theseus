@@ -22,6 +22,7 @@ PERSON_PENDING = "owner_signal.person_pending."
 ACTIVE = "owner_signal.active."
 SENT = "owner_signal.sent."
 WAIT_SOURCE = "owner_signal.wait_source."
+PERSON_WAIT_SOURCE = "owner_signal.person_wait_source."
 
 
 def _range(prefix):
@@ -87,27 +88,59 @@ def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, in
             _record(db, topic_id, message_id, author, recipient, now)
 
 
-def wait_source(db, topic_id):
-    row = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,)).fetchone()
+def _wait_prefix(topic_id):
+    return PERSON_WAIT_SOURCE + topic_id.encode().hex() + "."
+
+
+def _wait_key(topic_id, recipient):
+    return _wait_prefix(topic_id) + recipient.encode().hex()
+
+
+def wait_source(db, topic_id, recipient):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (_wait_key(topic_id, recipient),)).fetchone()
+    if row is None and recipient == RECIPIENT:
+        row = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,)).fetchone()
     return json.loads(row[0]) if row else None
 
 
-def bind_wait_source(db, topic_id, message_id, *, generated):
-    _write(db, WAIT_SOURCE + topic_id, {"message_id": message_id, "generated": generated})
+def wait_sources(db, topic_id):
+    sources = {}
+    legacy = db.execute("SELECT value FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,)).fetchone()
+    if legacy:
+        sources[RECIPIENT] = json.loads(legacy[0])
+    for row in db.execute("SELECT value FROM metadata WHERE key>=? AND key<?", _range(_wait_prefix(topic_id))):
+        source = json.loads(row[0])
+        sources[source["recipient"]] = source
+    return sources
 
 
-def clear_wait_source(db, topic_id):
-    db.execute("DELETE FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,))
+def bind_wait_source(db, topic_id, recipient, message_id, *, generated, by):
+    _write(db, _wait_key(topic_id, recipient),
+           {"message_id": message_id, "recipient": recipient, "generated": generated, "by": by})
 
 
-def clear_said_wait(db, topic_id, message_id):
+def clear_wait_source(db, topic_id, recipient):
+    db.execute("DELETE FROM metadata WHERE key=?", (_wait_key(topic_id, recipient),))
+    if recipient == RECIPIENT:
+        db.execute("DELETE FROM metadata WHERE key=?", (WAIT_SOURCE + topic_id,))
+
+
+def wait_recipients(db, db_path, instance_id, members):
+    eligible = [member for member in members if enabled_recipient(db, member)]
+    others = [member for member in eligible if member != RECIPIENT]
+    configured = _configured_senders(db_path, instance_id, others) if others else {}
+    # Tony's existing board questions also work without a Signal sender.
+    return [member for member in eligible if member == RECIPIENT or member in configured]
+
+
+def clear_said_wait(db, topic_id, recipient, message_id):
     """Resolving or moving the bound question clears its explicit wait."""
-    source = wait_source(db, topic_id)
+    source = wait_source(db, topic_id, recipient)
     if source is None or source["message_id"] != message_id:
         return False
-    clear_wait_source(db, topic_id)
+    clear_wait_source(db, topic_id, recipient)
     db.execute("UPDATE topic_waiting SET said=0,state_ms=(SELECT sent_ms FROM messages WHERE id=ask_message_id) "
-               "WHERE topic_id=? AND actor_id=?", (topic_id, RECIPIENT))
+               "WHERE topic_id=? AND actor_id=?", (topic_id, recipient))
     return True
 
 
