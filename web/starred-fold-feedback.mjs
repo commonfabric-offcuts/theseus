@@ -12,23 +12,25 @@ const springs = new WeakMap();
 export function starredFoldDrag(surface, current) {
   if (!surface?.animate || reduced(surface)) return null;
   let distance = 0;
+  const stopPreview = () => {
+    if (!distance) return;
+    const from = distance;
+    distance = 0;
+    surface.style.translate = '';
+    if (!surface.isConnected || reduced(surface)) return;
+    springs.set(surface, surface.animate(
+      [{ translate: `${from}px` }, { translate: '0px' }],
+      { duration: SPRING_FOR, easing: 'cubic-bezier(.2,.8,.3,1)' }));
+  };
   return {
     move(dx) {
-      if (!current()) { this.end(); return; }
+      if (!current()) { stopPreview(); return; }
       springs.get(surface)?.cancel();
       distance = resistedFoldDistance(dx);
       surface.style.translate = distance ? `${distance}px` : '';
     },
-    end() {
-      if (!distance) return;
-      const from = distance;
-      distance = 0;
-      surface.style.translate = '';
-      if (!surface.isConnected || reduced(surface)) return;
-      springs.set(surface, surface.animate(
-        [{ translate: `${from}px` }, { translate: '0px' }],
-        { duration: SPRING_FOR, easing: 'cubic-bezier(.2,.8,.3,1)' }));
-    },
+    stopPreview,
+    end: stopPreview,
   };
 }
 
