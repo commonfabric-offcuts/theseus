@@ -669,6 +669,38 @@ The config is a JSON object. Paths for profiles and routes are relative to `inst
 
 An unknown or missing key is refused. Keep the live config beside the instance it describes, not in the repository.
 
+## Signal sender settings on the Mac
+
+The optional `owner-signal.json` sits beside the instance database. Keep the instance's `instance_id`,
+the board's HTTPS `origin` and the existing Tony sender in `script`. To configure another person, add
+their actor ID to `recipients`.
+
+```json
+{
+  "instance_id": "local-instance",
+  "origin": "https://board.example.ts.net",
+  "script": "/absolute/path/to/tony-signal.sh",
+  "recipients": {
+    "person-id": {
+      "script": "/absolute/path/to/person-signal.sh",
+      "ask_text": false
+    }
+  }
+}
+```
+
+Put each person's number in their own sender script on the Mac. The configuration stores the absolute
+path to that script. The runner must own the file. It must be executable and unavailable for group or
+other users to write. With `ask_text` off, the notice gives the author's name and reply link.
+An explicit `tony` entry supplies Tony's settings. Otherwise, the runner uses the top-level script
+with ask text enabled.
+
+When the file contains `recipients`, the revision depends on each person's own entry, board origin
+and script file. Editing another person's entry leaves Tony's queue and captured sends in place.
+The existing configuration without `recipients` keeps its startup behavior. Adding the map for the
+first time changes the revision of the legacy sender. A worker checks the current configuration,
+batch recipient and readable Ask again before starting a captured send.
+
 ## Trials: `tools/checks.py trial`
 
 ```sh

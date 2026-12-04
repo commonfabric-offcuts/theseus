@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.health import report_lines
-from aim_next.owner_signal import MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
-from aim_next.owner_signal_transport import SenderSettings, SignalTransport, deliver
+from aim_next.owner_signal import ACTIVE, NOTICE, MAX_NOTICE_AGE_MS, SIGNAL_LIMIT, active_sender, format_batch
+from aim_next.owner_signal_transport import SenderSettings, SignalTransport, deliver, sender_settings
 from reader_fixture import ReaderCase
 
 
@@ -467,6 +467,103 @@ class OwnerSignalCase(ReaderCase):
                 self.assertEqual(transport.advance(retry, clock.return_value), "not_sent")
                 self.assertEqual(log.read_text().splitlines(), [valid["body"]])
 
+    def test_recipient_settings_change_only_their_own_queued_delivery(self):
+        root = self.path.parent
+        origin = "https://example.ts.net"
+        owner_script, other_script = root / "owner-sender", root / "other-sender"
+        owner_log, other_log = root / "owner-sent", root / "other-sent"
+        for script, log in ((owner_script, owner_log), (other_script, other_log)):
+            script.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> " + shlex.quote(str(log))
+                              + "\nprintf 'sent: fixture applied\\n'\n")
+            script.chmod(0o700)
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO workspace_members VALUES ('w1','other-reader')")
+        config = {"instance_id": "test-instance", "origin": origin, "script": str(owner_script),
+                  "recipients": {"other-reader": {"script": str(other_script), "ask_text": True}}}
+
+        def save_settings():
+            temporary = self.sender_config.with_suffix(".new")
+            temporary.write_text(json.dumps(config))
+            temporary.replace(self.sender_config)
+
+        save_settings()
+        profile = SimpleNamespace(db_path=self.path, instance_id="test-instance", binding=self.binding)
+        transport = SignalTransport.configured(profile)
+        owner_settings = transport.settings
+        old_other = sender_settings(self.path, "test-instance", recipient="other-reader")
+        start = time.time_ns() // 1_000_000 + 10_000
+        with patch("aim_next.delivery._now_ms", return_value=start) as clock, \
+                patch("aim_next.conversation._now_ms", side_effect=lambda: clock.return_value):
+            ask = self.committed(self.command("message.post", {
+                "body": "Question text stays off the other phone",
+                "intent": "ask", "addressees": ["tony", "other-reader"],
+            }, target={"topic_id": "t1"}))["message_id"]
+            with self.store.runner_guard("signal-recipient-test") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                clock.return_value = start + 60_000
+                owner_batch = self.claim(guard, token)["batch"]
+                queued_owner_ask = self.ask("The owner's next queued question")
+                author, name = self.sql("SELECT m.author_id,a.name FROM messages m JOIN actors a ON a.id=m.author_id "
+                                        "WHERE m.id=?", (ask,))[0]
+                notice = {"id": "ask:" + ask + ":other-reader", "topic_id": "t1", "message_id": ask,
+                          "author_id": author, "author_name": name, "queued_ms": start, "recipient": "other-reader",
+                          "body": "Question text stays off the other phone"}
+
+                def other_batch(attempt, settings, *, notice_id=notice["id"]):
+                    ids, body = format_batch([dict(notice, id=notice_id)], origin, ask_text=settings.ask_text)
+                    batch = {"id": "other-batch", "attempt": attempt, "state": "sending", "body": body,
+                             "notice_ids": ids, "due_ms": clock.return_value, "sender_revision": settings.revision,
+                             "recipient": "other-reader"}
+                    with sqlite3.connect(self.path) as db:
+                        db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)",
+                                   (NOTICE + notice["id"], json.dumps(notice)))
+                        db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES (?,?)",
+                                   (ACTIVE + batch["id"], json.dumps(batch)))
+                    return batch
+
+                def worker_argv(batch):
+                    with patch("aim_next.owner_signal_transport.subprocess.Popen") as launcher:
+                        self.assertIsNone(transport.advance(batch, clock.return_value))
+                        return launcher.call_args.args[0]
+
+                def run_worker(argv):
+                    ran = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(ran.returncode, 0, ran.stderr)
+
+                old_batch = other_batch(1, old_other)
+                owner_worker, stale_worker = worker_argv(owner_batch), worker_argv(old_batch)
+                config["recipients"]["other-reader"]["ask_text"] = False
+                save_settings()
+                new_other = sender_settings(self.path, "test-instance", recipient="other-reader")
+                self.assertEqual(sender_settings(self.path, "test-instance"), owner_settings)
+                self.assertNotEqual(new_other.revision, old_other.revision)
+                self.assertIsNone(sender_settings(self.path, "test-instance", recipient="outsider"))
+                run_worker(stale_worker)
+                self.assertEqual(transport.advance(old_batch, clock.return_value), "not_sent")
+                self.assertFalse(other_log.exists())
+                self.store.finish_owner_signal(guard, token, old_batch["id"], old_batch["attempt"], "not_sent")
+                run_worker(owner_worker)
+                self.assertEqual(transport.advance(owner_batch, clock.return_value), "sent")
+                self.assertEqual(owner_log.read_text().splitlines(), [owner_batch["body"]])
+                self.assertIn(notice["body"], owner_batch["body"])
+                self.store.finish_owner_signal(guard, token, owner_batch["id"], owner_batch["attempt"], "sent")
+                self.assertEqual(self.store.runner_schedule(
+                    [], signal_sender_revision=owner_settings.revision)["owner_signal_due_ms"], start + 120_000)
+                self.assertEqual(self.store.view("tony", "health", {})["owner_signal"]["queued"], 1)
+                self.assertIn(queued_owner_ask, [message for _, message, _ in self.notices()])
+
+                mismatched = other_batch(2, new_other, notice_id=owner_batch["notice_ids"][0])
+                run_worker(worker_argv(mismatched))
+                self.assertEqual(transport.advance(mismatched, clock.return_value), "not_sent")
+                self.assertFalse(other_log.exists())
+
+                batch = other_batch(3, new_other)
+                run_worker(worker_argv(batch))
+                self.assertEqual(transport.advance(batch, clock.return_value), "sent")
+                self.assertEqual(other_log.read_text().splitlines(), [batch["body"]])
+                self.assertNotIn(notice["body"], batch["body"])
+                self.assertIn(f"{origin}/?topic=t1&message={ask}", batch["body"])
+
 
 class SignalMessageTest(unittest.TestCase):
     def test_batched_aside_preserves_exact_reply_links(self):
@@ -496,6 +593,27 @@ class SignalMessageTest(unittest.TestCase):
 
 class SignalTransportTest(unittest.TestCase):
     profile = SimpleNamespace(db_path=Path("/unused-fixture"), instance_id="fixture", binding={})
+
+    def test_invalid_recipient_script_never_falls_back_to_the_owner_script(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owner_script, other_script = root / "owner", root / "other"
+            owner_script.write_text("#!/bin/sh\nexit 0\n")
+            owner_script.chmod(0o700)
+            config = {"instance_id": "fixture", "origin": "https://example.ts.net", "script": str(owner_script),
+                      "recipients": {"other": {"script": str(other_script), "ask_text": True}}}
+            (root / "owner-signal.json").write_text(json.dumps(config))
+            db = root / "data.sqlite3"
+            owner = sender_settings(db, "fixture")
+            other_script.symlink_to(owner_script)
+            with self.assertRaises(ValueError):
+                sender_settings(db, "fixture", recipient="other")
+            other_script.unlink()
+            other_script.write_text("#!/bin/sh\nexit 0\n")
+            other_script.chmod(0o777)
+            with self.assertRaises(ValueError):
+                sender_settings(db, "fixture", recipient="other")
+            self.assertEqual(sender_settings(db, "fixture"), owner)
 
     def test_start_failure_fences_or_reconciles_a_late_detached_worker(self):
         for old_starts_first in (False, True):

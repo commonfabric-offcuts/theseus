@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 
 OUTCOMES = {"sent", "not_sent", "unknown"}
+DEFAULT_RECIPIENT = "tony"
 SEND_TIMEOUT = 155
 RECEIPT_TIMEOUT = SEND_TIMEOUT + 15
 
@@ -32,9 +33,12 @@ class SenderSettings(NamedTuple):
     script: Path
     activated_ms: int
     revision: str
+    ask_text: bool = True
 
 
-def sender_settings(db_path, instance_id):
+def sender_settings(db_path, instance_id, *, recipient=DEFAULT_RECIPIENT):
+    if not isinstance(recipient, str) or not recipient:
+        return None
     config = db_path.parent / "owner-signal.json"
     try:
         fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -44,7 +48,8 @@ def sender_settings(db_path, instance_id):
         info = os.fstat(source.fileno())
         _require_owned_file(info)
         value = json.load(source)
-    if (type(value) is not dict or set(value) != {"instance_id", "origin", "script"}
+    fields = {"instance_id", "origin", "script"}
+    if (type(value) is not dict or set(value) not in (fields, fields | {"recipients"})
             or value["instance_id"] != instance_id
             or not isinstance(value["origin"], str) or not isinstance(value["script"], str)):
         raise ValueError("Signal configuration does not match this instance")
@@ -53,16 +58,36 @@ def sender_settings(db_path, instance_id):
             or origin.query or origin.fragment or origin.username is not None
             or origin.geturl() != value["origin"] or len(value["origin"]) > 160):
         raise ValueError("Signal needs the board's HTTPS origin")
-    script = Path(value["script"])
+    recipients = value.get("recipients", {})
+    if not isinstance(recipients, dict):
+        raise ValueError("Signal recipients must be keyed by person")
+    if recipient in recipients:
+        entry = recipients[recipient]
+        if (not isinstance(entry, dict) or set(entry) != {"script", "ask_text"}
+                or not isinstance(entry["script"], str) or type(entry["ask_text"]) is not bool):
+            raise ValueError("Signal recipient needs a script and an ask_text boolean")
+        script, ask_text = Path(entry["script"]), entry["ask_text"]
+    elif recipient == DEFAULT_RECIPIENT:
+        script, ask_text = Path(value["script"]), True
+    else:
+        return None
     if not script.is_absolute():
         raise ValueError("Signal needs an absolute script path")
-    _require_owned_file(script.lstat())
+    script_info = script.lstat()
+    _require_owned_file(script_info)
     if not os.access(script, os.X_OK):
         raise ValueError("The configured Signal script is not executable")
-    activated_ms = max(info.st_ctime_ns, info.st_mtime_ns) // 1_000_000
-    identity = (value["origin"], str(script), info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns)
+    if "recipients" in value:
+        # An edit to another recipient's settings must not age this queue or
+        # invalidate an attempt that has already selected this script.
+        activated_ms = max(script_info.st_ctime_ns, script_info.st_mtime_ns) // 1_000_000
+        identity = (instance_id, recipient, value["origin"], str(script), ask_text,
+                    script_info.st_dev, script_info.st_ino, script_info.st_ctime_ns, script_info.st_mtime_ns)
+    else:
+        activated_ms = max(info.st_ctime_ns, info.st_mtime_ns) // 1_000_000
+        identity = (value["origin"], str(script), info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns)
     revision = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    return SenderSettings(value["origin"], script, activated_ms, revision)
+    return SenderSettings(value["origin"], script, activated_ms, revision, ask_text)
 
 
 def _atomic(path, words):
@@ -134,7 +159,14 @@ class SignalTransport:
             # delivery without a durable receipt cannot be retried safely.
             age = now_ms / 1000 - started.stat().st_mtime
             return "unknown" if age >= RECEIPT_TIMEOUT else None
-        if not batch.get("allow_start", True) or batch.get("sender_revision") != self.settings.revision:
+        recipient = batch.get("recipient", DEFAULT_RECIPIENT)
+        settings = self.settings
+        if recipient != DEFAULT_RECIPIENT:
+            try:
+                settings = sender_settings(Path(self.worker_binding[0]), self.worker_binding[1], recipient=recipient)
+            except (OSError, ValueError):
+                settings = None
+        if not batch.get("allow_start", True) or settings is None or batch.get("sender_revision") != settings.revision:
             return _cancel_unstarted(job)
         child = self.processes.get(job)
         if child is not None:
@@ -144,8 +176,8 @@ class SignalTransport:
             return _cancel_unstarted(job)
         try:
             self.processes[job] = subprocess.Popen(
-                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(job), str(self.settings.script),
-                 self.settings.origin, self.settings.revision, *self.worker_binding],
+                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), str(job), str(settings.script),
+                 settings.origin, settings.revision, *self.worker_binding, recipient],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True,
             )
@@ -181,13 +213,14 @@ def deliver(job, script, authorize):
     _finish(job, outcome)
 
 
-def _worker(job, script, origin, sender_revision, db_path, instance_id, binding):
+def _worker(job, script, origin, sender_revision, db_path, instance_id, binding, recipient=DEFAULT_RECIPIENT):
     from aim_next.store import Store, StoreError
 
     def authorize(take_fence):
         store = Store(db_path, instance_id, expected_binding=json.loads(binding))
         batch, attempt = job.name.rsplit("-", 1)
-        return store.authorize_owner_signal_start(batch, int(attempt), origin, script, sender_revision, take_fence)
+        return store.authorize_owner_signal_start(batch, int(attempt), origin, script, sender_revision,
+                                                  take_fence, recipient=recipient)
 
     try:
         deliver(job, script, authorize)

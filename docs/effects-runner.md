@@ -318,14 +318,17 @@ prompt-wake check; a pre-wait stop flag alone does not establish this property.
 The runner reads optional `owner-signal.json` next to its instance database
 at startup. The operator-owned JSON has the instance's `instance_id`, the
 board's HTTPS `origin`, and the absolute `script` path to the board account's
-`signal-fyi.sh`. Disposable instances can use a fixture sender.
+`signal-fyi.sh`. The optional `recipients` map scopes script selection and settings
+revisions to each recipient. See [Signal sender settings](tools.md#signal-sender-settings-on-the-mac).
+Disposable instances can use a fixture sender.
 
 Core records committed Asks to Tony and new explicit waits when the instance
 has valid sender settings. This keeps instances without a sender from
 accumulating notices they cannot deliver. Health omits Signal on those
-instances. After enabling or replacing the sender settings, queued notices
-from before the settings were written or installed are retired. Fresh notices
-wait for a runner started with the new settings. The detached worker verifies
+instances. The legacy configuration retires queued notices from before the sender
+settings were written or installed. With a `recipients` map, the retirement
+boundary is the selected script's installation or modification time. Fresh notices
+wait for a runner started with the current Tony settings. The detached worker verifies
 that the batch and its sender still match those settings before taking the
 send fence. The runner also retires notices older than 24 hours before sending
 and groups notices from the first minute into as few Signals as fit the
