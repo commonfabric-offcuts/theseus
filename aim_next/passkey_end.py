@@ -18,15 +18,55 @@ def _operator(store, db, issuer_id):
 
 def _end_sessions(db, column, identifier, now, reason):
     # Preserve the actual first reason when an expired row is first examined
-    # during an operator action. The scope column comes from the two callers.
+    # during an operator action. The scope column comes from the callers.
     idle_until = "(COALESCE(last_used_ms,created_ms)+?)"
-    return db.execute(
+    db.execute(
         f"UPDATE person_sessions SET ended_ms=max(created_ms,?),end_reason=CASE "
-        f"WHEN expires_ms<=? AND expires_ms<={idle_until} THEN 'expired' "
-        f"WHEN {idle_until}<=? THEN 'idle-expired' ELSE ? END "
+        f"WHEN expires_ms<=? AND expires_ms<={idle_until} THEN 'expired' ELSE 'idle-expired' END "
+        f"WHERE {column}=? AND ended_ms IS NULL AND (expires_ms<=? OR {idle_until}<=?)",
+        (now, now, SESSION_MAX_IDLE, identifier, now, SESSION_MAX_IDLE, now),
+    )
+    return db.execute(
+        f"UPDATE person_sessions SET ended_ms=max(created_ms,?),end_reason=? "
         f"WHERE {column}=? AND ended_ms IS NULL",
-        (now, now, SESSION_MAX_IDLE, SESSION_MAX_IDLE, now, reason, identifier),
+        (now, reason, identifier),
     ).rowcount
+
+
+def credential_bytes(value):
+    try:
+        return decoded(value, 1, 1023)
+    except ValueError:
+        raise Refusal("INVALID_ARGUMENT", "Use the recorded passkey ID") from None
+
+
+def person_record(db, person_id):
+    row = db.execute("SELECT enabled FROM actors WHERE id=? AND kind='human'", (person_id,)).fetchone()
+    if row is None:
+        raise Refusal("PASSKEY_PERSON_REQUIRED", "Choose a registered person")
+    return row
+
+
+def revoke_passkey(db, credential_id, person_id=None):
+    credential = credential_bytes(credential_id)
+    row = db.execute("SELECT person_id FROM person_passkeys WHERE credential_id=?", (credential,)).fetchone()
+    if row is None or person_id is not None and person_id != row["person_id"]:
+        raise Refusal("PASSKEY_UNKNOWN", "There is no recorded passkey with this ID for the selected person")
+    now = _now_ms()
+    revoked = db.execute("UPDATE person_passkeys SET revoked_ms=max(added_ms,?) WHERE credential_id=? AND revoked_ms IS NULL",
+                         (now, credential)).rowcount
+    ended = _end_sessions(db, "credential_id", credential, now, "passkey-revoked")
+    return {"credential_id": credential_id, "person_id": row["person_id"], "sessions_ended": ended,
+            "revoked": True}, bool(revoked or ended)
+
+
+def set_person_enabled(store, db, person_id, enabled):
+    changed = bool(person_record(db, person_id)["enabled"]) != enabled
+    if changed:
+        db.execute("UPDATE actors SET enabled=? WHERE id=?", (enabled, person_id))
+        store._actor_directory_change(db)
+    ended = 0 if enabled else _end_sessions(db, "person_id", person_id, _now_ms(), "person-disabled")
+    return {"person_id": person_id, "sessions_ended": ended, "enabled": enabled}, bool(changed or ended)
 
 
 class PasskeyEnd:
@@ -54,8 +94,7 @@ class PasskeyEnd:
 
         def read(db):
             _operator(self, db, issuer_id)
-            if not db.execute("SELECT 1 FROM actors WHERE id=? AND kind='human'", (person_id,)).fetchone():
-                raise Refusal("PASSKEY_PERSON_REQUIRED", "Choose a registered person")
+            person_record(db, person_id)
             rows = db.execute("SELECT credential_id,rp_id,added_ms,last_used_ms,revoked_ms,suspended_ms FROM person_passkeys "
                               "WHERE person_id=? ORDER BY added_ms,credential_id", (person_id,))
             return [dict(row, credential_id=encoded(row["credential_id"])) for row in rows]
@@ -63,23 +102,14 @@ class PasskeyEnd:
         return {"person_id": person_id, "passkeys": self._passkey_read(read)}
 
     def revoke_person_passkey(self, credential_id, issuer_id):
-        try:
-            credential = decoded(credential_id, 1, 1023)
-        except ValueError:
-            raise Refusal("INVALID_ARGUMENT", "Use the recorded passkey ID") from None
+        credential_bytes(credential_id)
         receipt = {"credential_id": credential_id}
 
         def revoke(db):
             _operator(self, db, issuer_id)
-            row = db.execute("SELECT person_id,revoked_ms FROM person_passkeys WHERE credential_id=?", (credential,)).fetchone()
-            if row is None:
-                raise Refusal("PASSKEY_UNKNOWN", "There is no recorded passkey with this ID")
-            now = _now_ms()
-            changed = db.execute("UPDATE person_passkeys SET revoked_ms=max(added_ms,?) WHERE credential_id=? AND revoked_ms IS NULL",
-                                 (now, credential)).rowcount
-            ended = _end_sessions(db, "credential_id", credential, now, "passkey-revoked")
-            receipt.update(person_id=row["person_id"], sessions_ended=ended, revoked=True)
-            return bool(changed or ended)
+            result, changed = revoke_passkey(db, credential_id)
+            receipt.update(result)
+            return changed
 
         self._operator_write(revoke, "revoked", "passkey revocation")
         return receipt
@@ -90,15 +120,9 @@ class PasskeyEnd:
 
         def disable(db):
             _operator(self, db, issuer_id)
-            row = db.execute("SELECT enabled FROM actors WHERE id=? AND kind='human'", (person_id,)).fetchone()
-            if row is None:
-                raise Refusal("PASSKEY_PERSON_REQUIRED", "Choose a registered person")
-            now = _now_ms()
-            if row["enabled"]:
-                db.execute("UPDATE actors SET enabled=0 WHERE id=?", (person_id,))
-            ended = _end_sessions(db, "person_id", person_id, now, "person-disabled")
-            receipt.update(sessions_ended=ended, enabled=False)
-            return bool(row["enabled"] or ended)
+            result, changed = set_person_enabled(self, db, person_id, False)
+            receipt.update(result)
+            return changed
 
         self._operator_write(disable, "disabled", "person access change")
         return receipt
