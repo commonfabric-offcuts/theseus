@@ -14,6 +14,7 @@ import { readingColorsCheck } from './reader_colors_native.mjs';
 import { asksChecks } from './reader_asks_native.mjs';
 import { whispersChecks } from './whisper_native.mjs';
 import { notebookChecks } from './notebook_pages_native.mjs';
+import { nativeModePartition } from './native_mode_partition.mjs';
 import { workChecks } from './topic_work_native.mjs';
 import { lightChecks } from './outcome_light_native.mjs';
 import { listChecks } from './topic_list_native.mjs';
@@ -51,7 +52,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const phases = { started: Date.now(), cases: [] };
-const [chromePath, evidencePath, mode = '--journal', caseFilter] = process.argv.slice(2);
+const [chromePath, evidencePath, mode = '--journal', caseFilter, part] = process.argv.slice(2);
+const partition = nativeModePartition(mode, part, caseFilter);
 const baseline = process.env.AIM_FRESHNESS_BASELINE === 'ba4a00e';
 const legacyAdmission = process.env.AIM_FRESHNESS_LEGACY === '1';
 // The page's module and its upload cleanup, as its document loads them: under the build the server serves
@@ -437,6 +439,7 @@ try {
     if (mode === '--inline' && !name.startsWith('inline ')) return;
     if (mode === '--navigation' && !name.startsWith('navigation ')) return;
     if (caseFilter && !new RegExp(caseFilter).test(name)) return;
+    if (partition && !partition.accepts(name)) return;
     const timing = { name, started: Date.now() };
     runningCase = name;
     const started = stamp.started(name);
@@ -1808,6 +1811,7 @@ try {
       await shot(p, 'idb-failure'); assert.deepEqual(p.errors, []);
     });
   }
+  partition?.verify();
   bodyCompleted = true;
 } catch (error) {
   // The teardown's own assertion may replace this exception; the report keeps it.
@@ -1837,6 +1841,7 @@ try {
   } catch (error) { teardownError = String(error?.stack ?? error); }
   phases.reportingStarted = Date.now();
   const report = await readingFixtureReport({ mode, baseline, legacyAdmission, hashes, results, bodyCompleted, bodyError, teardownError, observations, owned: { fixturePid: fixture.pid, origin: facts?.origin, browserPid: chrome?.pid, profile }, finalHealth, fixtureExitCode, fixtureErrors, browserClosed: chrome?.exitCode !== null, teardown }, evidencePath);
+  if (partition) report.browserPart = partition.evidence();
   await writeFile(path.join(evidencePath, 'native.json'), JSON.stringify(report, null, 2));
   phases.reportingEnded = Date.now();
   await writeFile(path.join(evidencePath, 'phases.json'), JSON.stringify(phases, null, 2));

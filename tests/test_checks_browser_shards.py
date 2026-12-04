@@ -15,7 +15,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from tools import unit_shards as check_plan, release_check
+from tools import browser_parts, unit_shards as check_plan, release_check
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/checks.yml'
@@ -34,8 +34,8 @@ class BrowserShards(unittest.TestCase):
         self.measured = {mode: max(math.ceil(sample[mode] / 6) / 10 for sample in self.samples.values())
                          for mode in first}
 
-    def plan(self, native=None, weights=None):
-        count = re.search(r'^  BROWSER_SHARDS: (\d+)$', self.workflow, re.M).group(1)
+    def plan(self, native=None, weights=None, count=None):
+        count = count or re.search(r'^  BROWSER_SHARDS: (\d+)$', self.workflow, re.M).group(1)
         self.assertIn('python3 -I tools/unit_shards.py --plan --github-output', self.workflow)
         measured = json.loads((ROOT / '.github/check-weights.json').read_text())
         if weights is not None:
@@ -43,21 +43,27 @@ class BrowserShards(unittest.TestCase):
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
             return check_plan.plan(ROOT, 'push', {}, 'a' * 40, int(count), measured['minutes'], measured)['shards']
 
-    def test_full_plan_deals_every_required_mode_once_across_six_balanced_jobs(self):
+    def test_full_plan_deals_whole_modes_and_each_browser_half_across_twelve_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
         self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), 4)
-        self.assertEqual(sorted(['python-units'] + ordinary), sorted(release_check.REQUIRED))
+        self.assertEqual(sorted(['python-units'] + ordinary), sorted([*release_check.REQUIRED, *browser_parts.MODES]))
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
-        self.assertEqual(len(browser), 6)
-        loads = [round(sum(self.measured[n] for n in shard['steps'].split(',')), 1) for shard in browser]
-        self.assertEqual([shard['minutes'] for shard in browser], loads)
-        self.assertLessEqual(max(loads), 45, loads)
+        self.assertEqual(len(browser), 12)
+        self.assertEqual(browser_parts.planned_parts(browser), browser_parts.MODES)
+        self.assertEqual([shard['minutes'] for shard in browser], self.browser_loads(browser))
+        self.assertLessEqual(max(self.browser_loads(browser)), 24)
+
+    def browser_loads(self, shards):
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())['minutes']
+        return [round(sum(weights[f'{name}/{shard["browser_parts"][name]}']
+                          if name in shard.get('browser_parts', {}) else weights[name]
+                          for name in shard['steps'].split(',')), 1) for shard in shards]
 
     def test_plan_estimate_and_workflow_caps(self):
         plan = self.plan()
         browser = [s for s in plan if s['name'].startswith('browser ')]
-        longest = max(sum(self.measured[n] for n in s['steps'].split(',')) for s in browser)
+        longest = max(self.browser_loads(browser))
         self.assertEqual([s['timeout_minutes'] for s in browser], [math.ceil(longest * 1.5)] * len(browser))
         self.assertIn("timeout-minutes: ${{ startsWith(matrix.name, 'browser ') && 100 || matrix.timeout_minutes }}",
                       self.workflow)
@@ -68,8 +74,12 @@ class BrowserShards(unittest.TestCase):
 
     def test_weights_keep_each_measured_maximum_with_its_source(self):
         weights = json.loads((ROOT / '.github/check-weights.json').read_text())
-        self.assertEqual(weights['minutes'], self.measured)
-        self.assertEqual(set(weights['sources']), set(self.measured))
+        self.assertEqual({n: w for n, w in weights['minutes'].items() if '/' not in n}, self.measured)
+        self.assertEqual(set(weights['sources']), set(weights['minutes']))
+        for name in browser_parts.MODES:
+            for part in (1, 2):
+                key = f'{name}/{part}'
+                self.assertEqual(weights['minutes'][key], max(row['minutes'] for row in weights['sources'][key]) + 0.5)
         for name in self.measured:
             samples = weights['sources'][name]
             self.assertEqual(sorted(s['run'] for s in samples), sorted(self.samples))
@@ -100,7 +110,7 @@ class BrowserShards(unittest.TestCase):
         weights = {'native-' + n: w for n, w in zip('abcdefg', (40, 35, 30, 25, 20, 15, 10))}
         required = release_check.UNIT_STEPS + (release_check.DEPLOY_REFUSALS, release_check.WAKE_REPLAY) + tuple(weights)
         with mock.patch.object(release_check, 'REQUIRED', required):
-            browser = [s for s in self.plan(native=native, weights=weights) if s['name'].startswith('browser ')]
+            browser = [s for s in self.plan(native=native, weights=weights, count=6) if s['name'].startswith('browser ')]
         self.assertIn('native-f,native-g', [s['steps'] for s in browser])
         self.assertEqual(sorted(s['minutes'] for s in browser), [20, 25, 25, 30, 35, 40])
 
@@ -121,6 +131,16 @@ class BrowserShards(unittest.TestCase):
                        'steps': [{'name': n, 'passed': True, 'exit': 0} for n in names],
                        'tree_unchanged': True, 'tree_after': {}, 'passed': True,
                        'started_at': '2026-11-17T00:00:00Z', 'finished_at': '2026-11-17T00:01:00Z'}
+                for step in doc['steps']:
+                    name = step['name']
+                    half = shard.get('browser_parts', {}).get(name)
+                    if half:
+                        boundary = browser_parts.BOUNDARIES[name]
+                        inventory = ['First native case', boundary + ' second']
+                        step.update(tool='browser harness', counts={'tests': 1, 'pass': 1, 'fail': 0,
+                                    'failed': [], 'browser_closed': True},
+                                    browser_part={'index': half, 'inventory': inventory, 'split': 1},
+                                    started_at=doc['started_at'], finished_at=doc['finished_at'])
                 if shard.get('python_shard'):
                     part, total = map(int, shard['python_shard'].split('/'))
                     doc['python_shard'] = {'index': part, 'total': total, 'files': shard['files']}
@@ -156,6 +176,23 @@ class BrowserShards(unittest.TestCase):
             self.judged = release_check.judge_summary(summary_path, 'a' * 40)
             self.provenance = json.loads((root / 'provenance.json').read_text())
             return ended.exception.code, summary, json.loads(printed.getvalue()), plan
+
+    def test_a_half_never_reports_the_entire_browser_mode(self):
+        plan = self.plan()
+        missing_index = next(i for i, job in enumerate(plan) if job.get('browser_parts', {}).get('native-rail') == 2)
+        code, summary, printed, _ = self.combine(absent=(missing_index,), plan=plan)
+        self.assertEqual(code, 1)
+        self.assertIn('native-rail', printed['missing'])
+        self.assertFalse(any(step['name'] == 'native-rail' for step in summary['steps']))
+        code, summary, _, _ = self.combine(plan=plan)
+        self.assertEqual(code, 0)
+        rail = next(step for step in summary['steps'] if step['name'] == 'native-rail')
+        self.assertEqual(rail['counts']['tests'], 2)
+        self.assertEqual([step['browser_part']['index'] for step in rail['browser_parts']], [1, 2])
+        invalid_plan = [dict(job) for job in plan]
+        invalid_plan[missing_index]['browser_parts'] = {'native-rail': 1}
+        with self.assertRaisesRegex(ValueError, 'two planned halves'):
+            browser_parts.planned_parts(invalid_plan)
 
     def cancellation(self):
         return json.loads((ROOT / 'tests/fixtures/cancelled-browser-44099688612.json').read_text())
