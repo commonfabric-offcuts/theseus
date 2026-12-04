@@ -28,7 +28,7 @@ import { railDrawer } from './rail-drawer.mjs';
 import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
-import { isPeopleSessionChange, readPeopleSessionMarker } from './people-session-change.mjs';
+import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
@@ -419,7 +419,7 @@ export class Shell {
     this.people = true;
     this.peopleChanged = changed;
     const marker = readPeopleSessionMarker(this.win);
-    if (this.peopleReloading || marker?.pendingUntil || (marker && marker.value !== this.peopleMarker)) {
+    if (this.peopleReloading || marker?.pending || (marker && marker.value !== this.peopleMarker)) {
       this.peopleSessionChanged('marker');
     }
   }
@@ -435,16 +435,15 @@ export class Shell {
     if (trigger === 'hidden' || (trigger === 'online' && !this.peopleReloading)) return;
     const marker = readPeopleSessionMarker(this.win);
     if (trigger === 'repeat' && marker === undefined && !this.peopleReloading) return;
-    if (!this.peopleReloading && marker && !marker.pendingUntil && marker.value === this.peopleMarker) return;
+    if (!this.peopleReloading && marker && !marker.pending && marker.value === this.peopleMarker) return;
     // Between runs the retained rails still belong to the previous writer.
     // Keep them covered through the account change, then reopen from the server.
     this.peopleReloading = true;
     this.doc.body.dataset.peopleChecking = 'true';
     this.doc.title = 'Theseus';
     this.win.clearTimeout(this.peopleReloadTimer);
-    if (marker?.pendingUntil) {
-      this.peopleReloadTimer = this.win.setTimeout(() => this.peopleSessionChanged('marker'),
-        Math.max(0, marker.pendingUntil - Date.now()));
+    if (marker?.pending) {
+      this.peopleReloadTimer = waitForPeopleSession(this.win, marker, () => this.peopleSessionChanged('marker'));
     } else if (this.doc.visibilityState === 'visible') {
       this.win.location.reload();
     }

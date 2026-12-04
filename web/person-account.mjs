@@ -1,13 +1,13 @@
 import { peopleSignInPage } from './session-renewal.mjs';
 
-export async function endPeopleSession(api, fetcher = (...args) => globalThis.fetch(...args)) {
+export async function endPeopleSession(api, fetcher = (...args) => globalThis.fetch(...args), signal) {
   try {
-    const result = await api.request('/api/auth/sign-out', {});
+    const result = await api.request('/api/auth/sign-out', {}, { signal });
     if (result.signed_out !== true) throw Error('The session did not end.');
   } catch (error) {
     // This request may have ended the session before its response was lost.
     try {
-      const answer = await fetcher('/', { credentials: 'same-origin', cache: 'no-store' });
+      const answer = await fetcher('/', { credentials: 'same-origin', cache: 'no-store', signal });
       if (answer.ok && peopleSignInPage(await answer.text())) return;
     } catch { /* Keep the original failure when the current session is unknown. */ }
     throw error;

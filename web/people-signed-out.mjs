@@ -1,4 +1,4 @@
-import { safeDestination, samePeopleSessionMarker } from './people-session-change.mjs';
+import { safeDestination, samePeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 
 export function showPeopleSignedOut(doc, reason, keep, location) {
   if (doc.body.dataset.peopleSession !== 'other-person') doc.body.dataset.peopleSession = reason;
@@ -68,7 +68,7 @@ export function guardPeopleHistory(doc, win) {
 
 export function guardPeopleIdentity(doc, {
   api, pause, renewal, current, resumed, readMarker = () => undefined,
-  confirmedMarker = () => undefined, confirmMarker = () => {},
+  confirmedMarker = () => undefined, confirmMarker = () => {}, win = globalThis,
 }) {
   let generation = 0, checking = null, title, observed, pendingTimer;
 
@@ -88,14 +88,14 @@ export function guardPeopleIdentity(doc, {
     const changed = before === undefined || before.value !== confirmedMarker();
     if (trigger === 'repeat' && before === undefined) return;
     if ((trigger === 'marker' || trigger === 'repeat') &&
-        !changed && !before?.pendingUntil && !doc.body.dataset.peopleChecking) return;
+        !changed && !before?.pending && !doc.body.dataset.peopleChecking) return;
     if (!api.peopleChecking || !samePeopleSessionMarker(before, observed)) generation++;
     observed = before;
     api.peopleChecking = true;
-    if (changed || before?.pendingUntil) fence();
-    clearTimeout(pendingTimer);
-    if (before?.pendingUntil) {
-      pendingTimer = setTimeout(() => void check('marker'), Math.max(0, before.pendingUntil - Date.now()));
+    if (changed || before?.pending) fence();
+    win.clearTimeout(pendingTimer);
+    if (before?.pending) {
+      pendingTimer = waitForPeopleSession(win, before, () => void check('marker'));
       return;
     }
     if (doc.visibilityState !== 'visible' || checking === generation) return;

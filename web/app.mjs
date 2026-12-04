@@ -4786,14 +4786,14 @@ async function initialize() {
   if (!bootstrap?.instance_id || !bootstrap.actor || bootstrap.error) throw Error('The instance and reader identity could not be established.');
   let identity = null;
   renewal ??= new SessionRenewal({ api, bootstrap, live: () => live, makeApi: fresh => new Api(fresh),
-    unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pendingUntil
+    unavailable: reason => run(() => identity && readPeopleSessionMarker(window)?.pending
       ? identity.check('marker') : pausePeopleSession(reason)),
     personChange: () => identity?.generation() ?? 0,
     adopted: fresh => { document.querySelector('meta[name="aim-next-session"]').content = fresh; } });
   if (bootstrap.person) {
     guardPeopleHistory(document, window);
     identity = guardPeopleIdentity(document, { api, renewal, pause: () => shell.pausePeopleMoves(),
-      current: () => !retired, resumed: resumeSession, readMarker: () => readPeopleSessionMarker(window),
+      current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
     shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }
@@ -4868,7 +4868,7 @@ async function initialize() {
   $('instance-label').textContent = `${bootstrap.actor} · ${bootstrap.instance_id}`;
   personAccount($('instance-label'), bootstrap.person, async () => {
     await peopleWriting('keepPeopleWriting');
-    await changePeopleSession(window, () => endPeopleSession(api));
+    await changePeopleSession(window, signal => endPeopleSession(api, undefined, signal));
     await pausePeopleSession('signed-out');
     location.replace('/');
   });

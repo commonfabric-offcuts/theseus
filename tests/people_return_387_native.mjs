@@ -57,6 +57,24 @@ async function watchFrames(page) {
   });
 }
 
+async function holdAccountChange(page, id, duration) {
+  await page.evaluate(({ id, duration }) => {
+    const marker = 'theseus-people-session-change';
+    const key = marker + ':pending:' + id;
+    window.settleAccountChange = null;
+    void navigator.locks.request(key, () => new Promise(resolve => {
+      localStorage.setItem(key, String(Date.now() + duration));
+      localStorage.setItem(marker, id);
+      window.settleAccountChange = () => {
+        localStorage.setItem(marker, id + '-settled');
+        localStorage.removeItem(key);
+        resolve();
+      };
+    }));
+  }, { id, duration });
+  await page.waitForFunction(() => typeof window.settleAccountChange === 'function');
+}
+
 async function heldBootstrap(page) {
   const requested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/bootstrap', { timeout: 12_000 });
   const arrived = Promise.withResolvers();
@@ -137,6 +155,7 @@ try {
         await page.setViewportSize({ width, height: viewport.height });
         for (const colorScheme of ['light', 'dark']) {
           await page.emulateMedia({ colorScheme });
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           await page.screenshot({ path: resolve(evidence, `window-return-${width}-${colorScheme}.png`) });
         }
       }
@@ -227,8 +246,11 @@ try {
   assert.equal(await privateMessage.isVisible(), false, 'an active account change covers at the storage signal');
   await change('settle', 'failed');
   await privateMessage.waitFor();
-  await change('start', 'abandoned', 750);
+  const closingTab = await context.newPage();
+  await closingTab.goto(origin);
+  await holdAccountChange(closingTab, 'abandoned', 750);
   await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
+  await closingTab.close();
   await privateMessage.waitFor();
 
   // Start the delayed-delivery case with the previous confirmation's catch-up
@@ -240,18 +262,22 @@ try {
   await page.waitForLoadState('networkidle');
   await page.evaluate(() => { window.holdPeopleStorage = true; });
   await visibility(page, 'hidden');
-  await change('start', 'changed');
-  await setCookie('bob');
+  await holdAccountChange(otherTab, 'changed', 750);
   requests.length = 0;
   await visibility(page, 'visible');
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).display), 'none',
     'the synchronous marker covers the first frame with storage delivery delayed');
   assert.equal(await draft.isVisible(), false);
+  await page.waitForTimeout(1400);
+  assert.equal(await privateMessage.isVisible(), false, 'the old account is still hidden after the held operation expires');
+  assert.deepEqual(requests, [], 'the expired marker cannot trigger confirmation under the still-current cookie');
+  await setCookie('bob');
+  assert.equal(await privateMessage.isVisible(), false, 'the new cookie can arrive while the old account is still covered');
   assert.deepEqual(requests, [], 'no confirmation or private read starts while the change is pending');
   const changed = await heldBootstrap(page);
   try {
     await page.evaluate(() => { window.holdPeopleStorage = false; });
-    await change('settle', 'changed');
+    await otherTab.evaluate(() => window.settleAccountChange());
     await changed.seen;
     assert.equal(await privateMessage.isVisible(), false);
     assert.equal(await draft.isVisible(), false);
@@ -261,7 +287,7 @@ try {
   assert.equal(await privateMessage.isVisible(), false);
   assert.equal(await draft.isVisible(), false);
   assert.equal(requests.includes('/api/view'), false);
-  console.log(`${engine}: quiet window and tab returns, catch-up, missing storage, failed/abandoned changes and delayed changed-cookie delivery passed${oneTrip ? ' with one-trip confirmation' : ''}`);
+  console.log(`${engine}: quiet returns, storage fallback, closed-tab recovery and a cookie change held beyond the marker deadline passed${oneTrip ? ' with one-trip confirmation' : ''}`);
 } finally {
   await browser?.close();
   fixtureProcess.stdin.end();

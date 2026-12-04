@@ -5,7 +5,7 @@ import { EditorRegistry } from '../web/app-session.mjs';
 import { editorKey } from '../web/editor.mjs';
 import { SessionRenewal } from '../web/session-renewal.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
-import { changePeopleSession, readPeopleSessionMarker } from '../web/people-session-change.mjs';
+import { changePeopleSession, readPeopleSessionMarker, waitForPeopleSession } from '../web/people-session-change.mjs';
 import { guardPeopleHistory, guardPeopleIdentity, showPeopleSignedOut } from '../web/people-signed-out.mjs';
 
 const signIn = '<meta name="theseus-sign-in" content="required">';
@@ -185,7 +185,7 @@ test('returning without readable session storage keeps the cover until the write
 });
 
 test('a confirmation begun on an ordinary return cannot uncover a pending account change', async () => {
-  let marker = { value: 'original', pendingUntil: 0 };
+  let marker = { value: 'original', pending: false, recheckAt: null };
   let confirmed = marker.value;
   const doc = { title: 'Private outcome', visibilityState: 'visible', body: { dataset: {} } };
   const api = { peopleChecking: false };
@@ -197,7 +197,7 @@ test('a confirmation begun on an ordinary return cannot uncover a pending accoun
   assert.equal(doc.body.dataset.peopleChecking, undefined);
   assert.equal(api.peopleChecking, true);
   await Promise.resolve();
-  marker = { value: 'started', pendingUntil: Date.now() + 30_000 };
+  marker = { value: 'started', pending: true, recheckAt: null };
   // The storage event has not reached the page when the earlier check answers.
   replies.shift()('current');
   await ordinary;
@@ -205,7 +205,7 @@ test('a confirmation begun on an ordinary return cannot uncover a pending accoun
   assert.equal(confirmed, 'original');
   assert.equal(replies.length, 0);
 
-  marker = { value: 'settled', pendingUntil: 0 };
+  marker = { value: 'settled', pending: false, recheckAt: null };
   const settled = identity.check('marker');
   await Promise.resolve();
   replies.shift()('current');
@@ -230,16 +230,44 @@ test('overlapping account changes keep independent pending markers even when one
   };
   const first = Promise.withResolvers(), second = Promise.withResolvers();
   const signingIn = changePeopleSession(win, () => {
-    assert.ok(readPeopleSessionMarker(win).pendingUntil > Date.now());
+    assert.equal(readPeopleSessionMarker(win).pending, true);
     return first.promise;
   });
   const retrying = changePeopleSession(win, () => second.promise);
   first.reject(new Error('sign-in refused'));
   await assert.rejects(signingIn, /sign-in refused/);
-  assert.ok(readPeopleSessionMarker(win).pendingUntil > Date.now());
+  assert.equal(readPeopleSessionMarker(win).pending, true);
   second.resolve('signed in');
   assert.equal(await retrying, 'signed in');
-  assert.deepEqual(readPeopleSessionMarker(win), { value: '4', pendingUntil: 0 });
+  assert.deepEqual(readPeopleSessionMarker(win), { value: '4', pending: false, recheckAt: null });
+});
+
+test('an expired marker stays pending until its browser lock is free', async () => {
+  const key = 'theseus-people-session-change:pending:stuck';
+  const entries = new Map([[key, String(Date.now() - 1)]]);
+  let held = true, callback, checks = 0;
+  const win = {
+    navigator: { locks: { request: async (name, options, acquired) => {
+      assert.equal(name, key);
+      assert.equal(options.ifAvailable, true);
+      return acquired(held ? null : {});
+    } } },
+    setTimeout: action => { callback = action; },
+    localStorage: {
+      get length() { return entries.size; },
+      key: index => [...entries.keys()][index],
+      getItem: name => entries.get(name) ?? null,
+      removeItem: name => entries.delete(name),
+    },
+  };
+  for (const holding of [true, false]) {
+    held = holding;
+    assert.equal(readPeopleSessionMarker(win).pending, true);
+    waitForPeopleSession(win, readPeopleSessionMarker(win), () => { checks++; });
+    await callback();
+    assert.equal(readPeopleSessionMarker(win).pending, holding);
+  }
+  assert.equal(checks, 2);
 });
 
 test('a signed-out shell consumes rail choices, history and raw build checks without fetching', async () => {
@@ -384,11 +412,12 @@ for (const kind of ['view', 'attachment']) {
   }
 }
 
-test('a session notice conceals the retained rails between page runs', () => {
+test('a session notice conceals the retained rails between page runs', async () => {
   const doc = { title: 'Private outcome', visibilityState: 'visible', body: { dataset: {} } };
-  let runs = 0, reloads = 0;
+  let runs = 0, reloads = 0, timer;
   const entries = new Map([['theseus-people-session-change', 'original']]);
-  const win = { setTimeout, clearTimeout, localStorage: {
+  const win = { setTimeout(action) { timer = action; }, clearTimeout() {},
+    navigator: { locks: { request: async (key, options, callback) => callback(null) } }, localStorage: {
     get length() { return entries.size; },
     key: index => [...entries.keys()][index],
     getItem: key => entries.get(key) ?? null,
@@ -414,6 +443,10 @@ test('a session notice conceals the retained rails between page runs', () => {
   entries.set('theseus-people-session-change', 'next');
   shell.peopleSessionChanged('marker');
   assert.equal(doc.body.dataset.peopleChecking, 'true');
+  assert.equal(reloads, 0);
+  entries.set('theseus-people-session-change:pending:next', String(Date.now() - 1));
+  await timer();
+  assert.equal(doc.body.dataset.peopleChecking, 'true', 'the expired marker cannot uncover retained rails while held');
   assert.equal(reloads, 0);
   entries.delete('theseus-people-session-change:pending:next');
   entries.set('theseus-people-session-change', 'settled');
