@@ -2058,8 +2058,11 @@ function paintWindowGaps() {
     const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) && !positionOf(stack)?.below &&
       (state.showCoordination || !state.coordination.has(stack.id) || state.sections.get(stack.id)?.dataset.coordinationRevealed === 'true'))
       .map(stack => stack.dossier)).size;
-    count.textContent = `${shown} of ${total} shown`;
-    controls.unshift(count);
+    // A confirmed return can draw the dossier before the counts read lands.
+    if (shown <= total) {
+      count.textContent = `${shown} of ${total} shown`;
+      controls.unshift(count);
+    }
   }
   if (dossierPaging?.cursor || dossierPaging?.gapReadFailed) {
     const older = before.get('dossiers') ?? node('button');
@@ -3695,7 +3698,7 @@ function learnMessageRemoval({ message_id, removal }) {
   dossierHeads?.sync(views.messages, views.removals);
   views?.learnRemoval(message_id, removal);
   if (typeof stackFeed !== 'undefined') stackFeed?.shelf?.removed(message_id, removal);
-  if (removal.kind === 'unsent') refreshDossierCounts();
+  if (removal.kind === 'unsent' && views?.dossierPaging) refreshDossierCounts();
   const item = feedMessages().get(message_id), entry = messageEntries.get(message_id), card = cardIn(entry);
   if (entry) dropCardDocuments(entry);
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
@@ -4128,9 +4131,9 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   rememberListAnchor(true);
   return true;
 }
-async function jumpOpenDossier(root) {
+async function jumpOpenDossier(root, still = () => true) {
   const serial = ++landingSerial;
-  const current = () => canReadOpenDossiers() && landingSerial === serial;
+  const current = () => canReadOpenDossiers() && landingSerial === serial && still();
   panes.things?.leave();
   releaseTopArrivals();
   if (!await landAtDossierHeader(root, null, null, { current, reveal: true })) {
@@ -4142,12 +4145,13 @@ async function jumpOpenDossier(root) {
   if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
   header.focus({ preventScroll: true });
   openDossiers?.setCurrent(root);
+  return true;
 }
 
-async function jumpOpenDossierUnread(root) {
+async function jumpOpenDossierUnread(root, still = () => true) {
   const serial = ++landingSerial, topicId = topic.id, gesture = readingGesture, access = listAccessEpoch;
   const current = () => canReadOpenDossiers() && landingSerial === serial && topic.id === topicId &&
-    readingGesture === gesture && listAccessEpoch === access;
+    readingGesture === gesture && listAccessEpoch === access && still();
   panes.things?.leave();
   let answer;
   try {
@@ -4162,8 +4166,8 @@ async function jumpOpenDossierUnread(root) {
   if (answer.topic_id !== topicId || answer.root_id !== root ||
       wanted !== null && (typeof wanted?.id !== 'string' || !Number.isSafeInteger(wanted.seq) || wanted.seq < 1))
     throw Error('The dossier’s oldest unread message could not be confirmed.');
-  if (!wanted) return jumpOpenDossier(root);
-  if (!await landUnreadMessage(wanted, { root, still: current }) && current()) return jumpOpenDossier(root);
+  if (wanted && await landUnreadMessage(wanted, { root, still: current })) return true;
+  if (current()) return jumpOpenDossier(root, still);
 }
 
 function canReadOpenDossiers() {
@@ -4213,7 +4217,10 @@ function keptDossierAct(root, row, action) {
         through: feed.observedThrough(root, position.at.messages), undoKind: 'kept-dossier',
       });
       if (!position.below || !position.starred?.length) return;
-      return feed.unstarKeptDossier(item, current);
+      const undo = await feed.unstarKeptDossier(item, current);
+      if (!undo || !current()) return;
+      const latest = await readKeptDossierRoot(root, current);
+      if (latest?.stack_position.below && !latest.stack_position.starred?.length) return undo;
     });
   });
 }
@@ -4222,16 +4229,30 @@ function showKeptDossierUndo(words, undo) {
   if (undo && canReadOpenDossiers()) openDossiers?.showUndo(words, undo);
 }
 
+async function landKeptDossier(projection, row, unread = false) {
+  const root = projection.root_id, roster = openDossiers, openedTopic = topic, epoch = listAccessEpoch;
+  const gesture = readingGesture, landing = landingSerial, focus = document.activeElement;
+  const from = row.getBoundingClientRect();
+  const samePage = () => canReadOpenDossiers() && roster === openDossiers && topic === openedTopic && listAccessEpoch === epoch;
+  const still = () => samePage() && readingGesture === gesture;
+  const result = await keptDossierAct(root, row, 'back');
+  if (!result || !samePage()) return;
+  showKeptDossierUndo(`Brought back “${projection.title}”`, result.undo);
+  if (still() && landingSerial === landing && document.activeElement === focus) {
+    roster.close(false);
+    const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
+    const section = jumped && still() && dossierSection(root);
+    if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
+  }
+}
+
 function openKeptDossierMenu(item, projection, row, at) {
   const { id, topic_id } = item, title = projection.title, roster = openDossiers;
   const showUndo = (words, undo) => {
     if (openDossiers === roster) showKeptDossierUndo(words, undo);
   };
   const items = [
-    { label: 'Back to the feed', glyph: 'back', act: async () => {
-      const result = await keptDossierAct(id, row, 'back');
-      showUndo(`Brought back “${title}”`, result?.undo);
-    } },
+    { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     { label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await keptDossierAct(id, row, 'unstar');
       showUndo(`Star taken off, so “${title}” moved to Archived`, undo);
@@ -5093,7 +5114,7 @@ async function initialize() {
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
-      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier,
+      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       trash: (root, row) => keptDossierAct(root, row, 'trash'),
       undo: () => {
         if (!stackFeed?.undoBatch('kept-dossier')) return false;
