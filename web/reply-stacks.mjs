@@ -1,3 +1,4 @@
+import { dossierArchiveLabel } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { keepOnEscape } from './keep-on-escape.mjs';
@@ -612,9 +613,11 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }) {
   // each with the glyph of the button that does the same (item 602): Reply the title bar's own, Archive the
   // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
   menu.onclick = () => {
-    const folded = !reply.getClientRects().length, below = positionOf(stack)?.below;
+    const folded = !reply.getClientRects().length, position = positionOf(stack), below = position?.below;
+    const keepOnArchive = state.keepArchivedStarred && Boolean(position?.starred?.length);
     state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: () => state.on?.reply?.(stack) },
-      ...(positionOf(stack) ? [{ label: aside.getAttribute('aria-label'), glyph: below ? 'back' : 'archive', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
+      ...(position ? [{ label: dossierArchiveLabel(below, keepOnArchive), glyph: below ? 'back' : keepOnArchive ? 'dossier' : 'archive',
+        keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
   };
 }
 
