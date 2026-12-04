@@ -662,6 +662,7 @@ function dossierUndoFixture() {
   Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
   f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
   f.handles.undoFeed = () => feed.undo();
+  f.handles.undoRailDossier = report => feed.undoRailDossier(report);
   f.handles.undoNotebookBatch = () => feed.undoBatch('memory.batch');
   f.handles.undoFileBatch = () => feed.undoBatch('file.archive');
   f.handles.api = { command: async request => {
