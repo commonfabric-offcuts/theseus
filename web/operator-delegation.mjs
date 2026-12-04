@@ -1,5 +1,7 @@
 import { authorityPair } from './creation.mjs';
 
+const SAVED_AUTHORITY_MESSAGE = 'The original action still needs confirmation under its saved authority. Its exact request is kept.';
+
 export function delegationCommand(bootstrap, workspace, args, operationId = crypto.randomUUID()) {
   return {
     v: 1, instance_id: bootstrap.instance_id, operation_id: operationId, kind: 'workspace.delegation_set',
@@ -78,14 +80,14 @@ export function operatorWriting(host, { api, bootstrap, topic, writerName, curre
         throw Error(result?.error?.message ?? 'The outcome’s writer grant could not be read.');
       }
       pending = JSON.parse(doc.defaultView.sessionStorage.getItem(key) ?? 'null');
+      title.textContent = `Post for ${result.principal_name}`;
+      if (pending?.kind === 'message.post') words.value = pending.args.body;
       if (pending && (pending.instance_id !== bootstrap.instance_id ||
           pending.expected?.authority?.authority_id !== bootstrap.authority.authority_id ||
           pending.expected?.authority?.authority_epoch !== bootstrap.authority.authority_epoch)) {
-        throw Error('The original action belongs to an earlier authority. It is still saved on this browser.');
+        throw Error(SAVED_AUTHORITY_MESSAGE);
       }
       grant = result;
-      title.textContent = `Post for ${grant.principal_name}`;
-      if (pending?.kind === 'message.post') words.value = pending.args.body;
       status.textContent = pending ? 'The original action is saved. Retry it to get its confirmation.' :
         grant.present ? '' : `Posts you send here show as “${writerName} for ${grant.principal_name}”. ${grant.principal_name} sees this in the account menu and can stop it.`;
     } catch (error) {
@@ -103,6 +105,7 @@ export function operatorWriting(host, { api, bootstrap, topic, writerName, curre
     busy = true;
     paint();
     status.textContent = '';
+    const retrying = pending !== null;
     try {
       pending ??= grant.present ? operatorPostCommand(bootstrap, topic, grant.principal_id, words.value) :
         delegationCommand(bootstrap, topic.workspace_id,
@@ -122,6 +125,9 @@ export function operatorWriting(host, { api, bootstrap, topic, writerName, curre
           grant = { ...grant, present: true };
         }
       } else if (receipt.status === 'rejected') {
+        if (retrying && receipt.recorded !== true) {
+          throw Error(SAVED_AUTHORITY_MESSAGE);
+        }
         status.textContent = receipt.error?.message ?? 'The action was refused.';
       } else {
         throw Error('The action could not be confirmed. Its exact request is saved.');

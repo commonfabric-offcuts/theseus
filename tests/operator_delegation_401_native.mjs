@@ -58,7 +58,12 @@ try {
           const command = route.request().postDataJSON();
           if (command.kind !== 'message.post' || command.args.body !== body) return route.continue();
           attempts.push(command);
-          if (attempts.length > 1) return route.continue();
+          if (attempts.length === 2) return route.fulfill({json: {
+            instance_id: command.instance_id, operation_id: command.operation_id, kind: command.kind,
+            status: 'rejected', recorded: false,
+            error: {code: 'AUTHORITY_CHANGED', message: 'Reconcile this act under its captured authority.'},
+          }});
+          if (attempts.length > 2) return route.continue();
           const receipt = await (await route.fetch()).json();
           assert.equal(receipt.status, 'committed');
           await route.abort();
@@ -73,8 +78,18 @@ try {
         await start.click();
         assert.equal(await composer.getByRole('textbox', {name: 'Message'}).inputValue(), body);
         await composer.getByRole('button', {name: 'Retry the same action'}).click();
+        await composer.getByText('The original action still needs confirmation under its saved authority. Its exact request is kept.').waitFor();
         assert.equal(attempts.length, 2);
         assert.deepEqual(attempts[0], attempts[1]);
+        const storageKey = JSON.stringify(['theseus-operator-post', attempts[0].instance_id, 'tony', topic]);
+        await tony.reload();
+        await tony.locator('body[data-ready=true]').waitFor();
+        assert.deepEqual(await tony.evaluate(key => JSON.parse(sessionStorage.getItem(key)), storageKey), attempts[0]);
+        await start.click();
+        assert.equal(await composer.getByRole('textbox', {name: 'Message'}).inputValue(), body);
+        await composer.getByRole('button', {name: 'Retry the same action'}).click();
+        assert.equal(attempts.length, 3);
+        assert.deepEqual(attempts[0], attempts[2]);
       }
       await composer.waitFor({state: 'hidden'});
 
