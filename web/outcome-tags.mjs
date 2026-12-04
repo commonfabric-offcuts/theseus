@@ -118,8 +118,9 @@ export class OutcomeTags {
         this.rows.set(key, row);
       }
       row.name.textContent = tag.name;
-      row.count.textContent = String(tag.dossier_count);
-      row.button.setAttribute('aria-label', `${tag.name}, ${tag.dossier_count} ${tag.dossier_count === 1 ? 'dossier' : 'dossiers'}`);
+      const count = tag.shown_count ?? tag.dossier_count;
+      row.count.textContent = String(count);
+      row.button.setAttribute('aria-label', `${tag.name}, ${count} ${count === 1 ? 'item' : 'items'}`);
       nodes.push(row.li);
     }
     for (const key of this.rows.keys()) if (!items.has(key)) this.rows.delete(key);
