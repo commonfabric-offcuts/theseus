@@ -90,12 +90,16 @@ try {
   assert.equal(await person.locator('.people-sessions li').count(), 0);
   await person.getByRole('button', { name: 'Switch off…' }).tap();
   await person.getByRole('button', { name: 'Switch off', exact: true }).tap();
-  await person.getByText('✓ Switched Fixture Alice off. 0 sessions ended.').waitFor();
+  await person.getByText('✓ Switched Fixture Alice off.', { exact: true }).waitFor();
   assert.equal(await person.getByRole('button', { name: 'New setup link…' }).count(), 0);
   await shot(mobile, 'people-390-dark-isoff');
   await person.getByRole('button', { name: 'Switch back on…' }).tap();
   await person.getByRole('button', { name: 'Switch back on', exact: true }).tap();
   await person.getByText('✓ Switched Fixture Alice back on.').waitFor();
+  await person.getByRole('button', { name: 'Revoke…' }).tap();
+  await person.getByRole('button', { name: 'Revoke passkey' }).tap();
+  await person.getByText(/^✓ Revoked the passkey added [^.]+\.$/).waitFor();
+
 
   await page.getByRole('button', { name: '+ Add a person' }).click();
   const name = page.getByRole('textbox', { name: /^Name/ });

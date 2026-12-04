@@ -2,6 +2,7 @@ import { glyph } from './glyphs.mjs';
 import { dayStart, shownTime } from './times.mjs';
 
 const count = (n, singular) => `${n} ${singular}${n === 1 ? '' : 's'}`;
+const ended = n => n ? ` ${count(n, 'session')} ended.` : '';
 const ends = n => `${count(n, 'session')} ${n === 1 ? 'ends' : 'end'} now`;
 const possessive = name => `${name}’s`;
 function added(ms) {
@@ -24,13 +25,13 @@ const actions = {
     words: p => `Make a setup link for ${p.name}? It works once, for 60 minutes, and adds a passkey on the device that opens it.` },
   revoke: { label: 'Revoke…', confirm: 'Revoke passkey', kind: 'people.revoke_passkey', danger: true,
     words: (p, key, n) => `Revoke the passkey ${p.name} added ${added(key.added_ms)}? It can’t sign in again${n ? `, and its ${ends(n)}` : ''}.`,
-    done: (_p, key, n) => `Revoked the passkey added ${added(key.added_ms)}. ${count(n, 'session')} ended.` },
+    done: (_p, key, n) => `Revoked the passkey added ${added(key.added_ms)}.${ended(n)}` },
   signOut: { label: 'Sign out everywhere…', confirm: 'Sign out everywhere', kind: 'people.sign_out_all',
     words: p => `Sign ${p.name} out everywhere? ${possessive(p.name)} ${ends(p.sessions.length)}. ${p.keys.length === 1 ? 'The passkey keeps' : 'Passkeys keep'} working, so ${p.name} can sign in again.`,
-    done: (p, _key, n) => `Signed ${p.name} out of ${count(n, 'session')}.` },
+    done: (p, _key, n) => n ? `Signed ${p.name} out of ${count(n, 'session')}.` : `${p.name} had no sessions left to end.` },
   off: { label: 'Switch off…', confirm: 'Switch off', kind: 'people.set_enabled', args: { enabled: false }, danger: true,
     words: p => `Switch ${p.name} off? ${p.sessions.length ? `${possessive(p.name)} ${ends(p.sessions.length)}, and passkeys` : 'Passkeys'} stop working until you switch ${p.name} back on. Messages and work stay.`,
-    done: (p, _key, n) => `Switched ${p.name} off. ${count(n, 'session')} ended.` },
+    done: (p, _key, n) => `Switched ${p.name} off.${ended(n)}` },
   on: { label: 'Switch back on…', confirm: 'Switch back on', kind: 'people.set_enabled', args: { enabled: true },
     words: p => `Switch ${p.name} back on? Passkeys work again, and ${p.name} signs in afresh.`,
     done: p => `Switched ${p.name} back on.` },
