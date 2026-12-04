@@ -6,7 +6,7 @@ import { timingCall } from '../web/action-timing.mjs';
 import { checkedView } from '../web/freshness.mjs';
 import { foregroundRead } from '../web/cleanup.mjs';
 
-// Execute the unchanged actual app owner with explicit API/DOM ports. This
+// Execute the actual app owner with explicit API/DOM ports. This
 // proves calls, receipt compatibility and current-page fences, not native UI.
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const start = app.indexOf('function placeSubmittedWriting(editor, item) {');
@@ -14,7 +14,7 @@ const end = app.indexOf('\nfunction paintReview()', start);
 assert.ok(start > 0 && end > start);
 const owner = app.slice(start, end);
 function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
-  const calls = [], messages = new Map(), entries = new Map(), notices = [];
+  const calls = [], messages = new Map(), entries = new Map(), notices = [], list = {};
   let release = 0, paint = 0, unblock;
   const gate = new Promise(done => { unblock = done; });
   const item = {id:'submission',presentPending:true,topicId:'t',status:'confirmed',
@@ -28,6 +28,8 @@ function fixture(seq, {loaded = false, source = {}, block = null} = {}) {
       return name === 'source' ? {instance_id:'i',source_ref:{kind:'message',id:'m'},topic_id:'t',seq:7,...source} : {instance_id:'i',items:[{id:'m',seq:args.cursor-1}]}; }},
     timingCall, bootstrap:{instance_id:'i'},checkedView,foregroundRead,messageEntries:entries,
     views:{messages,messagesPage:(page,options)=>{ assert.equal(options.anchored,true); messages.set('m',page.items[0]); entries.set('m',{isConnected:true}); }},
+    $:name=>{ assert.equal(name,'messages'); return list; },
+    drawn:(container,id)=>{ assert.equal(container,list); return messages.has(id); },
     pendingSendCard:()=>null,document:{activeElement:null},paintSubmittedWriting:()=>paint++,status:error=>notices.push(error.message),
   };
   vm.createContext(context);
