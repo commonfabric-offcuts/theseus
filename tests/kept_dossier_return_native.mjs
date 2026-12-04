@@ -74,6 +74,8 @@ try {
     assert.equal(await isKept(title), false);
     assert.equal(await section(title).evaluate(el => el.contains(document.activeElement)), true);
     assert.deepEqual(await page.evaluate(() => window.dossierFlights), phone ? [] : [300]);
+    const openTotal = (await projection()).counts.open;
+    await page.locator('.topic-dossier-count').filter({ hasText: `${openTotal} of ${openTotal} shown` }).waitFor();
     await page.screenshot({ path: join(out, `${label}-brought-back.png`), animations: 'disabled' });
     await page.keyboard.press('Meta+z');
     await section(title).waitFor({ state: 'hidden' });

@@ -2058,8 +2058,11 @@ function paintWindowGaps() {
     const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) && !positionOf(stack)?.below &&
       (state.showCoordination || !state.coordination.has(stack.id) || state.sections.get(stack.id)?.dataset.coordinationRevealed === 'true'))
       .map(stack => stack.dossier)).size;
-    count.textContent = `${shown} of ${total} shown`;
-    controls.unshift(count);
+    // A confirmed return can draw the dossier before the counts read lands.
+    if (shown <= total) {
+      count.textContent = `${shown} of ${total} shown`;
+      controls.unshift(count);
+    }
   }
   if (dossierPaging?.cursor || dossierPaging?.gapReadFailed) {
     const older = before.get('dossiers') ?? node('button');
