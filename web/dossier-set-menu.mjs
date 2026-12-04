@@ -412,6 +412,8 @@ export class DossierSetMenu {
     const scope = this.scope(handles), retained = this.pending.get(scope);
     if (retained && retained !== operation) {
       if (!retained.running) this.retryNotice(handles, retained);
+      else if (operation.session?.shortcut)
+        this.message('A dossier change is still running. Press the shortcut again when it finishes.');
       return;
     }
     if (retained?.running) return;

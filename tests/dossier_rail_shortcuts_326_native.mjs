@@ -22,7 +22,7 @@ try {
     await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Survey desk' }] });
     let serial = 0;
     const commit = async request => {
-      const receipt = await control({ ...request, operation_id: `${topic_id}-${++serial}` });
+      const receipt = await control({ topic_id, ...request, operation_id: `${topic_id}-${++serial}` });
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result;
     };
@@ -32,10 +32,16 @@ try {
     const trail = await post('North trail');
     const marker = await post('Survey marker');
     const kept = await post('Kept map');
+    const filed = await post('Filed map');
+    const tagged = await post('Tagged route');
     await commit({ method: 'stack_act', sender: actor, message_id: kept.message_id,
       kind: 'message.star', args: { starred: true } });
     await commit({ method: 'stack_act', sender: actor, message_id: kept.message_id,
       kind: 'stack.aside', args: { through: kept.seq, clear_new: true } });
+    await commit({ method: 'stack_act', sender: actor, message_id: filed.message_id,
+      kind: 'stack.aside', args: { through: filed.seq, clear_new: true } });
+    await commit({ method: 'stack_act', sender: actor, message_id: tagged.message_id,
+      kind: 'stack.tag', args: { name: 'Trail', applied: true } });
     const writes = [];
     page.on('request', request => {
       if (new URL(request.url()).pathname === '/api/command') writes.push(request.postDataJSON());
@@ -121,6 +127,56 @@ try {
     await row(kept).waitFor();
     assert.equal(await row(kept).getAttribute('data-kept'), '');
 
+    const tagFold = rail.locator('details[data-tag-fold="name:trail"]');
+    await press(tagFold.locator('summary'));
+    const focusedRows = [
+      [filed, rail.locator(`button.shelf-dossier[data-id="${filed.message_id}"]`)],
+      [tagged, rail.locator(`a[data-tag-dossier="${tagged.message_id}"]`)],
+    ];
+    for (const [dossier, focus] of focusedRows) {
+      await focus.waitFor();
+      if (!phone) {
+        await row(kept).hover();
+        assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
+      }
+      await focus.focus();
+      if (!phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
+      const focusedTrash = await after(() => page.keyboard.press('Meta+Backspace'));
+      assert.equal(focusedTrash.receipt.status, 'committed');
+      assert.deepEqual(focusedTrash.envelope.args.targets.map(target => target.message_id), [dossier.message_id]);
+      await undo(undoToast);
+    }
+
+    const heldCommand = Promise.withResolvers();
+    const releaseCommand = Promise.withResolvers();
+    const delayArchive = async route => {
+      const request = route.request().postDataJSON();
+      if (request.kind === 'stack.batch' && request.args.act === 'stack.aside' &&
+          request.args.targets[0].message_id === trail.message_id) {
+        heldCommand.resolve();
+        await releaseCommand.promise;
+      }
+      await route.continue();
+    };
+    await page.route('**/api/command', delayArchive);
+    const first = after(() => row(trail).press('Meta+ArrowRight'));
+    try {
+      await Promise.race([heldCommand.promise, first]);
+      const beforeSecond = writes.filter(request => request.kind === 'stack.batch').length;
+      await row(creek).press('Meta+Backspace');
+      await notice.getByText('A dossier change is still running. Press the shortcut again when it finishes.').waitFor();
+      assert.equal(writes.filter(request => request.kind === 'stack.batch').length, beforeSecond);
+    } finally {
+      releaseCommand.resolve();
+      const { receipt } = await first;
+      assert.equal(receipt.status, 'committed');
+      await page.unroute('**/api/command', delayArchive);
+    }
+    const triedAgain = await after(() => row(creek).press('Meta+Backspace'));
+    assert.equal(triedAgain.receipt.status, 'committed');
+    assert.deepEqual(triedAgain.envelope.args.targets.map(target => target.message_id), [creek.message_id]);
+    await undo(undoToast);
+
     const beforeTyping = writes.filter(request => request.kind === 'stack.batch').length;
     await rail.evaluate(node => {
       const editor = document.createElement('input');
@@ -148,7 +204,7 @@ try {
     assert.equal(await row(marker).evaluate(button => document.activeElement === button), true);
     assert.equal(await notice.getByRole('button').count(), 0);
     await page.close();
-    console.log(`${engine} ${label}: rail header, focused and selected shortcuts, editor, refusal and Undo passed.`);
+    console.log(`${engine} ${label}: rail header, focused and selected shortcuts, hover priority, busy retry, editor, refusal and Undo passed.`);
   }
 } finally {
   await browser?.close();

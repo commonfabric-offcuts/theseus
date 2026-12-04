@@ -4,6 +4,7 @@ import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 import { closeUp } from './fold-motion.mjs';
+import { dossierRailRow } from './dossier-selection.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -266,17 +267,17 @@ export class OpenDossiers {
   keptKey(event) {
     if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
         writing(event.target) && !event.target.closest(ROW)) return;
-    const focused = this.doc.activeElement?.closest?.(ROW);
+    const active = this.doc.activeElement;
+    const railRow = dossierRailRow(active);
+    if (railRow && (event.key === 'Backspace' ||
+        event.key === 'ArrowRight' && (!this.keptRow(railRow) || railRow.getAttribute('aria-selected') === 'true'))) return;
+    const focused = active?.closest?.(ROW);
     const hovered = (this.popup.open ? this.popList : this.rail?.list)?.box.querySelector(`${ROW}:hover`);
     const row = this.keptRow(focused ?? hovered);
     if (event.key.toLowerCase() === 'z' && this.undo?.()) {
       event.preventDefault();
       event.stopImmediatePropagation();
     } else if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
-      // The rail owns focused Trash and actions on its selection. Its
-      // standalone popup and the kept-row Archive flash still belong here.
-      if (row === focused && this.rail?.list.box.contains(row) &&
-          (event.key === 'Backspace' || row.getAttribute('aria-selected') === 'true')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;
