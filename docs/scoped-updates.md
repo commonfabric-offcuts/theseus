@@ -262,12 +262,12 @@ start that server with the same profile and loopback port in a new private run
 record. Preserve its database, authority, profiles, effects runner and browser
 journal. Do not repeat initialization, copy session tokens or clear writing.
 
-Coordinate the restart with Tony at a pause between sends, outside an in-flight
-Send. After the owned server restarts, an open page takes the new in-memory
+Coordinate the restart with the operator and the person using the board.
+Restart at a pause between sends. After the owned server restarts, an open page takes the new in-memory
 session by itself and carries on; it keeps the reader files it loaded until it
 is reloaded. Locally saved unsent writing survives either way; preserve the
 journal and honor the page's unload protection for writing not yet durable. The agent verifies
-process/log state and scoped views through its own profile, without fetching
-Tony's HTML or reloading his page as a probe. The handoff names the exact
+process and log state and reads scoped views through its own profile. Leave the
+operator’s page and session in their browser. The handoff names the exact
 published revision, observed runtime and measured limits. Automatic process
 restart and remote access remain outside this increment.

@@ -117,6 +117,13 @@ class Config(Seat):
         self.assertIn('Conflicting shipping instances', out.stderr)
         self.assertNotIn('Traceback', out.stderr)
 
+    def test_a_different_profile_actor_cannot_supply_the_landing_seat(self):
+        self.settings['seat'] = 'another-seat'
+        self.write_config()
+        out = self.run_kit('config.py', 'cli')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('the landing profile does not bind to the selected seat', out.stderr)
+
     def test_conflicting_deploy_config_refuses_before_landing_reads(self):
         deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
         deploy.write_text(json.dumps({'instance': str(self.root / 'elsewhere')}))
@@ -793,6 +800,39 @@ class NodeSuite(Seat):
         self.assertEqual(command.stdout.count('ran fresh'), 2)
         self.assertIn('--test-concurrency=1', (self.root / 'out' / 'binding.txt').read_text())
         self.assertEqual(len(self.calls.read_text().splitlines()), 8)
+
+    def test_a_runner_restart_reuses_full_results_until_the_node_version_changes(self):
+        trees = self.trees('true')
+        self.watch_node()
+        codex_home = self.root / 'codex-home'
+        shims = codex_home / 'tmp' / 'arg0-macos'
+        first = shims / 'codex-arg0A1B2C3'
+        second = shims / 'codex-arg0D4E5F6'
+        for directory in (first, second):
+            directory.mkdir(parents=True)
+        stable = self.env['PATH']
+        self.env.update(CODEX_HOME=str(codex_home), PATH=str(first) + os.pathsep + stable)
+        before = self.check(*trees)
+        self.assertEqual(before.returncode, 0, before.stdout + before.stderr)
+        self.assertEqual(before.stdout.count('ran fresh'), 2)
+        self.env['PATH'] = str(second) + os.pathsep + stable
+        after = self.check(*trees)
+        self.assertEqual(after.returncode, 0, after.stdout + after.stderr)
+        self.assertEqual(after.stdout.count('reused from head'), 2, after.stdout)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        receipt = (self.root / 'out' / 'binding.txt').read_text()
+        self.assertNotIn(str(second), receipt)
+
+        next_landing = self.check(*reversed(trees))
+        self.assertEqual(next_landing.returncode, 0, next_landing.stdout + next_landing.stderr)
+        self.assertRegex(next_landing.stdout, r'live:.*reused from head .* \(carry\)')
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+
+        self.node_version.write_text('v22.17.2\n')
+        changed = self.check(*trees)
+        self.assertEqual(changed.returncode, 0, changed.stdout + changed.stderr)
+        self.assertEqual(changed.stdout.count('ran fresh'), 2)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run'] * 4)
 
     def test_rebuilds_a_damaged_saved_result(self):
         trees = self.trees('true')

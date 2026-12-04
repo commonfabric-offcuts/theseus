@@ -3,13 +3,13 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
-from aim_next.migrations import MigrationError, migrate
-from aim_next.store import SCHEMA_VERSION
+from aim_next.migrations import MigrationError, STEPS, migrate
+from aim_next.passkey_records import PASSKEY_RECORDS_UP
 import test_store as fixtures
 from tests.migration_fixtures import schema
 
 
-BEFORE = str(int(SCHEMA_VERSION) - 1)
+BEFORE, AFTER = next(step[:2] for step in STEPS if step[2] is PASSKEY_RECORDS_UP)
 TABLES = {"person_passkeys", "person_setup_links", "person_sessions", "person_challenges"}
 
 
@@ -55,13 +55,14 @@ class PasskeyRecordsCase(unittest.TestCase):
 
     def test_upgrade_and_rollback_preserve_every_existing_table_and_discard_pending_links(self):
         self.create_topic()
+        self.move(AFTER)
         fresh_layout = schema(self.path)
         self.move(BEFORE)
         self.sql("INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms) "
                  "VALUES ('agent-a',1,3,'owner',42)")
         before_layout, before = schema(self.path), self.snapshot()
         self.assertFalse(TABLES & before.keys())
-        self.assertEqual(self.move(SCHEMA_VERSION)["from_version"], BEFORE)
+        self.assertEqual(self.move(AFTER)["from_version"], BEFORE)
         self.assertEqual(schema(self.path), fresh_layout)
         after = self.snapshot()
         self.assertEqual({name: after[name] for name in before}, before)
@@ -71,7 +72,7 @@ class PasskeyRecordsCase(unittest.TestCase):
             db.execute("PRAGMA foreign_keys=ON")
             self.link(db)
             self.challenge(db)
-        self.assertEqual(self.move(BEFORE)["from_version"], SCHEMA_VERSION)
+        self.assertEqual(self.move(BEFORE)["from_version"], AFTER)
         self.assertEqual(schema(self.path), before_layout)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
@@ -96,6 +97,7 @@ class PasskeyRecordsCase(unittest.TestCase):
         self.assert_occupied()
 
     def assert_occupied(self):
+        self.move(AFTER)
         before = self.path.read_bytes()
         with self.assertRaises(MigrationError) as refusal:
             self.move(BEFORE)

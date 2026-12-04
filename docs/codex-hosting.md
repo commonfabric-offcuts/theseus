@@ -483,7 +483,8 @@ history leaves the earlier reservation pending.
 `spawn {pid, child}`, `spawn_failed`, `initialized {pid}`, `child_refused
 {pid, reason}`, `auth_failed {pid}`, `resume {thread, status}`,
 `resume_refused`, `resume_settings_refused`, `resume_failed`, `dispatch
-{attempt, outcome, reason, mode, ms}`, `dispatch_abandoned`, `dispatch_late`,
+{attempt, outcome, reason, mode, ms}` (a handed dispatch also includes
+`actor_id`, `thread` and `turn`), `dispatch_abandoned`, `dispatch_late`,
 `settlement_stale`, `steer_refused {attempt, turn_ended}`, `steer_late
 {attempt, thread, turn}`, `compact`, `seen {thread, status}`,
 `turn_end {thread, turn, status, error_code, tokens, cli_calls, rearmed}`,

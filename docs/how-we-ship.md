@@ -63,7 +63,7 @@ working-set model are starting points, selected for the changed action. A warm
 server read does not prove cold loading, unread-backlog behavior or browser
 memory retention. Name which path was checked and retain those limits.
 
-For a browser check that is not straightforward, ask **Tony** with the preview
+For a browser check that is not straightforward, ask the requester with the preview
 URL, short exact steps and expected result. Keep automated checks relevant;
 avoid spending an hour fighting a browser harness. An unanswered or unperformed
 check stays pending and its wait remains in the end-to-end clock.

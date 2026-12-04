@@ -52,7 +52,7 @@ export async function dossierCommandDown705Checks(
         if (device === 'phone') await press(p, device, selector); else await hover(selector);
         await selected(ids.child);
       };
-      const archived = async label => {
+      const archived = async (label, starred = false) => {
         const before = (await changes()).length;
         await key();
         await until(async () => (await changes()).length > before, 'native shortcut sends an existing dossier command');
@@ -61,11 +61,17 @@ export async function dossierCommandDown705Checks(
         assert.equal(sent[0].target.message_id, ids.root, 'message selection resolves its containing dossier');
         assert.equal(sent.length, 1, 'one key act sends exactly one command');
         await until(async () => (await position(ids.root)).below === true, 'Core confirms the dossier below More');
+        if (starred) assert.ok((await position(ids.root)).starred.includes(ids.child), 'archive keeps the reply’s star');
         assert.equal((await position(ids.child)).root_id, ids.root);
         assert.equal((await position(ids.child)).below, true);
         assert.equal((await position(ids.other)).below, false);
         assert.equal((await position(ids.root, 'aim-core')).below, false, 'the move remains personal');
-        await until(() => p.evaluate("document.activeElement?.matches('.stack-more')"), 'focus stays on actual More after the archive redraw');
+        const replica = `.shelf-dossier[data-id="${ids.root}"]`;
+        await until(() => p.evaluate(`(() => {
+          const archived = document.querySelector(${JSON.stringify(replica)});
+          return archived?.getClientRects().length ? document.activeElement === archived
+            : document.activeElement?.matches('.stack-more');
+        })()`), 'focus goes to the archived dossier on the shelf or to More');
         phases.push(label);
         await p.key('z', 4);
         await until(async () => (await position(ids.root)).below === false, 'real Command Z restores the whole dossier');
@@ -90,16 +96,15 @@ export async function dossierCommandDown705Checks(
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'dossier header owns its Return selection');
         await archived('dossier header selection');
 
-        // The existing personal-star hold must stop the same shortcut too.
+        // Archive and stars are independent, including for the shortcut.
         const star = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.child,
           operation_id: prefix + '-star', args: { starred: true } });
         assert.equal(star.status, 'committed');
-        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#messages .reply-stack[data-stack="${ids.root}"] .stack-star`)}))`), 'dossier reads the saved star');
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#messages .reply-stack[data-stack="${ids.root}"] .dossier-reply-star`)}))`), 'dossier reads the saved reply star');
         await centre(p, toggle()); if (device === 'phone') await press(p, device, toggle()); else await hover(toggle());
-        const beforeStar = (await changes()).length; await key();
-        assert.equal((await changes()).length, beforeStar, 'starred dossier does not emit an archive command');
-        assert.equal((await position(ids.root)).below, false);
-        phases.push('star hold negative');
+        await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'starred dossier header owns the selection');
+        await archived('dossier with a starred reply moves to Archive', true);
+        assert.ok((await position(ids.root)).starred.includes(ids.child), 'Undo keeps the reply’s star');
 
         const writing = 'Unsent writing keeps its words and destination.';
         await until(() => p.evaluate("Boolean(document.querySelector('#inline-writing-body')?.getClientRects().length)"), 'new-message writing is present');
