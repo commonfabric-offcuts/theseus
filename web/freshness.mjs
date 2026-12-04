@@ -95,15 +95,10 @@ export async function initialViews({ api, bootstrap, topicId, load }) {
 // nothing in the topic's scope. The baseline is null where it cannot be read,
 // and the page then shows whispers when it next reads the topic.
 const actorScope = bootstrap => ({ kind: 'actor', id: bootstrap.actor });
-function actorPage(answer, bootstrap) {
-  if (!equal(answer?.scope, actorScope(bootstrap)) || !Array.isArray(answer.items) || typeof answer.has_more !== 'boolean') throw diagnostic('The private changes page is malformed.');
-  const end = answer.has_more ? answer.continuation : answer.checkpoint;
-  validateCursor(end, bootstrap, actorScope(bootstrap), answer.has_more ? 'continuation' : 'checkpoint');
-  return answer;
-}
+const actorPage = (answer, bootstrap, input = null) => scopedChangesPage(answer, bootstrap, actorScope(bootstrap), input);
 export async function actorBaseline({ api, bootstrap }) {
   if (!supportsAdmission(bootstrap)) return null;
-  try { return copy(actorPage(checkedView(await api.view('changes', { scope: actorScope(bootstrap), limit: 50 }), bootstrap.instance_id), bootstrap).checkpoint); }
+  try { return copy(actorPage(await api.view('changes', { scope: actorScope(bootstrap), limit: 50 }), bootstrap).checkpoint); }
   catch { return null; }
 }
 
@@ -129,8 +124,10 @@ export class Freshness {
   constructor({ api, bootstrap, topicId, checkpoint, actorCheckpoint = null, read, keys, refresh, binding = () => bootstrap,
     status = () => {}, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
-    live = null }) {
-    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, authorityLost, denied, rebuild, refreshKeys, timers: clock, random, yieldRead, live });
+    live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {},
+    actorRead = () => {}, changeGap = () => {} }) {
+    Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, authorityLost, denied, rebuild,
+      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, actorRead, changeGap });
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
@@ -184,10 +181,11 @@ export class Freshness {
   // whispered since, and an idle page reads one scope a pass, as before.
   async readWhispers(read, current) {
     let input = this.actorCheckpoint;
-    if (!input || this.continuation || this.checkpoint.after_seq <= input.after_seq) return;
+    if (!input || this.continuation || Math.max(this.checkpoint.after_seq, this.actorTarget) <= input.after_seq) return;
     while (input && current()) {
-      const answer = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap);
+      const answer = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
       if (!current()) return;
+      const files = new Map(), fileWorkspaces = new Map();
       for (const item of answer.items) {
         if (item.resource_kind === 'actors' && item.resource_id === this.bootstrap.instance_id && integer(item.version))
           this.invalidate('actors', item.version);
@@ -204,19 +202,26 @@ export class Freshness {
         if (item.resource_kind === 'withdrawal' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('withdrawal:' + item.resource_id, item.version);
         if (item.resource_kind === 'removal' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('removal:' + item.resource_id, item.version);
         if (item.resource_kind === 'edit' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('edit:' + item.resource_id, item.version);
+        if (['edit', 'removal', 'withdrawal'].includes(item.resource_kind)) this.messageChange(item.resource_id, item.seq);
         // The person's private note or saved reply on a message changed, here or on another device (item 127,
         // docs/topic-reading.md): its key names the message, whose card says whether it has them.
         if (item.resource_kind === 'yours' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('yours:' + item.resource_id, item.version);
         if (item.resource_kind === 'dossier_draft' && item.resource_id === this.topicId && integer(item.version))
           this.invalidate('dossier_draft', item.version);
-        if (['file_tags', 'file_carriers'].includes(item.resource_kind) && item.resource_id === this.topicId && integer(item.version)) {
-          this.invalidate('files', item.version);
-        }
+        // The same bounded pair supplies links from messages, including whispers and moved dossiers.
+        if (['file_tags', 'file_carriers', 'whisper', 'dossier_move'].includes(item.resource_kind)) files.set(item.resource_id, item.seq);
+        // A reader can miss file carrier events while outside a workspace.
+        if (item.resource_kind === 'workspace') fileWorkspaces.set(item.resource_id, item.seq);
         // The edit session of one of the person's messages moved: a page editing it learns another device took it.
         if (item.resource_kind === 'edit_session' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('edit_session:' + item.resource_id, item.version);
       }
+      for (const [topic, seq] of files) this.fileChange(topic, seq);
+      for (const [workspace, seq] of fileWorkspaces) this.fileWorkspaceChange(workspace, seq);
       input = answer.has_more ? answer.continuation : null;
-      if (!answer.has_more) this.actorCheckpoint = copy(answer.checkpoint);
+      if (!answer.has_more) {
+        this.actorCheckpoint = copy(answer.checkpoint);
+        this.actorRead(this.actorCheckpoint);
+      }
     }
   }
   async readAt(epoch, name, args) {
@@ -256,6 +261,7 @@ export class Freshness {
     // each waits for the next pass while the others are read, so one that
     // keeps failing never holds the rest up (item 54).
     const failed = new Map();
+    let readingActor = false;
     try {
       while (current() && (this.requested || this.continuation || this.dirty.size)) {
         if (this.requested || this.continuation) {
@@ -267,7 +273,9 @@ export class Freshness {
           // success is independent and failures remain in the dirty map.
           if (answer.has_more) this.continuation = copy(answer.continuation);
           else { this.checkpoint = copy(answer.checkpoint); this.continuation = null; }
+          readingActor = true;
           await this.readWhispers(read, current);
+          readingActor = false;
           await this.yieldRead();
         }
         if (!current()) return;
@@ -296,6 +304,7 @@ export class Freshness {
       if (failure.kind === 'authority') {
         await this.stopAuthority(failure);
       } else if (failure.kind === 'resync') {
+        this.changeGap();
         try {
           const b = await read('bootstrap');
           if (!sameBinding(bindingOf(b), bindingOf(this.bootstrap))) {
@@ -303,9 +312,18 @@ export class Freshness {
           }
           if (!supportsAdmission(b)) { this.stopped = true; this.status({ kind: 'diagnostic', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' }); return; }
           const baseline = changesPage(await read('changes', { scope: { kind: 'topic', id: this.topicId }, limit: 50 }), this.bootstrap, this.topicId);
+          // A topic-only refusal does not erase still-available private
+          // changes, such as edits to messages the page already shows.
+          let actor = this.actorCheckpoint;
+          if (actor && (readingActor || actor.after_seq > baseline.checkpoint.after_seq))
+            actor = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50 }), this.bootstrap).checkpoint;
           await this.rebuild(read, current);
           if (!current()) return;
           this.checkpoint = copy(baseline.checkpoint); this.continuation = null; this.requested = true;
+          if (actor) {
+            this.actorCheckpoint = copy(actor);
+            this.actorRead(this.actorCheckpoint);
+          }
         } catch (resyncError) {
           if (!current()) return;
           const result = readFailure(resyncError);

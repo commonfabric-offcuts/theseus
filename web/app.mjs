@@ -3863,6 +3863,7 @@ function finishEdit(session, state) {
   const p = session.presentation, source = p.source, w = session.writing;
   if (state === 'saved') {
     if (revisionOf(source) < w.result.revision) Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms });
+    shell.messageEdited(session.id);
     freshness?.invalidate('edit:' + session.id, w.result.revision); freshness?.request();
   } else if (state === 'discarded' && revisionOf(source) < w.base.revision) {
     Object.assign(source, { body: w.base.body, revision: w.base.revision });
@@ -3878,8 +3879,6 @@ function finishEdit(session, state) {
 async function messageEdited(key, version, read, current) {
   const id = key.slice(5);
   refreshDossierHeads(id);
-  // The rails beside the page keep a topic's newest messages by its version, which an edit does not move.
-  shell.messageEdited(id);
   const done = await views.refresh(key, version, read, current);
   if (done === false || !current()) return done;
   if (attention?.last?.latest_addressed?.some(row => row?.message?.id === id)) attention.refresh();
@@ -4739,13 +4738,25 @@ async function retrySource() {
   }
 }
 function enableFreshness(checkpoint, actorCheckpoint = null) {
-  if (!checkpoint) { updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' }); return; }
+  if (!checkpoint) {
+    shell.fileChangesGap?.();
+    updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' });
+    return;
+  }
   const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 },
     { key: 'dossier_draft', version: 0 }];
-  freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint, actorCheckpoint,
+  freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint,
+    actorCheckpoint: shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
+    fileChange: (id, seq) => shell.filesChanged(id, seq), messageChange: (id, seq) => shell.messageEdited(id, seq),
+    fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
+    actorRead: cursor => shell.fileChangesRead(cursor),
+    changeGap: () => shell.fileChangesGap(),
     read: operation => registry.cleanup.read(operation), binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
     keys: item => views.keys(item), refreshKeys, status: updateStatus, live,
-    authorityLost: (binding, failure) => registry.parkAuthority(binding, failure.code), denied: checkAvailability,
+    authorityLost: (binding, failure) => {
+      shell.fileChangesGap();
+      return registry.parkAuthority(binding, failure.code);
+    }, denied: checkAvailability,
     rebuild: async (_read, current) => { if (current()) for (const item of refreshKeys()) freshness.invalidate(item.key, item.version, true); },
     refresh: async (key, version, read, current) => {
       if (key === 'actors') { await refreshDirectory(true); return current(); }
@@ -4807,7 +4818,6 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
         return true;
       }
       if (key.startsWith('edit:')) return messageEdited(key, version, read, current);
-      if (key === 'files') { shell.filesChanged(); return true; }
       // The edit session of one of the person's messages moved (docs/message-edit.md): another device may have taken it.
       if (key.startsWith('edit_session:')) { if (messageEdit?.id === key.slice(13)) messageEdit.writing.sessionChanged(version); return true; }
       if (key !== 'neighbors') {
@@ -5828,6 +5838,8 @@ async function initialize() {
   // The rails beside the page read through this run from now on (rails.mjs).
   readyRails(topic.workspace_id, { ...(openingPeopleLink ? { initialRoute: route } : {}),
     topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
+    fileChangesCovered: () => shell.fileChangesCovered(actorCheckpoint),
+    fileChangesTracked: () => Boolean(actorCheckpoint && shell.fileCheckpoint), awaitFileChanges: () => freshness?.request(),
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
       !registry.inline.editors.reply.unavailable,
     readingNavigation: () => releaseTopArrivals(),

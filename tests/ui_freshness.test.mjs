@@ -34,6 +34,91 @@ function fixture(overrides = {}) {
   return { f, calls, paints, states, times, api };
 }
 
+const actorScope = { kind: 'actor', id: bootstrap.actor };
+const actorCursor = seq => cursor(seq, 'checkpoint', { scope: actorScope });
+const actorPage = (seq, items = [], baseline = false) => ({ instance_id: 'i1', scope: actorScope,
+  baseline, items, has_more: false, continuation: null, checkpoint: actorCursor(seq), covered_versions: {},
+});
+
+test('411 actor catch-up applies off-topic file and workspace changes before advancing', async () => {
+  const events = [], { f } = fixture({
+    actorCheckpoint: actorCursor(2), actorTarget: 7,
+    fileChange: (id, seq) => events.push([id, seq]),
+    fileWorkspaceChange: (id, seq) => events.push([id, seq]),
+    messageChange: (id, seq) => events.push([id, seq]),
+    actorRead: checkpoint => events.push(checkpoint.after_seq),
+    api: { view: async (name, args) => {
+      assert.equal(name, 'changes');
+      if (args.scope.kind === 'topic') return page(6);
+      assert.deepEqual(args.cursor, actorCursor(2));
+      return actorPage(10, [
+        { resource_kind: 'file_tags', resource_id: 'other-topic', version: 1, seq: 4 },
+        { resource_kind: 'file_carriers', resource_id: 't1', version: 1, seq: 5 },
+        { resource_kind: 'workspace', resource_id: 'other-workspace', version: 2, seq: 6 },
+        { resource_kind: 'file_carriers', resource_id: 'other-topic', version: 2, seq: 7 },
+        { resource_kind: 'edit', resource_id: 'other-message', version: 2, seq: 8 },
+        { resource_kind: 'whisper', resource_id: 'third-topic', version: 1, seq: 9 },
+        { resource_kind: 'dossier_move', resource_id: 'fourth-topic', version: 1, seq: 10 },
+      ]);
+    } },
+  });
+  await f.request();
+  assert.deepEqual(events, [
+    ['other-message', 8], ['other-topic', 7], ['t1', 5], ['third-topic', 9], ['fourth-topic', 10],
+    ['other-workspace', 6], 10,
+  ]);
+});
+
+test('411 a backwards actor window does not authorize retained reads', async () => {
+  const { f, states } = fixture({
+    actorCheckpoint: actorCursor(5), actorTarget: 8,
+    actorRead: () => assert.fail('an invalid window cannot advance coverage'),
+    api: { view: async (_name, args) => args.scope.kind === 'topic' ? page(8) : actorPage(4) },
+  });
+  await f.request();
+  assert.equal(states[0].code, 'INVALID_FRESHNESS_VIEW');
+  assert.deepEqual(f.actorCheckpoint, actorCursor(5));
+});
+
+test('411 an expired actor checkpoint clears retained reads and replaces both baselines', async () => {
+  const events = [], { f } = fixture({
+    actorCheckpoint: actorCursor(2),
+    changeGap: () => events.push('gap'),
+    actorRead: checkpoint => events.push(checkpoint.after_seq),
+    rebuild: async () => { events.push('rebuild'); },
+    api: { bootstrap: async () => bootstrap, view: async (name, args) => {
+      assert.equal(name, 'changes');
+      if (args.scope.kind === 'topic') return args.cursor ? page(10) : page(10, [], { baseline: true });
+      return args.cursor ? { error: { code: 'RESYNC_REQUIRED' } } : actorPage(10, [], true);
+    } },
+  });
+  await f.request();
+  assert.deepEqual(events, ['gap', 'rebuild', 10]);
+  assert.deepEqual(f.actorCheckpoint, actorCursor(10));
+  await f.request();
+  assert.deepEqual(events, ['gap', 'rebuild', 10]);
+});
+
+test('411 a topic-only cursor refusal keeps pending actor edits readable', async () => {
+  const changes = [], { f, paints } = fixture({
+    actorCheckpoint: actorCursor(2),
+    changeGap: () => changes.push('gap'),
+    messageChange: (id, seq) => changes.push([id, seq]),
+    api: { bootstrap: async () => bootstrap, view: async (_name, args) => {
+      if (args.scope.kind === 'actor') {
+        assert.deepEqual(args.cursor, actorCursor(2));
+        return actorPage(11, [{ resource_kind: 'edit', resource_id: 'earlier-message', version: 2, seq: 7 }]);
+      }
+      if (args.cursor?.after_seq === 0) return { error: { code: 'RESYNC_REQUIRED' } };
+      return page(11, [], { baseline: !args.cursor });
+    } },
+  });
+  await f.request();
+  await f.request();
+  assert.deepEqual(changes, ['gap', ['earlier-message', 7]]);
+  assert.deepEqual(paints, [{ key: 'edit:earlier-message', version: 2 }]);
+});
+
 test('read class is explicit only on view/bootstrap; commands keep their own lane', async () => {
   const seen = [], api = new Api('token', async (url, options) => { seen.push({ url, options }); return new Response('{}'); });
   await api.view('changes', {}, { readClass: 'background' }); await api.bootstrap({ readClass: 'background' });

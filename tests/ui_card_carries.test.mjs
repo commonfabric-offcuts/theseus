@@ -84,9 +84,14 @@ test('an actor-scope "yours" change names its message for the page; a draft\'s o
   const cursor = (after_seq, scope) => ({ v: 1, kind: 'checkpoint', instance_id: INSTANCE, actor_id: 'tony', authority_id: 'a', authority_epoch: 'e', scope, after_seq });
   const actor = { kind: 'actor', id: 'tony' };
   const f = new Freshness({ api: {}, bootstrap, topicId: 't1', checkpoint: cursor(10, { kind: 'topic', id: 't1' }), actorCheckpoint: cursor(5, actor), read: () => {}, keys: () => [], refresh: async () => true });
-  const answer = { instance_id: INSTANCE, scope: actor, has_more: false, continuation: null, checkpoint: cursor(10, actor), items: [
+  const answer = { instance_id: INSTANCE, scope: actor, baseline: false, has_more: false, continuation: null,
+    covered_versions: {}, checkpoint: cursor(10, actor), items: [
     { seq: 6, resource_kind: 'draft', resource_id: 'd1', version: 2 }, { seq: 7, resource_kind: 'yours', resource_id: 'm1', version: 3 },
-    { seq: 8, resource_kind: 'note', resource_id: 'n1', version: 1 }, { seq: 9, resource_kind: 'yours', resource_id: null, version: 4 }] };
+    { seq: 8, resource_kind: 'note', resource_id: 'n1', version: 1 }] };
+  const malformed = { ...answer, items: [...answer.items, { seq: 9, resource_kind: 'yours', resource_id: null, version: 4 }] };
+  await assert.rejects(f.readWhispers(async () => malformed, () => true), { code: 'INVALID_FRESHNESS_VIEW' });
+  assert.equal(f.actorCheckpoint.after_seq, 5, 'a malformed actor change does not advance the cursor');
+  assert.equal(f.dirty.size, 0);
   await f.readWhispers(async () => answer, () => true);
   assert.deepEqual([...f.dirty.keys()], ['yours:m1']);
   assert.equal(f.dirty.get('yours:m1').version, 3);
