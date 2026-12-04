@@ -27,6 +27,7 @@ function model(s=source) {
  list.ownerDocument=document;document.defaultView=win;
  const Observer=class {constructor(cb){this.cb=cb;this.observed=new Set();this.disconnected=false;observers.push(this)}observe(n){this.observed.add(n)}unobserve(n){this.observed.delete(n)}disconnect(){this.observed.clear();this.disconnected=true}takeRecords(){return []}};
  const context=vm.createContext({windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,restorePendingSendPlace:()=>assert.fail('canonical reading fixture has no local submission'),window:win,document,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,entries:()=>nodes,drawn:(l,id)=>nodes.some(n=>n.dataset.id===id&&!n.hidden),typingField:()=>false,views:{messages:new Map()},bootstrap:{actor:'viewer'},messageEntries:new Map(),topic:{id:'isolated-topic'},stackState:()=>({stacks:[]}),cardIn:e=>e,reveal:()=>{},button:(text,activate)=>({activate,style:{},setAttribute:()=>{}}),$:id=>({messages:list,main,'new-message-sheet':home})[id],opened:e=>e,ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++serial,f);return serial},cancelAnimationFrame:id=>frames.delete(id)});
+ context.revisionOf=item=>item.revision??1;
  vm.runInContext(cut(s)+`;globalThis.api785={captureListAnchor,recordListArrivals,restoreListAnchor,keepListAnchor,watchListAnchor,rememberListAnchor,paintNewAbove,offers:newAbove,pill:()=>newAboveButton,stop:()=>anchorWatch.stop(),settle:(records=[])=>anchorWatch.mutations.cb(records),act:()=>[...[]],state:()=>({anchorActing,anchorDepth,anchorHold})};`,context);
  // Real model arrivals populate the same accepted-record and entry maps used
  // by the product repaint producer. A test-only ownership token grants nothing.
@@ -34,7 +35,7 @@ function model(s=source) {
  return {context,api:context.api785,win,nodes,list,main,document,scrolls,observers,listeners,frames,node,
   record:(saved,height)=>{const e=insertArrival(height);context.api785.recordListArrivals(saved);return e;},
   arrive:height=>{let entry;context.api785.keepListAnchor(()=>{entry=insertArrival(height)});return entry;},
-  dispatch:(target,kind)=>{for(const f of events.get(target+':'+kind)??[])f();},flush:()=>{const pending=[...frames.values()];frames.clear();for(const f of pending)f();}};
+  dispatch:(target,kind,event)=>{for(const f of events.get(target+':'+kind)??[])f(event);},flush:()=>{const pending=[...frames.values()];frames.clear();for(const f of pending)f();}};
 }
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
@@ -96,7 +97,7 @@ test('1247 full capture eviction arrival restore retires every detached hold ref
 test('item 785 applied source mutants are caught and byte restored with restored controls',()=>{
  const dir=mkdtempSync(join(tmpdir(),'reading785-local-')),path=join(dir,'app.mjs'),history=[];
  try {for(const [name,old,replacement,control] of [
-  ['no-hold','function restoreListAnchor(saved) {','function restoreListAnchor(saved) { return;',holdControl],
+  ['no-hold','function restoreListAnchor(saved, { painted = false } = {}) {','function restoreListAnchor(saved, { painted = false } = {}) { return;',holdControl],
   ['wrong-direction',"const delta = holdRoom(list, hold,", "const delta = -holdRoom(list, hold,",holdControl],
   ['More-landing','const landed = control && last ? loadedAfter(list, present, last) : null;','const landed = null;',moreControl],
   ['leaked-resize','mutations.disconnect(); sizes.disconnect();','mutations.disconnect();',s=>{const m=model(s);m.api.watchListAnchor();m.api.stop();assert.ok(m.observers.every(o=>o.disconnected),'both observers disconnected')}],
@@ -322,11 +323,45 @@ function pageScrollControl785(s=source) {
 }
 test('item 785 recorded arrival owns its own height above reading',()=>{const {m}=recordedArrivalControl785();m.api.stop();});
 test('item 785 page-made scrolls stick after arrival restoration',()=>pageScrollControl785());
+test('413 focus and a second arrival preserve the first arrival’s late layout hold',()=>{
+ const {m,held,arrival}=recordedArrivalControl785(),top=held.getBoundingClientRect().top;
+ m.dispatch('document','keydown');m.document.activeElement=m.nodes[2];m.dispatch('document','focusin');
+ m.api.keepListAnchor(()=>{m.record(m.api.captureListAnchor(),55);},null,{incoming:true});
+ m.flush();assert.equal(held.getBoundingClientRect().top,top);
+ arrival.h+=20;
+ for(const n of m.nodes.slice(m.nodes.indexOf(arrival)+1)) n.y+=20;
+ m.api.settle([{type:'attributes',attributeName:'style',target:arrival}]);
+ assert.equal(held.getBoundingClientRect().top,top);
+ m.api.stop();
+});
+test('413 a refresh before the resize observer still settles attributable image growth',()=>{
+ const {m,held,arrival}=recordedArrivalControl785(),top=held.getBoundingClientRect().top;
+ const id=arrival.dataset.id;m.context.views.messages.set(id,{...m.context.views.messages.get(id)});
+ arrival.h+=20;
+ for(const node of m.nodes.slice(m.nodes.indexOf(arrival)+1)) node.y+=20;
+ m.api.keepListAnchor(()=>{},null,{incoming:true});
+ assert.equal(held.getBoundingClientRect().top,top);
+ m.api.stop();
+});
+for (const action of ['none','wheel','nested scroll','landing']) test('413 a later gap retries an end clamp only for the same reading place ('+action+')',()=>{
+ const m=model(),held=m.nodes[0],top=held.getBoundingClientRect().top;
+ let end=350;
+ m.win.scrollBy=({top})=>{m.win.scrollY=Math.min(end,m.win.scrollY+top);};
+ m.api.watchListAnchor();
+ m.api.keepListAnchor(()=>{m.record(m.api.captureListAnchor(),80);},null,{incoming:true});
+ assert.equal(m.win.scrollY,350);assert.equal(held.getBoundingClientRect().top,top+30);
+ if(action==='wheel'){m.dispatch('document','wheel');m.win.scrollY=340;m.dispatch('window','scroll');m.flush();}
+ if(action==='nested scroll')m.dispatch('main','scroll',{target:held});
+ if(action==='landing')m.api.rememberListAnchor(true);
+ end=650;m.api.keepListAnchor(()=>{});
+ assert.equal(m.win.scrollY,action==='none'?380:action==='wheel'?340:350);
+ m.api.stop();
+});
 test('item 785 causal model faults apply, fail and byte restore all three controls',()=>{
  const dir=mkdtempSync(join(tmpdir(),'reading785-causal-')),path=join(dir,'app.mjs');
  const variants=[
   ['unrelated-layout','  const settle = () => {','  const unrelated = captureListAnchor(); const settle = () => { restoreListAnchor(unrelated);',s=>{const m=unrelatedLayoutControl785(s);m.api.stop();}],
-  ['page-scroll','if (anchorHold?.y !== window.scrollY || event?.target && event.target !== document && event.target !== window) anchorHold = null;','if (anchorHold) { anchorHold.y = window.scrollY; restoreListAnchor(anchorHold); }',pageScrollControl785],
+  ['page-scroll','if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;','if (anchorHold) { anchorHold.y = window.scrollY; restoreListAnchor(anchorHold); }',pageScrollControl785],
   ['recorded-arrival','function recordListArrivals(saved, revised = []) {','function recordListArrivals(saved, revised = []) { return;',s=>{const {m}=recordedArrivalControl785(s);m.api.stop();}],
  ];
  try{for(const [name,target,replacement,control] of variants){assert.equal(source.split(target).length,2,'unique causal fault target');const changed=source.replace(target,replacement);writeFileSync(path,changed);assert.notEqual(sha(readFileSync(path)),sha(source));assert.ok(readFileSync(path,'utf8').includes(replacement));assert.throws(()=>control(readFileSync(path,'utf8')),{name:'AssertionError'},name+' control catches real product fault');writeFileSync(path,source);assert.equal(sha(readFileSync(path)),sha(source));control(readFileSync(path,'utf8'));console.log(JSON.stringify({causalArrival785:{name,applied:sha(changed),caught:true,restored:sha(source),control:true}}));}}finally{rmSync(dir,{recursive:true,force:true});}

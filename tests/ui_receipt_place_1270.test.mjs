@@ -81,7 +81,7 @@ function appFixture(t) {
   const c=vm.createContext({...pending,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
     getComputedStyle:()=>({getPropertyValue:()=>0}),$:id=>elements[id],registry,views,topic:{id:'t'},bootstrap:{actor_kind:'human'},
     retired:false,topicUnavailable:false,authorityReviewPending:()=>false,inline:null,anchorActing:false,listActAnchor:null,
-    roomy:null,anchorHold:null,savedDossierHold:null,restoredSendViews:new WeakSet(),messageEntries:map,displayActor:id=>id,displayRules:()=>[],
+    roomy:null,anchorHold:null,listEndHold:null,savedDossierHold:null,restoredSendViews:new WeakSet(),messageEntries:map,displayActor:id=>id,displayRules:()=>[],
     feedMessages:()=>views.messages,pendingSendTarget:()=>null,drawn:()=>true,entries:()=>[canonical],
     typingField:n=>/^(INPUT|TEXTAREA|SELECT)$/.test(n?.tagName),cardIn:n=>n,stackState:()=>({stacks:[]}),
     actedListCard:()=>null,loadedAfter:()=>null,retainArrivalAnchor:()=>{},releaseTopArrivals:()=>{},
@@ -94,15 +94,15 @@ function appFixture(t) {
   const card=rect(f.card()),picture=f.doc.createElement('img');picture.className='image-thumb';picture.src='blob:decoded-A';picture.naturalWidth=48;
   return {...f,main,win,scrolls,card,canonical,home,rect,c,call,map,views,picture};
 }
-for(const focus of ['card','link','outside'])test('1270 background list restoration keeps visible pending '+focus,t=>{
+for(const focus of ['card','link','outside'])test('413 background list restoration preserves reading and pending '+focus,t=>{
   const f=appFixture(t);
   const owner=focus==='card'?f.card:focus==='link'?f.card.querySelector('a'):f.doc.createElement('button');
   if(focus==='outside')f.main.append(owner);owner.focus();
-  const before=f.card.getBoundingClientRect().top;
+  const anchor=focus==='link'?f.card:f.canonical,before=anchor.getBoundingClientRect().top;
   // A canonical neighbor moves during an unrelated real list paint. Its
   // geometry is deliberately independent of the local submission's.
   f.call('keepListAnchor',()=>{f.canonical.docTop+=100;});
-  assert.equal(f.card.getBoundingClientRect().top,before);
+  assert.equal(anchor.getBoundingClientRect().top,before);
   assert.equal(f.doc.activeElement,owner);
 });
 for(const kind of ['textarea','input','select','contenteditable','selection'])test('1270 later '+kind+' retains its list owner',t=>{
@@ -165,10 +165,18 @@ test('1270 selected text acquired elsewhere during status paint retains its owne
   confirm(f);f.call('paintSubmittedWriting');assert.deepEqual(f.scrolls,[]);assert.equal(selection.anchorNode,text);
 });
 test('1270 nested ordinary list paint grants one pending restoration owner',t=>{
-  const f=appFixture(t);f.card.focus();const before=f.card.getBoundingClientRect().top,original=f.c.restorePendingSendPlace;let restores=0;
+  const f=appFixture(t);f.card.querySelector('a').focus();const before=f.card.getBoundingClientRect().top,original=f.c.restorePendingSendPlace;let restores=0;
   f.c.restorePendingSendPlace=(...args)=>{restores++;return original(...args);};
   f.call('keepListAnchor',()=>f.call('keepListAnchor',()=>{f.canonical.docTop+=100;}));
   assert.equal(f.card.getBoundingClientRect().top,before);assert.equal(restores,1);
+});
+test('413 status paint inside a list hold cannot compensate the pending card a second time',t=>{
+  const f=appFixture(t);f.card.querySelector('a').focus();
+  const check=f.card.querySelector('.pending-send-check');let hidden=check.hidden;
+  Object.defineProperty(check,'hidden',{get:()=>hidden,set:value=>{if(hidden&&!value)f.card.docTop+=49;hidden=value;}});
+  confirm(f);f.c.anchorDepth=1;f.call('paintSubmittedWriting');
+  assert.deepEqual(f.scrolls,[]);
+  assert.equal(f.doc.activeElement,f.card.querySelector('a'));
 });
 test('1270 changed access epoch during status paint refuses old pending restoration',t=>{
   const f=appFixture(t);f.card.focus();const check=f.card.querySelector('.pending-send-check');let hidden=check.hidden;

@@ -5,6 +5,7 @@ import { paintReplyLine } from './replies.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintCardImages, dropCardImages } from './card-images.mjs';
 import { samePin } from './upload-state.mjs';
+import { cardIn } from './fold.mjs';
 
 const retained = new WeakMap(), adopted = new WeakSet();
 const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map()); return retained.get(host); };
@@ -13,9 +14,14 @@ const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map())
 // this local card, hold that one card through its canonical stack placement.
 export function keepPendingSendPlace(host, paint, { current = () => true,
   top = node => node.getBoundingClientRect().top,
+  keepPageAnchor = false,
   restore = null,
   scroll = delta => host.ownerDocument.defaultView.scrollBy({ top: delta, behavior: 'instant' }) } = {}) {
   const doc = host.ownerDocument, active = doc.activeElement;
+  // During a feed repaint automatic focus belongs to the submission, but
+  // the reading position stays with the page. A pending control can own it
+  // while its card still represents the local submission.
+  const holdsPlace = node => !keepPageAnchor || node.dataset.pendingSend && node !== active && node.contains(active);
   const selectionOutside = node => {
     const selected = doc.getSelection?.();
     return selected?.isCollapsed === false &&
@@ -26,30 +32,31 @@ export function keepPendingSendPlace(host, paint, { current = () => true,
   // owner, rather than post-move focus, decides whether the hold still applies.
   let held = card && host.contains(card) && current() && !selectionOutside(card) ? card : null;
   let before = held ? top(held) : null;
+  const edge = doc.defaultView.innerHeight ?? Infinity;
+  if (held && (before >= edge || before < 0 && held.getBoundingClientRect().bottom <= 0)) before = null;
   // An outside button may keep focus while a visible submitted card moves.
   // Active writing/selection elsewhere keeps the existing list hold instead.
   const writing = /^(INPUT|TEXTAREA|SELECT)$/.test(active?.tagName) || active?.isContentEditable;
   if (!held && current() && !writing && doc.getSelection?.()?.isCollapsed !== false) {
-    const edge = doc.defaultView.innerHeight ?? Infinity;
     for (const candidate of host.querySelectorAll('[data-pending-send]')) {
       const value = top(candidate);
       if (candidate.getClientRects().length && value >= 0 && value < edge) { held = candidate; before = value; break; }
     }
   }
+  if (held && !holdsPlace(held)) before = null;
   const result = paint();
-  const after = held?.isConnected ? held : result?.pendingReplacement;
   const focused = doc.activeElement;
   const lost = !focused || focused === doc.body;
-  if (held && after?.isConnected && current() && !selectionOutside(after) && (lost || focused === active || after === focused || after.contains(focused))) {
+  if (held?.isConnected && current() && !selectionOutside(held) && (lost || focused === active || held === focused || held.contains(focused))) {
     if (lost && card === held) {
-      const same = active?.isConnected && after.contains(active) ? active : after;
+      const same = active?.isConnected && held.contains(active) ? active : held;
       same.focus({ preventScroll: true });
     }
-    const delta = top(after) - before;
     // The restore owner also settles temporary room. An inner list hold can
     // make the measured delta zero while leaving that room installed.
+    const delta = before === null || !holdsPlace(held) ? NaN : top(held) - before;
     if (Number.isFinite(delta)) {
-      if (restore) restore(after, before);
+      if (restore) restore(held, before);
       else if (delta !== 0) scroll(delta);
     }
   }
@@ -190,17 +197,17 @@ export function adoptPendingSend(host, editors, message, { topicId, authority = 
   return null;
 }
 
-// A Live page can beat the send receipt. Once the exact receipt arrives,
-// retain the already-bound canonical card at the local card's position.
+// A Live page can beat the send receipt. The canonical card already has a
+// position in the stack. Retire the duplicate without moving that card.
 export function reconcilePlacedSend(host, editors, message, canonical, options) {
   if (!canonical || !host.contains(canonical) || canonical.dataset.id !== message?.id) return null;
   const adopted = adoptPendingSend(host, editors, message, options);
   if (!adopted || canonical === adopted.card) return null;
-  const { card, refocus, active } = adopted, parent = card.parentElement;
-  parent.insertBefore(canonical, card); dropCardImages(card); card.remove();
+  const { card, refocus, active } = adopted;
+  dropCardImages(card); card.remove();
   if (refocus) {
-    const sameLink = active?.tagName === 'A' ? [...canonical.querySelectorAll('a')].find(link => link.href === active.href) : null;
-    (sameLink ?? canonical).focus({ preventScroll: true });
+    const target = cardIn(canonical);
+    const sameLink = active?.tagName === 'A' ? [...target.querySelectorAll('a')].find(link => link.href === active.href) : null;
+    (sameLink ?? target).focus({ preventScroll: true });
   }
-  return { pendingReplacement: canonical };
 }

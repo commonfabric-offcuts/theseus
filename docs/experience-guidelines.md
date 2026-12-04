@@ -256,6 +256,16 @@ words themselves when the lines wrap anew. Loading older messages shows them
 where they were asked for. The New line fading or moving never leaves the
 page shorter under what is being read.
 
+A reply already shown whole on screen as the newest in a closed dossier stays whole
+when a newer reply comes in. Using that dossier’s chevron or leaving the
+topic clears this hold. If an arriving card above the reading position
+grows later, the reading position holds until the reader scrolls.
+
+Send lets the pending or sent card receive focus without scrolling to it.
+**Show sent reply** takes the reader to the sent card when it is offered.
+`tests/steady_send_413_native.mjs` checks arrival and Send geometry at
+390 and 1280 pixels in Chromium and WebKit.
+
 - `tests/reader_compose_native.mjs` (`native-compose`): "quoting keeps your
   place: the quoted passage stays where it was on screen, …" and "quoting from
   a passage taller than what shows keeps the words quoted where they were, …",

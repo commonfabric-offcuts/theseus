@@ -32,13 +32,15 @@ export function replyNeedsWide(field, draft, win = window) {
 // Independent DOM adapters, one per message. All durable writing, uploads,
 // uncertain sends and recovery still belong to the page's EditorRegistry.
 export class CardReplies {
-  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount }) {
+  constructor({ template, registry, topic, callbacks, offer, discover, say, changed = () => {}, mount, holdSend }) {
     Object.assign(this, { template: template.cloneNode(true), registry, topic, callbacks, offer, discover, say, changed });
     if (mount) this.mount = mount;
+    if (holdSend) this.holdSend = holdSend;
     this.rows = new Map(); this.closed = new Set(); this.loads = new Map(); this.queue = new Map(); this.loading = 0;
     this.readerHandoffs = new WeakMap();
   }
   mount(paint) { return paint(); }
+  holdSend(paint) { return paint(); }
   surface(p) { return this.rows.get(p?.source?.source_ref?.id)?.ui; }
   retire(id) {
     this.loads.delete(id); this.queue.delete(id);
@@ -90,7 +92,7 @@ export class CardReplies {
             pending: (p, editor, item) => {
               if (this.callbacks.pending?.(p, editor, item) !== true) return false;
               const current = this.rows.get(id);
-              if (current?.p === p && !holdsWriting(editor.draft)) this.hide(id, current, { focus: false });
+              if (current?.p === p && !holdsWriting(editor.draft)) this.holdSend(() => this.hide(id, current, { focus: false }));
               return true;
             }, sent: (p, result) => this.sent(id, p, result) }, { root, prefix, cardReply: true });
           const preview = card.querySelector(':scope > .message-preview');
@@ -203,7 +205,8 @@ export class CardReplies {
       this.readerHandoffs.delete(item);
       if (this.rows.get(id) !== row || row.ui.opening !== opening ||
           editor.localVersion !== localVersion || editor.clientCycleId !== clientCycleId) return;
-      this.captureEmpty(id)?.();
+      const close = this.captureEmpty(id);
+      if (close) this.holdSend(close);
     };
     this.readerHandoffs.set(item, () => { published = true; finish(); });
     return handed => {
@@ -219,7 +222,7 @@ export class CardReplies {
     const id = p?.source?.source_ref?.id, row = this.rows.get(id);
     if (!p?.fromCardReply || !row || row.p.editors.reply !== p.editors.reply || !current()) return;
     const opening = row.ui.opening, editor = p.editors.reply, version = editor.localVersion, cycle = editor.clientCycleId;
-    if (!await this.registry.close(p)) return;
+    if (!await this.registry.close(p, { current })) return;
     // Close keeps the shared writing before releasing the Reader. A newer
     // opening, edit or navigation during that await keeps its ownership.
     if (this.rows.get(id) !== row || row.ui.opening !== opening || editor.localVersion !== version ||
@@ -233,10 +236,10 @@ export class CardReplies {
     // The session has already persisted publication and its empty successor.
     // Hide synchronously: no close/save await may swallow a later opening.
     const doc = row.ui.root.ownerDocument, focused = row.ui.root.contains(doc.activeElement) || Boolean(returnedFocus && doc.activeElement === returnedFocus), opening = row.ui.opening;
-    this.hide(id, row, { focus: false });
+    this.holdSend(() => this.hide(id, row, { focus: false }));
     if (focused) return this.callbacks.sent?.(result, () => row.ui.opening === opening && p.hidden &&
       !this.registry.current && !this.registry.pendingOpen && !holdsWriting(p.editors.reply.draft) &&
-      (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === returnedFocus || row.ui.root.contains(doc.activeElement)));
+      (!doc.activeElement || doc.activeElement === doc.body || doc.activeElement === returnedFocus || row.ui.root.contains(doc.activeElement)), row.card);
   }
   sharedSent(p) {
     const id = p?.source?.source_ref?.id, row = this.rows.get(id), editor = p?.editors.reply;

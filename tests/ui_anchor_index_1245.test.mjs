@@ -5,8 +5,8 @@ import { renderer799 } from './fixtures/renderer799.mjs';
 import { arrangeStacks, stackState, drawn } from '../web/reply-stacks.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
 const between=(a,b)=>{const at=source.indexOf(a),end=source.indexOf(b,at);assert.ok(at>=0&&end>at);return source.slice(at,end);};
-const capture=between('function captureListAnchor()', '// Called only around a product repaint');
-const restore=between('function restoreListAnchor(saved)', 'function rememberListAnchor(');
+const capture=between('function captureListAnchor(', '// Called only around a product repaint');
+const restore=between('function restoreListAnchor(', 'function rememberListAnchor(');
 const room=between('function holdRoom(', 'function inView(');
 const record=between('function recordListArrivals(', '// Record geometry in document coordinates');
 // Actual capture/restore/holdRoom and arrival classifier. Selection is an

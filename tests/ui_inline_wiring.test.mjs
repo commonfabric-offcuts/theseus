@@ -3670,7 +3670,7 @@ test('pressing the older-below line while the page may not read stops at once an
 
 test('during a visit the New line holds as the person reads, fades once nothing above it is unread, moves to show more, and only Mark read places it afresh, the card being read held still', async () => {
   const scrolls = [];
-  const f = fixture(undefined, { window: { addEventListener() {}, scrollBy: (x, y) => { const delta = typeof x === 'object' ? x.top : y; if (delta) scrolls.push(delta); }, matchMedia: () => ({ matches: false, addEventListener() {} }) }, innerHeight: 800 });
+  const f = fixture(undefined, { window: { scrollY: 0, addEventListener() {}, scrollBy: (x, y) => { const delta = typeof x === 'object' ? x.top : y; if (delta) scrolls.push(delta); }, matchMedia: () => ({ matches: false, addEventListener() {} }) }, innerHeight: 800 });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   const live = stream(); f.useLive(live);
@@ -3691,6 +3691,7 @@ test('during a visit the New line holds as the person reads, fades once nothing 
   assert.equal(order(), '26 25 24 23 22 new 21 20', 'placed from the server when the topic opens');
   // The person is reading #21, just below the line; #22 and #23 were read on screen.
   listTop = -500;
+  f.runObservation('window.scrollY = 500');
   const reads = [], view = f.api.view;
   let answer = { oldest_unread: { seq: 24, id: 'm24' }, commit_seq: 7 };
   f.api.view = async (name, args) => { if (name === 'topic_unread') { reads.push(args); return { instance_id: 'fixture', topic_id: 't1', ...answer }; } return view(name, args); };
@@ -8954,8 +8955,9 @@ for (const canonicalFirst of [false,true]) for (const focused of [false,true,'bu
     assert.equal(canonical.parentElement,folder.querySelector(':scope > .stack-replies'));
     assert.equal(f.get('messages').querySelector('[data-pending-send]'),null);
     assert.equal(entries(f.get('messages')).filter(entry=>entry.dataset.id===message.id).length,1);
-    if(focused===true){assert.equal(f.document.activeElement===canonical||canonical.contains(f.document.activeElement),true);if(!canonicalFirst){assert.ok(blurred);assert.equal(canonical,local);assert.equal(canonical.querySelector('a'),link);assert.equal(canonical.getBoundingClientRect().top,80,'composed adoption restores the captured screen place despite BODY blur');}}
-    else {assert.equal(f.document.activeElement,outside,'confirmation must preserve outside focus');if(focused==='button'&&!canonicalFirst)assert.equal(canonical.getBoundingClientRect().top,80,'a visible pending card holds place with outside button focus');}
+    if(focused===true){assert.equal(f.document.activeElement===canonical||canonical.contains(f.document.activeElement),true);if(!canonicalFirst){assert.ok(blurred);assert.equal(canonical,local);assert.equal(canonical.querySelector('a'),link);}}
+    else assert.equal(f.document.activeElement,outside,'confirmation must preserve outside focus');
+    assert.equal(f.runObservation('window.scrollY'),2000,'adoption keeps the viewport at its reading position when the pending card moves');
   } finally {proto.insertBefore=insert;}
 });
 

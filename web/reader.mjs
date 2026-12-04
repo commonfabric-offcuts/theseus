@@ -1443,7 +1443,7 @@ export class Reader {
         stay: early || returnToCard || stay,
         ...(typeof archive === 'boolean' ? { replyArchiveConfirmed: archive } : {}),
       });
-      if (this.editor === editor && editor.draft !== draft) { this.drawEditor(); this.field.focus(); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
+      if (this.editor === editor && editor.draft !== draft) { this.drawEditor(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, notice = this.noticeVersion;
       // An ordinary send can hand off to its retained pending card after
       // local keeping. Explicit stay and surfaces without that owner keep
@@ -1454,12 +1454,16 @@ export class Reader {
         !this.imagePicker && !this.images?.open && !this.compose.panel && !this.naming.sheet.open &&
         this.noticeVersion === notice;
       const current = () => owns() && this.admits(editor, presentation);
+      const doc = this.dialog?.ownerDocument, focused = doc?.activeElement;
+      const returning = (shown = true) => owns(shown) && (!shown || !doc ||
+        doc.activeElement === focused && doc.getSelection?.()?.isCollapsed !== false);
       const item = editor.submissions.find(item => item.status === 'preparing' && !item.detached);
       let handed = false;
-      try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, owns); }
+      try { handed = early && item && await this.callbacks.pending(presentation, editor, item, current, returning); }
       catch (error) { this.callbacks.error?.(error); }
       const result = await publication;
-      if (!handed && !early && returnToCard && result?.status === 'confirmed' && current()) await this.callbacks.sent?.(presentation, result, current);
+      if (!handed && returnToCard && result?.status === 'confirmed' && !result.detached &&
+          this.admits(editor, presentation) && returning()) await this.callbacks.sent?.(presentation, result, returning);
     } catch (error) { this.callbacks.error?.(error); }
   }
 
