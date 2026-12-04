@@ -101,10 +101,15 @@ export function touchSwipe(surface, prepare, accepts = () => true) {
     if (act) finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act.drag };
   }, { passive: true });
   surface.addEventListener('touchmove', event => {
-    if (!finger?.drag) return;
+    if (!finger?.drag || finger.previewStopped) return;
     const touch = [...event.touches].find(each => each.identifier === finger.id);
     const across = event.touches.length === 1 ? sidewaysMotion(finger, touch) : null;
-    if (across === null) { endDrag(finger); return; }
+    if (across === null) {
+      // Withdraw the visual preview now, but report the outcome on release.
+      finger.previewStopped = true;
+      finger.drag.stopPreview?.();
+      return;
+    }
     const moving = accepts(across) && Math.abs(across) > Math.abs(touch.clientY - finger.y);
     finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS);
   }, { passive: true });
