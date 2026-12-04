@@ -1,9 +1,14 @@
 # A dossier below More (355)
 
-Swiping a dossier's header/chrome, or its last visible message, to the right
-puts the whole dossier below More messages for this reader. Swiping another
-message uses the existing personal fold. The menu offers Move below More and
-Bring back; Command-Z reverses the act. More works even with no older page.
+Swipe right on a dossier title to put the whole dossier below More messages
+for you. On a laptop, a two-finger trackpad swipe archives as it passes 80
+pixels across. On a phone, swipe the title at least 80 pixels to the right
+and lift. Rows in Open dossiers swipe right too, on either device. A kept
+row only flashes.
+Swiping a message itself uses the personal fold. The menu offers Archive
+and Bring back. In a topic, the Archive action for a starred dossier is
+named Keep in Open dossiers. Command-Z reverses the act. More works even
+with no older page.
 The Reader offers the same act as an archive button beside the message's star,
 labelled with the count of the messages that move with it, the page's one stack
 of the dossier, its first message loaded or not, and any older message of it
@@ -18,12 +23,14 @@ never change. Links, search and Waiting can reveal a message without removing
 the choice. Explicit Bring back clears it. A star changes where the archived
 dossier is listed while preserving the archive boundary.
 
-Command–Down Arrow in a topic feed or Conversation moves the selected dossier
-below More (705); a selected message moves its containing dossier. The selection
-is Return's pointer, keyboard or last-touch selection. Writing, open menus,
-other controls and the Reader keep their keys; nothing selected does nothing.
-It uses the same star hold, personal act, More focus and Command-Z Undo. Move
-its stack down remains available in ⋯ for reordering, without this shortcut.
+Command–Right Arrow archives a dossier from its chevron, a message card
+or a folded message row in a topic feed or Conversation. With a reply
+picked, it archives its containing dossier.
+Writing, open menus, other controls and the Reader keep their keys.
+Command-Z undoes the last action from the feed or rail, including Archive,
+Trash or a move.
+Command–Down Arrow moves the dossier down in the reader’s order, as
+“Move its stack down” in ⋯ does.
 
 ## Core
 
