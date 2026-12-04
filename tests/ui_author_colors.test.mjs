@@ -155,7 +155,15 @@ test('Fable keeps the green it has on the live app, in light and in dark', () =>
 test('an agent\'s card is colored across its whole face, never by an edge or bar', () => {
   const rules = [...css.matchAll(/[^{}]*agent[^{}]*\{[^{}]*\}/g)].map(m => m[0]);
   assert.ok(rules.length > AGENT_PALETTE.length * 2);
-  for (const rule of rules) assert.doesNotMatch(rule, /border-left|border-inline-start|inset|::before|::after|border-color|border-width|outline/, rule);
+  const attributionPill = ':is(.agent-card,.person-card) .message-author .delegated-for';
+  for (const rule of rules) {
+    if (rule.trimStart().startsWith(attributionPill + '{')) {
+      // This border belongs to the name pill, not the edge of the card.
+      assert.match(rule, /\{background:var\(--agent-tag\);border-color:transparent\}/);
+      continue;
+    }
+    assert.doesNotMatch(rule, /border-left|border-inline-start|inset|::before|::after|border-color|border-width|outline/, rule);
+  }
 });
 
 // The picker (warp, item 91b): every swatch and Default wore the same heavy

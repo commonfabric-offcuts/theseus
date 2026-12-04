@@ -5,13 +5,21 @@ import { creditedActor, delegationLabel, messageWriter } from '../web/message-at
 import { WorkThroughPage } from '../web/work-through.mjs';
 import { StationTools } from '../web/work-through-tools.mjs';
 
-test('a delegated message has the writer’s color and credits the principal separately', () => {
+test('a delegated message uses the principal’s color and names the writer separately', () => {
   const native = { author_id: 'tony', author_kind: 'human' };
   const delegated = { ...native, writer_id: 'tony-hands' };
-  const color = id => id === 'tony-hands' ? 'blue' : 'green';
-  assert.equal(cardClass(delegated, 'tony', color), 'message-card agent-card agent-blue');
-  assert.equal(paneClass({ source_ref: { kind: 'message' }, author: 'tony', writer_id: 'tony-hands' }, 'tony', color),
-    'reading-pane message-pane agent-pane agent-blue');
+  const source = { ...delegated, source_ref: { kind: 'message' } };
+  const color = (id, kind) => {
+    assert.equal(id, 'tony');
+    assert.equal(kind, 'human');
+    return 'green';
+  };
+  assert.equal(cardClass(delegated, 'cynthia', color), 'message-card person-card agent-green');
+  assert.equal(paneClass(source, 'cynthia', color), 'reading-pane message-pane person-pane agent-green');
+  assert.equal(cardClass(delegated, 'cynthia'), 'message-card');
+  assert.equal(paneClass(source, 'cynthia'), 'reading-pane message-pane');
+  assert.equal(cardClass(delegated, 'tony', color), 'message-card own-message');
+  assert.equal(paneClass(source, 'tony', color), 'reading-pane message-pane own-message-pane');
   assert.equal(messageWriter(delegated), 'tony-hands');
   assert.equal(delegationLabel(delegated, () => 'Tony Espinoza'), 'Tony');
   assert.equal(delegationLabel(native, () => 'Tony Espinoza'), null);
