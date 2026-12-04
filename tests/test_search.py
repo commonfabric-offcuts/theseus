@@ -245,7 +245,8 @@ class SearchCase(ReaderCase):
             scopes = [(f'{side}-cleared-{index:04d}',) for side in ('a', 'z') for index in range(5000)]
             db.executemany("INSERT INTO workspaces(id,owner_id,title,purpose,version) "
                            "VALUES (?,'owner','Cleared tags','',1)", scopes)
-            db.executemany("INSERT INTO tag_names VALUES ('owner',?,'garden','Garden',0,0,1)", scopes)
+            db.executemany("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
+                           "VALUES ('owner',?,'garden','Garden',0,0,1)", scopes)
             actual, after = measured(db, dossiers)
             suggested_after_name, suggested_after = measured(db, suggestion)
 

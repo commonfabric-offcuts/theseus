@@ -5,6 +5,7 @@ import unicodedata
 from .contract import READABLE, Refusal, _json, _revision
 from .delivery import _now_ms
 from .message_edit import words
+from .whispers import VISIBLE
 
 
 TAG_SCHEMA = [
@@ -91,6 +92,33 @@ RESOURCE_TAG_DOWN = ("DROP TABLE resource_tags",)
 RESOURCE_TAG_OCCUPIED = ("SELECT EXISTS (SELECT 1 FROM resource_tags) "
                          "OR EXISTS (SELECT 1 FROM target_tags WHERE target_kind != 'dossier')")
 
+TAG_COUNTS_UP = [
+    # Backfill the visible total using the existing dossier count. The zero
+    # default keeps the migration from rewriting a single held name.
+    "ALTER TABLE tag_names ADD COLUMN resource_shown_count INTEGER NOT NULL DEFAULT 0 "
+    "CHECK (resource_shown_count >= 0 AND dossier_count + resource_shown_count <= holding_count)",
+    "ALTER TABLE tag_names ADD COLUMN shown_count INTEGER "
+    "GENERATED ALWAYS AS (dossier_count + resource_shown_count) VIRTUAL",
+    "DROP INDEX tag_names_recent",
+    "DROP INDEX tag_names_prefix",
+    "CREATE INDEX tag_names_recent ON tag_names (actor_id,workspace_id,used_ms DESC,name_key) WHERE shown_count>0",
+    "CREATE INDEX tag_names_prefix ON tag_names (actor_id,workspace_id,name_key) WHERE shown_count>0",
+    "CREATE INDEX resource_tags_shown ON resource_tags "
+    "(actor_id,workspace_id,topic_id,name_key,changed_ms DESC) WHERE state='applied'",
+    "CREATE INDEX resource_tags_held_scope ON resource_tags "
+    "(actor_id,workspace_id,topic_id,target_kind,target_id) WHERE state!='cleared'",
+    "CREATE INDEX resource_tags_held_target ON resource_tags "
+    "(target_kind,target_id,file_topic_id,actor_id) WHERE state!='cleared'",
+]
+TAG_COUNTS_DOWN = (
+    "DROP INDEX resource_tags_held_target", "DROP INDEX resource_tags_held_scope", "DROP INDEX resource_tags_shown",
+    "DROP INDEX tag_names_prefix", "DROP INDEX tag_names_recent", "ALTER TABLE tag_names DROP COLUMN shown_count",
+    "ALTER TABLE tag_names DROP COLUMN resource_shown_count",
+    "CREATE INDEX tag_names_recent ON tag_names (actor_id, workspace_id, used_ms DESC, name_key) WHERE dossier_count > 0",
+    "CREATE INDEX tag_names_prefix ON tag_names (actor_id, workspace_id, name_key) WHERE dossier_count > 0",
+)
+TAG_COUNTS_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM tag_names WHERE resource_shown_count!=0)"
+
 MAX_TAGS = 20
 MAX_NAMES = 1000
 NAME_LENGTH = 40
@@ -102,6 +130,38 @@ PLACE_NAMES = {"star": "Starred", "starred": "Starred", "archive": "Archived",
                "archived": "Archived", "trash": "Trash"}
 DOSSIER_LIMIT_WORDS = "A dossier holds up to 20 tags. Remove one to add another."
 OUTCOME_LIMIT_WORDS = "{title} has 1,000 tags in use, the most it holds. Use one of them, or take one you no longer use off its dossiers."
+
+# An applied row has already passed its writer's reachability checks. The
+# resource schema gives outcome-wide links one row per reader and name.
+TOPIC_TAG_ASSIGNMENTS = (
+    "FROM target_tags INDEXED BY target_tags_scope WHERE actor_id=:actor AND workspace_id=:workspace "
+    "AND name_key={key} AND target_kind='dossier' AND topic_id=:topic AND state!='cleared' AND state='applied'",
+    "FROM resource_tags INDEXED BY resource_tags_shown WHERE actor_id=:actor AND workspace_id=:workspace "
+    "AND name_key={key} AND topic_id=:topic AND state='applied'",
+    "FROM resource_tags INDEXED BY resource_tags_shown WHERE actor_id=:actor AND workspace_id=:workspace "
+    "AND name_key={key} AND topic_id IS NULL AND state='applied'",
+)
+TOPIC_TAG_USED = "max(" + ",".join(
+    "coalesce((SELECT changed_ms " + source.format(key="n.name_key")
+    + " ORDER BY changed_ms DESC LIMIT 1),-1)" for source in TOPIC_TAG_ASSIGNMENTS
+) + ")"
+TOPIC_TAG_ROWS = " UNION ALL ".join("SELECT 1 " + source.format(key=":key") for source in TOPIC_TAG_ASSIGNMENTS)
+
+
+def topic_tag_count(db, actor, workspace, topic, key):
+    count = db.execute("SELECT count(*) FROM (" + TOPIC_TAG_ROWS + " LIMIT :limit)",
+                       dict(actor=actor, workspace=workspace, topic=topic, key=key,
+                            limit=TAG_FOLD_COUNT + 1)).fetchone()[0]
+    return {"count": min(count, TAG_FOLD_COUNT), "count_more": count > TAG_FOLD_COUNT}
+
+
+def change_tag_counts(db, actor, workspace, key, before, after, *, dossier=False, used_ms=None):
+    shown = int(after == "applied") - int(before == "applied")
+    held = int(after != "cleared") - int(before != "cleared")
+    db.execute("UPDATE tag_names SET dossier_count=dossier_count+?,resource_shown_count=resource_shown_count+?,"
+               "holding_count=holding_count+?,used_ms=coalesce(?,used_ms) "
+               "WHERE actor_id=? AND workspace_id=? AND name_key=?",
+               (shown if dossier else 0, 0 if dossier else shown, held, used_ms, actor, workspace, key))
 
 
 def _normalize(value):
@@ -188,30 +248,21 @@ class DossierTags:
         last_used, last_key = _tag_cursor(cursor, "Invalid tag fold cursor")
         params = {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"],
                   "last": last_used, "key": last_key, "limit": limit + TAG_FOLD_PAGE}
-        # At most one ordered seek per name in use, irrespective of how many
-        # assignments remain on the topic. The heading counts this same set
+        # At most one ordered seek per assignment scope and name in use.
+        # The heading counts this same set
         # on the first page, before trimming it to the displayed names.
         columns = "*, count(*) OVER () AS total" if cursor is None else "*"
         rows = db.execute(
             "WITH used AS MATERIALIZED ("
-            " SELECT n.name_key AS key,n.name,(SELECT g.changed_ms"
-            " FROM target_tags g INDEXED BY target_tags_scope"
-            " WHERE g.actor_id=n.actor_id AND g.workspace_id=n.workspace_id AND g.topic_id=:topic"
-            " AND g.target_kind='dossier' AND g.state!='cleared' AND g.state='applied' AND g.name_key=n.name_key"
-            " ORDER BY g.changed_ms DESC LIMIT 1) AS last_used"
+            f" SELECT n.name_key AS key,n.name,{TOPIC_TAG_USED} AS last_used"
             " FROM tag_names n INDEXED BY tag_names_prefix"
-            " WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.dossier_count>0)"
-            f" SELECT {columns} FROM used WHERE last_used IS NOT NULL AND"
+            " WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0)"
+            f" SELECT {columns} FROM used WHERE last_used>=0 AND"
             " (:last IS NULL OR last_used<:last OR (last_used=:last AND key>:key))"
             " ORDER BY last_used DESC,key LIMIT :limit", params).fetchall()
         items = []
         for row in rows[:limit]:
-            count = db.execute(
-                "SELECT count(*) FROM (SELECT 1 FROM target_tags INDEXED BY target_tags_applied"
-                " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
-                " AND target_kind='dossier' AND name_key=:key AND state='applied' LIMIT :sample)",
-                dict(params, key=row["key"], sample=TAG_FOLD_COUNT + 1)).fetchone()[0]
-            item = dict(row, count=min(count, TAG_FOLD_COUNT), count_more=count > TAG_FOLD_COUNT)
+            item = dict(row, **topic_tag_count(db, actor, params["workspace"], topic["id"], row["key"]))
             item.pop("total", None)
             items.append(item)
         next_cursor = [items[-1]["last_used"], items[-1]["key"]] if len(rows) > limit else None
@@ -236,11 +287,13 @@ class DossierTags:
         if type(cursor) is not int or not 0 < cursor < 2**63:
             raise Refusal("INVALID_ARGUMENT", "Invalid tagged dossier cursor")
         rows = db.execute(
-            "WITH tagged AS MATERIALIZED (SELECT target_id,target_seq"
-            " FROM target_tags INDEXED BY target_tags_applied"
-            " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
-            " AND target_kind='dossier' AND name_key=:key AND state='applied' AND target_seq<:cursor"
-            " ORDER BY target_seq DESC,target_id LIMIT :limit),"
+            "WITH tagged AS MATERIALIZED (SELECT g.target_id,g.target_seq"
+            " FROM target_tags g INDEXED BY target_tags_applied"
+            " CROSS JOIN messages m ON m.id=g.target_id AND m.topic_id=g.topic_id"
+            " JOIN topics t ON t.id=g.topic_id JOIN workspaces w ON w.id=g.workspace_id"
+            " WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id=:topic"
+            " AND g.target_kind='dossier' AND g.name_key=:key AND g.state='applied' AND g.target_seq<:cursor"
+            f" AND {VISIBLE} AND {READABLE} ORDER BY g.target_seq DESC,g.target_id LIMIT :limit),"
             " page AS MATERIALIZED (SELECT * FROM tagged ORDER BY target_seq DESC,target_id LIMIT :page_size)"
             " SELECT t.target_id AS id,t.target_seq AS seq,m.author_id,a.kind AS author_kind,"
             + words("m", chars=160) + " AS excerpt,"
@@ -317,11 +370,8 @@ class DossierTags:
                 "RETURNING workspace_id,name_key",
                 (wanted, _now_ms(), target, reader, state),
             ).fetchall()
-            delta = int(wanted == "applied") - int(state == "applied")
-            held_delta = -int(wanted == "cleared")
-            db.executemany("UPDATE tag_names SET dossier_count=dossier_count+?,holding_count=holding_count+? "
-                           "WHERE actor_id=? AND workspace_id=? AND name_key=?",
-                           [(delta, held_delta, reader, workspace, name) for workspace, name in updated])
+            for workspace, name in updated:
+                change_tag_counts(db, reader, workspace, name, state, wanted, dossier=True)
             updated_roots.add(key)
             touched.add((reader, topic))
         for reader, root in sorted(updated_roots):
@@ -406,10 +456,7 @@ class DossierTags:
         if wanted != "cleared":
             db.execute("INSERT INTO tag_names(actor_id,workspace_id,name_key,name,dossier_count,holding_count,used_ms) "
                        "VALUES (?,?,?,?,0,0,?) ON CONFLICT DO NOTHING", (actor, workspace, key, name, now))
-        db.execute("UPDATE tag_names SET dossier_count=dossier_count+?,holding_count=holding_count+?,used_ms=? "
-                   "WHERE actor_id=? AND workspace_id=? AND name_key=?",
-                   (int(wanted == "applied") - int(state == "applied"), int(wanted != "cleared") - int(state != "cleared"),
-                    now, actor, workspace, key))
+        change_tag_counts(db, actor, workspace, key, state, wanted, dossier=True, used_ms=now)
         db.execute("INSERT INTO target_tags(actor_id,workspace_id,name_key,target_kind,target_id,topic_id,target_seq,state,revision,changed_ms) "
                    "VALUES (?,?,?,'dossier',?,?,?,?,?,?) ON CONFLICT DO UPDATE SET state=excluded.state,"
                    "revision=excluded.revision,changed_ms=excluded.changed_ms",
@@ -430,13 +477,13 @@ class DossierTags:
         prefix = _normalize(args.get("prefix", ""))
         if len(prefix) > NAME_LENGTH:
             raise Refusal("INVALID_ARGUMENT", "A tag name is at most 40 characters")
-        query = ("SELECT n.name_key AS key,n.name,n.dossier_count,n.used_ms,coalesce(g.revision,0) AS tag_revision,"
+        query = ("SELECT n.name_key AS key,n.name,n.dossier_count,n.shown_count,n.used_ms,coalesce(g.revision,0) AS tag_revision,"
                  "coalesce(g.state='applied',0) AS applied FROM tag_names n LEFT JOIN target_tags g "
                  "ON g.target_kind='dossier' AND g.target_id=:root AND g.actor_id=n.actor_id AND g.name_key=n.name_key "
                  "WHERE n.actor_id=:actor AND n.workspace_id=:workspace")
         params = {"actor": actor, "workspace": workspace["id"], "root": root, "prefix": prefix.casefold(),
                   "last_used": last_used, "last_key": last_key, "limit": limit + 1}
-        candidates = query + " AND n.dossier_count>0"
+        candidates = query + " AND n.shown_count>0"
         if prefix:
             candidates += " AND n.name_key>=:prefix"
             params["upper"] = _prefix_end(params["prefix"])

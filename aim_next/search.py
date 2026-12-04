@@ -324,7 +324,7 @@ class Search:
             workspace = scope.get('outcome') or db.execute(
                 'SELECT workspace_id FROM topics WHERE id=?', (scope['topic'],)).fetchone()[0]
             return {'instance_id': self.instance_id, 'query': query, 'scope': scope,
-                    'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace)}
+                    'partial': False, 'groups': [], 'tag_suggestions': suggestions(db, actor, workspace, scope.get('topic'))}
         archived_only = place == 'Archived' or 'archived' in requested and 'dossier' not in requested
         kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
         if place == 'Trash':
