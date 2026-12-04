@@ -924,8 +924,13 @@ class Stacks:
             order_after = prior.pop("order_after", None)
             if "key" in value:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
-                reply_after_archive = prior["through"] is not None and current_order["tie"] > prior["through"]
-                if reply_after_archive or (order_after is not None and current_order != order_after):
+                moved = order_after is not None and current_order != order_after
+                boundary = prior["through"]
+                if not moved and boundary is not None and current_order["tie"] > boundary:
+                    # A retained rank can name a reply that has since been unsent or split out.
+                    _, latest_reply = _dossier(db, actor, message["id"], archive_roots=StackRoots(db, actor))
+                    moved = latest_reply is not None and latest_reply > boundary
+                if moved:
                     raise Refusal("REVISION_CONFLICT", "The dossier order changed after this archive action")
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         if kind == "aside" and args.get("clear_new") is True or kind == "trash" and through is not None:

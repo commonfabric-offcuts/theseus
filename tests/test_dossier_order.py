@@ -142,6 +142,22 @@ class DossierOrderCase(fixtures.AsideCase):
                 self.assertEqual(self.position(root), raised)
                 self.assertEqual(self.order([root, newer]), [root, newer])
 
+    def test_item_415_archive_undo_accepts_a_fresh_boundary_after_an_unseen_reply_is_unsent(self):
+        root = self.post('The original note', actor='owner')
+        through = self.latest()
+        self.participation('other-reader', True)
+        reply = self.post('A reply that nobody else has opened', actor='other-reader', reply_to=root)
+        self.committed(self.command('message.unsend', target={'message_id': reply}, actor='other-reader'))
+        position = self.position(root)
+        self.assertGreater(position['order_tie'], through)
+        self.committed(self.aside(root, through))
+        self.assertTrue(self.position(root)['below'])
+        undo = self.command('stack.aside', {'through': None, 'key': position['order_key']},
+                            target={'message_id': root}, expected={'aside_revision': 1})
+        self.committed(undo)
+        self.assertFalse(self.position(root)['below'])
+        self.assertEqual(self.position(root)['order_key'], position['order_key'])
+
     def test_item_415_unread_agent_edit_restores_the_archived_dossier_at_the_top(self):
         older = self.post('A field note', addressees=['owner'], intent='tell')
         newer = self.post('Newer note')
