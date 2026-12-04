@@ -183,6 +183,17 @@ export class DossierSelection {
     return true;
   }
 
+  extendFromFeed(root, rows) {
+    const dossiers = rowsIn('open', rows);
+    const index = dossiers.findIndex(row => row.key === this.pressed && itemFor(row.el).id === root);
+    const next = dossiers[index + 1];
+    if (index < 0 || !next) return false;
+    this.keyboardAnchor = dossiers[index].key;
+    this.set('open', new Set([root, itemFor(next.el).id]), rows);
+    this.tree().go(next);
+    return true;
+  }
+
   range(target, key, anchor, rows) {
     // The same dossier can appear under two folds. A pressed tree row
     // keeps its own place when the fold draws a new element.

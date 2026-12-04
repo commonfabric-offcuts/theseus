@@ -25,7 +25,7 @@ import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, dossierOf } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
-import { feedKey } from './panes.mjs';
+import { feedKey, panes } from './panes.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { revealSelection } from './reveal.mjs';
 import { mayThumb, thumbed, currentThumbs, paintThumbPending, ungivenThumb } from './reactions.mjs';
@@ -1642,9 +1642,20 @@ export class StackFeed {
         event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
     const trash = event.key === 'Backspace' && event.metaKey && !event.altKey && !event.ctrlKey &&
       !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+    const extend = event.key === 'ArrowDown' && event.shiftKey && !event.metaKey && !event.altKey &&
+      !event.ctrlKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
     const action = keyAction(event);
-    if ((!trash && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
+    if ((!trash && !extend && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;
+    if (extend) {
+      const section = at.closest('.reply-stack');
+      if (event.target !== at || section?.parentElement !== this.list ||
+          !(at === section || at.matches('.stack-head')) || at.closest('[inert]') || !at.getClientRects().length) return;
+      const stack = this.state.stacks.find(each => each.id === section.dataset.stack);
+      const position = stack && positionOf(stack);
+      if (position && panes.things?.extendDossierFromFeed(position.root_id)) event.preventDefault();
+      return;
+    }
     if (action === 'undo' && (at === this.state.more || at === this.list)) {
       event.preventDefault();
       this.undo(); return;
