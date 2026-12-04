@@ -697,6 +697,7 @@ On a message (its card focused, never in writing), these keys work:
 | ⌘↑ | move its stack up, for you alone |
 | ⌘↓ | move its stack down, for you alone |
 | ⌘→ | archive the selected dossier; a selected message archives its containing dossier, with the current selection |
+| ⌘⌫ | move the picked feed dossier to Trash, including from a focused reply. ⌘Z brings it back after the move is saved |
 | → | show every message in the stack, then go to the visible right rail |
 | ← | focus the current topic in the visible left rail and keep the dossier open. With the rail hidden, show latest and unread |
 | ⇧⌘↑ ⇧⌘↓ | open a named Join choice for the stack above or below; explicitly confirm to join for everyone |
@@ -704,11 +705,12 @@ On a message (its card focused, never in writing), these keys work:
 | x | fold it to its row, for you alone, or unfold it, a dossier's first message as any other; a starred message stays open, and on a dossier as a whole (its chevron, or its title row at latest and unread) x does nothing yet |
 | ⌘Z | undo the last of these, or the last Fold or Unfold (not a fold a reply or a 👍 made) |
 
-The keys come from the shared key map (`web/pane-keys.mjs`), so the
-outline and the messages read one set of keys. What ↑ ↓ and these acts leave
-selected comes into view by the one rule (docs/interaction.md, "What the keys
-select comes into view"): a message is its card, and a dossier's chevron or
-compact header is the whole dossier, its header and whatever of its body
+The outline and messages share the key map (`web/pane-keys.mjs`). The feed
+handles ⌘⌫ on its own focused dossier, and Deck and editors keep their own ⌘⌫.
+What ↑ ↓ and these acts leave selected comes into view by the one rule
+(docs/interaction.md, "What the keys select comes into view"). A message is
+its card. A dossier's chevron or compact header stands for the whole dossier,
+its header and whatever of its body
 shows, which lands with its top a tenth below the window's top when it is
 taller than the window.
 

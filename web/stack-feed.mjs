@@ -51,7 +51,7 @@ export function stackActEnvelope({ instanceId, authority, kind, item, args, oper
   return { v: 1, instance_id: instanceId, operation_id: operationId, kind, target: { message_id: item.id },
     expected: { [`${field}_revision`]: item.acts?.[`${field}_revision`] ?? 0, authority: { authority_id, authority_epoch } }, args };
 }
-const FEED_ACTIONS = ['trash', 'move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
+const FEED_ACTIONS = ['move-up', 'move-down', 'open', 'right', 'left', 'join-up', 'join-down', 'undo', 'fold-message'];
 
 // Whether a touch began on something between it and the list that scrolls
 // sideways (a wide table, a block of code): a sideways drag there scrolls it.
@@ -1641,9 +1641,9 @@ export class StackFeed {
     if (writing(at) || at?.closest?.('input, textarea, select, [contenteditable]') ||
         event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
     const trash = event.key === 'Backspace' && event.metaKey && !event.altKey && !event.ctrlKey &&
-      !event.shiftKey && !event.isComposing && !event.defaultPrevented;
-    const action = trash ? 'trash' : keyAction(event);
-    if (!FEED_ACTIONS.includes(action) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
+      !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.defaultPrevented;
+    const action = keyAction(event);
+    if ((!trash && !FEED_ACTIONS.includes(action)) || this.doc.querySelector('dialog[open]:not([data-card-reply])')) return;
     if (!at || !this.list.contains(at)) return;
     if (action === 'undo' && (at === this.state.more || at === this.list)) {
       event.preventDefault();
@@ -1652,6 +1652,18 @@ export class StackFeed {
     const toggle = at.classList?.contains('stack-toggle');
     const entry = toggle ? this.entryFor(at.closest('.reply-stack')?.dataset.stack) : entryOf(this.list, at);
     if (!entry || !(toggle || at === cardIn(entry) || at.classList?.contains('fold-line'))) return;
+    // Deck and editors keep Command-Backspace. In the feed it belongs to
+    // the visible stop holding the key press, even if focus moves while Core answers.
+    if (trash) {
+      if (event.target !== at || !at.getClientRects().length || at.closest('[inert]')) return;
+      // During a join or split the stop still owns the key while its position
+      // is being read. trashStack requires a current position before writing.
+      event.preventDefault();
+      if (event.repeat) return;
+      const found = stackOf(this.list, entry);
+      if (found && !found.stack.archivedProjection) return this.trashStack(found.stack);
+      return;
+    }
     // These commands change records or their fold, not the reading destination.
     // At a fold boundary the pane owner confirms any navigation separately.
     if (action === 'right' || action === 'left') {
@@ -1665,10 +1677,9 @@ export class StackFeed {
     if (action === 'undo') return this.undo();
     // The shared map's Command-Right opens other panes; in the feed it
     // archives this dossier, including when its child message has the keys.
-    if (action === 'open' || action === 'trash') {
+    if (action === 'open') {
       const found = stackOf(this.list, entry);
       if (!found) return false;
-      if (action === 'trash') return event.repeat ? false : this.trashStack(found.stack);
       return this.setAside(found.stack, true);
     }
     if (action === 'move-up' || action === 'move-down') return this.move(entry, action.slice(5));

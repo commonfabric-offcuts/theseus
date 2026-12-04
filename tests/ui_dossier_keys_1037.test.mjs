@@ -56,6 +56,13 @@ test('1037 writing, no selection, composition and non-Command modifiers keep the
   for (const key of ['ArrowUp', 'ArrowDown'])
     assert.equal(keyAction({ key, shiftKey: true }), null, 'the right rail can own Shift+Arrow selection');
 });
+test('327 a focused feed dossier with no confirmed position keeps Command-Backspace', () => {
+  const f = fixture();
+  const at = cardIn(f.feed.entryFor('root1'));
+  at.getClientRects = () => [{}];
+  assert.equal(f.press(at, 'Backspace'), true, 'a visible stop owns the chord while its position is being read');
+  assert.equal(f.feed.pending.size, 0, 'no Trash write is queued without a current position');
+});
 test('1037 visible message legend and menu name the restored defaults', () => {
   const legend = new Map(MESSAGE_KEY_WORDS);
   assert.match(legend.get('⌘↓') ?? '', /down/); assert.doesNotMatch(legend.get('⌘↓') ?? '', /below More/);
