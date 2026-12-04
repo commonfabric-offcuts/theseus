@@ -981,7 +981,7 @@ class Conversation:
         # The reader's own private note and saved, unsent reply on each message (docs/topic-reading.md, item 127).
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
-        act_fields(db, actor, items)
+        act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None)
         # Whether each of the reader's own messages still waits for a reply (item 475), until the first reply from anyone else.
         awaiting_fields(db, actor, topic, items)
         from .dossier_move import membership_revision
