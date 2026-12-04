@@ -257,3 +257,22 @@ starts inside and is let go outside does not close the pop-up, nor does a
 press that starts outside and ends inside, nor a press with any button but the
 main one. A press that closes a smaller pop-up open inside a modal one closes
 only the smaller one.
+
+## Personal tags on saved Links
+
+A person can call `stack.tag` with `target: {workspace_id, link_seq}`,
+`args: {name, applied}` and the expected `tag_revision`. Use the `seq`
+from `workspace_links` as `link_seq`. The same scope and sequence in
+`dossier_tag_names` identify the assignment and its revision. Link previews
+without a saved row have no tag assignment.
+
+Equivalent navigation addresses share one tile. The latest update wins,
+with the saved sequence breaking timestamp ties. The winner owns the
+visible tags, and a removed winner hides the tile. Changing the winner,
+removing or restoring it and changing outcome membership settle marks
+and counts in the same transaction. The person's Links read includes
+their marks, and the tag counts once in the outcome picker and once in
+each readable topic's Tags panel.
+The navigation comparison follows current browsers' non-strict domain
+handling for saved ASCII hosts, including older stored spellings. Existing
+rows keep their exact write keys. [URL Standard](https://url.spec.whatwg.org/#idna)

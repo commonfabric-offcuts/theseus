@@ -394,6 +394,8 @@ class DossierTags:
             self._refresh_dossier_tags(db, roots, actor=actor)
         self._refresh_file_tag_access(db, actor, workspace=workspace, topic=topic)
         self._refresh_page_tag_access(db, actor, workspace=workspace, topic=topic)
+        if workspace is not None:
+            self._refresh_link_tags(db, workspace, actor=actor)
 
     def _command_stack_tag(self, db, actor, envelope):
         self._tag_reader(db, actor)
@@ -404,8 +406,10 @@ class DossierTags:
             return self._command_page_tag(db, actor, envelope)
         if set(target) == {"media_id", "topic_id"}:
             return self._command_file_tag(db, actor, envelope)
+        if set(target) == {"workspace_id", "link_seq"}:
+            return self._command_link_tag(db, actor, envelope)
         if set(target) != {"message_id"}:
-            raise Refusal("INVALID_ARGUMENT", "Name one dossier, page or file in its current topic")
+            raise Refusal("INVALID_ARGUMENT", "Name one dossier, Notebook page, file or saved Link")
         message, topic = self._tag_root(db, actor, target["message_id"])
         name, key = _tag_name(args["name"])
         applied = args["applied"]
@@ -479,7 +483,15 @@ class DossierTags:
         workspace = args.get("workspace_id")
         root = args.get("message_id")
         file_topic = None
-        if "media_id" in args:
+        if "link_seq" in args:
+            if root is not None or {"page_id", "media_id", "topic_id"} & args.keys():
+                raise Refusal("INVALID_ARGUMENT", "Choose one saved Link in its outcome")
+            row = self._tag_link(db, actor, workspace, args["link_seq"])
+            join = ("LEFT JOIN resource_tags g ON g.target_kind='link' AND g.target_id=:root "
+                    "AND g.file_topic_id='' AND g.workspace_id=n.workspace_id "
+                    "AND g.actor_id=n.actor_id AND g.name_key=n.name_key ")
+            root = str(row["seq"])
+        elif "media_id" in args:
             if "page_id" in args:
                 raise Refusal("INVALID_ARGUMENT", "Choose one file or page in its current topic")
             if root is not None or not {"media_id", "topic_id"} <= args.keys():

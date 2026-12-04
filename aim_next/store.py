@@ -84,7 +84,7 @@ from . import message_edit, removal
 from .removal import Removal, REMOVAL_UP
 from .piece_freeze import FREEZE_SCHEMA
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA
-from .workspace_links import WorkspaceLinks, LINK_SCHEMA
+from .workspace_links import WorkspaceLinks, LINK_SCHEMA, LINK_TAG_UP
 from .piece_clock import PieceClock
 from .search import Search
 from .search_index import SEARCH_FRESH
@@ -98,7 +98,7 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
-SCHEMA_VERSION = "89"
+SCHEMA_VERSION = "90"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -195,7 +195,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
             for statement in (SEARCH_FRESH + TAG_SCHEMA + media_removal.REMOVAL_SCHEMA + TOOL_USAGE_UP +
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
-                              DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP):
+                              DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
