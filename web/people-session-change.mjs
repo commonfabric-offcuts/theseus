@@ -10,6 +10,9 @@ export function safeDestination(value) {
 const notice = 'theseus-people-session-change';
 const pendingPrefix = notice + ':pending:';
 const pendingTime = 30_000;
+export const peopleSessionUnavailable = 'This browser can’t safely change accounts right now. Try again or open Theseus in another browser.';
+
+const changeUnavailable = () => Object.assign(new Error(peopleSessionUnavailable), { code: 'PEOPLE_SESSION_UNAVAILABLE' });
 
 export function readPeopleSessionMarker(win) {
   try {
@@ -56,39 +59,43 @@ export function waitForPeopleSession(win, marker, check) {
 }
 
 export async function changePeopleSession(win, request) {
+  const locks = win.navigator?.locks;
+  if (!locks) throw changeUnavailable();
   const random = win.crypto?.randomUUID ? win.crypto : globalThis.crypto;
   const id = random.randomUUID(), key = pendingPrefix + id;
-  async function run(locked) {
-    try {
-      const storage = win.localStorage;
-      storage.setItem(key, locked ? String(Date.now() + pendingTime) : '');
-      storage.setItem(notice, id);
-    } catch { /* A reader without storage keeps the return cover. */ }
-    const controller = new AbortController();
-    const close = () => controller.abort();
-    win.addEventListener?.('pagehide', close, { once: true });
-    try {
-      return await request(controller.signal);
-    } finally {
-      win.removeEventListener?.('pagehide', close);
-      try {
-        const storage = win.localStorage;
-        storage.setItem(notice, random.randomUUID());
-        storage.removeItem(key);
-      } catch { /* Keep the marker unresolved on a storage error. */ }
-    }
-  }
-  const locks = win.navigator?.locks;
-  if (!locks) return run(false);
   let entered = false;
   try {
-    return await locks.request(key, () => {
+    return await locks.request(key, async () => {
       entered = true;
-      return run(true);
+      const controller = new AbortController();
+      const close = () => controller.abort();
+      let storage;
+      try {
+        win.localStorage.getItem(notice);
+        storage = win.localStorage;
+      } catch { /* Without readable storage, the existing return cover still applies. */ }
+      try {
+        if (storage) {
+          try {
+            storage.setItem(key, String(Date.now() + pendingTime));
+            storage.setItem(notice, id);
+          } catch {
+            throw changeUnavailable();
+          }
+        }
+        win.addEventListener?.('pagehide', close, { once: true });
+        return await request(controller.signal);
+      } finally {
+        win.removeEventListener?.('pagehide', close);
+        if (storage) {
+          try { storage.setItem(notice, random.randomUUID()); } catch { /* The start value remains changed. */ }
+          try { storage.removeItem(key); } catch { /* A later reader can take the released lock. */ }
+        }
+      }
     });
   } catch (error) {
     if (entered) throw error;
-    return run(false);
+    throw changeUnavailable();
   }
 }
 

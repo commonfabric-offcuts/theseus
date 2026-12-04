@@ -136,6 +136,26 @@ try {
     }
     await page.goto(origin + destination);
     await page.getByText('Then you’ll go to the message you opened.').waitFor();
+    await page.evaluate(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
+    const priorVerifications = requests.filter(url => url.endsWith('/api/auth/sign-in/verify')).length;
+    await passkeyButton.tap();
+    await page.getByText('This browser can’t safely change accounts right now.', { exact: false }).waitFor();
+    assert.equal(requests.filter(url => url.endsWith('/api/auth/sign-in/verify')).length, priorVerifications);
+    const evidence = process.env.AIM_RETURN_EVIDENCE;
+    if (evidence) {
+      const viewport = page.viewportSize();
+      for (const width of [390, 1280]) {
+        await page.setViewportSize({ width, height: viewport.height });
+        for (const colorScheme of ['light', 'dark']) {
+          await page.emulateMedia({ colorScheme });
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await page.screenshot({ path: resolve(evidence, `account-unavailable-${width}-${colorScheme}.png`) });
+        }
+      }
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: null });
+    }
+    await page.evaluate(() => { delete navigator.locks; });
     await page.evaluate(() => {
       const original = Response.prototype.json;
       Response.prototype.json = async function () {

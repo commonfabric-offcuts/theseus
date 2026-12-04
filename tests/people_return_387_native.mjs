@@ -251,7 +251,25 @@ try {
   await holdAccountChange(closingTab, 'abandoned', 750);
   await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
   await closingTab.close();
+  const freshReader = await context.newPage();
+  await freshReader.goto(`${origin}/?topic=${topic}`);
+  await freshReader.getByText('A private fixture message.', { exact: true }).first().waitFor();
+  await freshReader.close();
   await privateMessage.waitFor();
+
+  const unsupported = await context.newPage();
+  await unsupported.goto(origin);
+  const blocked = await unsupported.evaluate(async () => {
+    const entry = document.querySelector('script[type="module"][src]').src;
+    const { changePeopleSession, readPeopleSessionMarker } = await import(new URL('people-session-change.mjs', entry));
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+    let sent = false, code;
+    try { await changePeopleSession(window, () => { sent = true; }); }
+    catch (error) { code = error.code; }
+    return { sent, code, pending: readPeopleSessionMarker(window).pending };
+  });
+  assert.deepEqual(blocked, { sent: false, code: 'PEOPLE_SESSION_UNAVAILABLE', pending: false });
+  await unsupported.close();
 
   // Start the delayed-delivery case with the previous confirmation's catch-up
   // reads drained, so the request counts belong to this return.

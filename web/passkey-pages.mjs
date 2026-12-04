@@ -1,4 +1,4 @@
-import { changePeopleSession, safeDestination } from './people-session-change.mjs';
+import { changePeopleSession, peopleSessionUnavailable, safeDestination } from './people-session-change.mjs';
 export { safeDestination } from './people-session-change.mjs';
 
 const BUTTON_AGE = 240_000;
@@ -145,7 +145,8 @@ export function mountPasskeyPage(doc, win) {
         win.location.replace(safeDestination(answer.location));
       }
     } catch (error) {
-      if (kind !== 'setup' || !setupRefusal(error.code)) tell(failureWords(kind));
+      if (error.code === 'PEOPLE_SESSION_UNAVAILABLE') tell(peopleSessionUnavailable);
+      else if (kind !== 'setup' || !setupRefusal(error.code)) tell(failureWords(kind));
     } finally {
       busy = false;
       paintButton();

@@ -220,6 +220,7 @@ test('overlapping account changes keep independent pending markers even when one
   let id = 0;
   const win = {
     crypto: { randomUUID: () => String(++id) },
+    navigator: { locks: { request: async (key, handle) => handle({ name: key }) } },
     localStorage: {
       get length() { return entries.size; },
       key: index => [...entries.keys()][index],
@@ -240,6 +241,15 @@ test('overlapping account changes keep independent pending markers even when one
   second.resolve('signed in');
   assert.equal(await retrying, 'signed in');
   assert.deepEqual(readPeopleSessionMarker(win), { value: '4', pending: false, recheckAt: null });
+});
+
+test('an unowned account change neither writes a marker nor sends the request', async () => {
+  const storage = { setItem: () => assert.fail('wrote a marker without a browser lock') };
+  const refusedLocks = { request: async () => { throw new Error('lock refused'); } };
+  for (const locks of [undefined, refusedLocks]) {
+    await assert.rejects(changePeopleSession({ navigator: { locks }, localStorage: storage },
+      () => assert.fail('sent an unowned account request')), { code: 'PEOPLE_SESSION_UNAVAILABLE' });
+  }
 });
 
 test('an expired marker stays pending until its browser lock is free', async () => {

@@ -6,7 +6,7 @@ import { endPeopleSession } from '../web/person-account.mjs';
 const topic = 't-' + '1'.repeat(32), message = 'm-' + '2'.repeat(32);
 const turn = async () => { await new Promise(resolve => setImmediate(resolve)); };
 
-function fixture(mode, request, { hash = '', search = '', assertion } = {}) {
+function fixture(mode, request, { hash = '', search = '', assertion, locks = true } = {}) {
   const listeners = new Map(), calls = [], moves = [], credentials = [];
   const nodes = Object.fromEntries(['title', 'lead', 'action', 'error', 'details', 'already', 'return-note', 'expiry']
     .map(name => ['passkey-' + name, { hidden: true, textContent: '', focus() {} }]));
@@ -25,6 +25,7 @@ function fixture(mode, request, { hash = '', search = '', assertion } = {}) {
       const answer = await request(path, value);
       return { ok: !answer.error, async json() { return answer; } };
     } };
+  if (locks) win.navigator.locks = { request: async (key, handle) => handle({ name: key }) };
   for (const kind of ['create', 'get']) win.navigator.credentials[kind] = ({ publicKey }) => {
     credentials.push({ kind, publicKey });
     return assertion ? assertion() : Promise.resolve({ toJSON: () => ({ id: 'fixture-credential' }) });
@@ -57,6 +58,18 @@ test('the challenge is fetched before the tap and the authenticator runs within 
   await inProgress;
   assert.equal(f.calls[1].value.challenge_ticket, 'offered');
   assert.deepEqual(f.moves, [`/?topic=${topic}&message=${message}`]);
+});
+
+test('sign-in explains an unavailable account-change lock before sending verification', async () => {
+  const f = fixture('sign-in', path => {
+    assert.match(path, /\/options$/);
+    return { challenge_ticket: 'offered', options: { challenge: 'AA' } };
+  }, { locks: false });
+  await turn();
+  await f.click();
+  assert.match(f.nodes['passkey-error'].textContent, /can’t safely change accounts/);
+  assert.deepEqual(f.moves, []);
+  assert.ok(f.calls.every(({ path }) => path.endsWith('/options')));
 });
 
 test('registration uses only the fragment and explicitly prefetches an ordinary sign-in after setup', async () => {
