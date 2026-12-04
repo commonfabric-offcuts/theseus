@@ -333,11 +333,13 @@ export class OpenDossiers {
       const current = () => alive() && row.isConnected;
       let expectedFocus = focus;
       let foldState;
+      const ownsFocus = () => this.swipeSerial === swipe && this.popupEpoch === popupEpoch &&
+        this.doc.activeElement === expectedFocus;
       const fold = () => {
         const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
-        const hadFocus = this.doc.activeElement === focus;
-        const restores = rows.map(button => foldDossierRow(button, focus));
-        if (hadFocus) expectedFocus = this.doc.activeElement;
+        const foldFocus = ownsFocus() ? focus : null;
+        const restores = rows.map(button => foldDossierRow(button, foldFocus));
+        if (foldFocus) expectedFocus = this.doc.activeElement;
         foldState = { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
         this.archiveFolds.set(id, foldState);
       };
@@ -366,7 +368,7 @@ export class OpenDossiers {
                 this.invalidate();
               }
             }
-            if (kept && this.swipeSerial === swipe && this.popupEpoch === popupEpoch && this.doc.activeElement === expectedFocus) {
+            if (kept && ownsFocus()) {
               this.close(false);
               focusFeed?.();
             }

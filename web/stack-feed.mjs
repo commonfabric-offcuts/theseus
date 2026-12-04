@@ -1557,13 +1557,13 @@ export class StackFeed {
       ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };
     const envelope = undoRevision === undefined ? null : stackActEnvelope({
       instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
-      item: { ...item, acts: { ...item.acts, aside_revision: undoRevision } }, args,
+      item: { id: root, acts: { aside_revision: undoRevision } }, args,
     });
     const callbacks = { quiet: true };
     if (committed) callbacks.committed = committed;
     if (envelope) callbacks.envelope = envelope;
     if (undo) callbacks.recorded = result => {
-      if (result.changed === true && !this.gone) {
+      if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
         archiveRevision = result.aside_revision;
         if (kept) this.keptArchive(title, undo);
       } else undo.discard();
