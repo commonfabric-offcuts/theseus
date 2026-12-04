@@ -41,17 +41,23 @@ class VerdictHistoryCase(unittest.TestCase):
         self.git('add', '.')
         self.git('-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid', 'commit', '-qm', 'catalog')
         self.sha = self.git('rev-parse', 'HEAD').strip()
+        self.tree = self.git('rev-parse', 'HEAD^{tree}').strip()
+        self.origin = self.root / 'origin.git'
+        self.git('clone', '--quiet', '--bare', '--no-local', str(self.repo), str(self.origin))
+        self.git('remote', 'add', 'origin', str(self.origin))
         self.required = ['python-units', 'node-units', 'native-reader']
 
     def git(self, *args):
         return subprocess.run(['git', '-C', str(self.repo)] + list(args), check=True, capture_output=True, text=True).stdout
 
-    def summary(self, missing=()):
-        return {'tool': 'theseus-release-check', 'commit': self.sha, 'required': self.required,
-                'tree_unchanged': True, 'tree_after': {'head': self.sha, 'changes': ''}, 'passed': False, 'combined_from': [],
+    def summary(self, missing=(), commit=None):
+        commit = commit or self.sha
+        return {'tool': 'theseus-release-check', 'commit': commit, 'required': self.required,
+                'tree_unchanged': True, 'tree_after': {'head': commit, 'changes': ''}, 'passed': False, 'combined_from': [],
                 'steps': [{'name': name} for name in self.required if name not in missing]}
 
-    def select(self, summaries, corrupt=False, expired=False, digest_override='valid', provenance_change=None):
+    def select(self, summaries, corrupt=False, expired=False, digest_override='valid', provenance_change=None,
+               historical_merge=None):
         history = self.root / 'history'
         producer = self.root / 'producer.json'
         producer.write_text(json.dumps({'producer': {'created_at': '2026-11-15T06:00:00Z', 'run_id': '99'},
@@ -59,20 +65,21 @@ class VerdictHistoryCase(unittest.TestCase):
         refusals = self.root / 'refusals'
         refusals.write_text('')
         runs, archives = [], {}
+        current_merge = {'sha': self.sha, 'tree': self.tree, 'first_parent': None, 'second_parent': None}
         for index, summary in enumerate(summaries):
             run_id = index + 1
-            runs.append({'id': run_id, 'run_attempt': 1, 'head_sha': self.sha, 'head_branch': 'release/live73',
+            merge = historical_merge if index == 0 and historical_merge else current_merge
+            sha = merge['sha']
+            runs.append({'id': run_id, 'run_attempt': 1, 'head_sha': sha, 'head_branch': 'release/live73',
                          'event': 'push', 'status': 'completed', 'conclusion': 'failure', 'workflow_id': 123,
                          'path': '.github/workflows/checks.yml', 'head_repository': {'full_name': 'org/repo'},
                          'created_at': '2026-11-15T05:%02d:00Z' % (50-index), 'html_url': 'run/%d' % run_id})
             data = io.BytesIO()
             provenance = {'run': {'id': run_id, 'attempt': 1, 'workflow': 'Checks', 'event': 'push',
-                                  'repository': 'org/repo', 'workflow_sha': self.sha,
+                                  'repository': 'org/repo', 'workflow_sha': sha,
                                   'workflow_ref': 'org/repo/.github/workflows/checks.yml@refs/heads/release/live73'},
-                          'base': {'ref': None, 'sha': None}, 'head': {'ref': 'refs/heads/release/live73', 'sha': self.sha},
-                          'merge': {'sha': self.sha, 'tree': self.git('rev-parse', 'HEAD^{tree}').strip(),
-                                    'first_parent': None, 'second_parent': None},
-                          'checked': {'commit': self.sha, 'tree_unchanged': True}, 'required': self.required,
+                          'base': {'ref': None, 'sha': None}, 'head': {'ref': 'refs/heads/release/live73', 'sha': sha},
+                          'merge': dict(merge), 'checked': {'commit': sha, 'tree_unchanged': True}, 'required': self.required,
                           'plan': [{'steps': self.required}], 'shards': []}
             if provenance_change:
                 provenance_change(provenance)
@@ -135,6 +142,33 @@ class VerdictHistoryCase(unittest.TestCase):
         self.assertFalse(manifest['fewer_than_three'])
         self.assertEqual(manifest['dropped'], [])
         self.assertEqual(refusal, '')
+
+    def test_reads_a_recorded_push_after_its_branch_is_reset(self):
+        ref = 'refs/heads/release/live73'
+        writer = self.root / 'history-writer'
+        self.git('clone', '--quiet', '--no-local', str(self.origin), str(writer))
+        def write_git(*args):
+            return subprocess.check_output(['git', '-C', str(writer), *args], text=True).strip()
+        write_git('-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid',
+                  'commit', '--quiet', '--allow-empty', '-m', 'earlier push')
+        old_head = write_git('rev-parse', 'HEAD')
+        write_git('push', '--quiet', 'origin', old_head + ':' + ref)
+        self.git('push', '--quiet', '--force', 'origin', self.sha + ':' + ref)
+        self.assertEqual(self.git('ls-remote', 'origin', ref).split()[0], self.sha)
+        self.assertNotEqual(subprocess.run(
+            ['git', '-C', str(self.repo), 'cat-file', '-e', old_head], capture_output=True).returncode, 0)
+        merge = {'sha': old_head, 'tree': self.tree, 'first_parent': self.sha, 'second_parent': None}
+        manifest, refusal, _ = self.select([self.summary(commit=old_head)], historical_merge=merge)
+        self.assertEqual(refusal, '')
+        self.assertEqual([run['head_sha'] for run in manifest['runs']], [old_head])
+        self.assertEqual(self.git('rev-parse', 'HEAD').strip(), self.sha)
+
+    def test_unavailable_recorded_push_refuses_the_history(self):
+        missing = 'f' * 40
+        merge = {'sha': missing, 'tree': self.tree, 'first_parent': self.sha, 'second_parent': None}
+        manifest, refusal, _ = self.select([self.summary(commit=missing)], historical_merge=merge)
+        self.assertIsNone(manifest)
+        self.assertIn("GitHub's recorded head %s for run 1 could not be fetched from origin" % missing, refusal)
 
     def test_controller_readiness_is_required_before_loading_code(self):
         section = (ROOT / '.github/workflows/verdict.yml').read_text().split(
