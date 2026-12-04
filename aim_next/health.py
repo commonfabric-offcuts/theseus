@@ -650,7 +650,8 @@ class Health:
         from .wake_health import PARKED_AFTER
         routes = self._health_routes(db) if routes is None else routes
         reds = {}
-        if owner_signal.active_sender(self.path, self.instance_id) is not None and owner_signal.has_retry(db):
+        signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
+        if signal_recipients and owner_signal.has_retry(db, signal_recipients):
             reds["owner_signal"] = {"kind": "owner_signal", "posted": False}
         light = dict(self._runner_light(db, now))
         if not light["live"]:
@@ -986,8 +987,9 @@ class Health:
             _, warning = queue_wake.build_target(self, db, now)
             if warning is not None:
                 answer['queue_build_warning'] = warning
-        if owner_signal.active_sender(self.path, self.instance_id) is not None:
-            answer["owner_signal"] = owner_signal.health(db)
+        signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
+        if signal_recipients:
+            answer["owner_signal"] = owner_signal.health(db, signal_recipients)
         return answer
 
 
@@ -1015,12 +1017,15 @@ def report_lines(answer, at):
     if "runner" in red:
         problems.append("The agent runner is %s, so no wakes are going out." % runner_words)
     signal = answer.get("owner_signal") or {}
-    retrying = signal.get("retrying", 0)
-    unconfirmed = signal.get("unconfirmed", 0)
-    if "owner_signal" in red and retrying:
-        retry = _count(retrying, "message", "messages") + " will try again"
-        uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
-        problems.append(f"Signal to Tony: {retry}{uncertain}.")
+    signal_people = signal.get("recipients", [{"name": "Tony", **signal}])
+    if "owner_signal" in red:
+        for person in signal_people:
+            retrying = person.get("retrying", 0)
+            unconfirmed = person.get("unconfirmed", 0)
+            if retrying:
+                retry = _count(retrying, "message", "messages") + " will try again"
+                uncertain = f", and {unconfirmed:,} may not have arrived" if unconfirmed else ""
+                problems.append(f"Signal to {person['name']}: {retry}{uncertain}.")
     for agent in answer.get("agents") or ():
         failing, parked = agent.get("failing"), agent.get("not_answering")
         if failing:
@@ -1048,17 +1053,19 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
-    signal_summary = [
-        f"{number:,} {words}" for number, words in (
-            (signal.get("queued", 0), "waiting to send"), (signal.get("sending", 0), "sending"),
-            (retrying, "will try again"), (unconfirmed, "may not have arrived"),
-        ) if number
-    ]
-    if signal_summary:
-        lines.append("Signal to Tony: " + " · ".join(signal_summary))
-        if retrying:
+    for person in signal_people:
+        signal_summary = [
+            f"{number:,} {words}" for number, words in (
+                (person.get("queued", 0), "waiting to send"), (person.get("sending", 0), "sending"),
+                (person.get("retrying", 0), "will try again"), (person.get("unconfirmed", 0), "may not have arrived"),
+            ) if number
+        ]
+        if not signal_summary:
+            continue
+        lines.append(f"Signal to {person['name']}: " + " · ".join(signal_summary))
+        if person.get("retrying"):
             lines.append("  Signal refused it. It tries again by itself, waiting longer each time, up to an hour.")
-        if unconfirmed:
+        if person.get("unconfirmed"):
             lines.append("  Signal didn't say whether it arrived, so it isn't sent again, in case you'd get it twice. "
                          "If it's not on your phone, everything it said is on the board.")
     prior = runner.get("prior")

@@ -63,6 +63,22 @@ test('Signal retries and unconfirmed receipts are visible in Health', () => {
   assert.deepEqual(quietLine.details, [line.details[1]]);
 });
 
+test('Signal counts and retry alerts stay with their own recipients', () => {
+  const value = answer({
+    red: ['owner_signal'],
+    owner_signal: { recipients: [
+      { recipient: 'tony', name: 'Tony', queued: 1 },
+      { recipient: 'fixture-person', name: 'Cynthia', retrying: 2, unconfirmed: 1 },
+    ] },
+  });
+  assert.deepEqual(healthProblems(value), ['Signal to Cynthia: 2 messages will try again, and 1 may not have arrived.']);
+  const rows = healthLines(value, { now: NOW }).filter(row => row.key.startsWith('owner-signal'));
+  assert.deepEqual(rows.map(row => [row.label, row.summary, row.bad]), [
+    ['Signal to Tony', '1 waiting to send', false],
+    ['Signal to Cynthia', '2 will try again · 1 may not have arrived', true],
+  ]);
+});
+
 test('the runner is a problem when Core says it is red, not by its state alone', () => {
   const stopped = answer({ runner: runner('stopped') });
   assert.deepEqual(healthProblems(stopped, { now: NOW }), [], 'a stopped runner Core does not call red is said on its line only');

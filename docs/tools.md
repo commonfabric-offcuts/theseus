@@ -700,6 +700,9 @@ and script file. Editing another person's entry leaves Tony's queue and captured
 The existing configuration without `recipients` keeps its startup behavior. Adding the map for the
 first time changes the revision of the legacy sender. A worker checks the current configuration,
 batch recipient and readable Ask again before starting a captured send.
+Every configured addressee gets their own notice when an Ask is committed. A
+batch sends to one person. Restart the runner to pick up new or changed sender
+settings.
 
 ## Trials: `tools/checks.py trial`
 

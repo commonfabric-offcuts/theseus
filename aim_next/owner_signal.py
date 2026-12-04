@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Committed notices for work that first waits on Tony."""
+"""Recipient-bound notices for committed Asks."""
 
 import json
 import uuid
@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from .contract import READABLE, _json
 from .message_edit import words
-from .owner_signal_transport import DEFAULT_RECIPIENT, sender_settings
+from .owner_signal_transport import DEFAULT_RECIPIENT, configured_senders, sender_settings
 from .whispers import VISIBLE
 
 
@@ -18,6 +18,7 @@ MAX_NOTICE_AGE_MS = 24 * 60 * 60 * 1000
 SIGNAL_LIMIT = 650  # The board account's signal-fyi.sh limit.
 NOTICE = "owner_signal.notice."
 PENDING = "owner_signal.pending."
+PERSON_PENDING = "owner_signal.person_pending."
 ACTIVE = "owner_signal.active."
 SENT = "owner_signal.sent."
 WAIT_SOURCE = "owner_signal.wait_source."
@@ -32,12 +33,24 @@ def _write(db, key, value):
                (key, _json(value)))
 
 
+def _pending_prefix(recipient):
+    if recipient == RECIPIENT:
+        return PENDING
+    return PERSON_PENDING + recipient.encode().hex() + "."
+
+
 def _pending_key(notice):
-    return f"{PENDING}{notice['queued_ms']:019d}.{notice['id']}"
+    prefix = _pending_prefix(notice.get("recipient", RECIPIENT))
+    return f"{prefix}{notice['queued_ms']:019d}.{notice['id']}"
 
 
-def _record(db, notice_id, topic_id, message_id, author, now):
-    value = dict(id=notice_id, topic_id=topic_id, message_id=message_id, author_id=author, queued_ms=now)
+def _record(db, topic_id, message_id, author, recipient, now):
+    old_id = "ask:" + message_id
+    if recipient == RECIPIENT and db.execute("SELECT 1 FROM metadata WHERE key=?", (NOTICE + old_id,)).fetchone():
+        return
+    notice_id = f"{old_id}:{recipient}"
+    value = dict(id=notice_id, topic_id=topic_id, message_id=message_id, author_id=author,
+                 recipient=recipient, queued_ms=now)
     if db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES (?,?)",
                   (NOTICE + notice_id, _json(value))).rowcount:
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_pending_key(value), notice_id))
@@ -58,14 +71,20 @@ def matching_sender(db_path, instance_id, revision, *, recipient=RECIPIENT):
     return sender if sender and sender.revision == revision else None
 
 
+def matching_senders(db_path, instance_id, revisions):
+    return {recipient: sender for recipient, revision in revisions.items()
+            if (sender := matching_sender(db_path, instance_id, revision, recipient=recipient)) is not None}
+
+
 def enabled_recipient(db, recipient=RECIPIENT):
     return db.execute("SELECT 1 FROM actors WHERE id=? AND kind='human' AND enabled=1", (recipient,)).fetchone() is not None
 
 
 def record_ask(db, topic_id, message_id, author, recipients, now, *, db_path, instance_id):
-    if (author != RECIPIENT and RECIPIENT in recipients and enabled_recipient(db)
-            and active_sender(db_path, instance_id) is not None):
-        _record(db, "ask:" + message_id, topic_id, message_id, author, now)
+    eligible = [recipient for recipient in recipients if recipient != author and enabled_recipient(db, recipient)]
+    if eligible:
+        for recipient in _configured_senders(db_path, instance_id, eligible):
+            _record(db, topic_id, message_id, author, recipient, now)
 
 
 def wait_source(db, topic_id):
@@ -123,11 +142,12 @@ def format_batch(notices, origin, *, ask_text=True):
     return [entry[0] for entry in entries], separator.join(lines)
 
 
-def oldest_notice(db):
+def oldest_notice(db, recipient):
+    prefix = _pending_prefix(recipient)
     row = db.execute(
-        "SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 1", _range(PENDING),
+        "SELECT key FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 1", _range(prefix),
     ).fetchone()
-    return int(row[0][len(PENDING):].split(".", 1)[0]) if row else None
+    return int(row[0][len(prefix):].split(".", 1)[0]) if row else None
 
 
 def _active(db):
@@ -135,11 +155,21 @@ def _active(db):
         "SELECT value FROM metadata WHERE key>=? AND key<?", _range(ACTIVE))]
 
 
-def next_due(db, now):
-    first = oldest_notice(db)
-    deadlines = [now if b["state"] == "sending" else b["due_ms"] for b in _active(db) if b["state"] != "unknown"]
-    if first is not None:
-        deadlines.append(first + BATCH_MS)
+def notice_cutoff(sender, now):
+    return max(sender.activated_ms, now - MAX_NOTICE_AGE_MS)
+
+
+def _pending_deadlines(db, now, senders):
+    for recipient, sender in senders.items():
+        first = oldest_notice(db, recipient)
+        if first is not None:
+            yield (now if first < notice_cutoff(sender, now) else first + BATCH_MS, first, recipient)
+
+
+def next_due(db, now, senders):
+    deadlines = [now if b["state"] == "sending" else b["due_ms"] for b in _active(db)
+                 if b["state"] == "sending" or (b["state"] == "retry" and b.get("recipient", RECIPIENT) in senders)]
+    deadlines.extend(due for due, _, _ in _pending_deadlines(db, now, senders))
     return min(deadlines, default=None)
 
 
@@ -191,36 +221,46 @@ def _retire(db, notice_id):
     _write(db, NOTICE + notice_id, {"id": notice_id, "retired": True})
 
 
-def claim(db, now, sender, is_actionable, cutoff):
+def claim(db, now, senders, is_actionable):
     """Resume the captured attempt or transactionally bind a new batch."""
     active = _active(db)
     batch = next((b for b in active if b["state"] == "sending"), None)
     if batch:
+        recipient = batch.get("recipient", RECIPIENT)
+        sender = senders.get(recipient)
         # The old worker may already own this attempt. Preserve its immutable
         # payload for reconciliation. Launch only with the captured settings and words.
-        if (batch.get("sender_revision") != sender.revision
-                or batch.get("recipient", RECIPIENT) != RECIPIENT
-                or _current_body(db, batch, sender, is_actionable, cutoff) is None):
+        if (sender is None or batch.get("sender_revision") != sender.revision
+                or _current_body(db, batch, sender, lambda topic, msg: is_actionable(topic, msg, recipient),
+                                 notice_cutoff(sender, now)) is None):
             return dict(batch, allow_start=False), False
         return batch, False
-    batch = min((b for b in active if b["state"] == "retry" and b["due_ms"] <= now),
+    batch = min((b for b in active if b["state"] == "retry" and b["due_ms"] <= now
+                 and b.get("recipient", RECIPIENT) in senders),
                 key=lambda b: (b["due_ms"], b["id"]), default=None)
     if batch:
+        recipient = batch.get("recipient", RECIPIENT)
+        sender = senders[recipient]
+        cutoff = notice_cutoff(sender, now)
         notice_ids = batch["notice_ids"]
     else:
-        oldest = oldest_notice(db)
-        if oldest is None or (oldest >= cutoff and oldest + BATCH_MS > now):
+        pending = min(_pending_deadlines(db, now, senders), default=None)
+        if pending is None or pending[0] > now:
             return None, False
-        lower = _range(PENDING)[0]
+        _, oldest, recipient = pending
+        sender = senders[recipient]
+        cutoff = notice_cutoff(sender, now)
+        prefix = _pending_prefix(recipient)
         # Drain expired entries in bounded batches so an old timestamp
         # cannot start the grouping window for fresh notices.
         end = cutoff if oldest < cutoff else oldest + BATCH_MS
-        upper = f"{PENDING}{end:019d}."
+        upper = f"{prefix}{end:019d}."
         queued = db.execute("SELECT key,value FROM metadata WHERE key>=? AND key<? ORDER BY key LIMIT 32",
-                            (lower, upper)).fetchall()
+                            (prefix, upper)).fetchall()
         notice_ids = [row[1] for row in queued]
 
-    notices = _visible_notices(db, notice_ids, is_actionable, cutoff)
+    notices = _visible_notices(db, notice_ids, lambda topic, msg: is_actionable(topic, msg, recipient),
+                               cutoff, recipient)
     retired = set(notice_ids) - {notice["id"] for notice in notices}
     for notice_id in retired:
         _retire(db, notice_id)
@@ -241,7 +281,7 @@ def claim(db, now, sender, is_actionable, cutoff):
         batch = dict(id=uuid.uuid4().hex, attempt=0, sent_ms=None, reason=None)
         consumed = retired | set(ids)
         db.executemany("DELETE FROM metadata WHERE key=?", [(key,) for key, ref in queued if ref in consumed])
-    batch.update(notice_ids=ids, body=body, sender_revision=sender.revision,
+    batch.update(notice_ids=ids, body=body, sender_revision=sender.revision, recipient=recipient,
                  state="sending", attempt=batch["attempt"] + 1, due_ms=now)
     _write(db, ACTIVE + batch["id"], batch)
     return batch, True
@@ -269,16 +309,42 @@ def finish(db, now, batch_id, attempt, outcome):
     return True
 
 
-def health(db):
-    queued = db.execute("SELECT count(*) FROM metadata WHERE key>=? AND key<?", _range(PENDING)).fetchone()[0]
-    outstanding = dict(db.execute(
-        "SELECT json_extract(value,'$.state') AS state,count(*) FROM metadata WHERE key>=? AND key<? GROUP BY state",
-        _range(ACTIVE),
-    ))
-    return {"queued": queued, "sending": outstanding.get("sending", 0),
-            "retrying": outstanding.get("retry", 0), "unconfirmed": outstanding.get("unknown", 0)}
+def _configured_senders(db_path, instance_id, recipients=None):
+    try:
+        return configured_senders(db_path, instance_id, recipients)
+    except (OSError, ValueError):
+        return {}
 
 
-def has_retry(db):
-    return bool(db.execute("SELECT 1 FROM metadata WHERE key>=? AND key<? "
-                           "AND json_extract(value,'$.state')='retry' LIMIT 1", _range(ACTIVE)).fetchone())
+def signal_recipients(db_path, instance_id):
+    return tuple(_configured_senders(db_path, instance_id))
+
+
+def health(db, recipients):
+    people = {}
+    for recipient in recipients:
+        actor = db.execute("SELECT name FROM actors WHERE id=? AND kind='human'", (recipient,)).fetchone()
+        if actor:
+            queued = db.execute("SELECT count(*) FROM metadata WHERE key>=? AND key<?",
+                                _range(_pending_prefix(recipient))).fetchone()[0]
+            name = " ".join(actor[0].split())[:80] or recipient
+            people[recipient] = dict(recipient=recipient, name=name, queued=queued,
+                                     sending=0, retrying=0, unconfirmed=0)
+    for recipient, state, count in db.execute(
+        "SELECT coalesce(json_extract(value,'$.recipient'),?), json_extract(value,'$.state'),count(*) "
+        "FROM metadata WHERE key>=? AND key<? GROUP BY 1,2", (RECIPIENT, *_range(ACTIVE)),
+    ):
+        key = {"sending": "sending", "retry": "retrying", "unknown": "unconfirmed"}.get(state)
+        if recipient in people and key:
+            people[recipient][key] = count
+    counts = {key: sum(person[key] for person in people.values())
+              for key in ("queued", "sending", "retrying", "unconfirmed")}
+    return dict(counts, recipients=list(people.values()))
+
+
+def has_retry(db, recipients):
+    return bool(db.execute(
+        "SELECT 1 FROM metadata WHERE key>=? AND key<? AND json_extract(value,'$.state')='retry' "
+        "AND coalesce(json_extract(value,'$.recipient'),?) IN (SELECT value FROM json_each(?)) LIMIT 1",
+        (*_range(ACTIVE), RECIPIENT, _json(recipients)),
+    ).fetchone())

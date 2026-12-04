@@ -63,6 +63,11 @@ function failedPhrase(failing, now) {
 }
 const why = failing => `Why: ${failing.why}.`;
 
+function signalRecipients(answer) {
+  const signal = answer.owner_signal;
+  return signal?.recipients ?? (signal ? [{ ...signal, recipient: 'tony', name: 'Tony' }] : []);
+}
+
 // What is wrong, as sentences, most urgent first; [] when nothing is.
 // behind: the answer is from before the live feed last came back, and the read after it has not answered.
 export function healthProblems(answer, { now, feed, behind = false } = {}) {
@@ -79,11 +84,11 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     problems.push(`The agent runner ${runnerPhrase(answer.runner, now)}, so no wakes are going out.${waiting}`);
   }
   if (red.has('owner_signal')) {
-    const { retrying, unconfirmed } = answer.owner_signal ?? {};
-    if (retrying) {
+    for (const { name, retrying, unconfirmed } of signalRecipients(answer)) {
+      if (!retrying) continue;
       const retry = `${plural(retrying, 'message')} will try again`;
       const uncertain = unconfirmed ? `, and ${count(unconfirmed)} may not have arrived` : '';
-      problems.push(`Signal to Tony: ${retry}${uncertain}.`);
+      problems.push(`Signal to ${name}: ${retry}${uncertain}.`);
     }
   }
   // Agents that cannot be woken, grouped by when their failures began and why.
@@ -184,15 +189,16 @@ export function healthLines(answer, { now, feed } = {}) {
   if (runner.live && !runner.prior) runnerDetails.push('Core has no record of how its previous run ended.');
   if (!runner.live) runnerDetails.push('Wakes go out again once a runner takes the role; the supervisor brings it back on its own only after a crash it recorded.');
   lines.push({ group: 'Theseus', key: 'runner', label: 'Agent runner', summary: runnerPhrase(runner, now).replace(/^./, c => c.toUpperCase()), details: runnerDetails, bad: (answer.red ?? []).includes('runner') });
-  const signal = answer.owner_signal;
-  if (signal && (signal.queued || signal.sending || signal.retrying || signal.unconfirmed)) {
+  for (const signal of signalRecipients(answer)) {
     const summary = [[signal.queued, 'waiting to send'], [signal.sending, 'sending'], [signal.retrying, 'will try again'],
       [signal.unconfirmed, 'may not have arrived']].filter(([n]) => n).map(([n, words]) => `${count(n)} ${words}`).join(' · ');
+    if (!summary) continue;
     const details = [];
     if (signal.retrying) details.push(SIGNAL_RETRY);
     if (signal.unconfirmed) details.push(SIGNAL_UNCONFIRMED);
-    lines.push({ group: 'Theseus', key: 'owner-signal', label: 'Signal to Tony',
-      summary, details, bad: (answer.red ?? []).includes('owner_signal') });
+    const key = signal.recipient === 'tony' ? 'owner-signal' : `owner-signal:${signal.recipient}`;
+    lines.push({ group: 'Theseus', key, label: `Signal to ${signal.name}`,
+      summary, details, bad: Boolean(signal.retrying) && (answer.red ?? []).includes('owner_signal') });
   }
   const server = answer.server;
   if (server) {

@@ -210,7 +210,7 @@ class EffectsRunnerCase(unittest.TestCase):
         self.assertEqual(result["status"], "committed", result)
         self.wait.stop_at = 65
         settings = self.api().SignalTransport.configured(self.profile).settings
-        sender = SimpleNamespace(settings=settings, advance=mock.Mock(side_effect=[None, "sent"]))
+        sender = SimpleNamespace(revisions={"tony": settings.revision}, advance=mock.Mock(side_effect=[None, "sent"]))
         self.assertEqual(self.loop(owner_signal=sender)["status"], "stopped")
         self.assertEqual(sender.advance.call_count, 2)
         first = sender.advance.call_args_list[0].args

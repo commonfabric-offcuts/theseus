@@ -36,9 +36,7 @@ class SenderSettings(NamedTuple):
     ask_text: bool = True
 
 
-def sender_settings(db_path, instance_id, *, recipient=DEFAULT_RECIPIENT):
-    if not isinstance(recipient, str) or not recipient:
-        return None
+def _read_configuration(db_path, instance_id):
     config = db_path.parent / "owner-signal.json"
     try:
         fd = os.open(config, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -61,6 +59,11 @@ def sender_settings(db_path, instance_id, *, recipient=DEFAULT_RECIPIENT):
     recipients = value.get("recipients", {})
     if not isinstance(recipients, dict):
         raise ValueError("Signal recipients must be keyed by person")
+    return info, value, recipients
+
+
+def _select_sender(configuration, instance_id, recipient):
+    info, value, recipients = configuration
     if recipient in recipients:
         entry = recipients[recipient]
         if (not isinstance(entry, dict) or set(entry) != {"script", "ask_text"}
@@ -88,6 +91,31 @@ def sender_settings(db_path, instance_id, *, recipient=DEFAULT_RECIPIENT):
         identity = (value["origin"], str(script), info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns)
     revision = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     return SenderSettings(value["origin"], script, activated_ms, revision, ask_text)
+
+
+def sender_settings(db_path, instance_id, *, recipient=DEFAULT_RECIPIENT):
+    if not isinstance(recipient, str) or not recipient:
+        return None
+    configuration = _read_configuration(db_path, instance_id)
+    return _select_sender(configuration, instance_id, recipient) if configuration else None
+
+
+def configured_senders(db_path, instance_id, recipients=None):
+    configuration = _read_configuration(db_path, instance_id)
+    senders = {}
+    if configuration:
+        if recipients is None:
+            recipients = (DEFAULT_RECIPIENT, *configuration[2])
+        for recipient in dict.fromkeys(recipients):
+            if not recipient:
+                continue
+            try:
+                sender = _select_sender(configuration, instance_id, recipient)
+            except (OSError, ValueError):
+                continue
+            if sender is not None:
+                senders[recipient] = sender
+    return senders
 
 
 def _atomic(path, words):
@@ -129,6 +157,7 @@ def _cancel_unstarted(job):
 class SignalTransport:
     def __init__(self, settings, spool, profile):
         self.settings, self.spool = settings, spool
+        self.revisions = {DEFAULT_RECIPIENT: settings.revision} if settings else {}
         # Pin the binding already selected by the parent. A detached worker
         # never rereads a profile that could now point to a different store.
         self.worker_binding = (str(profile.db_path), profile.instance_id, json.dumps(profile.binding))
@@ -136,10 +165,12 @@ class SignalTransport:
 
     @classmethod
     def configured(cls, profile):
-        settings = sender_settings(profile.db_path, profile.instance_id)
-        if settings is None:
+        senders = configured_senders(profile.db_path, profile.instance_id)
+        if not senders:
             return None
-        return cls(settings, profile.db_path.parent / "owner-signal-outbox", profile)
+        transport = cls(senders.get(DEFAULT_RECIPIENT), profile.db_path.parent / "owner-signal-outbox", profile)
+        transport.revisions = {recipient: settings.revision for recipient, settings in senders.items()}
+        return transport
 
     def advance(self, batch, now_ms):
         """Return a durable outcome or let the runner check again shortly."""

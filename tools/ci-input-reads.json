@@ -6059,5 +6059,19 @@
       "inputs": [],
       "scope": "generated/system/product"
     }
+  },
+  "tests/test_owner_signal.py": {
+    "728145eeb9364d3073b4696db44290a7b373a5114cf5ad0294434938ccb4d871": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "728145eeb9364d3073b4696db44290a7b373a5114cf5ad0294434938ccb4d871:1": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    },
+    "c818f9dda30a57a1898c92f7e027744ca02458f9187f67bf225fbfcf685d3818": {
+      "inputs": [],
+      "scope": "generated/system/product"
+    }
   }
 }

@@ -107,6 +107,12 @@ drawn from the same facts by a rule of its own (below):
 | `runner` | no runner sends wakes: it paused, ended (killed, failed, lost its lease, or the server saw it go), was stopped and no runner has taken the role since, stopped renewing without saying so, or never ran here while a woken agent has work on the record |
 | `failing:<agent>` | `failing_after` (3) attempts in a row to reach that agent did not get through (below) |
 | `parked:<agent>` | it has left its last three attempts unanswered (below) and work on the record waits for it |
+| `owner_signal` | a configured recipient has a Signal batch waiting to retry |
+
+The Signal queue lists each configured person's counts for waiting, sending,
+retrying, and unconfirmed deliveries when they have work in the queue. The
+`owner_signal.recipients` view field carries each person's actor ID, name, and
+counts. The existing top-level counts are totals across those recipients.
 
 The Mac's load is read when the page reads it, not recorded by any act, so it
 is said at the top of the page when it is above the core count but never
