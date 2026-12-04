@@ -515,22 +515,39 @@ sequence, even when the initial dossier page does not include that message.
 `unread_dossier_id` is the canonical root of the oldest unread message, when
 there is one.
 
-The count of open and archived dossiers comes from the same reader-specific
-canonical roots, visibility, and archive boundary as the feed. Joined-away
-roots and trashed dossiers do not contribute. `topic_dossier_counts {topic_id}`
+The counts use the same reader-specific canonical roots, visibility and
+archive boundary as the feed. `counts.open` is the feed total and
+`counts.archived` is the Archived total. When an archived dossier still
+has one of the reader's stars, `counts.open_dossiers` gives the rail total
+including such kept dossiers. Otherwise the rail uses `counts.open`.
+Joined-away roots and trashed dossiers do not contribute.
+`topic_dossier_counts {topic_id}`
 refreshes these exact counts without reading previews. Core visits indexed
 metadata in the selected topic. Message previews and their acts are read only
 for the selected dossier page. A reader's private replies are visible only to
 the people in the whisper.
 
-`topic_open_dossiers {topic_id, cursor?, limit?}` pages the same open roots
-in the same order, up to 40 per read. It returns `items`, `next_cursor`,
+`topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
+and kept dossiers in the reader's dossier order, up to 40 per read.
+It returns `items`, `next_cursor`,
 `counts`, `topic_id` and `commit_seq`. Each row carries its `root_id`,
 title, reader's unread count, waits-on-you and star flags, and a cover
-kind and stage when present. Titles use the dossier's name or a bounded
+kind and stage when present. A kept row also carries `kept: true`.
+
+A kept row says “not in the feed” in its detail and accessible label.
+Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
+Tags…, Copy link and Move to Trash. The last Unstar moves the dossier to
+Archived and adds one Undo for the stars removed by that choice.
+
+Pressing the row brings the dossier into the feed and lands at its header.
+The unread badge lands at the oldest unread message in that dossier. The
+return uses the archive shelf’s 300 ms flight unless reduced motion is
+enabled. The confirmed move has one Undo, which restores its prior archive
+position.
+Titles use the dossier's name or a bounded
 opening line. Replies, attachments and cover contents stay out of the list.
-Both lists and their count buttons use Core's open count. Opening a row
-outside the loaded feed uses the same named dossier read as a direct jump.
+Opening a row outside the loaded feed uses the same named dossier read as
+a direct jump.
 The right rail's unread count uses `dossier_oldest_unread {topic_id, root_id}`
 only when pressed, or when Return activates a row with unread messages. The
 read returns `oldest_unread` for that canonical dossier using the existing

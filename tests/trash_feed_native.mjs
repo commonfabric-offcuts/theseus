@@ -27,7 +27,7 @@ try {
       : { divergence_reason: 'An independent fixture dossier.' }) })).message_id;
   const act = (message_id, kind, args) => commit({ method: 'stack_act', sender: actor, kind, message_id, args });
   const trash = (id, trashed) => act(id, 'stack.trash', { trashed });
-  const star = id => act(id, 'message.star', { starred: true });
+  const star = (id, starred = true) => act(id, 'message.star', { starred });
   const archive = async id => {
     const { seq } = await control({ method: 'agent_view', actor, name: 'source', args: { source_ref: { kind: 'message', id } } });
     await act(id, 'stack.aside', { through: seq });
@@ -128,8 +128,12 @@ try {
   assert.equal(await card(discarded).isVisible(), false, 'starring an archived Trash root does not return it');
   await archiveOrder([newerArchive, olderArchive]);
   await trash(discarded, false);
-  await archiveOrder([discarded, newerArchive, olderArchive]);
-  assert.equal(await dossier(discarded).isVisible(), false, 'a starred restore keeps its saved Archive placement');
+  const open = await control({ method: 'agent_view', actor, name: 'topic_open_dossiers', args: { topic_id: topic } });
+  assert.ok(open.items.some(item => item.root_id === discarded && item.kept), 'a starred restore keeps its saved archive in Open dossiers');
+  assert.equal(await dossier(discarded).isVisible(), false);
+  await archiveOrder([newerArchive, olderArchive]);
+  await star(discarded, false);
+  await archiveOrder([newerArchive, olderArchive, discarded]);
   assert.equal(foldedReadCount(), 0, 'live acts and starred landing leave folded Trash unread');
   await page.close();
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { arrangeStacks, shownStacks } from '../web/reply-stacks.mjs';
 import { glyph } from '../web/glyphs.mjs';
 import { approved, signature } from './menu_glyphs.mjs';
 
@@ -66,6 +67,36 @@ test('601 archived count names dossiers, preserves expansion and disappears when
   assert.equal(f.state.more.textContent, 'Archived (2)', 'two dossiers, despite three messages');
   for (const item of f.messages.values()) item.stack_position = { ...item.stack_position, below: false, through: null, aside_revision: 2 };
   f.state.again(); assert.equal(f.state.more.parentElement, null, 'no archived dossiers leaves no toggle');
+});
+
+test('322 a loaded kept dossier stays out of the feed, More and the archive projection', () => {
+  const f = page(true);
+  f.messages.get('b').acts = { starred: true };
+  f.add([{ id: 'c', seq: 3, author_id: 'person', stack_position: {
+    root_id: 'c', below: true, through: 3, aside_revision: 1, at: { acts: 1, messages: 3 },
+  } }]);
+  let archive;
+  const options = { doc: f.doc, keepArchivedStarred: true, on: {
+    archived: rows => { archive = rows.map(({ stack }) => stack.id); },
+  } };
+  arrangeStacks(f.list, f.messages, options);
+  assert.deepEqual(archive, ['c']);
+  assert.equal(f.state.more.textContent, 'Archived (1)');
+  f.state.more.onclick();
+  assert.deepEqual(shownStacks(f.state).map(stack => stack.id), ['c']);
+  assert.equal(f.state.sections.get('a').hidden, true);
+
+  f.messages.get('b').acts.starred = false;
+  arrangeStacks(f.list, f.messages, options);
+  assert.deepEqual(archive, ['c', 'a']);
+  assert.equal(f.state.more.textContent, 'Archived (2)');
+  assert.equal(f.state.sections.get('a').hidden, false);
+
+  f.messages.get('a').stack_position.starred = ['removed'];
+  arrangeStacks(f.list, f.messages, options);
+  assert.deepEqual(archive, ['c']);
+  arrangeStacks(f.list, f.messages, { ...options, unsent: id => id === 'removed' });
+  assert.deepEqual(archive, ['c', 'a'], 'an unsent star in a held position cannot keep the dossier');
 });
 
 test('601 actual Reader paint names Archive and Bring back with the exact message count', () => {

@@ -187,9 +187,12 @@ export class StackFeed {
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
     earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null,
-    captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null, doc = document }) {
+    captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
+    keepArchivedStarred = false, unsent = () => false, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
+    this.keepArchivedStarred = keepArchivedStarred;
+    this.unsent = unsent;
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
@@ -340,7 +343,7 @@ export class StackFeed {
     const active = this.doc.activeElement;
     const focusedEntry = this.list.contains(active) && (entryOf(this.list, active) ??
       this.entryFor(active?.closest?.('.reply-stack')?.dataset.stack));
-    this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, doc: this.doc, on: {
+    this.hold(() => arrangeStacks(this.list, this.shownMessages(), { keep: this.keep, unread: this.unread, quiet: this.quiet, viewer: this.viewer, nameOf: this.nameOf, actorName: this.actorName, colorOf: this.colorOf, home: this.home, pageEnd: this.pageEnd?.(), coordinationHost: this.filterHost, keepArchivedStarred: this.keepArchivedStarred, unsent: this.unsent, doc: this.doc, on: {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
@@ -372,11 +375,12 @@ export class StackFeed {
       archived: list => {
         if (!this.list.isConnected) return;
         const shelf = this.archiveShelf(), was = Boolean(this.state.shelved);
-        const above = new Set(this.state.stacks.filter(stack => !this.state.below.has(stack.id)).map(dossierOf));
-        for (const { stack } of list) above.delete(dossierOf(stack));
-        for (const root of this.state.trashedRoots) above.add(root);
+        const suppress = new Set(this.state.stacks.filter(stack => !this.state.below.has(stack.id) ||
+          (this.keepArchivedStarred && this.state.starred.has(dossierOf(stack)))).map(dossierOf));
+        for (const { stack } of list) suppress.delete(dossierOf(stack));
+        for (const root of this.state.trashedRoots) suppress.add(root);
         if (this.archiveCount) shelf?.setDossierCount(this.archiveCount(), false);
-        shelf?.paint(list, above);
+        shelf?.paint(list, suppress);
         this.state.shelved = Boolean(shelf?.drawn);
         if (this.state.shelved === was) return;
         if (this.state.shelved) this.state.moreOpen = false;
@@ -387,7 +391,7 @@ export class StackFeed {
     } }));
     if (focusedEntry && this.state.trashed?.has(focusedEntry.dataset.id) &&
         [active, this.doc.body, null].includes(this.doc.activeElement)) {
-      this.focusAfterTrash(Number(focusedEntry.dataset.seq));
+      this.focusAfterRemoval(Number(focusedEntry.dataset.seq));
     }
     for (const entry of entries(this.list)) {
       const card = cardIn(entry), item = messages.get(card.dataset.id);
@@ -397,7 +401,7 @@ export class StackFeed {
     this.redrawn();
     this.moreChanged();
   }
-  focusAfterTrash(seq) {
+  focusAfterRemoval(seq) {
     // Keep the keys in the feed when the focused dossier disappears. Use a
     // nearby drawn message, or the feed itself when all its messages are hidden.
     let nearest = null, distance = Infinity;
@@ -526,6 +530,21 @@ export class StackFeed {
     if (this.undos.length > 50) this.undos.shift();
     return () => this.undo(null, entry);
   }
+  async onceKeptDossier(root, action) {
+    this.keptActs ??= new Set();
+    if (this.keptActs.has(root) || this.gone) return null;
+    this.keptActs.add(root);
+    try { return await action(); }
+    finally { this.keptActs.delete(root); }
+  }
+  confirmedAct(kind, item, args) {
+    const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind, item, args });
+    return new Promise((committed, refused) => {
+      this.act(kind, item, args, [], { quiet: true, committed, refused, envelope }).catch(error => {
+        if (!(error instanceof ActFailure)) refused(error);
+      });
+    });
+  }
   undoBatch(kind) {
     const entry = this.undos.at(-1);
     return entry?.kind === kind && this.undo(null, entry);
@@ -549,13 +568,13 @@ export class StackFeed {
   // Answered, refused or not settled, it is no longer drawn over what Core
   // holds: one not settled shows once Core says it is recorded. also: what
   // else it shows at once, as [message id, acts] (Option's fold, on several).
-  act(kind, item, args, also = [], { quiet = false, committed = null } = {}) {
+  act(kind, item, args, also = [], { quiet = false, committed = null, refused = null, envelope = null } = {}) {
     const shown = shownAct(kind, args, this.viewer, this.clock());
     const shows = [[item.id, shown], ...also];
     if (!quiet && !QUIET.has(kind)) for (const [id] of shows) this.acted(id);
     for (const [id, mark] of shows) this.pending.set(id, [...this.pending.get(id) ?? [], mark]);
     this.made.set(shown, ++this.makes);
-    const sent = this.chain.then(() => this.send(kind, item, args)).finally(() => {
+    const sent = this.chain.then(() => this.send(kind, item, args, envelope)).finally(() => {
       for (const [id, mark] of shows) {
         const left = (this.pending.get(id) ?? []).filter(each => each !== mark);
         if (left.length) this.pending.set(id, left); else this.pending.delete(id);
@@ -564,7 +583,7 @@ export class StackFeed {
       this.settled(item.id);
     });
     this.chain = sent.catch(() => {});
-    sent.then(result => committed?.(result), error => this.failed({ kind, item, args, committed }, error, true));
+    sent.then(result => committed?.(result), error => this.failed({ kind, item, args, committed, refused }, error, true));
     return sent;
   }
   tagDossier(item, tag, applied, { committed, refused, pending }) {
@@ -815,6 +834,49 @@ export class StackFeed {
         read: this.readNamed, send: member => this.act('message.star', member, { starred: false }), current: () => !this.gone });
       if (!this.gone) { this.reread(); this.say('Stars taken off this dossier'); }
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
+  }
+  async unstarKeptDossier(item, current) {
+    const removed = [];
+    const restar = () => Promise.all(removed.map(member => this.confirmedAct('message.star', member, { starred: true })));
+    try {
+      await unstarDossier(item, { instanceId: this.instanceId, read: this.readNamed, current,
+        send: async member => {
+          const result = await this.confirmedAct('message.star', member, { starred: false });
+          if (result.changed) removed.push({ ...member, acts: { ...member.acts, starred: false, star_revision: result.star_revision } });
+        } });
+    } catch (error) {
+      if (removed.length && current()) await restar();
+      if (!(error instanceof ActFailure)) throw error;
+      return null;
+    }
+    if (this.gone || !removed.length) return null;
+    return this.remember(() => {
+      restar().then(() => this.say('Put back')).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
+      return false;
+    }, { kind: 'kept-dossier' });
+  }
+
+  async bringBackKeptDossier(item) {
+    const { through, order_key, aside_revision } = item.stack_position;
+    if (through === null) return { already: true };
+    const before = { ...item, acts: { ...item.acts, aside_revision } };
+    try {
+      const result = await this.confirmedAct('stack.aside', before, { through: null });
+      if (this.gone) return null;
+      this.shelf?.broughtBack(item.id);
+      this.arrange();
+      if (!result.changed) return { already: true };
+      const saved = { ...before, acts: { ...before.acts, aside_revision: result.aside_revision } };
+      const undo = this.remember(() => {
+        this.confirmedAct('stack.aside', saved, { through, key: order_key })
+          .then(() => this.say('Put back')).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
+        return false;
+      }, { kind: 'kept-dossier' });
+      return { undo };
+    } catch (error) {
+      if (!(error instanceof ActFailure)) throw error;
+      return null;
+    }
   }
   // A stack dealt with folds to its newest reply when the reader comes back.
   deal(item) {
@@ -1316,7 +1378,7 @@ export class StackFeed {
       this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages) });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -1328,7 +1390,7 @@ export class StackFeed {
         this.remember(() => {
           this.setTrash(saved, !result.trashed, { undoable: false });
           return false; // Trash announces the reversal on confirmation.
-        });
+        }, { kind: undoKind });
       }
       this.shelf?.trashChanged(result);
       this.press.after('stacks', () => this.arrange());
@@ -1442,8 +1504,6 @@ export class StackFeed {
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
     for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
-    // Core refuses it too, for a star the page has not read yet (made on another device): its reason is
-    // said on the status line as any refusal is (failed), and the dossier shows where Core holds it.
     // The archive shelf's flight: a copy of the dossier as it sits now, before it moves.
     const flight = below ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
     // Brought back from the shelf: where its replica sits now, for the flight back up.
@@ -1459,6 +1519,7 @@ export class StackFeed {
       // Archived, it is on the shelf: the focus goes with it to its replica.
       const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
       if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
+      else if (below && this.keepArchivedStarred && this.state.starred.has(root)) this.focusAfterRemoval(stack.head.seq);
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });
       else this.focusOn(stack.id);
     }

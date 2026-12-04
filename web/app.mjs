@@ -45,7 +45,7 @@ import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindi
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { recordedActionRefresh } from './recorded-refresh.mjs';
-import { DossierHeads } from './stack-order.mjs';
+import { DossierHeads, positionOf } from './stack-order.mjs';
 import { TopicViews, followEdits } from './topic-views.mjs';
 import { visitNewFor, paintVisitNew } from './visit-new.mjs';
 import { captureArchivedNew } from './archive-new.mjs';
@@ -2055,11 +2055,14 @@ function paintWindowGaps() {
     count.dataset.windowGap = 'dossier-count';
     const total = dossierPaging.counts.open;
     const state = stackState(feed);
-    const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) &&
+    const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) && !positionOf(stack)?.below &&
       (state.showCoordination || !state.coordination.has(stack.id) || state.sections.get(stack.id)?.dataset.coordinationRevealed === 'true'))
       .map(stack => stack.dossier)).size;
-    count.textContent = `${shown} of ${total} shown`;
-    controls.unshift(count);
+    // A confirmed return can draw the dossier before the counts read lands.
+    if (shown <= total) {
+      count.textContent = `${shown} of ${total} shown`;
+      controls.unshift(count);
+    }
   }
   if (dossierPaging?.cursor || dossierPaging?.gapReadFailed) {
     const older = before.get('dossiers') ?? node('button');
@@ -2258,7 +2261,14 @@ function feedOf() {
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
-    archiveTopic: topic?.id,
+    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
+    unsent: id => views?.removals.get(id)?.kind === 'unsent',
+    starsChanged: () => {
+      if (!views?.dossierPaging) return;
+      openDossiers?.invalidate();
+      stackFeed?.shelf?.refresh();
+      refreshDossierCounts();
+    },
     archiveCount: () => views?.dossierPaging?.counts?.archived,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
     earlierReplies: root => {
@@ -3702,6 +3712,7 @@ function learnMessageRemoval({ message_id, removal }) {
   dossierHeads?.sync(views.messages, views.removals);
   views?.learnRemoval(message_id, removal);
   if (typeof stackFeed !== 'undefined') stackFeed?.shelf?.removed(message_id, removal);
+  if (removal.kind === 'unsent' && views?.dossierPaging) refreshDossierCounts();
   const item = feedMessages().get(message_id), entry = messageEntries.get(message_id), card = cardIn(entry);
   if (entry) dropCardDocuments(entry);
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
@@ -3915,6 +3926,8 @@ function authorityReviewPending() {
 function validDossierCounts(answer, topicId) {
   const counts = answer.counts;
   if (answer.topic_id !== topicId || !Number.isSafeInteger(counts?.open) || counts.open < 0 ||
+      (counts.open_dossiers !== undefined &&
+        (!Number.isSafeInteger(counts.open_dossiers) || counts.open_dossiers < counts.open)) ||
       !Number.isSafeInteger(counts.archived) || counts.archived < 0) throw Error('The dossier counts could not be confirmed.');
   return counts;
 }
@@ -3923,7 +3936,7 @@ function paintDossierCounts(answer, paging) {
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
-  openDossiers?.setCount(counts.open, answer.commit_seq);
+  openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
 }
@@ -4118,7 +4131,10 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
     }
   }
   if (!current()) return false;
-  if (reveal && !dossierSection(root) && !views.messages.get(root)?.stack_position?.below) stackFeed?.land(root);
+  if (reveal && !dossierSection(root)) {
+    const position = views.messages.get(root)?.stack_position;
+    if (!position?.below || position.starred?.length) stackFeed?.land(root);
+  }
   const section = dossierSection(root);
   if (!section) return false;
   const list = $('messages'), top = offset ?? 16;
@@ -4129,9 +4145,9 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   rememberListAnchor(true);
   return true;
 }
-async function jumpOpenDossier(root) {
+async function jumpOpenDossier(root, still = () => true) {
   const serial = ++landingSerial;
-  const current = () => canReadOpenDossiers() && landingSerial === serial;
+  const current = () => canReadOpenDossiers() && landingSerial === serial && still();
   panes.things?.leave();
   releaseTopArrivals();
   if (!await landAtDossierHeader(root, null, null, { current, reveal: true })) {
@@ -4143,12 +4159,13 @@ async function jumpOpenDossier(root) {
   if (!header.hasAttribute('tabindex')) header.tabIndex = -1;
   header.focus({ preventScroll: true });
   openDossiers?.setCurrent(root);
+  return true;
 }
 
-async function jumpOpenDossierUnread(root) {
+async function jumpOpenDossierUnread(root, still = () => true) {
   const serial = ++landingSerial, topicId = topic.id, gesture = readingGesture, access = listAccessEpoch;
   const current = () => canReadOpenDossiers() && landingSerial === serial && topic.id === topicId &&
-    readingGesture === gesture && listAccessEpoch === access;
+    readingGesture === gesture && listAccessEpoch === access && still();
   panes.things?.leave();
   let answer;
   try {
@@ -4163,8 +4180,8 @@ async function jumpOpenDossierUnread(root) {
   if (answer.topic_id !== topicId || answer.root_id !== root ||
       wanted !== null && (typeof wanted?.id !== 'string' || !Number.isSafeInteger(wanted.seq) || wanted.seq < 1))
     throw Error('The dossier’s oldest unread message could not be confirmed.');
-  if (!wanted) return jumpOpenDossier(root);
-  if (!await landUnreadMessage(wanted, { root, still: current }) && current()) return jumpOpenDossier(root);
+  if (wanted && await landUnreadMessage(wanted, { root, still: current })) return true;
+  if (current()) return jumpOpenDossier(root, still);
 }
 
 function canReadOpenDossiers() {
@@ -4182,13 +4199,92 @@ async function readOpenDossiers(args, current) {
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
+        (row.kept !== undefined && (row.kept !== true || !row.starred)) ||
         !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
     throw Error('The open dossier list could not be confirmed.');
   return answer;
 }
 
-async function menuOpenDossier(root, row, at, current) {
+async function readKeptDossierRoot(root, current) {
+  const topicId = topic.id;
+  const answer = checkedView(await registry.cleanup.list(options =>
+    api.view('topic_messages', { topic_id: topicId, message_ids: [root] }, options)), bootstrap.instance_id);
+  if (!current()) return null;
+  const item = answer.items?.[0];
+  if (answer.items?.length !== 1 || item.id !== root || item.topic_id !== topicId || item.withheld ||
+      item.removal || item.stack_position?.root_id !== root || item.stack_position.trashed)
+    throw Error('This dossier is unavailable or has moved.');
+  return item;
+}
+
+function keptDossierAct(root, row, action) {
+  return run(async () => {
+    const feed = feedOf(), topicId = topic.id, epoch = listAccessEpoch;
+    const current = () => canReadOpenDossiers() && topic.id === topicId && stackFeed === feed && listAccessEpoch === epoch;
+    return feed.onceKeptDossier(root, async () => {
+      const item = await readKeptDossierRoot(root, current);
+      if (!item || !row.isConnected) return;
+      const position = item.stack_position;
+      if (action === 'back') return feed.bringBackKeptDossier(item);
+      if (action === 'trash') return feed.setTrash(item, true, {
+        through: feed.observedThrough(root, position.at.messages), undoKind: 'kept-dossier',
+      });
+      if (!position.below || !position.starred?.length) return;
+      const undo = await feed.unstarKeptDossier(item, current);
+      if (!undo || !current()) return;
+      const latest = await readKeptDossierRoot(root, current);
+      if (latest?.stack_position.below && !latest.stack_position.starred?.length) return undo;
+    });
+  });
+}
+
+function showKeptDossierUndo(words, undo) {
+  if (undo && canReadOpenDossiers()) openDossiers?.showUndo(words, undo);
+}
+
+async function landKeptDossier(projection, row, unread = false) {
+  const root = projection.root_id, roster = openDossiers, openedTopic = topic, epoch = listAccessEpoch;
+  const gesture = readingGesture, landing = landingSerial, focus = document.activeElement;
+  const from = row.getBoundingClientRect();
+  const samePage = () => canReadOpenDossiers() && roster === openDossiers && topic === openedTopic && listAccessEpoch === epoch;
+  const still = () => samePage() && readingGesture === gesture;
+  const result = await keptDossierAct(root, row, 'back');
+  if (!result || !samePage()) return;
+  showKeptDossierUndo(`Brought back “${projection.title}”`, result.undo);
+  if (still() && landingSerial === landing && document.activeElement === focus) {
+    roster.close(false);
+    const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
+    const section = jumped && still() && dossierSection(root);
+    if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
+  }
+}
+
+function openKeptDossierMenu(item, projection, row, at) {
+  const { id, topic_id } = item, title = projection.title, roster = openDossiers;
+  const showUndo = (words, undo) => {
+    if (openDossiers === roster) showKeptDossierUndo(words, undo);
+  };
+  const items = [
+    { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
+    { label: 'Unstar', glyph: 'star', act: async () => {
+      const undo = await keptDossierAct(id, row, 'unstar');
+      showUndo(`Star taken off, so “${title}” moved to Archived`, undo);
+    } },
+    { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
+    { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
+    { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => keptDossierAct(id, row, 'trash') },
+  ];
+  return openMessageMenu({ anchor: row, at, items, label: 'Kept dossier', sheet: true, selectRow: false });
+}
+
+async function menuOpenDossier(root, row, at, current, projection) {
+  if (projection?.kept === true) {
+    const item = await readKeptDossierRoot(root, current);
+    if (item?.stack_position.below && item.stack_position.starred?.length) return openKeptDossierMenu(item, projection, row, at);
+    if (item) openDossiers?.invalidate();
+    return null;
+  }
   if (!views.messages.has(root)) await loadDossierMembers(root, null, null, current);
   const item = current() && views.messages.get(root);
   if (item?.stack_position?.root_id === root) return openFeedDossierMenu(item, row, [], at);
@@ -5011,7 +5107,10 @@ async function initialize() {
   void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => stackFeed?.shelf?.refresh() });
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => {
+    stackFeed?.shelf?.refresh();
+    refreshDossierCounts();
+  } });
   const headViews = views;
   const inspectWindow = () => {
     if (views !== headViews || retired) return null;
@@ -5041,7 +5140,13 @@ async function initialize() {
   if (dossierPaging) {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers,
-      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, menu: menuOpenDossier, failed });
+      jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      trash: (root, row) => keptDossierAct(root, row, 'trash'),
+      undo: () => {
+        if (!stackFeed?.undoBatch('kept-dossier')) return false;
+        openDossiers.dismissUndo();
+        return true;
+      }, failed });
   }
   paintHeader(topic);
   operatorWriting($('topic-title').parentElement, {

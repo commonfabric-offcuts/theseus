@@ -1,9 +1,22 @@
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
+import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 
 const PAGE = 40;
+const ROW = 'button[data-open-dossier]';
+const EDITOR = 'input, textarea, select, [contenteditable]';
+
+function flashKeptRow(row) {
+  const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
+  row.getAnimations().filter(animation => animation.id === 'kept-row').forEach(animation => animation.cancel());
+  const flash = row.animate([
+    { backgroundColor: accent, boxShadow: 'inset 0 0 0 2px var(--accent)' },
+    { backgroundColor: getComputedStyle(row).backgroundColor, boxShadow: 'inset 0 0 0 2px transparent' },
+  ], { duration: 1100, easing: 'ease-out' });
+  flash.id = 'kept-row';
+}
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
 
 function element(doc, tag, className) {
@@ -15,8 +28,8 @@ function element(doc, tag, className) {
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, jumpUnread, menu, failed, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, menu, failed, doc, win });
+  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc, win });
     this.items = new Map();
     this.sections = new Map();
     this.atLine = new Set();
@@ -47,17 +60,32 @@ export class OpenDossiers {
     const cancel = event => { event.preventDefault(); this.close(true); };
     this.popup.addEventListener('cancel', cancel);
     this.onPointer = event => {
+      this.finishWheel();
       if (!this.popup.open || this.button.contains(event.target)) return;
       if (!this.popup.contains(event.target) || event.target === this.popup && this.media.matches) this.close(false);
     };
     this.onKey = event => {
+      if (event.key === 'Escape' && this.wheel) {
+        this.finishWheel(false);
+        event.preventDefault();
+        return;
+      }
+      this.finishWheel();
+      if (!event.defaultPrevented && !event.isComposing && event.keyCode !== 229) this.keptKey(event);
+    };
+    this.onEscape = event => {
       if (this.popup.open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape') cancel(event);
+    };
+    this.onPointerMove = event => {
+      if (event.movementX || event.movementY) this.finishWheel();
     };
     this.onVisibility = () => this.shown();
     this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position(); };
     this.onMedia = () => { if (this.popup.open) this.close(true); };
     doc.addEventListener('pointerdown', this.onPointer, true);
-    doc.addEventListener('keydown', this.onKey);
+    doc.addEventListener('keydown', this.onKey, true);
+    doc.addEventListener('keydown', this.onEscape);
+    doc.addEventListener('pointermove', this.onPointerMove, true);
     doc.addEventListener('visibilitychange', this.onVisibility);
     win.addEventListener('resize', this.onResize);
     this.media.addEventListener('change', this.onMedia);
@@ -79,7 +107,8 @@ export class OpenDossiers {
       else this.load();
     };
     box.append(list, note, more);
-    const cancelMenu = menuDoor(box, target => target.closest?.('button[data-open-dossier]'),
+    this.listenForKeptSwipe(box);
+    const cancelMenu = menuDoor(box, target => target.closest?.(ROW),
       (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
     return { box, list, note, more, rows: new Map(), cancelMenu };
   }
@@ -115,6 +144,7 @@ export class OpenDossiers {
     if (!this.popup.open) return;
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
     this.popList.cancelMenu();
+    if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
     this.button.setAttribute('aria-expanded', 'false');
     if (focus && !this.button.hidden) this.button.focus({ preventScroll: true });
@@ -183,9 +213,9 @@ export class OpenDossiers {
         // Keep the displayed extent and controls while replaying its pages.
         this.items = items;
         this.cursor = cursor;
-        this.listCount = answer.counts.open;
+        this.listCount = answer.counts.open_dossiers ?? answer.counts.open;
         if (this.moreRequest === request || cursor === null) this.moreRequest = null;
-        this.setCount(answer.counts.open, answer.commit_seq);
+        this.setCount(this.listCount, answer.commit_seq);
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
           focus.list.children[request.offset]?.firstElementChild?.focus();
@@ -206,18 +236,133 @@ export class OpenDossiers {
 
   openMenu(row, at) {
     const id = row.dataset.openDossier;
-    if (!this.items.has(id) || !this.readCurrent()) return;
+    const item = this.items.get(id);
+    if (!item || !this.readCurrent()) return;
     this.activeMenu?.close(false);
     const request = this.menuRequest = Symbol();
-    const current = () => this.menuRequest === request && this.readCurrent() && row.isConnected && this.items.has(id);
-    Promise.resolve(this.menu(id, row, at, current)).then(menu => {
-      if (current()) this.activeMenu = menu;
+    const focused = this.doc.activeElement;
+    const current = () => this.menuRequest === request && this.readCurrent() && row.isConnected &&
+      (this.doc.activeElement === focused || this.doc.activeElement === row || this.activeMenu?.anchor === row) &&
+      this.items.has(id) && this.items.get(id).kept === item.kept;
+    Promise.resolve(this.menu(id, row, at, current, item)).then(menu => {
+      if (this.menuRequest === request && this.readCurrent() && row.isConnected) this.activeMenu = menu;
       else menu?.close(false);
     }).catch(this.failed);
   }
 
-  async land(id, unread = false) {
-    if (!this.items.has(id) || !this.readCurrent()) return;
+  editorsOwnInput(target) {
+    const active = this.doc.activeElement;
+    return target?.closest?.(EDITOR) || active?.closest?.(EDITOR) ||
+      (writing(active) && active.closest('dialog') !== this.popup);
+  }
+
+  keptRow(target) {
+    const row = target?.closest?.(ROW);
+    return row?.isConnected && this.readCurrent() && this.items.get(row.dataset.openDossier)?.kept === true ? row : null;
+  }
+
+  keptKey(event) {
+    if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || this.editorsOwnInput(event.target) ||
+        writing(event.target) && !event.target.closest(ROW)) return;
+    const focused = this.doc.activeElement?.closest?.(ROW);
+    const hovered = (this.popup.open ? this.popList : this.rail?.list)?.box.querySelector(`${ROW}:hover`);
+    const row = this.keptRow(focused ?? hovered);
+    if (event.key.toLowerCase() === 'z' && this.undo?.()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      if (event.key === 'ArrowRight') flashKeptRow(row);
+      else Promise.resolve(this.trash(row.dataset.openDossier, row)).catch(this.failed);
+    }
+  }
+
+  finishWheel(accept = true) {
+    const wheel = this.wheel;
+    if (!wheel) return;
+    this.win.clearTimeout(wheel.timeout);
+    this.wheel = null;
+    if (accept && wheel.across >= 80 && this.keptRow(wheel.row) && !this.editorsOwnInput(wheel.row)) flashKeptRow(wheel.row);
+  }
+
+  listenForKeptSwipe(box) {
+    box.addEventListener('wheel', event => {
+      const row = this.keptRow(event.target);
+      if (!row || event.ctrlKey || event.metaKey || this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? box.clientWidth : 1;
+      const across = -event.deltaX * unit;
+      if (Math.abs(event.deltaY * unit) > Math.abs(across)) { this.finishWheel(false); return; }
+      if (!across) return;
+      event.preventDefault();
+      if (this.wheel?.row !== row) this.finishWheel(false);
+      const wheel = this.wheel ??= { row, across: 0, trailing: 0 };
+      wheel.across = Math.max(0, wheel.across + across);
+      wheel.trailing = across > 0 && across < 2 ? wheel.trailing + 1 : 0;
+      this.win.clearTimeout(wheel.timeout);
+      if (wheel.across >= 80 && wheel.trailing >= 4) {
+        this.finishWheel();
+        return;
+      }
+      wheel.timeout = this.win.setTimeout(() => this.finishWheel(), 600);
+    }, { passive: false });
+
+    let press = null, swiped = false;
+    box.addEventListener('pointerdown', event => {
+      swiped = false;
+      const row = this.keptRow(event.target);
+      press = row && event.button === 0 && event.isPrimary && !this.editorsOwnInput(event.target) ?
+        { row, id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    });
+    box.addEventListener('pointermove', event => {
+      if (press?.id === event.pointerId && Math.abs(event.clientX - press.x) > 8 &&
+          Math.abs(event.clientY - press.y) < 40 && !press.row.hasPointerCapture(press.id)) {
+        press.row.setPointerCapture(press.id);
+      }
+    });
+    box.addEventListener('pointerup', event => {
+      const start = press;
+      press = null;
+      if (start?.id !== event.pointerId || event.clientX - start.x < 80 || Math.abs(event.clientY - start.y) > 40 ||
+          !this.keptRow(start.row) || this.editorsOwnInput(event.target)) return;
+      swiped = true;
+      flashKeptRow(start.row);
+    });
+    box.addEventListener('pointercancel', () => { press = null; });
+    box.addEventListener('click', event => {
+      if (!swiped || event.detail === 0) return;
+      swiped = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+  }
+
+  showUndo(words, undo) {
+    this.dismissUndo();
+    const notice = this.toast = element(this.doc, 'div', 'release-toast kept-dossier-toast');
+    const status = element(this.doc, 'span');
+    status.setAttribute('role', 'status');
+    status.textContent = words;
+    const button = element(this.doc, 'button');
+    button.type = 'button';
+    button.textContent = 'Undo ⌘Z';
+    button.onclick = () => { undo(); this.dismissUndo(); };
+    notice.append(status, ' · ', button);
+    (this.popup.open ? this.popup : this.doc.body).append(notice);
+    this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), 6500);
+  }
+
+  dismissUndo() {
+    this.win.clearTimeout(this.toastTimeout);
+    this.toast?.remove();
+    this.toast = null;
+  }
+
+  async land(row, unread = false) {
+    const id = row.dataset.openDossier, projection = this.items.get(id);
+    if (!projection || !this.readCurrent()) return;
+    if (projection.kept === true) return this.restore(projection, row, unread);
     this.close(false);
     await (unread ? this.jumpUnread(id) : this.jump(id));
   }
@@ -244,6 +389,7 @@ export class OpenDossiers {
       removed.delete(id);
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
+      controls.button.toggleAttribute('data-kept', row.kept === true);
       paintDossierListRow(controls, row, this.current === row.root_id, { starInTitle: true });
       if (view === this.rail?.list) {
         if (row.unread) controls.unread.dataset.lands = 'unread';
@@ -282,10 +428,10 @@ export class OpenDossiers {
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault();
         event.stopPropagation();
-        this.land(id, Boolean(this.items.get(id)?.unread)).catch(this.failed);
+        this.land(controls.button, Boolean(this.items.get(id)?.unread)).catch(this.failed);
       };
     }
-    controls.button.onclick = event => this.land(id, rail && landsOnUnread(event.target, event)).catch(this.failed);
+    controls.button.onclick = event => this.land(controls.button, rail && landsOnUnread(event.target, event)).catch(this.failed);
     item.append(controls.button);
     return { item, ...controls };
   }
@@ -328,6 +474,8 @@ export class OpenDossiers {
   clear() {
     this.close(false);
     this.activeMenu?.close(false);
+    this.finishWheel(false);
+    this.dismissUndo();
     this.menuRequest = null;
     this.epoch++;
     this.items.clear();
@@ -348,7 +496,9 @@ export class OpenDossiers {
     this.observer?.disconnect();
     this.rail?.list.cancelMenu();
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
-    this.doc.removeEventListener('keydown', this.onKey);
+    this.doc.removeEventListener('keydown', this.onKey, true);
+    this.doc.removeEventListener('keydown', this.onEscape);
+    this.doc.removeEventListener('pointermove', this.onPointerMove, true);
     this.doc.removeEventListener('visibilitychange', this.onVisibility);
     this.win.removeEventListener('resize', this.onResize);
     this.media.removeEventListener?.('change', this.onMedia);

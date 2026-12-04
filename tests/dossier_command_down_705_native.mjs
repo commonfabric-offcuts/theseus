@@ -66,12 +66,19 @@ export async function dossierCommandDown705Checks(
         assert.equal((await position(ids.child)).below, true);
         assert.equal((await position(ids.other)).below, false);
         assert.equal((await position(ids.root, 'aim-core')).below, false, 'the move remains personal');
-        const replica = `.shelf-dossier[data-id="${ids.root}"]`;
-        await until(() => p.evaluate(`(() => {
-          const archived = document.querySelector(${JSON.stringify(replica)});
-          return archived?.getClientRects().length ? document.activeElement === archived
-            : document.activeElement?.matches('.stack-more');
-        })()`), 'focus goes to the archived dossier on the shelf or to More');
+        if (starred && surface === 'topic') {
+          const open = await view('topic_open_dossiers', { topic_id: topic });
+          assert.ok(open.items.some(item => item.root_id === ids.root && item.kept));
+          await until(() => p.evaluate(`document.activeElement?.closest('.reply-stack')?.dataset.stack === ${JSON.stringify(ids.other)}`),
+            'focus stays on the remaining feed dossier');
+        } else {
+          const replica = `.shelf-dossier[data-id="${ids.root}"]`;
+          await until(() => p.evaluate(`(() => {
+            const archived = document.querySelector(${JSON.stringify(replica)});
+            return archived?.getClientRects().length ? document.activeElement === archived
+              : document.activeElement?.matches('.stack-more');
+          })()`), 'focus goes to the archived dossier on the shelf or to More');
+        }
         phases.push(label);
         await p.key('z', 4);
         await until(async () => (await position(ids.root)).below === false, 'real Command Z restores the whole dossier');
@@ -103,7 +110,8 @@ export async function dossierCommandDown705Checks(
         await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#messages .reply-stack[data-stack="${ids.root}"] .dossier-reply-star`)}))`), 'dossier reads the saved reply star');
         await centre(p, toggle()); if (device === 'phone') await press(p, device, toggle()); else await hover(toggle());
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'starred dossier header owns the selection');
-        await archived('dossier with a starred reply moves to Archive', true);
+        await archived(surface === 'topic' ? 'dossier with a starred reply stays in Open dossiers'
+          : 'dossier with a starred reply moves to Archive', true);
         assert.ok((await position(ids.root)).starred.includes(ids.child), 'Undo keeps the reply’s star');
 
         const writing = 'Unsent writing keeps its words and destination.';

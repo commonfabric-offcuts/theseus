@@ -7,7 +7,7 @@ import json
 from .contract import Refusal, _identifier
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
-from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts
+from .stacks import MEMBERS, StackRoots, _dossier_totals, current_acts, topic_stars
 from .topic_preview import opening
 from .topic_reading import unread_groups
 from .whispers import VISIBLE
@@ -48,7 +48,7 @@ def _archived(db, actor, root, through):
     return newest_other is None or newest_other <= through
 
 
-def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=None):
+def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None):
     """Enumerate only this topic's visible roots, previewing at most one page."""
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
@@ -67,19 +67,29 @@ def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=N
         " AND coalesce((SELECT json_extract(a.value,'$.trashed') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='trash' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1),0)=0"
         " ORDER BY rank DESC,tie DESC,m.seq DESC",
-        {"actor": actor, "topic": topic_id})
-    selected, open_count, archived = [], 0, 0
+        {"actor": actor, "topic": topic["id"]})
+    context = {} if context is None else context
+    selected, open_count, archived, kept_count = [], 0, 0, 0
+    stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        if _archived(db, actor, row["id"], row["through"]):
-            archived += 1
-            continue
-        open_count += 1
+        in_feed = not _archived(db, actor, row["id"], row["through"])
+        if in_feed:
+            open_count += 1
+        else:
+            if stars is None:
+                stars = topic_stars(db, actor, topic["id"], context)
+            if row["id"] not in stars:
+                archived += 1
+                continue
+            kept_count += 1
+            if not include_kept:
+                continue
         position = key(row)
         if (limit and len(selected) <= limit and (before is None or position < before)
                 and (through is None or position >= through)):
-            selected.append(row)
-        if window is not None:
+            selected.append(dict(row, kept=not in_feed) if include_kept else row)
+        if window is not None and in_feed:
             retained, boundary = window
             if boundary is not None and position < boundary:
                 continue
@@ -97,7 +107,10 @@ def page_roots(db, actor, topic_id, limit=0, before=None, through=None, window=N
             if stamp is not None:
                 gap["first_ms"] = min(gap["first_ms"], stamp) if gap["first_ms"] is not None else stamp
                 gap["last_ms"] = max(gap["last_ms"], stamp) if gap["last_ms"] is not None else stamp
-    return selected, {"open": open_count, "archived": archived}, gaps
+    counts = {"open": open_count, "archived": archived}
+    if kept_count:
+        counts["open_dossiers"] = open_count + kept_count
+    return selected, counts, gaps
 
 
 def recent_members(db, actor, topic_id, roots):
@@ -135,7 +148,7 @@ def recent_members(db, actor, topic_id, roots):
     return replies
 
 
-def _row_members(db, actor, topic, root, groups):
+def _row_members(db, actor, topic, root, groups, *, read_stars):
     # The recursive arms seek the dossier's visible replies and joins. Each
     # fact then probes that member's own delivery, mark, star or addressee key.
     return db.execute(MEMBERS + """
@@ -151,20 +164,20 @@ def _row_members(db, actor, topic, root, groups):
             JOIN workspaces w ON w.id=t.workspace_id
             WHERE k.actor_id=:actor AND k.message_id=m.id AND k.topic_id=:topic AND """ + MARKED_BY_MESSAGE + """
           ) AS marked,
-          coalesce((
+          CASE WHEN :read_stars THEN coalesce((
             SELECT json_extract(s.value,'$.starred') FROM message_acts s
             WHERE s.message_id=m.id AND s.kind='star' AND s.owner=:actor AND s.topic_id=:topic
             ORDER BY s.revision DESC LIMIT 1
-          ),0) AS starred,
+          ),0) ELSE 0 END AS starred,
           m.intent='ask' AND EXISTS (
             SELECT 1 FROM message_addressees a WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq=m.seq
           ) AS asked
         FROM members p CROSS JOIN messages m ON m.id=p.id
         WHERE m.topic_id=:topic AND """ + VISIBLE,
-        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups})
+        {"root": root, "actor": actor, "topic": topic["id"], "groups": groups, "read_stars": read_stars})
 
 
-def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False):
+def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
@@ -177,7 +190,8 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
         " WHERE m.id IN (SELECT value FROM json_each(:ids)) AND " + VISIBLE,
         {"ids": json.dumps(ids), "actor": actor})}
     items = []
-    for root in ids:
+    for row in rows:
+        root = row["id"]
         current = acts.get(root, {})
         source = first[root]
         cover = current.get("cover")
@@ -187,13 +201,14 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
             line = next((text for part in source["first_line"].splitlines() if (text := opening(part)[0])), "")
             title = mark(root, source["revision"], line)
         unread = newest_other = 0
-        waits = starred = False
-        for member in _row_members(db, actor, topic, root, groups):
+        waits = False
+        starred = stars is not None and root in stars
+        for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None):
             unread += member["pending"] + member["marked"]
             starred = starred or bool(member["starred"])
             if not waits and member["asked"] and not withheld(member["id"]):
                 waits = ask_waits(db, topic, member, actor)
-            if member["author_id"] != actor:
+            if include_archive_state and member["author_id"] != actor:
                 newest_other = max(newest_other, member["seq"])
         kind = stage = None
         if cover and not hidden:
@@ -216,8 +231,14 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
                 "waits": waits, "starred": starred, "kind": kind, "stage": stage}
         if include_archive_state:
             through = current.get("aside")
-            item["archived"] = through is not None and newest_other <= through
+            below = through is not None and newest_other <= through
+            kept = below and starred and topic["kind"] == "topic"
+            item["archived"] = below and not kept
             if item["archived"]:
                 item["stage"] = "Archived"
+        else:
+            kept = row["kept"]
+        if kept:
+            item["kept"] = True
         items.append(item)
     return items

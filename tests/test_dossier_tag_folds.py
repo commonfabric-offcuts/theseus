@@ -101,8 +101,15 @@ class DossierTagFoldsTest(ReaderCase):
         through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
         self.committed(self.command("stack.aside", {"through": through, "clear_new": True},
                                     {"message_id": root}, {"aside_revision": 0}))
+        kept = tagged()[0]
+        self.assertEqual((kept["kept"], kept["archived"], kept["unread"]), (True, False, 0))
+        self.assertNotEqual(kept["stage"], "Archived")
+        self.assertEqual(self.read("dossier_topic_tags")["items"][0]["count"], 1)
+        self.committed(self.command("message.star", {"starred": False}, {"message_id": root}, {"star_revision": 1}))
         archived = tagged()[0]
         self.assertEqual((archived["stage"], archived["archived"], archived["unread"]), ("Archived", True, 0))
+        self.assertNotIn("kept", archived)
+        self.assertEqual(self.read("dossier_topic_tags")["items"][0]["count"], 1)
         self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": root}, {"trash_revision": 0}))
         self.assertEqual(tagged(), [])
 
