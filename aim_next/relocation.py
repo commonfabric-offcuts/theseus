@@ -154,19 +154,20 @@ def prepare(value):
                 io.write_record(root/'request.json', request)
                 io.flush_path(root, True)
                 bundle = Path(request['bundle_path'])
-                manifest = backup.inspect(str(bundle), expected_digest=request['bundle_digest'])
-                _snapshot(request, manifest)
-                (root/'media').mkdir(mode=0o700)
-                io.copy_file(bundle/'data.sqlite3', root/'data.sqlite3', manifest['database'])
-                for row in manifest['media']:
-                    io.copy_file(bundle/'media'/row['name'], root/'media'/row['name'],
-                                 {k: row[k] for k in ('size', 'sha256')})
-                source_manifest = io.hash_file(bundle/'manifest.json')
-                require(source_manifest['sha256'] == request['bundle_digest'], 'BUNDLE_INVALID')
-                io.copy_file(bundle/'manifest.json', root/'manifest.json', source_manifest)
-                staged = backup.inspect(str(root), expected_digest=request['bundle_digest'])
-                _snapshot(request, staged)
-                backup.inspect(str(bundle), expected_digest=request['bundle_digest'])
+                with backup.reading_bundle(bundle):
+                    manifest = backup.inspect(str(bundle), expected_digest=request['bundle_digest'])
+                    _snapshot(request, manifest)
+                    (root/'media').mkdir(mode=0o700)
+                    io.copy_file(bundle/'data.sqlite3', root/'data.sqlite3', manifest['database'])
+                    for row in manifest['media']:
+                        io.copy_file(bundle/'media'/row['name'], root/'media'/row['name'],
+                                     {k: row[k] for k in ('size', 'sha256')})
+                    source_manifest = io.hash_file(bundle/'manifest.json')
+                    require(source_manifest['sha256'] == request['bundle_digest'], 'BUNDLE_INVALID')
+                    io.copy_file(bundle/'manifest.json', root/'manifest.json', source_manifest)
+                    staged = backup.inspect(str(root), expected_digest=request['bundle_digest'])
+                    _snapshot(request, staged)
+                    backup.inspect(str(bundle), expected_digest=request['bundle_digest'])
                 io.flush_path(root/'media', True)
                 io.flush_path(root, True)
                 io.write_record(root/'prepared.json', dict(v=1, request_digest=io.digest_record(request),
