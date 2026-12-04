@@ -103,6 +103,7 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   const sent = [], notices = [];
   const items = new Map(['kept', 'ordinary'].map((id, index) => [id, { id, seq: index + 1 }]));
   const feed = Object.assign(Object.create(StackFeed.prototype), {
+    instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }),
     list: {}, keepArchivedStarred: true, undos: [], messages: () => items,
     archiveShelf: () => null, arrange() {}, say() {}, focusOn() {}, dossierName: id => id,
     rootOf: stack => ({ item: items.get(stack.id), position: { through: null, at: { messages: 2 } } }),
@@ -114,7 +115,7 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   keep();
   assert.equal(feed.undo(), false, 'Undo waits for the Keep receipt');
   feed.setAside({ id: 'ordinary' }, true, { focus: false });
-  sent[0].callbacks.recorded({ changed: true });
+  sent[0].callbacks.recorded({ changed: true, aside_revision: 3 });
   assert.equal(notices.length, 1);
   assert.equal(feed.undo(), true);
   assert.equal(sent.at(-1).id, 'ordinary', 'the newer Archive is still first');
@@ -128,7 +129,9 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   }
 });
 
-test('367 a recorded Keep offers Undo before a failed positions read', async () => {
+for (const stale of [false, true]) test(stale
+  ? '367 a feed Keep Undo carries its receipt revision after a newer Archive'
+  : '367 a recorded Keep offers Undo before a failed positions read', async () => {
   const commands = [], reported = [];
   const item = { id: 'kept', topic_id: 'topic', seq: 2, acts: { aside: null, aside_revision: 2 } };
   const readError = Error('Connection failed during the positions read');
@@ -136,7 +139,7 @@ test('367 a recorded Keep offers Undo before a failed positions read', async () 
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }), viewer: 'reader',
     list: {}, keepArchivedStarred: true, clock: () => 1, messages: () => new Map([[item.id, item]]),
-    pending: new Map(), made: new Map(), makes: 0, undos: [], chain: Promise.resolve(),
+    pending: new Map(), made: new Map(), notices: new Map(), makes: 0, reads: 0, undos: [], chain: Promise.resolve(),
     settled() {}, arrange() {}, say() {}, focusOn() {}, reread() {}, paintNotice() {},
     archiveShelf: () => null, dossierName: () => 'Weather log',
     rootOf: () => ({ item, position: { through: null, at: { messages: 2 } } }),
@@ -145,6 +148,10 @@ test('367 a recorded Keep offers Undo before a failed positions read', async () 
     commandOf(envelope) {
       commands.push(envelope);
       const through = envelope.args.through;
+      if (stale && commands.length === 2 && envelope.expected.aside_revision !== item.acts.aside_revision) {
+        return { status: 'rejected', recorded: true, operation_id: envelope.operation_id,
+          error: { code: 'REVISION_CONFLICT', message: 'The dossier position changed.' } };
+      }
       return { status: 'committed', recorded: true, operation_id: envelope.operation_id,
         result: { changed: true, message_id: item.id, topic_id: item.topic_id, through,
           aside_revision: 2 + commands.length, cleared_new: { through, deliveries: 0, marks: 0 } } };
@@ -160,10 +167,12 @@ test('367 a recorded Keep offers Undo before a failed positions read', async () 
   await feed.chain;
   assert.equal(undoBeforeRead, 'function');
   assert.deepEqual(reported, [readError]);
+  if (stale) Object.assign(item.acts, { aside: 2, aside_revision: 5 });
   assert.equal(undo(), true);
   await feed.chain;
   assert.equal(commands[1].args.through, null);
   assert.equal(commands[1].expected.aside_revision, 3);
+  if (stale) assert.deepEqual(item.acts, { aside: 2, aside_revision: 5 });
 });
 
 test('601 actual Reader paint names Archive and Bring back with the exact message count', () => {

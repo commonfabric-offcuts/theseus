@@ -1508,7 +1508,7 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
-  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null } = {}) {
+  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -1527,16 +1527,23 @@ export class StackFeed {
     // Brought back from the shelf: where its replica sits now, for the flight back up.
     const from = !below ? this.shelf?.replicaRect(stack.id) ?? null : null;
     if (below) this.shelf?.putAway(stack.id); else this.shelf?.broughtBack(stack.id);
+    let keptRevision;
     const restore = at => this.setAside(stack, position.through !== null,
-      { undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at });
+      { undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: keptRevision });
     const title = kept ? this.dossierName(root) || messagePreview(item) || 'Dossier' : '';
-    let keptConfirmed = false;
-    const undo = undoable && kept ? this.remember(restore, { kind: 'kept-dossier', ready: () => keptConfirmed }) : null;
+    const undo = undoable && kept
+      ? this.remember(restore, { kind: 'kept-dossier', ready: () => keptRevision !== undefined }) : null;
+    const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
+      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };
     const callbacks = { quiet: true };
     if (committed) callbacks.committed = committed;
+    if (undoRevision !== undefined) callbacks.envelope = stackActEnvelope({
+      instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
+      item: { id: root, acts: { aside_revision: undoRevision } }, args,
+    });
     if (undo) callbacks.recorded = result => {
-      if (result.changed === true && !this.gone) {
-        keptConfirmed = true;
+      if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
+        keptRevision = result.aside_revision;
         this.keptArchive(title, undo);
       } else undo.discard();
     };
@@ -1545,8 +1552,7 @@ export class StackFeed {
       if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
         focused.focus({ preventScroll: true });
     };
-    this.act('stack.aside', item, { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
-      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) }, [], callbacks);
+    this.act('stack.aside', item, args, [], callbacks);
     if (undoable && !kept) this.remember(restore);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange());

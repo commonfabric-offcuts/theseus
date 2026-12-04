@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { OpenDossiers } from '../web/open-dossiers.mjs';
+import { miniDocument } from './fixtures/mini_dom.mjs';
 
 const rows = Array.from({ length: 53 }, (_, index) => ({ root_id: `m-${index + 1}` }));
 const firstPage = rows.slice(0, 40);
@@ -33,6 +34,47 @@ function roster(read, dirty) {
 function response(items, open, nextCursor = null) {
   return { items, counts: { open }, next_cursor: nextCursor, commit_seq: 2 };
 }
+
+test('a late unstar corrects the row and toast without focusing a neighbor during a newer swipe', () => {
+  const doc = miniDocument();
+  const box = doc.createElement('div');
+  box.root = true;
+  const makeRow = id => {
+    const item = doc.createElement('div'), button = doc.createElement('button');
+    Object.defineProperty(button, 'parentElement', { get: () => item });
+    Object.defineProperty(item, 'parentElement', { get: () => box });
+    button.ownerDocument = doc;
+    button.getClientRects = () => item.hidden ? [] : [{}];
+    button.dataset.openDossier = id;
+    item.append(button);
+    box.append(item);
+    return button;
+  };
+  const starred = makeRow('starred'), next = makeRow('next');
+  const items = new Map([
+    ['starred', { root_id: 'starred', title: 'Weather log', starred: true }],
+    ['next', { root_id: 'next', title: 'Creek crossing', starred: true }],
+  ]);
+  let operation;
+  const list = Object.assign(Object.create(OpenDossiers.prototype), {
+    doc, items, epoch: 0, popupEpoch: 0, swipeSerial: 0, archiveFolds: new Map(),
+    popList: { rows: new Map([['starred', { button: starred }], ['next', { button: next }]]) },
+    readCurrent: () => true, editorsOwnInput: () => false, invalidate() {},
+    archiveRow: async (_id, callbacks) => { operation = callbacks; },
+    showUndo(words, undo) { return this.toast = { firstElementChild: { textContent: words }, undo }; },
+  });
+  const undo = () => {};
+  starred.focus();
+  list.swipeArchive(starred)();
+  const reconcile = operation.committed(undo);
+  assert.equal(list.toast.firstElementChild.textContent, 'Kept “Weather log” in Open dossiers');
+  assert.equal(list.swipeArchive(next) instanceof Function, true, 'a newer swipe has started');
+  reconcile(false);
+  assert.equal(starred.parentElement.hidden, true);
+  assert.equal(list.toast.firstElementChild.textContent, 'Archived “Weather log”');
+  assert.equal(list.toast.undo, undo);
+  assert.notEqual(doc.activeElement, next, 'the old fold does not focus the newer swipe’s row');
+});
 
 test('Open dossiers counts kept rows without adding them to the feed total', async () => {
   const kept = { ...firstPage[0], starred: true, kept: true };
