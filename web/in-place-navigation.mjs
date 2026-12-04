@@ -29,6 +29,7 @@ import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
+import { prefetchNewBuild } from './new-build-prefetch.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
   ['instance_id', 'actor_id', 'authority_id', 'authority_epoch'].every(key => left[key] === right[key]));
@@ -204,6 +205,7 @@ export class Shell {
     build = buildOf(doc?.querySelector?.('script[type=module][src]')?.src), served = servedBuild,
     pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
     Object.assign(this, { doc, win, load, reads, build, served, pause });
+    this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
     this.guards = []; this.leaving = false; this.peopleMoveEpoch = 0;
@@ -633,7 +635,7 @@ export class Shell {
       // without an editor registry. An in-place move must respect its unload guard.
       if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
     } catch (error) { why = error; }
-    if (build !== null && build !== this.build) { this.updated(way, why); return; }
+    if (build !== null && build !== this.build) { this.updated(way, why, build); return; }
     if (!why) { this.proceed(way, build !== null); return; }
     this.stay(way);
     this.page?.refused?.(why);
@@ -650,10 +652,11 @@ export class Shell {
   // cleared the move (why), the page stays where it is and says so
   // (page.updated, "Theseus updated" with Reload), so no words are left
   // behind; a back or forward puts the address back.
-  updated(way, why = null) {
+  updated(way, why = null, build = null) {
     const { target, popped } = way;
     if (!why && !this.guards.some(holds => holds())) { this.moving = false; this.leave(popped ? null : routeHref(target)); return; }
     this.stay(way);
+    void this.prefetchBuild(build);
     this.page?.updated?.(() => this.leave());
   }
   // The move is not made: the page is up where it was, ready again, a back or
