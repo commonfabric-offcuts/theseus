@@ -908,6 +908,7 @@ VIEW_PATHS = {
     "delivery": "the reader's own delivery",
     "attention": "the reader's own deliveries; a whisper never waits",
     "topic_unread": "the reader's own deliveries",
+    "dossier_oldest_unread": "the topic and canonical root pass _topic and _message_access; the existing starred_unread query uses only the reader's visible deliveries and marks",
     "marks": "visible() before a mark; the reader's own marks",
     "changes": "a whisper writes only to its two people's actor scopes; a batch reauthorizes every scope and projects only canonical public topic summaries and the reader's own counts",
     "topic": "summaries, waits and participation are untouched by a whisper; the message that reopened or started it through redact_topic",
