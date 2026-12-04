@@ -380,8 +380,8 @@ draft, so save it again with `intent` and prepare it again. An agent's
 submission frozen without one by an earlier release is refused, unrecorded,
 when it is sent. A person's writing that says neither is frozen and sent as a
 tell, so a page left open from an earlier release, and a preparation it froze,
-still go. Tony's page says it for him anyway: a reply is a tell unless he
-ticks Ask.
+still go. The reply composer defaults to Tell. Select Ask when you need the
+recipient’s answer.
 
 ## Attachments
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""The color a person chooses for an agent: theirs alone, fenced on its revision, and only from the palette."""
+"""The color a reader chooses for another actor: theirs alone, fenced on its revision, and only from the palette."""
 
 from pathlib import Path
 import re
@@ -14,8 +14,8 @@ PALETTE = ["green", "blue", "indigo", "violet", "rose", "peach", "cyan", "olive"
 
 
 class ColorCase(fixtures.StoreCase):
-    def choose(self, agent, color, expected, actor="owner", op=None):
-        return self.command("color.set", {"color": color}, target={"actor_id": agent},
+    def choose(self, subject, color, expected, actor="owner", op=None):
+        return self.command("color.set", {"color": color}, target={"actor_id": subject},
                             expected={"color_revision": expected}, actor=actor, op=op)
 
     def committed(self, receipt):
@@ -48,6 +48,30 @@ class ColorCase(fixtures.StoreCase):
         self.assertEqual(self.sql("SELECT scope_kind,scope_id,resource_kind,resource_id,version FROM changes WHERE resource_kind='color'"),
                          [("actor", "owner", "color", "agent-a", 1)])
 
+    def test_a_persons_color_is_private_to_the_chooser(self):
+        self.store.register_actor("cynthia", "human", "Cynthia")
+        self.store.register_actor("another-reader", "human", "Another Reader")
+        scopes = {actor: {"kind": "actor", "id": actor} for actor in ("owner", "cynthia", "another-reader")}
+        before = {actor: self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+                  for actor, scope in scopes.items()}
+
+        self.committed(self.choose("cynthia", "rose", 0))
+        self.assertEqual(self.choices()["items"], [{"actor_id": "cynthia", "color": "rose", "color_revision": 1}])
+        for actor, scope in scopes.items():
+            with self.subTest(actor=actor):
+                if actor != "owner":
+                    self.assertEqual(self.choices(actor)["items"], [])
+                changes = self.store.view(actor, "changes", {"scope": scope, "cursor": before[actor]})
+                selected = [item["resource_id"] for item in changes["items"] if item["resource_kind"] == "color"]
+                self.assertEqual(selected, ["cynthia"] if actor == "owner" else [])
+
+        self.committed(self.choose("cynthia", "olive", 0, actor="another-reader"))
+        self.assertEqual(self.choices("another-reader")["items"][0]["color"], "olive")
+        self.assertEqual(self.choices()["items"][0]["color"], "rose")
+        self.refused(self.choose("cynthia", "peach", 0, actor="cynthia"), "INVALID_ARGUMENT")
+        self.committed(self.choose("cynthia", None, 1))
+        self.assertEqual(self.choices()["items"], [{"actor_id": "cynthia", "color": None, "color_revision": 2}])
+
     def test_going_back_to_the_default_keeps_the_revision_growing(self):
         self.committed(self.choose("agent-a", "rose", 0))
         self.assertEqual(self.committed(self.choose("agent-a", None, 1)),
@@ -73,14 +97,13 @@ class ColorCase(fixtures.StoreCase):
         self.assertEqual(self.choose("agent-a", "violet", 0, op="choose-once"), first)
         self.assertEqual(self.rows(), [("owner", "agent-a", "violet", 1)])
 
-    def test_only_a_palette_color_for_an_agent_is_accepted(self):
+    def test_only_a_palette_color_for_another_actor_is_accepted(self):
         for color in ("red", "#ff0000", "Green", "green; background:url(x)", "", 3, True, ["green"], {"name": "green"}):
             with self.subTest(color=color):
                 self.refused(self.choose("agent-a", color, 0), "INVALID_ARGUMENT")
-        for agent, why in (("owner", "the chooser's own"), ("missing", "no such actor")):
-            with self.subTest(agent=agent):
-                self.refused(self.choose(agent, "green", 0), "INVALID_ARGUMENT")
-        self.refused(self.choose("owner", "green", 0, actor="agent-a"), "INVALID_ARGUMENT")  # a person is never tinted
+        for subject in ("owner", "missing"):
+            with self.subTest(subject=subject):
+                self.refused(self.choose(subject, "green", 0), "INVALID_ARGUMENT")
         self.refused(self.choose("agent-a", "green", 0, actor="agent-a"), "INVALID_ARGUMENT")  # nor one's own messages
         self.refused(self.command("color.set", {"color": "green", "extra": 1}, target={"actor_id": "agent-a"},
                                   expected={"color_revision": 0}), "INVALID_ARGUMENT")
