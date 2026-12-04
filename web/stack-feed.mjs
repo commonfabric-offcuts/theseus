@@ -528,8 +528,8 @@ export class StackFeed {
   }
   // Says what just happened, for a screen reader.
   say(words) { this.said.textContent = ''; this.said.textContent = words; }
-  remember(undo, { ready, kind, dossier } = {}) {
-    const entry = { undo, ready, kind, dossier };
+  remember(undo, { ready, kind } = {}) {
+    const entry = { undo, ready, kind };
     this.undos.push(entry);
     if (this.undos.length > 50) this.undos.shift();
     const take = () => this.undo(null, entry);
@@ -559,7 +559,7 @@ export class StackFeed {
     return entry?.kind === kind && this.undo(null, entry);
   }
   undoRailDossier(report) {
-    return this.undo(null, this.undos.findLast(entry => entry.dossier) ?? null, report);
+    return this.undo(null, this.undos.at(-1), report);
   }
   // ⌘Z, or Undo in ⋯ (at: the line of the message whose menu it was, where a
   // refusal is said when that message is of the dossier the undo acts on). An
@@ -1409,7 +1409,7 @@ export class StackFeed {
           this.setTrash(saved, !result.trashed, { undoable: false,
             restored: report && (() => report(`Took “${title}” out of Trash`)) });
           return false; // Trash announces the reversal on confirmation.
-        }, { kind: undoKind, dossier: trashed });
+        }, { kind: undoKind });
       }
       this.shelf?.trashChanged(result);
       this.press.after('stacks', () => this.arrange());
@@ -1551,7 +1551,7 @@ export class StackFeed {
       return false;
     };
     const undo = undoable && below ? this.remember(restore, {
-      kind: kept ? 'kept-dossier' : undefined, dossier: true, ready: () => archiveRevision !== undefined,
+      kind: kept ? 'kept-dossier' : undefined, ready: () => archiveRevision !== undefined,
     }) : null;
     const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
       ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };

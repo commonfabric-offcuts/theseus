@@ -393,7 +393,7 @@ export class DossierSetMenu {
       this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id: rowArchive.forward },
         args: {}, rowUndo: rowArchive, undoWords: report && `Brought back “${rowArchive.title}”` });
       return false;
-    }, { kind: 'kept-dossier', dossier: true,
+    }, { kind: 'kept-dossier',
       ready: () => Boolean(rowArchive.forward && this.current(handles) && !this.pending.has(this.scope(handles))) });
     try {
       const selection = await this.read({ handles, ids: [root], current });
@@ -428,7 +428,7 @@ export class DossierSetMenu {
       this.send(handles, { kind: undoKind, target: undoTarget, args: {}, undoWords: report && undoWords });
       return false;
     }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
-      shortcut ? 'rail-dossier-shortcut' : 'stack.batch', dossier: Boolean(undoWords) });
+      shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
     if (shortcut?.key === 'trash') {
       const words = `Moved ${shortcut.title ? `“${shortcut.title}”` : dossierCount(count)} to Trash`;
       if (undo && handles.openDossiers) {
