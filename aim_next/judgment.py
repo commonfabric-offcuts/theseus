@@ -12,7 +12,7 @@ from pathlib import Path
 # tests/test_tools_train.py derives all other dependencies/pinned files from
 # their real owners, so a newly loaded module must still be guarded.
 PLANNING_PATHS = ("tools/unit_shards.py", ".github/check-weights.json", "tools/ci-input-reads.json")
-DEPLOY_TOOL = ("tools/deploy.py", "tools/release_check.py", "tools/known_reds.py", "tools/releases.py", "tools/train.py",
+DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_check.py", "tools/known_reds.py", "tools/releases.py", "tools/train.py",
                "tools/checks.py", "tools/ci_known_reds.py", "tools/ci_input_reads.py",
                "tools/quarantine.py", "tools/steps_for.py", "tools/base_move.py", "tools/own_case_receipt.py", "tools/continuation_envelope.py",
                "tools/runner_runtime.py", "tools/gauntlet_admission.py", "aim_next/judgment.py")
