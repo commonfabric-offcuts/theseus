@@ -1184,8 +1184,10 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                                     " && ".join(" ".join(argv) for argv in commands[len(writes) - 1:])))
 
     # 9. Publish only a verified, recorded NEW release; a restart never moves the remote branch.
-    if planned is not None and publish_release_branch(config, sha, evidence):
-        keep_deploy_backups(config, backup_dir, train, evidence)
+    if planned is not None:
+        publish_release_branch(config, sha, evidence)
+        if config.release_branch:
+            keep_deploy_backups(config, backup_dir, train, evidence)
 
 
 def keep_deploy_backups(config, fresh, train, evidence):
@@ -1219,7 +1221,7 @@ def publish_release_branch(config, sha, evidence):
     if not config.release_branch:
         result["why"] = "no release_branch configured; the branch was not moved"
         record(evidence, "12-release-branch", result)
-        return False
+        return
     ref = "refs/heads/" + config.release_branch
 
     def git(step, *args):
@@ -1252,7 +1254,6 @@ def publish_release_branch(config, sha, evidence):
         raise Refused("%s; %s is live and its release record is kept" % (error, sha[:12]))
     finally:
         record(evidence, "12-release-branch", result)
-    return True
 
 
 def main(argv=None):
