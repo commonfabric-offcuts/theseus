@@ -26,9 +26,13 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
       return receipt.result;
     };
-    const post = (body, join = false) => commit({ method: 'agent_message', sender: agent, source: 'topic', read: true,
-      body, join, divergence_reason: 'An independent survey dossier.' });
-    const act = (message_id, kind, args) => commit({ method: 'stack_act', sender: actor, message_id, kind, args });
+    const post = (body, join = false, topic = topic_id) => commit({
+      topic_id: topic, method: 'agent_message', sender: agent, source: 'topic', read: true,
+      body, join, divergence_reason: 'An independent survey dossier.',
+    });
+    const act = (message_id, kind, args, topic = topic_id) => commit({
+      topic_id: topic, method: 'stack_act', sender: actor, message_id, kind, args,
+    });
     const kept = await post('Survey index', true);
     await act(kept.message_id, 'message.star', { starred: true });
     await act(kept.message_id, 'stack.aside', { through: kept.seq, clear_new: true });
@@ -48,8 +52,9 @@ try {
       if (new URL(request.url()).pathname === '/api/view' && ['topic_dossiers', 'topic_messages'].includes(request.postDataJSON()?.name))
         neighborReads.push(request.postDataJSON());
     });
-    const replyToPlace = () => {
-      const receipt = page.waitForResponse(answer => place(answer.request())).then(answer => answer.json());
+    const replyToPlace = id => {
+      const receipt = page.waitForResponse(answer => place(answer.request()) &&
+        (!id || answer.request().postDataJSON().target.message_id === id)).then(answer => answer.json());
       receipt.catch(() => {});
       return receipt;
     };
@@ -173,8 +178,76 @@ try {
     await editor.press('Meta+ArrowDown');
     assert.equal(await editor.evaluate(el => el === document.activeElement), true);
     assert.equal(writes.length, beforeEditing, 'the editor keeps Command-Down');
+    for (const stale of [false, true]) {
+      // Equal neighboring keys force the selected dossier and its neighbor to swap.
+      const swapTopic = topic_id + (stale ? '-stale-swap' : '-swap');
+      await control({ method: 'navigation_topics', topics: [{ id: swapTopic, title: 'Survey priorities' }] });
+      const tail = (await post('Earlier survey', true, swapTopic)).message_id;
+      const neighbor = (await post('Nearby survey', false, swapTopic)).message_id;
+      const picked = (await post('Current survey', false, swapTopic)).message_id;
+      const swapIds = [picked, neighbor, tail];
+      for (const [index, key] of [9, 7, 7].entries()) {
+        await act(swapIds[index], 'stack.place', { key }, swapTopic);
+      }
+      const swapKeys = async () => {
+        const view = await control({ method: 'agent_view', actor, name: 'stack_positions',
+          args: { topic_id: swapTopic, message_ids: swapIds } });
+        const keys = new Map(view.items.map(({ stack_position: pos }) => [pos.root_id, pos.order_key]));
+        return swapIds.map(id => keys.get(id));
+      };
+      const paired = async key => {
+        const receipts = swapIds.slice(0, 2).map(replyToPlace);
+        const start = writes.length;
+        await row(picked).press(key);
+        const results = await Promise.all(receipts);
+        assert.deepEqual(results.map(result => result.status), ['committed', 'committed']);
+        const pair = writes.slice(start);
+        assert.deepEqual(pair.map(write => write.target.message_id), [picked, neighbor]);
+        return { pair, results };
+      };
+      const said = page.locator('#stack-said');
+      await page.goto(origin + '/?topic=' + swapTopic);
+      await page.locator('body[data-ready=true]').waitFor();
+      if (phone) await page.locator('#things-open').tap();
+      await row(picked).waitFor();
+      assert.deepEqual((await order()).filter(id => swapIds.includes(id)), swapIds);
+      assert.deepEqual(await swapKeys(), [9, 7, 7]);
+
+      const firstMove = await paired('Meta+ArrowDown');
+      await said.getByText('Moved down, placed here by you', { exact: true }).waitFor();
+      assert.deepEqual(await swapKeys(), [7, 9, 7]);
+      if (!stale) {
+        const undoPair = await paired('Meta+z');
+        await said.getByText('Put back', { exact: true }).waitFor();
+        assert.deepEqual(undoPair.pair.map(write => write.expected.place_revision),
+          firstMove.results.map(({ result }) => result.place_revision));
+        assert.deepEqual(await swapKeys(), [9, 7, 7]);
+        continue;
+      }
+
+      await act(picked, 'stack.place', { key: 8 }, swapTopic);
+      const staleStart = writes.length;
+      const refusedUndo = replyToPlace(picked);
+      await row(picked).press('Meta+z');
+      assert.equal((await refusedUndo).error.code, 'REVISION_CONFLICT');
+      // Drain the feed’s command queue before inspecting which reversals were sent.
+      // A queued neighbor reversal would reach Core before this unrelated fold.
+      if (phone) await page.locator('#things-close').tap();
+      const folded = page.waitForResponse(answer => {
+        const request = answer.request();
+        if (new URL(request.url()).pathname !== '/api/command') return false;
+        const op = request.postDataJSON();
+        return op?.kind === 'message.fold' && op.target.message_id === tail;
+      });
+      await section(tail).locator('.message-card').press('x');
+      assert.equal((await (await folded).json()).status, 'committed');
+      assert.deepEqual(writes.slice(staleStart).map(write => write.target.message_id), [picked],
+        'refusing the first inverse never sends the neighbor’s inverse');
+      assert.equal(writes.at(-1).expected.place_revision, firstMove.results[0].result.place_revision);
+      assert.deepEqual(await swapKeys(), [8, 9, 7]);
+    }
     await page.close();
-    console.log(engine + ' ' + width + ' ' + colorScheme + ': shared move, repeat, late focus, selection, unloaded neighbor and stale revision passed');
+    console.log(engine + ' ' + width + ' ' + colorScheme + ': rail move, focus, unloaded rows and both one- and two-write Undo passed');
   }
 } finally {
   await browser?.close();

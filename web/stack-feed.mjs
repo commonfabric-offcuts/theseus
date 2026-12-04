@@ -997,11 +997,17 @@ export class StackFeed {
     }));
     const inverses = [];
     let settled = false;
+    const restore = async () => {
+      try {
+        // A stale reversal of the picked dossier must leave its neighbor where it is.
+        for (const { item, key } of inverses) await this.confirmedAct('stack.place', item, { key });
+        if (!this.gone) this.say('Put back');
+      } catch (error) {
+        if (!this.gone && !(error instanceof ActFailure)) this.status(error);
+      }
+    };
     const undo = this.remember(() => {
-      const reversals = inverses.map(({ item, key }) => this.confirmedAct('stack.place', item, { key }));
-      Promise.allSettled(reversals).then(results => {
-        if (!this.gone && results.every(result => result.status === 'fulfilled')) this.say('Put back');
-      });
+      restore();
       return false;
     }, { ready: () => settled });
     try {
