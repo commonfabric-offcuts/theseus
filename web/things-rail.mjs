@@ -35,7 +35,7 @@ import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
 import { RailFiles } from './rail-files.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
-import { keyAction } from './pane-keys.mjs';
+import { keyAction, writing } from './pane-keys.mjs';
 import { revealSelection } from './reveal.mjs';
 import { nearest } from './arrow-reach.mjs';
 import { glyph } from './glyphs.mjs';
@@ -228,7 +228,7 @@ export class ThingsRail {
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
     this.host.addEventListener('keydown', event => {
-      if (!this.dossierSelection.key(event)) this.gridKey(event);
+      if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(), fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
@@ -326,6 +326,21 @@ export class ThingsRail {
       if (control) { consume(); control.focus({ preventScroll: true }); revealSelection(control); }
     }
   }
+  dossierShortcut(event) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
+        event.altKey || event.ctrlKey || event.shiftKey || writing(event.target) || writing(this.doc.activeElement))
+      return false;
+    const action = { ArrowRight: 'aside', Backspace: 'trash' }[event.key];
+    if (!action) return false;
+    const targets = this.dossierSelection.dossierTargets(event);
+    if (!targets) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !(action === 'aside' && targets.section === 'archived'))
+      this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
+    return true;
+  }
+
   // Real positions define the row and column, including after a resize. Only
   // this grid owns its arrows; menus, writing and the rest of the tree keep theirs.
   gridKey(event) {
@@ -471,8 +486,10 @@ export class ThingsRail {
     if (action === 'right') { this.tree.stepIn(row, rows, each => { each.el.parentElement.open = true; }); return; }
     // ⌘Return: a new message in the page's place, the panel over the page put away first.
     if (action === 'write') { this.leave(); panes.write?.(null); return; }
-    if (action === 'open' && section?.matches('details')) { section.open = true; return; }
-    if (action === 'fold' && section?.matches('details')) { section.open = false; this.tree.go(this.tree.list().find(each => each.el === section.querySelector(':scope > summary'))); }
+    if (section?.matches('details') && row.el.matches('summary')) {
+      if (action === 'open') section.open = true;
+      if (action === 'fold') section.open = false;
+    }
   }
   // The keys come to the rail, on the row they were last on.
   focus() { return this.tree.focus(); }

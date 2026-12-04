@@ -5148,7 +5148,7 @@ async function initialize() {
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       trash: (root, row) => keptDossierAct(root, row, 'trash'),
       undo: () => {
-        if (!stackFeed?.undoBatch('kept-dossier')) return false;
+        if (!stackFeed?.undoBatch('rail-dossier-shortcut') && !stackFeed?.undoBatch('kept-dossier')) return false;
         openDossiers.dismissUndo();
         return true;
       }, failed });
