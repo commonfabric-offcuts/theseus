@@ -47,15 +47,23 @@ def reading_bundle(bundle):
         yield
 
 
+def read_manifest(bundle, *, require_writer_record=False):
+    """Read a complete writer record, without hashing the database or media."""
+    manifest, digest = io.read_record(Path(bundle)/'manifest.json', MANIFEST_LIMIT)
+    require(set(manifest) == {'v', 'metadata', 'database', 'media'} and type(manifest['v']) is int
+            and manifest['v'] == 1 and isinstance(manifest['metadata'], dict)
+            and isinstance(manifest['database'], dict) and isinstance(manifest['media'], list)
+            and (not require_writer_record or digest == io.digest_record(manifest)), 'BUNDLE_INVALID')
+    return manifest, digest
+
+
 def inspect(bundle_path, *, expected_digest=None):
     """Read/verify a completed bundle. Never opens a writable Store or changes it."""
     try:
         root = io.canonical(bundle_path)
         with reading_bundle(root):
-            manifest, digest = io.read_record(root/'manifest.json', MANIFEST_LIMIT)
+            manifest, digest = read_manifest(root)
             require(expected_digest is None or digest == expected_digest, 'BUNDLE_INVALID')
-            require(set(manifest) == {'v', 'metadata', 'database', 'media'} and type(manifest['v']) is int
-                    and manifest['v'] == 1, 'BUNDLE_INVALID')
             io.hash_file(root/'data.sqlite3', expected=manifest['database'], code='BUNDLE_INVALID')
             with io.connection(root/'data.sqlite3', code='BUNDLE_INVALID') as db:
                 db.execute('BEGIN')
@@ -132,8 +140,10 @@ def _backup(db_path, instance_id, expected_binding, bundle_path, timings):
             io.flush_path(root/'media', True)
             io.flush_path(root, True)
             io.flush_path(root.parent, True)
-            # Absence of this direct marker always means incomplete backup.
-            io.write_record(root/'manifest.json', manifest, MANIFEST_LIMIT)
+            # Make the completion marker visible only after its bytes are flushed.
+            temporary = root/'.manifest.json.tmp'
+            io.write_record(temporary, manifest, MANIFEST_LIMIT)
+            os.replace(temporary, root/'manifest.json')
             io.flush_path(root, True)
         return dict(bundle_path=str(root), bundle_digest=io.digest_record(manifest), timings_seconds=timings.seconds)
     except RecoveryError:

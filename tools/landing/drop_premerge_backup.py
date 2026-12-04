@@ -5,7 +5,8 @@ After a landing whose deploy released its merge, deletes the landing's own pre-m
 when the deploy's retention pass did not keep it among the newest two. The deploy's bundle (deploy/04-backup.json) is first
 verified with backup.inspect from the code that wrote it (the merge's first parent, the release that was live, exported
 by git archive into a scratch folder, since inspect requires the bundle's schema to be its own) against the digest the
-deploy printed; that read never writes.
+deploy printed; that read never writes. If the pre-merge bundle is already absent, the release and backup records
+are enough to record that absence, even after later retention removes the replacement.
 Anything unexpected refuses with exit 2 and deletes nothing. --check verifies and prints the plan without deleting.
 Writes PREMERGE-DROPPED.json in the folder, created exclusively, and keeps the bundle's manifest.json there as
 PREMERGE-MANIFEST.json."""
@@ -38,22 +39,9 @@ printed = json.loads(record['stdout'])
 if record.get('exit') != 0 or printed['bundle_path'] != record['path']:
     refuse('the deploy backup step did not complete')
 deploy_path, deploy_digest = printed['bundle_path'], printed['bundle_digest']
-parent = subprocess.run(['git', '-C', LIVE, 'rev-parse', merge + '^1'],
-                        capture_output=True, text=True, check=True).stdout.strip()
-code = Path(tempfile.mkdtemp(prefix='drop-premerge-', dir=config.get('scratch')))
-try:
-    archive = subprocess.run(['git', '-C', LIVE, 'archive', parent, 'aim_next'], capture_output=True, check=True).stdout
-    subprocess.run(['tar', '-x', '-C', str(code)], input=archive, check=True)
-    sys.path.insert(0, str(code))
-    sys.dont_write_bytecode = True
-    from aim_next import backup  # noqa: E402
-    assert Path(backup.__file__).resolve().is_relative_to(code.resolve()), backup.__file__
-    manifest = backup.inspect(deploy_path, expected_digest=deploy_digest)
-finally:
-    shutil.rmtree(code)
 pre = json.loads((F / 'BACKUP-VERIFIED.json').read_text())['bundle_path']
 rx = re.compile(r'^pre-merge-.+-(\d{8}T\d{6})$'); dx = re.compile(r'^pre-deploy-(\d{8}T\d{6})$')
-pm, dm = rx.match(os.path.basename(pre)), dx.match(os.path.basename(deploy_path))
+pm, dm = rx.fullmatch(os.path.basename(pre)), dx.fullmatch(os.path.basename(deploy_path))
 if not (pm and dm and os.path.dirname(pre) == B and os.path.dirname(deploy_path) == B and pre != deploy_path):
     refuse('unexpected bundle names or folders')
 if not dm.group(1) > pm.group(1):
@@ -70,9 +58,25 @@ if lease is not None:
     except BlockingIOError:
         refuse('the pre-merge bundle is in use')
 present = lease is not None
+manifest = None
+parent = None
+if present:
+    parent = subprocess.run(['git', '-C', LIVE, 'rev-parse', merge + '^1'],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    code = Path(tempfile.mkdtemp(prefix='drop-premerge-', dir=config.get('scratch')))
+    try:
+        archive = subprocess.run(['git', '-C', LIVE, 'archive', parent, 'aim_next'], capture_output=True, check=True).stdout
+        subprocess.run(['tar', '-x', '-C', str(code)], input=archive, check=True)
+        sys.path.insert(0, str(code))
+        sys.dont_write_bytecode = True
+        from aim_next import backup  # noqa: E402
+        assert Path(backup.__file__).resolve().is_relative_to(code.resolve()), backup.__file__
+        manifest = backup.inspect(deploy_path, expected_digest=deploy_digest)
+    finally:
+        shutil.rmtree(code)
 plan = {'at': datetime.datetime.now().astimezone().isoformat(), 'release': released[0]['release'], 'merge': merge,
         'deploy_records': D.name, 'deploy_bundle': deploy_path, 'deploy_digest': deploy_digest, 'deploy_inspected_with': parent,
-        'deploy_media_rows': len(manifest['media']), 'dropped': pre, 'check_only': CHECK}
+        'deploy_media_rows': len(manifest['media']) if manifest is not None else None, 'dropped': pre, 'check_only': CHECK}
 if not present:
     plan.update(already_absent=True, dropped_absent=True)
 retention = D / '13-backup-retention.json'

@@ -15,7 +15,7 @@ PLANNING_PATHS = ("tools/unit_shards.py", ".github/check-weights.json", "tools/c
 DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_check.py", "tools/known_reds.py", "tools/releases.py", "tools/train.py",
                "tools/checks.py", "tools/ci_known_reds.py", "tools/ci_input_reads.py",
                "tools/quarantine.py", "tools/steps_for.py", "tools/base_move.py", "tools/own_case_receipt.py", "tools/continuation_envelope.py",
-               "tools/runner_runtime.py", "tools/gauntlet_admission.py", "aim_next/judgment.py")
+               "tools/runner_runtime.py", "tools/gauntlet_admission.py", "aim_next/judgment.py", "aim_next/backup.py")
 CONTROLLER = ".github/"
 MIGRATIONS = ("aim_next/migrations.py",)
 SHA = re.compile(r"[0-9a-f]{40}")

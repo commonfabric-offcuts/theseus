@@ -9,6 +9,8 @@ import shutil
 import stat
 from pathlib import Path
 
+from aim_next import backup
+
 
 BUNDLE_NAME = re.compile(r'[a-z][a-z0-9-]*-(\d{8}T\d{6})')
 LANDING_NAME = re.compile(r'[1-9][0-9]*-land')
@@ -58,6 +60,14 @@ def _remove(path, identity):
         os.close(fd)
 
 
+def _has_completion_record(path):
+    try:
+        backup.read_manifest(path, require_writer_record=True)
+    except (backup.RecoveryError, OSError, ValueError, RecursionError):
+        return False
+    return True
+
+
 def prune(backups, fresh, landing_work=None):
     """Keep the newest two completed bundles and report protected or unexpected entries."""
     backups, fresh = Path(backups), Path(fresh)
@@ -66,9 +76,8 @@ def prune(backups, fresh, landing_work=None):
         result['reason'] = 'The fresh backup and its containing directory did not resolve to ordinary folders.'
         return result
 
-    manifest = fresh / 'manifest.json'
-    if manifest.is_symlink() or not manifest.is_file():
-        result['reason'] = 'The fresh backup has no completion manifest.'
+    if not _has_completion_record(fresh):
+        result['reason'] = 'The fresh backup has no complete manifest.'
         return result
     result['free_bytes_before'] = _free_bytes(backups)
     protected = _landing_bundles(Path(landing_work), backups) if landing_work is not None else set()
@@ -78,7 +87,7 @@ def prune(backups, fresh, landing_work=None):
         stamp = _timestamp(path.name)
         if stamp is None or not stat.S_ISDIR(info.st_mode):
             result['skipped'].append({'name': path.name, 'reason': 'unexpected name or file type'})
-        elif (path / 'manifest.json').is_symlink() or not (path / 'manifest.json').is_file():
+        elif not _has_completion_record(path):
             result['skipped'].append({'name': path.name, 'reason': 'completion manifest unavailable'})
         else:
             candidates.append((stamp, path.name, path, (info.st_dev, info.st_ino)))

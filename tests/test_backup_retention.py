@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from aim_next.backup import reading_bundle
+from aim_next.recovery_io import encode
 from tools.backup_retention import prune
 
 
@@ -18,7 +19,9 @@ DROP = Path(__file__).resolve().parents[1] / 'tools' / 'landing' / 'drop_premerg
 def bundle(folder, name):
     path = folder / name
     path.mkdir(mode=0o700)
-    (path / 'manifest.json').write_text('{}')
+    manifest = path / 'manifest.json'
+    manifest.write_bytes(encode({'v': 1, 'metadata': {}, 'database': {'size': 0, 'sha256': '0' * 64}, 'media': []}))
+    manifest.chmod(0o600)
     return path
 
 
@@ -59,6 +62,22 @@ class Retention(unittest.TestCase):
             result = prune(backups, fresh, work)
             self.assertEqual(set(result['removed']), {reader_source.name, landing_source.name})
             self.assertEqual({path.name for path in backups.iterdir()}, {prior.name, fresh.name, unknown.name, alias.name})
+
+    def test_truncated_manifest_does_not_displace_a_completed_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            backups = Path(folder).resolve()
+            older = bundle(backups, 'pre-deploy-20261203T120000')
+            failed = bundle(backups, 'pre-deploy-20261203T120100')
+            fresh = bundle(backups, 'pre-deploy-20261203T120200')
+            marker = failed / 'manifest.json'
+            complete = marker.read_bytes()
+            for incomplete in (b'', complete[:len(complete)//2], complete[:-1]):
+                with self.subTest(incomplete=incomplete):
+                    marker.write_bytes(incomplete)
+                    result = prune(backups, fresh)
+                    self.assertEqual(result['kept'], [fresh.name, older.name])
+                    self.assertEqual(result['removed'], [])
+                    self.assertIn({'name': failed.name, 'reason': 'completion manifest unavailable'}, result['skipped'])
 
     def test_pruning_requires_the_new_bundle_to_be_complete(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -135,11 +154,19 @@ class DropPremergeBackup(unittest.TestCase):
             self.assertTrue(json.loads(check.stdout)['already_absent'])
             receipt = landing / 'PREMERGE-DROPPED.json'
             self.assertFalse(receipt.exists())
+            (deploy_bundle / 'verified-digest').unlink()
+            deploy_bundle.rmdir()
+            premerge.mkdir()
+            refused = subprocess.run(argv, capture_output=True, text=True, env=env)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertTrue(premerge.is_dir())
+            self.assertFalse(receipt.exists())
+            premerge.rmdir()
             subprocess.run(argv, check=True, capture_output=True, text=True, env=env)
             result = json.loads(receipt.read_text())
             self.assertTrue(result['already_absent'])
             self.assertTrue(result['dropped_absent'])
-            self.assertTrue(deploy_bundle.is_dir())
+            self.assertIsNone(result['deploy_inspected_with'])
             self.assertFalse(premerge.exists())
             replay = subprocess.run(argv, check=True, capture_output=True, text=True, env=env)
             self.assertEqual(json.loads(replay.stdout), result)

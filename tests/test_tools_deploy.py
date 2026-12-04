@@ -820,10 +820,10 @@ class FullDeploy(Restarting):
         host = FakeHost(self.config)
         backups = self.config.instance / 'backups'
         backups.mkdir()
-        old, prior = (backups / name for name in ('pre-deploy-20000101T120000', 'pre-deploy-20000101T120100'))
-        for directory in (old, prior):
-            directory.mkdir()
-            (directory / 'manifest.json').write_text('{}')
+        from test_backup_retention import bundle
+
+        old = bundle(backups, 'pre-deploy-20000101T120000')
+        prior = bundle(backups, 'pre-deploy-20000101T120100')
 
         def run(argv, **kwargs):
             if '-c' in argv and 'from aim_next import recovery' in argv[-1]:
@@ -832,8 +832,7 @@ class FullDeploy(Restarting):
                                    and isinstance(node.func, ast.Attribute) and node.func.attr == 'backup')
                 destination = next(argument.value for argument in backup_call.keywords if argument.arg == 'bundle_path')
                 fresh = Path(ast.literal_eval(destination))
-                fresh.mkdir()
-                (fresh / 'manifest.json').write_text('{}')
+                bundle(fresh.parent, fresh.name)
                 self.assertIn("recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])", argv[-1])
             if argv[:1] == ['git']:
                 if 'ls-remote' in argv:
