@@ -45,7 +45,7 @@ import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindi
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
 import { OutlineReturn } from './outline-return.mjs';
 import { recordedActionRefresh } from './recorded-refresh.mjs';
-import { DossierHeads } from './stack-order.mjs';
+import { DossierHeads, positionOf } from './stack-order.mjs';
 import { TopicViews, followEdits } from './topic-views.mjs';
 import { visitNewFor, paintVisitNew } from './visit-new.mjs';
 import { captureArchivedNew } from './archive-new.mjs';
@@ -2055,7 +2055,7 @@ function paintWindowGaps() {
     count.dataset.windowGap = 'dossier-count';
     const total = dossierPaging.counts.open;
     const state = stackState(feed);
-    const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) &&
+    const shown = new Set(state.stacks.filter(stack => !state.below.has(stack.id) && !positionOf(stack)?.below &&
       (state.showCoordination || !state.coordination.has(stack.id) || state.sections.get(stack.id)?.dataset.coordinationRevealed === 'true'))
       .map(stack => stack.dossier)).size;
     count.textContent = `${shown} of ${total} shown`;
@@ -2258,7 +2258,14 @@ function feedOf() {
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark)),
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
-    archiveTopic: topic?.id,
+    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
+    unsent: id => views?.removals.get(id)?.kind === 'unsent',
+    starsChanged: () => {
+      if (!views?.dossierPaging) return;
+      openDossiers?.invalidate();
+      stackFeed?.shelf?.refresh();
+      refreshDossierCounts();
+    },
     archiveCount: () => views?.dossierPaging?.counts?.archived,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
     earlierReplies: root => {
@@ -3702,6 +3709,7 @@ function learnMessageRemoval({ message_id, removal }) {
   dossierHeads?.sync(views.messages, views.removals);
   views?.learnRemoval(message_id, removal);
   if (typeof stackFeed !== 'undefined') stackFeed?.shelf?.removed(message_id, removal);
+  if (removal.kind === 'unsent') refreshDossierCounts();
   const item = feedMessages().get(message_id), entry = messageEntries.get(message_id), card = cardIn(entry);
   if (entry) dropCardDocuments(entry);
   if (removal.kind === 'unsent') { if (entry) dropCardImages(entry); entry?.remove(); messageEntries.delete(message_id); clearVisitNew(message_id); }
@@ -3915,6 +3923,8 @@ function authorityReviewPending() {
 function validDossierCounts(answer, topicId) {
   const counts = answer.counts;
   if (answer.topic_id !== topicId || !Number.isSafeInteger(counts?.open) || counts.open < 0 ||
+      (counts.open_dossiers !== undefined &&
+        (!Number.isSafeInteger(counts.open_dossiers) || counts.open_dossiers < counts.open)) ||
       !Number.isSafeInteger(counts.archived) || counts.archived < 0) throw Error('The dossier counts could not be confirmed.');
   return counts;
 }
@@ -3923,7 +3933,7 @@ function paintDossierCounts(answer, paging) {
   if (answer.commit_seq < paging.countAt) return;
   paging.countAt = answer.commit_seq;
   paging.counts = counts;
-  openDossiers?.setCount(counts.open, answer.commit_seq);
+  openDossiers?.setCount(counts.open_dossiers ?? counts.open, answer.commit_seq);
   stackFeed?.shelf?.setDossierCount(counts.archived);
   paintWindowGaps();
 }
@@ -4118,7 +4128,10 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
     }
   }
   if (!current()) return false;
-  if (reveal && !dossierSection(root) && !views.messages.get(root)?.stack_position?.below) stackFeed?.land(root);
+  if (reveal && !dossierSection(root)) {
+    const position = views.messages.get(root)?.stack_position;
+    if (!position?.below || position.starred?.length) stackFeed?.land(root);
+  }
   const section = dossierSection(root);
   if (!section) return false;
   const list = $('messages'), top = offset ?? 16;
@@ -4182,6 +4195,7 @@ async function readOpenDossiers(args, current) {
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
+        (row.kept !== undefined && (row.kept !== true || !row.starred)) ||
         !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
     throw Error('The open dossier list could not be confirmed.');
@@ -5011,7 +5025,10 @@ async function initialize() {
   void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
   visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => stackFeed?.shelf?.refresh() });
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => visitNew.arrive(items), window: topicWindowOptions, evicted: queueWindowEvictions, offPageActs: () => {
+    stackFeed?.shelf?.refresh();
+    refreshDossierCounts();
+  } });
   const headViews = views;
   const inspectWindow = () => {
     if (views !== headViews || retired) return null;

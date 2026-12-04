@@ -3,7 +3,6 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fixtureControl } from './fixture_control.mjs';
-import { readingSeed } from './topic_reading_native.mjs';
 
 const [folder, widthArg = '1280', scheme = 'light', look = 'bookends', mode = 'candidate'] = process.argv.slice(2);
 const width = +widthArg, phone = width < 760;
@@ -15,14 +14,35 @@ const report = { width, scheme, look, mode, openingReads: [] };
 let browser, page;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
-  const topic = 'synthetic-archive-stars';
+  const workspace = 'synthetic-archive-stars';
+  let topic = workspace;
+  if (phone) {
+    // Conversation still draws archived stars in More.
+    await control({ method: 'navigation_workspaces', workspaces: [
+      { id: workspace, title: 'Archive star marks', team: [agent], coordinator: agent },
+    ] });
+    const { conversation } = await control({ method: 'agent_view', actor, name: 'conversation',
+      args: { workspace_id: workspace } });
+    topic = conversation.topic_id;
+  } else {
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Archive star marks' }] });
+  }
   const roots = { active: 'Active checklist', starred: 'Starred plans', reply: 'Starred reply', plain: 'Ordinary notes' };
-  const pairs = Object.entries(roots).flatMap(([key, body]) => [
-    [key, { body, join: true, sender: agent, read: true, divergence_reason: 'Synthetic archive star example.' }],
-    [key + 'child', { body: 'A supporting note.', sender: agent, read: true, reply_to: key,
-      reply_without_quote: 'Synthetic supporting note.' }],
-  ]);
-  const ids = await readingSeed(control)(topic, pairs);
+  const say = async (key, body, replyTo) => {
+    const result = await control({ method: 'agent_message', operation_id: workspace + '-' + key,
+      topic_id: topic, sender: agent, source: 'topic', body, addressees: [actor], read: true,
+      ...(replyTo ? { reply_to: replyTo, reply_without_quote: 'Synthetic supporting note.' }
+        : phone ? { whole_topic: true, post_args: { addressees: [actor], intent: 'tell',
+          divergence_reason: 'Synthetic archive star example.' } }
+        : { join: true, divergence_reason: 'Synthetic archive star example.' }) });
+    assert.equal(result.status, 'committed', JSON.stringify(result));
+    return result.result.message_id;
+  };
+  const ids = {};
+  for (const [key, body] of Object.entries(roots)) {
+    ids[key] = await say(key, body);
+    ids[key + 'child'] = await say(key + '-child', 'A supporting note.', ids[key]);
+  }
   const source = async id => control({ method: 'agent_view', actor, name: 'source', args: { source_ref: { kind: 'message', id } } });
   const act = async (kind, key, args) => {
     const result = await control({ method: 'stack_act', sender: actor, kind, message_id: ids[key],
@@ -44,24 +64,28 @@ try {
   page.on('request', request => {
     if (watching && new URL(request.url()).pathname === '/api/view') report.openingReads.push(request.postDataJSON().name);
   });
-  await page.goto(origin + '/?topic=' + topic);
+  await page.goto(origin + (phone ? '/?conversation=' : '/?topic=') + workspace);
   await page.locator('body[data-ready=true]').waitFor();
   const stack = id => page.locator(`#messages .reply-stack[data-stack="${id}"]`);
   const active = stack(ids.active).locator('.stack-star[aria-pressed=true]');
   await active.waitFor();
   const colour = await active.evaluate(node => getComputedStyle(node).color);
+  const more = page.locator('#messages .stack-more');
+  const popup = page.locator('#open-dossiers-popup');
+  const openRow = key => popup.locator(`[data-open-dossier="${ids[key]}"]`);
   const shelf = page.locator('#things .archive-shelf');
-  const replica = id => shelf.locator(`.shelf-dossier[data-id="${id}"]`);
-  await (phone ? page.locator('#messages .stack-more') : replica(ids.starred)).waitFor();
+  const replica = key => shelf.locator(`.shelf-dossier[data-id="${ids[key]}"]`);
+  await (phone ? more : replica('plain')).waitFor();
   await page.waitForTimeout(200);
   watching = true;
   if (phone) {
-    await page.locator('#messages .stack-more').tap();
+    await more.tap();
     await stack(ids.starred).waitFor();
     await stack(ids.reply).waitFor();
   } else {
-    await shelf.getByRole('button', { name: 'List', exact: true }).click();
-    await replica(ids.starred).waitFor();
+    await page.locator('#open-dossiers-count').click();
+    await openRow('starred').waitFor();
+    await openRow('reply').waitFor();
   }
   await page.waitForTimeout(250);
   watching = false;
@@ -81,21 +105,14 @@ try {
       await stack(ids.starred).scrollIntoViewIfNeeded();
     } else {
       for (const key of ['starred', 'reply']) {
-        const tile = replica(ids[key]);
-        assert.match(await tile.getAttribute('aria-label'), /, starred,/);
-        const mark = await tile.locator('.shelf-title').evaluate(node => {
-          const style = getComputedStyle(node, '::before'); return { text: style.content, colour: style.color };
-        });
-        assert.match(mark.text, /★/);
-        assert.equal(mark.colour, colour);
+        assert.match(await openRow(key).getAttribute('aria-label'), /, starred/);
+        const glyph = await openRow(key).locator('.open-dossier-title').evaluate(node => getComputedStyle(node, '::before').content);
+        assert.match(glyph, /★/);
+        assert.equal(await replica(key).count(), 0);
       }
-      assert.equal(await replica(ids.plain).locator('.shelf-title').evaluate(node => getComputedStyle(node, '::before').content), 'none');
+      assert.equal(await openRow('plain').count(), 0);
     }
     await page.screenshot({ path: folder + '/archived-stars.png' });
-    if (!phone) {
-      await shelf.getByRole('button', { name: 'Grid', exact: true }).click();
-      await page.screenshot({ path: folder + '/archived-stars-grid.png' });
-    }
   }
   report.colour = colour;
   report.served = {};

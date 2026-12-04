@@ -33,6 +33,19 @@ function response(items, open, nextCursor = null) {
   return { items, counts: { open }, next_cursor: nextCursor, commit_seq: 2 };
 }
 
+test('Open dossiers counts kept rows without adding them to the feed total', async () => {
+  const kept = { ...firstPage[0], starred: true, kept: true };
+  const items = [kept, ...firstPage.slice(1)];
+  const list = roster(async () => ({
+    ...response(items, items.length - 1),
+    counts: { open: items.length - 1, archived: 0, open_dossiers: items.length },
+  }), true);
+  await list.load();
+  assert.equal(list.count, items.length);
+  assert.equal(list.listCount, items.length);
+  assert.equal(list.items.get(kept.root_id).kept, true);
+});
+
 test('retry replays a failed archive refresh before serving queued Show more', async () => {
   const archived = rows[8];
   const open = rows.filter(row => row !== archived);

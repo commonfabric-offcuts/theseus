@@ -567,7 +567,10 @@ export class TopicViews {
     // Supplemental admitted originals share current acts/positions without
     // entering pagination runs or being removed and fetched after a star.
     const messages = this.actMessages?.() ?? this.messages;
-    if (!messages.size && !alone) return true;
+    if (!messages.size && !alone) {
+      if (this.dossierPaging && current()) this.offPageActs();
+      return true;
+    }
     let oldest = alone?.seq ?? Infinity;
     for (const item of messages.values()) oldest = Math.min(oldest, item.seq);
     const found = new Map(), landed = this.reading('acts');
