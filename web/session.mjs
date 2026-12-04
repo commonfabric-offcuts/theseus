@@ -130,19 +130,25 @@ export class EditorSession {
 
   acceptSharedSend(remote, submission, fence, current = () => true, visible = null) {
     return this.enqueue(async () => {
-      const e = this.editor, old = fence?.snapshot?.draft, receipt = submission?.send_receipt;
+      const e = this.editor, old = fence?.snapshot?.draft, latest = visible?.latest ?? submission;
+      const isCommittedSend = sent => {
+        const receipt = sent?.send_receipt;
+        return sent?.instance_id === e.context.instanceId && same(sent.source_ref, e.context.sourceRef) &&
+          sent.topic_id === e.context.topicId && same(sent.authority, fence.authority) &&
+          receipt?.instance_id === e.context.instanceId && receipt.kind === 'message.send' && receipt.status === 'committed' &&
+          receipt.operation_id === sent.send_operation_id && receipt.result?.submission_id === sent.id &&
+          typeof receipt.result?.message_id === 'string';
+      };
       if (!current() || !fence || !same(this.sharedReplyFence(), fence) || !remote ||
-          !same(remote.source_ref, e.context.sourceRef) || submission?.instance_id !== e.context.instanceId ||
-          !same(submission.source_ref, e.context.sourceRef) || submission.topic_id !== e.context.topicId ||
-          !same(submission.authority, fence.authority) ||
-          receipt?.instance_id !== e.context.instanceId || receipt.kind !== 'message.send' || receipt.status !== 'committed' ||
-          receipt.operation_id !== submission.send_operation_id || receipt.result?.submission_id !== submission.id ||
-          typeof receipt.result?.message_id !== 'string') return false;
+          !same(remote.source_ref, e.context.sourceRef) || !isCommittedSend(submission) ||
+          (latest !== submission && !isCommittedSend(latest))) return false;
       if (visible) {
-        const slot = e.sourceRef.kind === 'topic' ? receipt.result.next_draft?.id : submission.draft_id;
+        const successor = e.sourceRef.kind === 'topic' ? latest.send_receipt.result.next_draft : null;
+        const slot = e.sourceRef.kind === 'topic' ? successor?.id : submission.draft_id;
         if (!e.visibleReply || visible.previous !== old.reply_through || visible.through <= visible.previous ||
-            remote.id !== slot || remote.generation === submission.draft_generation ||
-            remote.revision <= submission.draft_revision) return false;
+            remote.id !== slot || remote.generation === latest.draft_generation ||
+            remote.revision <= latest.draft_revision ||
+            (successor && (remote.generation !== successor.generation || successor.reply_through !== visible.through))) return false;
         const writing = [old, ...e.submissions.filter(item => replacedReply(item) &&
           item.snapshot.reply_through === visible.previous).map(item => item.snapshot)];
         for (const draft of writing) {

@@ -230,15 +230,39 @@ export class EditorRegistry {
       return true;
     }
     if (item.send_status !== 'committed') return true;
-    const submission = await read('submission', { submission_id: item.id });
-    if (!held() || !bound(await read('bootstrap', {})) || !held() || submission?.id !== item.id ||
-        submission.draft_revision !== item.draft_revision || submission.send_operation_id !== item.send_operation_id) return true;
+    const forCycle = composer && (item.dossier_cycle ?? item.reply_through) !== previous
+      ? await this.displacingDossier(args, previous, through, read, () => held() && same(session.sharedReplyFence(), fence))
+      : item;
+    if (!forCycle) return !composer || !held() || same(session.sharedReplyFence(), fence);
+    const readExact = async row => {
+      const submission = await read('submission', { submission_id: row.id });
+      return submission?.id === row.id && submission.draft_revision === row.draft_revision &&
+        submission.send_operation_id === row.send_operation_id ? submission : null;
+    };
+    const submission = await readExact(forCycle);
+    const latest = forCycle === item ? submission : await readExact(item);
+    if (!held() || !bound(await read('bootstrap', {})) || !held() || !submission || !latest) return true;
     if (!await session.acceptSharedSend(state.draft, submission, fence, held, visible
-      ? { previous, through, replacedThrough: item.reply_through } : null)) {
+      ? { previous, through, replacedThrough: forCycle.reply_through, latest } : null)) {
       return !composer || !held() || same(session.sharedReplyFence(), fence);
     }
     session.sharedThrough = page.through;
     return { retired: true, presentation: p, reader: Boolean(reader) };
+  }
+
+  async displacingDossier(args, previous, through, read, current) {
+    let cursor = previous;
+    while (current()) {
+      const page = this.validatePage(await read('submissions', { ...args, cursor, limit: 20 }));
+      if (!current()) return null;
+      const sent = page.items.find(item => item.topic_id === args.topic_id && same(item.source_ref, args.source_ref) &&
+        Number.isSafeInteger(item.seq) && item.seq > cursor && item.seq <= through && item.send_status === 'committed' &&
+        (item.dossier_cycle ?? item.reply_through) === previous);
+      if (sent) return sent;
+      if (page.next_cursor === null || page.next_cursor <= cursor || page.next_cursor >= through) return null;
+      cursor = page.next_cursor;
+    }
+    return null;
   }
 
   validateState(state, sourceRef, topicId) {

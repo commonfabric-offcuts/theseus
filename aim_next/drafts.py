@@ -567,7 +567,7 @@ class Drafts:
             item.pop("reply_archive_confirmed", None)
             item.pop("delegated_send", None)
             item.pop("discarded_reply", None)
-            if item.pop("dossier_cycle", None) is not None:
+            if "dossier_cycle" in item:
                 item["seq"] = row["seq"]
             item.update(send_status=json.loads(row["outcome"])["status"] if row["outcome"] else "unknown", snapshot_available=True)
             items.append(item)

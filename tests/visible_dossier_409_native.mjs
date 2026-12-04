@@ -113,7 +113,7 @@ try {
           const link = other.getByRole('button', { name: 'Draft history', exact: true });
           await activate(link);
           await other.locator('#review-content').getByText(displaced, { exact: true }).waitFor();
-          await other.screenshot({ path: join(folder, 'draft-history.png') });
+          await other.screenshot({ path: join(folder, 'draft-history.png'), animations: 'disabled' });
           assert.deepEqual(result.errors, []);
           Object.assign(result, { passed: true, messageId, historyVersions: history.items[0].versions.length });
         } catch (error) {

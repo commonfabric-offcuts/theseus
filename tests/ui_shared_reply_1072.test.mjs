@@ -131,6 +131,29 @@ test('409 a confirmed Set aside lets the originating composer save and send agai
   assert.equal(source.body, 'Kept after an interrupted Send');
 });
 
+test('409 a composer that missed two sends keeps old words against the send that displaced them', async t => {
+  const f = await fixture(t), topic = { kind: 'topic', id: 't1' };
+  const sender = await f.tab('dossier-sender', topic), peer = await f.tab('dossier-offline', topic);
+  const offline = 'These words were typed before either dossier was sent';
+  peer.editor.edit({ body: offline });
+  sender.editor.edit({ body: 'First dossier' });
+  const first = await sender.session.send();
+  assert.equal(first.receipt.status, 'committed');
+  sender.editor.edit({ body: 'Second dossier' });
+  const second = await sender.session.send();
+  assert.equal(second.receipt.status, 'committed');
+  sender.editor.edit({ body: 'Current draft after both sends' });
+  assert.equal((await sender.session.save()).status, 'committed');
+
+  const result = await peer.registry.refreshSharedReply('t1', f.reader, () => true, true);
+  assert.equal(result.retired, true);
+  assert.equal(peer.editor.draft.body, 'Current draft after both sends');
+  assert.equal(peer.editor.draft.reply_through, second.receipt.result.next_draft.reply_through);
+  const history = await f.api.view('reply_draft_history', { source_ref: topic, topic_id: 't1' });
+  assert.deepEqual(history.items.filter(entry => entry.versions.some(version => version.body === offline))
+    .map(entry => entry.replaced_by.id), [first.receipt.result.message_id]);
+});
+
 test('1072 prepared but unsent is not a committed send', async t => {
   const f = await fixture(t), before = copy(f.b.editor.draft), held = {};
   let release; const waiting = new Promise(resolve => { release = resolve; });
