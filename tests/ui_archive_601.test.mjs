@@ -112,3 +112,46 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     paint(() => button, () => null); assert.equal(button.hidden, true);
   }
 });
+
+test('a confirmed kept return registers Undo before a positions read can fail', async () => {
+  const atRead = Promise.withResolvers(), positions = Promise.withResolvers(), commands = [], notices = [];
+  let aside = 17, revision = 2, rereads = 0;
+  const before = { id: 'kept', topic_id: 'topic', acts: { aside, aside_revision: revision },
+    stack_position: { through: aside, order_key: 1.5, aside_revision: revision } };
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }), viewer: 'reader',
+    clock: () => 1, messages: () => new Map([[before.id, before]]), pending: new Map(), made: new Map(), makes: 0,
+    undos: [], chain: Promise.resolve(), settled() {}, arrange() {}, say() {},
+    commandOf(envelope) {
+      assert.equal(envelope.expected.aside_revision, revision);
+      commands.push(envelope);
+      aside = envelope.args.through;
+      return { status: 'committed', result: { changed: true, through: aside, aside_revision: ++revision } };
+    },
+    refreshPositions() {
+      if (commands.length !== 1) return Promise.resolve();
+      atRead.resolve();
+      return positions.promise;
+    },
+    status(error) { notices.push(error); },
+    reread() { rereads++; },
+  });
+
+  const returning = feed.bringBackKeptDossier(before).catch(error => error);
+  await atRead.promise;
+  assert.equal(aside, null);
+  const undoCount = feed.undos.length;
+  const readError = Error('Connection failed during the positions read');
+  positions.reject(readError);
+
+  const result = await returning;
+  assert.equal(undoCount, 1);
+  assert.equal(typeof result.undo, 'function');
+  assert.deepEqual(notices, [readError]);
+  assert.equal(rereads, 1);
+  result.undo();
+  await feed.chain;
+  assert.equal(aside, 17);
+  assert.deepEqual(commands[1].args, { through: 17, key: 1.5 });
+  assert.equal(feed.undos.length, 0);
+});
