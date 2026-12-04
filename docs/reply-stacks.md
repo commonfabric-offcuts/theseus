@@ -1407,10 +1407,19 @@ outcome and keeps the same candidate and time limits.
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name
 with the typed prefix wins. The seek uses the active tag-name index under
-the existing search time budget. A topic offers names and counts from its
-eligible things and the outcome's links, with local counts capped at 100+.
-Outcome search uses the saved total,
-and Search everywhere sums counts for the same
-name across outcomes in Search everywhere. Word matches and their paging
-stay the same. The pencil puts the suggestion above the word results.
+the existing search time budget. Search suggests tags on searchable dossiers.
+The topic scope counts its dossiers and caps the count at 100+. Outcome search
+uses the dossier subtotal, and Search everywhere sums those subtotals for the
+same name. The picker and Tags panel count every eligible kind. Word matches
+and their paging stay the same. The pencil puts the suggestion above the word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
+
+Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`
+and the expected `tag_revision` for that name. Read the revision with
+`dossier_tag_names` using the same `media_id` and `topic_id`. A tag belongs to
+the reader's file in one topic, even when multiple messages there carry it.
+A carrier in another topic can have its own tag. Unsend, an edit hold, a move
+and operator attachment removal can leave a file with no readable carrier in
+the topic. The assignment then rests until a carrier is readable there again.
+An edit hold ends when it is saved or closed, or a writer records its lapse.
+Dossier Trash leaves the file's tags available.

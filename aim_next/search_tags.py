@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from .contract import READABLE
-from .dossier_tags import NAME_LENGTH, TOPIC_TAG_USED, _normalize, _prefix_end, topic_tag_count
+from .dossier_tags import (NAME_LENGTH, TAG_FOLD_COUNT, TOPIC_DOSSIER_ASSIGNMENTS,
+                           _normalize, _prefix_end)
 from .whispers import VISIBLE
 
 
@@ -38,26 +39,33 @@ TAGGED_CANDIDATES = f"""
 """
 
 
+# Suggestions describe the dossiers that tag search can return until item 262.
+TOPIC_DOSSIER_TAG = TOPIC_DOSSIER_ASSIGNMENTS.format(key="n.name_key")
+TOPIC_DOSSIER_USED = "(SELECT changed_ms " + TOPIC_DOSSIER_TAG + " ORDER BY changed_ms DESC LIMIT 1)"
+
+
 def suggestions(db, actor, workspace, topic=None):
-    where = "WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0"
+    where = "WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0 AND n.dossier_count>0"
     params = dict(actor=actor, workspace=workspace, topic=topic)
     if topic is None:
-        tags = db.execute("SELECT n.name,n.shown_count AS count FROM tag_names n INDEXED BY tag_names_recent "
+        tags = db.execute("SELECT n.name,n.dossier_count AS count FROM tag_names n INDEXED BY tag_names_recent "
                           + where + " ORDER BY n.used_ms DESC,n.name_key LIMIT 8", params)
         result = [dict(row, place=False) for row in tags]
     else:
-        tags = db.execute(f"SELECT n.name,n.name_key,{TOPIC_TAG_USED} AS last_used "
+        tags = db.execute(f"SELECT n.name,n.name_key,{TOPIC_DOSSIER_USED} AS last_used "
                           "FROM tag_names n INDEXED BY tag_names_prefix " + where
-                          + " AND last_used>=0 ORDER BY last_used DESC,n.name_key LIMIT 8", params).fetchall()
+                          + " AND last_used IS NOT NULL ORDER BY last_used DESC,n.name_key LIMIT 8", params).fetchall()
         result = [dict(_topic_suggestion(db, row, params), place=False) for row in tags]
     return result + [{'name': name, 'place': True} for name in PLACE_ACTS]
 
 
 def _topic_suggestion(db, row, params):
-    counts = topic_tag_count(db, params['actor'], params['workspace'], params['topic'], row['name_key'])
-    if not counts['count_more']:
-        del counts['count_more']
-    return dict(name=row['name'], **counts)
+    query = "SELECT count(*) FROM (SELECT 1 " + TOPIC_DOSSIER_ASSIGNMENTS.format(key=":key") + " LIMIT :limit)"
+    count = db.execute(query, dict(params, key=row['name_key'], limit=TAG_FOLD_COUNT + 1)).fetchone()[0]
+    answer = dict(name=row['name'], count=min(count, TAG_FOLD_COUNT))
+    if count > TAG_FOLD_COUNT:
+        answer['count_more'] = True
+    return answer
 
 
 def word_suggestion(db, actor, scope, words):
@@ -70,7 +78,7 @@ def word_suggestion(db, actor, scope, words):
     source = 'FROM tag_names n INDEXED BY tag_names_prefix'
     if params['topic'] is not None:
         params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=:topic', params).fetchone()[0]
-        scoped = f'n.workspace_id=:workspace AND {TOPIC_TAG_USED}>=0'
+        scoped = f'n.workspace_id=:workspace AND EXISTS (SELECT 1 {TOPIC_DOSSIER_TAG})'
     elif scope.get('everywhere'):
         source = f'FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix'
         scoped = 'n.workspace_id=s.id'
@@ -79,11 +87,11 @@ def word_suggestion(db, actor, scope, words):
     upper = 'AND n.name_key<:upper' if params['upper'] is not None else ''
     row = db.execute(f"""
         WITH matches AS MATERIALIZED (
-            SELECT n.name,n.name_key,n.shown_count,n.used_ms,n.workspace_id
+            SELECT n.name,n.name_key,n.dossier_count,n.used_ms,n.workspace_id
             {source}
-            WHERE n.actor_id=:actor AND {scoped} AND n.shown_count>0 AND n.name_key>=:prefix {upper}
+            WHERE n.actor_id=:actor AND {scoped} AND n.shown_count>0 AND n.dossier_count>0 AND n.name_key>=:prefix {upper}
         )
-        SELECT name,name_key,(SELECT sum(shown_count) FROM matches WHERE name_key=chosen.name_key) AS count
+        SELECT name,name_key,(SELECT sum(dossier_count) FROM matches WHERE name_key=chosen.name_key) AS count
         FROM (SELECT name,name_key FROM matches
               ORDER BY (name_key=:prefix) DESC,used_ms DESC,name_key,workspace_id LIMIT 1) chosen
     """, params).fetchone()
