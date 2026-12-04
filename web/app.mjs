@@ -4214,7 +4214,10 @@ function keptDossierAct(root, row, action) {
         through: feed.observedThrough(root, position.at.messages), undoKind: 'kept-dossier',
       });
       if (!position.below || !position.starred?.length) return;
-      return feed.unstarKeptDossier(item, current);
+      const undo = await feed.unstarKeptDossier(item, current);
+      if (!undo || !current()) return;
+      const latest = await readKeptDossierRoot(root, current);
+      if (latest?.stack_position.below && !latest.stack_position.starred?.length) return undo;
     });
   });
 }
