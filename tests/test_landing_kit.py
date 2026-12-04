@@ -117,6 +117,13 @@ class Config(Seat):
         self.assertIn('Conflicting shipping instances', out.stderr)
         self.assertNotIn('Traceback', out.stderr)
 
+    def test_a_different_profile_actor_cannot_supply_the_landing_seat(self):
+        self.settings['seat'] = 'another-seat'
+        self.write_config()
+        out = self.run_kit('config.py', 'cli')
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('the landing profile does not bind to the selected seat', out.stderr)
+
     def test_conflicting_deploy_config_refuses_before_landing_reads(self):
         deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
         deploy.write_text(json.dumps({'instance': str(self.root / 'elsewhere')}))

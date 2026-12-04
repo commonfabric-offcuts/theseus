@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys, select
+import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
 from pathlib import Path
 
 # land.py FOLDER [--preflight]: the landing of one approved head, from the landing folder FOLDER (SPEC.json,
@@ -10,6 +10,7 @@ sys.path.insert(0, str(KIT))
 import config, decisions, execution_compare, github_commands, land_detached, runner_visible  # noqa: E402
 from github_commands import run  # noqa: E402
 from shipping_instance import configured_instance, select_instance  # noqa: E402
+from turn_boundary import wait_boundary  # noqa: E402
 SETTINGS = config.load()
 CO = Path(SETTINGS['coordinator']); SHIP = Path(SETTINGS['ship']); LIVE = Path(SETTINGS['live']); LANDDIR = Path(SETTINGS['work'])
 try:
@@ -69,26 +70,6 @@ def stage(name, argv):
     try: (OUT/name).write_text(run(CLI+argv)); return True
     except RuntimeError as error:
         save(name.replace('.json','-REFUSED.json'), {'at': now(), 'error': str(error)[:4000]}); print('STAGE REFUSED', name, flush=True); return False
-
-def wait_boundary(ship, limit=120.0):
-    # A boundary (no seat with a turn open) is taken when it comes within the limit. With six hosted seats dispatching
-    # it may never come, and the deploy stops the runner itself (SIGTERM): a turn in flight is lost and redone.
-    runs=sorted(INSTANCE.glob('run-runner-*'),key=lambda p:int(p.name.rsplit('-',1)[1]) if p.name.rsplit('-',1)[1].isdigit() else -1)
-    assert runs
-    started=time.monotonic()
-    with (runs[-1]/'stdout.log').open() as watched:
-        queue=select.kqueue()
-        try:
-            queue.control([select.kevent(watched,filter=select.KQ_FILTER_VNODE,flags=select.KQ_EV_ADD|select.KQ_EV_CLEAR,fflags=select.KQ_NOTE_WRITE)],0)
-            while True:
-                turns,detail=ship.open_turns();assert turns>=0,detail
-                print('BOUNDARY',turns,detail,flush=True)
-                if turns==0:return
-                if PREFLIGHT: print('PREFLIGHT: would wait up to',limit,'s for a boundary', flush=True); return
-                if time.monotonic()-started>limit:
-                    print('NO BOUNDARY within',limit,'s:',turns,'turns open; the deploy stops the runner mid-turn and those turns are redone',flush=True); return
-                queue.control(None,1,10)
-        finally:queue.close()
 
 phase='preflight'
 try:
@@ -290,7 +271,7 @@ try:
         print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
-        if host_policy['kind']=='restart': wait_boundary(ship)
+        if host_policy['kind']=='restart': wait_boundary(INSTANCE, SETTINGS['seat'])
         phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)

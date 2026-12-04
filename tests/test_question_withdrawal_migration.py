@@ -13,12 +13,14 @@ import unittest
 import uuid
 
 from aim_next import Store
-from aim_next.migrations import MigrationError, migrate
+from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.store import StoreOpenError
+from aim_next.withdrawal import WITHDRAWAL_SCHEMA
 
 
 BASE = "2bf20d84703fff3e24883d2d58f64508e329f3ec"
 REPO = Path(__file__).resolve().parents[1]
+BEFORE, AFTER = next(step[:2] for step in STEPS if step[2] is WITHDRAWAL_SCHEMA)
 
 
 class WithdrawalMigrationCase(unittest.TestCase):
@@ -65,18 +67,20 @@ class WithdrawalMigrationCase(unittest.TestCase):
             self.assertEqual(refusal.exception.code, "SCHEMA_MISMATCH")
             self.assertIn("migrate", str(refusal.exception))
             self.assertEqual(digest(), unchanged)
-            result = migrate(path, "test-instance", binding)
-            self.assertEqual((result["from_version"], result["schema_version"]), ("54", "55"))
+            result = migrate(path, "test-instance", binding, AFTER)
+            self.assertEqual((result["from_version"], result["schema_version"]), (BEFORE, AFTER))
             self.assertEqual(records(), before)
             upgraded = digest()
-            self.assertFalse(migrate(path, "test-instance", binding)["migrated"])
+            self.assertFalse(migrate(path, "test-instance", binding, AFTER)["migrated"])
             self.assertEqual(digest(), upgraded)
             self.assertEqual(original("newer")["schema"], "55")
             self.assertEqual(digest(), upgraded)
-            self.assertEqual(migrate(path, "test-instance", binding, "54")["schema_version"], "54")
+            self.assertEqual(migrate(path, "test-instance", binding, BEFORE)["schema_version"], BEFORE)
             self.assertEqual(original("read")["schema"], "54")
             self.assertEqual(records(), before)
-            self.assertEqual(migrate(path, "test-instance", binding)["schema_version"], "55")
+            self.assertEqual(migrate(path, "test-instance", binding, AFTER)["schema_version"], AFTER)
+            # The current Store exercises replay only after the historical step was checked.
+            migrate(path, "test-instance", binding)
             store = Store(path, "test-instance", expected_binding=binding)
             request = {"v": 1, "instance_id": "test-instance", "operation_id": "after-upgrade", "kind": "message.withdraw",
                 "target": {"message_id": seed["asks"][0]}, "args": {},
@@ -88,7 +92,7 @@ class WithdrawalMigrationCase(unittest.TestCase):
             self.assertEqual([row.get("ask_id") for row in cover["waiting"]], [None, seed["asks"][1]])
             occupied = digest()
             with self.assertRaises(MigrationError) as caught:
-                migrate(path, "test-instance", binding, "54")
+                migrate(path, "test-instance", binding, BEFORE)
             self.assertEqual(caught.exception.code, "RECORDS_WOULD_BE_LOST")
             self.assertEqual(digest(), occupied)
             with sqlite3.connect(str(path)) as db:
