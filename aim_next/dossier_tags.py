@@ -393,6 +393,7 @@ class DossierTags:
         if roots:
             self._refresh_dossier_tags(db, roots, actor=actor)
         self._refresh_page_tag_access(db, actor, workspace=workspace, topic=topic)
+        self._refresh_file_tag_access(db, actor, workspace=workspace, topic=topic)
 
     def _command_stack_tag(self, db, actor, envelope):
         self._tag_reader(db, actor)
@@ -401,8 +402,10 @@ class DossierTags:
             raise Refusal("INVALID_ARGUMENT", "Name one tag and whether to set it or clear it")
         if set(target) == {"page_id", "topic_id"}:
             return self._command_page_tag(db, actor, envelope)
+        if set(target) == {"media_id", "topic_id"}:
+            return self._command_file_tag(db, actor, envelope)
         if set(target) != {"message_id"}:
-            raise Refusal("INVALID_ARGUMENT", "Name one dossier or one page in its current topic")
+            raise Refusal("INVALID_ARGUMENT", "Name one dossier, page or file in its current topic")
         message, topic = self._tag_root(db, actor, target["message_id"])
         name, key = _tag_name(args["name"])
         applied = args["applied"]
@@ -475,7 +478,18 @@ class DossierTags:
         self._tag_reader(db, actor)
         workspace = args.get("workspace_id")
         root = args.get("message_id")
-        if {"page_id", "topic_id"} & args.keys():
+        file_topic = None
+        if "media_id" in args:
+            if root is not None or "page_id" in args or "topic_id" not in args:
+                raise Refusal("INVALID_ARGUMENT", "Choose one file in its current topic")
+            _, topic = self._tag_file(db, actor, args["topic_id"], args["media_id"])
+            if workspace != topic["workspace_id"]:
+                raise Refusal("INVALID_ARGUMENT", "The file is in another outcome")
+            join = ("LEFT JOIN resource_tags g ON g.target_kind='file' AND g.target_id=:root "
+                    "AND g.file_topic_id=:file_topic AND g.workspace_id=n.workspace_id "
+                    "AND g.actor_id=n.actor_id AND g.name_key=n.name_key ")
+            root, file_topic = args["media_id"], topic["id"]
+        elif {"page_id", "topic_id"} & args.keys():
             if root is not None or not {"page_id", "topic_id"} <= args.keys():
                 raise Refusal("INVALID_ARGUMENT", "Choose one page in its current topic")
             page, topic = self._tag_page(db, actor, args["topic_id"], args["page_id"])
@@ -501,7 +515,7 @@ class DossierTags:
         query = ("SELECT n.name_key AS key,n.name,n.dossier_count,n.shown_count,n.used_ms,coalesce(g.revision,0) AS tag_revision,"
                  "coalesce(g.state='applied',0) AS applied FROM tag_names n " + join
                  + "WHERE n.actor_id=:actor AND n.workspace_id=:workspace")
-        params = {"actor": actor, "workspace": workspace, "root": root, "prefix": prefix.casefold(),
+        params = {"actor": actor, "workspace": workspace, "root": root, "file_topic": file_topic, "prefix": prefix.casefold(),
                   "last_used": last_used, "last_key": last_key, "limit": limit + 1}
         candidates = query + " AND n.shown_count>0"
         if prefix:

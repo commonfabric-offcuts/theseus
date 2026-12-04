@@ -177,6 +177,7 @@ class DossierMove:
         db.execute("UPDATE target_tags SET topic_id=? WHERE target_kind='dossier' AND target_id IN (%s)" % marks,
                    [destination["id"]] + ids)
         self._refresh_dossier_tags(db, ids)
+        self._refresh_files_on_messages(db, ids, topics=(source["id"], destination["id"]))
         self._move_waits(db, found, source, destination, waiting, removed)
         # Membership retains unsent history, while shared summaries count only
         # readable public messages. Retractions remain readable original words.
