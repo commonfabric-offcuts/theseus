@@ -126,7 +126,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
 }
 
 // A finger previews the same threshold and invokes its action only on release.
-export function touchSwipe(surface, prepare, accepts = () => true) {
+export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false } = {}) {
   const doc = surface.ownerDocument;
   let finger = null;
   const cancel = () => { endDrag(finger); finger = null; };
@@ -142,15 +142,19 @@ export function touchSwipe(surface, prepare, accepts = () => true) {
     if (act) finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act.drag };
   }, { passive: true });
   surface.addEventListener('touchmove', event => {
-    if (!finger?.drag || finger.previewStopped) return;
+    if (!finger) return;
     const touch = [...event.touches].find(each => each.identifier === finger.id);
     const across = event.touches.length === 1 ? sidewaysMotion(finger, touch) : null;
     if (across === null) {
       // Withdraw the visual preview now, but report the outcome on release.
-      finger.previewStopped = true;
-      finger.drag.stopPreview?.();
+      if (!finger.previewStopped) {
+        finger.previewStopped = true;
+        finger.drag?.stopPreview?.();
+      }
       return;
     }
+    if (suppressShortClick && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - finger.y))) finger.slid = true;
+    if (!finger.drag || finger.previewStopped) return;
     const moving = accepts(across) && Math.abs(across) > Math.abs(touch.clientY - finger.y);
     finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS);
   }, { passive: true });
@@ -162,6 +166,8 @@ export function touchSwipe(surface, prepare, accepts = () => true) {
     const across = sidewaysMotion(began, touch);
     const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS;
     endDrag(began, accepted);
+    if (suppressShortClick && (began.slid ||
+        across !== null && Math.abs(across) > Math.max(8, Math.abs(touch.clientY - began.y)))) event.preventDefault();
     if (accepted) {
       event.preventDefault();
       began.act(across, event.altKey);

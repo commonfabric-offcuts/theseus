@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+
+async function swipe(page, row, phone) {
+  const box = await row.boundingBox();
+  const x = Math.round(box.x + 26), y = Math.round(box.y + box.height / 2);
+  if (!phone) {
+    await page.mouse.move(x, y);
+    await page.mouse.wheel(-105, 0);
+    await page.mouse.move(x + 10, y);
+  } else if (engine === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 58, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 105, y }] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally {
+      await cdp.detach();
+    }
+  } else {
+    for (const [type, dx] of [['touchstart', 0], ['touchmove', 58], ['touchmove', 105], ['touchend', 105]]) {
+      await row.evaluate((node, { type, x, y }) => {
+        const touch = { identifier: 1, clientX: x, clientY: y, target: node };
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, { touches: { value: type === 'touchend' ? [] : [touch] },
+          changedTouches: { value: [touch] } });
+        node.dispatchEvent(event);
+      }, { type, x: x + dx, y });
+    }
+  }
+}
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
+    const phone = width === 390, topic_id = `rail-archive-${width}`;
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes' }] });
+    const post = async (key, body, join = false) => {
+      const receipt = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
+        operation_id: topic_id + key, body, join, read: true, divergence_reason: 'An independent fixture dossier.' });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result;
+    };
+    const root = await post('-archive', 'Weather log', true);
+    await post('-other', 'Creek crossing');
+    const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme, hasTouch: phone, isMobile: phone });
+    const calls = [], errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/view' || new URL(request.url()).pathname === '/api/command')
+        calls.push(request.postDataJSON());
+    });
+    const refused = Promise.withResolvers(), refuseNow = Promise.withResolvers();
+    let attempt = 0;
+    await page.route('**/api/command', async route => {
+      const request = route.request().postDataJSON();
+      if (request?.kind !== 'stack.batch' || request.args?.act !== 'stack.aside') return route.continue();
+      attempt++;
+      if (attempt === 1) {
+        refused.resolve();
+        await refuseNow.promise;
+        return route.fulfill({ json: { instance_id: request.instance_id, operation_id: request.operation_id,
+          kind: request.kind, status: 'rejected', error: { code: 'BATCH_REFUSED',
+            details: { refusals: [{ code: 'REVISION_CONFLICT', message: 'The dossier changed.' }] } } } });
+      }
+      if (attempt === 2) {
+        const received = await route.fetch();
+        assert.equal((await received.json()).status, 'committed');
+        return route.abort('connectionreset');
+      }
+      return route.continue();
+    });
+    await page.goto(origin + '/?topic=' + topic_id);
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.locator('#open-dossiers-count').click();
+    const popup = page.locator('#open-dossiers-popup');
+    const row = popup.locator(`[data-open-dossier="${root.message_id}"]`);
+    await row.waitFor();
+    await row.focus();
+    if (phone) {
+      const drift = await row.evaluate(node => {
+        const fire = (type, clientX, clientY) => {
+          const touch = { identifier: 1, clientX, clientY, target: node };
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperties(event, { touches: { value: type === 'touchend' ? [] : [touch] },
+            changedTouches: { value: [touch] } });
+          node.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        fire('touchstart', 20, 50);
+        fire('touchmove', 26, 50);
+        const preview = node.style.translate;
+        fire('touchmove', 26, 100);
+        const returning = node.getAnimations().length > 0;
+        fire('touchmove', 75, 50);
+        return { preview, returning, consumed: fire('touchend', 20, 50) };
+      });
+      assert.deepEqual(drift, { preview: '6px', returning: true, consumed: true },
+        'vertical drift withdraws the preview and the later horizontal excursion suppresses a click');
+      await popup.locator('.dossier-swipe-band').waitFor({ state: 'detached' });
+      assert.equal(attempt, 0, 'a sub-threshold release does not archive');
+    }
+    await swipe(page, row, phone);
+    assert.equal(await Promise.race([refused.promise.then(() => true), setTimeout(6000, false, { ref: false })]), true,
+      'the rail swipe reached Core');
+    assert.equal(await row.isVisible(), false, 'the row folds before the archive receipt');
+    assert.equal(await popup.locator('.dossier-swipe-band').count(), 0);
+    refuseNow.resolve();
+    await row.waitFor();
+    assert.equal(await row.evaluate(node => node.ownerDocument.activeElement === node), true, 'refusal restores focus');
+    await popup.getByText('The dossier changed.', { exact: true }).waitFor();
+    assert.equal(await popup.getByRole('button', { name: 'Undo ⌘Z' }).count(), 0);
+
+    await setTimeout(310);
+    await swipe(page, row, phone);
+    const retry = popup.getByRole('button', { name: 'Retry', exact: true });
+    await retry.waitFor();
+    await retry.click();
+    const undo = popup.getByRole('button', { name: 'Undo ⌘Z', exact: true });
+    await undo.waitFor();
+    await row.waitFor({ state: 'detached' });
+    const writes = calls.filter(call => call.kind === 'stack.batch');
+    assert.equal(writes.length, 3);
+    assert.equal(writes[1].operation_id, writes[2].operation_id, 'a lost attempt retries the exact operation');
+    assert.notEqual(writes[0].operation_id, writes[1].operation_id);
+    assert.deepEqual(writes[2].args, { act: 'stack.aside', clear_new: true, targets: [
+      { message_id: root.message_id, revision: 0, through: root.seq },
+    ] });
+    const selection = calls.findIndex(call => call.name === 'dossier_selection' && call.args?.message_ids?.includes(root.message_id));
+    assert.ok(selection >= 0 && selection < calls.indexOf(writes[0]), 'fresh positions precede the archive write');
+    const position = async () => (await control({ method: 'agent_view', actor, name: 'stack_positions',
+      args: { topic_id, message_ids: [root.message_id] } })).items[0].stack_position;
+    assert.equal((await position()).below, true);
+    await page.screenshot({ path: join(out, `323-${engine}-${width}-${colorScheme}.png`) });
+    await undo.click();
+    await row.waitFor();
+    const undoes = calls.filter(call => call.kind === 'stack.batch_undo');
+    assert.equal(undoes.length, 1);
+    assert.equal(undoes[0].target.operation_id, writes[2].operation_id);
+    assert.equal((await position()).below, false);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log('Rail archive, fresh positions, fold/refusal, replay, and one Undo passed.');
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
+}
