@@ -7,6 +7,8 @@ From a shell:  python3 tools/landing/config.py KEY      prints one value ('' for
                python3 tools/landing/config.py cli      prints the board's CLI as this seat
                python3 tools/landing/config.py --check  names the file it read and refuses on a missing key
 """
+from __future__ import annotations
+
 import json
 import os
 import pwd
@@ -95,6 +97,8 @@ def cli(values=None):
         if (not isinstance(profile, dict) or profile.get('v') != 2
                 or profile.get('db_path') != str(database) or database.is_symlink()):
             raise ValueError('the landing profile does not bind to the selected instance database')
+        if profile.get('actor_id') != values['seat']:
+            raise ValueError('the landing profile does not bind to the selected seat')
     except (OSError, ValueError, RuntimeError) as error:
         raise SystemExit('REFUSED: cannot use the landing profile: %s' % error) from error
     return ['/usr/bin/python3', '-I', str(Path(values['live']) / 'bin' / 'aim-next'), '--profile', values['profile']]
