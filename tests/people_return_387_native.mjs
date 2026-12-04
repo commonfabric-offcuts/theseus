@@ -231,6 +231,13 @@ try {
   await page.locator('body[data-people-checking]').waitFor({ state: 'attached' });
   await privateMessage.waitFor();
 
+  // Start the delayed-delivery case with the previous confirmation's catch-up
+  // reads drained, so the request counts belong to this return.
+  await page.reload();
+  await page.locator('body[data-ready=true]').waitFor();
+  await privateMessage.waitFor();
+  await draft.fill('Alice’s local draft for the delayed storage check.');
+  await page.waitForLoadState('networkidle');
   await page.evaluate(() => { window.holdPeopleStorage = true; });
   await visibility(page, 'hidden');
   await change('start', 'changed');
