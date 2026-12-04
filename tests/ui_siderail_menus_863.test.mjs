@@ -651,6 +651,50 @@ test('863 loss of a batch response retains the exact request and one Undo uses i
   assert.equal(requests[2].target.operation_id, requests[0].operation_id);
 });
 
+for (const key of ['aside', 'trash']) test(`328 a late rail ${key} receipt keeps the earlier Undo slot`, async () => {
+  const f = setMenuFixture(), requests = [], seen = deferred(), answer = deferred();
+  const feed = Object.assign(Object.create(StackFeed.prototype), { undos: [], say() {} });
+  const later = [];
+  f.row.querySelector = () => null;
+  f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
+  f.handles.api = { async command(request) {
+    requests.push(request);
+    if (request.kind === 'stack.batch') { seen.resolve(); await answer.promise; }
+    return { instance_id: 'instance', operation_id: request.operation_id, kind: request.kind, status: 'committed',
+      recorded: true, result: { changed: true, changes: f.answer.items } };
+  } };
+  const earlier = f.setMenu.shortcut(f.row, f.ids, key);
+  await seen.promise;
+  feed.remember(() => later.push('newer feed Archive'));
+  answer.resolve();
+  await earlier;
+  assert.equal(feed.undoRailDossier(() => {}), true);
+  assert.deepEqual(later, ['newer feed Archive']);
+  assert.equal(requests.length, 1);
+  assert.equal(feed.undoRailDossier(() => {}), true);
+  assert.equal(requests[1].target.operation_id, requests[0].operation_id);
+});
+
+test('328 a refusal discards the rail shortcut’s reserved Undo', async () => {
+  const f = setMenuFixture(), answer = deferred(), seen = deferred();
+  const feed = Object.assign(Object.create(StackFeed.prototype), { undos: [], say() {} });
+  f.row.querySelector = () => null;
+  f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
+  f.handles.api = { async command(request) {
+    seen.resolve();
+    await answer.promise;
+    return { instance_id: 'instance', operation_id: request.operation_id, kind: request.kind, status: 'rejected',
+      recorded: true, error: { code: 'REVISION_CONFLICT', message: 'The dossier changed.' } };
+  } };
+  const shortcut = f.setMenu.shortcut(f.row, f.ids, 'trash');
+  await seen.promise;
+  const reserved = feed.undos.length;
+  answer.resolve();
+  await shortcut;
+  assert.equal(reserved, 1);
+  assert.equal(feed.undos.length, 0);
+});
+
 function dossierUndoFixture() {
   const f = setMenuFixture(), actions = [], item = { id: 'm-ordinary' };
   let folded = false;
@@ -662,6 +706,7 @@ function dossierUndoFixture() {
   Object.defineProperty(feed, 'state', { value: { peeked: new Set() } });
   f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
   f.handles.undoFeed = () => feed.undo();
+  f.handles.undoRailDossier = report => feed.undoRailDossier(report);
   f.handles.undoNotebookBatch = () => feed.undoBatch('memory.batch');
   f.handles.undoFileBatch = () => feed.undoBatch('file.archive');
   f.handles.api = { command: async request => {

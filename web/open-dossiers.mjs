@@ -301,7 +301,7 @@ export class OpenDossiers {
     const focused = active?.closest?.(ROW);
     const hovered = (this.popup.open ? this.popList : this.rail?.list)?.box.querySelector(`${ROW}:hover`);
     const row = this.keptRow(focused ?? hovered);
-    if (event.key.toLowerCase() === 'z' && this.undo?.()) {
+    if (event.key.toLowerCase() === 'z' && !this.doc.activeElement?.closest('#things, #outline, #notebook-sheet-dialog') && this.undo?.()) {
       event.preventDefault();
       event.stopImmediatePropagation();
     } else if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
@@ -351,7 +351,7 @@ export class OpenDossiers {
         if (alive()) this.paint();
       };
       this.archiveRow(id, {
-        alive, current, fold, kept: promisedKeep,
+        title: projection.title, alive, current, fold, kept: promisedKeep,
         refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
         committed: undo => {
           if (!alive()) return;

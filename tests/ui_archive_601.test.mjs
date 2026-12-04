@@ -105,6 +105,7 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }),
     list: {}, keepArchivedStarred: true, undos: [], messages: () => items,
+    instanceId: 'fixture', authority: () => ({ authority_id: 'authority', authority_epoch: 1 }),
     archiveShelf: () => null, arrange() {}, say() {}, focusOn() {}, dossierName: id => id,
     rootOf: stack => ({ item: items.get(stack.id), position: { through: null, at: { messages: 2 } } }),
     act: (_kind, item, args, _others, callbacks) => sent.push({ id: item.id, args, callbacks }),
@@ -116,6 +117,7 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
   assert.equal(feed.undo(), false, 'Undo waits for the Keep receipt');
   feed.setAside({ id: 'ordinary' }, true, { focus: false });
   sent[0].callbacks.recorded({ changed: true, aside_revision: 3 });
+  sent[1].callbacks.recorded({ changed: true, aside_revision: 4 });
   assert.equal(notices.length, 1);
   assert.equal(feed.undo(), true);
   assert.equal(sent.at(-1).id, 'ordinary', 'the newer Archive is still first');
@@ -187,6 +189,54 @@ test('601 actual Reader paint names Archive and Bring back with the exact messag
     assert.equal(number.textContent, String(count)); assert.equal(button.getAttribute('aria-pressed'), String(below));
     paint(() => button, () => null); assert.equal(button.hidden, true);
   }
+});
+
+test('328 rail Undo of Bring back uses its receipt revision and says Archived', async () => {
+  const commands = [], notices = [];
+  const item = { id: 'root', topic_id: 'topic', acts: { aside: 2, aside_revision: 1 } };
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }), viewer: 'reader', clock: () => 1,
+    list: {}, messages: () => new Map([[item.id, item]]), pending: new Map(), made: new Map(), makes: 0,
+    undos: [], chain: Promise.resolve(), settled() {}, arrange() {}, say() {}, focusOn() {}, reread() {},
+    archiveShelf: () => null, dossierName: () => 'Weather log', refreshPositions: async () => {},
+    rootOf: () => ({ item, position: { through: 2, order_key: 5, at: { messages: 2 } } }),
+    commandOf(envelope) {
+      commands.push(envelope);
+      return { status: 'committed', result: { changed: true, through: envelope.args.through,
+        aside_revision: 1 + commands.length } };
+    },
+  });
+  Object.defineProperty(feed, 'state', { value: { peeked: new Set(), here: new Map() } });
+  feed.setAside(item, false, { focus: false });
+  await feed.chain;
+  assert.equal(feed.undoRailDossier(words => notices.push(words)), true);
+  await feed.chain;
+  assert.equal(commands[1].expected.aside_revision, 2);
+  assert.deepEqual(commands[1].args, { through: 2, key: 5 });
+  assert.deepEqual(notices, ['Archived “Weather log”']);
+});
+
+test('328 rail Undo of leaving Trash says that it went back to Trash', async () => {
+  const commands = [], notices = [];
+  const item = { id: 'root', topic_id: 'topic', acts: { trashed: true, trash_revision: 1 } };
+  const feed = Object.assign(Object.create(StackFeed.prototype), {
+    instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }), viewer: 'reader', clock: () => 1,
+    messages: () => new Map([[item.id, item]]), pending: new Map(), made: new Map(), makes: 0, doubts: new Map(),
+    standIns: new Map(), undos: [], chain: Promise.resolve(), settled() {}, arrange() {}, say() {},
+    dossierName: () => 'Weather log', press: { after: (_key, act) => act() },
+    commandOf(envelope) {
+      commands.push(envelope);
+      return { status: 'committed', result: { changed: true, trashed: envelope.args.trashed,
+        trash_revision: 1 + commands.length } };
+    },
+  });
+  assert.equal(feed.setTrash(item, false), true);
+  await feed.chain;
+  assert.equal(feed.undoRailDossier(words => notices.push(words)), true);
+  await feed.chain;
+  assert.equal(commands[1].expected.trash_revision, 2);
+  assert.equal(commands[1].args.trashed, true);
+  assert.deepEqual(notices, ['Moved “Weather log” to Trash']);
 });
 
 test('a confirmed kept return registers Undo before a positions read can fail', async () => {
