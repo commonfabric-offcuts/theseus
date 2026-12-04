@@ -323,6 +323,7 @@ export class OpenDossiers {
     if (!row?.isConnected || !projection || projection.kept || !this.archiveRow || this.editorsOwnInput(target) ||
         !this.readCurrent()) return null;
     const swipe = ++this.swipeSerial;
+    const promisedKeep = projection.starred;
     const act = () => {
       if (!row.isConnected || !row.getClientRects().length || this.items.get(projection.root_id)?.kept ||
           this.editorsOwnInput(row) || !this.readCurrent()) return;
@@ -345,18 +346,26 @@ export class OpenDossiers {
         if (held && alive()) this.paint();
       };
       this.archiveRow(id, {
-        alive, current, fold,
+        alive, current, fold, kept: promisedKeep,
         refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
         committed: undo => {
           if (!alive()) return;
           const held = this.archiveFolds.get(id);
           if (held) held.settled = true;
-          const notice = this.showUndo(`Archived “${projection.title}”`, undo);
+          const archived = `Archived “${projection.title}”`, keep = keptArchiveWords(projection.title);
+          const notice = this.showUndo(promisedKeep ? keep : archived, undo);
           this.invalidate();
-          return () => {
+          return kept => {
             if (!alive() || this.toast !== notice) return;
-            notice.firstElementChild.textContent = keptArchiveWords(projection.title);
-            if (this.swipeSerial === swipe && this.popupEpoch === popupEpoch && this.doc.activeElement === expectedFocus) {
+            if (kept !== promisedKeep) {
+              notice.firstElementChild.textContent = kept ? keep : archived;
+              if (!kept && current()) {
+                fold();
+                this.archiveFolds.get(id).settled = true;
+                this.invalidate();
+              }
+            }
+            if (kept && this.swipeSerial === swipe && this.popupEpoch === popupEpoch && this.doc.activeElement === expectedFocus) {
               this.close(false);
               focusFeed?.();
             }
@@ -364,7 +373,7 @@ export class OpenDossiers {
         },
       }).catch(this.failed);
     };
-    act.drag = dossierSwipeBand(row, projection.starred ? { icon: 'dossier', label: 'Keep' } : undefined);
+    act.drag = dossierSwipeBand(row, promisedKeep ? { icon: 'dossier', label: 'Keep' } : undefined);
     return act;
   }
 
@@ -496,6 +505,7 @@ export class OpenDossiers {
     for (const [id, { item, button }] of rows) {
       if (this.items.has(id)) continue;
       if (this.activeMenu?.anchor === button) this.activeMenu.close(false);
+      if (this.doc.activeElement === button) foldDossierRow(button);
       item.remove();
       rows.delete(id);
     }

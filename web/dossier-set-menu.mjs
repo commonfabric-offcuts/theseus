@@ -461,7 +461,7 @@ export class DossierSetMenu {
     const linkRemoval = kind === 'workspace.link_batch_remove';
     const linkUndo = kind === 'workspace.link_batch_undo';
     if ((rowArchive || fileArchive) && !operation.finishArchive) {
-      rowArchive?.fold();
+      if (rowArchive && !rowArchive.kept) rowArchive.fold();
       operation.finishArchive = args.targets.map(({ message_id, through }) =>
         handles.captureArchiveReading?.(message_id, through, target.topic_id));
     }
@@ -519,13 +519,13 @@ export class DossierSetMenu {
     if (rowArchive) {
       if (receipt.result.changed) {
         rowArchive.forward = request.operation_id;
-        const showKept = rowArchive.committed(rowArchive.undo);
-        if (showKept) {
+        const reconcile = rowArchive.committed(rowArchive.undo);
+        if (reconcile) {
           const after = receipt.result.changes[0].acts[0].after_revision;
           // The receipt settles Archive and owns Undo. A star can change
           // independently, so only a fresh position can confirm Keep.
           const position = await this.confirmArchivePosition(handles, rowArchive.root, after);
-          if (position?.starred.length && this.current(handles)) showKept();
+          if (position && this.current(handles)) reconcile(position.starred.length > 0);
         }
       } else {
         rowArchive.undo?.discard();
