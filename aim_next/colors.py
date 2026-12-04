@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-"""The color a person has chosen for an agent, for themselves alone.
+"""The color a reader has chosen for a person or agent, for that reader alone.
 
-An agent's messages wear a color on its name and across its cards
-(docs/reading-colors.md). Each agent has one by default; a person may choose
-another from the palette for themselves, and the choice follows them to every
-page and device, since it is kept here rather than in a browser. A choice names
-a palette color, or none, which is the agent's default again. Nobody else sees
-it, and it changes no message, delivery or wake.
+A choice follows the reader to every page and device. A palette color overrides
+the default, and null restores it. An agent has a default palette color and a
+person has no default color. A choice changes no message, delivery or wake.
 
-A choice belongs to one person and one agent. Its revision only grows and rows
-are never deleted, so a revision is never reused and a late request never
-undoes a newer choice. The person's own messages keep their own look, so there
-is no choice for oneself.
+A choice belongs to one chooser and one subject. Its revision only grows and
+rows are never deleted, so a late request cannot undo a newer choice.
+The reader's own messages keep their appearance. Choosing for oneself is refused.
 """
 
 from .contract import Refusal, _bounded_page, _identifier, _page_size
@@ -26,7 +22,7 @@ AGENT_COLORS = ("green", "blue", "indigo", "violet", "rose", "peach", "cyan", "o
 
 def _offered(color):
     """A kept choice as it reads now: a color the palette no longer offers,
-    such as orchid, is the agent's own again. Its row and revision stay, so the
+    such as orchid, reads as the default again. Its row and revision stay, so the
     revision still only grows."""
     return color if color in AGENT_COLORS else None
 
@@ -49,16 +45,16 @@ class Colors:
     def _command_color_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if set(target) != {"actor_id"} or set(args) != {"color"}:
-            raise Refusal("INVALID_ARGUMENT", "Name one agent and a palette color, or null for its own")
+            raise Refusal("INVALID_ARGUMENT", "Name one person or agent and a palette color, or null for the default")
         color = args["color"]
         if color is not None and color not in AGENT_COLORS:
             raise Refusal("INVALID_ARGUMENT", "A color is one of the palette's: " + ", ".join(AGENT_COLORS))
         subject_id = _identifier(target["actor_id"], "actor_id")
         if subject_id == actor:
-            raise Refusal("INVALID_ARGUMENT", "Your own messages keep their own look; choose a color for an agent")
+            raise Refusal("INVALID_ARGUMENT", "Your own messages keep their appearance. Choose a color for someone else")
         subject = db.execute("SELECT kind FROM actors WHERE id=?", (subject_id,)).fetchone()
-        if subject is None or subject["kind"] != "agent":
-            raise Refusal("INVALID_ARGUMENT", "A color is chosen for an agent")
+        if subject is None or subject["kind"] not in ("human", "agent"):
+            raise Refusal("INVALID_ARGUMENT", "Choose a color for a registered person or agent")
         current, revision = self._color_choice(db, actor, subject_id)
         # Fenced on the revision its sender saw, so a late request never undoes
         # a newer choice made on another page or device.
@@ -77,7 +73,7 @@ class Colors:
             {"kind": "color", "id": subject_id, "version": revision}]
 
     def _view_colors(self, db, actor, args):
-        """The reader's color choices, reset ones included, in agent id order, and the palette."""
+        """The reader's color choices, reset ones included, in subject ID order, and the palette."""
         limit = _page_size(args)
         rows = db.execute("SELECT subject_id,color,revision FROM color_choices WHERE actor_id=? AND subject_id>? "
                           "ORDER BY subject_id LIMIT ?", (actor, args.get("cursor", ""), limit + 1)).fetchall()
