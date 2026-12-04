@@ -168,6 +168,7 @@ class MemoryTransfers:
 
     def _transfer_changed(self, db, pages, old_scope):
         scopes = {(old_scope["kind"], old_scope["id"])} | {(scope["kind"], scope["id"]) for _, _, scope in pages}
+        moved = old_scope != pages[0][2]
         versions, affected, results = {}, [], []
         for kind, scope_id in sorted(scopes):
             db.execute("INSERT INTO memory_notebooks VALUES (?,?,1) ON CONFLICT(scope_kind,scope_id) DO UPDATE SET version=version+1", (kind, scope_id))
@@ -175,13 +176,13 @@ class MemoryTransfers:
             versions[(kind, scope_id)] = version
             affected.append({"kind": "notebook", "id": scope_id, "scope_kind": kind, "version": version})
         for item_id, revision, scope in pages:
-            self._refresh_page_tags(db, item_id)
+            self._refresh_page_tags(db, item_id, moved=moved)
             self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
             affected.append({"kind": "memory", "id": item_id, "version": revision})
             results.append({"item_id": item_id, "revision": revision, "owner_scope": scope,
                             "source_ref": {"kind": "memory", "id": item_id, "revision": revision},
                             "notebook_version": versions[(scope["kind"], scope["id"]) ]})
-        if old_scope != pages[0][2]:
+        if moved:
             self._change(db, old_scope["kind"], old_scope["id"], "memory", pages[0][0], pages[0][1])
         return results, affected
 

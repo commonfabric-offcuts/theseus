@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from unittest.mock import patch
-
 from aim_next.migrations import MigrationError, STEPS, migrate
 from aim_next.page_tags import PAGE_TAG_UP
 from aim_next.store import SCHEMA_VERSION
@@ -13,16 +11,8 @@ BEFORE, AFTER = next(step[:2] for step in STEPS if step[2] is PAGE_TAG_UP)
 
 class PageTagsTest(ReaderCase):
     def tag(self, page="page", name="Keep", *, actor="owner", topic="t1", applied=True, revision=0):
-        with patch.object(self.store, "_page_tag_writes_enabled", True):
-            return self.command("stack.tag", {"name": name, "applied": applied}, {"page_id": page, "topic_id": topic},
-                                {"tag_revision": revision}, actor=actor)
-
-    def test_page_tags_stay_off_until_moves_settle_assignments(self):
-        self.committed(self.memory("page"))
-        result = self.command("stack.tag", {"name": "Keep", "applied": True},
-                              {"page_id": "page", "topic_id": "t1"}, {"tag_revision": 0})
-        self.rejected(result, "FORBIDDEN")
-        self.assertEqual(self.counts(), [])
+        return self.command("stack.tag", {"name": name, "applied": applied}, {"page_id": page, "topic_id": topic},
+                            {"tag_revision": revision}, actor=actor)
 
     def read_view(self, view, actor="owner", **args):
         answer = self.store.view(actor, view, args)
