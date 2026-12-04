@@ -92,6 +92,7 @@ try {
     await pull.move(65);
     await band(plain).waitFor();
     assert.equal(await band(plain).textContent(), 'Archive');
+    assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Archive is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
     assert.equal(await plain.evaluate(node => getComputedStyle(node).translate), '65px');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -117,6 +118,35 @@ try {
     await pull.cancel();
     await band(plain).waitFor({ state: 'detached' });
     assert.equal(archives().length, 0, 'touchcancel makes no write');
+
+    for (const outsideStart of [true, false]) {
+      await title(plain).evaluate((target, outsideStart) => {
+        const { x, y } = target.getBoundingClientRect();
+        const toolbar = document.querySelector('#topic-title');
+        const first = { identifier: 1, target, clientX: x + 12, clientY: y + 10 };
+        const second = { identifier: 2, target: toolbar, clientX: 20, clientY: 20 };
+        const send = (node, type, touches, changedTouches) => {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: changedTouches } });
+          node.dispatchEvent(event);
+        };
+        send(target, 'touchstart', [first], [first]);
+        first.clientX += 96;
+        send(target, 'touchmove', [first], [first]);
+        const band = target.closest('.reply-stack').querySelector('.feed-dossier-swipe-band');
+        if (!band?.hasAttribute('data-ready')) throw Error('The first contact must catch');
+        if (outsideStart) {
+          if (toolbar.closest('#messages')) throw Error('The second target must be outside the feed');
+          send(toolbar, 'touchstart', [first, second], [second]);
+          if (!target.closest('.reply-stack').getAnimations().length)
+            throw Error('The second contact must start the return before lift');
+          send(toolbar, 'touchend', [first], [second]);
+        }
+        send(target, 'touchend', outsideStart ? [] : [second], [first]);
+      }, outsideStart);
+      await band(plain).waitFor({ state: 'detached' });
+      assert.equal(archives().length, 0, 'a second contact cancels or prevents release');
+    }
 
     pull = await finger(title(plain));
     await pull.move(80);

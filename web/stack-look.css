@@ -802,10 +802,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 #messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
 .reply-stack[data-feed-dossier-swipe]{translate:var(--feed-swipe-x) 0}
 .reply-stack>.feed-dossier-swipe-band{inset:calc(-1 * var(--stack-tab-h)) auto 0 calc(-1 * var(--feed-swipe-x));
-  width:var(--feed-swipe-x);box-sizing:border-box;align-items:flex-start;padding:.55rem .35rem;
-  gap:.25rem;white-space:nowrap;overflow:hidden;border-radius:var(--stack-r-tab) 0 0 var(--stack-r)}
+  width:var(--feed-swipe-x);overflow:hidden;border-radius:var(--stack-r-tab) 0 0 var(--stack-r)}
+.dossier-swipe-band.feed-dossier-swipe-band{box-sizing:border-box;align-items:flex-start;
+  padding:.55rem 0 .55rem .25rem;gap:.1875rem;font-size:.75rem;white-space:nowrap}
 .feed-dossier-swipe-band>svg{flex:none}
 .feed-dossier-swipe-flight{position:fixed;inset:0;pointer-events:none;overflow:clip;z-index:25}
 .feed-dossier-swipe-flight>.reply-stack{position:absolute;margin:0;box-sizing:border-box}
-.feed-dossier-swipe-flight>.feed-dossier-swipe-band{box-sizing:border-box;align-items:flex-start;
-  padding:.55rem .35rem;gap:.25rem;white-space:nowrap;border-radius:var(--stack-r-tab) var(--stack-r-tab) var(--stack-r) var(--stack-r)}
+.feed-dossier-swipe-flight>.feed-dossier-swipe-band{border-radius:var(--stack-r-tab) var(--stack-r-tab) var(--stack-r) var(--stack-r)}

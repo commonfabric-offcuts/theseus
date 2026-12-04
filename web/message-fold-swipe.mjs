@@ -129,7 +129,14 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
 export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false } = {}) {
   const doc = surface.ownerDocument;
   let finger = null;
-  const cancel = () => { endDrag(finger); finger = null; };
+  const otherContact = event => { if (event.touches.length !== 1) cancel(); };
+  const releaseFinger = () => {
+    const began = finger;
+    finger = null;
+    if (began?.act.horizontal) doc.removeEventListener('touchstart', otherContact, true);
+    return began;
+  };
+  const cancel = () => endDrag(releaseFinger());
   const sidewaysMotion = (start, touch) => {
     if (!touch || Math.abs(touch.clientY - start.y) > VERTICAL || doc.getSelection()?.isCollapsed === false) return null;
     return touch.clientX - start.x;
@@ -139,7 +146,9 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     const touch = event.touches?.length === 1 ? event.touches[0] : null;
     if (!touch || doc.getSelection()?.isCollapsed === false) return;
     const act = prepare(event.target);
-    if (act) finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act.drag };
+    if (!act) return;
+    finger = { id: touch.identifier, x: touch.clientX, y: touch.clientY, act, drag: act.drag };
+    if (act.horizontal) doc.addEventListener('touchstart', otherContact, { capture: true, passive: true });
   }, { passive: true });
   surface.addEventListener('touchmove', event => {
     if (!finger) return;
@@ -164,11 +173,11 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
   surface.addEventListener('touchcancel', cancel, { passive: true });
   surface.addEventListener('touchend', event => {
     if (!finger) return;
-    const began = finger; finger = null;
+    const began = releaseFinger();
     const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === began.id);
     const across = sidewaysMotion(began, touch);
     const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS &&
-      (!began.act.horizontal || (!began.previewStopped && across > 0));
+      (!began.act.horizontal || (!began.previewStopped && across > 0 && event.touches?.length === 0));
     if (accepted && began.act.horizontal) began.drag?.move(across, true);
     if (!accepted || !began.act.horizontal) endDrag(began, accepted);
     if ((suppressShortClick || began.act.horizontal) && (began.slid ||

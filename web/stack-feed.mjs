@@ -198,7 +198,6 @@ export class StackFeed {
     this.unsent = unsent;
     this.keptArchive = keptArchive;
     this.swipedArchive = swipedArchive;
-    this.swipeFlights = new Map();
     this.focusOpenHeading = focusOpenHeading;
     this.currentDossier = currentDossier;
     this.archiveReads = new Map();
@@ -714,8 +713,8 @@ export class StackFeed {
   dispose() {
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
     this.dismissSwipeUndo?.();
-    for (const cancel of this.swipeFlights.values()) cancel();
-    this.swipeFlights.clear();
+    for (const cancel of this.swipeFlights?.values() ?? []) cancel();
+    this.swipeFlights?.clear();
     this.shelf?.leave(); if (!this.doubts.size) this.deafen();
   }
   // Hearing each time Theseus answers anything (api.mjs heard), at most once.
@@ -1634,8 +1633,8 @@ export class StackFeed {
     const flight = below && !kept && !phoneSwipe ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
     const swipeFlight = phoneSwipe?.release();
     const finishSwipe = () => {
-      this.swipeFlights.get(root)?.();
-      this.swipeFlights.delete(root);
+      this.swipeFlights?.get(root)?.();
+      this.swipeFlights?.delete(root);
     };
     if (!below) finishSwipe();
     // Brought back from the shelf: where its replica sits now, for the flight back up.
@@ -1696,6 +1695,7 @@ export class StackFeed {
     else closeUp(this.list, () => this.arrange(), swipeFlight ? { holdFor: swipeFlight.duration } : undefined);
     if (swipeFlight) {
       finishSwipe();
+      this.swipeFlights ??= new Map();
       this.swipeFlights.set(root, swipeFlight.start(() => this.swipeFlights.delete(root)));
     }
     if (focus && !keepFocus) {

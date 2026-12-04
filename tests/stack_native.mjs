@@ -3137,9 +3137,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
   // only the title bar (its head row) moves the dossier below More, and a swipe left there brings it back.
   if (engine === 'chrome') await check('reading stacks below More uses a real swipe on chrome on the title bar alone: a swipe on the last visible message folds it in place, as on any other message', async () => {
     const topic = 'stack-aside-swipe';
-    const ids = await seed(topic, [['root', {sender:other,join:true,addressees:[facts.actor],body:'A dossier to swipe.'}],
-      ['one', {sender:other,reply_to:'root',addressees:[facts.actor],body:'First visible reply.'}],
-      ['two', {sender:other,reply_to:'root',addressees:[facts.actor],body:'Last visible reply.'}]]);
+    const ids = await seed(topic, [['root', {sender:other,join:true,divergence_reason:'Seed a separate dossier for the swipe check.',addressees:[facts.actor],body:'A dossier to swipe.'}],
+      ['one', {sender:other,reply_to:'root',reply_without_quote:'Build the swipe fixture inside its dossier.',addressees:[facts.actor],body:'First visible reply.'}],
+      ['two', {sender:other,reply_to:'root',reply_without_quote:'Build the swipe fixture inside its dossier.',addressees:[facts.actor],body:'Last visible reply.'}]]);
     let p = await open('stack-aside-swipe', 'phone', topic, ids.root);
     const section = `#messages .reply-stack[data-stack="${ids.root}"]`;
     const drag = async (selector, way = 1) => {

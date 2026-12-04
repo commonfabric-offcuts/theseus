@@ -10,7 +10,7 @@ export function feedDossierSwipe(section, kept, current) {
   const band = doc.createElement('span');
   band.className = 'dossier-swipe-band feed-dossier-swipe-band';
   band.setAttribute('aria-hidden', 'true');
-  band.append(glyph(kept ? 'dossier' : 'archive', doc, 16), kept ? 'Keep' : 'Archive');
+  band.append(glyph(kept ? 'dossier' : 'archive', doc, 14), kept ? 'Keep' : 'Archive');
 
   let shift = 0, motion;
   const animate = () => typeof section.animate === 'function' && !view.matchMedia('(prefers-reduced-motion: reduce)').matches;
