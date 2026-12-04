@@ -156,9 +156,19 @@ async function checkRetarget(page, swipeTitle, size) {
     return { x: parseFloat(node.style.left) + transform.m41, y: parseFloat(node.style.top) + transform.m42,
       width: parseFloat(node.style.width) * transform.m11 };
   });
-  const inList = await destination();
-  assert.ok(Math.abs(inList.x - moved.x) < 1 && Math.abs(inList.y - moved.y) < 1 && Math.abs(inList.width - moved.width) < 1,
-    JSON.stringify({ inList, moved }));
+  // A List click can also scroll the rail. Compare both boxes in one frame
+  // after the pending scroll event has had a chance to retarget the flight.
+  await page.waitForFunction(() => {
+    const flying = document.querySelector('.shelf-ghost');
+    const replica = document.querySelector('#things .shelf-dossier.shelf-landing');
+    const frame = flying?.getAnimations()[0]?.effect.getKeyframes().at(-1);
+    if (!frame || !replica) return false;
+    const transform = new DOMMatrixReadOnly(frame.transform);
+    const at = replica.getBoundingClientRect();
+    return Math.abs(parseFloat(flying.style.left) + transform.m41 - at.left) < 1 &&
+      Math.abs(parseFloat(flying.style.top) + transform.m42 - at.top) < 1 &&
+      Math.abs(parseFloat(flying.style.width) * transform.m11 - at.width) < 1;
+  }, null, { timeout: 1000 });
   await scroll(page, outer, 0);
   const limit = Date.now() + 250;
   while (Date.now() < limit) {

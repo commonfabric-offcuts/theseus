@@ -27,6 +27,9 @@ try {
     const post = (body, extra = {}) => commit({ method: 'agent_message', sender: 'person', source: 'topic',
       body, read: true, divergence_reason: 'An independent swipe fixture.', ...extra });
     const unstarred = await post('Weather log');
+    const archiveName = 'Survey notes for the creek crossing and the western ridge with its shelter';
+    await commit({ method: 'stack_act', sender: actor, kind: 'stack.name',
+      message_id: unstarred.message_id, args: { name: archiveName } });
     const kept = await post('Creek crossing');
     await post('A reply to the starred dossier', {
       sender: agent, reply_to: kept.message_id, join: true, reply_without_quote: 'Fixture reply.',
@@ -35,7 +38,9 @@ try {
       message_id: kept.message_id, args: { starred: true } });
     await post('Vegetation survey');
 
-    const page = await browser.newPage({ viewport: { width, height: 870 }, colorScheme, hasTouch: true, isMobile: width === 390 });
+    const context = await browser.newContext({ viewport: { width, height: 870 }, colorScheme,
+      hasTouch: true, isMobile: width === 390 });
+    const page = await context.newPage();
     page.setDefaultTimeout(6000);
     const requests = [], errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -159,7 +164,13 @@ try {
     assert.equal((await archive).status, 'committed');
     assert.equal(archives().length, 1);
     assert.equal(archives()[0].args.clear_new, true);
-    await toast.getByText('Archived “Weather log”').waitFor();
+    const archiveWords = toast.getByRole('status', { name: `Archived “${archiveName}”` });
+    await archiveWords.waitFor();
+    assert.equal(await archiveWords.textContent(), `Archived “${archiveName.slice(0, 39).trimEnd()}…”`);
+    assert.equal(await archiveWords.evaluate(node => getComputedStyle(node).whiteSpace), 'pre');
+    assert.equal(await archiveWords.locator('.dossier-notice-title').evaluate(node => getComputedStyle(node).textOverflow), 'ellipsis');
+    assert.equal(await toast.getByRole('button', { name: 'Undo ⌘Z' }).isVisible(), true);
+    await page.screenshot({ path: join(out, `414-${engine}-${width}-${colorScheme}-archive.png`) });
     await flight.waitFor({ state: 'detached' });
     const undo = outcome('stack.aside', unstarred.message_id);
     await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
@@ -175,11 +186,45 @@ try {
     const keep = outcome('stack.aside', kept.message_id);
     await pull.lift(96);
     assert.equal((await keep).status, 'committed');
-    await toast.getByText('Kept “Creek crossing” in Open dossiers').waitFor();
+    await toast.waitFor({ state: 'hidden' });
     assert.equal(await flight.count(), 0, 'Keep does not send a copy flying');
     const restore = outcome('stack.aside', kept.message_id);
-    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    await page.keyboard.press('Meta+z');
     assert.equal((await restore).result.through, null);
+
+    // This page still predicts Keep when the other tab removes the star.
+    const otherTab = await context.newPage();
+    await otherTab.goto(origin + '/?topic=' + topic_id + '&message=' + kept.message_id);
+    const otherStar = otherTab.locator('#reader[open] #reader-star');
+    assert.equal(await otherStar.getAttribute('aria-pressed'), 'true');
+    await page.bringToFront();
+    const unstarBeforeAside = async route => {
+      const data = route.request().postDataJSON();
+      if (data?.kind === 'stack.aside' && data.target.message_id === kept.message_id) {
+        const unstarred = otherTab.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'message.star');
+        await otherStar.click();
+        const receipt = await (await unstarred).json();
+        assert.equal(receipt.status, 'committed');
+        assert.equal(receipt.result.starred, false);
+      }
+      await route.continue();
+    };
+    await page.route('**/api/command', unstarBeforeAside);
+    pull = await finger(title(starred));
+    await pull.move(96);
+    await band(starred).locator('xpath=self::*[@data-ready]').waitFor();
+    assert.equal(await band(starred).textContent(), 'Keep');
+    const racedArchive = outcome('stack.aside', kept.message_id);
+    await pull.lift(96);
+    assert.equal((await racedArchive).status, 'committed');
+    await page.unroute('**/api/command', unstarBeforeAside);
+    await otherTab.close();
+    await toast.getByRole('status', { name: 'Archived “Creek crossing”', exact: true }).waitFor();
+    const racedRestore = outcome('stack.aside', kept.message_id);
+    await toast.getByRole('button', { name: 'Undo ⌘Z' }).click();
+    assert.equal((await racedRestore).result.through, null);
+    await title(starred).waitFor();
 
     // An intervening archive revision refuses the original gesture. The
     // folder comes back and the refused gesture leaves no success or Undo.
@@ -199,10 +244,10 @@ try {
     await title(plain).waitFor();
     await flight.waitFor({ state: 'detached' });
     assert.equal(await toast.count(), 0);
-    assert.equal(archives().length, 5);
+    assert.equal(archives().length, 7);
     assert.deepEqual(errors, []);
     await cdp?.detach();
-    await page.close();
+    await context.close();
     console.log(`PASS ${engine} ${width}: threshold, return, vertical start, cancellation, Archive, Keep and Undo`);
   }
 } finally {

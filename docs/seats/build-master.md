@@ -46,6 +46,19 @@ only that page is.
   Wait to combine only when the item words carry the owner's explicit request
   for a combined release. Land the approved items separately if any other item
   in the group is still in Build or Review.
+- When more than one approved item is waiting, land them as a stack. Keep
+  them in queue order, build each carry on the carry in front of it and run
+  its Node comparison ahead, so each item lands as the one before it goes
+  live. If an item in front is pulled, rebuild the carries behind it. Never
+  hold an approved item for one that is not approved.
+- An approved change to the landing kit or the checks lands first, on its
+  own, ahead of the other approved items. Refresh your landing kit, then land
+  the rest as a stack. This is landing order among approved items. Next order
+  is still Tony's.
+- During a schema step's GitHub run, keep yourself and the coder on items
+  that do not depend on it, so they are approved and stacked when it clears.
+- When a carry needed a conflict resolved, send the resolution to the auditor
+  and land only after its word.
 - Land through the landing machine and report Live in the item's topic.
   A database change takes the judged path described in Landing on Dev.
   The [installed guard](../../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
@@ -67,10 +80,13 @@ only that page is.
 ## GitHub Checks
 
 - Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
-  or the equivalent. Run full GitHub Checks only on a ready, unstacked PR for
-  a schema step or immediately before freezing its exact head.
-- Run schema test fixtures locally first. For a schema candidate, start its
-  full run and the exact Dev control run together. See
+  or the equivalent. A push without it starts a full run of about 45 minutes
+  that the next push cancels. Run full GitHub Checks only on a ready,
+  unstacked PR for a schema step or immediately before freezing its exact head.
+- Before a schema step's full run, run the local checks the landing guide
+  lists, each on both trees: the schema fixtures, every Python migration
+  test, and the browser cases that differed last time. Then start its full
+  run and the exact Dev control run together. See
   [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks).
 
 ## Keep the board light
@@ -81,6 +97,10 @@ only that page is.
   backups, release records and work for unreleased items. The landing kit
   handles declared copies and evidence after publication. Record the paths as
   described in [Landing on Dev](../landing-on-dev.md#released-work-copies).
+  Do this after every release. After verifying publication, copy the landing
+  and publication phase receipts into the work directory before starting the
+  next landing. Follow the guide’s list and archive location. Keep ten
+  verified releases’ receipts and the current landing kit.
 - Don't write per-change contracts, proof reports or rule documents into
   `docs/`. Docs describe how Dev works now. Change history lives in git.
 
