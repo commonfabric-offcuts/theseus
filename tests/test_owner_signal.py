@@ -572,11 +572,13 @@ class OwnerSignalCase(ReaderCase):
                 self.assertIn(f"{origin}/?topic=t1&message={ask}", batch["body"])
 
     def test_committed_ask_sends_one_recipient_batch_per_person_and_rechecks_access(self):
-        scripts, logs = {}, {}
+        scripts, sent_markers = {}, {}
         for actor in ("tony", "other-reader"):
             scripts[actor] = self.path.parent / f"script-{actor}"
-            logs[actor] = self.path.parent / f"receipt-{actor}"
-            scripts[actor].write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> " + shlex.quote(str(logs[actor]))
+            sent_markers[actor] = self.path.parent / f"sent-{actor}"
+            payload_check = ('case "$1" in *"Only the sender"*) ;; *) exit 2;; esac\n' if actor == "tony" else
+                             'case "$1" in "owner asks you https://example.ts.net/?topic=t1&message=m-"*) ;; *) exit 2;; esac\n')
+            scripts[actor].write_text("#!/bin/sh\n" + payload_check + ": > " + shlex.quote(str(sent_markers[actor]))
                                       + "\nprintf 'sent: fixture applied\\n'\n")
             scripts[actor].chmod(0o700)
         with sqlite3.connect(self.path) as db:
@@ -620,10 +622,11 @@ class OwnerSignalCase(ReaderCase):
                 self.assertIsNotNone(batch, "Both configured recipients must get their own batch")
                 recipient = batch["recipient"]
                 self.assertEqual(batch["notice_ids"], [f"ask:{ask}:{recipient}"])
+                if recipient == "other-reader":
+                    self.assertEqual(batch["body"], f"owner asks you {origin}/?topic=t1&message={ask}")
                 self.assertEqual(deliver_batch(batch), "sent")
-            self.assertIn("Only the sender", logs["tony"].read_text())
-            private_text_off = logs["other-reader"].read_text().splitlines()
-            self.assertEqual(private_text_off, [f"owner asks you {origin}/?topic=t1&message={ask}"])
+                self.assertTrue(sent_markers[recipient].exists())
+            sent_markers["other-reader"].unlink()
 
             revoked = self.send("The recipient loses access before the worker starts",
                                 addressees=["other-reader"], intent="ask")["id"]
@@ -638,7 +641,7 @@ class OwnerSignalCase(ReaderCase):
                                         target={"workspace_id": "w1"},
                                         expected={"workspace_revision": workspace["version"]}))
             self.assertEqual(deliver_batch(captured), "not_sent")
-            self.assertEqual(logs["other-reader"].read_text().splitlines(), private_text_off)
+            self.assertFalse(sent_markers["other-reader"].exists())
 
 
 class SignalMessageTest(unittest.TestCase):
