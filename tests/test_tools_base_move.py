@@ -11,7 +11,7 @@ import unittest
 import copy
 import itertools
 
-from tools import deploy, release_check, ci_known_reds as ci, base_move, releases
+from tools import browser_parts, deploy, release_check, ci_known_reds as ci, base_move, releases
 from test_tools_train import TrainCase, listed, BRANCH, REPOSITORY
 
 
@@ -548,6 +548,65 @@ class BaseMove(BaseMoveFixture):
         provenance = json.loads(Path(ref['path']).read_text()); provenance['shards'][0]['receipt'] = receipt
         self.files['release-check/provenance.json'] = self.save('changed-provenance.json', provenance)
         self.refuse('source harness input hash')
+
+
+class SplitBrowserSource(BaseMoveFixture):
+    def split_rail(self, missing=False, wrong_case=False):
+        name = 'native-rail'
+        native = ci.NATIVE[name]
+        rows = [{'name': 'first Rail case', 'passed': True},
+                {'name': browser_parts.BOUNDARIES[name] + ' second case', 'passed': True}]
+        self.inventory[name] = rows
+        self.evidence_body['source']['inventory'] = self.save('inventory.json', self.inventory)
+        plan = []
+        parts = []
+        for index, row in enumerate(rows, 1):
+            part = {'index': index, 'inventory': [r['name'] for r in rows], 'split': 1}
+            step = {'name': name, 'tool': native.harness, 'argv': ['node', native.harness, 'chrome', 'out',
+                    *native.flags, '', str(index)], 'browser_part': part, 'exit': 0, 'passed': True,
+                    'counts': {'tests': 1, 'pass': 1, 'fail': 0, 'failed': [], 'browser_closed': True},
+                    'started_at': str(index), 'finished_at': str(index + 1)}
+            parts.append(step)
+            plan.append({'name': f'Rail job {index}', 'steps': name, 'browser_parts': {name: index}})
+            if missing and index == 2:
+                continue
+            path = f'check-{index - 1}'
+            case = dict(row, name='wrong Rail case') if wrong_case and index == 2 else row
+            report = dict(self.report([case]), bodyCompleted=True, bodyError=None, browserPart=part)
+            self.files[f'{path}/native/{native.name}/{native.results}'] = self.save(f'{path}-rail.json', report)
+            self.files[f'{path}/{name}.log'] = self.save(f'{path}-rail.log', self.log(native, [case]).encode())
+
+        def update(raw, receipt, provenance, combined):
+            raw['steps'] = [parts[0] if step['name'] == name else step for step in raw['steps']]
+            plan[0]['steps'] = ','.join(raw['only'])
+            receipt['shard']['name'] = plan[0]['name']
+            provenance['plan'] = plan
+            combined['steps'] = [browser_parts.join(name, parts) if step['name'] == name else step
+                                 for step in combined['steps']]
+            if not missing:
+                other = dict(raw, steps=[parts[1]], only=[name], passed=True)
+                other_summary = self.files['check-1/summary.json'] = self.save('split-source-summary.json', other)
+                other_receipt = dict(receipt, shard={'steps': [name], 'name': plan[1]['name']},
+                                     summary_sha256=other_summary['sha256'])
+                self.files['check-1/run.json'] = self.save('split-source-run.json', other_receipt)
+                provenance['shards'].append(dict(provenance['shards'][0], artifact='check-1',
+                                                  steps=[name], receipt=other_receipt))
+                combined['combined_from'].append('check-1/summary.json')
+        self.rewrite_source(update)
+
+    def test_original_complete_browser_halves_are_admitted(self):
+        self.split_rail()
+        self.trained(self.host(), self.candidate(), self.merged, self.github)
+        record = self.evidence_of('02-release')['record']['measurements']['train']['base_move']
+        self.assertEqual(record['source']['run'], 101)
+
+    def test_missing_original_browser_half_is_refused(self):
+        self.split_rail(missing=True)
+        self.refuse('source shard plan differs')
+
+    def test_original_browser_half_with_an_extra_case_is_refused(self):
+        self.split_rail(wrong_case=True)
+        self.refuse('incomplete or unreviewed browser half')
 
 
 class ResolvedBaseMove(BaseMoveFixture):
