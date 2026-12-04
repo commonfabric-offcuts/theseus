@@ -1,10 +1,85 @@
 from __future__ import annotations
 
 import sqlite3
+import json
+import unittest
+from unittest.mock import patch
 
+from aim_next.contract import Refusal
 from aim_next.dossier_feed import recent_members
+from aim_next.stacks import StackRoots
 from aim_next.store import _connect
 from test_stacks import StackCase
+
+
+class DossierAncestryParity(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript("""
+            CREATE TABLE messages (id TEXT PRIMARY KEY, topic_id TEXT, reply_to TEXT, author_id TEXT, private_to TEXT);
+            CREATE TABLE message_acts (message_id TEXT, kind TEXT, owner TEXT, revision INTEGER, value TEXT,
+                                       PRIMARY KEY(message_id, kind, owner, revision));
+            CREATE TABLE message_removals (message_id TEXT PRIMARY KEY, kind TEXT);
+        """)
+
+    def message(self, id, parent=None, *, topic="t", author="owner", private_to=None):
+        self.db.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?)", (id, topic, parent, author, private_to))
+
+    def join(self, source, destination, revision=1):
+        self.db.execute("INSERT INTO message_acts VALUES (?, 'join', '', ?, ?)",
+                        (source, revision, json.dumps({"into": destination})))
+
+    def both_paths(self, actor, ids, expected):
+        for batch in (False, True):
+            roots = StackRoots(self.db, actor)
+            if batch:
+                roots.prefetch(ids)
+            self.assertEqual([roots.root(mid) for mid in ids], expected)
+
+    def test_batch_follows_only_same_topic_visible_parents_and_current_joins(self):
+        self.message("root")
+        self.message("destination")
+        self.message("parent", "root")
+        self.message("reply", "parent")
+        self.message("joined", "parent")
+        self.join("joined", "destination")
+        self.message("cleared", "parent")
+        self.join("cleared", "destination")
+        self.join("cleared", None, revision=2)
+        self.message("remote", topic="other")
+        self.message("cross-topic", "parent")
+        self.join("cross-topic", "remote")
+        self.message("hidden", "root", private_to="recipient")
+        self.message("hidden-parent", "hidden")
+        self.message("gone", "root")
+        self.message("unsent-parent", "gone")
+        self.message("withdrawn", "root")
+        self.message("withdrawn-parent", "withdrawn")
+        self.db.executemany("INSERT INTO message_removals VALUES (?, ?)", [("gone", "unsent"), ("withdrawn", "retracted")])
+        ids = ["reply", "joined", "cleared", "cross-topic", "hidden-parent", "unsent-parent", "withdrawn-parent"]
+        expected = ["root", "destination", "root", "cross-topic", "hidden-parent", "unsent-parent", "root"]
+        self.both_paths("outside", ids, expected)
+        expected[4] = "root"
+        self.both_paths("recipient", ids, expected)
+
+    def test_batch_preserves_cycles_depth_and_reuse_of_an_earlier_root(self):
+        self.message("root")
+        self.message("one", "root")
+        self.message("two", "one")
+        self.message("three", "two")
+        self.message("cycle-a", "cycle-b")
+        self.message("cycle-b", "cycle-a")
+        with patch("aim_next.stacks.JOIN_DEPTH", 3):
+            self.both_paths("owner", ["one", "three"], ["root", "root"])
+            for batch in (False, True):
+                for id, refusal in (("three", "too deep"), ("cycle-a", "cyclic join")):
+                    roots = StackRoots(self.db, "owner")
+                    if batch:
+                        roots.prefetch([id])
+                    with self.assertRaisesRegex(Refusal, refusal):
+                        roots.root(id)
 
 
 class TopicDossiersCase(StackCase):
@@ -23,6 +98,19 @@ class TopicDossiersCase(StackCase):
         seq = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
         self.committed(self.command("stack.aside", {"through": seq}, target={"message_id": root},
                                     expected={"aside_revision": 0}, actor="owner"))
+
+    def test_opening_matches_point_reads_on_a_branching_dossier(self):
+        parent = self.post("A single opening")
+        branches = [self.post("Branch %d" % i, reply_to=parent) for i in range(4)]
+        for branch in branches:
+            self.post("First reply", reply_to=branch)
+            self.post("More recent reply", reply_to=branch)
+        args = {"topic_id": "t1"}
+        with patch.object(StackRoots, "prefetch", return_value=None):
+            point = self.store.view("owner", "topic_opening", args)
+        batch = self.store.view("owner", "topic_opening", args)
+        self.assertNotIn("error", point)
+        self.assertEqual(batch, point)
 
     def test_newest_dossiers_page_separately_from_their_replies(self):
         opening = self.page()["dossiers"][0]["root_id"]
