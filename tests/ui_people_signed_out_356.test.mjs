@@ -215,6 +215,36 @@ test('a confirmation begun on an ordinary return cannot uncover a pending accoun
   assert.equal(confirmed, 'settled');
 });
 
+test('a passive retry can finish an interrupted return and stays passive across a marker change', async () => {
+  let marker = { value: 'original', pending: false, recheckAt: null };
+  let confirmed = marker.value;
+  const doc = { title: 'People', visibilityState: 'visible', body: { dataset: {} } };
+  const api = { peopleChecking: false };
+  const requests = [], responses = [];
+  const renewal = { renew: options => new Promise(resolve => { requests.push(options); responses.push(resolve); }) };
+  const identity = guardPeopleIdentity(doc, { api, renewal, pause() {}, current: () => true,
+    resumed: () => assert.fail('a passive check resumed foreground work'), readMarker: () => marker,
+    confirmedMarker: () => confirmed, confirmMarker: value => { confirmed = value; } });
+  const returned = identity.check('visible');
+  await Promise.resolve();
+  responses.shift()(null);
+  await returned;
+  assert.equal(api.peopleChecking, true);
+
+  const options = { passiveSession: true, signal: new AbortController().signal };
+  const retry = identity.check('passive', options);
+  await Promise.resolve();
+  marker = { ...marker, value: 'current' };
+  responses.shift()('current');
+  await Promise.resolve();
+  await Promise.resolve();
+  responses.shift()('current');
+  assert.equal(await retry, 'current');
+  assert.deepEqual(requests, [undefined, options, options]);
+  assert.equal(api.peopleChecking, false);
+  assert.equal(confirmed, 'current');
+});
+
 test('overlapping account changes keep independent pending markers even when one fails', async () => {
   const entries = new Map();
   let id = 0;

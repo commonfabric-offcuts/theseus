@@ -1,0 +1,64 @@
+[data-people-page] #main {
+  width: min(100%, 50rem);
+  padding-inline: 1rem;
+}
+[data-people-page] .title-row { justify-content: space-between; gap: .5rem; }
+[data-people-page] .title-row button { font-size: .9rem; }
+[data-people-page] #topic-description:empty { display: none; }
+[data-people-page] :is(h3, p) { margin: 0; }
+[data-people-page] .team-summary { margin-bottom: 1rem; }
+[data-people-page] .team-summary:empty { display: none; }
+.people-list { display: grid; gap: .9rem; }
+.people-card { gap: .55rem; }
+.people-card .team-role { background: var(--soft); color: var(--accent); border-color: transparent; }
+.people-card[data-off] .team-role { color: var(--alert); background: color-mix(in srgb, var(--alert) 10%, var(--panel)); }
+.people-card[data-off] .team-identity-dot { background: var(--muted); }
+.people-card[data-off] :is(.team-card-name, .people-passkeys) { opacity: .75; }
+.people-passkeys, .people-actions { border-top: 1px solid var(--line); padding-top: .5rem; }
+.people-section-title { font-size: .72rem; letter-spacing: .055em; text-transform: uppercase; color: var(--muted); }
+.people-key { padding-block: .25rem; }
+.people-key + .people-key { border-top: 1px solid var(--line); }
+.people-key-head { display: flex; align-items: center; gap: .55rem; font-size: .9rem; min-height: 2.75rem; }
+.people-key-head .glyph { flex: none; color: var(--muted); }
+.people-revoke { margin-inline-start: auto; color: var(--accent); }
+.people-sessions {
+  border-inline-start: 2px solid var(--line);
+  margin: 0 0 .35rem 1.5rem;
+  padding-inline-start: .65rem;
+  list-style: none;
+  font-size: .84rem;
+}
+.people-detail, .people-error, .people-success { overflow-wrap: anywhere; font-size: .84rem; }
+.people-detail { color: var(--muted); }
+.people-success { color: var(--accent); }
+.people-error { color: var(--alert); }
+.people-error:empty, .people-detail:empty { display: none; }
+.people-actions, .people-buttons { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.people-list button { font-size: .84rem; }
+.people-confirm, .people-link-panel { display: grid; gap: .45rem; padding: .65rem .75rem; border-radius: .65rem; background: var(--soft); }
+.people-confirm { font-size: .88rem; }
+.people-confirm[data-danger] {
+  border: 1px solid color-mix(in srgb, var(--alert) 30%, transparent);
+  background: color-mix(in srgb, var(--alert) 9%, var(--panel));
+}
+.people-confirm[data-danger] .primary { color: var(--on-accent); background: var(--alert); border-color: var(--alert); }
+.people-link-panel { border: 1.5px solid var(--accent); }
+.people-link-title { font-size: .9rem; font-weight: 700; }
+.people-link-address {
+  padding: .4rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.people-add { border: 1.5px dashed var(--accent); }
+.people-add label { display: grid; gap: .25rem; font-size: .9rem; }
+.people-add input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .4rem .6rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+}

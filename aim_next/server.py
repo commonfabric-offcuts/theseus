@@ -1372,14 +1372,14 @@ class PeopleHandler(Handler):
         if (write or origins) and origins != [origin]:
             raise RequestError(403, "ORIGIN_REFUSED", "This request is not from the instance.")
 
-    def _authenticate_person(self, supplied=None, *, required=True):
+    def _authenticate_person(self, supplied=None, *, required=True, touch=True):
         cookie = cookie_token(self.headers)
         if cookie is not None:
             ident = cookie.partition('.')[0]
             expected = 'Bearer ' + bearer(self.server.people_bearer_key, ident)
             if not required or (isinstance(supplied, str) and hmac.compare_digest(supplied.encode(), expected.encode())):
                 try:
-                    facts = self._store_call(lambda store: store.read_person_session(cookie),
+                    facts = self._store_call(lambda store: store.read_person_session(cookie, touch=touch),
                                              command=True, lane=self.server.session_read_slots, slot_wait=2.0)
                 except Refusal as error:
                     if required or error.code != 'PERSON_SESSION_REQUIRED':
@@ -1439,7 +1439,10 @@ class PeopleHandler(Handler):
         self._send(200, body, 'text/html; charset=utf-8')
 
     def _require_session(self, authorization):
-        self.person_request = self._authenticate_person(authorization)
+        path = urlsplit(self.path).path
+        passive = path == '/api/live' or (self.command == 'GET' and path == '/api/bootstrap'
+                                         and self.headers.get('X-AIM-Session-Check') == 'passive')
+        self.person_request = self._authenticate_person(authorization, touch=not passive)
 
     def _authorize(self, write=False):
         self._check_people_origin(write=write)
@@ -1452,7 +1455,8 @@ class PeopleHandler(Handler):
         path = unquote(urlsplit(self.path).path)
         self._check_people_origin(write=path == '/api/live')
         if path in ('/', '/index.html'):
-            person = self._authenticate_person(required=False)
+            person = self._authenticate_person(required=False,
+                                               touch=self.headers.get('X-AIM-Session-Check') != 'passive')
             if person is None:
                 return self._auth_page('passkey-sign-in')
             return self._public_file(path, page_bearer=bearer(self.server.people_bearer_key, person.session_id))

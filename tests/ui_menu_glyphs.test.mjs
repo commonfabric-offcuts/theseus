@@ -109,6 +109,14 @@ test('every glyph draws the approved design page\'s drawing, and only the approv
   assert.notEqual(drawingOf(glyph('up', doc)), approved('down'), 'Move its stack up does not draw the arrow down');
 });
 
+test('399 the 16px People passkey mark draws the approved key silently', () => {
+  const mark = glyph('key', drawingPage(), 16);
+  assert.equal(drawingOf(mark), approved('key'));
+  assert.notEqual(drawingOf(mark), approved('lock'));
+  assert.deepEqual(['width', 'height', 'aria-hidden', 'focusable'].map(name => mark.getAttribute(name)),
+    ['16', '16', 'true', 'false']);
+});
+
 test('a borrowed glyph is the drawing of the control the design names, cloned, and no other control\'s', () => {
   const doc = drawingPage();
   for (const [name, at] of Object.entries(FROM)) {

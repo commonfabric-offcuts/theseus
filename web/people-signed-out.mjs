@@ -80,8 +80,8 @@ export function guardPeopleIdentity(doc, {
     pause();
   }
 
-  async function check(trigger) {
-    if (!current()) return;
+  async function check(trigger, options) {
+    if (!current() || options?.signal?.aborted) return;
     if (trigger === 'hidden') { generation++; return; }
     if (trigger === 'online' && !api.peopleChecking) return;
     const before = readMarker();
@@ -111,12 +111,11 @@ export function guardPeopleIdentity(doc, {
     try {
       // A renewal begun before this return cannot confirm the current cookie.
       await renewal.running;
-      if (!current() || version !== generation || api.signedOut) return;
-      const result = await renewal.renew();
-      if (!current() || version !== generation || api.signedOut) return;
+      if (!current() || version !== generation || api.signedOut || options?.signal?.aborted) return;
+      const result = await renewal.renew(options);
+      if (!current() || version !== generation || api.signedOut || options?.signal?.aborted) return;
       if (!samePeopleSessionMarker(before, readMarker())) {
-        await check('marker');
-        return;
+        return await check('marker', options);
       }
       if (!result || doc.visibilityState !== 'visible') return;
       confirmMarker(before?.value);
@@ -124,7 +123,8 @@ export function guardPeopleIdentity(doc, {
       api.peopleChecking = false;
       if (title !== undefined) doc.title = title;
       title = undefined;
-      await resumed(result);
+      if (!options?.passiveSession) await resumed(result);
+      return result;
     } finally {
       if (checking === version) checking = null;
     }

@@ -110,6 +110,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { HealthTeamLink, TeamPage } from './team-page.mjs';
+import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
@@ -167,7 +168,7 @@ import { showLine, lineText } from './lines.mjs';
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
@@ -4710,12 +4711,15 @@ function reached() { if (!api?.peopleChecking) registry?.resumeHeld(); }
 // stay, the live feed opens again under the new session (a socket opened
 // under the old one can still read live, half-open), waiting saves and held
 // replies go out, and stopped updates resume once.
-let renewal = null, reconnectRetried = null;
+let renewal = null, reconnectRetried = null, checkPeopleIdentity = null;
+let peopleAdminPage = null, stopPeopleAdminSessionCheck = null;
 const peopleWriting = method => Promise.all([registry, outcomePencil?.registry].map(current => current?.[method]()));
 async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
+  stopPeopleAdminSessionCheck?.();
+  peopleAdminPage?.leave();
   // A signed-out answer during an identity check cannot confirm the prior writer.
   showPeopleSignedOut(document, api.peopleChecking ? 'other-person' : reason,
     () => peopleWriting('keepPeopleWriting'), location);
@@ -4824,6 +4828,7 @@ async function initialize() {
       current: () => !retired, resumed: resumeSession, win: window, readMarker: () => readPeopleSessionMarker(window),
       parkSignedOut: () => pausePeopleSession('other-person'),
       confirmedMarker: () => shell.peopleMarker, confirmMarker: marker => { shell.peopleMarker = marker; } });
+    checkPeopleIdentity = identity.check;
     shell.watchPeopleSession(trigger => run(() => identity.check(trigger)));
   }
   if (!actionTimings) {
@@ -4861,7 +4866,12 @@ async function initialize() {
   shareLinksFrom(bootstrap.links?.origin);
   if (liveOffered(bootstrap) && !live) {
     live = new Live({ token });
-    live.listen(event => { if (event.kind === 'refused') run(reconnect); else if (event.state === 'live') reached(); });
+    live.listen(event => {
+      if (event.kind === 'refused') {
+        if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
+        run(reconnect);
+      } else if (event.state === 'live') reached();
+    });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') live.wake(); });
     window.addEventListener('online', () => live.wake());
     live.start();
@@ -6098,6 +6108,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
   if(route.kind==='team')return initializeTeamPage(route);
+  if(route.kind==='people')return initializePeopleAdminPage();
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -6376,6 +6387,13 @@ async function initializeHealthPage() {
   const team = new HealthTeamLink({ host: ways, instanceId: bootstrap.instance_id,
     key: () => live?.state === 'live' ? live.outcomes ?? null : null,
     read: async args => checkedView(await api.view('workspaces', args, { readClass: 'foreground' }), bootstrap.instance_id) });
+  if (bootstrap.people_admin === true) {
+    const people = document.createElement('a');
+    people.className = 'work-through-link';
+    people.href = routeHref({kind: 'people'});
+    people.textContent = 'People';
+    team.toggle.after(people);
+  }
   const page=new HealthPage({host:$('health-page'),feed:()=>live?.state??null,current:()=>!retired,
     control:(actor_id,desired,revision)=>api.command({v:1,instance_id:bootstrap.instance_id,operation_id:crypto.randomUUID(),
       kind:'agent.execution',target:{actor_id},args:{desired},expected:{execution_revision:revision,authority:{authority_id:bootstrap.authority.authority_id,authority_epoch:bootstrap.authority.authority_epoch}}}),
@@ -6415,6 +6433,79 @@ async function initializeWorkThroughPage() {
   await page.refresh();
   readClass='background';
   document.body.dataset.ready='true';
+}
+
+async function initializePeopleAdminPage() {
+  if (bootstrap.people_admin !== true) return initializeHealthPage();
+  status('');
+  drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
+  document.querySelector('.rail').hidden = true;
+  $('topic-people').hidden = true;
+  $('topic-title').textContent = 'People';
+  document.body.dataset.teamPage = '';
+  document.body.dataset.peoplePage = '';
+  const header = $('topic-title').closest('.topic-header');
+  const back = document.createElement('a');
+  back.className = 'team-back';
+  back.href = routeHref({ kind: 'health' });
+  back.textContent = '← Health';
+  header.before(back);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'primary';
+  add.textContent = '+ Add a person';
+  add.setAttribute('aria-expanded', 'false');
+  header.querySelector('.title-row').append(add);
+  const host = $('team-page');
+  host.hidden = false;
+  let visible = true;
+  const page = peopleAdminPage = new PeopleAdminPage({
+    host, add, instanceId: bootstrap.instance_id, read: pipelineView,
+    readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
+    send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
+    current: () => visible && !retired && !api.signedOut,
+  });
+  let stopListening, timer, checking;
+  const needsCheck = () => page.current() && document.visibilityState === 'visible' && (!live?.connected || host.hidden);
+  async function checkSession() {
+    if (!needsCheck() || checking) return;
+    const controller = checking = new AbortController();
+    try {
+      // A refused bearer can also mean the listener restarted. Keep the
+      // roster covered while renewal determines whether the session ended.
+      const options = { passiveSession: true, signal: controller.signal,
+        onRefused: () => { if (page.current()) host.hidden = add.hidden = true; } };
+      const result = api.peopleChecking ? await checkPeopleIdentity('passive', options) : await renewal.renew(options);
+      if (result && page.current() && !api.peopleChecking) host.hidden = add.hidden = false;
+    } finally {
+      checking = null;
+      scheduleCheck();
+    }
+  }
+  function scheduleCheck() {
+    clearTimeout(timer);
+    if (needsCheck() && !checking) timer = setTimeout(() => void checkSession(), 30000);
+  }
+  if (bootstrap.person) {
+    stopListening = live?.listen(event => {
+      if (event.kind === 'state') scheduleCheck();
+      if (event.kind === 'refused') void checkSession();
+    });
+    document.addEventListener('visibilitychange', scheduleCheck);
+    scheduleCheck();
+    stopPeopleAdminSessionCheck = () => {
+      clearTimeout(timer);
+      checking?.abort();
+      stopListening?.();
+      document.removeEventListener('visibilitychange', scheduleCheck);
+    };
+  }
+  window.addEventListener('pagehide', () => { visible = false; stopPeopleAdminSessionCheck?.(); page.leave(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) { visible = true; void page.load(); }
+  });
+  await page.load();
+  document.body.dataset.ready = 'true';
 }
 
 async function initializeTeamPage(route) {

@@ -65,6 +65,12 @@ The people listener compares the actor from the verified session with the
 Mac listener's configured actor. Core rechecks the active session in each
 transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
 
+While a visible operator People page has no live feed, it validates the
+session every 30 seconds. The check uses `X-AIM-Session-Check: passive` on
+bootstrap and on the page read used to renew a bearer. These lookups and
+the live stream's checks leave the session's last activity unchanged. When
+the session ends, the page clears its People list and any displayed link.
+
 - `people_admin {cursor?, limit?}` lists people, including people who are
   switched off. Rows carry `id`, `name`, `enabled` and `operator`.
 - `people_passkeys {person_id, cursor?, limit?}` lists recorded passkeys with
@@ -91,6 +97,9 @@ transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
 People commands take the normal authority fence and operation ID.
 Credential keys, token digests, and setup secrets stay out of all list and
 operation reads. The view cursors use the last returned item's ID.
+Reopening an unconfirmed Add checks the original operation receipt. If the
+operation is still unknown, the form keeps the original name and operation
+ID for a retry.
 
 Signing out ends the current device's session. The local operator can use
 `aim-next-admin passkey-list --profile /absolute/operator.json --person ID`
