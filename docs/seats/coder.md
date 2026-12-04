@@ -30,6 +30,9 @@ Posts are not rules; only that page is.
   say so up front, because a schema step lands differently.
 - Run the affected tests on your head and on your base. GitHub Checks are red
   on the base branch itself, so the bar is no new failures.
+- Before handing off, search for every other caller, consumer and entry path
+  of what you changed, and say in the hand-off what each does now. Then do
+  the changed action twice in a row.
 - Red-team it before you hand off. Give the diff and your results to a
   separate agent and ask for concrete defects, each with a failure scenario.
   Fix what it finds and have it recheck anything material.
@@ -58,7 +61,9 @@ Posts are not rules; only that page is.
 - During a schema step’s GitHub run, continue an assigned piece that can
   build and pass its checks on the current Dev schema. If your piece needs
   the pending schema, pause it and take independent work from Build Master.
-  Resume the dependent piece once its schema is live.
+  Resume the dependent piece once its schema is live. Hand off as usual when
+  a piece is ready. Build Master freezes it for Review once the schema step
+  is live.
 - After your item ships, clear your work copies as
   [Coder's released work](work-copies/coder.md) says. Do this after every
   release, not when the disk runs low.

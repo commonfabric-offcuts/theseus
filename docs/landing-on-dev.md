@@ -143,8 +143,11 @@ directory for inspection and use a fresh destination for the next attempt.
   candidate and the Dev control tree: the schema test fixtures, every Python
   test that exercises a migration (old steps included, not only the new
   step's own tests), and each browser case that differed between the two
-  sides of the previous schema step's comparison. Start the GitHub pair only
-  when the candidate fails nothing that the control passes.
+  sides of the previous schema step's comparison. Also compare the act
+  ledger on the two trees with `tools/acts_anchors.py REPO CONTROL
+  CANDIDATE`, which names every quoted line the candidate lost. Start the
+  GitHub pair only when the candidate fails nothing that the control passes
+  and has lost no quoted line.
 - For a schema step, start Full Checks for the candidate and the comparison
   run for the exact Dev control revision at the same time. Keep both runs
   with the candidate's evidence.
