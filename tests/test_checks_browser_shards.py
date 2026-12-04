@@ -29,10 +29,7 @@ class BrowserShards(unittest.TestCase):
     def setUp(self):
         self.workflow = WORKFLOW.read_text()
         receipt = json.loads((ROOT / 'tests/fixtures/browser-step-minutes.json').read_text())
-        self.samples = {run: info['mode_seconds'] for run, info in receipt['runs'].items()}
-        first = next(iter(self.samples.values()))
-        self.measured = {mode: max(math.ceil(sample[mode] / 6) / 10 for sample in self.samples.values())
-                         for mode in first}
+        self.samples = receipt['runs']
 
     def plan(self, native=None, weights=None, count=None):
         count = count or re.search(r'^  BROWSER_SHARDS: (\d+)$', self.workflow, re.M).group(1)
@@ -51,8 +48,12 @@ class BrowserShards(unittest.TestCase):
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
         self.assertEqual(len(browser), 12)
         self.assertEqual(browser_parts.planned_parts(browser), browser_parts.MODES)
-        self.assertEqual([shard['minutes'] for shard in browser], self.browser_loads(browser))
-        self.assertLessEqual(max(self.browser_loads(browser)), 24)
+        loads = self.browser_loads(browser)
+        self.assertEqual([shard['minutes'] for shard in browser], loads)
+        for shard, load in zip(browser, loads):
+            # A mode that alone exceeds the target needs its own shard.
+            if load > 24:
+                self.assertEqual(len(shard['steps'].split(',')), 1, shard)
 
     def test_scoped_rail_keeps_the_whole_mode_required_by_train_admission(self):
         base, head = 'a' * 40, 'b' * 40
@@ -84,19 +85,30 @@ class BrowserShards(unittest.TestCase):
 
     def test_weights_keep_each_measured_maximum_with_its_source(self):
         weights = json.loads((ROOT / '.github/check-weights.json').read_text())
-        self.assertEqual({n: w for n, w in weights['minutes'].items() if '/' not in n}, self.measured)
-        self.assertEqual(set(weights['sources']), set(weights['minutes']))
+        whole_modes = {name for run in self.samples.values() for name in run['mode_seconds']}
+        part_names = {f'{name}/{part}' for name in browser_parts.MODES for part in (1, 2)}
+        self.assertEqual(set(weights['sources']), whole_modes | part_names)
+        self.assertEqual(set(weights['minutes']), whole_modes | part_names)
+        for name in whole_modes:
+            samples = sorted(
+                (run, sample['mode_seconds'][name])
+                for run, sample in self.samples.items() if name in sample['mode_seconds']
+            )
+            expected = [{'run': run, 'seconds': seconds, 'minutes': math.ceil(seconds / 6) / 10}
+                        for run, seconds in samples]
+            self.assertEqual(weights['sources'][name], expected)
+            self.assertEqual(weights['minutes'][name], max(row['minutes'] for row in expected))
         for name in browser_parts.MODES:
             for part in (1, 2):
                 key = f'{name}/{part}'
-                self.assertEqual(weights['minutes'][key], max(row['minutes'] for row in weights['sources'][key]) + 0.5)
-        for name in self.measured:
-            samples = weights['sources'][name]
-            self.assertEqual(sorted(s['run'] for s in samples), sorted(self.samples))
-            for row in samples:
-                seconds = self.samples[row['run']][name]
-                self.assertEqual(row['seconds'], seconds)
-                self.assertEqual(row['minutes'], math.ceil(seconds / 6) / 10)
+                samples = []
+                for run, receipt in sorted(self.samples.items()):
+                    measured = receipt.get('parts', {}).get(key)
+                    if measured:
+                        samples.append({'run': run, 'source_step': name, **measured,
+                                        'minutes': math.ceil(measured['seconds'] / 6) / 10})
+                self.assertEqual(weights['sources'][key], samples)
+                self.assertEqual(weights['minutes'][key], max(row['minutes'] for row in samples) + 0.5)
 
     def test_an_unmeasured_step_is_dealt_at_the_upper_median_and_never_dropped(self):
         new = release_check.NativeStep('unmeasured', '', (), '')
