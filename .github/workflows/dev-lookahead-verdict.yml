@@ -1,0 +1,87 @@
+name: Dev Lookahead Verdict
+
+on:
+  workflow_dispatch:
+    inputs:
+      freeze_run:
+        description: Protected Verdict run that froze the early Checks evidence
+        type: string
+        required: true
+      freeze_artifact:
+        description: Artifact ID from the protected freeze's successful judgment
+        type: string
+        required: true
+      pull_request:
+        description: Landing pull request on release/first-01
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: dev-lookahead-verdict
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      proof: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Rebuild the frozen candidate on current Dev
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FREEZE_RUN: ${{ inputs.freeze_run }}
+          FREEZE_ARTIFACT: ${{ inputs.freeze_artifact }}
+          DEV_PULL: ${{ inputs.pull_request }}
+        run: python3 -I .github/scripts/dev_lookahead_record.py "$RUNNER_TEMP" --refresh
+      - name: Keep the refreshed proof
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verdict-${{ steps.refresh.outputs.producer }}-c${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof/
+          if-no-files-found: error
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: refresh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: verdict
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.refresh.outputs.proof }}
+          path: proof
+          merge-multiple: true
+      - id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.VERDICT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VERDICT_APP_PRIVATE_KEY }}
+          permission-checks: write
+      - name: Publish the verdict for the authenticated Dev PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERDICT_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 -I .github/scripts/dev_lookahead_record.py proof --publish

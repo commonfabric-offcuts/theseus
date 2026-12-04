@@ -32,6 +32,24 @@ on:
   workflow_run:
     workflows: [Checks]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      producer_run:
+        description: ID of the completed pull request Checks run on release/first-01-lookahead
+        type: string
+        required: true
+      producer_attempt:
+        description: Attempt of that Checks run
+        type: string
+        required: true
+      head:
+        description: Full frozen source commit
+        type: string
+        required: true
+      freeze:
+        description: Dev admission preflight freeze JSON
+        type: string
+        required: true
 
 permissions: {}
 
@@ -40,7 +58,7 @@ permissions: {}
 # keeps every waiting run, in order; the default keeps one and cancels the rest, which would drop a run before it
 # could publish anything.
 concurrency:
-  group: verdict-${{ github.event.workflow_run.head_sha }}
+  group: ${{ github.event_name == 'workflow_dispatch' && 'dev-lookahead-freeze' || format('verdict-{0}', github.event.workflow_run.head_sha) }}
   cancel-in-progress: false
   queue: max
 
@@ -59,7 +77,7 @@ jobs:
     name: judge the producer's evidence
     # A pull request's or a push's producer run gets a verdict, a cancelled one included: its head gets a terminal
     # result that says so, since a cancellation by hand has no successor to speak for it.
-    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push'
+    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     # ubuntu-24.04 by name, not ubuntu-latest. The validator's read-expression signatures are hashes of
     # ast.dump's text, which Python 3.13 changed, and the declarations are signed on Macs running 3.9. The
     # 26.04 image's Python read every declaration as missing. The classify step checks the interpreter too.
@@ -83,18 +101,21 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       OUT: ${{ github.workspace }}/verdict
-      PRODUCER_RUN: ${{ github.event.workflow_run.id }}
-      PRODUCER_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      PRODUCER_RUN: ${{ github.event.workflow_run.id || inputs.producer_run }}
+      PRODUCER_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.producer_attempt }}
     steps:
       - name: GitHub's record of the producer run
         id: record
         shell: bash
         env:
-          EVENT_HEAD: ${{ github.event.workflow_run.head_sha }}
+          EVENT_HEAD: ${{ github.event.workflow_run.head_sha || inputs.head }}
         run: |
           set -euo pipefail
           mkdir -p "$OUT"
           : > "$OUT/refusals"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [[ "$PRODUCER_RUN" =~ ^[1-9][0-9]*$ && "$PRODUCER_ATTEMPT" = 1 && "$EVENT_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRODUCER_RUN/attempts/$PRODUCER_ATTEMPT" > "$OUT/run.json"
           # What GitHub itself says about the run: its event, its attempt, its workflow, the head it ran for and the one
           # pull request it belongs to, or for a push the branch and the pushed commit's own parents and tree. Everything
@@ -116,6 +137,10 @@ jobs:
           base_ref = (pr.get("base") or {}).get("ref")
           base_sha = (pr.get("base") or {}).get("sha")
           approved_bases = [b for b in env["APPROVED_BASES"].split(",") if b]
+          if env.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+              approved_bases = ["release/first-01-lookahead"]
+              if push or head_sha != env["EVENT_HEAD"] or run.get("status") != "completed":
+                  refusals.append("Dev lookahead needs the completed pull request run for the requested source")
           parents, tree = [], None
           if run.get("event") not in ("pull_request", "push"):
               refusals.append("the producer run's event is %s, not pull_request or push" % run.get("event"))
@@ -166,7 +191,7 @@ jobs:
           else:
               if pr_head != head_sha:
                   refusals.append("the run's head %s is not the pull request's head %s" % (head_sha, pr_head))
-              if base_ref not in [b for b in env["APPROVED_BASES"].split(",") if b]:
+              if base_ref not in approved_bases:
                   refusals.append("the base %s is not a branch whose pull requests are judged here" % re.sub(r"\s+", " ", str(base_ref))[:120])
           for name, value in (("head", head_sha), ("base", base_sha)):
               if not (isinstance(value, str) and hex40.match(value)):
@@ -176,6 +201,8 @@ jobs:
                    "workflow_name": run.get("name"),
                    "head_sha": head_sha, "head_branch": run.get("head_branch"), "head_repository": head_repo,
                    "created_at": run.get("created_at"), "url": run.get("html_url")}
+          if env.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+              bound["started_at"] = run.get("run_started_at")
           if push:
               # The base a push is compared against, and the pushed commit as GitHub's record has it.
               bound["comparison_base"] = {"ref": head_branch, "sha": base_sha}
@@ -195,7 +222,9 @@ jobs:
           ok = not refusals
           # Outputs carry only values checked above; a refused record exposes nothing for later steps to act on, except
           # the base when it is on the approved list, so that the refusal is published under that base's check name.
-          approved = (head_branch in approved_bases) if push else (len(prs) == 1 and base_ref in [b for b in env["APPROVED_BASES"].split(",") if b])
+          approved = (head_branch in approved_bases) if push else (len(prs) == 1 and base_ref in approved_bases)
+          if env.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+              approved = approved and not push and head_sha == env["EVENT_HEAD"]
           print("head_sha=%s" % (head_sha if isinstance(head_sha, str) and hex40.match(head_sha) else ""))
           print("status_head_sha=%s" % (head_sha if isinstance(head_sha, str) and hex40.match(head_sha) else ""))
           print("event=%s" % (run.get("event") if ok else ""))
@@ -211,7 +240,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ env.PRODUCER_RUN }}
           github-token: ${{ github.token }}
           pattern: check-*
           path: ${{ github.workspace }}/verdict/shards
@@ -220,7 +249,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ env.PRODUCER_RUN }}
           github-token: ${{ github.token }}
           name: release-check
           path: ${{ github.workspace }}/verdict/release-check
@@ -889,6 +918,13 @@ jobs:
               print(problem)
           open(refusals, "a").write("".join(problem[:1500] + "\n" for problem in problems))
           PY
+      - name: Freeze the protected Dev lookahead evidence
+        if: github.event_name == 'workflow_dispatch' && steps.controller.outputs.ready == 'true'
+        shell: bash
+        env:
+          LOOKAHEAD_FREEZE: ${{ inputs.freeze }}
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/controller/.github/scripts/dev_lookahead_record.py" "$OUT"
       - name: Decide, and write the check run to publish
         id: decide
         if: always() && steps.record.outputs.head_sha != ''
@@ -910,6 +946,9 @@ jobs:
           refusals = [line for line in open("refusals").read().splitlines() if line] if os.path.exists("refusals") else []
           validation = json.load(open("validation.json")) if os.path.exists("validation.json") else None
           merge = json.load(open("merge.json")) if os.path.exists("merge.json") else {}
+          dev_lookahead = env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+          if dev_lookahead and "dev_lookahead" not in producer:
+              refusals.append("No protected lookahead record binds the producer to current Dev")
           passed = bool(isinstance(validation, dict) and validation.get("passed") is True) and not refusals
           lines = []
           if refusals:
@@ -1014,7 +1053,8 @@ jobs:
           # comparison base, and marked merged, so a pull request's check and a push's on the same commit never
           # collide. A refused record with no approved base gets the bare name, which no rule requires.
           base_ref = (p.get("comparison_base") or {}).get("ref") if push else (p.get("pull_request") or {}).get("base_ref")
-          approved = base_ref in [b for b in env["APPROVED_BASES"].split(",") if b] if isinstance(base_ref, str) else False
+          approved_bases = ["release/first-01-lookahead"] if dev_lookahead else env["APPROVED_BASES"].split(",")
+          approved = base_ref in approved_bases
           body = {
               "name": ("Verdict for %s (merged)" if push else "Verdict for %s") % base_ref if approved else "Verdict",
               "head_sha": env["HEAD_SHA"],
@@ -1037,7 +1077,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           # Named for this controller attempt as well, since names cannot repeat within a run; publish reads it by id.
-          name: verdict-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}-c${{ github.run_attempt }}
+          name: verdict-${{ env.PRODUCER_RUN }}-${{ env.PRODUCER_ATTEMPT }}-c${{ github.run_attempt }}
           path: |
             ${{ github.workspace }}/verdict/producer.json
             ${{ github.workspace }}/verdict/merge.json
