@@ -26,13 +26,14 @@ profile publication failures require inspection of the preserved result and
 paths, not deletion and blind repetition.
 
 For the initial configured workspace, aim-lead performs setup through its own
-profile and owns the workspace. Tony and the selected reply agent belong to its
-team; Tony is also explicitly included as a topic participant. The owner
-hands the workspace on with `workspace.owner_set`; its coordinator keeps
+profile and owns the workspace. The person receiving the handoff and the
+selected reply agent join its team. Include that person explicitly as a topic
+participant. The owner hands the workspace on with `workspace.owner_set` and
+its coordinator keeps
 organising it (the team, its topics' names, archiving, where they stand and who
 takes part) beside the new owner. Ordinary reading/replying uses team/topic access.
 All introductory messages are actually lead-authored. Setup and pre-handoff
-probes do not perform acts through Tony's profile.
+probes use the lead's profile.
 
 Use retained command envelopes for `workspace.create`, private opening draft,
 preparation and `topic.create_and_send`; inspect each committed result before
@@ -93,11 +94,12 @@ an initial backup, and record actual process/binding observations. The frozen
 connected-checkpoint receipts supply the existing interaction proof; setup is
 not permission to replay test conversations in the retained instance.
 
-Give Tony the ordinary topic URL, without a bearer token. Its normal HTML
-response establishes his in-memory session. Any local process fetching that URL
-receives that session too: agents must not open Tony's personal page or capture
-its HTML/token as a probe. This is the existing trusted-local posture, not a new
-authentication guarantee. Lead-profile CLI reads are the pre-handoff probe.
+Give the configured operator the ordinary local topic URL without a bearer
+token. Serving its HTML establishes the operator session on this trusted
+listener. Other participants open the topic through the people door and sign
+in with their own passkey. Agents use lead-profile CLI reads as the
+pre-handoff probe and leave the operator’s HTML and session on the operator’s
+device.
 
 ## Stop, inspect and resume
 
@@ -123,9 +125,9 @@ The lead operator owns noticing and reporting process exits. The activation
 receipt must name the actual exit observer, or explicitly disclose that exit
 status is checked at operator checkpoints with no immediate-alert guarantee.
 No automatic restart follows either arrangement. After runner exit, new agent
-wakes wait for a deliberate restart. If HTTP remains running, Tony can still
-read and commit permitted sends; pending deliveries remain in SQLite, but no
-recipient consumption or timely answer is implied.
+wakes wait for a deliberate restart. If HTTP remains running, the local
+operator can still read and commit permitted sends. Pending deliveries remain in SQLite until
+recipients consume them. A timely answer still depends on the runner.
 
 A Codex app update can change the broker's guarded version token and stop
 queue operations. Compare the refusal with [the compatibility contract](codex-broker.md)
