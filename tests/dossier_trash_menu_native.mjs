@@ -100,10 +100,10 @@ try {
       }
       else if (look === 'paper') { await card.focus(); await page.keyboard.press('Shift+F10'); }
       else await card.click({ button: 'right', position: { x: 30, y: 17 } });
-      await choice('Move to trash').waitFor();
+      await choice('Move to Trash').waitFor();
       await menuSheet();
       shot.push(['Dossier menu', await screen()]);
-      await choose('Move to trash');
+      await choose('Move to Trash');
       await dossier.waitFor({ state: 'hidden' });
       assert.equal(run.reads.filter(read => read.name === 'dossier_trash').length, 0);
       assert.equal(run.commands[0].revision, 0);
@@ -119,7 +119,7 @@ try {
         assert.equal((await position(topic, reply)).trashed, false);
         await card.focus();
         await page.keyboard.press('Shift+F10');
-        await choose('Move to trash');
+        await choose('Move to Trash');
         await dossier.waitFor({ state: 'hidden' });
       }
 

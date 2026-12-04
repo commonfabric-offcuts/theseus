@@ -138,7 +138,7 @@ try {
       const bringBack = menu.locator('[data-menu-key=aside]');
       await bringBack.waitFor();
       assert.match(await bringBack.getAttribute('aria-label'), /^Bring back/);
-      await menu.getByRole('menuitem', { name: 'Move to trash', exact: true }).waitFor();
+      await menu.getByRole('menuitem', { name: 'Move to Trash', exact: true }).waitFor();
       await page.screenshot({ path: join(output, label + '-menu.png'), animations: 'disabled' });
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
