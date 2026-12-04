@@ -229,6 +229,9 @@ class Conversation:
                              Refusal("INVALID_ARGUMENT", "A topic needs a title"))
         source = snapshot["source_ref"]
         metadata = json.loads(submission["metadata"])
+        visible_dossier = source["kind"] == "topic" and "reply_through" in metadata
+        if visible_dossier and self._reply_through(db, draft_owner, submission["source_key"], topic_id) != submission["seq"]:
+            raise Refusal("REPLY_ALREADY_PREPARED", "Another send has taken this open draft")
         if not opening and source["kind"] == "message" and metadata.get("reply_archive_confirmed") is False:
             if self._topic(db, actor, topic_id)["archived"]:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
@@ -241,6 +244,8 @@ class Conversation:
             # This command's final commit advances the same sequence the Live
             # feed shows. A device can use it to fence the next writing.
             result["reply_commit_seq"] = self._commit_seq(db) + 1
+            if visible_dossier:
+                self._finish_visible_dossier(db, draft_owner, submission, snapshot, metadata, result, affected)
         return dict(result, submission_id=snapshot["id"]), affected
 
     def _resolve_reply(self, db, snapshot, topic_id):
