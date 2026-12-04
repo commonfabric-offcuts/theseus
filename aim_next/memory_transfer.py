@@ -175,6 +175,7 @@ class MemoryTransfers:
             versions[(kind, scope_id)] = version
             affected.append({"kind": "notebook", "id": scope_id, "scope_kind": kind, "version": version})
         for item_id, revision, scope in pages:
+            self._refresh_page_tags(db, item_id)
             self._change(db, scope["kind"], scope["id"], "memory", item_id, revision)
             affected.append({"kind": "memory", "id": item_id, "version": revision})
             results.append({"item_id": item_id, "revision": revision, "owner_scope": scope,
