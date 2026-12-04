@@ -12,8 +12,8 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit } = fixtureControl(fixture);
 let browser;
 
-async function until(check, description) {
-  const end = Date.now() + 5000;
+async function until(check, description, within = 5000) {
+  const end = Date.now() + within;
   while (Date.now() < end) {
     if (await check()) return;
     await setTimeout(25);
@@ -44,6 +44,12 @@ try {
     const phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
       hasTouch: phone, isMobile: phone });
+    if (!phone) await page.addInitScript(() => {
+      // Exercise the first native pointer movement seen by the rail after a wheel capture.
+      document.addEventListener('pointermove', event => {
+        if (event.isTrusted && !window.testRailPointerReady) event.stopImmediatePropagation();
+      }, true);
+    });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/?topic=' + topic_id);
@@ -65,6 +71,12 @@ try {
     const wheel = (...deltas) => row.evaluate((node, series) => {
       for (const deltaX of series) node.dispatchEvent(new WheelEvent('wheel', { deltaX, bubbles: true, cancelable: true }));
     }, deltas);
+    const tail = async () => {
+      for (const delta of [-45, -30, -10]) {
+        await setTimeout(20);
+        await wheel(delta);
+      }
+    };
     const waitForFlash = n => until(async () => await flashes() === n, `expected ${n} flash(es)`);
 
     await wheel(-60, -28);
@@ -73,14 +85,16 @@ try {
     await setTimeout(300);
     assert.equal(await flashes(), 0, 'reversing short of the threshold cancels');
 
-    await wheel(-91);
+    await wheel(-90);
     await row.dispatchEvent('pointermove', { movementX: 0, movementY: 0 });
     assert.equal(await flashes(), 0, 'a stationary pointer does not release the gesture');
+    await setTimeout(350);
+    assert.equal(await flashes(), 0, 'the gesture is still caught before late Escape');
     await page.keyboard.press('Escape');
     assert.equal(await popup.isVisible(), true);
-    await wheel(-85);
+    await tail();
     await setTimeout(650);
-    assert.equal(await flashes(), 0, 'Escape cancels and consumes the remaining motion');
+    assert.equal(await flashes(), 0, 'late Escape cancels and consumes the remaining motion');
 
     const { x, y, height } = await row.boundingBox();
     await other.dispatchEvent('wheel', { deltaX: -20 });
@@ -88,10 +102,14 @@ try {
     await page.mouse.move(x + 22, y + height / 2);
     if (phone) await wheel(-90);
     else await page.mouse.wheel(-90, 0);
-    assert.equal(await flashes(), 0, 'the caught gesture still waits');
+    await setTimeout(350);
+    assert.equal(await flashes(), 0, 'the gesture is still caught before late pointer release');
+    if (!phone) await page.evaluate(() => { window.testRailPointerReady = true; });
     await page.mouse.move(x + 32, y + height / 2);
-    await waitForFlash(1);
-    await setTimeout(300);
+    await until(async () => await flashes() === 1, 'pointer motion releases before idle', 150);
+    await tail();
+    await setTimeout(650);
+    assert.equal(await flashes(), 1, 'late pointer release commits once and consumes the remaining motion');
 
     await wheel(-89, -1, -1, -1, -1, -1);
     assert.equal(await flashes(), 2, 'a flick acts once on the trailing events');

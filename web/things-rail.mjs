@@ -472,7 +472,7 @@ export class ThingsRail {
   act(action, row, rows) {
     if (action === 'undo') {
       const selected = this.dossierSelection?.has(row.el);
-      if (row.el.matches('a[data-page-id]') || row.el.closest?.('[data-key=notebook]'))
+      if (row.el.dataset?.pageId !== undefined || row.el.closest?.('[data-key=notebook]'))
         return selected ? this.handles?.undoNotebookBatch?.() ?? false : false;
       if (selected && this.dossierSelection.section === 'images') return this.handles?.undoFileBatch?.() ?? false;
       if (selected && this.dossierSelection.section === 'previews') return this.handles?.undoLinkBatch?.() ?? false;

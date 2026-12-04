@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Reader } from '../web/reader.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
+import { finishRailWheel, wheelSwipe } from '../web/message-fold-swipe.mjs';
 
 function setup(t, feedFeedback = null) {
   const previous = globalThis.window;
@@ -126,6 +127,48 @@ test('215 a consumed wheel stream crosses the rail and keeps the existing 250 ms
   f.wheel(-90, 0, { timeStamp: 839 });
   assert.deepEqual(f.calls, [first, next], '250 ms begins a fresh swipe');
 });
+
+for (const { signal, accept, releasedAt, distance = 90, delayed, tailDelay = 20 } of [
+  { signal: 'late Escape', accept: false, releasedAt: 350 },
+  { signal: 'late pointer motion', accept: true, releasedAt: 350 },
+  { signal: 'Escape with a delayed wheel event', accept: false, releasedAt: 350, delayed: 40 },
+  { signal: 'pointer motion during a short swipe', accept: true, releasedAt: 230, distance: 60, tailDelay: 30 },
+]) {
+  test(`374 ${signal} suppresses momentum from the signal time`, t => {
+    const doc = new EventTarget(), row = { ownerDocument: doc };
+    let now = 0;
+    doc.defaultView = { performance: { now: () => now } };
+    let prepared = 0, acted = 0;
+    const prepare = () => { prepared++; return () => acted++; };
+    const wheel = (timeStamp, deltaX) => {
+      const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaX, deltaY: 0 });
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+      doc.dispatchEvent(event);
+      wheelSwipe(row, event, prepare, x => x < 0, { release: true });
+      return event.defaultPrevented;
+    };
+    t.after(() => finishRailWheel(row, false));
+
+    assert.equal(wheel(0, -distance), true);
+    assert.equal(acted, 0);
+    const released = Number(accept && distance >= 80);
+    now = releasedAt;
+    assert.equal(finishRailWheel(row, accept, !accept), true);
+    assert.equal(acted, released);
+    if (delayed !== undefined) assert.equal(wheel(delayed, -6), true);
+    const firstTail = releasedAt + tailDelay;
+    for (const [index, delta] of [-45, -30, -10].entries()) assert.equal(wheel(firstTail + index * 20, delta), true);
+    assert.equal(prepared, 1, 'the same tail cannot arm another swipe');
+    assert.equal(finishRailWheel(row, true, true), false);
+    assert.equal(acted, released);
+    const boundary = firstTail + 40 + 250;
+    assert.equal(wheel(boundary, -90), true);
+    assert.equal(prepared, 2, 'a new stream at the 250 ms boundary can arm');
+    now = boundary + 20;
+    assert.equal(finishRailWheel(row, true, true), true);
+    assert.equal(acted, released + 1);
+  });
+}
 
 test('item 648: short, left, vertical, zoom, control, selection and sideways scrolling fold nothing', t => {
   const f = setup(t);
