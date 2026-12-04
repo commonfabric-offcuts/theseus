@@ -313,7 +313,7 @@ try {
         const archive = menu.locator('[data-menu-key="aside"]');
         assert.equal(await archive.count(), 1, 'the shared Archive action is present');
         assert.equal(await menu.locator('[data-menu-key="star"]').count(), 1);
-        for (const label of ['Copy link', 'Move to trash'])
+        for (const label of ['Copy link', 'Move to Trash'])
           assert.equal(await menu.getByRole('menuitem', { name: label, exact: true }).count(), 1, label);
         await snap('dossier-menu');
         await archive.click();

@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { stackMenuItems } from '../web/stack-menu-items.mjs';
+import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
+
+test('a dossier menu names Archive, Keep and Trash without changing the action', () => {
+  for (const [below, keepOnArchive, label, keys] of [
+    [false, false, 'Archive', '⌘→'],
+    [false, true, 'Keep in Open dossiers', '⌘→'],
+    [true, true, 'Bring back', ''],
+  ]) {
+    const calls = [];
+    const { first } = stackMenuItems({ position: true, trash: true, below, keepOnArchive },
+      (...args) => calls.push(args));
+    const archive = first.find(item => item.key === 'aside');
+    const trash = first.find(item => item.key === 'trash');
+    assert.deepEqual([archive.label, archive.keys], [label, keys]);
+    assert.deepEqual([trash.label, trash.keys], ['Move to Trash', '⌘⌫']);
+    archive.act();
+    trash.act();
+    assert.deepEqual(calls, [['aside', !below], ['trash']]);
+  }
+});
+
+test('a set menu counts the stars read for that set while keeping one archive batch', () => {
+  for (const [stars, label] of [
+    [[false, false, false], 'Archive 3'],
+    [[true, false, false], 'Archive 2, keep 1'],
+    [[true, true, true], 'Keep 3 in Open dossiers'],
+  ]) {
+    const menu = new DossierSetMenu({});
+    const calls = [];
+    menu.batch = (...args) => calls.push(args);
+    menu.show = (_session, items) => {
+      const archive = items.find(item => item.key === 'aside');
+      assert.equal(archive.label, label);
+      assert.equal(items.find(item => item.key === 'trash').label, 'Move 3 to Trash');
+      archive.act();
+    };
+    const ids = ['a', 'b', 'c'];
+    const session = { handles: { topic: { kind: 'topic' }, bootstrap: {} }, ids, current: () => true };
+    const state = { items: ids.map((message_id, i) => ({ message_id, starred: stars[i], aside_revision: i, through: i + 10 })) };
+    menu.menu(session, state);
+    assert.deepEqual(calls, [[session, 'stack.aside', { clear_new: true },
+      ids.map((message_id, i) => ({ message_id, revision: i, through: i + 10 })), 'aside']]);
+  }
+});
