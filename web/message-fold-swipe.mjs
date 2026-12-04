@@ -20,7 +20,7 @@ function observeConsumedWheel(event) {
   const doc = event.currentTarget, burst = bursts.get(doc);
   if (!burst?.done) return;
   if (event.timeStamp - burst.last >= GAP) bursts.delete(doc);
-  else if (!event.ctrlKey && !event.metaKey) burst.last = event.timeStamp;
+  else if (!event.ctrlKey && !event.metaKey) burst.last = Math.max(burst.last, event.timeStamp);
 }
 
 function endDrag(state, accepted = false) {
@@ -47,6 +47,9 @@ function settleWheel(doc, burst, accepted) {
 export function finishRailWheel(surface, accept = true, caughtOnly = false) {
   const doc = surface?.ownerDocument, burst = doc && bursts.get(doc);
   if (!burst?.release || burst.surface !== surface || (caughtOnly && !burst.ready)) return false;
+  // A rail swipe can settle after its last wheel event. Start the momentum
+  // window at the explicit signal, on the same document clock as the wheel.
+  burst.last = Math.max(burst.last, doc.defaultView?.performance?.now() ?? burst.last);
   settleWheel(doc, burst, accept && burst.ready);
   return true;
 }
@@ -68,7 +71,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     return;
   }
   if (Math.abs(y) > Math.abs(x)) {
-    if (burst?.done) burst.last = event.timeStamp;
+    if (burst?.done) burst.last = Math.max(burst.last, event.timeStamp);
     else if (burst) {
       endDrag(burst);
       bursts.delete(doc);
@@ -76,7 +79,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     return;
   }
   if (burst?.done) {
-    burst.last = event.timeStamp;
+    burst.last = Math.max(burst.last, event.timeStamp);
     event.preventDefault();
     return;
   }

@@ -79,8 +79,14 @@ export class OpenDossiers {
     this.onEscape = event => {
       if (this.popup.open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape') cancel(event);
     };
-    this.onPointerMove = event => {
-      if (event.movementX || event.movementY) this.finishWheel();
+    this.onPointerMove = ({ pointerId, pointerType, clientX, clientY, movementX, movementY }) => {
+      const previous = this.pointerPosition;
+      this.pointerPosition = { pointerId, clientX, clientY };
+      const samePointer = previous && (previous.pointerId === pointerId ||
+        (previous.pointerId === undefined && pointerType === 'mouse'));
+      // Some browsers report zero movement for real position changes.
+      if (movementX || movementY || (samePointer &&
+          (previous.clientX !== clientX || previous.clientY !== clientY))) this.finishWheel();
     };
     this.onVisibility = () => {
       if (doc.visibilityState === 'visible') this.shown();
@@ -306,6 +312,9 @@ export class OpenDossiers {
           if (this.keptRow(row) && !this.editorsOwnInput(row)) flashKeptRow(row);
         };
       }, across => across < 0, { release: true });
+      // A trackpad wheel can arrive before the first pointermove in this page.
+      if (event.isTrusted && event.defaultPrevented)
+        this.pointerPosition = { clientX: event.clientX, clientY: event.clientY };
     }, { passive: false });
 
     let press = null, swiped = false;
