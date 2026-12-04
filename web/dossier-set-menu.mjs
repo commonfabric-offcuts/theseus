@@ -9,6 +9,7 @@ const fileCount = count => `${count} ${count === 1 ? 'file' : 'files'}`;
 const linkCount = count => `${count} ${count === 1 ? 'link' : 'links'}`;
 const tagChoice = tag => ({ ...tag, applied: tag.state === 'all', tag_revision: 0 });
 const batchTarget = ({ message_id }, revision, fields = {}) => ({ message_id, revision, ...fields });
+const archiveBusyMessage = 'A dossier change is still running. Swipe again when it finishes.';
 
 export class DossierSetMenu {
   constructor({ host, selection, handles, linksMayWrite }) {
@@ -385,7 +386,8 @@ export class DossierSetMenu {
     if (!current()) return;
     const pending = this.pending.get(this.scope(handles));
     if (pending) {
-      if (!pending.running) this.retryNotice(handles, pending, true);
+      if (pending.running) callbacks.refused(archiveBusyMessage);
+      else this.retryNotice(handles, pending, true);
       return;
     }
     try {
@@ -439,6 +441,7 @@ export class DossierSetMenu {
     const scope = this.scope(handles), retained = this.pending.get(scope);
     if (retained && retained !== operation) {
       if (!retained.running) this.retryNotice(handles, retained, true);
+      else if (operation.rowArchive) operation.rowArchive.refused(archiveBusyMessage);
       else if (operation.session?.shortcut)
         this.message('A dossier change is still running. Press the shortcut again when it finishes.');
       return;
