@@ -68,6 +68,13 @@ chooses the acts whose item number or words match. Each act's evidence is in
 its own folder under `--evidence`. Run it under `heavy-run --browser` when a
 browser case is chosen.
 
+`tools/acts_anchors.py REPO CONTROL CANDIDATE` reads the act ledgers and
+source from both commits. It checks quotes from both ledgers against both
+source trees, so editing a ledger entry cannot hide a lost quote. It names
+quotes present on CONTROL and missing on CANDIDATE, then exits 1 when it
+finds any. Run it before a schema step's GitHub pair
+([Landing on Dev](landing-on-dev.md#github-checks)).
+
 ## Release check: `tools/release_check.py`
 
 The release check speaks for one commit: the HEAD of the checkout the tool lives in.

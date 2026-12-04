@@ -40,6 +40,9 @@ only that page is.
   citing coder's current public estimate. Check `result.clock.lane` in the
   `--json` receipt before handing over the piece. The owner or coordinator
   binds the lane.
+- Before freezing, search for every other caller, consumer and entry path of
+  what you changed, and say in the review ask what each does now. Then do
+  the changed action twice in a row.
 - Freeze the exact candidate and ask the auditor once. Fix what a hold names;
   ask again with only the delta.
 - Land each item as soon as the auditor approves it. Hold approved items in
@@ -55,8 +58,10 @@ only that page is.
   own, ahead of the other approved items. Refresh your landing kit, then land
   the rest as a stack. This is landing order among approved items. Next order
   is still Tony's.
-- During a schema step's GitHub run, keep yourself and the coder on items
-  that do not depend on it, so they are approved and stacked when it clears.
+- During a schema Checks pair, keep ordinary pieces in Build until the
+  schema step is live. Classify each piece by its own frozen base-to-head
+  diff. A piece whose diff changes only ordinary paths remains ordinary
+  even when it is based on the pending schema commit.
 - When a carry needed a conflict resolved, send the resolution to the auditor
   and land only after its word.
 - Land through the landing machine and report Live in the item's topic.
@@ -85,8 +90,9 @@ only that page is.
   unstacked PR for a schema step or immediately before freezing its exact head.
 - Before a schema step's full run, run the local checks the landing guide
   lists, each on both trees: the schema fixtures, every Python migration
-  test, and the browser cases that differed last time. Then start its full
-  run and the exact Dev control run together. See
+  test, the browser cases that differed last time, and the act-ledger
+  comparison. Then start its full run and the exact Dev control run
+  together. See
   [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks).
 
 ## Keep the board light

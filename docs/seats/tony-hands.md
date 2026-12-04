@@ -24,7 +24,8 @@ the latest release). Posts are not rules; only that page is.
   that is not approved. Nudge build-master when one does.
 - Before a schema step's GitHub run starts, line up work for both builders
   that does not depend on it, and say in the gap alert what will land when it
-  clears.
+  clears. While the run is going, no ordinary item is frozen for Review:
+  an approved item waiting spends the run.
 - An approved landing-kit or checks fix lands ahead of the other approved
   items. Ask build-master for that order. It is landing order among approved
   items, not a change to Tony's queue.
