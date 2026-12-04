@@ -531,6 +531,7 @@ export class ThingsRail {
     if (handles.route?.kind !== 'topic') { this.begin(false, handles.route); return; }
     if (!handles.topic) return;
     this.handles = handles;
+    if (handles.openDossiers) handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');

@@ -16,6 +16,7 @@ function roster(read, dirty) {
     epoch: 0,
     countAt: 1,
     items: new Map(firstPage.map(row => [row.root_id, row])),
+    archiveFolds: new Map(),
     cursor: oldCursor,
     moreRequest: null,
     seen: () => true,

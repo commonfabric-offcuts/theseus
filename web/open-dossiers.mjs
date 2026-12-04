@@ -3,11 +3,13 @@ import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
 import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
-import { finishRailWheel, wheelSwipe } from './message-fold-swipe.mjs';
+import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
+import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const EDITOR = 'input, textarea, select, [contenteditable]';
+export const keptArchiveWords = title => `Kept “${title}” in Open dossiers`;
 
 function flashKeptRow(row) {
   const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
@@ -29,9 +31,11 @@ function element(doc, tag, className) {
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc, win });
+  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed,
+    focusKept, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, doc, win });
     this.items = new Map();
+    this.archiveFolds = new Map();
     this.sections = new Map();
     this.atLine = new Set();
     this.countAt = -1;
@@ -110,14 +114,15 @@ export class OpenDossiers {
       else this.load();
     };
     box.append(list, note, more);
-    this.listenForKeptSwipe(box);
+    const cancelSwipe = this.listenForSwipe(box);
     const cancelMenu = menuDoor(box, target => target.closest?.(ROW),
       (row, at) => this.openMenu(row, at), { clearSecondarySelection: true });
-    return { box, list, note, more, rows: new Map(), cancelMenu };
+    return { box, list, note, more, rows: new Map(), cancelMenu, cancelSwipe };
   }
 
   mountRail(part, open, visible) {
     finishRailWheel(this.rail?.list.box, false);
+    this.rail?.list.cancelSwipe();
     this.rail?.list.cancelMenu();
     this.rail = { part, visible, list: this.list() };
     part.body.append(this.rail.list.box);
@@ -147,6 +152,7 @@ export class OpenDossiers {
   close(focus) {
     if (!this.popup.open) return;
     finishRailWheel(this.popList.box, false);
+    this.popList.cancelSwipe();
     if (this.activeMenu && this.popup.contains(this.activeMenu.anchor)) this.activeMenu.close(false);
     this.popList.cancelMenu();
     if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
@@ -217,6 +223,12 @@ export class OpenDossiers {
       if (!this.dirty) {
         // Keep the displayed extent and controls while replaying its pages.
         this.items = items;
+        for (const [root, fold] of this.archiveFolds) {
+          if (fold.settled) {
+            fold.restore(false);
+            this.archiveFolds.delete(root);
+          }
+        }
         this.cursor = cursor;
         this.listCount = answer.counts.open_dossiers ?? answer.counts.open;
         if (this.moreRequest === request || cursor === null) this.moreRequest = null;
@@ -289,18 +301,61 @@ export class OpenDossiers {
       finishRailWheel(this.rail?.list.box, accept, caughtOnly);
   }
 
-  listenForKeptSwipe(box) {
+  swipeArchive(target) {
+    const row = target?.closest?.(ROW), projection = this.items.get(row?.dataset.openDossier);
+    if (!row?.isConnected || !projection || projection.kept || !this.archiveRow || this.editorsOwnInput(target) ||
+        !this.readCurrent()) return null;
+    const act = () => {
+      if (!row.isConnected || !row.getClientRects().length || this.items.get(projection.root_id)?.kept ||
+          this.editorsOwnInput(row) || !this.readCurrent()) return;
+      const id = projection.root_id, focus = this.doc.activeElement, epoch = this.epoch;
+      const focusFeed = this.focusKept?.(id);
+      const alive = () => this.epoch === epoch && this.readCurrent();
+      const current = () => alive() && row.isConnected;
+      const fold = () => {
+        const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
+        const restores = rows.map(button => foldDossierRow(button, focus));
+        this.archiveFolds.set(id, { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) });
+      };
+      const restoreRefused = () => {
+        const held = this.archiveFolds.get(id);
+        this.archiveFolds.delete(id);
+        held?.restore(true);
+        if (held && alive()) this.paint();
+      };
+      this.archiveRow(id, {
+        alive, current, fold,
+        refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
+        committed: (undo, kept) => {
+          if (!alive()) return;
+          const held = this.archiveFolds.get(id);
+          if (held) held.settled = true;
+          this.invalidate();
+          if (kept && this.doc.activeElement === focus) {
+            this.close(false);
+            focusFeed?.();
+          }
+          this.showUndo(kept ? keptArchiveWords(projection.title) : `Archived “${projection.title}”`, undo);
+        },
+      }).catch(this.failed);
+    };
+    act.drag = dossierSwipeBand(row, projection.starred ? { icon: 'dossier', label: 'Keep' } : undefined);
+    return act;
+  }
+
+  listenForSwipe(box) {
     box.addEventListener('wheel', event => {
       if (this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
       wheelSwipe(box, event, target => {
         const row = this.keptRow(target);
-        if (!row) return null;
+        if (!row) return this.swipeArchive(target);
         return () => {
           if (this.keptRow(row) && !this.editorsOwnInput(row)) flashKeptRow(row);
         };
       }, across => across < 0, { release: true });
     }, { passive: false });
 
+    const cancelSwipe = touchSwipe(box, target => this.swipeArchive(target), across => across > 0, { suppressShortClick: true });
     let press = null, swiped = false;
     box.addEventListener('pointerdown', event => {
       if (!event.isPrimary) return;
@@ -338,21 +393,29 @@ export class OpenDossiers {
       event.preventDefault();
       event.stopPropagation();
     }, true);
+    return cancelSwipe;
   }
 
-  showUndo(words, undo) {
+  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false,
+    host = this.popup.open ? this.popup : this.doc.body } = {}) {
     this.dismissUndo();
     const notice = this.toast = element(this.doc, 'div', 'release-toast kept-dossier-toast');
     const status = element(this.doc, 'span');
     status.setAttribute('role', 'status');
     status.textContent = words;
-    const button = element(this.doc, 'button');
-    button.type = 'button';
-    button.textContent = 'Undo ⌘Z';
-    button.onclick = () => { undo(); this.dismissUndo(); };
-    notice.append(status, ' · ', button);
-    (this.popup.open ? this.popup : this.doc.body).append(notice);
-    this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), 6500);
+    notice.append(status);
+    if (undo) {
+      const button = element(this.doc, 'button');
+      button.type = 'button';
+      button.textContent = label;
+      button.onclick = () => { this.dismissUndo(); undo(); };
+      notice.append(' · ', button);
+    }
+    host.append(notice);
+    if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
+      if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
+    }, { once: true });
+    if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), 6500);
   }
 
   dismissUndo() {
@@ -391,6 +454,7 @@ export class OpenDossiers {
       removed.delete(id);
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
+      controls.item.hidden = this.archiveFolds.has(id);
       controls.button.toggleAttribute('data-kept', row.kept === true);
       paintDossierListRow(controls, row, this.current === row.root_id, { starInTitle: true });
       if (view === this.rail?.list) {
@@ -477,10 +541,12 @@ export class OpenDossiers {
     this.close(false);
     this.activeMenu?.close(false);
     this.finishWheel(false);
+    this.rail?.list.cancelSwipe();
     this.dismissUndo();
     this.menuRequest = null;
     this.epoch++;
     this.items.clear();
+    this.archiveFolds.clear();
     this.cursor = null;
     this.moreRequest = null;
     this.count = undefined;
