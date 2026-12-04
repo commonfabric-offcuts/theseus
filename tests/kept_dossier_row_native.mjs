@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [out, engine = 'chromium'] = process.argv.slice(2);
+await mkdir(out, { recursive: true });
+const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit } = fixtureControl(fixture);
+let browser;
+try {
+  const { origin, token, actor, agent } = await control({ method: 'ready' });
+  const headers = { Authorization: `Bearer ${token}`, Origin: origin, 'Content-Type': 'application/json' };
+  const bootstrap = await (await fetch(`${origin}/api/bootstrap`, { headers })).json();
+  const { authority_id, authority_epoch } = bootstrap.authority;
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
+    const phone = width === 390, topic_id = `kept-row-${width}`, label = `${width}-${colorScheme}`;
+    const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
+      hasTouch: phone, isMobile: phone, reducedMotion: phone ? 'reduce' : 'no-preference' });
+    const errors = [], writes = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === '/api/command') writes.push(request.postDataJSON());
+    });
+    page.setDefaultTimeout(8500);
+    const press = locator => phone ? locator.tap() : locator.click();
+    const snap = name => page.screenshot({ path: join(out, `${label}-${name}.png`) });
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes' }] });
+    let counter = 0;
+    const commit = async request => {
+      const receipt = await control({ ...request, operation_id: `${topic_id}-${++counter}` });
+      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      return receipt.result;
+    };
+    const post = (body, extra = {}) => commit({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
+      body, read: true, divergence_reason: 'A separate test dossier.', ...extra });
+    const act = (message_id, kind, args) => commit({ method: 'stack_act', sender: actor, message_id, kind, args });
+    const kept = await post('Creek crossing', { join: true });
+    const reply = await post('Check the crossing this morning.', { reply_to: kept.message_id,
+      reply_without_quote: 'Additional field detail.' });
+    const ordinary = await post('Weather log');
+    const retracted = await post('Previous crossing report', { sender: actor });
+    const retractedReply = await post('The report remains available in this reply.', { reply_to: retracted.message_id,
+      reply_without_quote: 'The report was replaced.' });
+    const retract = await fetch(`${origin}/api/command`, { method: 'POST', headers, body: JSON.stringify({
+      v: 1, instance_id: bootstrap.instance_id, operation_id: `${topic_id}-retract`, kind: 'message.retract',
+      target: { message_id: retracted.message_id }, args: {}, expected: { authority: { authority_id, authority_epoch } },
+    }) });
+    const receipt = await retract.json();
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    await act(retractedReply.message_id, 'message.star', { starred: true });
+    await act(retracted.message_id, 'stack.aside', { through: retractedReply.seq, clear_new: true });
+    await act(kept.message_id, 'message.star', { starred: true });
+    await act(reply.message_id, 'message.star', { starred: true });
+    await act(kept.message_id, 'stack.aside', { through: reply.seq, clear_new: true });
+    await page.goto(`${origin}/?topic=${topic_id}`);
+    await page.locator('body[data-ready=true]').waitFor();
+    const popup = page.locator('#open-dossiers-popup');
+    await press(page.locator('#open-dossiers-count'));
+    const keptRow = popup.locator(`button[data-open-dossier="${kept.message_id}"]`);
+    const plain = popup.locator(`button[data-open-dossier="${ordinary.message_id}"]`);
+    const toast = page.locator('.kept-dossier-toast');
+    const menu = page.getByRole('menu', { name: 'Kept dossier', exact: true });
+    const openMenu = async () => {
+      if (phone) await keptRow.press('Shift+F10');
+      else await keptRow.click({ button: 'right' });
+      await menu.waitFor();
+    };
+    const flash = () => keptRow.evaluate(button => button.getAnimations().some(animation => animation.id === 'kept-row'));
+    await keptRow.waitFor();
+    assert.match(await keptRow.getAttribute('aria-label'), /starred, .*not in the feed|starred, not in the feed/);
+    assert.match(await keptRow.locator('.open-dossier-detail').textContent(), /not in the feed/);
+    assert.doesNotMatch(await plain.getAttribute('aria-label'), /not in the feed/);
+    await snap('kept-row');
+
+    await keptRow.press('Meta+ArrowRight');
+    assert.equal(await flash(), true);
+    if (!phone) {
+      await keptRow.hover();
+      await page.mouse.wheel(-110, 0);
+      await page.waitForFunction(id => {
+        const row = document.querySelector(`#open-dossiers-popup [data-open-dossier="${id}"]`);
+        return row?.getAnimations().some(animation => animation.id === 'kept-row' && animation.currentTime < 180);
+      }, kept.message_id);
+      const box = await keptRow.boundingBox();
+      await page.mouse.move(box.x + 15, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 50, box.y + box.height / 2, { steps: 4 });
+      await page.mouse.up();
+      assert.equal(await popup.isVisible(), true, 'a short recognized drag does not activate the row');
+      await page.mouse.move(box.x + 15, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 8 });
+      await page.mouse.up();
+      assert.equal(await flash(), true);
+    }
+    assert.equal(writes.filter(request => request.kind === 'stack.aside').length, 0);
+    assert.equal(await popup.isVisible(), true);
+
+    await openMenu();
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
+      ['Back to the feed', 'Unstar', 'Tags…', 'Copy link', 'Move to Trash⌘⌫']);
+    await snap('kept-menu');
+    await page.keyboard.press('Escape');
+    assert.equal(await keptRow.evaluate(button => document.activeElement === button), true);
+    await openMenu();
+    await press(menu.getByRole('menuitem', { name: 'Unstar' }));
+    await toast.getByRole('status').filter({ hasText: 'Star taken off, so “Creek crossing” moved to Archived' }).waitFor();
+    await snap('unstar');
+    await keptRow.waitFor({ state: 'detached' });
+    assert.equal(writes.filter(request => request.kind === 'message.star' && request.args.starred === false).length, 2);
+    await press(toast.getByRole('button', { name: 'Undo ⌘Z' }));
+    await keptRow.waitFor();
+    assert.equal(writes.filter(request => request.kind === 'message.star' && request.args.starred === true).length, 2);
+    assert.equal(writes.filter(request => request.kind === 'stack.aside').length, 0);
+    const retractedRow = popup.locator(`button[data-open-dossier="${retracted.message_id}"][data-kept]`);
+    await retractedRow.press('Shift+F10');
+    await menu.getByRole('menuitem', { name: 'Back to the feed' }).waitFor();
+    const broughtBack = page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+      response.request().postDataJSON().kind === 'stack.aside');
+    await press(menu.getByRole('menuitem', { name: 'Back to the feed' }));
+    const received = await (await broughtBack).json();
+    assert.equal(received.status, 'committed', JSON.stringify(received));
+    assert.equal(writes.filter(request => request.kind === 'stack.aside').at(-1).target.message_id, retracted.message_id);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(`${engine} ${label}: kept detail, flash, exact menu, multi-star Unstar, and one Undo passed.`);
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
+}
