@@ -64,18 +64,18 @@ export function personAccount(label, person, signOut, grants) {
         for (const grant of rows) {
           const row = host.ownerDocument.createElement('div');
           const label = host.ownerDocument.createElement('p'), end = host.ownerDocument.createElement('button');
-          label.textContent = `${grant.writer_name} can write for you in ${grant.title}`;
+          label.textContent = `${grant.writer_name} can post for you in ${grant.title}`;
           end.type = 'button';
-          end.textContent = 'End grant';
-          end.setAttribute('aria-label', `End writing grant in ${grant.title}`);
+          end.textContent = 'Stop';
+          end.setAttribute('aria-label', `Stop ${grant.writer_name} posting for you in ${grant.title}`);
           end.onclick = async () => {
             end.disabled = true;
             status.hidden = true;
             try {
               await grants.end(grant);
               await reload();
-            } catch (error) {
-              status.textContent = error.message;
+            } catch {
+              status.textContent = 'Stopping it could not be confirmed. Try again.';
               status.hidden = false;
               end.disabled = false;
             }
@@ -85,7 +85,7 @@ export function personAccount(label, person, signOut, grants) {
         }
       } catch {
         if (!host.isConnected || !host.open || read !== current) return;
-        status.textContent = 'Writing grants could not be checked. Reopen the account menu to try again.';
+        status.textContent = 'Who can post for you could not be checked. Reopen this menu to try again.';
         status.hidden = false;
       }
     };

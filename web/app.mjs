@@ -5024,7 +5024,7 @@ async function initialize() {
   }
   paintHeader(topic);
   operatorWriting($('topic-title').parentElement, {
-    api, bootstrap, topic,
+    api, bootstrap, topic, writerName: displayActor(bootstrap.actor),
     current: () => !retired && !shell.peopleFenced && topic?.id === topicId && !topic.archived &&
       !topicUnavailable && !outcomeReached && !authorityReviewPending(),
     refresh: () => run(() => freshness?.request({ refresh: true })),

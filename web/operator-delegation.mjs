@@ -29,7 +29,7 @@ export async function endOperatorGrant(api, bootstrap, grant) {
   }
 }
 
-export function operatorWriting(host, { api, bootstrap, topic, current, refresh }) {
+export function operatorWriting(host, { api, bootstrap, topic, writerName, current, refresh }) {
   host.querySelector('.operator-writing-button')?.remove();
   host.querySelector('.operator-writing')?.remove();
   if (!bootstrap.operator_delegation || topic.owner_id === bootstrap.actor || topic.archived) return;
@@ -45,7 +45,7 @@ export function operatorWriting(host, { api, bootstrap, topic, current, refresh 
     <p class="operator-writing-status" role="status"></p>
     <label>Message<textarea rows="5" name="words"></textarea></label>
     <div class="operator-writing-actions"><button type="button" class="operator-writing-close">Close</button>
-    <button type="submit" disabled>Send</button></div>
+    <button type="submit" class="primary" disabled>Send</button></div>
   </form>`;
   host.append(trigger, dialog);
 
@@ -60,7 +60,7 @@ export function operatorWriting(host, { api, bootstrap, topic, current, refresh 
     words.parentElement.hidden = !(grant?.present || posting);
     words.readOnly = Boolean(pending);
     words.required = grant?.present && !pending;
-    send.textContent = pending ? 'Retry the same action' : grant?.present ? 'Send' : 'Start writing for this person';
+    send.textContent = pending ? 'Retry the same action' : grant?.present ? 'Send' : `Start posting for ${grant?.principal_name ?? 'the outcome owner'}`;
     send.disabled = busy || !grant;
   }
 
@@ -87,7 +87,7 @@ export function operatorWriting(host, { api, bootstrap, topic, current, refresh 
       title.textContent = `Post for ${grant.principal_name}`;
       if (pending?.kind === 'message.post') words.value = pending.args.body;
       status.textContent = pending ? 'The original action is saved. Retry it to get its confirmation.' :
-        grant.present ? '' : `Start a grant to write for ${grant.principal_name} in this outcome.`;
+        grant.present ? '' : `Posts you send here show as “${writerName} for ${grant.principal_name}”. ${grant.principal_name} sees this in the account menu and can stop it.`;
     } catch (error) {
       grant = null;
       status.textContent = error.message;

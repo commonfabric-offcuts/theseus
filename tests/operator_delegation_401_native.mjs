@@ -40,9 +40,17 @@ try {
       const start = tony.getByRole('button', {name: 'Post for the outcome owner'});
       await start.click();
       const composer = tony.getByRole('dialog', {name: 'Post for Cynthia'});
-      await composer.getByRole('button', {name: 'Start writing for this person'}).click();
+      await composer.getByText('Posts you send here show as “Tony for Cynthia”. Cynthia sees this in the account menu and can stop it.').waitFor();
+      await capture(tony, width, 'start-posting');
+      await composer.getByRole('button', {name: 'Start posting for Cynthia'}).click();
       const body = `A new post written by Tony for Cynthia at ${width} pixels.`;
       await composer.getByRole('textbox', {name: 'Message'}).fill(body);
+      const send = composer.getByRole('button', {name: 'Send', exact: true});
+      assert.ok(await send.evaluate(el => el.classList.contains('primary')));
+      if (width === 1280) {
+        const emptySpace = await composer.evaluate(el => el.getBoundingClientRect().bottom - el.querySelector('form').getBoundingClientRect().bottom);
+        assert.ok(emptySpace < 24, `Desktop composer leaves ${emptySpace} pixels below the form`);
+      }
       await capture(tony, width, 'post');
       const attempts = [];
       if (width === 1280) {
@@ -101,9 +109,9 @@ try {
       await composer.getByRole('textbox', {name: 'Message'}).fill('This will be refused after the grant ends.');
       if (width === 390) await cynthia.locator('#rail-open').click();
       await cynthia.locator('.person-account summary').click();
-      await cynthia.getByText('Tony can write for you in Cynthia’s outcome', {exact: true}).waitFor();
+      await cynthia.getByText('Tony can post for you in Cynthia’s outcome', {exact: true}).waitFor();
       await capture(cynthia, width, 'account');
-      const end = cynthia.getByRole('button', {name: 'End writing grant in Cynthia’s outcome'});
+      const end = cynthia.getByRole('button', {name: 'Stop Tony posting for you in Cynthia’s outcome'});
       await end.click();
       await end.waitFor({state: 'hidden'});
       await composer.getByRole('button', {name: 'Send', exact: true}).click();

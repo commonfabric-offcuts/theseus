@@ -256,7 +256,8 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 @media(hover:none){.topic-title-pencil{display:none}.title-row h1.renamable{display:inline-block;min-height:2.75rem;max-width:100%}}
 .topic-title-pencil.outcome-title-pencil{opacity:1}
 .operator-writing-button { display: block; margin-top: .45rem; }
-.operator-writing { width: min(34rem, calc(100% - 2rem)); padding: 1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel); color: var(--ink); }
+.operator-writing { width: min(34rem, calc(100% - 2rem)); overflow: auto; padding: 1rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--panel); color: var(--ink); }
+@media(min-width:761px) { .operator-writing { height: fit-content; } }
 .operator-writing h2 { margin: 0 0 .75rem; }
 .operator-writing textarea { display: block; width: 100%; min-height: 7rem; margin: .3rem 0 .75rem; font: inherit; }
 .operator-writing-status:empty { display: none; }
