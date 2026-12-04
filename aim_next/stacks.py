@@ -37,8 +37,7 @@ change:
   Done only the owner's own 👍 or word gives (item 624). The topic's.
 - `aside` (stack.aside): the reader moved the dossier this message is the first
   message of below More, as far as a message (`through`), or brought it back
-  (none). Theirs alone. Stars and archive membership are independent; the
-  page places loaded starred dossiers at the top of Archive.
+  (none). Theirs alone. A topic keeps starred archives in Open dossiers.
 
 A personal row belongs to its reader (`owner` is their id); a shared row has the
 empty owner. An act's revision counts its rows for that message, kind and owner,
@@ -346,13 +345,12 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
     return {mid: cache[source_items, mid] for mid in requested if cache.get((source_items, mid)) is not None}
 
 
-def act_fields(db, actor, items, *, batch_roots=False):
+def act_fields(db, actor, items, *, batch_roots=False, context=None):
     """Add `acts` to every item of one page of a topic's messages."""
-    context = {}
+    context = {} if context is None else context
     ids = [item["id"] for item in items]
     if batch_roots:
-        context['roots'] = StackRoots(db, actor)
-        context['roots'].prefetch(ids)
+        context.setdefault('roots', StackRoots(db, actor)).prefetch(ids)
     found = current_acts(db, actor, ids, context=context)
     for item in items:
         item["acts"] = found.get(item["id"], dict(EMPTY))
@@ -708,6 +706,14 @@ def starred_in(db, actor, topic, roots):
     return found
 
 
+def topic_stars(db, actor, topic, context):
+    """Share one reader-specific star lookup per topic within a view."""
+    stars = context.setdefault("stars", {})
+    if topic not in stars:
+        stars[topic] = starred_in(db, actor, topic, context.setdefault("roots", StackRoots(db, actor)))
+    return stars[topic]
+
+
 def _seen_seq(db, actor, topic):
     """The newest sequence in the topic the reader can see: a whisper they are outside never moves it."""
     row = db.execute("SELECT m.seq FROM messages m INDEXED BY topic_messages WHERE m.topic_id=:topic AND " + VISIBLE +
@@ -744,7 +750,7 @@ def stack_positions(db, actor, items, *, context=None):
     place_revision, at_ms}, the most recently set first: before item 550 a stack was placed on the message heading it,
     a reply or a stack later joined into the dossier, and while the first message carries no place the page sorts the
     dossier by them, and Let new replies move it takes each away. The reader's starred messages (item 635), loaded or not,
-    light the title star and keep the dossier above More.
+    light the title star. A starred archive in a topic keeps its saved position in Open dossiers.
     """
     context = {} if context is None else context
     roots = context.setdefault('roots', StackRoots(db, actor))
@@ -757,7 +763,7 @@ def stack_positions(db, actor, items, *, context=None):
         if topic not in stars:
             if topic not in acts_at:
                 acts_at[topic] = _seen_acts(db, actor, topic)
-            stars[topic] = starred_in(db, actor, topic, roots)
+            stars[topic] = topic_stars(db, actor, topic, context)
             for row in _reader_places(db, actor, topic):
                 places.setdefault(roots.root(row["message_id"]), []).append(
                     {"message_id": row["message_id"], "placed": row["placed"], "place_revision": row["revision"], "at_ms": row["at_ms"]})
@@ -1134,7 +1140,7 @@ class Stacks:
     def _view_dossier_archive(self, db, actor, args):
         from .archive_projection import archive_page
         topic = self._topic(db, actor, args.get("topic_id"))
-        page = archive_page(db, actor, topic["id"], self.instance_id, args)
+        page = archive_page(db, actor, topic["id"], self.instance_id, args, keep_starred=topic["kind"] == "topic")
         if args.get("cursor") is None and self._actor_kind(db, actor) == "human":
             page["tag_folds"] = self._topic_tag_folds(db, actor, topic)
         return page

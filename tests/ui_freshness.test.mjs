@@ -315,6 +315,17 @@ test('message live frontier fills a burst beyond thirty without resetting older-
   v.messagesPage(messages([msg(38)], 38), { cursor: 40 }); assert.equal(v.olderCursor, 39); assert.equal(v.messages.has('m38'), false);
 });
 
+test('an act refresh reaches off-page dossiers when there are no loaded cards', async () => {
+  const { TopicViews } = await import('../web/topic-views.mjs');
+  let refreshed = 0;
+  const views = new TopicViews({ instanceId: 'i1', topicId: 't1', offPageActs: () => ++refreshed });
+  views.dossierPaging = {};
+  const read = () => assert.fail('no loaded cards need a message acts read');
+  assert.equal(await views.readActs(4, read, () => true), true);
+  await views.readActs(5, read, () => false);
+  assert.equal(refreshed, 1);
+});
+
 test('loaded Notebook key beyond twenty refreshes exactly, and racing More never downgrades revision', async () => {
   const { TopicViews } = await import('../web/topic-views.mjs');
   const v = new TopicViews({ instanceId: 'i1', topicId: 't1' });

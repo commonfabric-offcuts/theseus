@@ -183,9 +183,9 @@ export class OpenDossiers {
         // Keep the displayed extent and controls while replaying its pages.
         this.items = items;
         this.cursor = cursor;
-        this.listCount = answer.counts.open;
+        this.listCount = answer.counts.open_dossiers ?? answer.counts.open;
         if (this.moreRequest === request || cursor === null) this.moreRequest = null;
-        this.setCount(answer.counts.open, answer.commit_seq);
+        this.setCount(this.listCount, answer.commit_seq);
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
           focus.list.children[request.offset]?.firstElementChild?.focus();
