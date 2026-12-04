@@ -253,7 +253,7 @@ try {
   await closingTab.close();
   const freshReader = await context.newPage();
   await freshReader.goto(`${origin}/?topic=${topic}`);
-  await freshReader.getByText('A private fixture message.', { exact: true }).first().waitFor();
+  await freshReader.locator('#messages .message-card .md-block').filter({ hasText: /^A private fixture message\.$/ }).waitFor();
   await freshReader.close();
   await privateMessage.waitFor();
 
