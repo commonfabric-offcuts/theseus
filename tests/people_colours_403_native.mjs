@@ -7,15 +7,15 @@ import { pathToFileURL } from 'node:url';
 
 const { AIM_PLAYWRIGHT_CORE, AIM_CHROME_FOR_TESTING, AIM_PEOPLE_PREVIEWS } = process.env;
 const { chromium } = await import(pathToFileURL(resolve(AIM_PLAYWRIGHT_CORE, 'index.mjs')));
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--other-person', '--agent-colors'], {
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--other-person', '--agent-colors', '--freshness'], {
   env: { ...process.env, PYTHONPATH: process.cwd(), THESEUS_DELEGATED_ACTS: '1' }, stdio: ['pipe', 'pipe', 'inherit'],
 });
 const closed = once(fixture, 'exit');
 const lines = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
 let serial = 0;
-async function control(method) {
+async function control(method, args = {}) {
   const id = ++serial;
-  fixture.stdin.write(JSON.stringify({ method, id }) + '\n');
+  fixture.stdin.write(JSON.stringify({ method, id, ...args }) + '\n');
   const line = await lines.next();
   if (line.done) throw Error('The colour fixture stopped.');
   const result = JSON.parse(line.value);
@@ -26,7 +26,7 @@ async function control(method) {
 
 let browser;
 try {
-  const [{ origin }, { own, direct, delegated }] = [await control('ready'), await control('people_colours_403')];
+  const [{ origin, actor }, { own, direct, delegated }] = [await control('ready'), await control('people_colours_403')];
   browser = await chromium.launch({ executablePath: AIM_CHROME_FOR_TESTING });
   const laptop = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true, isMobile: true });
@@ -106,6 +106,26 @@ try {
   await laptop.goto(origin + '/?team=w1');
   await ready(laptop);
   await laptop.locator(`[data-team-actor="${personId}"] .team-identity-dot.agent-rose`).waitFor();
+
+  for (const [message_id, key] of [[delegated, 1], [direct, 2]]) {
+    const act = (kind, args) => control('stack_act', { kind, operation_id: `${kind}-${message_id}`, message_id, args, sender: actor });
+    assert.equal((await act('stack.place', { key })).status, 'committed');
+    assert.equal((await act('message.fold', { folded: true })).status, 'committed');
+  }
+  for (const [page, name] of [[laptop, '1280-light'], [phone, '390-dark']]) {
+    await page.goto(origin + '/?topic=t1');
+    await ready(page);
+    const byline = id => page.locator('.reply-stack[data-single=true]').locator(`.message-card[data-id="${id}"] .message-folded .folded-author`);
+    const foldedByline = byline(delegated);
+    await foldedByline.waitFor();
+    assert.match(await foldedByline.textContent(), /fable.*for fixture-other-person/i);
+    const fill = node => node.evaluate(el => getComputedStyle(el).backgroundColor);
+    const ordinary = await fill(byline(direct));
+    assert.notEqual(ordinary, 'rgba(0, 0, 0, 0)', 'the ordinary folded name keeps its tint');
+    assert.equal(await fill(foldedByline), 'rgba(0, 0, 0, 0)', 'the folded writer’s name stays plain');
+    assert.equal(await fill(foldedByline.locator('.delegated-for')), ordinary, 'the folded author pill wears the chosen tint');
+    await shot(page, `people-colours-${name}-folded`);
+  }
   process.stdout.write('PASS private people picker, reset, recolouring across tabs, author attribution, own card, Reader, outcome and Team\n');
 } finally {
   await browser?.close();
