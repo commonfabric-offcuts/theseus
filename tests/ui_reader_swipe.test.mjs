@@ -8,6 +8,7 @@ function setup(t) {
   t.after(() => { globalThis.window = previous; });
   const events = new Map(), calls = [];
   const doc = Object.assign(new EventTarget(), {
+    getSelection: () => window.getSelection(),
     defaultView: { innerHeight: 568, getComputedStyle: at => ({ overflowX: at.overflowX ?? 'visible' }) },
     addEventListener() { assert.fail('the wheel observer must outlive the page run'); },
   });
@@ -44,6 +45,37 @@ test('item 648: a right finger swipe and a natural trackpad swipe fold once, mom
   f.wheel(-40); f.wheel(-100); f.wheel(200);
   assert.deepEqual(f.calls, [f.r.source]);
   f.gap(); f.wheel(-100); assert.equal(f.calls.length, 2);
+});
+
+test('319 drag feedback tracks the threshold and closes once on release, cancellation, or wheel commit', t => {
+  const f = setup(t), feedback = [];
+  f.r.callbacks.starredFoldDrag = () => ({
+    move: (distance, ready) => feedback.push(['move', distance, ready]),
+    end: accepted => feedback.push(['end', accepted]),
+  });
+  const touchAt = x => ({ identifier: 1, clientX: x, clientY: 50 });
+  const start = () => f.fire('touchstart', { touches: [touchAt(20)] });
+  const move = x => f.fire('touchmove', { touches: [touchAt(x)] });
+  const release = x => f.fire('touchend', { changedTouches: [touchAt(x)] });
+
+  start(); move(75); release(75);
+  assert.deepEqual(feedback.splice(0), [['move', 55, false], ['end', false]]);
+  assert.equal(f.calls.length, 0);
+  start(); move(100);
+  assert.equal(f.calls.length, 0);
+  release(100);
+  assert.deepEqual(feedback.splice(0), [['move', 80, true], ['end', true]]);
+  assert.equal(f.calls.length, 1);
+
+  start(); move(65); f.fire('touchcancel'); release(120);
+  assert.deepEqual(feedback.splice(0), [['move', 45, false], ['end', false]]);
+  start(); move(65);
+  f.fire('touchmove', { touches: [{ ...touchAt(65), clientY: 100 }] });
+  move(100); release(100);
+  assert.deepEqual(feedback.splice(0), [['move', 45, false], ['end', false]], 'vertical motion ends the existing resistance');
+  f.wheel(-42); f.wheel(-38); f.wheel(-90); f.gap(); f.wheel(8, 30);
+  assert.deepEqual(feedback, [['move', 42, false], ['move', 80, true], ['end', true]]);
+  assert.equal(f.calls.length, 3);
 });
 
 test('215 a consumed wheel stream crosses the rail and keeps the existing 250 ms boundary', t => {
