@@ -51,6 +51,13 @@ export async function healthChecks({ check, page, until, control, view, facts, s
           await p.evaluate(`document.querySelector('details[data-key="owner-signal"]').open = true`);
           const opened = line(await readPage(p), 'owner-signal');
           assert.match(opened.details.join(' '), /up to an hour.*everything it said is on the board/);
+          await p.evaluate(`(() => {
+            document.querySelector('details[data-key="owner-signal"]').open = false;
+            document.querySelector('details[data-key="owner-signal:fixture-signal-person"]').open = true;
+            return true;
+          })()`);
+          const otherOpened = line(await readPage(p), 'owner-signal:fixture-signal-person');
+          assert.match(otherOpened.details.join(' '), /reaches Cynthia twice\. If it isn't on Cynthia's phone/);
           assert.equal(await p.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true);
           await shot(p, name);
         }

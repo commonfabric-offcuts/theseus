@@ -17,7 +17,9 @@ const WRITE_CATEGORY = Object.freeze({ command: 'Core command', read_exposure: '
 const lockDuration = value => value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${value} ms`;
 const readsTurnedAway = n => plural(n, 'read turned away', 'reads turned away');
 const SIGNAL_RETRY = 'Signal refused it. It tries again by itself, waiting longer each time, up to an hour.';
-const SIGNAL_UNCONFIRMED = "Signal didn't say whether it arrived, so it isn't sent again, in case you'd get it twice. If it's not on your phone, everything it said is on the board.";
+const signalUnconfirmed = name =>
+  `Signal didn't say whether it arrived, so it isn't sent again, in case it reaches ${name} twice. ` +
+  `If it isn't on ${name}'s phone, everything it said is on the board.`;
 // Agents whose failures began this close together began failing for one reason.
 const TOGETHER_MS = 2 * 60 * 1000;
 
@@ -195,7 +197,7 @@ export function healthLines(answer, { now, feed } = {}) {
     if (!summary) continue;
     const details = [];
     if (signal.retrying) details.push(SIGNAL_RETRY);
-    if (signal.unconfirmed) details.push(SIGNAL_UNCONFIRMED);
+    if (signal.unconfirmed) details.push(signalUnconfirmed(signal.name));
     const key = signal.recipient === 'tony' ? 'owner-signal' : `owner-signal:${signal.recipient}`;
     lines.push({ group: 'Theseus', key, label: `Signal to ${signal.name}`,
       summary, details, bad: Boolean(signal.retrying) && (answer.red ?? []).includes('owner_signal') });

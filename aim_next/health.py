@@ -1066,8 +1066,8 @@ def report_lines(answer, at):
         if person.get("retrying"):
             lines.append("  Signal refused it. It tries again by itself, waiting longer each time, up to an hour.")
         if person.get("unconfirmed"):
-            lines.append("  Signal didn't say whether it arrived, so it isn't sent again, in case you'd get it twice. "
-                         "If it's not on your phone, everything it said is on the board.")
+            lines.append(f"  Signal didn't say whether it arrived, so it isn't sent again, in case it reaches {person['name']} twice. "
+                         f"If it isn't on {person['name']}'s phone, everything it said is on the board.")
     prior = runner.get("prior")
     if prior:
         ended = when(prior.get("ended_ms"), "at")

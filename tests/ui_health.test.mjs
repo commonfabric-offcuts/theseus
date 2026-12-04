@@ -77,6 +77,7 @@ test('Signal counts and retry alerts stay with their own recipients', () => {
     ['Signal to Tony', '1 waiting to send', false],
     ['Signal to Cynthia', '2 will try again · 1 may not have arrived', true],
   ]);
+  assert.match(rows[1].details[1], /reaches Cynthia twice\. If it isn't on Cynthia's phone/);
 });
 
 test('the runner is a problem when Core says it is red, not by its state alone', () => {

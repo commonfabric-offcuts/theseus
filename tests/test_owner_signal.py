@@ -269,6 +269,8 @@ class OwnerSignalCase(ReaderCase):
                 self.assertNotIn("owner_signal", health["red"])
                 lines = report_lines(health, str)
                 self.assertIn("Signal to Tony: 1 may not have arrived", lines)
+                self.assertIn("  Signal didn't say whether it arrived, so it isn't sent again, in case it reaches Tony twice. "
+                              "If it isn't on Tony's phone, everything it said is on the board.", lines)
                 self.assertFalse(any(line.startswith("  - Signal to Tony") for line in lines))
                 self.assertEqual(self.claim(guard, token)["status"], "idle")
 
