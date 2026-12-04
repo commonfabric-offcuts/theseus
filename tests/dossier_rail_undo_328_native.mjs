@@ -68,14 +68,16 @@ try {
     assert.equal(undoTrash.receipt.status, 'committed');
     assert.equal(undoTrash.request.target.operation_id, removed.request.operation_id);
     await notice.getByText('Took “Creek crossing” out of Trash', { exact: true }).waitFor();
-    await page.screenshot({ path: join(out, `${width}-${colorScheme}-trash-undo.png`) });
     await row(creek).waitFor();
+    await rail.getByText('Loading archives…', { exact: true }).waitFor({ state: 'hidden' });
+    await page.screenshot({ path: join(out, `${width}-${colorScheme}-trash-undo.png`) });
     const undoArchive = await after('stack.batch_undo', railUndo);
     assert.equal(undoArchive.receipt.status, 'committed');
     assert.equal(undoArchive.request.target.operation_id, filed.request.operation_id);
     await notice.getByText('Brought back “North trail”', { exact: true }).waitFor();
-    await page.screenshot({ path: join(out, `${width}-${colorScheme}-archive-undo.png`) });
     await row(trail).waitFor();
+    await rail.getByText('Loading archives…', { exact: true }).waitFor({ state: 'hidden' });
+    await page.screenshot({ path: join(out, `${width}-${colorScheme}-archive-undo.png`) });
 
     await row(creek).click({ modifiers: ['Shift'] });
     await row(trail).click({ modifiers: ['Meta'] });
