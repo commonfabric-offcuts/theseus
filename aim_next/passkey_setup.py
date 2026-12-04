@@ -103,26 +103,31 @@ def _challenge(db, ident, link_id, origin, rp_id, now):
     return row["challenge"]
 
 
+def issue_setup_link(db, person_id, issuer_id, origin):
+    configured_rp(origin)
+    ident = secrets.token_urlsafe(18)
+    secret = secrets.token_bytes(32)
+    expires = _now_ms() + SETUP_LINK_AGE
+    db.execute("INSERT INTO person_setup_links(id,secret_digest,person_id,created_by,expires_ms) VALUES (?,?,?,?,?)",
+               (ident, hashlib.sha256(secret).digest(), person_id, issuer_id, expires))
+    return {"setup_url": f"{origin}/setup#{ident}.{encoded(secret)}", "expires_ms": expires}
+
+
 class PasskeySetup:
     def make_passkey_setup_link(self, person_id, issuer_id, origin):
         """Operator-only issuance, with the secret returned to the local terminal once."""
         _identifier(person_id, "person_id")
         configured_rp(origin)
-        ident = secrets.token_urlsafe(18)
-        secret = secrets.token_bytes(32)
-        digest = hashlib.sha256(secret).digest()
         receipt = {}
 
         def issue(db):
             if self._actor(db, issuer_id)["kind"] != "human" or self._actor(db, person_id)["kind"] != "human":
                 raise Refusal("PASSKEY_PERSON_REQUIRED", "Setup links are for people")
-            receipt["expires_ms"] = _now_ms() + SETUP_LINK_AGE
-            db.execute("INSERT INTO person_setup_links(id,secret_digest,person_id,created_by,expires_ms) VALUES (?,?,?,?,?)",
-                       (ident, digest, person_id, issuer_id, receipt["expires_ms"]))
+            receipt.update(issue_setup_link(db, person_id, issuer_id, origin))
             return True
 
         self._operator_write(issue, "issued", "setup link")
-        return {"setup_url": f"{origin}/setup#{ident}.{encoded(secret)}", **receipt}
+        return receipt
 
     def inspect_passkey_setup(self, token):
         ident, digest = _link_token(token)
