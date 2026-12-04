@@ -1532,21 +1532,20 @@ export class StackFeed {
     const title = kept ? this.dossierName(root) || messagePreview(item) || 'Dossier' : '';
     let keptConfirmed = false;
     const undo = undoable && kept ? this.remember(restore, { kind: 'kept-dossier', ready: () => keptConfirmed }) : null;
+    const callbacks = { quiet: true, ...(committed && { committed }) };
+    if (undo) callbacks.recorded = result => {
+      if (result.changed === true && !this.gone) {
+        keptConfirmed = true;
+        this.keptArchive(title, undo);
+      } else undo.discard();
+    };
+    if (kept) callbacks.refused = () => {
+      undo?.discard();
+      if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
+        focused.focus({ preventScroll: true });
+    };
     this.act('stack.aside', item, { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
-      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) }, [], { quiet: true,
-      committed,
-      recorded: undo ? result => {
-        if (result.changed === true && !this.gone) {
-          keptConfirmed = true;
-          this.keptArchive(title, undo);
-        } else undo.discard();
-      } : null,
-      refused: () => {
-        undo?.discard();
-        if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
-          focused.focus({ preventScroll: true });
-      },
-    });
+      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) }, [], callbacks);
     if (undoable && !kept) this.remember(restore);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange());
