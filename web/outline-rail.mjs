@@ -49,7 +49,7 @@ import { Superseded } from './in-place-navigation.mjs';
 import { readFailure } from './freshness.mjs';
 import { reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { KEY_WORDS, MESSAGE_KEY_WORDS, keyAction } from './pane-keys.mjs';
+import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from './pane-keys.mjs';
 import { book, scopeOf, arrangeItems, moved, movedWords, orderOf } from './outline-order.mjs';
 import { panes } from './panes.mjs';
 import { presses, questionTarget } from './waiting-questions.mjs';
@@ -235,8 +235,13 @@ export class OutlineRail {
     key.setAttribute('aria-hidden', 'true');
     // The keys, in plain words, under the outline (pane-keys.mjs).
     const keys = element(doc, 'details', { className: 'ol-keys muted', id: 'outline-keys' }, element(doc, 'summary', { textContent: 'Keys' }),
-      ...[KEY_WORDS, MESSAGE_KEY_WORDS].flatMap((rows, at) => [...(at ? [element(doc, 'p', { className: 'ol-keys-part', textContent: 'In the messages' })] : []),
-        element(doc, 'dl', {}, ...rows.flatMap(([keys, words]) => [element(doc, 'dt', { textContent: keys }), element(doc, 'dd', { textContent: words })]))]));
+      ...[[null, KEY_WORDS], ['In the messages', MESSAGE_KEY_WORDS], ['In Open dossiers', DOSSIER_RAIL_KEY_WORDS]]
+        .flatMap(([title, rows]) => [
+          ...(title ? [element(doc, 'p', { className: 'ol-keys-part', textContent: title })] : []),
+          element(doc, 'dl', {}, ...rows.flatMap(([keys, words]) => [
+            element(doc, 'dt', { textContent: keys }), element(doc, 'dd', { textContent: words }),
+          ])),
+        ]));
     this.host.replaceChildren(sums, heading, this.list, this.empty, this.message, this.retry, this.more, key, keys);
     this.host.hidden = true;
   }
