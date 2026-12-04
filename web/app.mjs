@@ -5760,6 +5760,7 @@ async function initialize() {
     readingNavigation: () => releaseTopArrivals(),
     // The rail's Starred takes a star off (stack-feed.mjs); its Notebook section starts the topic's pages and the outcome's.
     unstar: star => stackFeed?.unstar(star), undoFeed: () => stackFeed?.undo(),
+    moveRailDossier: (root, way, neighbors) => stackFeed?.moveFromRail(root, way, neighbors),
     undoRailDossier: report => {
       const undone = stackFeed?.undoRailDossier(report);
       if (undone) openDossiers?.dismissUndo();

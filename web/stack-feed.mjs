@@ -963,18 +963,83 @@ export class StackFeed {
   sideOf(found) {
     return sideOf(this.state.stacks, found.index, shownView(this.state));
   }
-  move(entry, way) {
+  moveFromRail(root, way, neighbors) {
+    const entry = this.entryFor(root), found = entry && stackOf(this.list, entry);
+    const position = found && positionOf(found.stack);
+    if (!position || position.root_id !== root || position.below || !drawn(this.list, root)) return false;
+    const side = this.sideOf(found), step = way === 'up' ? -1 : 1;
+    // Both the adjacent dossier and the next position bound the existing
+    // move. A gap in the loaded feed cannot stand in for a rail neighbor.
+    if (neighbors.some((id, index) => {
+      const stack = side.stacks[side.index + (index + 1) * step];
+      return (stack ? positionOf(stack)?.root_id : null) !== id;
+    })) return false;
+    this.move(entry, way, { rail: true });
+    return true;
+  }
+
+  move(entry, way, { rail = false } = {}) {
     const found = stackOf(this.list, entry);
     if (!found) return;
     const side = this.sideOf(found), changes = moveOf(side.stacks, side.index, way);
     if (!changes) { this.say(way === 'up' ? 'Already at the top' : 'Already at the bottom'); return; }
     const heads = changes.map(change => this.placeOn(side.stacks.find(stack => stack.id === change.id)));
     const before = changes.map(change => { const stack = side.stacks.find(each => each.id === change.id); return stack.orderKey ?? stack.placed; });
+    if (rail) {
+      this.placeFromRail(changes, heads, before, way);
+      this.arrange();
+      return;
+    }
     changes.forEach((change, index) => this.act('stack.place', heads[index], { key: change.key }));
-    this.remember(() => { heads.forEach((item, index) => this.act('stack.place', item, { key: before[index] })); this.arrange(); this.focusOn(entry.dataset.id); });
-    this.arrange(); this.focusOn(entry.dataset.id);
+    this.remember(() => {
+      heads.forEach((item, index) => this.act('stack.place', item, { key: before[index] }));
+      this.arrange();
+      this.focusOn(entry.dataset.id);
+    });
+    this.arrange();
+    this.focusOn(entry.dataset.id);
     this.say(`Moved ${way}, placed here by you`);
   }
+
+  // The same writes as a move in the feed. A rail Undo only reverses the
+  // writes Core recorded, using each receipt's revision as its fence.
+  async placeFromRail(changes, heads, before, way) {
+    const planned = changes.map(({ key }, index) => ({
+      item: { ...heads[index], acts: { ...heads[index].acts } }, key, previous: before[index],
+    }));
+    const inverses = [];
+    let settled = false;
+    const restore = async () => {
+      try {
+        // A stale reversal of the picked dossier must leave its neighbor where it is.
+        for (const { item, key } of inverses) await this.confirmedAct('stack.place', item, { key });
+        if (!this.gone) this.say('Put back');
+      } catch (error) {
+        if (!this.gone && !(error instanceof ActFailure)) this.status(error);
+      }
+    };
+    const undo = this.remember(() => {
+      restore();
+      return false;
+    }, { ready: () => settled });
+    try {
+      // A refused first write does not send the neighbor's leg of a swap.
+      for (const { item, key, previous } of planned) {
+        await this.confirmedAct('stack.place', item, { key }, result => {
+          if (result.changed) inverses.push({
+            item: { ...item, acts: { ...item.acts, place_revision: result.place_revision } }, key: previous,
+          });
+        });
+      }
+      if (!this.gone && inverses.length) this.say(`Moved ${way}, placed here by you`);
+    } catch (error) {
+      if (!this.gone && !(error instanceof ActFailure)) this.status(error);
+    } finally {
+      settled = true;
+      if (!inverses.length) undo.discard();
+    }
+  }
+
   // A place is the dossier's, as its name is (item 550): it goes on its first
   // message, loaded or not, fenced on the place Core holds there, so loading
   // more of the dossier keeps it. A page whose Core sends no positions places
