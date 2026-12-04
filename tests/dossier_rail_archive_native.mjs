@@ -64,7 +64,7 @@ try {
         calls.push(request.postDataJSON());
     });
     const refused = Promise.withResolvers(), refuseNow = Promise.withResolvers();
-    let attempt = 0;
+    let attempt = 0, lateReply;
     await page.route('**/api/command', async route => {
       const request = route.request().postDataJSON();
       if (request?.kind !== 'stack.batch' || request.args?.act !== 'stack.aside') return route.continue();
@@ -80,6 +80,13 @@ try {
         const received = await route.fetch();
         assert.equal((await received.json()).status, 'committed');
         return route.abort('connectionreset');
+      }
+      if (attempt === 4) {
+        const reply = await control({ method: 'agent_message', topic_id, sender: agent,
+          operation_id: topic_id + '-late-reply', reply_to: root.message_id,
+          reply_without_quote: 'A reply arriving after the Archive selection read.', body: 'A late field report.' });
+        assert.equal(reply.status, 'committed', JSON.stringify(reply));
+        lateReply = reply.result;
       }
       return route.continue();
     });
@@ -151,6 +158,14 @@ try {
     assert.equal(undoes.length, 1);
     assert.equal(undoes[0].target.operation_id, writes[2].operation_id);
     assert.equal((await position()).below, false);
+    await setTimeout(310);
+    await swipe(page, row, phone);
+    await undo.waitFor();
+    assert.ok(lateReply.seq > root.seq);
+    const afterLateReply = await position();
+    assert.equal(afterLateReply.through, root.seq, 'Archive keeps the boundary the reader observed');
+    assert.equal(afterLateReply.below, false, 'an unread later reply keeps the dossier above More');
+    await row.waitFor();
     assert.deepEqual(errors, []);
     await page.close();
   }

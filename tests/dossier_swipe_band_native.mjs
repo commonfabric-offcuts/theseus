@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium'] = process.argv.slice(2);
@@ -52,6 +53,15 @@ try {
     const band = popup.locator('.dossier-swipe-band');
     const wheel = deltaX => row.dispatchEvent('wheel', { deltaX, bubbles: true, cancelable: true });
     await row.focus();
+    await wheel(-104);
+    await band.waitFor();
+    assert.equal(await band.getAttribute('data-ready'), '');
+    await page.keyboard.press('Escape');
+    await band.waitFor({ state: 'detached' });
+    assert.equal(await popup.isVisible(), true, 'Escape cancels the caught swipe without closing the list');
+    assert.equal(await row.isVisible(), true, 'a canceled swipe does not fold the row');
+    assert.equal(await row.evaluate(node => node.style.translate), '', 'the canceled preview returns to rest');
+    await setTimeout(260);
     await wheel(-64);
     await band.waitFor();
     assert.equal(await band.getAttribute('data-ready'), null);
@@ -71,12 +81,41 @@ try {
     const heading = popup.getByRole('heading', { name: 'Open dossiers' });
     await heading.focus();
     await popup.locator('.open-dossiers-list').evaluate(box => box.restoreAfterRefusal());
+    await row.waitFor();
     assert.equal(await heading.evaluate(node => node.ownerDocument.activeElement === node), true,
       'refusal leaves new focus alone');
+
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const lateReturn = await row.evaluate(async node => {
+      const { dossierSwipeBand } = await import('/dossier-swipe-band.mjs');
+      const browserAnimate = node.animate;
+      let finishReturn, cancelled = false;
+      const finished = new Promise(resolve => { finishReturn = resolve; });
+      node.animate = () => ({ finished, cancel() { cancelled = true; } });
+      try {
+        const oldBand = dossierSwipeBand(node);
+        oldBand.move(64, false);
+        oldBand.end(false);
+        const nextBand = dossierSwipeBand(node);
+        nextBand.move(104, true);
+        finishReturn();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const bands = node.parentElement.querySelectorAll('.dossier-swipe-band');
+        const state = { cancelled, count: bands.length, ready: bands[0]?.hasAttribute('data-ready'),
+          translate: node.style.translate };
+        nextBand.end(true);
+        return state;
+      } finally {
+        node.animate = browserAnimate;
+      }
+    });
+    assert.deepEqual(lateReturn, { cancelled: true, count: 1, ready: true, translate: '104px' },
+      'a superseded return completing late cannot clear the new band');
+    assert.equal(await band.count(), 0);
     assert.deepEqual(errors, []);
     await page.close();
   }
-  console.log('Archive band threshold, plain fold, and refusal focus passed.');
+  console.log('Archive band threshold, cancellation, late return, plain fold, and refusal focus passed.');
 } finally {
   await browser?.close();
   fixture.stdin.end();
