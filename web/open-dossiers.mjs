@@ -322,24 +322,25 @@ export class OpenDossiers {
       const id = projection.root_id, focus = this.doc.activeElement, epoch = this.epoch;
       const alive = () => this.epoch === epoch && this.readCurrent();
       const current = () => alive() && row.isConnected;
+      let foldState;
       const fold = () => {
         const rows = [this.popList, this.rail?.list].map(list => list?.rows.get(id)?.button).filter(Boolean);
         const restores = rows.map(button => foldDossierRow(button, focus));
-        this.archiveFolds.set(id, { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) });
+        foldState = { restore: restoreFocus => restores.forEach(restore => restore(restoreFocus)) };
+        this.archiveFolds.set(id, foldState);
       };
       const restoreRefused = () => {
-        const held = this.archiveFolds.get(id);
+        if (!foldState || this.archiveFolds.get(id) !== foldState) return;
         this.archiveFolds.delete(id);
-        held?.restore(true);
-        if (held && alive()) this.paint();
+        foldState.restore(true);
+        if (alive()) this.paint();
       };
       this.archiveRow(id, {
         alive, current, fold,
         refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
         committed: undo => {
           if (!alive()) return;
-          const held = this.archiveFolds.get(id);
-          if (held) held.settled = true;
+          if (foldState && this.archiveFolds.get(id) === foldState) foldState.settled = true;
           this.invalidate();
           this.showUndo(`Archived “${projection.title}”`, undo);
         },
