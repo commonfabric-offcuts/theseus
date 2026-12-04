@@ -388,7 +388,7 @@ team in `items`, ordered by actor ID. The existing outcome access rule and
 128-member limit apply. Choose “Team page ›” beside the outcome's team chips,
 or open Team in Health and choose an active outcome you can
 read. The page at `?team=WORKSPACE_ID` reads the roster only while open.
-Everyone, Hosted and On Tony's Mac filter that snapshot in place. Hosted
+The Everyone, Hosted and On Tony's Mac filters work on that snapshot. Hosted
 includes pending and ended hosted seats, whose kind is kept by Core.
 The snapshot includes the outcome title, owner and
 coordinator IDs, and the hosted seat limit with the number of in-use
@@ -658,8 +658,9 @@ the people they addressed. The host checks the selected holder again
 before starting a claimed wake. The quiet period uses the selected
 agent's latest hosted turn even if the outcome changed coordinators.
 
-The owner Signal is addressed to the reserved human Tony identity. Agent
-role assignments leave that recipient fixed.
+Signal notices go to the person addressed by a committed Ask or explicit
+wait, using that recipient’s configured sender. The legacy sender is for
+`tony`. Agent role assignments leave those recipient settings in place.
 
 ## Acting for a person
 
