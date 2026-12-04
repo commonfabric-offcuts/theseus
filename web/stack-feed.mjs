@@ -22,7 +22,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, renameInput, shownSelected, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, dossierOf } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey } from './panes.mjs';
@@ -188,11 +188,12 @@ export class StackFeed {
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
     earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
-    keepArchivedStarred = false, unsent = () => false, doc = document }) {
+    keepArchivedStarred = false, unsent = () => false, keptArchive = () => {}, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
+    this.keptArchive = keptArchive;
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
@@ -403,6 +404,22 @@ export class StackFeed {
       this.list.focus({ preventScroll: true });
     }
   }
+  focusAfterKeep(root) {
+    const stacks = this.state.stacks;
+    const at = stacks.findIndex(stack => dossierOf(stack) === root);
+    const order = [...stacks.slice(at + 1), ...stacks.slice(0, Math.max(0, at)).reverse()]
+      .filter(stack => dossierOf(stack) !== root).map(stack => stack.id);
+    return () => {
+      if (this.gone) return;
+      const shown = new Set(shownStacks(this.state).filter(stack => !this.state.below.has(stack.id)).map(stack => stack.id));
+      const next = order.find(id => shown.has(id));
+      if (next) this.focusOn(next);
+      else {
+        this.list.tabIndex = -1;
+        this.list.focus({ preventScroll: true });
+      }
+    };
+  }
   // A read-only paint must not hide an admission/retirement or current key,
   // place, join or head change. Current records and renderer preflight decide.
   updateReading(ids) {
@@ -515,7 +532,12 @@ export class StackFeed {
     const entry = { undo, ready, kind };
     this.undos.push(entry);
     if (this.undos.length > 50) this.undos.shift();
-    return () => this.undo(null, entry);
+    const take = () => this.undo(null, entry);
+    take.discard = () => {
+      const index = this.undos.indexOf(entry);
+      if (index >= 0) this.undos.splice(index, 1);
+    };
+    return take;
   }
   async onceKeptDossier(root, action) {
     this.keptActs ??= new Set();
@@ -1486,10 +1508,14 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
-  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null } = {}) {
+  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
+    const kept = below && this.keepArchivedStarred && this.state.starred.has(root);
+    const moveFocus = kept && focus ? this.focusAfterKeep(root) : null;
+    const focused = moveFocus ? this.doc.activeElement : null;
+    let displaced = null;
     // Below More through the newest message of the dossier the page has seen.
     const through = restoreThrough !== undefined ? restoreThrough : below ? this.observedThrough(root, position.at.messages) : null;
     // The person's own move here ends what a link drew where it sits at once,
@@ -1497,21 +1523,46 @@ export class StackFeed {
     // same through keeps its revision, so drawnBelow's place would hold).
     for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
     // The archive shelf's flight: a copy of the dossier as it sits now, before it moves.
-    const flight = below ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
+    const flight = below && !kept ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
     // Brought back from the shelf: where its replica sits now, for the flight back up.
     const from = !below ? this.shelf?.replicaRect(stack.id) ?? null : null;
     if (below) this.shelf?.putAway(stack.id); else this.shelf?.broughtBack(stack.id);
-    this.act('stack.aside', item, { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
-      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) }, [], { quiet: true, ...(committed && { committed }) });
-    if (undoable) this.remember(at => this.setAside(stack, position.through !== null, { undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at }));
-    closeUp(this.list, () => this.arrange());
+    let keptRevision;
+    const restore = at => this.setAside(stack, position.through !== null,
+      { undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: keptRevision });
+    const title = kept ? this.dossierName(root) || messagePreview(item) || 'Dossier' : '';
+    const undo = undoable && kept
+      ? this.remember(restore, { kind: 'kept-dossier', ready: () => keptRevision !== undefined }) : null;
+    const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
+      ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };
+    const callbacks = { quiet: true };
+    if (committed) callbacks.committed = committed;
+    if (undoRevision !== undefined) callbacks.envelope = stackActEnvelope({
+      instanceId: this.instanceId, authority: this.authority(), kind: 'stack.aside',
+      item: { id: root, acts: { aside_revision: undoRevision } }, args,
+    });
+    if (undo) callbacks.recorded = result => {
+      if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
+        keptRevision = result.aside_revision;
+        this.keptArchive(title, undo);
+      } else undo.discard();
+    };
+    if (kept) callbacks.refused = () => {
+      undo?.discard();
+      if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced)
+        focused.focus({ preventScroll: true });
+    };
+    this.act('stack.aside', item, args, [], callbacks);
+    if (undoable && !kept) this.remember(restore);
+    if (kept) this.arrange();
+    else closeUp(this.list, () => this.arrange());
     // Focus goes to More where the page's one view draws it (Only new does
     // not); there the dossier keeps it, on the first message the view draws.
     if (focus) {
       // Archived, it is on the shelf: the focus goes with it to its replica.
       const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
       if (shelved?.isConnected && shelved.getClientRects().length) shelved.focus({ preventScroll: true });
-      else if (below && this.keepArchivedStarred && this.state.starred.has(root)) this.focusAfterRemoval(stack.head.seq);
+      else if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });
       else this.focusOn(stack.id);
     }
