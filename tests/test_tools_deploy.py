@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import io
+import ast
 import json
 import os
 from pathlib import Path
@@ -813,6 +814,47 @@ class FullDeploy(Restarting):
                          (200, True, True, 0))
         self.assertIn(self.nonce, verify["bootstrap_head"])
         self.assertEqual(opened, ["http://127.0.0.1:%d/api/bootstrap" % self.port, "http://127.0.0.1:%d/" % self.port])
+
+    def test_a_verified_deploy_records_retention_after_the_release_branch_step(self):
+        self.config = self.config._replace(release_branch='release/fixture')
+        host = FakeHost(self.config)
+        backups = self.config.instance / 'backups'
+        backups.mkdir()
+        from test_backup_retention import bundle
+
+        old = bundle(backups, 'pre-deploy-20000101T120000')
+        prior = bundle(backups, 'pre-deploy-20000101T120100')
+
+        def run(argv, **kwargs):
+            if '-c' in argv and 'from aim_next import recovery' in argv[-1]:
+                tree = ast.parse(argv[-1])
+                backup_call = next(node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                                   and isinstance(node.func, ast.Attribute) and node.func.attr == 'backup')
+                destination = next(argument.value for argument in backup_call.keywords if argument.arg == 'bundle_path')
+                fresh = Path(ast.literal_eval(destination))
+                bundle(fresh.parent, fresh.name)
+                self.assertIn("recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])", argv[-1])
+            if argv[:1] == ['git']:
+                if 'ls-remote' in argv:
+                    return subprocess.CompletedProcess(argv, 0, SHA + '\trefs/heads/release/fixture\n', '')
+                if 'fetch' in argv or 'push' in argv:
+                    return subprocess.CompletedProcess(argv, 0, '', '')
+            return host(argv, **kwargs)
+
+        publish = deploy.publish_release_branch
+
+        def publish_while_old_bundle_is_present(*args):
+            self.assertTrue(old.is_dir())
+            return publish(*args)
+
+        with mock.patch.object(deploy, 'publish_release_branch', publish_while_old_bundle_is_present):
+            self.run_deploy(run)
+        self.assertTrue(json.loads((self.evidence / '12-release-branch.json').read_text())['success'])
+        receipt = json.loads((self.evidence / '13-backup-retention.json').read_text())
+        self.assertEqual(receipt['removed'], [old.name])
+        self.assertEqual(len(receipt['kept']), 2)
+        self.assertTrue(prior.is_dir())
+        self.assertFalse(old.exists())
 
     def test_a_server_that_does_not_report_ready_stops_the_deploy_before_the_runner_starts(self):
         self.stubs(status="starting")

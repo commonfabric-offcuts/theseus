@@ -50,6 +50,7 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
+from tools import backup_retention
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
@@ -1076,12 +1077,15 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
 
     # 3. A fresh backup with the code that wrote the database.
     backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
+    verify_backup = ("recovery.inspect(r['bundle_path'], expected_digest=r['bundle_digest'])\n"
+                     if planned is not None and config.release_branch else "")
     probe = run([config.python, "-I", "-B", "-c", (
         "import sys,json; sys.path.insert(0, %r)\n"
         "from aim_next.profile import load_profile\nfrom aim_next import recovery\n"
         "p = load_profile(%r)\n"
         "r = recovery.backup(str(p.db_path), p.instance_id, expected_binding=p.binding, bundle_path=%r)\n"
-        "print(json.dumps(r, default=str))") % (str(config.live), str(config.server_profile), str(backup_dir))])
+        "%s"
+        "print(json.dumps(r, default=str))") % (str(config.live), str(config.server_profile), str(backup_dir), verify_backup)])
     record(evidence, "04-backup", {"path": str(backup_dir), "exit": probe.returncode, "stdout": probe.stdout, "stderr": probe.stderr})
     require(probe.returncode == 0, "the backup failed")
     if keep_host:
@@ -1182,6 +1186,26 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
     # 9. Publish only a verified, recorded NEW release; a restart never moves the remote branch.
     if planned is not None:
         publish_release_branch(config, sha, evidence)
+        if config.release_branch:
+            keep_deploy_backups(config, backup_dir, train, evidence)
+
+
+def keep_deploy_backups(config, fresh, train, evidence):
+    work = None
+    if train is not None:
+        landing = Path(train).resolve().parent
+        if backup_retention.LANDING_NAME.fullmatch(landing.name):
+            work = landing.parent
+    try:
+        settings = os.environ.get('THESEUS_LANDING_CONFIG')
+        if work is None and settings:
+            landing = json.loads(Path(settings).read_text())
+            if Path(landing['instance']).resolve() == config.instance.resolve():
+                work = Path(landing['work']).resolve()
+        result = backup_retention.prune(fresh.parent, fresh, work)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        result = {'removed': [], 'reason': str(error)}
+    record(evidence, '13-backup-retention', result)
 
 
 def publish_release_branch(config, sha, evidence):

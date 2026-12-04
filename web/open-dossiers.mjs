@@ -271,7 +271,7 @@ export class OpenDossiers {
 
   makeRow(id, rail) {
     const item = element(this.doc, 'li');
-    const controls = makeDossierListRow(this.doc, 'button');
+    const controls = makeDossierListRow(this.doc, 'button', { folder: rail });
     controls.button.type = 'button';
     controls.button.dataset.openDossier = id;
     if (rail) {

@@ -1,12 +1,18 @@
+import { glyph } from './glyphs.mjs';
+
 function element(doc, tag, className) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
   return node;
 }
 
-export function makeDossierListRow(doc, tag) {
+export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   const button = element(doc, tag, 'open-dossier-row');
   const mark = element(doc, 'span', 'open-dossier-mark');
+  if (folder) {
+    mark.classList.add('open-dossier-folder');
+    mark.append(glyph('dossier', doc, 14));
+  }
   const words = element(doc, 'span', 'open-dossier-words');
   const title = element(doc, 'span', 'open-dossier-title');
   const detail = element(doc, 'small', 'open-dossier-detail');
@@ -14,11 +20,11 @@ export function makeDossierListRow(doc, tag) {
   for (const decoration of [mark, detail, unread]) decoration.setAttribute('aria-hidden', 'true');
   words.append(title, detail);
   button.append(mark, words, unread);
-  return { button, mark, title, detail, unread };
+  return { button, mark, title, detail, unread, folder };
 }
 
 export function paintDossierListRow(controls, row, current = false, { starInTitle = false } = {}) {
-  const { button, mark, title, detail, unread } = controls;
+  const { button, mark, title, detail, unread, folder } = controls;
   const words = [row.kind === 'Other' ? null : row.kind, row.stage].filter(Boolean).join(' · ');
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`, row.starred && 'starred', words].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
@@ -30,6 +36,11 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   detail.hidden = !words;
   const count = row.unread ? String(row.unread) : '';
   if (unread.textContent !== count) unread.textContent = count;
+  if (folder) {
+    const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
+    if (mark.dataset.state !== state) mark.dataset.state = state;
+    return;
+  }
   const state = row.waits ? 'waiting' : row.unread ? 'new' : row.starred && !starInTitle ? 'starred' : '';
   if (mark.dataset.state !== state) {
     mark.dataset.state = state;
