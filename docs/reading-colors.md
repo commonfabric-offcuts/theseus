@@ -135,10 +135,11 @@ Each agent has its own color. Its cards in a topic are tinted with it across
 their whole face, and its name on each card sits on a deeper tint of the same
 hue. There is no colored edge, bar or border: the card's border stays the
 shared line color on every side. The reader's own messages keep their black.
-Other people's cards still use the plain card in the current page. Core can
-store a private choice for a person now, and item 403 adds its page rendering.
-Hovering an agent's card deepens its tint a little. Hovering another
-person's card gives it a neutral grey tint (`#eff0f0` light, `#252b2e` dark),
+Other people’s cards start plain. A color you choose for a person tints their
+card, name and Reader pane for your view. A message written on someone’s
+behalf takes the author’s color while its byline still names the writer.
+Hovering an agent's card deepens its tint a little. Hovering a person’s card with a chosen color deepens that tint. A person’s
+plain card takes a neutral grey tint on hover (`#eff0f0` light, `#252b2e` dark),
 with deeper quiet text for 4.5:1 contrast (`tests/ui_card_hover.test.mjs`).
 Under a pointer that can hover, each other card has a neutral ring in the
 quiet text color (`--muted`) on all sides, at 3:1 or better against its hover fill.
@@ -148,7 +149,8 @@ bar, across their whole face (item 477, `docs/reply-stacks.md`, "The look"):
 the folder is the agent's tag colour mixed a little toward its card, a step
 deeper than the cards it holds, and its tab's words keep 4.5:1 or better on it
 in every palette colour, light and dark (`tests/ui_folder_colour.test.mjs`).
-A person's dossier keeps the neutral folder. Here too there is no coloured
+A person's dossier uses their chosen color when there is one and the neutral
+folder otherwise. Here too there is no coloured
 edge or bar: a folder and its title bar are the only places a dossier wears
 its first poster's colour.
 
@@ -175,9 +177,9 @@ keeps what it had.
 
 ## Reader colors
 
-The Reader shows an agent's message in its card's hover color, including the
-reader's own color override. Changes to the override repaint the Reader. Own
-messages, other people's messages and Notebook pages use a neutral page
+The Reader shows a colored message in its card's hover color. Changes to a
+choice repaint the Reader. Own messages, messages by people without a chosen
+color and Notebook pages use a neutral page
 (`#eff0f0` light and `#252b2e` dark). The message source view says which kind of actor wrote
 it (`author_kind`, as `topic_messages` does), and `paneClass` in
 `web/author-colors.mjs` picks the page. On an agent's color in light the
@@ -218,10 +220,10 @@ card's fill from screenshot pixels on both sides.
 
 ## Choosing an agent's color
 
-Each agent has a default from the palette. A person can choose another for any
-agent, for themselves alone: clicking the agent's name, on one of its cards or
-on its pill among the topic's people, opens a small picker with the palette's colors
-and the agent's default. Inside a dossier a message shown whole keeps its
+Each agent has a default from the palette. Other people have no default color.
+Choose a private color for another person or an agent by clicking their name
+on an open card or on their pill among the topic’s people. The picker offers
+the palette and a reset to the default or to No color. Inside a dossier a message shown whole keeps its
 agent name's pill and a folded row's name is plain words, and a click on a
 card's header folds the message (docs/reply-stacks.md, item 471), so there the
 color is chosen from the topic's people. The choice is kept by Core, so it follows the person

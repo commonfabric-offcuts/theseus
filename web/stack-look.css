@@ -378,11 +378,11 @@
    first fragment moves when an Unread pill holds the final grapheme. A message
    shown whole keeps its badge in a dossier too (Tony, on item 471); a folded
    row's name is plain words there, its badge only in a placed message's folder. */
-.reply-stack:not(.only-new *) .agent-card .author-name{padding-inline:var(--stack-name-inset)}
-.reply-stack:not(.only-new *) .agent-card .author-name-start{padding-right:0}
-.reply-stack:not(.only-new *) .agent-card .author-name-end{padding-left:0}
-.reply-stack:not(.only-new *) .agent-card>.message-author>.author-name:first-child{margin-left:calc(-1 * var(--stack-name-inset))}
-.reply-stack[data-single=true]:not(.only-new *) .agent-card .folded-author{margin-left:calc(-1 * var(--stack-name-inset));padding-inline:var(--stack-name-inset);border-radius:.3rem;background:var(--agent-tag)}
+.reply-stack:not(.only-new *) :is(.agent-card,.person-card) .author-name{padding-inline:var(--stack-name-inset)}
+.reply-stack:not(.only-new *) :is(.agent-card,.person-card) .author-name-start{padding-right:0}
+.reply-stack:not(.only-new *) :is(.agent-card,.person-card) .author-name-end{padding-left:0}
+.reply-stack:not(.only-new *) :is(.agent-card,.person-card)>.message-author>.author-name:first-child{margin-left:calc(-1 * var(--stack-name-inset))}
+.reply-stack[data-single=true]:not(.only-new *) :is(.agent-card,.person-card) .folded-author{margin-left:calc(-1 * var(--stack-name-inset));padding-inline:var(--stack-name-inset);border-radius:.3rem;background:var(--agent-tag)}
 /* A joined stack's first message, and a stack the reader placed: one quiet line says so. */
 .stack-join-line,.stack-placed-line{display:flex;flex-wrap:wrap;align-items:center;gap:0 .4rem;margin:0;padding:.15rem .5rem 0;color:var(--stack-meta-ink);font-size:.76rem}
 /* The line's gap from the cards is margin, outside its box: what a join's
@@ -487,10 +487,10 @@
    the reader's own or anyone's, and a fold outside a dossier (a placed
    single message too) keep the feed's read state. The reader's own cards
    keep their black. */
-.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card){--muted:var(--stack-read-ink);background:var(--read-card)}
-.reply-stack[data-single=false]:not(.only-new *) .message-card.agent-card[data-folded=true]{background:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
-.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card):hover{background:var(--read-hover)}
-.reply-stack[data-single=false]:not(.only-new *) .message-card.agent-card[data-folded=true]:hover{background:var(--agent-hover)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card){--muted:var(--stack-read-ink);background:var(--read-card)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]{background:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
+.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card):hover{background:var(--read-hover)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]:hover{background:var(--agent-hover)}
 
 /* A narrow column (a phone): a shorter tab, a little less folder round the sheets. */
 @media(max-width:760px){
@@ -755,7 +755,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .row-pills>.cover-item{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
 .cover-item .cover-words{overflow-wrap:anywhere}
 
-@media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card):hover{background:#353f41}}
+@media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{background:#353f41}}
 
 /* Edit echoes sit below the messages and use the reply echo's face. */
 .edit-echo{min-width:0;margin-top:var(--stack-sheet-gap)}

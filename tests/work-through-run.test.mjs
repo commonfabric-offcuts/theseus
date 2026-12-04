@@ -346,3 +346,13 @@ test('an unbound second Build round credits its writer', () => {
   run.advance(0, true);
   assert.equal(run.positions.get(7).laneActor, 'bob');
 });
+
+test('a person at a lane keeps the reader’s choice and has a neutral default', () => {
+  const page = Object.create(WorkThroughPage.prototype);
+  page.members = new Map([['reader-fixture', { name: 'Fixture Person', kind: 'human' }]]);
+  page.choices = new Map();
+  const theme = { palette: ['green', 'blue', 'indigo', 'violet', 'rose', 'peach', 'cyan', 'olive'], human: 'neutral' };
+  assert.deepEqual(page.seat('reader-fixture', theme), { name: 'Fixture Person', color: 'neutral' });
+  page.choices.set('reader-fixture', 'rose');
+  assert.deepEqual(page.seat('reader-fixture', theme), { name: 'Fixture Person', color: 'rose' });
+});

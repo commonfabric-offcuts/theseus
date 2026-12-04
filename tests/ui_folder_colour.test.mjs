@@ -36,7 +36,7 @@ const resolve = (value, vars) => {
 const darkAim = aim.slice(aim.indexOf('@media(prefers-color-scheme:dark){.agent-'));
 const darkLook = look.indexOf('@media(prefers-color-scheme:dark){.reply-stack[data-color=agent]');
 const themes = {
-  light: { folder: rule(look, '.reply-stack[data-color=agent]:not(.only-new *)'), agents: aim, cards: rule(aim, '.message-card.agent-card') },
+  light: { folder: rule(look, '.reply-stack[data-color=agent]:not(.only-new *)'), agents: aim, cards: rule(aim, '.message-card.agent-card,.message-card.person-card') },
   dark: { folder: rule(look, '.reply-stack[data-color=agent]:not(.only-new *)', darkLook), agents: darkAim },
 };
 

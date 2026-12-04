@@ -92,7 +92,7 @@ import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } 
 import { MessageEdit } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from './message-removal.mjs';
-import { cardClass, paintCardColor, agentColor, paneClass } from './author-colors.mjs';
+import { cardClass, paintCardColor, defaultColor, messageColor, paneClass } from './author-colors.mjs';
 import { paintWhisperAuthor, mayStartFrom } from './whisper-choice.mjs';
 import { AgentColors } from './colors.mjs';
 import { OutcomeColorPicker } from './outcome-color-picker.mjs';
@@ -1840,7 +1840,7 @@ function paintViews(kind, reactionId = null) {
         if (event.target !== card || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
         if (event.key === ' ') { event.preventDefault(); if (!event.repeat) card.click(); }
       });
-      card.className = cardClass(item, bootstrap.actor, agentShown); card.dataset.id = item.id; card.dataset.seq = item.seq;
+      card.className = cardClass(item, bootstrap.actor, colorShown); card.dataset.id = item.id; card.dataset.seq = item.seq;
       // An agent's name on its card opens its color picker instead of the message.
       // Decide a source drag from its pointer travel, before the browser has
       // created any selection. A return to the starting point is still a drag.
@@ -1864,12 +1864,11 @@ function paintViews(kind, reactionId = null) {
         if (headClick($('messages'), messageEntries.get(item.id), event)) return;
         // A message the reader folded is one row: a press on it unfolds it (stack-feed.mjs).
         if (foldedClick($('messages'), messageEntries.get(item.id), event)) return;
-        const name = event?.target?.closest?.('.author-name');
-        const writer = messageWriter(item);
-        if (name && item.writer_id && writer !== bootstrap.actor) return run(() => pickColor(writer, name, card));
+        const name = event?.target?.closest?.(item.writer_id ? '.delegated-for' : '.author-name');
+        if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
-        if (name && item.author_kind === 'agent' && writer !== bootstrap.actor) return run(() => pickColor(writer, name, card));
+        if (name && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         const opened = open(event);
         rememberEditBodyClick(item.id, card, event, opened);
         return opened;
@@ -2122,8 +2121,8 @@ function paintCardDocuments(card, item) {
 // A card's image, read through its message, so only a reader of the message gets it (item 474).
 const cardImageBytes = id => async attachment => (await api.media(
   bootstrap.instance_id, attachment, { kind: 'message', id }, { messagePicture: true })).blob;
-// The color the reader sees an agent in: their choice, or the agent's own.
-const agentShown = id => colors?.color(id) ?? agentColor(id);
+// Prefer the reader’s saved choice. Only agents have default colors.
+const colorShown = (id, kind = 'agent') => id === bootstrap.actor ? null : colors?.color(id, kind) ?? defaultColor(id, kind);
 // Only the label changes; all record lookup, color and routing keep the ID.
 const historicalActors = new Map();
 let paintedRetiredRevision = 0;
@@ -2277,7 +2276,7 @@ function feedOf() {
     // On a phone its menu offers the title bar's Reply and Archive first, as the glyphs fold into it (first).
     menu: openFeedDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
-    colorOf: item => (item.writer_id || item.author_kind === 'agent' && item.author_id !== bootstrap.actor ? agentShown(messageWriter(item)) : null) });
+    colorOf: item => messageColor(item, bootstrap.actor, colorShown) });
   return stackFeed;
 }
 function openFeedDossierMenu(item, anchor, first = [], at = null) {
@@ -2563,31 +2562,31 @@ function goToMessage(id) {
 function paintAgentColors() {
   for (const entry of entries($('messages'))) {
     const card = cardIn(entry), item = views?.messages.get(card.dataset.id);
-    if (item) paintCardColor(card, item, bootstrap.actor, agentShown);
+    if (item) paintCardColor(card, item, bootstrap.actor, colorShown);
   }
   // A dossier's folder wears its first poster's colour (item 477).
   paintFolderColors($('messages'));
   if (reader?.source && !registry?.current?.sourceUnavailable) reader.paintTone(reader.source);
   participantsPanel?.paint();
 }
-// The picker for one agent's color, under its name (anchor); closing it gives
+// A person's or agent's color picker opens under their name. Closing it gives
 // the focus to back. The choices are read first if the page has not read them.
-async function pickColor(agent, anchor, back = anchor) {
-  if (!colors.loaded) await colors.load('foreground').catch(error => { throw Error('The agent colors could not be read. Try again.', { cause: error }); });
-  return openColorPicker({ anchor, back, agent, palette: colors.palette, chosen: colors.chosen(agent), own: agentColor(agent),
-    choose: color => colors.choose(agent, color) });
+async function pickColor(id, anchor, back = anchor, kind = 'agent') {
+  if (id === bootstrap.actor) return;
+  if (!colors.loaded) await colors.load('foreground').catch(error => { throw Error('The colors could not be read. Try again.', { cause: error }); });
+  const own = defaultColor(id, kind);
+  return openColorPicker({ anchor, back, agent: displayActor(id), palette: colors.palette, chosen: colors.chosen(id), own,
+    resetLabel: own === null ? 'No color' : `Default (${own})`, choose: color => colors.choose(id, color) });
 }
-// An agent in the participants: its name, in its color, opens its picker. An
-// agent keeps one name button across repaints, so a choice that repaints the
-// participants leaves the picker's opener on the page to take the focus back.
+// Keep a participant's name button across repaints so the picker can restore focus.
 const participantNames = new Map();
 function participantName(person, label = person.name || person.actor_id) {
-  if (person.kind !== 'agent' || person.actor_id === bootstrap.actor) return null;
+  if (person.actor_id === bootstrap.actor) return null;
   let name = participantNames.get(person.actor_id);
   if (!name) {
     name = node('button'); name.type = 'button';
     name.setAttribute('aria-haspopup', 'dialog');
-    name.onclick = () => run(() => pickColor(person.actor_id, name));
+    name.onclick = () => run(() => pickColor(person.actor_id, name, name, person.kind));
     participantNames.set(person.actor_id, name);
   }
   if (name.textContent !== label) name.textContent = label;
@@ -2596,10 +2595,11 @@ function participantName(person, label = person.name || person.actor_id) {
   return name;
 }
 // Each person in the topic is one pill in their colour: the reader's own is
-// black, as their messages are; an agent's is its colour as the reader sees it.
+// black, as their messages are.
 function participantPill(person) {
   if (person.actor_id === bootstrap.actor) return 'own-pill';
-  return person.kind === 'agent' ? `agent-${agentShown(person.actor_id)}` : '';
+  const color = colorShown(person.actor_id, person.kind);
+  return color ? `agent-${color}` : '';
 }
 // The top of the open topic: its title, its note as the subtitle, and the
 // gear, except on a conversation, which refuses every change Topic settings makes.
@@ -2675,6 +2675,19 @@ function paintCardAuthor(author, item) {
   const changes = { struck, shown: () => messageChanges?.shown(item.id, revisionOf(item)) ?? true,
     toggle: () => toggleMessageChanges(item.id, revisionOf(item)) };
   paintAuthor(author, displayActor(messageWriter(item)), Number.isSafeInteger(item.sent_ms) ? item.sent_ms : null, marks?.state(item.id)?.marked === true, wasEdited(item), carriesOf(item), changes, delegationLabel(item, displayActor));
+  const principal = author.querySelector('.delegated-for');
+  if (principal && item.author_id !== bootstrap.actor) {
+    principal.tabIndex = 0;
+    principal.setAttribute('role', 'button');
+    principal.setAttribute('aria-haspopup', 'dialog');
+    principal.setAttribute('aria-label', `Change ${displayActor(item.author_id)}’s color`);
+    principal.onkeydown = event => {
+      if (event.isComposing || event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      event.stopPropagation();
+      run(() => pickColor(item.author_id, principal, principal, item.author_kind));
+    };
+  }
   paintWithdrawal(author, item, document);
   paintRemoval(author, item, document);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
@@ -5197,7 +5210,7 @@ async function initialize() {
     renderPending: () => paintReview(),
     recover: (editor, item) => run(() => showCorrection(editor, item, document.activeElement, reader.presentation)),
     error: error => reader.notice(error),
-    paneClass: source => paneClass(source, bootstrap.actor, agentShown),
+    paneClass: source => paneClass(source, bootstrap.actor, colorShown),
     dossierName: source => readerDossierName(source),
     dossierCover: source => readerDossierCover(source),
     resolvingQuestion: id => resolutions?.busy.has(id),
@@ -6138,10 +6151,10 @@ async function initializeOutcomePage(route) {
     // Keep the shared New topic heading, but let the outline own all lists.
     for(const child of [...$('topic-navigation').children])if(!child.classList.contains('rail-heading'))child.hidden=true;
     $('topic-navigation').append(cardsHost);
-    const topicCards=new OutcomeTopicCards({host:cardsHost,color:agentShown,named:displayActor,painted:values=>outcomePageLayout?.topics(values)});
-    outcomePageLayout=new OutcomePageLayout({host:$('outcome-page'),side,team:$('outcome-team'),cards:topicCards,reader:bootstrap.actor,color:agentShown,scope:route.id});
+    const topicCards=new OutcomeTopicCards({host:cardsHost,color:colorShown,named:displayActor,painted:values=>outcomePageLayout?.topics(values)});
+    outcomePageLayout=new OutcomePageLayout({host:$('outcome-page'),side,team:$('outcome-team'),cards:topicCards,reader:bootstrap.actor,color:colorShown,scope:route.id});
     colors??=new AgentColors({api,instanceId:bootstrap.instance_id,authority:()=>bootstrap.authority});
-    outcomePageLayout.unlisten=colors.listen(()=>{if(!retired){topicCards.repaint();outcomePageLayout.paint();}});
+    outcomePageLayout.unlisten=colors.listen(()=>{if(!retired){topicCards.repaint();outcomePageLayout.paint();teamPanel?.paint();}});
     run(()=>colors.load('foreground'));
     const topicPencil = $('new-message').querySelector('svg')?.cloneNode(true);
     if (topicPencil) $('new-topic').replaceChildren(topicPencil);
@@ -6420,7 +6433,7 @@ async function initializeTeamPage(route) {
   const host = $('team-page');
   host.hidden = false;
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
-  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: agentShown,
+  const page = new TeamPage({ host, workspace: route.id, current: () => !retired, backHost: $('workspace-name'), color: colorShown,
     read: (name, args) => pipelineView(name, args), reload: () => refresh(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
@@ -6672,7 +6685,7 @@ async function paintTeam(workspace,refresh,loaded=()=>{}) {
   const send=(id,present)=>setPresence('workspace.member_set',{workspace_id:workspace.id},'workspace_revision',workspace.version,{actor_id:id,present})
     .then(receipt=>{run(refresh);return receipt;});
   if(!teamPanel){
-    teamPanel=new PeoplePanel({host:$('team-people'),label:'Add someone to this outcome\'s team',fixed:()=>[teamPanel.owner],light:wakeLight,pill:participantPill,dismissible:true,
+    teamPanel=new PeoplePanel({host:$('team-people'),label:'Add someone to this outcome\'s team',named:participantName,fixed:()=>[teamPanel.owner],light:wakeLight,pill:participantPill,dismissible:true,
       read:()=>readMembers(api,bootstrap.instance_id,workspace.id),candidates:()=>directoryPeople,opened:()=>refreshDirectory()});
   }
   Object.assign(teamPanel,{owner:workspace.owner_id,add:id=>send(id,true),remove:id=>send(id,false)});

@@ -21,7 +21,7 @@ import { RecoveryCleanup } from '../web/cleanup.mjs';
 import { replyLine, paintReplyLine } from '../web/replies.mjs';
 import { placeNewLine } from '../web/unanswered.mjs';
 import { revealSelection } from '../web/reveal.mjs';
-import { cardClass, paintCardColor, agentColor, AGENT_PALETTE } from '../web/author-colors.mjs';
+import { cardClass, paintCardColor, agentColor, defaultColor, messageColor, AGENT_PALETTE } from '../web/author-colors.mjs';
 import { AgentColors } from '../web/colors.mjs';
 import { openColorPicker } from '../web/color-picker.mjs';
 import * as times from '../web/times.mjs';
@@ -283,7 +283,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     observe(target) { this.targets.push(target); }
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
   }
-  const scope = { ...apiExports, ...writing, ...times, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+  const scope = { ...apiExports, ...writing, ...times, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
     window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
@@ -3443,9 +3443,11 @@ test('clicking an agent\'s name on its card opens its color picker, not the mess
   assert.deepEqual([sent.target, sent.args, sent.expected.color_revision], [{ actor_id: 'fable' }, { color: 'rose' }, 0]);
   assert.deepEqual(['m1', 'm2', 'm3', 'm4'].map(id => card(id).className),
     ['message-card agent-card stack-head-card lit agent-rose', 'message-card own-message', 'message-card agent-card agent-rose', 'message-card']);
-  // Your own name and a person's open no picker.
-  for (const id of ['m2', 'm4']) await card(id).onclick({ target: name(id) });
-  assert.equal(opened.length, 1, 'only an agent\'s name opens a picker');
+  await card('m2').onclick({ target: name('m2') });
+  assert.equal(opened.length, 1, 'your own name opens no picker');
+  await card('m4').onclick({ target: name('m4') });
+  assert.deepEqual([opened.length, opened[1]?.agent, opened[1]?.own, opened[1]?.resetLabel],
+    [2, 'dan', null, 'No color']);
 });
 
 test('the reader\'s agent colors are read with the page, in the foreground, so the first cards wear them', async () => {
@@ -3458,7 +3460,7 @@ test('the reader\'s agent colors are read with the page, in the foreground, so t
   assert.deepEqual(classes, ['foreground'], 'not in the background lane, which turns a busy start away');
 });
 
-test('an agent in the participants is a button that opens its color picker, in its color; people are plain names', async () => {
+test('the participants’ names open their color pickers, with defaults only for agents', async () => {
   const opened = [];
   const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; } });
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
@@ -3471,7 +3473,8 @@ test('an agent in the participants is a button that opens its color picker, in i
   const names = chips.map(chip => chip.children[0]);
   assert.deepEqual(names.map(n => n.textContent), ['dan', 'fable', 'fixture-person']);
   const agent = names[1];
-  assert.equal(names[0].type, undefined, 'a person is a plain name');
+  assert.equal(names[0].type, 'button', 'another person can be selected');
+  assert.equal(names[2].type, undefined, 'your own name stays plain');
   assert.equal(agent.type, 'button');
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
@@ -3481,6 +3484,8 @@ test('an agent in the participants is a button that opens its color picker, in i
   assert.deepEqual([opened.length, opened[0]?.anchor, opened[0]?.agent], [1, agent, 'fable']);
   f.api.command = async () => ({ status: 'committed', recorded: true, result: { actor_id: 'fable', color: 'olive', color_revision: 1 } });
   await opened[0].choose('olive');
+  await names[0].onclick(); await settle();
+  assert.deepEqual([opened[1]?.agent, opened[1]?.own, opened[1]?.resetLabel], ['dan', null, 'No color']);
   const now = f.get('participants').children[0].children[1].children[0];
   assert.equal(now.parent.className, 'person-pill agent-olive', 'the pill takes the choice at once');
   // The choice repainted the participants; the picker gives the focus back to

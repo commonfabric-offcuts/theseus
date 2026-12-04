@@ -1,5 +1,5 @@
 import { creditedActor } from './message-attribution.mjs';
-import { AGENT_PALETTE, agentColor } from './author-colors.mjs';
+import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 import { readFailure } from './freshness.mjs';
 import { arcPoint, MESSAGE_PULSE_MS, SHELF_LIMIT, workDay, WorkRun } from './work-through-run.mjs';
 import { SPARK_MS, StationTools, TOOL_KINDS } from './work-through-tools.mjs';
@@ -880,7 +880,7 @@ export class WorkThroughPage {
 
   seat(actor, theme) {
     const member = this.members.get(actor);
-    const color = member?.kind === 'human' ? null : this.choices?.get(actor) ?? agentColor(actor);
+    const color = this.choices?.get(actor) ?? defaultColor(actor, member?.kind ?? 'agent');
     return { name: member?.name ?? actor, color: colorFor(theme.palette, color, theme.human) };
   }
 

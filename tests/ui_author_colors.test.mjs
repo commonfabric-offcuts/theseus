@@ -51,8 +51,8 @@ const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p
 
 test('every agent color keeps the card\'s words at 4.5:1 or better, in light and in dark', () => {
   const themes = {
-    light: { ...tokens(css, ':root'), ...tokens(css, '.message-card.agent-card') },
-    dark: { ...tokens(css, '@media(prefers-color-scheme:dark){:root'), ...tokens(dark, '.message-card.agent-card') },
+    light: { ...tokens(css, ':root'), ...tokens(css, '.message-card.agent-card,.message-card.person-card') },
+    dark: { ...tokens(css, '@media(prefers-color-scheme:dark){:root'), ...tokens(dark, '.message-card.agent-card,.message-card.person-card') },
   };
   assert.equal(themes.light.muted, '#56616a', 'light cards darken the quiet text');
   assert.equal(themes.dark.accent, '#79c7ab', 'dark cards lighten the excerpt cue');
@@ -231,7 +231,7 @@ test('the picker and the names that open it paint no tap highlight, and keep the
   const at = css.indexOf('-webkit-tap-highlight-color:transparent');
   assert.ok(at >= 0, 'aim.css turns the tap highlight off');
   const selectors = css.slice(css.lastIndexOf('}', at) + 1, css.lastIndexOf('{', at)).replace(/\/\*[\s\S]*?\*\//g, '').split(',').map(s => s.trim());
-  assert.deepEqual(selectors, ['.color-picker button', '.message-card.agent-card', '.person-pill .pill-name']);
+  assert.deepEqual(selectors, ['.color-picker button', '.message-card.agent-card', '.message-card.person-card', '.person-pill .pill-name']);
   assert.match(css, /button:focus-visible[^{]*\{outline:2px solid var\(--focus\)/, 'every button keeps its focus ring');
   assert.doesNotMatch(css, /\.color-picker[^{}]*:focus[^{}]*\{[^}]*outline:\s*(none|0)/, 'the picker never hides it');
 });
@@ -257,10 +257,10 @@ test('every word on the Reader\'s page keeps 4.5:1, on the neutral page and on e
   const hex = (text, property) => { const m = text.match(new RegExp(property + ':\\s*(#[0-9a-f]{6})')); assert.ok(m, property + ' in ' + text); return m[1]; };
   const lightAt = css.indexOf('@media (prefers-color-scheme: light) {\n  .reader-end .end-step'), darkAt = css.indexOf('@media (prefers-color-scheme: dark) {\n  .reading-pane');
   assert.ok(lightAt >= 0 && darkAt >= 0, 'aim.css sets the Reader\'s page for light and dark');
-  assert.equal(block(css, '.reading-pane.agent-pane').includes('background: var(--agent-hover)'), true, 'an agent\'s page is its hover color');
+  assert.equal(block(css, '.reading-pane.agent-pane, .reading-pane.person-pane').includes('background: var(--agent-hover)'), true, 'an agent\'s page is its hover color');
   const themes = {
     light: { page: tokens(css, ':root'), neutral: hex(block(css, '.reading-pane'), 'background'),
-      hint: { neutral: hex(block(css.slice(lightAt), '.reader-end .end-step'), 'color'), agent: hex(block(css.slice(lightAt), '.reading-pane.agent-pane .reader-end .end-step'), 'color') }, colors: css },
+      hint: { neutral: hex(block(css.slice(lightAt), '.reader-end .end-step'), 'color'), agent: hex(block(css.slice(lightAt), '.reading-pane.agent-pane .reader-end .end-step, .reading-pane.person-pane .reader-end .end-step'), 'color') }, colors: css },
     dark: { page: tokens(css, '@media(prefers-color-scheme:dark){:root'), neutral: hex(block(css.slice(darkAt), '.reading-pane'), 'background'), colors: dark },
   };
   themes.dark.hint = { neutral: themes.dark.page.muted, agent: themes.dark.page.muted };
@@ -302,4 +302,14 @@ test('nothing on the page wears a colored left edge or bar', () => {
     const [x, y] = shadow.split(/\s+/).filter(word => /^-?[\d.]+[a-z%]*$/.test(word)).map(parseFloat);
     assert.ok(x === 0 && y === 0, `no inset shadow draws a bar: ${shadow}`);
   }
+});
+
+test('a delegated message uses the author’s private colour, and the author sees their own card', () => {
+  const item = { author_id: 'cynthia', author_kind: 'human', writer_id: 'tony', source_ref: { kind: 'message', id: 'm' } };
+  const color = (id, kind) => id === 'cynthia' && kind === 'human' ? 'rose' : 'olive';
+  assert.equal(cardClass(item, 'other'), 'message-card');
+  assert.equal(cardClass(item, 'tony', color), 'message-card person-card agent-rose');
+  assert.equal(cardClass(item, 'cynthia', color), 'message-card own-message');
+  assert.equal(paneClass(item, 'tony', color), 'reading-pane message-pane person-pane agent-rose');
+  assert.equal(paneClass(item, 'cynthia', color), 'reading-pane message-pane own-message-pane');
 });
