@@ -17,7 +17,7 @@ const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 
   .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
-const PERSON = '.message-card:not(.own-message):not(.agent-card):hover';
+const PERSON = '.message-card:not(.own-message):not(.agent-card,.person-card):hover';
 const themes = () => {
   const root = values(body(css, ':root')), darkAt = css.indexOf('@media(prefers-color-scheme:dark){:root{');
   const darkRoot = { ...root, ...values(body(css.slice(darkAt), '@media(prefers-color-scheme:dark){:root')) };
@@ -59,7 +59,7 @@ test('any card but your own shows a neutral ring on all four sides under the poi
   assert.ok(found, 'aim.css rings a hovered card where the pointer can hover');
   assert.equal(found[1].trim(), 'border-color:var(--muted)', 'one color for the whole border, so every side alike');
   const { light, dark } = themes(), split = css.indexOf('@media(prefers-color-scheme:dark){.agent-');
-  const agentWords = text => values(body(text, '.message-card.agent-card'));
+  const agentWords = text => values(body(text, '.message-card.agent-card,.message-card.person-card'));
   const agentHovers = text => [...text.matchAll(/--agent-hover:(#[0-9a-f]{6})/g)].map(m => m[1]);
   for (const [theme, { root, hover }, agents] of [['light', light, css.slice(0, split)], ['dark', dark, css.slice(split)]]) {
     const ring = { person: { ...root, ...hover }['--muted'], agent: { ...root, ...agentWords(agents) }['--muted'] };

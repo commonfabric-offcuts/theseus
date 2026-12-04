@@ -63,6 +63,44 @@ class DelegatedPost(unittest.TestCase):
         self.commit(self.grant(False))
         self.assertEqual(self.sql('SELECT revoked_ms IS NOT NULL FROM delegation_grants'), [(1,)])
 
+    @patch.object(delegation, 'ENABLED', False)
+    def test_operator_posts_for_the_outcome_owner_until_the_owner_ends_it(self):
+        for person in ('tony', 'another'):
+            self.store.register_actor(person, 'human', person.title())
+            for workspace in ('w1', 'w2'):
+                revision = self.store.view('owner', 'workspace', {'workspace_id': workspace})['workspace']['version']
+                self.commit(self.command('workspace.member_set', {'actor_id': person, 'present': True},
+                                         {'workspace_id': workspace}, {'workspace_revision': revision}))
+        scope = {'workspace_id': 'w1'}
+        create = {'writer_id': 'tony', 'principal_id': 'owner', 'present': True}
+        self.error(self.command('workspace.delegation_set', create, scope, actor='another'), 'FORBIDDEN')
+        self.error(self.command('workspace.delegation_set', dict(create, principal_id='another'), scope, actor='tony'), 'FORBIDDEN')
+        self.error(self.store.command('tony', self.request('before-grant', body='No grant')), 'DELEGATION_REQUIRED')
+        self.commit(self.command('workspace.delegation_set', create, scope, actor='tony'))
+        self.assertEqual(self.store.view('another', 'my_operator_grants', {})['items'], [])
+        grant, = self.store.view('owner', 'my_operator_grants', {})['items']
+        self.assertEqual((grant['workspace_id'], grant['writer_id']), ('w1', 'tony'))
+        self.error(self.store.command('tony', self.request('wrong-topic', topic='t2', body='Wrong outcome')), 'DELEGATION_REQUIRED')
+        prepare = self.request('prepare', 'submission.prepare', draft_id='draft', submission_id='prepared',
+                               send_operation_id='prepared-send')
+        prepare['expected']['draft_revision'] = 1
+        self.error(self.store.command('tony', prepare), 'DELEGATION_SCOPE')
+
+        request = self.request('operator-post', body='Public update from the operator')
+        posted = self.store.command('tony', request)
+        identity = self.commit(posted)['message_id']
+        message = self.store.view('owner', 'source', {'kind': 'message', 'id': identity})
+        self.assertEqual((message['writer_id'], message['author']), ('tony', 'owner'))
+        self.assertEqual(self.sql('SELECT actor_id,writer_id FROM operations WHERE id=?',
+                                  (delegation.storage_id('tony', 'operator-post'),)), [('owner', 'tony')])
+        end = {'writer_id': 'tony', 'present': False, 'grant_seq': grant['seq']}
+        self.commit(self.command('workspace.delegation_set', end, scope))
+        self.assertEqual(self.store.view('owner', 'my_operator_grants', {})['items'], [])
+        self.assertEqual(self.store.command('tony', request), posted)
+        self.error(self.store.command('tony', self.request('after-end', body='Grant ended')), 'DELEGATION_REQUIRED')
+        self.commit(self.command('workspace.delegation_set', create, scope, actor='tony'))
+        self.error(self.command('workspace.delegation_set', end, scope), 'REVISION_CONFLICT')
+
     @patch.object(delegation, 'ENABLED', True)
     def test_persisted_author_and_writer_survive_revocation(self):
         self.error(self.grant(actor='agent-b'), 'FORBIDDEN')

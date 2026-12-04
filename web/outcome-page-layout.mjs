@@ -101,7 +101,8 @@ export class OutcomePageLayout {
       }
       const waiting = this.items.filter(item => waitsOn(item).includes(id)).length;
       row.button.dataset.actorId = id;
-      row.button.className = `outcome-agent${own ? ' own' : ''}${person.kind === 'agent' ? ` agent-${this.color(id)}` : ''}${waiting ? ' waited' : ''}`;
+      const color = own ? null : this.color(id, person.kind);
+      row.button.className = `outcome-agent${own ? ' own' : ''}${color ? ` agent-${color}` : ''}${waiting ? ' waited' : ''}`;
       row.button.setAttribute('aria-pressed', String(this.selected === id));
       row.name.textContent = `${person.name || id}${own ? ' (you)' : ''}`;
       row.line.textContent = waiting ? `${waiting} ${waiting === 1 ? 'topic waits' : 'topics wait'} on ${own ? 'you' : 'them'}` : `Nothing waits on ${own ? 'you' : 'them'}`;
