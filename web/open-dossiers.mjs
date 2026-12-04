@@ -11,6 +11,7 @@ import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const EDITOR = 'input, textarea, select, [contenteditable]';
+export const keptArchiveWords = title => `Kept “${title}” in Open dossiers`;
 
 function flashKeptRow(row) {
   const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
@@ -32,8 +33,9 @@ function element(doc, tag, className) {
 // The two surfaces keep a single count, projection and current dossier.
 // Exposed rows are metadata. Only an explicit jump or menu needs a source.
 export class OpenDossiers {
-  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, doc, win });
+  constructor({ title, read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed,
+    focusKept, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, doc, win });
     this.items = new Map();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
@@ -320,6 +322,7 @@ export class OpenDossiers {
       if (!row.isConnected || !row.getClientRects().length || this.items.get(projection.root_id)?.kept ||
           this.editorsOwnInput(row) || !this.readCurrent()) return;
       const id = projection.root_id, focus = this.doc.activeElement, epoch = this.epoch;
+      const focusFeed = this.focusKept?.(id);
       const alive = () => this.epoch === epoch && this.readCurrent();
       const current = () => alive() && row.isConnected;
       const fold = () => {
@@ -336,16 +339,20 @@ export class OpenDossiers {
       this.archiveRow(id, {
         alive, current, fold,
         refused: words => { restoreRefused(); if (current()) this.showUndo(words); },
-        committed: undo => {
+        committed: (undo, kept) => {
           if (!alive()) return;
           const held = this.archiveFolds.get(id);
           if (held) held.settled = true;
           this.invalidate();
-          this.showUndo(`Archived “${projection.title}”`, undo);
+          if (kept && this.doc.activeElement === focus) {
+            this.close(false);
+            focusFeed?.();
+          }
+          this.showUndo(kept ? keptArchiveWords(projection.title) : `Archived “${projection.title}”`, undo);
         },
       }).catch(this.failed);
     };
-    act.drag = dossierSwipeBand(row);
+    act.drag = dossierSwipeBand(row, projection.starred ? { icon: 'dossier', label: 'Keep' } : undefined);
     return act;
   }
 
@@ -405,7 +412,8 @@ export class OpenDossiers {
     return cancelSwipe;
   }
 
-  showUndo(words, undo, label = 'Undo ⌘Z', persistent = false) {
+  showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false,
+    host = this.popup.open ? this.popup : this.doc.body } = {}) {
     this.dismissUndo();
     const notice = this.toast = element(this.doc, 'div', 'release-toast kept-dossier-toast');
     const status = element(this.doc, 'span');
@@ -419,7 +427,10 @@ export class OpenDossiers {
       button.onclick = () => { this.dismissUndo(); undo(); };
       notice.append(' · ', button);
     }
-    (this.popup.open ? this.popup : this.doc.body).append(notice);
+    host.append(notice);
+    if (host !== this.popup && host.tagName === 'DIALOG') host.addEventListener('close', () => {
+      if (this.toast === notice && host.contains(notice)) this.doc.body.append(notice);
+    }, { once: true });
     if (!persistent) this.toastTimeout = this.win.setTimeout(() => this.dismissUndo(), 6500);
   }
 
