@@ -11494,8 +11494,8 @@
    "break": [
     [
      "web/things-rail.mjs",
-     "if (kept.value.messages.some(message => message.id === id))",
-     "if (false)"
+     "if (!kept.value.messages.some(message => message.id === id)) continue;",
+     "if (true) continue;"
     ]
    ],
    "check": {
@@ -11550,8 +11550,8 @@
    "break": [
     [
      "web/app.mjs",
-     "shell.messageEdited(id);",
-     "void id;"
+     "messageChange: (id, seq) => shell.messageEdited(id, seq)",
+     "messageChange: () => {}"
     ]
    ],
    "check": {

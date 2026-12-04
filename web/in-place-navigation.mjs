@@ -30,6 +30,9 @@ import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 
+const sameFileReader = (left, right) => Boolean(left && right &&
+  ['instance_id', 'actor_id', 'authority_id', 'authority_epoch'].every(key => left[key] === right[key]));
+
 // Navigation eligibility is separate from the rails' presentation: Outcomes
 // home keeps its full-main list while retaining the outline for the next move.
 export const FEEDS = new Set(['topic', 'conversation']);
@@ -206,6 +209,7 @@ export class Shell {
     this.guards = []; this.leaving = false; this.peopleMoveEpoch = 0;
     this.page = null; this.scope = null; this.moving = false; this.runs = 1; this.installed = false; this.popping = null;
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
+    this.fileCheckpoint = null;
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
     this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
@@ -397,11 +401,40 @@ export class Shell {
   }
   // The page has read its topic again (a message, a state): what the rails show of it may have moved on.
   topicChanged() { if (this.handles) for (const listener of this.listeners) listener.topicChanged?.(); }
+  // The Files cache outlives a page run. Resume its actor changes at the
+  // earlier checkpoint, including changes made while neither topic was open.
+  startFileChanges(checkpoint) {
+    if (!checkpoint || this.fileCheckpoint && !sameFileReader(this.fileCheckpoint, checkpoint)) this.fileChangesGap();
+    if (!checkpoint) return null;
+    this.fileCheckpoint ??= checkpoint;
+    return this.fileCheckpoint.after_seq < checkpoint.after_seq ? this.fileCheckpoint : checkpoint;
+  }
+  fileChangesCovered(checkpoint) {
+    return sameFileReader(this.fileCheckpoint, checkpoint) && this.fileCheckpoint.after_seq >= checkpoint.after_seq;
+  }
+  fileChangesRead(checkpoint) {
+    if (!this.fileCheckpoint || sameFileReader(this.fileCheckpoint, checkpoint) &&
+        checkpoint.after_seq > this.fileCheckpoint.after_seq) this.fileCheckpoint = checkpoint;
+  }
+  filesChanged(id, seq) {
+    if (this.fileCheckpoint && seq <= this.fileCheckpoint.after_seq) return;
+    for (const listener of this.listeners) listener.filesChanged?.(id);
+  }
+  fileWorkspaceChanged(id, seq) {
+    if (this.fileCheckpoint && seq <= this.fileCheckpoint.after_seq) return;
+    for (const listener of this.listeners) listener.fileWorkspaceChanged?.(id);
+  }
+  fileChangesGap() {
+    this.fileCheckpoint = null;
+    this.filesChanged(null);
+  }
   // A message was edited (docs/message-edit.md): an edit moves no topic's version, so what a rail keeps of a
   // topic by its version is read again where it holds the message.
-  filesChanged() { if (this.handles) for (const listener of this.listeners) listener.filesChanged?.(); }
-  messageEdited(id) { if (this.handles) for (const listener of this.listeners) listener.messageEdited?.(id); }
-  // listener: { begin(feed, route), ready(handles), topicChanged(), messageEdited(id), leaving(from) }; each hears
+  messageEdited(id, seq) {
+    if (this.fileCheckpoint && seq <= this.fileCheckpoint.after_seq) return;
+    for (const listener of this.listeners) listener.messageEdited?.(id);
+  }
+  // listener: { begin(feed, route), ready(handles), topicChanged(), filesChanged(id), messageEdited(id), leaving(from) }; each hears
   // every run, and leaving(from) every move in place as it begins, from what began it (null for back and forward).
   follow(listener) {
     this.listeners.add(listener);
