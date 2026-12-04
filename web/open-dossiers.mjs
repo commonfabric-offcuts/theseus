@@ -243,7 +243,7 @@ export class OpenDossiers {
       (this.popup.open || this.rail?.part.details.open && this.rail.visible());
   }
 
-  setCount(count, at) {
+  setCount(count, at, hold) {
     if (at < this.countAt) return;
     this.countAt = at;
     this.count = count;
@@ -251,7 +251,7 @@ export class OpenDossiers {
     const words = `(${count})`, label = `${count} ${noun(count)}, show them`;
     if (this.button.textContent !== words) this.button.textContent = words;
     if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
-    this.paint();
+    this.paint(hold);
   }
 
   invalidate() {
@@ -317,17 +317,22 @@ export class OpenDossiers {
       if (!this.dirty) {
         // Keep the displayed extent and controls while replaying its pages.
         this.items = items;
+        let foldHold;
         for (const [root, fold] of this.archiveFolds) {
           if (fold.settled) {
             // paintList removes the departed row or shows it again if it
             // returned, without exposing it between the fold and the refill.
+            foldHold = fold.hold;
             this.archiveFolds.delete(root);
           }
         }
         this.cursor = cursor;
         this.listCount = answer.counts.open_dossiers ?? answer.counts.open;
         if (this.moreRequest === request || cursor === null) this.moreRequest = null;
-        this.setCount(this.listCount, answer.commit_seq);
+        // A refill can reopen the scroll range the fold temporarily clamped.
+        // Keep the pre-fold anchor unless the reader scrolled or asked for More.
+        const refillHold = !request && foldHold?.unchanged() ? foldHold : undefined;
+        this.setCount(this.listCount, answer.commit_seq, refillHold);
         const focus = request?.focus;
         if (focus && (this.doc.activeElement === focus.more || this.doc.activeElement === this.doc.body))
           focus.list.children[request.offset]?.firstElementChild?.focus();
@@ -582,8 +587,7 @@ export class OpenDossiers {
     };
   }
 
-  paint() {
-    const hold = this.holdScroll();
+  paint(hold = this.holdScroll()) {
     if (this.rail) {
       const { part } = this.rail;
       const count = this.count ?? '';

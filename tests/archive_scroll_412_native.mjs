@@ -351,6 +351,72 @@ async function cell(browser, facts, seed, engine, width) {
       await page.unroute('**/api/command', refuse);
     }
     assert.deepEqual(faults, []);
+    if (!baseline) {
+      result.refill = {};
+      for (const scrollDuringFold of [false, true]) {
+        // Each refill starts with exactly 40 rows displayed and more waiting.
+        const variant = scrollDuringFold ? 'readerScroll' : 'stationaryReader';
+        const topic = `${seed.topic}-${variant}`;
+        await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'More field notes' }] });
+        for (let index = 0; index < 42; index++) {
+          await committed({ method: 'agent_message', topic_id: topic, sender: facts.agent,
+            source: 'topic', operation_id: `${topic}-${index}`, read: true, join: index === 0,
+            body: `Refill sample ${index}`, divergence_reason: 'Independent fixture dossier.' });
+        }
+        const refillPage = await context.newPage();
+        const refillFaults = [];
+        refillPage.on('pageerror', error => refillFaults.push(error.message));
+        await refillPage.goto(`${facts.origin}/?topic=${topic}`);
+        await refillPage.locator('body[data-ready=true]').waitFor();
+        if (width === 390) await refillPage.locator('#things-open[aria-expanded=false]').tap();
+        const rows = refillPage.locator(railRows);
+        await refillPage.waitForFunction(selector => document.querySelectorAll(selector).length === 40, railRows);
+        await scroll(refillPage, outer, 0);
+        await scroll(refillPage, inner, 1);
+        const last = rows.last(), id = await last.getAttribute('data-open-dossier');
+        await last.scrollIntoViewIfNeeded();
+        const survivor = (await visibleRows(refillPage)).find(root => root !== id);
+        const before = await spot(refillPage, survivor);
+        const arrived = Promise.withResolvers(), release = Promise.withResolvers();
+        const hold = async route => {
+          if (archiveTarget(route.request()) === id) { arrived.resolve(); await release.promise; }
+          return route.continue();
+        };
+        await refillPage.route('**/api/command', hold);
+        try {
+          const answered = refillPage.waitForResponse(entry => archiveTarget(entry.request()) === id)
+            .then(entry => entry.json());
+          answered.catch(() => {});
+          await swipe(refillPage, last, width, engine, true);
+          await Promise.race([arrived.promise, answered]);
+          await row(refillPage, id).waitFor({ state: 'hidden' });
+          const clamped = await spot(refillPage, survivor);
+          assert.ok(clamped.max < before.max && clamped.scroll < before.scroll,
+            JSON.stringify({ before, clamped }));
+          let anchor = survivor, expected = before;
+          if (scrollDuringFold) {
+            await refillPage.locator(inner).hover();
+            await refillPage.mouse.wheel(0, -220);
+            await refillPage.waitForFunction(({ selector, top }) =>
+              document.querySelector(selector).scrollTop < top - 50, { selector: inner, top: clamped.scroll });
+            [anchor] = await visibleRows(refillPage);
+            expected = await spot(refillPage, anchor);
+          }
+          release.resolve();
+          assert.equal((await answered).status, 'committed');
+          await row(refillPage, id).waitFor({ state: 'detached' });
+          assert.equal(await rows.count(), 40, 'the existing read fills the first page');
+          const refilled = await spot(refillPage, anchor);
+          assert.ok(refilled.max >= before.max - 1, 'the old bottom is reachable again');
+          stableAnchor(expected, refilled, scrollDuringFold ? 'reader scroll wins' : 'refill restores pre-fold anchor');
+          result.refill[variant] = { before, clamped, expected, refilled };
+          assert.deepEqual(refillFaults, []);
+        } finally {
+          release.resolve();
+          await refillPage.close();
+        }
+      }
+    }
   } finally {
     console.log(JSON.stringify({ ...result, calls, selections, faults }));
     await context.close();
