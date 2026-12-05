@@ -306,28 +306,57 @@ export class OutlineDossiers {
     const reading = state.busy = Promise.resolve().then(async () => {
       let accepted = false;
       try {
-        let cursor = firstCursor, stars = more ? [...state.stars] : [], next;
-        do {
-          if (!current()) return true;
-          const name = this.pageStars ? 'memory_stars' : 'stars';
-          const batch = cursor === null && !scoped && !state.error &&
+        const name = this.pageStars ? 'memory_stars' : 'stars';
+        const readPage = async cursor => {
+          if (!current()) return null;
+          const batch = !more && cursor === null && !scoped && !state.error &&
             handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
           const raw = batch
             ? await this.outline.starPages.first(handles, name, state.id, () => mine() && state.visible && state.inViewport)
             : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
-          if (!current()) return true;
+          if (!current()) return null;
           if (batch && raw === null) {
             state.stale = true;
             state.again = false;
-            return true;
+            return null;
           }
           const answer = checkedView(raw, handles.bootstrap.instance_id);
-          if (!Array.isArray(answer.items) || answer.items.some(s => s.topic_id !== state.id || (this.pageStars?!s.item_id:!s.dossier?.id)) ||
-              !(answer.next_cursor === null || Number.isSafeInteger(answer.next_cursor) && (cursor === null || answer.next_cursor < cursor))) throw Error('The starred dossiers could not be confirmed.');
-          stars.push(...answer.items); next = answer.next_cursor; cursor = next;
-        } while (!more && next !== null && state.extent !== null && next > state.extent);
-        if (!mine()) return true;
-        state.stars = stars; state.next = next;
+          if (!Array.isArray(answer.items) || answer.items.some(s => s.topic_id !== state.id || !Number.isSafeInteger(s.star) ||
+              (this.pageStars ? !s.item_id : !s.dossier?.id)) ||
+              !(answer.next_cursor === null || Number.isSafeInteger(answer.next_cursor) && (cursor === null || answer.next_cursor < cursor)))
+            throw Error('The outline stars could not be confirmed.');
+          return answer;
+        };
+        const restorePrefix = more && state.prefixCleared;
+        let stars = more && !restorePrefix ? [...state.stars] : [];
+        if (restorePrefix) {
+          // A refused session cleared the earlier rows. Reread through the
+          // saved boundary under current access and keep the result private
+          // until the exact continuation also succeeds.
+          let before = null;
+          do {
+            const prefix = await readPage(before);
+            if (!prefix) return true;
+            stars.push(...prefix.items.filter(item => item.star >= firstCursor));
+            before = prefix.next_cursor;
+          } while (before !== null && before > firstCursor);
+        }
+        let cursor = firstCursor;
+        do {
+          const answer = await readPage(cursor);
+          if (!answer) return true;
+          if (restorePrefix && this.pageStars) {
+            // A Conversation can stay readable after its outcome Notebook
+            // loses access. Confirm that scope against this later snapshot.
+            stars = stars.filter(({ owner_scope }) => owner_scope?.kind !== 'workspace' ||
+              owner_scope.id === answer.outcome_notebook_id);
+          }
+          stars.push(...answer.items);
+          cursor = answer.next_cursor;
+        } while (!more && cursor !== null && state.extent !== null && cursor > state.extent);
+        if (!current()) return true;
+        state.stars = stars; state.next = cursor;
+        state.prefixCleared = false;
         state.extent = stars.at(-1)?.star ?? null;
         state.loaded = true; state.error = null;
         this.paint(state); accepted = true;
@@ -335,7 +364,10 @@ export class OutlineDossiers {
       } catch(error) {
         if (!current()) return true;
         state.error = readFailure(error);
-        if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
+        if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') {
+          state.stars = [];
+          state.prefixCleared = true;
+        }
         this.paint(state);
         this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
       } finally {

@@ -310,12 +310,14 @@ class Memory(MemoryTransfers):
 
     def _view_memory_stars(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
+        answer = {"instance_id": self.instance_id, "topic_id": topic["id"]}
         scopes = [("topic", topic["id"])]
         if topic["kind"] == "conversation":
             # Outcome readability is checked separately; topic access grants no implicit outcome read.
             try:
                 self._workspace(db, actor, topic["workspace_id"])
                 scopes.append(("workspace", topic["workspace_id"]))
+                answer["outcome_notebook_id"] = topic["workspace_id"]
             except Refusal as error:
                 if error.code != "FORBIDDEN":
                     raise
@@ -331,7 +333,7 @@ class Memory(MemoryTransfers):
             "WHERE i.scope_kind=? AND i.scope_id=? AND a.id<? AND a.starred=1 AND r.deleted=0 "
             "ORDER BY a.id DESC LIMIT ?", (actor, kind, scope, args.get("cursor", 9223372036854775807), limit+1)).fetchall()],
             key=lambda row: -row["star"])[:limit+1]
-        return _bounded_page({"instance_id": self.instance_id, "topic_id": topic["id"]}, rows, limit,
+        return _bounded_page(answer, rows, limit,
                              lambda row: {"star": row["star"], "item_id": row["item_id"], "topic_id": topic["id"],
                                           "owner_scope": {"kind": row["scope_kind"], "id": row["scope_id"]},
                                           "title": _preview(row["title"], 256), "revision": row["current_revision"]}, "star")

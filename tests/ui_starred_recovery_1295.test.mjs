@@ -136,6 +136,117 @@ test('Retry on a waiting More keeps its exact cursor before contact returns', as
   assert.deepEqual(f.state.stars.map(s => s.star), [10, 9, 8]);
 });
 
+for (const pages of [false, true]) for (const queued of [false, true]) {
+  const stream = pages ? 'Notebook stars' : 'dossier stars';
+  test(`${stream} ${queued ? 'startup-queued' : 'direct'} More restores a refused prefix before visible Retry publishes`, async t => {
+    const f = fixture(t, pages), entry = n => star(n, 'd' + n, pages);
+    f.queue([entry(10), entry(9)], 9);
+    await f.load();
+    f.jobs.push(() => response({ error: { code: 'SESSION_REQUIRED' } }, 401));
+    if (queued) {
+      f.state.stale = true;
+      f.state.inViewport = true;
+      f.subject.place = () => {};
+      f.subject.outline.starsPaused = true;
+      await f.load(true);
+      f.subject.outline.starsPaused = false;
+      f.subject.reveal(f.state);
+      await f.state.busy;
+    } else await f.load(true);
+    assert.deepEqual(f.state.stars, [], 'a refused session clears the visible prefix');
+    const retry = f.box.querySelector('[data-retry]');
+    let finishMore, finishRefresh;
+    // The old boundary is gone. The prefix spans two current pages; the
+    // second includes an older star which only belongs to the continuation.
+    f.queue([entry(12)], 12);
+    f.queue([entry(10), entry(8)]);
+    f.jobs.push(() => new Promise(resolve => { finishMore = resolve; }));
+    if (queued) f.jobs.push(() => new Promise(resolve => { finishRefresh = resolve; }));
+    const reading = retry.onclick();
+    await flush();
+    assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9, null, 12, 9]);
+    assert.deepEqual(f.state.stars, [], 'the restored prefix stays private while More is pending');
+    assert.equal(f.box.querySelector('[data-retry]'), retry);
+    finishMore(page([entry(8), entry(7)], 7));
+    await flush();
+    assert.deepEqual(f.state.stars.map(item => item.star), [12, 10, 8, 7]);
+    assert.equal(f.state.next, 7);
+    assert.equal(f.state.error, null);
+    if (queued) {
+      assert.equal(typeof finishRefresh, 'function', 'the queued refresh follows the restored list');
+      finishRefresh(page([entry(12), entry(10), entry(8), entry(7)]));
+    }
+    await reading;
+  });
+}
+
+for (const pages of [false, true]) test(`a refused More rechecks the ${pages ? 'Notebook' : 'dossier'} prefix after validated renewal`, async t => {
+  const f = fixture(t, pages), entry = n => star(n, 'd' + n, pages);
+  f.queue([entry(10), entry(9)], 9);
+  await f.load();
+  f.jobs.push(() => response({ error: { code: 'SESSION_REQUIRED' } }, 401));
+  await f.load(true);
+  answered();
+  await flush();
+  assert.equal(f.calls.length, 2, 'contact on the refused session does not retry');
+  const renewal = new SessionRenewal({ api: f.api, bootstrap: f.handles.bootstrap,
+    makeApi: () => ({ bootstrap: async () => f.handles.bootstrap }),
+    fetcher: async () => ({ ok: true, text: async () => '<meta name="aim-next-session" content="new">' }) });
+  f.queue([entry(10), entry(9)], 9);
+  f.queue([entry(8)]);
+  assert.equal(await renewal.renew(), 'renewed');
+  answered();
+  await flush();
+  assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9, null, 9]);
+  assert.deepEqual(f.calls.slice(-2).map(c => c.token), ['Bearer new', 'Bearer new']);
+  assert.deepEqual(f.state.stars.map(item => item.star), [10, 9, 8]);
+});
+
+for (const stop of ['newer move', 'authority change', 'offline again']) test(`a cleared More prefix remains hidden after ${stop}`, async t => {
+  const f = fixture(t);
+  f.queue([star(10), star(9)], 9);
+  await f.load();
+  f.jobs.push(() => response({ error: { code: 'SESSION_REQUIRED' } }, 401));
+  await f.load(true);
+  let finishPrefix;
+  f.jobs.push(() => new Promise(resolve => { finishPrefix = resolve; }));
+  if (stop === 'offline again') f.jobs.push(offline);
+  const reading = f.box.querySelector('[data-retry]').onclick();
+  await flush();
+  assert.equal(f.calls[2].args.cursor, undefined, 'the retry must reread the cleared prefix first');
+  if (stop === 'newer move') f.subject.begin();
+  if (stop === 'authority change') f.handles.bootstrap.authority.authority_epoch = 'later';
+  finishPrefix(page([star(10), star(9)], 9));
+  await reading;
+  assert.deepEqual(f.state.stars, []);
+  if (stop === 'offline again') {
+    f.queue([star(10), star(9)], 9);
+    f.queue([star(8)]);
+    await f.box.querySelector('[data-retry]').onclick();
+    assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9, null, 9, null, 9]);
+    assert.deepEqual(f.state.stars.map(item => item.star), [10, 9, 8]);
+  } else assert.equal(f.calls.length, 3);
+});
+
+for (const readable of [true, false]) test(`refused Notebook More confirms outcome access on the exact continuation (readable: ${readable})`, async t => {
+  const f = fixture(t, true);
+  const outcomeStar = { ...star(10, 'outcome-page', true), owner_scope: { kind: 'workspace', id: 'w' } };
+  const topicStar = star(9, 'conversation-page', true);
+  const prefix = { ...page([outcomeStar, topicStar], 9), outcome_notebook_id: 'w' };
+  f.jobs.push(() => prefix);
+  await f.load();
+  f.jobs.push(() => response({ error: { code: 'SESSION_REQUIRED' } }, 401));
+  await f.load(true);
+  f.jobs.push(() => prefix);
+  // An empty continuation can still confirm access to the outcome Notebook.
+  f.jobs.push(() => readable ? { ...page(), outcome_notebook_id: 'w' } : page());
+  await f.box.querySelector('[data-retry]').onclick();
+  assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9, null, 9]);
+  assert.deepEqual(f.state.stars.map(item => item.item_id), readable
+    ? ['outcome-page', 'conversation-page'] : ['conversation-page']);
+  assert.equal(f.state.error, null);
+});
+
 for (const retirement of ['navigation', 'actor', 'authority', 'hidden group', 'hidden parent', 'hidden document', 'removed', 'topic access'])
   test('1295 recovery is retired by ' + retirement, async t => {
     const f = fixture(t); f.jobs.push(offline); await f.load();

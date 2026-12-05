@@ -26,7 +26,9 @@ parent, under the usual summary byte bound. More uses that parent's own cursor.
 A More press on a retained row during recovery waits for that pass. It pages
 once if the run, reader, authority, topic and cursor still match. A newer
 navigation choice retires the waiting press. If the continuation loses contact,
-it keeps the same cursor for its retry.
+it keeps the same cursor for its retry. A session refusal clears the visible
+rows. Retry revalidates the earlier pages and publishes them together with
+the requested continuation once both reads have succeeded.
 The commit feed still refreshes affected titles. If an affected row is outside
 the view, its refresh waits until it scrolls back into view. A forbidden read
 removes its titles. Another read failure keeps the last confirmed titles and
@@ -95,6 +97,10 @@ and is restored byte for byte before a passing control in the same engine run.
 Personal page stars use a separate bounded `memory_stars` stream. They share
 the loaded topic parent's outline navigation and failure behavior; their row
 opens the actual page as it stands. Outcome-scoped pages appear under an
-explicit Conversation parent within their outcome. Current titles follow
+explicit Conversation parent within their outcome. A `memory_stars` page
+includes `outcome_notebook_id` when that outcome Notebook was readable for
+the query, even if the page has no results. When Retry rebuilds a cleared
+prefix, the exact continuation confirms which outcome Notebook rows may be
+restored. Current titles follow
 revisions, and deletion removes the projection without erasing any reader's
 star. See [Notebook page actions](notebook-pages.md).

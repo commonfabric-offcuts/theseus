@@ -115,5 +115,21 @@ class OutlineStars(StackCase):
             self.assertEqual(self.store.view("agent-b", "topic_messages", wrong)["error"]["code"], "INVALID_ARGUMENT")
 
 
+    def test_notebook_continuation_confirms_readable_outcome_even_when_empty(self):
+        workspace = {"workspace_id": "w1"}
+        conversation = self.store.view("owner", "conversation", workspace)["conversation"]["topic_id"]
+        version = self.store.view("owner", "workspace", workspace)["workspace"]["version"]
+        answer = self.store.view("owner", "memory_stars", {"topic_id": conversation, "cursor": 1})
+        self.assertEqual(answer["items"], [])
+        self.assertEqual(answer["outcome_notebook_id"], "w1")
+        transfer = self.committed(self.command("workspace.owner_set", {"owner_id": "agent-b"}, workspace,
+                                               {"workspace_revision": version}))
+        self.committed(self.command("workspace.member_set", {"actor_id": "owner", "present": False}, workspace,
+                                    {"workspace_revision": transfer["version"]}, actor="agent-b"))
+        answer = self.store.view("owner", "memory_stars", {"topic_id": conversation, "cursor": 1})
+        self.assertEqual(answer["items"], [])
+        self.assertNotIn("outcome_notebook_id", answer)
+
+
 if __name__ == "__main__":
     unittest.main()
