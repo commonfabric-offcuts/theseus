@@ -549,7 +549,7 @@ export class ThingsRail {
         return selected ? this.handles?.undoNotebookBatch?.() ?? false : false;
       if (selected && this.dossierSelection.section === 'images') return this.handles?.undoFileBatch?.() ?? false;
       if (selected && this.dossierSelection.section === 'previews') return this.handles?.undoLinkBatch?.() ?? false;
-      return this.handles?.undoRailDossier?.(words => this.dossierSetMenu.message(words)) ?? false;
+      return this.handles?.undoRailDossier?.((words, title) => this.dossierSetMenu.message(words, null, title ?? '')) ?? false;
     }
     const section = row.level === 1 ? row.el.parentElement : row.el.closest('details');
     if (action === 'left' && row.key?.startsWith('tag:') &&

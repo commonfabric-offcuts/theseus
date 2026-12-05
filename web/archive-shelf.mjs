@@ -400,7 +400,11 @@ export class ArchiveShelf {
     replica.append(folder, element(doc, 'span', 'shelf-title'), element(doc, 'span', 'shelf-new'), element(doc, 'span', 'shelf-size'));
     // One dossier per press: the second click of a double-click lands where the next replica has closed up, and
     // brings nothing back.
-    replica.onclick = event => { if (event.detail > 1) return; const stack = this.stacks.get(id); if (stack) this.restore(stack); };
+    replica.onclick = event => {
+      if (event.detail > 1) return;
+      const stack = this.stacks.get(id);
+      if (stack) this.restore(stack, replica.querySelector('.shelf-title').textContent);
+    };
     return replica;
   }
   // A replica takes the look of its original: its folder's colour, its first
@@ -437,10 +441,11 @@ export class ArchiveShelf {
   menu(replica, at, anchor = replica) {
     const stack = this.stacks.get(replica.dataset.id); if (!stack) return;
     const win = this.doc.defaultView;
-    const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack) }];
+    const title = replica.querySelector('.shelf-title').textContent;
+    const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) }];
     const tags = this.tagArchived?.(replica.dataset.id, replica);
     if (tags) items.push(tags);
-    if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack) });
+    if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack, title) });
     const menu = openMessageMenu({ anchor, at, items, label: 'Archived dossier', sheet: true, doc: this.doc, win });
     if (!menu?.root) return;
     // It goes away with any other action, as a menu on the Mac does (1027): a pointer press outside it closes it
