@@ -191,40 +191,41 @@ try {
         await apply('Open route');
         await closePopup();
 
-        const fold = page.locator('#things .tag-fold[data-tag-fold="name:open route"]');
-        const summary = fold.locator(':scope > summary');
-        await summary.click();
-        const clearFromFold = async id => {
-          const row = fold.locator('[data-tag-dossier="' + id + '"]');
+        const filter = page.locator('#things .tag-switch[data-tag-key="open route"]');
+        await filter.click();
+        const rowSelector = id => id === archive.message_id
+          ? `#things .shelf-dossier[data-id="${id}"]`
+          : `#things button[data-open-dossier="${id}"]`;
+        const clearMatchingTag = async id => {
+          const row = page.locator(rowSelector(id));
           await row.waitFor();
           await row.focus();
           await page.keyboard.press('Alt+t');
           if (id === archive.message_id) {
             await apply('Keep this row');
-            await page.locator('#things .tag-fold[data-tag-fold="name:keep this row"]').waitFor();
+            await page.locator('#things .tag-switch[data-tag-key="keep this row"]').waitFor();
             assert.equal(await row.isVisible(), true);
-            await page.waitForFunction(id => {
-              const row = document.querySelector(`[data-tag-fold="name:open route"] [data-tag-dossier="${id}"]`);
+            await page.waitForFunction(selector => {
+              const row = document.querySelector(selector);
               const popup = document.querySelector('.dossier-tag-picker');
               if (!row || !popup) return false;
               const anchor = row.getBoundingClientRect(), picker = popup.getBoundingClientRect();
               return Math.abs(picker.top - anchor.bottom - 4) <= 1 ||
                 Math.abs(picker.bottom - anchor.top + 4) <= 1;
-            }, id);
+            }, rowSelector(id));
             await popup.getByRole('textbox', { name: 'Find or add a tag' }).fill('Open route');
           }
           await popup.getByRole('button', { name: 'Open route', exact: true }).and(popup.locator('[aria-pressed=true]')).click();
           await row.waitFor({ state: 'detached' });
           await popup.waitFor({ state: 'detached' });
         };
-        await clearFromFold(archive.message_id);
-        await summary.and(page.locator(':focus')).waitFor();
-
-        const nextFold = await fold.evaluate(el => (el.nextElementSibling ?? el.previousElementSibling)?.dataset.tagFold);
-        assert.ok(nextFold, 'a neighboring fold remains after clearing the last assignment');
-        await clearFromFold(posted.result.message_id);
-        await fold.waitFor({ state: 'detached' });
-        await page.locator('#things .tag-fold[data-tag-fold="' + nextFold + '"] > summary:focus').waitFor();
+        await clearMatchingTag(archive.message_id);
+        await filter.and(page.locator(':focus')).waitFor();
+        await clearMatchingTag(posted.result.message_id);
+        await filter.and(page.locator(':focus')).waitFor();
+        await page.locator('#things .rail-tag-bar').getByText('0 here', { exact: true }).waitFor();
+        await filter.click();
+        await filter.waitFor({ state: 'detached' });
       }
 
       const links = await section(page, 'previews');
@@ -265,13 +266,47 @@ try {
       await otherTile.and(second.locator('[aria-label*="' + linkTag + '"]')).waitFor();
       const tagsThere = await view('dossier_topic_tags', { topic_id: otherTopic });
       assert.equal(tagsThere.items.find(row => row.name === linkTag)?.count, 1);
-      if (!phone) {
-        const tagFold = second.locator('#things .tag-fold').filter({ hasText: linkTag });
-        await tagFold.waitFor();
-        assert.equal(await tagFold.locator('.tag-fold-count').textContent(), '1');
-      }
       assert.deepEqual(await Promise.all(['t1', otherTopic].map(topicVersion)), versions);
       await otherTile.locator('.rail-tile-tags svg').waitFor();
+      await second.bringToFront();
+      const tagSwitch = second.locator('#things .tag-switch').filter({ hasText: linkTag });
+      const bar = second.locator('#things .rail-tag-bar');
+      const clear = bar.getByRole('button', { name: 'Clear tag', exact: true });
+      await tagSwitch.waitFor();
+      assert.equal(await tagSwitch.locator('.tag-switch-count').textContent(), '1');
+      await activate(tagSwitch);
+      await bar.getByText('1 here', { exact: true }).waitFor();
+      await otherTile.waitFor();
+      assert.equal(await second.locator('#things [data-key=dossiers]').isHidden(), true);
+
+      const heading = second.locator('#topic-title');
+      const conversationTitle = await heading.textContent();
+      const denyConversation = async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name !== 'changes' || args.scope?.kind !== 'topic' || args.scope.id !== otherTopic)
+          return route.fallback();
+        return route.fulfill({ json: { instance_id,
+          error: { code: 'FORBIDDEN', message: 'Fixture access denied', retryable: false } } });
+      };
+      await second.route('**/api/view', denyConversation);
+      await setup({ method: 'agent_message', operation_id: 'conversation-access-' + label,
+        topic_id: otherTopic, sender: 'person', whole_topic: true, body: 'Update while access is checked.' });
+      await second.waitForFunction(() => document.querySelector('#topic-title')?.textContent === 'Topic unavailable');
+      assert.equal(await otherTile.count(), 0);
+      await bar.waitFor({ state: 'hidden' });
+      await second.unroute('**/api/view', denyConversation);
+      if (phone) await activate(second.locator('#things-close'));
+      await activate(second.getByRole('button', { name: 'Retry updates' }));
+      await second.waitForFunction(title => document.querySelector('#topic-title')?.textContent === title, conversationTitle);
+      const openRail = second.locator('#things-open');
+      if (phone && await openRail.getAttribute('aria-expanded') !== 'true') await activate(openRail);
+      await otherTile.waitFor();
+      await bar.getByText('1 here', { exact: true }).waitFor();
+      await clear.waitFor();
+      assert.equal(await tagSwitch.getAttribute('aria-pressed'), 'true');
+      await activate(clear);
+      await bar.waitFor({ state: 'hidden' });
+      await otherTile.waitFor();
       await second.close();
       await page.bringToFront();
       await tile.locator('.rail-tile-tags').filter({ hasText: phone ? '3' : '2' }).waitFor();

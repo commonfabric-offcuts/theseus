@@ -1322,7 +1322,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
 
     def _command_pipeline_combine(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
-        if set(target) != {"workspace_id"} or set(args) - {"release_number", "commit_sha", "piece_ids", "topic_id", "ask_message_id"}:
+        if set(target) != {"workspace_id"} or set(args) - {"release_number", "commit_sha", "piece_ids", "topic_id",
+                                                         "ask_message_id", "ordinary_merge"}:
             raise Refusal("INVALID_ARGUMENT", "Combining names the release, its pieces and its topic")
         workspace = self._workspace(db, actor, target["workspace_id"])
         pipeline = self._pipeline_on(db, workspace["id"])
@@ -1364,6 +1365,12 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
         if multiple and missing:
             raise Refusal("FREEZE_REQUIRED", "Freeze every selected piece before combining several items: %s" % ", ".join(missing))
         judged = [bool(freeze and freeze["judged"]) for _, _, _, freeze in selected]
+        paired_merge = args.get("ordinary_merge")
+        if "ordinary_merge" in args and (len(selected) != 1 or len(selected[0][2]) != 2 or judged[0]
+                or not isinstance(paired_merge, dict) or set(paired_merge) != {"offer_message_id", "parents", "merge_commit"}
+                or not isinstance(paired_merge["merge_commit"], str) or SHA.fullmatch(paired_merge["merge_commit"]) is None
+                or paired_merge["merge_commit"] != args.get("commit_sha")):
+            raise Refusal("ORDINARY_PAIR_MERGE", "An ordinary merge receipt names one exact two-item piece and its verified merge")
         train_sources = None
         if multiple and any(judged):
             if not all(judged):
@@ -1398,16 +1405,26 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             # A combine is a durable candidate plan. Git membership and the
             # authenticated run are checked by admission outside this transaction.
             payload["judged_train"] = {"candidate_commit": args.get("commit_sha"), "sources": train_sources}
-        if len(selected) == 1 and not multiple and not judged[0]:
+        if len(selected) == 1 and not judged[0]:
             source, entry, members, freeze = selected[0]
             approval = self._piece_approval(db, source["id"], freeze)
             cache = {}
             reading = self._shown_landing_path(db, source, freeze, approval, cache)
             offer = offer_state(self, db, workspace, source, freeze, reading, members, entry, cache)
-            if (offer and offer["status"] == "ready" and offer["message_id"]
-                    and args.get("commit_sha") in (None, offer["head"])):
+            offered = bool(offer and offer["status"] == "ready" and offer["message_id"])
+            if paired_merge is not None and (not offered
+                    or paired_merge["parents"] != [offer["base"], offer["head"]]
+                    or paired_merge["offer_message_id"] != offer["message_id"]):
+                raise Refusal("ORDINARY_PAIR_MERGE", "The verified merge must name the current pair offer and its exact parents")
+            if offered and len(members) == 2 and paired_merge is None and args.get("commit_sha") not in (None, offer["head"]):
+                raise Refusal("ORDINARY_PAIR_MERGE", "Bind the verified merge to the audited pair offer")
+            if offered and (paired_merge is not None or args.get("commit_sha") in (None, offer["head"])):
                 payload["ordinary_offer"] = {key: offer[key] for key in ("item", "head", "key", "message_id")}
                 payload["ordinary_offer"].update(source=source["id"], entry=entry["seq"], observation=reading["observation"])
+                if "items" in offer:
+                    payload["ordinary_offer"]["items"] = offer["items"]
+                if paired_merge is not None:
+                    payload["ordinary_offer"]["merge_commit"] = paired_merge["merge_commit"]
         self._fact(db, workspace["id"], "combine", ms, actor, payload)
         self._settle(db, workspace["id"])
         version = self._bump(db, workspace["id"], release_id)

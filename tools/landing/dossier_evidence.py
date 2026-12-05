@@ -41,8 +41,11 @@ if attempt.resolve().parent.name != 'attempts':
     refuse('%s is not an attempt inside a landing folder' % attempt)
 folder = attempt.resolve().parent.parent
 spec = json.loads((folder / 'SPEC.json').read_text())
-if not (isinstance(spec.get('piece'), str) and isinstance(spec.get('approved_head'), str) and spec.get('items') == [int(item)]):
-    refuse('SPEC.json does not name this item alone with its piece and approved head')
+items = spec.get('items')
+if not (isinstance(spec.get('piece'), str) and isinstance(spec.get('approved_head'), str)
+        and isinstance(items, list) and len(items) in (1, 2) and all(type(number) is int for number in items)
+        and len(set(items)) == len(items) and items[0] == int(item)):
+    refuse('SPEC.json does not name this landing with its piece and approved head')
 out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
 if out.returncode != 0 or not out.stdout.strip():
     refuse('item %s unreadable' % item)
@@ -57,7 +60,9 @@ if len(mine) == 1 and mine[0].get('kind') == 'release':
     if not premerge.exists():
         refuse('the combined landing has no pre-merge source offer receipt')
     observed = json.JSONDecoder().raw_decode(premerge.read_text())[0]['item']
-    if ((observed.get('piece') or {}).get('id') != spec['piece']
+    offered_piece = observed.get('piece') or {}
+    if (offered_piece.get('id') != spec['piece']
+            or (len(items) == 2 and offered_piece.get('items') != items)
             or decisions.ordinary_offer_refusal(observed, spec['source'], spec['base'])):
         refuse('the pre-merge receipt does not name the combined landing and its exact offer')
     source = observed['piece']['landing_offer'].get('source_piece_id')
@@ -76,6 +81,23 @@ def board_read(read):
         return None
     return decisions.message_from_read([json.loads(x) for x in got.stdout.split('\n') if x.strip()], read['id'])
 
+
+if len(items) == 2:
+    transferred = folder / 'ITEM-STAGE-PREDEPLOY.json'
+    merge_receipt = folder / 'ORDINARY-MERGE.json'
+    if not transferred.is_file() or not merge_receipt.is_file():
+        refuse('the audited pair lacks its exact offer transfer')
+    observed = json.JSONDecoder().raw_decode(transferred.read_text())[0]['item']
+    merge = json.loads(merge_receipt.read_text())
+    problem = decisions.ordinary_pair_transfer_refusal(observed, spec, merge['merge_commit'], merge['offer_message_id'])
+    if problem or re.search(r'^DEPLOY EXIT0 ' + re.escape(merge['merge_commit']) + r'$', land, re.M) is None:
+        refuse(problem or 'the deploy receipt does not name the verified merge')
+    # Combine moves the members off the source piece. Read their current
+    # membership from the same release piece that held the offer in Checks.
+    release_id = observed['piece']['id']
+    released = next((piece for piece in record.get('pieces', ()) if piece.get('id') == release_id), {})
+    if (released.get('kind'), released.get('items'), released.get('commit')) != ('release', items, merge['merge_commit']):
+        refuse('the live release does not contain both members of the verified pair')
 
 frozen = (mine[0].get('freeze') or {}).get('head_commit')
 try:

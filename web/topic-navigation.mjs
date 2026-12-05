@@ -8,11 +8,14 @@ import { oldestFirst, presses } from './waiting-questions.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 
 const validId = id => typeof id === 'string' && id.length > 0 && [...id].length <= 200 && !/[\x00-\x1f]/.test(id);
-const afterId = (id,previous) => {
-  const a=[...id],b=[...previous];
-  for(let i=0;i<Math.min(a.length,b.length);i++)if(a[i]!==b[i])return a[i].codePointAt(0)>b[i].codePointAt(0);
-  return a.length>b.length;
-};
+// SQLite BINARY text ordering compares non-BMP identifiers by their code points.
+export function afterId(id, previous) {
+  const a = [...id], b = [...previous];
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i].codePointAt(0) > b[i].codePointAt(0);
+  }
+  return a.length > b.length;
+}
 const badRoute = () => { throw Error('This destination link is incomplete or ambiguous. Open Outcomes to choose a place.'); };
 // An opening may name the message its topic answers ('from'); a topic, the
 // message to open in the Reader when it opens ('message', docs/links.md), or
