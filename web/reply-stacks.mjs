@@ -29,7 +29,7 @@ import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, rehe
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { paintRemoval } from './message-removal.mjs';
-import { shownTime, timeNode } from './times.mjs';
+import { paintTimeRange, shownTime, timeNode } from './times.mjs';
 import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
@@ -1288,6 +1288,38 @@ function coverRevisionLine(section, stack, item, { doc, nameOf, state }) {
   });
 }
 
+function coverRevisionRun(section, items, members, { doc, nameOf }) {
+  const first = items[0], newest = items.at(-1);
+  // Earlier pages can extend a run without changing the reader's button.
+  const button = line(section, `cover-run:${newest.revision}`, () => {
+    const node = element(doc, 'button', 'stack-cover-revision-summary stack-cover-revision-group');
+    node.type = 'button';
+    node.dataset.coverRun = String(newest.revision);
+    const diamond = element(doc, 'span', 'stack-cover-revision-mark', '◆');
+    diamond.setAttribute('aria-hidden', 'true');
+    const time = doc.createElement('time');
+    const label = element(doc, 'span', 'stack-cover-revision-label', `Cover · ${nameOf(first.by)}`);
+    const count = element(doc, 'span', 'stack-cover-revision-count');
+    const wasReading = members.some(row => row.contains(doc.activeElement) ||
+      row.querySelector('.stack-cover-revision-summary[aria-expanded=true]'));
+    node.setAttribute('aria-expanded', String(wasReading));
+    node.append(diamond, time, label, count);
+    return node;
+  });
+  paintTimeRange(button.querySelector('time'), first.at_ms, newest.at_ms);
+  detailText(button.lastElementChild, `· ${items.length} updates`);
+  const show = open => {
+    button.setAttribute('aria-expanded', String(open));
+    for (const member of members) member.hidden = !open;
+  };
+  show(button.getAttribute('aria-expanded') === 'true');
+  button.onclick = event => {
+    event.stopPropagation();
+    show(button.getAttribute('aria-expanded') !== 'true');
+  };
+  return button;
+}
+
 function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved } = context;
   const p = parts.get(section), head = byId.get(stack.id), single = !stack.replies.length;
@@ -1346,12 +1378,12 @@ function paintStack(section, stack, byId, context) {
       }
     }
   }
-  const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
+  const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
   const newestRecord = record === false && !state.only
     ? stack.replies.reduce((latest, item) => item.seq > latest.seq ? item : latest, stack.head) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
-    discloseNew, moreReplies: Boolean(loadEarlier), hasRecord });
+    discloseNew, moreReplies: Boolean(earlierReplies), hasRecord });
   const recordToggle = record !== null ? line(section, 'record', () => {
     const button = element(doc, 'button', 'stack-earlier stack-record-toggle');
     button.type = 'button';
@@ -1441,12 +1473,12 @@ function paintStack(section, stack, byId, context) {
     }
   }
   const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, reading: item => state.reading.has(item.id), revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record });
-  if (loadEarlier && (drawnOpen || single || record)) {
+  if (earlierReplies && (drawnOpen || single || record)) {
     const button = line(section, 'earlier-replies', () => {
       const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
       node.type = 'button'; return node;
     });
-    button.onclick = () => loadEarlier();
+    button.onclick = () => earlierReplies.load();
     desired.push(button);
   }
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
@@ -1471,14 +1503,31 @@ function paintStack(section, stack, byId, context) {
     desired.push(notice);
   }
   const revisions = history?.items ?? [];
+  // A named or pinned reply can be resident before the paging cursor.
+  // Only the contiguous page after that cursor proves where a run starts.
+  const checkedAfter = revisions.length > 1 && earlierReplies
+    ? stack.replies.find(item => item.seq === earlierReplies.cursor)?.sent_ms ?? Infinity
+    : -Infinity;
   let revisionIndex = 0;
+  const appendRevisionsBefore = limit => {
+    while (revisions[revisionIndex]?.at_ms < limit) {
+      const start = revisionIndex++;
+      const { by: writer, at_ms } = revisions[start];
+      while (at_ms > checkedAfter && writer && revisions[revisionIndex]?.at_ms < limit && revisions[revisionIndex].by === writer)
+        revisionIndex++;
+      const run = revisions.slice(start, revisionIndex);
+      const members = run.map(item => coverRevisionLine(section, stack, item, context));
+      const grouped = members.length > 1;
+      for (const member of members) member.classList.toggle('stack-cover-revision-member', grouped);
+      if (grouped) desired.push(coverRevisionRun(section, run, members, context));
+      else members[0].hidden = false;
+      desired.push(...members);
+    }
+  };
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const row of rows) {
-    if (row.kind === 'reply' || row.kind === 'join') {
-      while (revisionIndex < revisions.length && revisions[revisionIndex].at_ms < row.item.sent_ms)
-        desired.push(coverRevisionLine(section, stack, revisions[revisionIndex++], context));
-    }
+    if (row.kind === 'reply' || row.kind === 'join') appendRevisionsBefore(row.item.sent_ms);
     if (row.kind === 'reply') {
       const entry = byId.get(row.item.id); entry.hidden = false; desired.push(entry);
       if (row.record) { state.recordRows.add(row.item.id); state.folded.add(row.item.id); }
@@ -1521,8 +1570,7 @@ function paintStack(section, stack, byId, context) {
     // Only new draws a New item wherever it sits, a folded one included.
     for (const item of row.items ?? []) { const entry = byId.get(item.id); entry.hidden = !state.only?.(item); desired.push(entry); }
   }
-  for (; revisionIndex < revisions.length; revisionIndex++)
-    desired.push(coverRevisionLine(section, stack, revisions[revisionIndex], context));
+  appendRevisionsBefore(Infinity);
   const headVisible = state.only ? state.only(stack.head) : whole || record === true;
   const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id));
   let previous = headVisible ? head : null;

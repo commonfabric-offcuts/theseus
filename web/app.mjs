@@ -1805,7 +1805,7 @@ function inView(node) { const box = node.getBoundingClientRect(); return box.bot
 // its stack moves it no more than one above the stack.
 const MESSAGE_ENTRIES = '#messages > [data-id], #messages > .reply-stack > [data-id], #messages > .reply-stack > .stack-replies > [data-id]';
 function firstInView() {
-  return [...document.querySelectorAll(`${MESSAGE_ENTRIES}, #messages .dossier-cover, #messages [data-cover-revision], #messages .stack-earlier:not(.stack-cover-history-control), #messages > [data-line=older]`)].find(inView);
+  return [...document.querySelectorAll(`${MESSAGE_ENTRIES}, #messages .dossier-cover, #messages [data-cover-revision], #messages [data-cover-run], #messages .stack-earlier:not(.stack-cover-history-control), #messages > [data-line=older]`)].find(inView);
 }
 // The first card drawn now, after last, that the list did not hold before:
 // one loaded, not one a fold or a join only draws again.
@@ -2369,7 +2369,7 @@ function feedOf() {
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
-      if (cursor) return () => run(() => loadDossierMembers(root, cursor));
+      if (cursor) return { cursor, load: () => run(() => loadDossierMembers(root, cursor)) };
     },
     landArchive: (id, loaded) => {
       panes.things?.leave();
