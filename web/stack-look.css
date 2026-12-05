@@ -497,7 +497,10 @@
 .stack-cover-revision-label,.stack-cover-revision-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .stack-cover-revision-copy:has(>.stack-cover-revision-note)>.stack-cover-revision-label{flex-shrink:0;max-inline-size:80%}
 .stack-cover-revision-note{flex:1;color:var(--ink)}
-.stack-cover-revision time{flex:none}
+.stack-cover-revision time,.stack-cover-revision-count{flex:none}
+.stack-cover-revision-group time{max-inline-size:55%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stack-cover-revision-member{margin-inline-start:.8rem}
+.stack-cover-revision-member[hidden]{display:none}
 .stack-record-time{order:-1;flex:none;font-size:.73rem;font-variant-numeric:tabular-nums}
 .message-card[data-folded=true]>.stack-record-row>.folded-author{flex:none;max-inline-size:40%}
 :is(.stack-record-row,.stack-record-preview) .folded-author::before{content:"";display:inline-block;width:.42rem;height:.42rem;

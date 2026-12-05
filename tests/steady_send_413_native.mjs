@@ -339,12 +339,14 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
   const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
   const control = section.getByRole('button', { name: 'Record', exact: true });
   const revisionLines = section.locator(':scope > .stack-replies > [data-cover-revision]');
+  const groups = section.locator(':scope > .stack-replies > [data-cover-run]');
   const reading = card(page, interleaved.message_id), width = page.viewportSize().width;
   const press = locator => width === 390 ? locator.tap() : locator.click();
   const historyReads = () => viewReads.filter(read => read.name === 'dossier_cover_revisions');
   const detailReads = () => viewReads.filter(read => read.name === 'dossier_cover_revision');
   const gate = deferred(), requested = deferred(), staleGate = deferred(), staleReady = deferred();
-  let delay = true, capHistory = false, delayStale = false;
+  const olderGate = deferred(), olderReady = deferred();
+  let delay = true, capHistory = false, delayStale = false, delayOlder = false;
   await page.route('**/api/view', async route => {
     const request = route.request().postDataJSON();
     if (delay && request.name === 'dossier_cover_revisions') {
@@ -358,6 +360,11 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
       staleReady.release();
       await staleGate.waiting;
       await route.fulfill({ response: snapshot });
+    } else if (request.name === 'dossier_cover_revisions' && delayOlder) {
+      delayOlder = false;
+      olderReady.release();
+      await olderGate.waiting;
+      await route.continue({ postData: JSON.stringify({ ...request, args: { ...request.args, limit: 2 } }) });
     } else if (request.name === 'dossier_cover_revisions' && capHistory) {
       await route.continue({ postData: JSON.stringify({ ...request, args: { ...request.args, limit: 2 } }) });
     } else await route.continue();
@@ -446,18 +453,29 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(detailReads().length, 1, 'reopening retains the fetched detail for this Record visit');
     await press(summary);
 
-    await write('revisions-correction', { note: 'Corrected the junction label.', sections: {
+    const firstGrouped = await write('revisions-location', { note: 'Meet at the footbridge.' });
+    const correction = await write('revisions-correction', { note: 'Corrected the junction label.', sections: {
       what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Map | Ready |\n| Signs | Printed |',
     } });
+    const latestGrouped = await write('revisions-guide', { note: 'Have the printed guide ready.' });
     await press(control);
     assert.equal(await revisionLines.count(), 0);
     assert.equal(historyReads().length, 1);
     capHistory = true;
     await press(control);
-    await revisionLines.last().getByText('Corrected the junction label.').waitFor();
+    const group = groups.filter({ hasText: '2 updates' });
+    await group.waitFor();
+    assert.equal(await group.getAttribute('data-cover-run'), String(latestGrouped.cover_revision));
+    assert.equal(await group.getAttribute('aria-expanded'), 'false');
+    assert.equal(await revisionLines.filter({ visible: true }).count(), 0);
     assert.equal(historyReads().length, 2);
-    assert.equal(await revisionLines.count(), 2);
-    const removedChange = revisionLines.last();
+    const beforeGroupDetailReads = detailReads().length;
+    if (width === 390) await press(group);
+    else await group.press('Enter');
+    assert.equal(await group.getAttribute('aria-expanded'), 'true');
+    assert.equal(detailReads().length, beforeGroupDetailReads, 'opening a group only reveals its summaries');
+    const removedChange = revisionLines.filter({ hasText: 'Corrected the junction label.' });
+    assert.equal(await removedChange.getAttribute('data-cover-revision'), String(correction.cover_revision));
     await press(removedChange.getByRole('button'));
     const removedDetail = removedChange.locator('.stack-cover-revision-detail');
     await removedDetail.getByText('Checklist').waitFor();
@@ -465,19 +483,45 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(await removedDetail.locator('.stack-cover-change-current').count(), 0);
     await press(removedChange.getByRole('button'));
     const more = section.getByRole('button', { name: 'Show earlier cover changes' });
+    const sameGroup = section.locator('[data-cover-run="' + latestGrouped.cover_revision + '"]');
+    await sameGroup.evaluate(node => { node.dataset.fixtureHeld = 'true'; });
+    delayOlder = true;
+    if (width === 390) await press(more);
+    else await more.press('Enter');
+    await olderReady.waiting;
+    await sameGroup.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 4));
+    await frames(page);
+    const groupBefore = await box(sameGroup);
+    olderGate.release();
+    await sameGroup.getByText('3 updates', { exact: false }).waitFor();
+    await frames(page);
+    exact(groupBefore.top, (await box(sameGroup)).top, 'an open group keeps its position as older pages extend it');
+    assert.equal(await sameGroup.getAttribute('data-fixture-held'), 'true');
+    assert.equal(await sameGroup.getAttribute('aria-expanded'), 'true');
+    await revisionLines.getByText('Meet at the footbridge.').waitFor();
+    assert.equal(historyReads().at(-1).args.cursor, correction.cover_revision);
+    assert.equal(await revisionLines.count(), 4);
+    assert.equal(await groups.count(), 1, 'the intervening reply ends the run');
+    assert.equal(await revisionLines.getByText('Meet at the footbridge.').evaluate(node =>
+      node.closest('[data-cover-revision]').dataset.coverRevision), String(firstGrouped.cover_revision));
     if (width === 390) await press(more);
     else await more.press('Enter');
     await revisionLines.first().getByText('Field team marked the last junction.').waitFor();
-    assert.equal(historyReads().length, 3);
+    assert.equal(historyReads().length, 4);
     assert.equal(historyReads().at(-1).args.cursor, revised.cover_revision);
-    assert.equal(await revisionLines.count(), 3);
+    assert.equal(await revisionLines.count(), 5);
     if (width !== 390) assert.equal(await control.evaluate(node => document.activeElement === node), true);
     if (previewDir) {
-      await section.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 95));
+      const engine = page.context().browser().browserType().name();
       for (const theme of ['light', 'dark']) {
         await page.emulateMedia({ colorScheme: theme });
-        await frames(page);
-        await page.screenshot({ path: join(previewDir, `cover-revisions-${width}-${theme}.png`), animations: 'disabled' });
+        await press(sameGroup);
+        for (const mode of ['closed', 'open']) {
+          if (mode === 'open') await press(sameGroup);
+          await sameGroup.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 130));
+          await frames(page);
+          await page.screenshot({ path: join(previewDir, `cover-group-${mode}-${engine}-${width}-${theme}.png`), animations: 'disabled' });
+        }
       }
     }
     capHistory = false;
@@ -488,16 +532,16 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     await press(control);
     await write('revisions-after-close', { note: 'The field guide was sent.' });
     await press(control);
-    await revisionLines.last().getByText('The field guide was sent.').waitFor();
+    await groups.getByText('4 updates', { exact: false }).waitFor();
     const oldResponse = page.waitForResponse(reply => reply.url().endsWith('/api/view') &&
       reply.request().postDataJSON()?.name === 'dossier_cover_revisions');
     staleGate.release();
     await oldResponse;
     await frames(page);
-    assert.equal(await revisionLines.count(), 4, 'a closed visit never appends history to the reopened Record');
-    assert.equal(historyReads().length, 5);
+    assert.equal(await revisionLines.count(), 6, 'a closed visit never appends history to the reopened Record');
+    assert.equal(historyReads().length, 6);
     record({ phase: 'cover revisions', width, beforeHistory, afterHistory, afterArrival, historyReads: historyReads().length, order });
-  } finally { gate.release(); staleGate.release(); }
+  } finally { gate.release(); staleGate.release(); olderGate.release(); }
 }
 
 async function recordRetentionCase(page, topic, { root, older, latest }) {
