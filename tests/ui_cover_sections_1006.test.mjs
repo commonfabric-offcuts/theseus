@@ -301,6 +301,42 @@ test('a folded strip leaves the reader’s wait immediately after the opening pa
   assert.equal(link.text, 'Waiting on you');
 });
 
+for (const keepWait of [true, false]) {
+  test(`a retained fold cannot move a ${keepWait ? 'relocated' : 'cleared'} wait after repaint`, () => {
+    const { doc, paint } = fixture();
+    const stands = 'Opening **words**.';
+    const stripText = '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |';
+    const what = { key: 'what', text: stripText };
+    const why = { key: 'why', text: stripText };
+    const wait = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
+    const sheet = paint(stands, context, { sections: [what], waiting: [wait] });
+    const former = sheet.querySelector('.cover-structured-section');
+    const row = former.querySelector('.cover-wait');
+
+    coverSheet(doc, { ...cover, stands, sections: [why, what], waiting: keepWait ? [wait] : [] }, context, sheet);
+    const [current, retained] = sheet.querySelectorAll('.cover-structured-section');
+    assert.equal(retained, former, 'the unchanged section is retained');
+    const expected = keepWait ? row : null;
+    assert.equal(current.querySelector('.cover-wait'), expected);
+    for (const open of [false, true]) {
+      toggle(former, open);
+      former.ontoggle?.();
+      assert.equal(current.querySelector('.cover-wait'), expected, 'the former strip cannot move the current wait');
+      assert.equal(former.querySelector('.cover-wait'), null, 'the former strip cannot reattach the wait');
+    }
+    assert.equal(former.querySelector('.cover-wait-peek'), null);
+    assert.equal(current.querySelectorAll('.cover-wait-peek').length, keepWait ? 1 : 0);
+    if (keepWait) {
+      toggle(current, false);
+      current.ontoggle?.();
+      assert.equal(sheet.querySelector('.cover-reader-waits').querySelector('.cover-wait'), row);
+      toggle(current, true);
+      current.ontoggle?.();
+      assert.equal(current.querySelector('.cover-wait'), row);
+    }
+  });
+}
+
 test('a named-field progress badge preserves the complete authored heading quote', () => {
   const { doc, paint } = fixture();
   const samples = [

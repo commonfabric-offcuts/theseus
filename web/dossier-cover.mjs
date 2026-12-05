@@ -492,7 +492,7 @@ function coverStands(doc, text, cover, context, quote) {
   return words;
 }
 
-function placeReaderWaits(doc, sheet, readerWaits, box) {
+function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   let area = sheet.querySelector('.cover-reader-waits');
   const placement = coverWaitPositions.get(sheet.querySelector('.cover-stands'));
   if (placement && readerWaits.length && !area) {
@@ -505,8 +505,16 @@ function placeReaderWaits(doc, sheet, readerWaits, box) {
   const strip = sheet.querySelector('.cover-slot-strip');
   const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
   const sections = [];
-  for (let node = (strip?.parentNode ?? strip?.parent); node && node !== sheet; node = node.parentNode ?? node.parent) {
-    if (node.classList?.contains('cover-section')) sections.push(node);
+  if (next) {
+    for (let node = strip?.parentNode ?? strip?.parent; node && node !== sheet; node = node.parentNode ?? node.parent) {
+      if (node.classList?.contains('cover-section')) sections.push(node);
+    }
+  }
+  // A section can survive a repaint after another strip takes its wait.
+  for (const section of previousSections) {
+    if (sections.includes(section)) continue;
+    section.ontoggle = null;
+    section.children[0].querySelector('.cover-wait-peek')?.remove();
   }
   const position = () => {
     const inStrip = next && strip && sections.every(section => section.open);
@@ -530,14 +538,13 @@ function placeReaderWaits(doc, sheet, readerWaits, box) {
   };
   for (const section of sections) {
     const summary = section.children[0];
-    let peek = summary.querySelector('.cover-wait-peek');
-    if (next && !peek) {
-      peek = element(doc, 'span', 'cover-wait-peek', ' · waiting on you');
-      summary.append(peek);
-    } else if (!next) peek?.remove();
+    if (!summary.querySelector('.cover-wait-peek')) {
+      summary.append(element(doc, 'span', 'cover-wait-peek', ' · waiting on you'));
+    }
     section.ontoggle = position;
   }
   position();
+  return sections;
 }
 
 export function coverSheet(doc, cover, context, previous = null) {
@@ -835,7 +842,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       return retained;
     });
     for (const { node } of availableWaits) node.remove();
-    placeReaderWaits(doc, previous, readerWaits, waitBox);
+    const waitSections = placeReaderWaits(doc, previous, readerWaits, waitBox, kept.waitSections);
     previous.dataset.done = sheet.dataset.done;
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
@@ -844,15 +851,15 @@ export function coverSheet(doc, cover, context, previous = null) {
     refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
     refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
-    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, readerWaits, waitBox, askQuote });
+    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, readerWaits, waitBox, waitSections, askQuote });
     return previous;
   }
-  placeReaderWaits(doc, sheet, readerWaits, waitBox);
+  const waitSections = placeReaderWaits(doc, sheet, readerWaits, waitBox);
   refreshCoverItemStages(sheet, cover.items);
   refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
   refreshCoverChoiceSections(doc, sheet, choiceSections);
   refreshSettledCredit(doc, sheet, cover, ctx);
-  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, readerWaits, waitBox, askQuote });
+  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, readerWaits, waitBox, waitSections, askQuote });
   return sheet;
 }
 
