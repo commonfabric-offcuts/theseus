@@ -19,7 +19,7 @@ import { timeNode } from './times.mjs';
 import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
-import { coverSectionNodes, coverDisclosure } from './cover-sections.mjs';
+import { coverSectionNodes, coverDisclosure, coverShapeNodes } from './cover-sections.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -475,7 +475,16 @@ export function coverSheet(doc, cover, context, previous = null) {
     const { section, summary, body } = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', key]), initiallyOpen: false });
     section.classList.add('cover-structured-section');
     const blocks = parseBlocks(text);
-    const count = sectionEntryCount(blocks);
+    const nodes = formatNodes(text, { doc });
+    const positions = coverShapeNodes(doc, nodes, blocks);
+    const progress = positions.get(-1);
+    for (const [index, position] of positions) {
+      if (index < 0) continue;
+      const heading = element(doc, 'span', 'md-block cover-shaped-heading');
+      heading.append(nodes[index], position);
+      nodes[index] = heading;
+    }
+    const count = progress ? 0 : sectionEntryCount(blocks);
     if (count) {
       const entries = element(doc, 'span', 'cover-section-count', String(count));
       entries.setAttribute('aria-label', `${count} ${count === 1 ? 'entry' : 'entries'}`);
@@ -493,7 +502,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       peekQuotes.set(words, span);
     }
     summary.append(preview);
-    body.append(...formatNodes(text, { doc }));
+    if (progress) summary.append(progress);
+    body.append(...nodes);
     quotable(body, `section.${key}`, text);
     line('cover-field', [key, text]).append(section);
   }

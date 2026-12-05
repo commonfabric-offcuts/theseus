@@ -23,6 +23,27 @@
       }
     },
     {
+      "name": "track under an authored What heading",
+      "field": "what",
+      "markdown": [
+        "## Release path",
+        "",
+        "| Step | State |",
+        "| --- | --- |",
+        "| Draft | done |",
+        "| Review | now |",
+        "| Land | next |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": {
+        "heading": "Release path",
+        "current": "Review"
+      }
+    },
+    {
       "name": "step table without state",
       "field": "stands",
       "markdown": [

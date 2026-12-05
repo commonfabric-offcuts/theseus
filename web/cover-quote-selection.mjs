@@ -26,7 +26,8 @@ function selectionSection(words, range) {
     words.closest('.cover-criterion')?.querySelector('.cover-label');
   if (label) return label.textContent;
   const section = element(range.commonAncestorContainer)?.closest('.cover-section');
-  const heading = section && words.contains(section) ? section.querySelector(':scope > summary')?.textContent.trim() : '';
+  const summary = section && words.contains(section) ? section.querySelector(':scope > summary') : null;
+  const heading = (summary?.querySelector(':scope > .md-heading') ?? summary)?.textContent.trim();
   const name = heading?.replace(/\s+/g, ' ') || fieldNames[words.dataset.coverQuotePart?.split('.')[0]];
   return Array.from(name).slice(0, 160).join('').trimEnd();
 }

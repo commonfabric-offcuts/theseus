@@ -842,6 +842,14 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
 export function tableSourceSpan(node) { return SOURCE.get(node); }
 export function listItemSourceSpan(node) { return SOURCE.get(node); }
 
+export function inheritSourceSpan(node, source) {
+  return placed(node, SOURCE.get(source));
+}
+
+export function replaceListMarker(doc, marker, glyph) {
+  marker.replaceChildren(placed(doc.createTextNode(glyph), SOURCE.get(marker)));
+}
+
 // A table scrolls inside its own box, so a wide one never widens the card or the page.
 // A row draws the cells it was written with, and a row with fewer than the
 // widest one cell more, empty, across the rest: what a table draws grows with

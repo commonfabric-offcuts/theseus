@@ -10,9 +10,10 @@ const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',n
 const cover={owner:'owner-1006',root_id:'message-1006',revision:1,waiting:[],stands:''};
 const raw='Preface\n\n# Today\n\n- **Built** one\n- [Result](https://example.test/result)\n\n### Detail\n\nKeep `bytes`\n\n## Next\n\nNext words\n\n# Parked\n\nParked words';
 function fixture(storage=new Map()) {
-  const doc=miniDocument(),create=doc.createElement;
+  const doc=miniDocument(),create=doc.createElement,createText=doc.createTextNode;
   doc.createElement=tag=>{const n=create(tag);n.style={setProperty(){}};
     Object.defineProperties(n,{childNodes:{get:()=>n.children},parentNode:{get:()=>n.parent}});return n;};
+  doc.createTextNode=text=>{const n=createText(text);Object.defineProperty(n,'parentNode',{get:()=>n.parent});return n;};
   const host=doc.byId('host');doc.querySelectorAll=s=>host.querySelectorAll(s);
   doc.defaultView={crypto:webcrypto,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){}};
   const paint=(stands=raw,ctx=context,input={})=>{const sheet=coverSheet(doc,{...cover,stands,...input},ctx);host.append(sheet);return sheet;};
@@ -129,8 +130,56 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
       const rendered = field === 'stands'
         ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
         : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
-      assert.deepEqual(rendered.map(tree), formatNodes(markdown, { doc }).map(tree));
+      const reference = formatNodes(markdown, { doc });
+      if (!example.shape || !['checks', 'track'].includes(shape)) {
+        assert.deepEqual(rendered.map(tree), reference.map(tree));
+      }
+      if (shape === 'checks' || shape === 'track') {
+        const blocksWithShape = rendered.filter(node => node.dataset.coverShape);
+        assert.deepEqual(blocksWithShape.map(node => node.dataset.coverShape), example.shape ? [shape] : []);
+        if (example.shape?.heading && field !== 'stands') {
+          const named = sheet.querySelector('.cover-structured-section');
+          const heading = named.querySelector('.cover-shaped-heading');
+          assert.ok(heading.text.startsWith(example.shape.heading));
+          assert.ok(heading.querySelector('.cover-shape-progress'));
+          assert.equal(named.querySelector('summary').querySelector('.cover-shape-progress'), null);
+        }
+        if (example.shape && shape === 'checks') {
+          assert.equal(sheet.querySelector('.cover-shape-progress').textContent, example.shape.progress);
+          const marks = blocksWithShape[0].querySelectorAll('.md-marker').map(mark => mark.text);
+          assert.deepEqual(marks, parsed.at(-1).items.map(item => item.task === 'done' ? '✓' : '○'));
+          assert.deepEqual(blocksWithShape[0].querySelectorAll('.md-item-words').map(tree), reference.at(-1).querySelectorAll('.md-item-words').map(tree));
+        }
+        if (example.shape && shape === 'track') {
+          assert.equal(blocksWithShape[0].tagName, 'OL');
+          const steps = blocksWithShape[0].querySelectorAll('li');
+          const current = steps.filter(step => step.getAttribute('aria-current') === 'step');
+          assert.deepEqual(current.map(step => step.querySelector('.cover-track-name').text), [example.shape.current]);
+          assert.equal(sheet.querySelector('.cover-shape-progress').textContent, `${steps.indexOf(current[0]) + 1} of ${steps.length}`);
+          const wordsAndOffsets = cells => cells.map(cell => [cell.text, sourcePosition(cell, 0)]);
+          const original = reference.at(-1).querySelector('tbody').querySelectorAll('.md-cell');
+          assert.deepEqual(wordsAndOffsets(blocksWithShape[0].querySelectorAll('.md-cell')), wordsAndOffsets(original));
+        }
+      }
       if (openWait) assert.equal(sheet.querySelector('.cover-wait').querySelector('.cover-words').text, openWait.text);
     });
   }
 }
+
+test('a named-field progress badge preserves the complete authored heading quote', () => {
+  const { doc, paint } = fixture();
+  const samples = [
+    ['## Readiness ###', '- [x] Draft written\n- [ ] Tests pending'],
+    ['## Release path ###', '| Step | State |\n| --- | --- |\n| Draft | done |\n| Review | now |'],
+  ];
+  for (const [heading, body] of samples) {
+    const text = heading + '\n\n' + body;
+    const sheet = paint('', context, { sections: [{ key: 'what', text }] });
+    const row = sheet.querySelector('.cover-shaped-heading');
+    const authored = row.querySelector('.md-heading');
+    assert.ok(row.querySelector(':scope > .cover-shape-progress'));
+    const last = authored.childNodes.at(-1);
+    assert.equal(sourcePosition(authored, authored.childNodes.length, true), heading.length);
+    assert.equal(sourcePosition(last, last.data.length, true), heading.length);
+  }
+});
