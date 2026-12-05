@@ -917,7 +917,7 @@ function stopReadTracking() {
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
 }
 function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
-async function present(presentation, timing = null) {
+async function present(presentation, timing = null, firstRecoveryListed = false) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
   if (presentation.surface === 'inline') inline.show(presentation);
   else {
@@ -952,7 +952,7 @@ async function present(presentation, timing = null) {
     notePageRead();
   }
   const discoveryDone = timingCall(timing, 'span', 'recovery_discovery');
-  const discovery = Promise.all(Object.values(presentation.editors).map(editor => discover(presentation, editor)));
+  const discovery = Promise.all(Object.values(presentation.editors).map(editor => discover(presentation, editor, firstRecoveryListed)));
   if (presentation.surface === 'inline') { inlineDiscovery = discovery.finally(discoveryDone); return; }
   // data-discovered says this showing's discovery has finished: the source's
   // earlier copies were looked for, every copy found is listed, and Review is
@@ -1058,15 +1058,18 @@ function listCandidates(editor, page, continued, redraw = changed) {
   candidates.set(editor.key, known ? { items: [...known.items, ...page.items], nextCursor: page.nextCursor } : page);
   redraw(editor);
 }
-async function discover(presentation, editor) {
+async function discover(presentation, editor, firstRecoveryListed = false) {
   const discovery = editor.versionDiscovery = (editor.versionDiscovery ?? 0) + 1;
   const current = () => editor.versionDiscovery === discovery && registry.isCurrent(presentation, editor);
   try {
-    let cursor;
-    do {
+    // The fresh inline editor already checked and listed its first page
+    // inside the cleanup task. Continue from that page's own cursor.
+    let cursor = firstRecoveryListed ? candidates.get(editor.key).nextCursor : undefined;
+    while (cursor !== null) {
       const page = await registry.recoveryCandidates(editor, { limit: 10, ...(cursor ? { cursor } : {}) }, (page, continued) => listCandidates(editor, page, continued));
-      cursor = page.nextCursor;
-    } while (cursor && current());
+      if (!current()) break;
+      cursor = page.nextCursor ?? null;
+    }
     const conflict = editor.conflict;
     if (current() && conflict && conflict.remote === undefined && !editor.authorityRecovery) {
       const state = validate(await api.view('editor_state', { source_ref: editor.sourceRef, topic_id: editor.context.topicId }));
@@ -4821,7 +4824,10 @@ async function checkInlineAvailability(read, current) {
   }
 }
 async function initializeInlineComposer(openingState = null, timing = null, retry = retryInline) {
-  try { await registry.initializeInline(topic, openingState, timing); }
+  // Only the admitted startup editor already owns this opening's recovery
+  // pass. A Retry after a refused open runs the normal presentation lookup.
+  const listOpeningPage = openingState ? (editor, page) => candidates.set(editor.key, page) : null;
+  try { await registry.initializeInline(topic, openingState, timing, listOpeningPage); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
   catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retry); return; }
@@ -6104,6 +6110,9 @@ async function initialize() {
   // The rails beside the page read through this run from now on (rails.mjs).
   readyRails(topic.workspace_id, { initialRoute: route,
     topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint,
+    deferOutlineStars: true,
+    // A second move may already be owed while recovery still owns this run.
+    starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
     topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     fileChangesCovered: () => shell.fileChangesCovered(actorCheckpoint),
     fileChangesTracked: () => Boolean(actorCheckpoint && shell.fileCheckpoint), awaitFileChanges: () => freshness?.request(),
@@ -6133,6 +6142,9 @@ async function initialize() {
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
         authority: () => registry.runtime.current })([row], row.id) });
   }
+  // The reader can see the feed during recovery. Its outline stars are
+  // optional and must not compete with the reads that make writing safe.
+  panes.outline?.startStars(shell.handles);
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
   // A message's link opens its topic, or its outcome's conversation, with that
