@@ -270,6 +270,7 @@ function revisionLine(doc, cover, context) {
 function coverFooter(doc, cover, context, previous) {
   const footer = previous ?? (() => {
     const row = element(doc, 'div', 'cover-footer');
+    const links = element(doc, 'div', 'cover-footer-links');
     const title = element(doc, 'span', '', 'How this card works');
     const { section, body } = coverDisclosure(title, {
       ...context, doc, sectionId: JSON.stringify(['cover-help']), initiallyOpen: false,
@@ -285,8 +286,9 @@ function coverFooter(doc, cover, context, previous) {
       element(doc, 'p', '', 'No prompt has been added.'),
     );
     const meta = element(doc, 'div', 'cover-footer-meta');
-    row.append(section, meta);
-    return { row, keeper, meta, revision: null, revisionKey: null, refresh: null, refreshKey: null };
+    links.append(section);
+    row.append(links, meta);
+    return { row, links, keeper, meta, revision: null, revisionKey: null, refresh: null, refreshKey: null };
   })();
   const keeper = cover.writer ?? cover.by;
   const keeperWords = !keeper ? 'The cover writer keeps this card current.'
@@ -310,7 +312,7 @@ function coverFooter(doc, cover, context, previous) {
   const useExample = context.viewer && context.viewer === cover.owner && context.rootId && coverActions?.useExample;
   if (useExample && !footer.example) {
     footer.example = coverExampleControl(doc, context, useExample);
-    footer.row.append(footer.example);
+    footer.links.append(footer.example);
   } else if (!useExample && footer.example) {
     footer.example.remove();
     footer.example = null;
