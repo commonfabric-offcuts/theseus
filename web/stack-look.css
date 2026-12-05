@@ -722,6 +722,7 @@
 .dossier-cover:not(:has(.dev-release-charts)) time {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
+.dossier-cover time { white-space: nowrap; }
 .dossier-cover:not(:has(.dev-release-charts)) button.primary {
   color: var(--on-accent);
 }
