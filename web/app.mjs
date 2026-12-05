@@ -1075,8 +1075,13 @@ function listCandidates(editor, page, continued, redraw = changed) {
 async function recoverInlineVersions(presentation) {
   const editor = presentation.editors.reply, owner = registry;
   const current = () => !owner.disposed && owner.inline === presentation && owner.sessions.get(editor.key)?.editor === editor;
-  editor.openingRecovery = 'checking';
-  changed(editor);
+  if (editor.openingRecovery === 'checking') {
+    // The composer has painted this state. Move pending submissions to it.
+    paintReview();
+  } else {
+    editor.openingRecovery = 'checking';
+    changed(editor);
+  }
   const complete = await discover(presentation, editor, current);
   if (!current()) return;
   editor.openingRecovery = complete ? null : 'retry';
