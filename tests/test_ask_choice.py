@@ -8,8 +8,8 @@ import reader_fixture as fixtures
 
 
 class AskChoiceCase(fixtures.ReaderCase):
-    def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None):
-        cover = self.store.view("agent-a", "dossier_cover", {"message_id": parent}) if parent else None
+    def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a"):
+        cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
             "body": "Which option?", "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
             "ask_wait": {
@@ -24,7 +24,7 @@ class AskChoiceCase(fixtures.ReaderCase):
         }
         if parent:
             args.update(reply_to=parent, reply_without_quote="The question concerns this whole fixture.")
-        return self.committed(self.command("message.post", args, target={"topic_id": topic}, actor="agent-a"))["message_id"]
+        return self.committed(self.command("message.post", args, target={"topic_id": topic}, actor=sender))["message_id"]
 
     def choose(self, ask, ordinal=1, revision=1, actor="owner", op=None):
         return self.command("message.choose", {"ordinal": ordinal}, target={"message_id": ask},
@@ -190,6 +190,23 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertNotIn("choice", self.link(ask)[1])
         self.assertEqual(self.choose(ask, op="conversation-choice"), receipt)
         self.assertEqual(self.committed(self.choose(ask, ordinal=0))["choice"]["option"], "First")
+
+    def test_reopened_wait_keeps_its_original_ask_sequence_for_the_reader(self):
+        self.participation("agent-b", True)
+        root = self.opening["id"]
+        older = self.ask(parent=root, sender="agent-a")
+        newer = self.ask(parent=root, sender="agent-b")
+        for thumbed, revision in ((True, 0), (False, 1)):
+            self.committed(self.command("message.thumb", {"thumbed": thumbed}, target={"message_id": older},
+                                        expected={"thumb_revision": revision}))
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        waits = {row["ask_id"]: row for row in cover["waiting"]}
+        self.assertEqual(list(waits), [newer, older])
+        self.assertLess(waits[older]["ask_seq"], waits[newer]["ask_seq"])
+        self.assertEqual([row["ask_seq"] for row in cover["waiting"]],
+                         [self.source({"kind": "message", "id": ask})["seq"] for ask in (newer, older)])
+        other = self.store.view("agent-b", "dossier_cover", {"message_id": root})["cover"]
+        self.assertTrue(all("ask_seq" not in row for row in other["waiting"]))
 
     def test_failure_after_link_update_rolls_back_reply_wait_and_receipt(self):
         ask = self.ask()

@@ -215,9 +215,14 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         # Both recorded sources are reader-scoped. A hidden first source can
         # fall through to the visible Ask; neither identifier leaks in a link.
         for key in ("message_id", "ask_id"):
-            if wait.get(key) and db.execute("SELECT 1 FROM messages m WHERE m.id=:id AND " + VISIBLE,
-                                            {"id": wait[key], "actor": actor}).fetchone() is None:
+            if not wait.get(key):
+                continue
+            source = db.execute("SELECT m.seq FROM messages m WHERE m.id=:id AND " + VISIBLE,
+                                {"id": wait[key], "actor": actor}).fetchone()
+            if source is None:
                 del wait[key]
+            elif key == "ask_id" and wait.get("actor_id") == actor:
+                wait["ask_seq"] = source["seq"]
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
         ask = db.execute("SELECT m.addressees," + revision() + " AS message_revision "

@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "name": "choices use authored order and keep original row numbers",
+      "markdown": [
+        "| Trail work | Do |",
+        "| --- | --- |",
+        "| First | Move / Delete / Keep |",
+        "| Second | Discuss access first |",
+        "| Third | Keep / Review |",
+        "| Fourth | Keep / Keep |"
+      ],
+      "rows": [
+        {"number": 1, "labels": ["Move", "Delete", "Keep"]},
+        {"number": 3, "labels": ["Keep", "Review"]}
+      ]
+    },
+    {
+      "name": "a matching cell can be in the first column",
+      "markdown": [
+        "| Do | Trail work |",
+        "| --- | --- |",
+        "| Keep / Review | First |"
+      ],
+      "rows": [{"number": 1, "labels": ["Keep", "Review"]}]
+    },
+    {
+      "name": "ordinary authored column names keep their words",
+      "markdown": [
+        "| Trail work | Options |",
+        "| --- | --- |",
+        "| First | Move / Delete / Keep |"
+      ],
+      "rows": []
+    },
+    {
+      "name": "a literal table does not become controls",
+      "markdown": [
+        "```text",
+        "| Trail work | Do |",
+        "| --- | --- |",
+        "| First | Move / Delete / Keep |",
+        "```"
+      ],
+      "rows": []
+    }
+  ]
+}
