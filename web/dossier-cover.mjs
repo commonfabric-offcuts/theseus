@@ -472,11 +472,14 @@ export function coverSheet(doc, cover, context, previous = null) {
   for (const field of sections) {
     const { key, label, text } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
-    const { section, summary, body } = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', key]), initiallyOpen: false });
-    section.classList.add('cover-structured-section');
     const blocks = parseBlocks(text);
     const nodes = formatNodes(text, { doc });
     const positions = coverShapeNodes(doc, nodes, blocks);
+    const { section, summary, body } = coverDisclosure(title, {
+      ...ctx, doc, sectionId: JSON.stringify(['structured', key]),
+      initiallyOpen: nodes.some(node => node.dataset?.coverShape === 'strip'),
+    });
+    section.classList.add('cover-structured-section');
     const progress = positions.get(-1);
     for (const [index, position] of positions) {
       if (index < 0) continue;
@@ -512,7 +515,10 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (sameScope && items === kept.items) preferred.set(placeholder, items.row);
     else { placeholder.append(items.section); items.row = placeholder; }
   }
-  for (const [visibleIndex, wait] of (cover.waiting ?? []).entries()) {
+  const waits = cover.waiting ?? [];
+  const strip = sheet.querySelector('.cover-slot-strip');
+  const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;
+  for (const [visibleIndex, wait] of waits.entries()) {
     const index = cover.quote_wait_indices?.[visibleIndex] ?? visibleIndex;
     const row = line('cover-wait', quote ? [wait, cover.owner, index] : [wait, cover.owner]);
     const words = element(doc, 'span', 'cover-words');
@@ -537,6 +543,16 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (ctx.readOnly && !actions && !wait.go_ahead_changed && (wait.actor_id ?? cover.owner) === ctx.viewer) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       if (message) row.append(answerInConversation(doc, ctx.topicId, message));
+    }
+    if (visibleIndex === boxWait) {
+      const box = element(doc, 'li', 'cover-slot-box cover-slot-wait');
+      box.append(row);
+      strip.append(box);
+      // The strip and its wait reconcile as one row. A later answer or
+      // changed choice must refresh the box along with the authored strip.
+      const holder = strip.closest('.cover-line');
+      rows.set(holder, JSON.stringify([rows.get(holder), rows.get(row)]));
+      rows.delete(row);
     }
   }
   for (const wait of cover.answered_choices ?? []) {

@@ -111,9 +111,42 @@ function drawTrack(doc, node, block) {
   return { list, progress: current >= 0 ? shapeProgress(doc, `${current + 1} of ${rows.length}`, 'Current step', 'track') : null };
 }
 
+function drawSlotStrip(doc, node, block) {
+  if (block.kind !== 'table' || block.head.cells[0]?.text.trim() !== 'Slot') return null;
+  const strip = doc.createElement('ol');
+  strip.className = 'md-block cover-slot-strip';
+  strip.dataset.coverShape = 'strip';
+  strip.setAttribute('role', 'list');
+  const rows = node.querySelector('tbody').children;
+  for (const [index, row] of Array.from(rows).entries()) {
+    const box = doc.createElement('li');
+    box.className = 'cover-slot-box';
+    const slot = row.children[0]?.querySelector('.md-cell');
+    if (slot) {
+      slot.classList.add('cover-slot-label');
+      box.append(slot);
+    }
+    const detail = doc.createElement('span');
+    detail.className = 'cover-slot-detail';
+    for (const [column, cell] of block.rows[index].cells.entries()) {
+      if (column === 0 || !cell.text.trim()) continue;
+      if (detail.children.length) detail.append(' · ');
+      detail.append(row.children[column].querySelector('.md-cell'));
+    }
+    if (detail.children.length) box.append(detail);
+    strip.append(box);
+  }
+  return strip;
+}
+
 function shapeSection(doc, nodes, blocks, start, end) {
   let progress = end - start === 1 ? checklistProgress(doc, nodes[start], blocks[start]) : null;
   for (let index = start; index < end; index++) {
+    const strip = drawSlotStrip(doc, nodes[index], blocks[index]);
+    if (strip) {
+      nodes[index] = strip;
+      continue;
+    }
     const track = drawTrack(doc, nodes[index], blocks[index]);
     if (!track) continue;
     nodes[index] = track.list;

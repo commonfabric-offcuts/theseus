@@ -130,8 +130,21 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
         : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
       const reference = formatNodes(markdown, { doc });
-      if (!example.shape || !['checks', 'track'].includes(shape)) {
+      if (!example.shape || !['checks', 'track', 'strip'].includes(shape)) {
         assert.deepEqual(rendered.map(tree), reference.map(tree));
+      }
+      if (shape === 'strip') {
+        const strip = sheet.querySelector('[data-cover-shape=strip]');
+        assert.equal(Boolean(strip), Boolean(example.shape));
+        if (example.shape) {
+          const boxes = strip.children.slice(0, -1).map(box => ({
+            slot: box.querySelector('.cover-slot-label').text,
+            text: box.querySelector('.cover-slot-detail').text,
+          }));
+          assert.deepEqual(boxes, example.shape.boxes);
+          assert.equal(strip.children.at(-1).querySelector('.cover-words').text, example.shape.last_box);
+          assert.equal(sheet.querySelector('.cover-structured-section').open, true);
+        }
       }
       if (shape === 'checks' || shape === 'track') {
         const blocksWithShape = rendered.filter(node => node.dataset.coverShape);
