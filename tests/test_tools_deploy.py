@@ -18,11 +18,12 @@ import itertools
 import random
 from unittest import mock
 
-from aim_next import admin, cli, outcome_rules, pipeline_state, supervisor as runner_supervisor
+from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
 from tools import deploy, known_reds, release_check, releases
 import test_agent_cli
 from test_pipeline_steering import PipelineCase
+import test_targets
 from deploy_store_cases import DeployAgainstStoreCases
 from deploy_test_fixtures import (CASE, HEAD, NATIVE_CHECK, POLICY, SHA, SHIPPED, UNITS_CHECK, WAKE_CHECK,
                                   ChecksHost, FakeHost, counted, log, page, release, summary)
@@ -2901,6 +2902,129 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             self.deploy(host, dry=True, **release)
         except Exception as error:  # the failure under test: anything but going on
             self.fail("the deploy did not go on: %r" % error)
+
+    def test_a_speed_check_holds_a_train_before_anything_stops(self):
+        check = speed_checks.definitions()[0]
+        at = "2026-11-07T05:00:00-08:00"
+        tools = {"release-speed": "same harness"}
+        step = lambda values: {"name": speed_checks.STEP, "passed": True, "series": {check["source"]: values}}
+        speed = {"commit": SHA, "tools": tools, "started_at": at, "finished_at": at, "steps": [step([150, 160, 170])],
+                 "base": {"commit": HEAD, "tools": tools, "steps": [step([100, 110, 120])]}}
+        view = dict(live_view(), checks=[check], readings={})
+        host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+        with mock.patch.object(deploy, "take_train", return_value={"live": HEAD}), \
+                mock.patch.object(deploy, "admit", return_value={}), \
+                mock.patch.object(deploy, "run", host), \
+                mock.patch.object(deploy.os, "kill", side_effect=AssertionError("cannot stop any live process")), \
+                mock.patch.object(deploy.release_speed, "measure", return_value=speed) as compare:
+            with self.assertRaisesRegex(deploy.Refused, "got worse in every run"):
+                deploy.deploy(self.config, SHA, self.evidence, None, False, train={})
+            self.assertEqual(compare.call_args.args[:3], (self.config.live, HEAD, SHA))
+        [run] = host.recorded_runs
+        self.assertEqual(run["readings"][0]["value"], 160)
+        self.assertEqual(run["base"]["readings"][0]["value"], 110)
+        self.assertEqual(host.wrote("stage-note"), [["stage-note", PIECE["id"], "Held: %s got worse." % check["name"]]])
+        self.assertEqual(host.ran("merge") + host.wrote("enter-stage"), [])
+
+        held = dict(view, speed_holds=[{"name": check["name"], "run_id": "recorded-run"}])
+        with mock.patch.object(deploy.release_speed, "measure", side_effect=AssertionError("cannot measure away a hold")):
+            with self.assertRaisesRegex(deploy.Refused, "pending owner acceptance"):
+                deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, held)
+
+    def test_an_owner_accepted_local_summary_can_record_a_fresh_speed_pair(self):
+        class ReachedReleasePlan(Exception):
+            pass
+
+        core = test_targets.TargetCase()
+        self.addCleanup(core.doCleanups)
+        core.setUp()
+        self.config = self.config._replace(outcome="w1")
+        speed = speed_checks.definitions()[0]
+        core.committed(core.define(speed))
+        core.release(19, HEAD, "2026-11-06T05:00:00-08:00")
+
+        def pair(at, finished, candidate, base):
+            def step(values):
+                return {"name": speed_checks.STEP, "passed": True, "series": {speed["source"]: values}}
+
+            tools = {"release-speed": "paired harness"}
+            return {"commit": SHA, "started_at": at, "finished_at": finished,
+                    "tools": tools, "steps": [step(candidate)],
+                    "base": {"commit": HEAD, "tools": tools, "steps": [step(base)]}}
+
+        first = pair("2026-11-07T06:00:00-08:00", "2026-11-07T06:02:00-08:00", [150, 160, 170], [100, 110, 120])
+        retry = pair("2026-11-07T06:05:00-08:00", "2026-11-07T06:08:00-08:00", [161, 173, 180], [105, 115, 121])
+        summary_bytes = self.summary.read_bytes()
+        host = ChecksHost(self.config)
+
+        def run(argv, **kwargs):
+            if "checks" in argv and "--live" in argv:
+                view = core.store.view("agent-b", "outcome_live", {"workspace_id": "w1", "commit": SHA})
+                return subprocess.CompletedProcess(argv, 0, json.dumps(view), "")
+            if "record-checks" in argv:
+                payload = json.loads(Path(argv[argv.index("--run") + 1]).read_text())
+                try:
+                    result = core.store.record_checks(payload, "agent-b")
+                except Refusal as error:
+                    return subprocess.CompletedProcess(argv, 1, "", error.code)
+                return subprocess.CompletedProcess(argv, 0, json.dumps(result), "")
+            return host(argv, **kwargs)
+
+        with mock.patch.object(deploy.release_speed, "measure", side_effect=[first, retry]) as measure, \
+                mock.patch.object(deploy, "tell_worse", side_effect=lambda config, sha, view, found, evidence:
+                                  {row["check_id"]: "t1" for row in found}), \
+                mock.patch.object(deploy, "release_plan", side_effect=ReachedReleasePlan):
+            self.assertIn("got worse in every run", self.refused(run))
+            stopped = core.checks_view()["loop"]["candidate"]
+            self.assertEqual(stopped["state"], "stopped")
+            self.assertIn("pending owner acceptance", self.refused(run))
+            self.assertEqual(measure.call_count, 1, "a retry cannot measure away the hold")
+
+            args = {"run_id": stopped["run_id"], "why": "Accept this exact candidate"}
+            target = {"workspace_id": "w1", "check_id": speed["check_id"]}
+            expected = {"checks_revision": core.revision()}
+            core.rejected(core.command("check.accept_worse", args, target, expected, actor="agent-b"), "FORBIDDEN")
+            core.committed(core.command("check.accept_worse", args, target, expected, actor="owner"))
+            with self.assertRaises(ReachedReleasePlan):
+                self.deploy(run)
+
+        latest = core.checks_view()["loop"]["candidate"]
+        self.assertEqual(latest["state"], "accepted")
+        self.assertNotEqual(latest["run_id"], stopped["run_id"])
+        self.assertEqual((latest["worse"][0]["now"], latest["worse"][0]["base"]), (173, 115))
+        written = json.loads((self.evidence / "checks-run.json").read_text())
+        self.assertEqual((written["started_at"], written["finished_at"]), (retry["started_at"], retry["finished_at"]))
+        self.assertEqual(written["base"]["started_at"], written["started_at"])
+        self.assertEqual(self.summary.read_bytes(), summary_bytes)
+        self.assertEqual(self.kills, [])
+
+    def test_a_fresh_speed_pair_preserves_the_original_summary_duration(self):
+        summary = counted()
+        started, finished = "2026-11-07T06:00:00-08:00", "2026-11-07T06:02:00-08:00"
+        speed = {"commit": SHA, "started_at": started, "finished_at": finished, "tools": {}, "steps": [],
+                 "base": {"commit": HEAD, "tools": {}, "steps": []}}
+        appended = deploy.release_speed.append(summary, speed)
+        duration = {"check_id": "duration", "source": "release-check:duration"}
+        measured = deploy.outcome_checks.run_from_summary(appended, [duration], "w1", record_times=(started, finished))
+        self.assertEqual(measured["readings"][0]["value"], 20)
+        self.assertEqual((measured["started_at"], measured["finished_at"]), (started, finished))
+        self.assertEqual((measured["base"]["started_at"], measured["base"]["finished_at"]), (started, finished))
+
+    def test_train_refuses_an_outcome_when_live_core_keeps_no_checks(self):
+        with self.assertRaisesRegex(deploy.train_check.Refused, "cannot read outcome checks for this train"):
+            deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, None)
+
+    def test_train_refuses_checks_that_need_the_local_summary(self):
+        with self.assertRaisesRegex(deploy.Refused, "no release check summary for Unit checks"):
+            deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, live_view())
+
+    def test_a_pipeline_that_verifies_deployment_in_checks_needs_no_deploy_stage(self):
+        self.evidence.mkdir()
+        view = dict(live_view(), has_deploy_stage=False)
+        with mock.patch.object(deploy, "as_reporter") as reporter:
+            deploy.enter_deploy(self.config, self.evidence, view, {"release": 20})
+        reporter.assert_not_called()
+        self.assertIsNone(json.loads((self.evidence / "03-stage.json").read_text())["entered"])
 
     def test_a_live_release_that_keeps_no_checks_is_said_and_the_deploy_goes_on(self):
         host = ChecksHost(self.config, keeps_checks=False)
