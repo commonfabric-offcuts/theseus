@@ -190,19 +190,31 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
 
 test('the strip refreshes its final wait box and leaves waits on other readers on the cover', () => {
   const { doc, paint } = fixture();
-  const sections = [{ key: 'when', text: '| Slot | Work |\n| --- | --- |\n| Now | Review |' }];
+  const sections = [{ key: 'when', text: '| Slot | Work |\n| --- | --- |\n| Now | [Review](https://example.test/review) |' }];
   const mine = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
   const other = { actor_id: 'another-reader', text: 'Send their notes', default: 'Monday' };
   const sheet = paint('', context, { sections, waiting: [mine, other] });
+  const strip = sheet.querySelector('.cover-slot-strip');
+  const authoredBox = strip.children[0];
+  const authoredLink = authoredBox.querySelector('a');
+  assert.equal(authoredLink.href, 'https://example.test/review');
+  const assertRetainedWords = () => {
+    const retained = sheet.querySelector('.cover-slot-strip');
+    assert.equal(retained, strip);
+    assert.equal(retained.children[0], authoredBox);
+    assert.equal(retained.querySelector('a'), authoredLink);
+  };
   const waitWords = () => sheet.querySelector('.cover-slot-wait')?.querySelector('.cover-words').text;
   assert.equal(waitWords(), mine.text);
   assert.deepEqual(sheet.querySelectorAll(':scope > .cover-wait').map(row => row.querySelector('.cover-words').text), [other.text]);
   const changed = coverSheet(doc, { ...cover, sections, waiting: [{ ...mine, text: 'Choose a later date' }, other] }, context, sheet);
   assert.equal(changed, sheet);
   assert.equal(waitWords(), 'Choose a later date');
+  assertRetainedWords();
   coverSheet(doc, { ...cover, sections, waiting: [other] }, context, sheet);
   assert.equal(waitWords(), undefined);
   assert.equal(sheet.querySelectorAll(':scope > .cover-wait').length, 1);
+  assertRetainedWords();
 });
 
 test('a named-field progress badge preserves the complete authored heading quote', () => {

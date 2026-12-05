@@ -519,6 +519,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waits = cover.waiting ?? [];
   const strip = sheet.querySelector('.cover-slot-strip');
   const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;
+  let slotWait = null;
   for (const [visibleIndex, wait] of waits.entries()) {
     const inStrip = visibleIndex === boxWait;
     const index = cover.quote_wait_indices?.[visibleIndex] ?? visibleIndex;
@@ -549,11 +550,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (inStrip) {
       const box = element(doc, 'li', 'cover-slot-box cover-slot-wait');
       box.append(row);
-      strip.append(box);
-      // The strip and its wait reconcile as one row. A later answer or
-      // changed choice must refresh the box along with the authored strip.
-      const holder = strip.closest('.cover-line');
-      rows.set(holder, JSON.stringify([rows.get(holder), rows.get(row)]));
+      slotWait = { node: box, key: rows.get(row) };
       rows.delete(row);
     }
   }
@@ -587,14 +584,24 @@ export function coverSheet(doc, cover, context, previous = null) {
       const next = previous.children[index++] ?? null;
       if (node !== next) previous.insertBefore(node, next);
     }
+    // A wait can change independently of the authored rows it sits beside.
+    const retainedStrip = slotWait ? previous.querySelector('.cover-slot-strip') : null;
+    const priorWait = kept.slotWait;
+    if (slotWait && priorWait?.node.parentNode === retainedStrip && priorWait.key === slotWait.key) {
+      slotWait = priorWait;
+    } else {
+      priorWait?.node.remove();
+      if (slotWait) retainedStrip.append(slotWait.node);
+    }
     previous.dataset.done = sheet.dataset.done;
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
-    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote });
+    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait });
     return previous;
   }
-  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote });
+  if (slotWait) strip.append(slotWait.node);
+  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait });
   return sheet;
 }
 
