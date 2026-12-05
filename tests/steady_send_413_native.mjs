@@ -97,6 +97,21 @@ async function seedRecordRetention(topic) {
   return { root, older, latest };
 }
 
+async function seedCoverRevisions(topic) {
+  const setup = await seedRecordRetention(topic);
+  const write = (key, args) => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
+    message_id: setup.root, operation_id: topic + '-' + key, args });
+  const initial = await write('revisions-initial', { stands: 'The trail route is ready for review.',
+    note: 'Field team marked the last junction.' });
+  const interleaved = await message(topic, 'between-cover-changes', { sender: trailLead, join: true,
+    reply_to: setup.root, read: true, reply_without_quote: 'Fixture reply.',
+    body: 'The revised route goes past the footbridge.\n\n' +
+      'We checked the trail and wrote down the marker at each junction.\n\n'.repeat(18) });
+  const revised = await write('revisions-section', { sections: { when: 'Saturday morning' },
+    note: 'The field team chose Saturday.' });
+  return { ...setup, interleaved, initial, revised, write };
+}
+
 const box = locator => locator.evaluate(element => {
   const { top, bottom, height } = element.getBoundingClientRect();
   return { y: scrollY, top, bottom, height, focus: document.activeElement === element };
@@ -279,6 +294,123 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
   assert.equal(await rows().count(), ids.length + 1);
   assert.ok(!writes.some(kind => kind === 'message.fold' || kind === 'message.unfold' || kind === 'stack.level'), JSON.stringify(writes));
   record({ phase: 'closed record', width, before, after, earlierCursors, hues, topicOpen: viewReads.slice(0, readsAt).map(read => read.name), writes });
+}
+
+async function recordCoverRevisionsCase(page, topic, { root, interleaved, initial, revised, write }, viewReads) {
+  const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
+  const control = section.getByRole('button', { name: 'Record', exact: true });
+  const revisionLines = section.locator(':scope > .stack-replies > [data-cover-revision]');
+  const reading = card(page, interleaved.message_id), width = page.viewportSize().width;
+  const press = locator => width === 390 ? locator.tap() : locator.click();
+  const historyReads = () => viewReads.filter(read => read.name === 'dossier_cover_revisions');
+  const gate = deferred(), requested = deferred(), staleGate = deferred(), staleReady = deferred();
+  let delay = true, capHistory = false, delayStale = false;
+  await page.route('**/api/view', async route => {
+    const request = route.request().postDataJSON();
+    if (delay && request.name === 'dossier_cover_revisions') {
+      delay = false;
+      requested.release();
+      await gate.waiting;
+    }
+    if (request.name === 'dossier_cover_revisions' && delayStale) {
+      delayStale = false;
+      const snapshot = await route.fetch();
+      staleReady.release();
+      await staleGate.waiting;
+      await route.fulfill({ response: snapshot });
+    } else if (request.name === 'dossier_cover_revisions' && capHistory) {
+      await route.continue({ postData: JSON.stringify({ ...request, args: { ...request.args, limit: 2 } }) });
+    } else await route.continue();
+  });
+  try {
+    await control.waitFor({ state: 'visible' });
+    assert.equal(historyReads().length, 0, 'topic open and folded Record make no revision lookup');
+    await press(control);
+    await Promise.race([requested.waiting, page.locator('.stack-cover-revision[role=status]').waitFor()]);
+    await reading.locator('.stack-record-row').waitFor();
+    await press(reading.locator('.stack-record-row'));
+    const cover = section.locator(':scope > .dossier-cover');
+    await cover.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().bottom - 70));
+    await frames(page);
+    const beforeHistory = await box(reading);
+    const coverBefore = await box(cover);
+    assert.ok(coverBefore.bottom > 0 && beforeHistory.y > 0 && beforeHistory.top > coverBefore.bottom &&
+      beforeHistory.top < page.viewportSize().height, JSON.stringify({ beforeHistory, coverBefore }));
+    const response = page.waitForResponse(reply => reply.url().endsWith('/api/view') &&
+      reply.request().postDataJSON()?.name === 'dossier_cover_revisions');
+    await page.mouse.move(1, 1);
+    await page.mouse.down();
+    try {
+      gate.release();
+      await response;
+      await frames(page);
+      assert.equal(await revisionLines.count(), 0, 'history waits for the held pointer to release');
+    } finally { await page.mouse.up(); }
+    await revisionLines.last().waitFor();
+    await frames(page);
+    const afterHistory = await box(reading);
+    exact(beforeHistory.top, afterHistory.top, 'cover history arriving above an open reply holds the reading position');
+    assert.notEqual(await reading.getAttribute('data-folded'), 'true');
+    const order = await section.locator(':scope > .stack-replies > :is([data-id], [data-cover-revision])').evaluateAll(nodes =>
+      nodes.map(node => node.dataset.id ?? Number(node.dataset.coverRevision)));
+    assert.ok(order.indexOf(initial.cover_revision) < order.indexOf(interleaved.message_id), JSON.stringify(order));
+    assert.ok(order.indexOf(interleaved.message_id) < order.indexOf(revised.cover_revision), JSON.stringify(order));
+    assert.deepEqual(await revisionLines.locator('.stack-cover-revision-note').allTextContents(),
+      ['Field team marked the last junction.', 'The field team chose Saturday.']);
+    assert.match(await revisionLines.last().textContent(), /When/);
+    assert.deepEqual(historyReads().map(read => read.args), [{ message_id: root }]);
+
+    const live = await message(topic, 'cover-history-live-reply', { reply_to: root,
+      reply_without_quote: 'Fixture reply.', body: 'The new route notes arrived.' });
+    await card(page, live.message_id).locator('.stack-record-row').waitFor();
+    await frames(page);
+    const afterArrival = await box(reading);
+    exact(afterHistory.top, afterArrival.top, 'a reply arriving after cover history preserves reading position');
+    assert.equal(historyReads().length, 1);
+
+    await write('revisions-correction', { note: 'Corrected the junction label.' });
+    await press(control);
+    assert.equal(await revisionLines.count(), 0);
+    assert.equal(historyReads().length, 1);
+    capHistory = true;
+    await press(control);
+    await revisionLines.last().getByText('Corrected the junction label.').waitFor();
+    assert.equal(historyReads().length, 2);
+    assert.equal(await revisionLines.count(), 2);
+    const more = section.getByRole('button', { name: 'Show earlier cover changes' });
+    if (width === 390) await press(more);
+    else await more.press('Enter');
+    await revisionLines.first().getByText('Field team marked the last junction.').waitFor();
+    assert.equal(historyReads().length, 3);
+    assert.equal(historyReads().at(-1).args.cursor, revised.cover_revision);
+    assert.equal(await revisionLines.count(), 3);
+    if (width !== 390) assert.equal(await control.evaluate(node => document.activeElement === node), true);
+    if (previewDir) {
+      await section.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 95));
+      for (const theme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await frames(page);
+        await page.screenshot({ path: join(previewDir, `cover-revisions-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+    capHistory = false;
+    await press(control);
+    delayStale = true;
+    await press(control);
+    await staleReady.waiting;
+    await press(control);
+    await write('revisions-after-close', { note: 'The field guide was sent.' });
+    await press(control);
+    await revisionLines.last().getByText('The field guide was sent.').waitFor();
+    const oldResponse = page.waitForResponse(reply => reply.url().endsWith('/api/view') &&
+      reply.request().postDataJSON()?.name === 'dossier_cover_revisions');
+    staleGate.release();
+    await oldResponse;
+    await frames(page);
+    assert.equal(await revisionLines.count(), 4, 'a closed visit never appends history to the reopened Record');
+    assert.equal(historyReads().length, 5);
+    record({ phase: 'cover revisions', width, beforeHistory, afterHistory, afterArrival, historyReads: historyReads().length, order });
+  } finally { gate.release(); staleGate.release(); }
 }
 
 async function recordRetentionCase(page, topic, { root, older, latest }) {
@@ -546,6 +678,7 @@ try {
     await mkdir(previewDir, { recursive: true });
     await control({ method: 'actor_name', actor_id: fieldEditor, name: 'Field editor' });
     await control({ method: 'actor_name', actor_id: trailLead, name: 'Trail lead' });
+    await control({ method: 'actor_name', actor_id: facts.agent, name: 'Route editor' });
   }
   for (const engine of engines) {
     const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -555,6 +688,7 @@ try {
           ['reading', readCase],
           ['record', recordCase],
           ['record-retention', recordRetentionCase],
+          ['record-cover-revisions', recordCoverRevisionsCase],
           ['reply-order', replyOrderCase],
           ['inline-fast-top', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: false, at: 6 })],
           ['inline-delayed-middle', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: true, at: 3 })],
@@ -570,13 +704,14 @@ try {
           let context;
           try {
             const retention = name === 'record-retention';
-            const setup = retention ? await seedRecordRetention(topic) : await seed(topic, name === 'reading', name === 'record');
+            const setup = name === 'record-cover-revisions' ? await seedCoverRevisions(topic)
+              : retention ? await seedRecordRetention(topic) : await seed(topic, name === 'reading', name === 'record');
             const recordView = name.startsWith('record');
             const phone = recordView && width === 390;
             context = await browser.newContext({ viewport: { width, height: 844 },
               ...(recordView && { colorScheme: 'light', reducedMotion: 'reduce', isMobile: phone, hasTouch: phone }) });
             const page = await context.newPage(), pageErrors = [], viewReads = [];
-            if (name === 'record') page.on('request', request => {
+            if (name === 'record' || name === 'record-cover-revisions') page.on('request', request => {
               if (request.url().endsWith('/api/view')) viewReads.push(request.postDataJSON());
             });
             page.setDefaultTimeout(10000);

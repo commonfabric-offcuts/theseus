@@ -466,6 +466,14 @@
 .stack-earlier::before{content:"";flex:none;width:.4rem;height:.4rem;margin-right:.6rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
 :is(.stack-unread-disclosure,.stack-record-toggle)[aria-expanded=true]::before{transform:rotate(45deg)}
 .stack-record-toggle{width:100%;margin-bottom:0}
+.stack-cover-revision{display:flex;flex-wrap:nowrap;align-items:baseline;gap:.2rem .45rem;padding:.3rem .55rem;
+  color:var(--muted);font-size:.86rem;min-width:0}
+.stack-cover-revision-mark{flex:none;color:var(--warn);font-size:.72em}
+.stack-cover-revision-copy{display:flex;align-items:baseline;gap:.45rem;flex:1;min-width:0}
+.stack-cover-revision-label,.stack-cover-revision-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.stack-cover-revision-copy:has(>.stack-cover-revision-note)>.stack-cover-revision-label{flex-shrink:0;max-inline-size:80%}
+.stack-cover-revision-note{flex:1;color:var(--ink)}
+.stack-cover-revision time{flex:none}
 .stack-record-time{order:-1;flex:none;font-size:.73rem;font-variant-numeric:tabular-nums}
 .message-card[data-folded=true]>.stack-record-row>.folded-author{flex:none;max-inline-size:40%}
 .stack-record-row .folded-author::before{content:"";display:inline-block;width:.42rem;height:.42rem;

@@ -116,12 +116,28 @@ export function firstCoverReading(list, first, readMessages) {
   const head = messages.get(stack.id);
   if (!belongs(head)) return null;
   const replies = stack.replies.map(item => messages.get(item.id)).filter(belongs);
-  if (!hasDossierRecord(state, { ...stack, head, replies })) return null;
+  const projected = { ...stack, head, replies }, cover = stackCover(projected, { alone: true, provenance: true });
+  if (!cover || !hasDossierRecord(state, projected, cover)) return null;
 
   const retained = new Set(replies.map(item => item.id));
   const visible = entry => entry.parentElement === p.replies && retained.has(entry.dataset.id) && visibleWholeReply(entry, doc);
   if (visible(first)) return first;
   return [...p.replies.children].find(visible) ?? null;
+}
+
+// A pending Record read can insert lines between its cover and an open
+// reply. Keep that reply, including when the cover is still in view.
+export function recordHistoryReading(list, root, first) {
+  const state = states.get(list), section = state?.sections.get(root), p = parts.get(section);
+  if (!p || !state.recordOpen.has(root)) return null;
+  const doc = list.ownerDocument, active = doc.activeElement;
+  const replies = [...p.replies.children];
+  const visible = entry => entry.dataset.id && visibleWholeReply(entry, doc);
+  const focused = replies.find(entry => entry.contains(active) && visible(entry));
+  if (focused) return focused;
+  if (first?.closest('.reply-stack') !== section) return null;
+  if (first.parentElement === p.replies && visible(first)) return first;
+  return replies.find(entry => state.peeked.has(entry.dataset.id) && visible(entry)) ?? null;
 }
 
 function visibleLatestReply(stack, entryFor, doc) {
@@ -356,7 +372,8 @@ export function drawn(list, id) {
 // A closed dossier with its first message and cover has a local Record
 // disclosure. Other views keep their own reply selection.
 export function hasDossierRecord(state, stack, cover = stackCover(stack, { alone: true, provenance: true })) {
-  return Boolean(cover && stack.replies.length && !state.only && !state.apart?.has(stack.id) && stack.dossier === stack.id);
+  const recorded = cover || stack.head.acts?.cover_revision || positionOf(stack)?.cover_revision;
+  return Boolean(recorded && stack.replies.length && !state.only && !state.apart?.has(stack.id) && stack.dossier === stack.id);
 }
 
 function recordOf(state, stack, level) {
@@ -1179,6 +1196,62 @@ function paintUnreadDisclosure(button, count, open) {
   button.setAttribute('aria-expanded', String(open));
 }
 
+const revisionFieldNames = {
+  stands: 'Where it stands', waiting: 'Waits', payload: 'Payload', nature: 'Nature', done_when: 'Done when',
+};
+
+async function loadCoverRevisions(section, stack, state) {
+  const partsOfStack = parts.get(section);
+  const history = partsOfStack.coverHistory ??= { items: [], cursor: null, loading: false, failed: false };
+  if (history.loading) return;
+  const current = () => section.isConnected && state.recordOpen.has(stack.id) && partsOfStack.coverHistory === history;
+  const args = { message_id: stack.id, ...(history.cursor !== null && { cursor: history.cursor }) };
+  history.loading = true;
+  history.failed = false;
+  state.again();
+  try {
+    const page = await state.on.readCoverRevisions(args);
+    if (!current()) return;
+    if (page === null) {
+      history.items.length = 0;
+      history.cursor = null;
+      throw Error('Cover revisions are no longer available.');
+    }
+    if (page.root_id !== stack.id || page.topic_id !== stack.head.topic_id) throw Error('Cover revisions are from another dossier');
+    history.items.push(...page.items);
+    history.items.sort((a, b) => a.at_ms - b.at_ms || a.revision - b.revision);
+    history.cursor = page.next_cursor;
+  } catch {
+    if (!current()) return;
+    history.failed = true;
+  }
+  history.loading = false;
+  if (state.on?.coverRevisionsChanged) state.on.coverRevisionsChanged(stack.id);
+  else state.again();
+}
+
+function coverRevisionLine(section, item, doc, nameOf) {
+  return line(section, `cover-revision:${item.revision}`, () => {
+    const row = element(doc, 'div', 'stack-cover-revision');
+    row.dataset.coverRevision = String(item.revision);
+    const diamond = element(doc, 'span', 'stack-cover-revision-mark', '◆');
+    diamond.setAttribute('aria-hidden', 'true');
+    const fields = item.changed_fields.map(key => key.startsWith('section.')
+      ? key.charAt(8).toUpperCase() + key.slice(9) : revisionFieldNames[key]).filter(Boolean);
+    const description = element(doc, 'span', 'stack-cover-revision-label',
+      `Cover · ${nameOf(item.by)}${fields.length ? ' · ' + fields.join(', ') : ''}`);
+    const copy = element(doc, 'span', 'stack-cover-revision-copy');
+    copy.append(description);
+    if (item.note) {
+      const note = element(doc, 'span', 'stack-cover-revision-note', item.note);
+      note.title = item.note;
+      copy.append(note);
+    }
+    row.append(diamond, timeNode(item.at_ms, doc), copy);
+    return row;
+  });
+}
+
 function paintStack(section, stack, byId, context) {
   const { state, keep, unread, nameOf, colorOf, doc, moved } = context;
   const p = parts.get(section), head = byId.get(stack.id), single = !stack.replies.length;
@@ -1217,9 +1290,13 @@ function paintStack(section, stack, byId, context) {
   const key = coverKey(cover, coverContext);
   const hasRecord = hasDossierRecord(state, stack, cover);
   const record = hasRecord && level !== 'open' ? state.recordOpen.has(stack.id) : null;
+  if (!record) {
+    p.coverHistory = null;
+    state.recordOpen.delete(stack.id);
+  }
   // A first cover or an unstar can replace a whole reply with a Record row.
   // Keep an on-screen reply as a local peek, even if it has a saved fold.
-  const firstCover = record === false && !p.cover && p.toggle.dataset.state === 'folded';
+  const firstCover = record === false && !p.lines.has('record') && p.toggle.dataset.state === 'folded';
   const recordUnchanged = record !== null && p.lines.get('record')?.getAttribute('aria-expanded') === String(record);
   if ((firstCover || recordUnchanged) && section.isConnected) {
     for (const item of stack.replies) {
@@ -1252,7 +1329,13 @@ function paintStack(section, stack, byId, context) {
           state.peeked.delete(item.id);
           state.reading.delete(item.id);
         }
-      } else state.recordOpen.add(stack.id);
+      } else {
+        state.recordOpen.add(stack.id);
+        if (state.on?.readCoverRevisions) {
+          void loadCoverRevisions(section, stack, state);
+          return;
+        }
+      }
       state.again();
     };
   }
@@ -1310,9 +1393,36 @@ function paintStack(section, stack, byId, context) {
     button.onclick = () => loadEarlier();
     desired.push(button);
   }
+  const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
+  const hasHistoryControl = history && (history.failed || history.cursor !== null || history.loading && previousHistoryControl);
+  const historyFocus = previousHistoryControl && previousHistoryControl === doc.activeElement && !hasHistoryControl;
+  if (hasHistoryControl) {
+    const more = line(section, 'earlier-cover-revisions', () => {
+      const button = element(doc, 'button', 'stack-earlier stack-cover-history-control');
+      button.type = 'button';
+      return button;
+    });
+    more.setAttribute('aria-disabled', String(history.loading));
+    more.textContent = history.loading ? 'Loading cover changes…' : history.failed ? 'Retry cover changes' : 'Show earlier cover changes';
+    more.onclick = () => { void loadCoverRevisions(section, stack, state); };
+    desired.push(more);
+  } else if (history?.loading) {
+    const notice = line(section, 'cover-revisions-loading', () => {
+      const node = element(doc, 'div', 'stack-cover-revision', 'Loading cover changes…');
+      node.setAttribute('role', 'status');
+      return node;
+    });
+    desired.push(notice);
+  }
+  const revisions = history?.items ?? [];
+  let revisionIndex = 0;
   // A reply drawn starred stays as an unread one does: its star taken off, here or elsewhere, never folds it away under the reader (item 413).
   for (const row of rows) if (row.kind === 'reply' && row.item.acts?.starred === true) state.kept.add(row.item.id);
   for (const row of rows) {
+    if (row.kind === 'reply' || row.kind === 'join') {
+      while (revisionIndex < revisions.length && revisions[revisionIndex].at_ms < row.item.sent_ms)
+        desired.push(coverRevisionLine(section, revisions[revisionIndex++], doc, nameOf));
+    }
     if (row.kind === 'reply') {
       const entry = byId.get(row.item.id); entry.hidden = false; desired.push(entry);
       if (row.record) { state.recordRows.add(row.item.id); state.folded.add(row.item.id); }
@@ -1355,6 +1465,8 @@ function paintStack(section, stack, byId, context) {
     // Only new draws a New item wherever it sits, a folded one included.
     for (const item of row.items ?? []) { const entry = byId.get(item.id); entry.hidden = !state.only?.(item); desired.push(entry); }
   }
+  for (; revisionIndex < revisions.length; revisionIndex++)
+    desired.push(coverRevisionLine(section, revisions[revisionIndex], doc, nameOf));
   const headVisible = state.only ? state.only(stack.head) : whole || record === true;
   const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id));
   let previous = headVisible ? head : null;
@@ -1372,6 +1484,7 @@ function paintStack(section, stack, byId, context) {
   const used = new Set([...withEchoes, headEcho, recordToggle]);
   for (const [key, node] of p.lines) if (!used.has(node)) { node.remove(); p.lines.delete(key); }
   reconcile(p.replies, withEchoes, moved);
+  if (historyFocus) recordToggle?.focus({ preventScroll: true });
   // Presentation only: overlap adjacent visible faces, never a provenance
   // line. Hidden replies neither consume an edge nor separate two faces.
   // Item 550: what More messages filled the stack with (stack.filled) is a
