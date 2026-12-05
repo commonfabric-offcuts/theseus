@@ -295,10 +295,10 @@ function taskTime(start, end, Observer, later) {
 }
 
 export class TopicOpeningTiming {
-  constructor(kind, { clock = openingNow, paint = openingFrame, later = callback => setTimeout(callback, 0),
+  constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
     perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
     Object.assign(this, { kind, clock, paint, later, perf, Observer, agent });
-    this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : clock();
+    this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
     this.reads = [];
     this.pending = 0;
     this.dropped = 0;
@@ -338,7 +338,7 @@ export class TopicOpeningTiming {
       const end = Math.max(ready, firstCard ?? ready);
       const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
       const nav = this.kind === 'cold' ? this.perf?.getEntriesByType('navigation')[0] : null;
-      const script = this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1);
+      const script = this.scriptUrl ? this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1) : null;
       const drained = this.pending ? new Promise(resolve => {
         const timer = setTimeout(resolve, 1500);
         this.drained = () => { clearTimeout(timer); resolve(); };

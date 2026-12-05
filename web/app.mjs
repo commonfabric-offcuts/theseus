@@ -2,7 +2,7 @@ import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
 import { removedAttachmentText } from './attachment-open.mjs';
 let actionTimings = null;
-const appStarted = performance.now();
+const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
@@ -5031,10 +5031,10 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
-  const openTiming = shell.openingTiming(thisRun);
+  const openTiming = globalThis.performance ? shell.openingTiming?.(thisRun) : null;
   api.openingTiming = openTiming;
   openTiming?.modulesRan(openTiming.kind === 'cold' ?
-    document.querySelector('script[type="module"][src]')?.src ?? import.meta.url : import.meta.url, appStarted);
+    document.querySelector('script[type="module"][src]')?.src : null, appStarted);
   const cachedRun = shell.cachedRun;
   const preparedOpening = shell.claimOpening(thisRun, shell.begun, token);
   try {
@@ -5741,7 +5741,7 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    navigateTarget: (target, still, title) => { marks.leave(); if (!shell.go(target, still, title)) shell.leave(routeHref(target)); } });
+    navigateTarget: (target, still, title, started) => { marks.leave(); if (!shell.go(target, still, title, started)) shell.leave(routeHref(target)); } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread && !hasSavedPlace &&
@@ -6443,7 +6443,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
-    navigateTarget:(target,still,title)=>{if(!shell.go(target,still,title))shell.leave(routeHref(target));}});
+    navigateTarget:(target,still,title,started)=>{if(!shell.go(target,still,title,started))shell.leave(routeHref(target));}});
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
     // an outcome's own page says its questions once, in "Where it stands".

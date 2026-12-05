@@ -102,9 +102,14 @@ try {
   assert.equal(warm.document_ms, null);
   assert.ok(warm.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
   const switchClock = await page.evaluate(() => ({ origin: performance.timeOrigin,
-    ready: openingReady.at(-1) - openingSwitchStarted }));
+    clicked: openingSwitchStarted, ready: openingReady.at(-1) }));
   assert.equal(switchClock.origin, browserClock.origin);
-  assert.ok(Math.abs(warm.ready_ms - switchClock.ready) <= switchClock.ready * 0.1);
+  const applicationStart = warm.started_ms - switchClock.origin;
+  // The route request can follow the browser click across a task boundary.
+  assert.ok(applicationStart - switchClock.clicked >= -1 && applicationStart - switchClock.clicked < 30);
+  const observedDuration = switchClock.ready - applicationStart;
+  assert.ok(Math.abs(warm.ready_ms - observedDuration) <= observedDuration * 0.1,
+    `recorded switch ready ${warm.ready_ms} ms, independently observed ${observedDuration} ms`);
   for (const row of [cold, warm]) {
     const phases = [0, row.document_ms, row.script_loaded_ms, row.script_ran_ms, row.burst_ms,
       row.first_card_ms, row.ready_ms].filter(value => value !== null).sort((a, b) => a - b);

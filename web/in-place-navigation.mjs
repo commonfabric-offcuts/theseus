@@ -504,12 +504,12 @@ export class Shell {
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
   // (TopicNavigation.openTarget), asked again where the move is made (decide).
-  go(target, still = () => true, title) {
+  go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (this.peopleFenced) return true;
     if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
-    if (this.checkingBuild || this.restoringHistory || !this.handles) { this.owe({ go: target, still, title }); return true; }
+    if (this.checkingBuild || this.restoringHistory || !this.handles) { this.owe({ go: target, still, title, started }); return true; }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -518,7 +518,7 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const timing = ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch') : null;
+    const timing = globalThis.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null;
     const way = { target, popped, still, title, timing, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
@@ -747,7 +747,7 @@ export class Shell {
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
-    if (owed.go) { this.go(owed.go, owed.still, owed.title); return; }
+    if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();

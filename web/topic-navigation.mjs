@@ -283,13 +283,14 @@ export class TopicNavigation {
   cancelPending() { this.serial++; }
   open(topicId, title = topicId) { return this.openTarget({kind:'topic',id:topicId},title); }
   async openTarget(destination, title = destination.kind) {
+    const started = globalThis.performance?.now() ?? 0;
     const destinationKey=routeKey(destination);
     const request = ++this.serial;
     if (destinationKey === routeKey(this.current)) return false;
     if(this.beforeLeave){await this.beforeLeave(destinationKey,title);if(request!==this.serial)return false;}
     // still: the guard's last look, handed to the move, which asks it again where it is made (a move in place may
     // wait first, in-place-navigation.mjs). Without writing owners there is nothing for it to look at.
-    const navigate = (still = () => true) => this.navigateTarget ? this.navigateTarget(structuredClone(destination), still, title) :
+    const navigate = (still = () => true) => this.navigateTarget ? this.navigateTarget(structuredClone(destination), still, title, started) :
       destination.kind==='topic' ? this.navigate(destination.id, still) : badRoute();
     // An outcome only creates its registry once the pencil needs writing.
     const writing = () => typeof this.registry === 'function' ? this.registry() : this.registry;
