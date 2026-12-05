@@ -43,6 +43,8 @@ only that page is.
 - Before freezing, search for every other caller, consumer and entry path of
   what you changed, and say in the review ask what each does now. Then do
   the changed action twice in a row.
+  Run `/usr/bin/python3 -I tools/acts_anchors.py REPO CONTROL CANDIDATE` before
+  every freeze or handoff, including ordinary items. Fix any lost quote first.
 - Freeze the exact candidate and ask the auditor once. Fix what a hold names;
   ask again with only the delta.
 - Land each item as soon as the auditor approves it. Hold approved items in
