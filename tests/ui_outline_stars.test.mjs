@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dossierRows, dossierTitle, OutlineDossiers } from '../web/outline-dossiers.mjs';
+import { dossierRows, dossierTitle, OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
 
 const star = (n, id, name='') => ({star:n,topic_id:'t',dossier:{id,name,body:'**First words**\nMore'}});
 test('outline dossiers preserve star order and real identity, and use the feed title rule', () => {
@@ -77,3 +77,120 @@ test('1005 navigation retains starred nodes and fences a late read before a fres
   release(f.page([star(2,'old-run')])());await old;assert.equal(f.state.stars[0].dossier.id,'kept');
   f.queue.push(f.page([star(3,'fresh')]));await f.subject.load(f.state);assert.equal(f.state.stars[0].dossier.id,'fresh');
 });
+
+test('the two visible star projections share one read and follow a byte-limited prefix', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } }, calls = [];
+  const outline = { handles, async read(name, { topic_ids }) {
+    calls.push({ name, topic_ids });
+    const topic_id = topic_ids[0];
+    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages' }],
+      next_cursor: topic_ids.length > 1 ? topic_id : null };
+  } };
+  const pages = new OutlineStarPages(outline);
+  const answers = await Promise.all([
+    pages.first(handles, 'stars', 't', () => true),
+    pages.first(handles, 'memory_stars', 't', () => true),
+    pages.first(handles, 'memory_stars', 'u', () => true),
+  ]);
+  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages']);
+  assert.deepEqual(calls, [
+    { name: 'outline_star_pages', topic_ids: ['t', 'u'] },
+    { name: 'outline_star_pages', topic_ids: ['u'] },
+  ]);
+});
+
+test('scrolling a star page away while it waits for transport quietly defers it', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } };
+  let visible = true;
+  const pages = new OutlineStarPages({ handles, async read(_name, _args, _lane, current) {
+    assert.equal(current(), true);
+    visible = false;
+    assert.equal(current(), false);
+    throw Object.assign(Error('Retired read'), { code: 'READ_SUPERSEDED' });
+  } });
+  assert.equal(await pages.first(handles, 'stars', 't', () => visible), null);
+});
+
+for (const pages of [false, true]) {
+  const view = pages ? 'memory_stars' : 'stars';
+  const retained = () => {
+    const f = fixture();
+    f.subject.pageStars = pages;
+    f.subject.outline.starsPaused = true;
+    f.subject.outline.starMove = 0;
+    const parent = { dataset: { topicId: 't' }, getClientRects: () => [{}] };
+    Object.assign(f.state, { parent, loaded: true, visible: true, inViewport: true, next: 9, extent: 9 });
+    f.subject.states = new Map([['t', f.state]]);
+    f.subject.place = () => {};
+    return f;
+  };
+  test(`${view} carries a More press through recovery and uses the exact retained cursor once`, async () => {
+    const f = retained();
+    const item = pages ? { star: 8, topic_id: 't', item_id: 'next-page' } : star(8, 'next-dossier');
+    f.queue.push(f.page([item]));
+    await f.subject.load(f.state, true);
+    await f.subject.load(f.state, true);
+    assert.deepEqual(f.calls, []);
+    f.subject.outline.starsPaused = false;
+    f.subject.reveal(f.state);
+    await f.state.busy;
+    assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+    assert.deepEqual(f.state.stars, [item]);
+  });
+  test(`${view} retains More while the new run installs its readers`, async () => {
+    const f = retained(), { handles } = f.subject.outline;
+    f.subject.outline.sender = { bootstrap: handles.bootstrap };
+    f.subject.outline.handles = null;
+    await f.subject.load(f.state, true);
+    assert.deepEqual(f.calls, []);
+    f.subject.outline.handles = { ...handles };
+    f.subject.outline.starsPaused = false;
+    f.queue.push(f.page([]));
+    f.subject.reveal(f.state);
+    await f.state.busy;
+    assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+  });
+  test(`${view} keeps a waiting press when the current run lands on its own card`, async () => {
+    const f = retained();
+    let landing = true;
+    f.subject.outline.handles.navigationCurrent = () => () => landing;
+    await f.subject.load(f.state, true);
+    f.subject.outline.starsPaused = false;
+    f.queue.push(f.page([]));
+    f.subject.reveal(f.state);
+    landing = false;
+    await f.state.busy;
+    assert.equal(f.calls[0].args.cursor, 9);
+  });
+  test(`${view} drops a press from before the handles if a new move wins before dispatch`, async () => {
+    const f = retained(), { handles } = f.subject.outline;
+    f.subject.outline.sender = { bootstrap: handles.bootstrap };
+    f.subject.outline.handles = null;
+    await f.subject.load(f.state, true);
+    f.subject.outline.handles = handles;
+    f.subject.outline.starsPaused = false;
+    f.subject.reveal(f.state);
+    f.subject.outline.starMove++;
+    await f.state.busy;
+    assert.deepEqual(f.calls, []);
+  });
+  for (const changed of ['another run', 'queued switch', 'authority', 'access', 'cursor', 'parent']) {
+    test(`${view} retires a waiting More press on ${changed}`, async () => {
+      const f = retained(), { handles } = f.subject.outline;
+      await f.subject.load(f.state, true);
+      if (changed === 'another run') {
+        f.subject.begin();
+        f.state.stale = false;
+      }
+      if (changed === 'queued switch') handles.starContinuationCurrent = () => false;
+      if (changed === 'authority') handles.bootstrap.authority = { authority_id: 'new', authority_epoch: '2' };
+      if (changed === 'access') handles.topicReadAllowed = () => false;
+      if (changed === 'cursor') f.state.next = 7;
+      if (changed === 'parent') f.state.parent.dataset.topicId = 'somewhere-else';
+      f.subject.outline.starsPaused = false;
+      f.subject.reveal(f.state);
+      assert.deepEqual(f.calls, []);
+      assert.equal(f.state.pendingMore, null);
+    });
+  }
+}

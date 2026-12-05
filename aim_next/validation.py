@@ -250,6 +250,7 @@ VIEWS = {
     "topic_pages_by_tag": {"topic_id", "name", "cursor", "limit"},
     "topic_links_by_tag": {"topic_id", "name", "cursor", "limit"},
     "memory_stars": {"topic_id", "cursor", "limit"},
+    "outline_star_pages": {"topic_ids"},
     "memory_items": {"owner_scope", "cursor", "limit"}, "memory_current": {"item_id"}, "memory_status": {"item_id"},
     "memory_selection": {"topic_id", "item_ids"},
     "media": {"media_id", "source_ref"},
