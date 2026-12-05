@@ -10,7 +10,8 @@ function fixture() {
   const make = doc.createElement;
   doc.createElement = tag => { const node = make(tag); node.document = doc; return node; };
   doc.body = doc.createElement('body'); doc.body.root = true;
-  doc.defaultView = { innerWidth: 1400, innerHeight: 900, location: { href: 'https://fixture.invalid/' } };
+  doc.defaultView = Object.assign(new EventTarget(),
+    { innerWidth: 1400, innerHeight: 900, location: { href: 'https://fixture.invalid/' } });
   doc.defaultView.MutationObserver = class { observe() {} disconnect() {} };
   doc.addEventListener = () => {}; doc.getSelection = () => ({ isCollapsed: true });
   const archiveById = doc.getElementById?.bind(doc), pencil = doc.createElement('button'), drawing = doc.createElement('svg');

@@ -35,7 +35,7 @@ try {
   const doneWhen = 'The field team approves the handout. Then we publish it.';
   const what = '👋 **Trail map** and printable handout. Take one on the walk.';
   const whatExcerpt = '👋 **Trail map** and printable handout.';
-  await act('stack.birth', 'birth', { reply_id: reply, nature: 'feature', stands, done_when: doneWhen });
+  await act('stack.birth', 'birth', { reply_id: reply, nature: 'Build', stands, done_when: doneWhen });
   const cover = await act('stack.cover', 'cover', { sections: { what, when: 'Friday morning.' },
     payload: { kind: 'preview', text: 'Field guide preview', link: 'https://example.test/guide', message_id: reply } });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true });

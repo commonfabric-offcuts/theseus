@@ -143,7 +143,10 @@ export class InlineComposer {
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
-      if (popped && !sending) {
+      // The native close event can arrive after a recovery landing has
+      // already focused its unread card. Leave newer focus where it landed.
+      const active = document.activeElement;
+      if (popped && !sending && (active === this.popOpener || active === document.body || this.sheet.contains(active))) {
         const opener = returnFocus?.isConnected && returnFocus.getClientRects().length ? returnFocus : document.querySelector('#new-message');
         opener?.focus({ preventScroll: true });
       }

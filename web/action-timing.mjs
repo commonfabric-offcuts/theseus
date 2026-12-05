@@ -300,6 +300,7 @@ export class TopicOpeningTiming {
     Object.assign(this, { kind, clock, paint, later, perf, Observer, agent });
     this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
     this.reads = [];
+    this.waits = {};
     this.pending = 0;
     this.dropped = 0;
   }
@@ -327,6 +328,16 @@ export class TopicOpeningTiming {
 
   burstAnswered() { this.burstTime ??= this.clock(); }
 
+  span(name) {
+    const start = this.clock();
+    let ended = false;
+    return () => {
+      if (ended || this.finished) return;
+      ended = true;
+      this.waits[name] = (this.waits[name] ?? 0) + Math.max(0, this.clock() - start);
+    };
+  }
+
   finish({ topicId, messageCount, build, send, current }) {
     if (this.finished) return;
     this.finished = true;
@@ -353,7 +364,7 @@ export class TopicOpeningTiming {
         script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
         script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
         burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
-        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks,
+        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks, waits_ms: { ...this.waits },
       });
     };
     this.later(() => { void publish().catch(() => {}); });

@@ -2289,7 +2289,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     for (let n = 1; n <= 24; n++) said.push(['n' + n, say(other, `Harbour board note ${n}, a message of its own.`)]);
     const ids = await seed(topic, said);
     // Merge B3: the original sheet must not multiply into payload/waiting pills on apart cards.
-    const cover = { stands: 'The regatta is ready', waiting: [{ text: 'Launch on Saturday?', default: 'launch at dawn' }],
+    const cover = { nature: 'Question', stands: 'The regatta is ready', waiting: [{ text: 'Launch on Saturday?', default: 'launch at dawn' }],
       payload: { text: 'The marks are ready', message_id: ids.a4, kind: 'answer' } };
     const written = await control({ method: 'stack_act', sender: other, kind: 'stack.cover', message_id: ids.root,
       operation_id: topic + '-b3-cover', args: cover });
@@ -9946,9 +9946,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.equal(answer.status, 'committed', JSON.stringify(answer));
       return answer.result;
     };
-    await write(ids.root, { stands: 'Answered: the second weekend, with the lake open', waiting: [{ text: 'Book the cabin for that weekend?', default: 'booked on Friday if nothing is said' }],
+    await write(ids.root, { nature: 'Question', stands: 'Answered: the second weekend, with the lake open', waiting: [{ text: 'Book the cabin for that weekend?', default: 'booked on Friday if nothing is said' }],
       payload: { text: 'The second weekend', message_id: ids.answer, kind: 'answer' } }, 'cover');
-    await write(ids.lone, { stands: 'Answered in the message itself', payload: { text: 'The lake opens in May', message_id: ids.lone } }, 'lone');
+    await write(ids.lone, { nature: 'Question', stands: 'Answered in the message itself', payload: { text: 'The lake opens in May', message_id: ids.lone } }, 'lone');
     return ids;
   };
   // Item 769: source/whitespace assertions are separate from painted line geometry.
@@ -10220,8 +10220,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         assert.equal(answer.status, 'committed', JSON.stringify(answer));
         assert.equal(answer.result.cover_revision, revision);
       };
-      await write(ids.root, { stands: 'The long dossier stands answered', payload: { text: 'Reply 30 says it', message_id: ids.r30, kind: 'answer' } }, 'cover', 1);
-      await write(ids.other, { stands: 'The other dossier stands too', payload: { text: 'Its answer', message_id: ids.other } }, 'other', 1);
+      await write(ids.root, { nature: 'Question', stands: 'The long dossier stands answered', payload: { text: 'Reply 30 says it', message_id: ids.r30, kind: 'answer' } }, 'cover', 1);
+      await write(ids.other, { nature: 'Question', stands: 'The other dossier stands too', payload: { text: 'Its answer', message_id: ids.other } }, 'other', 1);
       const p = await open(topic, device, topic, ids.r34);
       const look = () => p.evaluate(`(()=>{const covers=[...document.querySelectorAll('#messages .dossier-cover')];
         return {roots:${JSON.stringify([ids.other, ids.root])}.filter(id=>document.querySelector('#messages [data-id='+JSON.stringify(id)+']')).length,
@@ -10312,7 +10312,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         const answer = await control({ method: 'stack_act', sender: other, kind: 'stack.cover', message_id: id, operation_id: `${topic}-${op}`, args });
         assert.equal(answer.status, 'committed', JSON.stringify(answer));
       };
-      await write(ids.bare, { stands: 'The other dossier waits on the road report', payload: { text: 'Its one reply', message_id: ids.bareReply } }, 'b');
+      await write(ids.bare, { nature: 'Question', stands: 'The other dossier waits on the road report', payload: { text: 'Its one reply', message_id: ids.bareReply } }, 'b');
       const p = await open(topic, device, topic, ids.lone);
       if (device === 'phone') await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.phone, width, height: width === 320 ? 640 : DEVICES.phone.height });
       const look = async () => { const c = await readerCoverAt(p); return { shown: c.shown, open: c.open, line: c.line, sheet: c.sheet, inView: c.inView, oneLine: c.oneLine, sideways: c.sideways }; };

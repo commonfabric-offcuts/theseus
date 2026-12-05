@@ -109,9 +109,12 @@ export function parseReleaseChart(source) {
   const releases = new Set();
   const itemFields = ['number', 'title', 'first_build_ms'];
   if (data.version >= 2) itemFields.push('review_rounds');
+  const releaseFields = ['release', 'deployed_ms', 'gap_minutes', 'median_10_minutes', 'lead_minutes', 'items'];
   let lastTime = 0;
   for (const row of data.releases) {
-    if (!objectWith(row, ['release', 'deployed_ms', 'gap_minutes', 'median_10_minutes', 'lead_minutes', 'items']) ||
+    const fields = row && Object.hasOwn(row, 'schema_step') ? [...releaseFields, 'schema_step'] : releaseFields;
+    if (!objectWith(row, fields) ||
+        (fields !== releaseFields && typeof row.schema_step !== 'boolean') ||
         !id(row.release) || releases.has(row.release) || !timestamp(row.deployed_ms) || row.deployed_ms < lastTime ||
         !duration(row.gap_minutes) || !duration(row.median_10_minutes) || !duration(row.lead_minutes) ||
         !Array.isArray(row.items) || !row.items.every(item =>
@@ -169,7 +172,8 @@ function releaseLabel(row, rounds) {
   if (rounds === null) audit = ' · Audit: history unavailable';
   else if (rounds === 1) audit = ' · Audit: passed first time';
   else if (rounds !== undefined) audit = ` · Audit: ${rounds} rounds`;
-  return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)}${prediction} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}`;
+  const schema = row.schema_step === undefined ? '' : row.schema_step ? ' · Schema step' : ' · No schema step';
+  return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)}${prediction} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}${schema}`;
 }
 
 function projectedLabel(row, time) {
@@ -181,12 +185,20 @@ function projectedLabel(row, time) {
   return `Projected · ${items} · about ${clock.format(time)}${wait} · projected gap ${inMinutes(row.gap_minutes)}`;
 }
 
-function holdPattern(doc, chart) {
+const auditHatch = {
+  tile: { width: 4, height: 4, patternTransform: 'rotate(45)' },
+  stripe: { class: 'release-chart-stripe', d: 'M0 2H4' },
+};
+const schemaStripes = {
+  tile: { width: 3, height: 3 },
+  stripe: { class: 'release-chart-schema-stripe', d: 'M0 1.5H3' },
+};
+
+function barHatch(doc, chart, { tile, stripe } = auditHatch) {
   const name = `release-chart-hatch-${++hatchNumber}`;
   const defs = svg(doc, 'defs', {});
-  const pattern = svg(doc, 'pattern', { id: name, patternUnits: 'userSpaceOnUse', width: 4, height: 4,
-    patternTransform: 'rotate(45)' });
-  pattern.append(svg(doc, 'path', { class: 'release-chart-stripe', d: 'M0 2H4' }));
+  const pattern = svg(doc, 'pattern', { id: name, patternUnits: 'userSpaceOnUse', ...tile });
+  pattern.append(svg(doc, 'path', stripe));
   defs.append(pattern);
   chart.append(defs);
   return `url(#${name})`;
@@ -284,7 +296,9 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
   const y = value => minuteY(value, cap);
   const chart = svg(doc, 'svg', { class: 'chart', width: right, height, viewBox: `0 0 ${right} ${height}`,
     role: 'group', 'aria-label': title });
-  const hatch = auditRounds?.some(rounds => rounds > 1) ? holdPattern(doc, chart) : null;
+  const hatch = auditRounds?.some(rounds => rounds > 1) ? barHatch(doc, chart) : null;
+  const schemaBars = rolling && rows.some(row => row.schema_step !== undefined);
+  const schemaHatch = schemaBars && rows.some(row => row.schema_step) ? barHatch(doc, chart, schemaStripes) : null;
   if (forecast) chart.append(svg(doc, 'rect', { class: 'release-chart-forecast-wash', x: boundary, y: 0,
     width: right - boundary, height, 'aria-hidden': 'true' }));
   for (const tick of minuteTicks(cap)) {
@@ -303,10 +317,14 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
     } else {
       const bar = { x: x - BAR_WIDTH / 2, y: Math.min(BOTTOM - 1, y(value)), width: BAR_WIDTH,
         height: Math.max(1, BOTTOM - y(value)) };
-      const style = rolling ? 's1' : rounds === null ? 'hollow release-chart-unknown' : 's2';
+      let style = rolling ? 's1' : rounds === null ? 'hollow release-chart-unknown' : 's2';
+      if (schemaBars) style = row.schema_step === undefined ? 'release-chart-schema-neutral' :
+        row.schema_step ? 'release-chart-schema-step' : 'release-chart-schema-steady';
       point.append(svg(doc, 'rect', { ...bar, class: `chart-mark ${style}${held ? ' release-chart-held' : ''}`,
         'data-value': value }));
       if (held) point.append(svg(doc, 'rect', { ...bar, class: 'release-chart-hatching', fill: hatch, 'aria-hidden': 'true' }));
+      if (schemaBars && row.schema_step) point.append(svg(doc, 'rect', { ...bar,
+        class: 'release-chart-schema-hatching', fill: schemaHatch, 'aria-hidden': 'true' }));
       if (value > cap) point.append(svg(doc, 'text', { class: 'chart-value', x, y: TOP - 5, 'text-anchor': 'middle' },
         minutes.format(value)));
     }
@@ -470,6 +488,23 @@ function gapLegend(doc, forecast, hasPredictions) {
   return legend;
 }
 
+function schemaLegend(doc) {
+  const legend = doc.createElement('div');
+  legend.className = 'chart-legend release-chart-schema-legend';
+  const bar = { x: 1, y: 1, width: 11, height: 11 };
+  for (const [step, words] of [[true, 'Schema step'], [false, 'No schema step']]) {
+    const key = doc.createElement('span');
+    const swatch = svg(doc, 'svg', { width: 13, height: 13, viewBox: '0 0 13 13', 'aria-hidden': 'true' });
+    const hatch = step && barHatch(doc, swatch, schemaStripes);
+    swatch.append(svg(doc, 'rect', { ...bar,
+      class: `chart-mark release-chart-schema-${step ? 'step' : 'steady'}` }));
+    if (step) swatch.append(svg(doc, 'rect', { ...bar, class: 'release-chart-schema-hatching', fill: hatch }));
+    key.append(swatch, words);
+    legend.append(key);
+  }
+  return legend;
+}
+
 export function releaseChart(source, doc, offset = null) {
   const data = parseReleaseChart(source);
   const wrapper = doc.createElement('span');
@@ -553,6 +588,7 @@ export function releaseChart(source, doc, offset = null) {
     trackMark(doc, chart, readout, { passages, button, times, time, forecast });
     card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast, rows.some(row => row.prediction_ms !== undefined)));
+    if (rolling && rows.some(row => row.schema_step !== undefined)) card.append(schemaLegend(doc));
     if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));
     card.append(readoutArea);
     wrapper.append(card);

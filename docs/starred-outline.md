@@ -17,12 +17,32 @@ answers keep their current shape. Pagination remains by star ID; the outline
 deduplicates dossier IDs across the pages it has read. More starred dossiers
 under a topic reads the next page. Refresh rereads the extent already loaded.
 
-The outline reads only drawn, loaded topic parents. Folding a parent hides
-its children; an unloaded parent has none. New reads, rename, star and unstar
-follow the existing commit feed. A forbidden read removes its titles; another
-read failure keeps the last confirmed titles and offers Retry under that
-parent. Busy reads keep existing titles and controls, with aria-busy. A new
-page or actor starts with no cached titles from the previous one.
+The outline starts a topic's star reads when its row comes into view. Folding
+a parent hides its children. Scrolling to a loaded row reveals its children
+without fetching stars for the rows farther down. On a topic open or switch,
+outline star reads wait until the startup recovery pass finishes. The first
+read can cover up to twenty visible parents, five stars of each kind per
+parent, under the usual summary byte bound. More uses that parent's own cursor.
+A More press on a retained row during recovery waits for that pass. It pages
+once if the run, reader, authority, topic and cursor still match. A newer
+navigation choice retires the waiting press. If the continuation loses contact,
+it keeps the same cursor for its retry. A session refusal clears the visible
+rows. Retry revalidates the earlier pages and publishes them together with
+the requested continuation once both reads have succeeded.
+The commit feed still refreshes affected titles. If an affected row is outside
+the view, its refresh waits until it scrolls back into view. A forbidden read
+removes its titles. Another read failure keeps the last confirmed titles and
+offers Retry under that parent. Busy reads keep existing titles and controls,
+with aria-busy. A new page or actor starts with no cached titles from the
+previous one.
+
+Core advertises `outline-star-pages-v1` under `read_formats.outline_star_pages`.
+The `outline_star_pages` view accepts `topic_ids` in outline order. Each
+returned item pairs its `topic_id` with the usual scoped `stars` and
+`memory_stars` pages, or an error for that topic. When the combined byte
+limit leaves a suffix unread, `next_cursor` is the last topic included.
+The client then requests the remaining visible topics. An older server uses
+the original scoped views for visible rows.
 
 Rows join the outline's single Tab stop and native arrow navigation as children
 of their topic. Return, a click or a phone tap opens the canonical root in its
@@ -77,6 +97,10 @@ and is restored byte for byte before a passing control in the same engine run.
 Personal page stars use a separate bounded `memory_stars` stream. They share
 the loaded topic parent's outline navigation and failure behavior; their row
 opens the actual page as it stands. Outcome-scoped pages appear under an
-explicit Conversation parent within their outcome. Current titles follow
+explicit Conversation parent within their outcome. A `memory_stars` page
+includes `outcome_notebook_id` when that outcome Notebook was readable for
+the query, even if the page has no results. When Retry rebuilds a cleared
+prefix, the exact continuation confirms which outcome Notebook rows may be
+restored. Current titles follow
 revisions, and deletion removes the projection without erasing any reader's
 star. See [Notebook page actions](notebook-pages.md).

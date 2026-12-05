@@ -468,6 +468,11 @@ previews keep their existing `untrusted` entry. Steers carry the ordinary
 notice alone. The static host instructions and recovery fingerprint stay
 with the seat's configuration.
 
+The seat owner can save the cover-first rule at the top of the standing
+role through the agent's prompt settings. Keep the role's other instructions
+with it. Record the saved version and check the applied version after the
+agent's next fresh turn.
+
 Core reserves the exact immutable version and the native client message ID
 before sending. It records that version as applied when the start is handed
 back. An unresolved start survives a runner restart. The host checks native

@@ -143,7 +143,7 @@ class QuestionResolution932(fixtures.ReaderCase):
     def test_legacy_source_linked_manual_cover_is_cleared_with_its_question(self):
         ask = self.ask(actor='owner', asked=['agent-a'])
         cover = self.store.view('owner', 'dossier_cover', {'message_id': ask})
-        self.committed(self.command('stack.cover', {'waiting': [{'text': 'Legacy question?', 'default': 'Wait', 'message_id': ask}]},
+        self.committed(self.command('stack.cover', {'nature': 'Question', 'waiting': [{'text': 'Legacy question?', 'default': 'Wait', 'message_id': ask}]},
             target={'message_id': ask}, expected={'cover_revision': cover['cover_revision']}))
         self.committed(self.resolve(ask, 'owner'))
         cover = self.store.view('owner', 'dossier_cover', {'message_id': ask})['cover']

@@ -13,13 +13,15 @@ const freshCursor = 'fresh cursor';
 function roster(read, dirty) {
   return Object.assign(Object.create(OpenDossiers.prototype), {
     read,
-    dirty,
     epoch: 0,
     countAt: 1,
-    items: new Map(firstPage.map(row => [row.root_id, row])),
+    unfiltered: {
+      dirty,
+      items: new Map(firstPage.map(row => [row.root_id, row])),
+      cursor: oldCursor,
+      moreRequest: null,
+    },
     archiveFolds: new Map(),
-    cursor: oldCursor,
-    moreRequest: null,
     seen: () => true,
     readCurrent: () => true,
     paint() {},
@@ -57,7 +59,7 @@ test('a late unstar corrects the row and toast without focusing a neighbor durin
   ]);
   let operation;
   const list = Object.assign(Object.create(OpenDossiers.prototype), {
-    doc, items, epoch: 0, popupEpoch: 0, swipeSerial: 0, archiveFolds: new Map(),
+    doc, unfiltered: { items }, epoch: 0, popupEpoch: 0, swipeSerial: 0, archiveFolds: new Map(),
     popList: { rows: new Map([['starred', { button: starred }], ['next', { button: next }]]) },
     readCurrent: () => true, editorsOwnInput: () => false, invalidate() {},
     archiveRow: async (_id, callbacks) => { operation = callbacks; },
@@ -119,10 +121,10 @@ test('Open dossiers counts kept rows without adding them to the feed total', asy
     ...response(items, items.length - 1),
     counts: { open: items.length - 1, archived: 0, open_dossiers: items.length },
   }), true);
-  await list.load();
+  await list.load(list.unfiltered);
   assert.equal(list.count, items.length);
-  assert.equal(list.listCount, items.length);
-  assert.equal(list.items.get(kept.root_id).kept, true);
+  assert.equal(list.unfiltered.listCount, items.length);
+  assert.equal(list.unfiltered.items.get(kept.root_id).kept, true);
 });
 
 test('retry replays a failed archive refresh before serving queued Show more', async () => {
@@ -138,24 +140,24 @@ test('retry replays a failed archive refresh before serving queued Show more', a
     return response(open.slice(0, 40), open.length, freshCursor);
   }, true);
 
-  const refresh = list.load();
-  const more = { offset: list.items.size, focus: null };
-  list.moreRequest = more;
+  const refresh = list.load(list.unfiltered);
+  const more = { offset: list.unfiltered.items.size, focus: null };
+  list.unfiltered.moreRequest = more;
   const failure = new Error('archive refresh failed');
   pending.reject(failure);
   await refresh;
 
-  assert.deepEqual([...list.items.values()], firstPage);
+  assert.deepEqual([...list.unfiltered.items.values()], firstPage);
   assert.equal(list.error, failure);
-  assert.equal(list.moreRequest, more);
+  assert.equal(list.unfiltered.moreRequest, more);
 
-  await list.load();
+  await list.load(list.unfiltered);
 
   assert.deepEqual(calls, [{ limit: 40 }, { limit: 40 }, { limit: 40, cursor: freshCursor }]);
-  assert.deepEqual([...list.items.values()], open);
+  assert.deepEqual([...list.unfiltered.items.values()], open);
   assert.equal(list.count, 52);
   assert.equal(list.error, null);
-  assert.equal(list.moreRequest, null);
+  assert.equal(list.unfiltered.moreRequest, null);
 });
 
 test('retry of a failed append can continue from the still-current cursor', async () => {
@@ -165,16 +167,16 @@ test('retry of a failed append can continue from the still-current cursor', asyn
     if (calls.length === 1) throw new Error('append failed');
     return response(remainingPage, rows.length);
   }, false);
-  list.moreRequest = { offset: list.items.size, focus: null };
+  list.unfiltered.moreRequest = { offset: list.unfiltered.items.size, focus: null };
 
-  await list.load();
-  assert.deepEqual([...list.items.values()], firstPage);
+  await list.load(list.unfiltered);
+  assert.deepEqual([...list.unfiltered.items.values()], firstPage);
   assert.match(list.error.message, /append failed/);
 
-  await list.load();
+  await list.load(list.unfiltered);
 
   assert.deepEqual(calls, Array.from({ length: 2 }, () => ({ limit: 40, cursor: oldCursor })));
-  assert.deepEqual([...list.items.values()], rows);
+  assert.deepEqual([...list.unfiltered.items.values()], rows);
   assert.equal(list.error, null);
-  assert.equal(list.moreRequest, null);
+  assert.equal(list.unfiltered.moreRequest, null);
 });

@@ -24,8 +24,11 @@ class AskCoverCase(ReaderCase):
                             expected={"cover_revision": revision}, actor=actor, op=op)
 
     def write(self, args, actor="agent-a"):
+        revision = self.read()["cover_revision"]
+        if revision == 0 and any(args.values()):
+            args = {"nature": "Question", **args}
         return self.command("stack.cover", args, target={"message_id": self.root},
-                            expected={"cover_revision": self.read()["cover_revision"]}, actor=actor)
+                            expected={"cover_revision": revision}, actor=actor)
 
     def counts(self):
         return {name: self.sql("SELECT count(*) FROM " + name)[0][0] for name in

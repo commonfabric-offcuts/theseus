@@ -25,7 +25,7 @@ class CoverCLI885Case(ReaderCase):
                       binding=self.binding)
 
     def cover(self, words, revision):
-        return self.committed(self.command("stack.cover", {"stands": words},
+        return self.committed(self.command("stack.cover", {"nature": "Tracking", "stands": words},
             target={"message_id": self.root}, expected={"cover_revision": revision}, actor="agent-b"))
 
     def refresh(self):

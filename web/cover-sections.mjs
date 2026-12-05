@@ -1,9 +1,10 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
 import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, markSourceDecoration, replaceListMarker, sliceFormattedText, sourcePosition } from './message-format.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
-import { prepareCoverRowChoices } from './cover-row-choices.mjs';
+import { coverRowChoiceCount, prepareCoverRowChoices } from './cover-row-choices.mjs';
 
 const documents = new WeakMap();
+const disclosures = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
 function readChoices(doc, key) {
   try {
@@ -47,19 +48,62 @@ export function coverDisclosure(heading, { doc, viewer, topicId, rootId, section
   const body = doc.createElement('div'); body.className = 'cover-section-body';
   section.append(summary, body); section.dataset.coverFoldDefault = String(initiallyOpen);
   section.open = (key ? kept.get(key).get(sectionId) : undefined) ?? initiallyOpen;
+  const remember = () => {
+    if (!key) return;
+    const current = kept.get(key);
+    if (section.open === (current.get(sectionId) ?? section.dataset.coverFoldDefault === 'true')) return;
+    current.set(sectionId, section.open);
+    try {
+      doc.defaultView?.localStorage.setItem(key, JSON.stringify([...current].map(([id, open]) => open ? { section: id, open: true } : id)));
+    } catch { /* A refused preference write keeps the in-document choice. */ }
+    sync(doc, key, current);
+  };
   if (key) {
     section.dataset.coverFoldScope = key; section.dataset.coverFoldSection = sectionId;
-    section.addEventListener('toggle', () => {
-      const current = kept.get(key);
-      if (section.open === (current.get(sectionId) ?? initiallyOpen)) return;
-      current.set(sectionId, section.open);
-      try {
-        doc.defaultView?.localStorage.setItem(key, JSON.stringify([...current].map(([id, open]) => open ? { section: id, open: true } : id)));
-      } catch { /* A refused preference write keeps the in-document choice. */ }
-      sync(doc, key, current);
-    });
+    section.addEventListener('toggle', remember);
   }
+  const setDefault = open => {
+    if (section.dataset.coverFoldDefault === String(open)) return;
+    // A native toggle may precede its event. Save that choice under the old default.
+    remember();
+    section.dataset.coverFoldDefault = String(open);
+    show(section, kept.get(key)?.get(sectionId) ?? open);
+  };
+  disclosures.set(section, { initiallyOpen, setDefault, count: null });
   return { section, summary, body };
+}
+
+export function coverChoiceSections(sheet) {
+  const counts = new Map();
+  for (const table of sheet.querySelectorAll('.cover-row-choice-table')) {
+    const rows = coverRowChoiceCount(table);
+    for (let section = table.closest('.cover-section'); rows && section;
+      section = section.parentNode?.closest('.cover-section')) {
+      counts.set(section, (counts.get(section) ?? 0) + rows);
+    }
+  }
+  return counts;
+}
+
+export function refreshCoverChoiceSections(doc, sheet, counts) {
+  for (const section of sheet.querySelectorAll('.cover-section')) {
+    const disclosure = disclosures.get(section);
+    const rows = counts?.get(section);
+    if (!disclosure || !rows && !disclosure.count) continue;
+    disclosure.setDefault(Boolean(rows) || disclosure.initiallyOpen);
+    if (!rows) {
+      disclosure.count.remove();
+      disclosure.count = null;
+      continue;
+    }
+    if (!disclosure.count) {
+      disclosure.count = markSourceDecoration(doc.createElement('span'));
+      disclosure.count.className = 'cover-choice-count';
+      section.children[0].append(disclosure.count);
+    }
+    const label = `· ${rows} ${rows === 1 ? 'row' : 'rows'} to choose`;
+    if (disclosure.count.textContent !== label) disclosure.count.textContent = label;
+  }
 }
 
 // Decorate the formatter's own nodes so words, links and source positions

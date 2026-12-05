@@ -70,13 +70,14 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   const bottom = top + (viewport?.height ?? view.innerHeight);
   const area = { top: Math.max(shown.top, top) + padding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - padding(style, 'Bottom') };
   const selection = el.getBoundingClientRect();
-  // A bottom shelf declares what it covers. Rows behind it use the exposed
-  // area; its own rows still reveal inside the shelf's separate scroller.
-  for (const cover of box?.querySelectorAll?.('[data-selection-occluder="bottom"]') ?? []) {
+  // Sticky controls and the bottom shelf declare what they cover.
+  for (const cover of box?.querySelectorAll?.('[data-selection-occluder]') ?? []) {
     if (cover.contains(el)) continue;
     const rect = cover.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0 && rect.right > selection.left && rect.left < selection.right &&
-        rect.bottom > area.top && rect.top < area.bottom) area.bottom = Math.max(area.top, rect.top);
+    if (rect.width <= 0 || rect.height <= 0 || rect.right <= selection.left || rect.left >= selection.right ||
+        rect.bottom <= area.top || rect.top >= area.bottom) continue;
+    if (cover.dataset.selectionOccluder === 'top') area.top = Math.min(area.bottom, rect.bottom);
+    if (cover.dataset.selectionOccluder === 'bottom') area.bottom = Math.max(area.top, rect.top);
   }
   if (onlyOffscreen && selection.bottom > area.top && selection.top < area.bottom) return;
   const by = Math.round(revealBy(selection, area, margin));

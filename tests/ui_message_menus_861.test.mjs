@@ -208,14 +208,18 @@ test('an agent whisper offers no topic/pipeline extraction, and an unavailable R
 
 test('the actual app source-open returns only the confirmed current presentation, never a cancelled or superseded source', async () => {
   const openCode = app.slice(app.indexOf('async function openSource('), app.indexOf('// Synchronous repaint owners retain writing'));
-  for (const outcome of ['current', 'cancelled', 'superseded', 'unavailable']) {
+  for (const outcome of ['current', 'cancelled', 'superseded', 'unavailable', 'recovering']) {
     const source = { instance_id: 'i-fixture', source_ref: { kind: 'message', id: 'm-first' } }, p = { source, token: 1 };
     const registry = { interactive: {}, generation: 1, isCurrent: q => q === p };
     const reader = { dialog: { open: true }, presentation: p, source, paintOffer() {}, notice() {} };
     if (outcome === 'superseded') reader.presentation = {};
     if (outcome === 'unavailable') p.sourceUnavailable = true;
     const env = { clearVisitNew() {}, opening: 0, registry, topic: { id: 't-fixture' }, views: { retain() {} }, listAccessEpoch: 1,
-      status() {}, marks: { open: async () => outcome === 'cancelled' ? null : p }, retired: false,
+      holdCardReplyRestores: outcome === 'recovering',
+      status() {}, marks: { open: async () => {
+        assert.notEqual(outcome, 'recovering', 'Reader loading waits for draft recovery');
+        return outcome === 'cancelled' ? null : p;
+      } }, retired: false,
       bootstrap: { instance_id: 'i-fixture' }, reader, releaseTopArrivals() {}, landOn() {} };
     const open = new Function(...Object.keys(env), openCode + '\nreturn openSource;')(...Object.values(env));
     const result = await open({ kind: 'message', id: 'm-first' });

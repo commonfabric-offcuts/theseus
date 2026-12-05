@@ -51,7 +51,7 @@ test('757 an answer without a cover clock clears the former root projection afte
 
 test('757 sheet preserves manual lines before and after two independently linked item rows', () => {
   const sheet = coverSheet(miniDocument(), cover, context);
-  assert.deepEqual(sheet.children.map(n => n.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-line cover-items', 'cover-line cover-wait', 'cover-footer']);
+  assert.deepEqual(sheet.children.map(n => n.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-line cover-items', 'cover-footer']);
   assert.equal(sheet.querySelector('.cover-linked-items').open, false, '1262 groups the same original rows under an initially closed disclosure');
   assert.equal(sheet.querySelector('.cover-section-heading').text, '2 items: 1 build, 1 review');
   assert.deepEqual(of(sheet, 'cover-item').map(n => n.text), ['Make the reader clearer · Build', 'Speed up the feed · Review']);
@@ -118,4 +118,19 @@ test('757 admitted cover clock orders real split shapes and decimal boundaries w
   assert.equal(laterPosition(lifecycle,split),lifecycle,'numeric 100 follows 90, independent of string collation');
   assert.deepEqual(laterActs(lifecycle,split).cover,lifecycle.cover);
   assert.equal(stackCover({head:{id:'source',acts:split,stack_position:lifecycle},replies:[{}]}),lifecycle.cover);
+});
+
+test('439 a lifecycle refresh learns a met wait and a stale snapshot cannot erase it', () => {
+  const views = new TopicViews({ instanceId: 'synthetic', topicId: 't1', reader: 'owner' });
+  const waiting = [{ text: 'Waits on item:1.', default: 'Keep the current booking' }];
+  const position = { root_id: 'root', cover: { ...cover, waiting }, cover_revision: 1,
+    cover_read_seq: [8, 20, 40], at: { acts: 8, messages: 40 } };
+  views.messages.set('root', { id: 'root', topic_id: 't1', stack_position: position });
+
+  const refreshed = { ...position, cover_read_seq: [8, 21, 40],
+    cover: { ...position.cover, waiting: [{ ...waiting[0], met: true }] } };
+  assert.equal(views.learnPositions([{ message_id: 'root', stack_position: refreshed }]), true);
+  assert.equal(views.messages.get('root').stack_position.cover.waiting[0].met, true);
+  assert.equal(views.learnPositions([{ message_id: 'root', stack_position: position }]), false);
+  assert.equal(views.messages.get('root').stack_position.cover.waiting[0].met, true);
 });

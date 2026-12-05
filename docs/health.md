@@ -474,6 +474,12 @@ An unsupported timing source or an interval still unfinished at reporting
 has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
+Newer reports include the time to acquire the journal lock, open or upgrade
+IndexedDB, initialize the topic editor and discover recoverable drafts in
+`waits_ms`. A missing phase never started or did not finish. The first-card
+time can precede these waits because the app draws the admitted feed while
+draft recovery is still running.
+
 The `topic_open_timings` view returns the latest 20 opens for the reader.
 With `workspace_id`, it returns the workspace owner's opens for topics
 the caller can still read in that workspace. Other callers need an active

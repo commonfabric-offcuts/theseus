@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { coverSheet, coverPills, waitWords } from '../web/dossier-cover.mjs';
+import { coverSheet, coverPills, copyOfCover, waitWords } from '../web/dossier-cover.mjs';
 import { configureCoverRefresh } from '../web/cover-refresh.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 
@@ -70,6 +70,34 @@ test('853 waits render Markdown while preserving source links, explicit answers 
   assert.equal(waitWords({ options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked' }), 'Options: Friday | Saturday · Default: Friday. · Already booked');
   assert.match(coverPills(f.doc, value, f.context).querySelector('.pill-waits').title, /Waiting for your answer\./);
   assert.equal(JSON.stringify(value), before);
+});
+
+test('a projected met wait keeps its existing text, source link and row when its status changes', t => {
+  const { doc, cover, context } = fixture(t);
+  const first = { text: 'Prepare **item:407**.', default: 'Keep the current plan', message_id: 'source' };
+  const second = { text: 'Confirm the date.', default: null, message_id: 'other' };
+  const base = { ...cover, waiting: [first, second] };
+  const updated = { ...base, waiting: [{ ...first, met: true }, second] };
+  const sheet = coverSheet(doc, base, context);
+  const [row, other] = sheet.querySelectorAll('.cover-wait');
+  const source = row.children[0], words = row.querySelector('.cover-words'), note = row.querySelector('.cover-note');
+  assert.equal(source.text, 'Waits on you');
+  assert.equal(coverSheet(doc, updated, context, sheet), sheet);
+  assert.deepEqual(sheet.querySelectorAll('.cover-wait'), [row, other]);
+  assert.equal(row.querySelector('.cover-wait-met'), source);
+  assert.equal(source.querySelector('.pill-words').text, 'Met');
+  assert.match(source.href, /message=source/);
+  assert.equal(row.querySelector('.cover-words'), words);
+  assert.equal(row.querySelector('.cover-note'), note);
+  assert.match(copyOfCover(sheet)(), /Met: Prepare \*\*item:407\*\*\. \(default: Keep the current plan\)/);
+  const pills = coverPills(doc, updated, context);
+  assert.match(pills.querySelector('.cover-wait-met').href, /message=source/);
+  const pending = pills.querySelector('.pill-waits');
+  assert.equal(pending.querySelector('.pill-words').text, 'waits on you');
+  assert.match(pending.href, /message=other/);
+  coverSheet(doc, base, context, sheet);
+  assert.equal(row.children[0], source);
+  assert.equal(source.text, 'Waits on you');
 });
 
 test('853 moved refresh keeps an interrupted request and retries its exact envelope', async t => {
