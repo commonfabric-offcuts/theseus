@@ -43,13 +43,26 @@ try {
       const result = await control({ method: 'stack_act', kind: 'stack.cover', sender: 'aim-core', message_id: root,
         operation_id, args: {
           stands: body,
-          waiting: [{ text: 'Confirm this release?', default: 'Hold' }],
           sections: { what: '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |' },
         } });
       assert.equal(result.status, 'committed', JSON.stringify(result));
       return result.result.cover_revision;
     };
-    const revision = await writeCover(stands, topic + '-cover');
+    const beforeAsk = await writeCover(stands, topic + '-cover');
+    const question = 'Confirm this release?';
+    const options = ['Release now', 'Hold'];
+    const ask = await control({ method: 'agent_message', source: 'topic', sender: 'aim-core', whole_topic: true,
+      operation_id: topic + '-ask', topic_id: topic, body: question, post_args: {
+        reply_to: root, reply_without_quote: 'The choice concerns the entire release cover.',
+        addressees: [actor], intent: 'ask', go_ahead: false, ask_wait: {
+          root_id: root, cover_revision: beforeAsk,
+          questions: [{ actor_id: actor, text: question, options, default: options[1], reason: null }],
+        },
+      } });
+    assert.equal(ask.status, 'committed', JSON.stringify(ask));
+    const linked = await view('dossier_cover', { message_id: root });
+    assert.equal(linked.cover.waiting.find(wait => wait.ask_id === ask.result.message_id)?.can_choose, true);
+    const revision = linked.cover_revision;
     const [previousPassage, passage] = stands.split('\nRelease passages\n')[1].split('\n');
     assert.equal(passage, 'Release 191 · Since previous release 14.25 min · Lead time 22 min · Audit: 3 rounds · #200 Show tags 🧭');
     const timeZone = phone ? 'America/New_York' : 'America/Los_Angeles';
@@ -76,9 +89,27 @@ try {
       const cover = dossier.locator('.dossier-cover');
       assert.equal(await cover.locator('[data-cover-stands-title]').textContent(), '🧭 Check the opening prose.');
       assert.equal((await cover.locator('.cover-stands-body').textContent()).trim(), 'Keep the release measurements below.');
+      const expectChoicesAboveChart = async sheet => {
+        assert.equal(await sheet.locator('.cover-wait-peek').count(), 0);
+        const wait = sheet.locator('.cover-reader-waits .cover-wait');
+        await wait.getByText(question, { exact: true }).waitFor();
+        for (const option of options) {
+          const button = wait.locator(`button.ask-choice-chip[title="${option}"]`);
+          assert.equal(await button.isVisible(), true);
+          assert.equal(await button.isEnabled(), true);
+        }
+        const beforeChart = await sheet.evaluate(node => {
+          const wait = node.querySelector('.cover-reader-waits');
+          const chart = node.querySelector('.dev-release-charts');
+          return wait.getBoundingClientRect().bottom <= chart.getBoundingClientRect().top;
+        });
+        assert.equal(beforeChart, true, 'the linked Ask stays above the chart');
+      };
       const what = cover.locator('.cover-structured-section');
+      await expectChoicesAboveChart(cover);
       await what.locator('summary').click();
-      await what.locator('.cover-wait-peek').waitFor();
+      assert.equal(await what.evaluate(section => section.open), false);
+      await expectChoicesAboveChart(cover);
       const waiting = cover.locator('.cover-reader-waits .cover-wait');
       await waiting.waitFor();
       const table = words.locator('.md-table-wrap');
@@ -98,8 +129,8 @@ try {
       await waiting.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-visible-wait.png') });
       await what.locator('summary').click();
-      await what.locator('.cover-slot-wait').waitFor();
-      assert.equal(await waiting.count(), 0);
+      await expectChoicesAboveChart(cover);
+      assert.equal(await what.locator('.cover-slot-wait').count(), 0);
       await what.locator('summary').blur();
       const plot = lead.locator('.release-chart-scroll');
       await plot.evaluate(node => node.scrollIntoView({ block: 'center' }));
@@ -271,6 +302,7 @@ try {
       const next = await writeCover(makeStands('The chart was refreshed.', 'Updated item wording'), topic + '-refresh');
       assert.equal(next, revision + 1);
       await words.filter({ hasText: 'The chart was refreshed.' }).waitFor();
+      await expectChoicesAboveChart(cover);
       assert.match(await point(gap).getAttribute('aria-label'), /Updated item wording/);
       for (const reply of quoteReplies) {
         const historical = await view('source', { source_ref: { kind: 'message', id: reply.id } });
@@ -282,6 +314,15 @@ try {
       assert.match(await point(gap).getAttribute('aria-label'), /Release 191.*Lead time 22 min/);
       assert.equal(await words.locator('.release-chart-local-time').count(), 0);
       assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
+      const readerPage = await context.newPage();
+      readerPage.on('pageerror', error => faults.push(error.message));
+      await readerPage.goto(origin + '/?topic=' + topic + '&message=' + root);
+      await readerPage.locator('#reader[open] #reader-cover-line').click();
+      const readerCover = readerPage.locator('#reader-cover > .dossier-cover');
+      await expectChoicesAboveChart(readerCover);
+      const readerWhat = readerCover.locator('.cover-structured-section');
+      await readerWhat.locator('summary').click();
+      await expectChoicesAboveChart(readerCover);
       assert.equal(reads.includes('releases'), false);
       assert.deepEqual(faults, []);
       report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, pageScroll, quoteReplies });

@@ -609,7 +609,8 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
 
 function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   let area = sheet.querySelector('.cover-reader-waits');
-  const placement = coverWaitPositions.get(sheet.querySelector('.cover-stands'));
+  const stands = sheet.querySelector('.cover-stands');
+  const placement = coverWaitPositions.get(stands);
   if (placement && readerWaits.length && !area) {
     area = element(doc, 'span', 'cover-reader-waits');
     const { parent, after } = placement;
@@ -618,9 +619,10 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   }
   if (placement && !readerWaits.length) area?.remove();
   const strip = sheet.querySelector('.cover-slot-strip');
+  const chartInStands = strip && stands?.querySelector('.dev-release-charts');
   const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
   const sections = [];
-  if (next) {
+  if (next && !chartInStands) {
     for (let node = strip?.parentNode ?? strip?.parent; node && node !== sheet; node = node.parentNode ?? node.parent) {
       if (node.classList?.contains('cover-section')) sections.push(node);
     }
@@ -632,7 +634,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
     section.children[0].querySelector('.cover-wait-peek')?.remove();
   }
   const position = () => {
-    const inStrip = next && strip && sections.every(section => section.open);
+    const inStrip = next && strip && !chartInStands && sections.every(section => section.open);
     if (next) {
       const label = next.children[0];
       label.className = inStrip ? 'cover-slot-label' : 'topic-state mine asks-you';
