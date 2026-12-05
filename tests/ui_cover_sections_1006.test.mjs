@@ -141,8 +141,8 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         assert.equal(chart.tagName, 'OL');
         assert.equal(sheet.querySelector('.md-heading').text, example.shape.heading);
         const expected = ({ label, number }) => `${label} · ${number}`;
-        assert.equal(marks[0].getAttribute('aria-label'), expected(example.shape.first));
-        assert.equal(marks.at(-1).getAttribute('aria-label'), expected(example.shape.last));
+        assert.equal(marks[0].querySelector('button').getAttribute('aria-label'), expected(example.shape.first));
+        assert.equal(marks.at(-1).querySelector('button').getAttribute('aria-label'), expected(example.shape.last));
         const ends = cells => {
           const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
           return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];

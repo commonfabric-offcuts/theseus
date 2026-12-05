@@ -164,11 +164,21 @@ function drawBarTable(doc, node, block) {
   chart.className = 'md-block cover-bars-chart';
   chart.dataset.coverShape = 'bars';
   chart.setAttribute('role', 'list');
+  let expanded = null;
   for (const [index, row] of Array.from(node.querySelector('tbody').children).entries()) {
     const column = doc.createElement('li');
     column.className = 'cover-bar-column';
-    column.tabIndex = 0;
-    column.setAttribute('aria-label', entries[index].join(' · '));
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'cover-bar-button';
+    button.setAttribute('aria-label', entries[index].join(' · '));
+    button.setAttribute('aria-expanded', 'false');
+    button.addEventListener('click', () => {
+      const show = expanded !== button;
+      expanded?.setAttribute('aria-expanded', 'false');
+      expanded = show ? button : null;
+      expanded?.setAttribute('aria-expanded', 'true');
+    });
     const bar = doc.createElement('span');
     bar.className = 'cover-bar-mark';
     bar.setAttribute('aria-hidden', 'true');
@@ -178,7 +188,8 @@ function drawBarTable(doc, node, block) {
     const readout = inheritSourceSpan(doc.createElement('span'), row);
     readout.className = 'cover-bar-readout';
     readout.append(row.children[0].querySelector('.md-cell'), ' · ', row.children[1].querySelector('.md-cell'));
-    column.append(bar, readout);
+    button.append(bar);
+    column.append(button, readout);
     chart.append(column);
   }
   return chart;

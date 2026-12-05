@@ -850,6 +850,15 @@
   flex: 1;
   min-width: 0;
 }
+.cover-bar-button {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
 .cover-bar-mark {
   display: block;
   position: relative;
@@ -861,8 +870,8 @@
   opacity: .72;
   border-radius: .14rem .14rem 0 0;
 }
-.cover-bar-column:is(:hover, :focus-within) .cover-bar-mark { opacity: 1; }
-.cover-bar-column:focus-visible { outline: 1px solid var(--focus); }
+.cover-bar-button:is(:hover, :focus-visible, [aria-expanded=true]) .cover-bar-mark { opacity: 1; }
+.cover-bar-button:focus-visible { outline: 1px solid var(--focus); }
 .cover-bar-readout {
   display: none;
   position: absolute;
@@ -879,7 +888,8 @@
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
-.cover-bar-column:is(:hover, :focus-within) .cover-bar-readout { display: block; }
+.cover-bar-column:is(:hover, :focus-within) .cover-bar-readout,
+.cover-bar-button[aria-expanded=true] + .cover-bar-readout { display: block; }
 @media (max-width:640px) {
   .cover-slot-strip { grid-auto-flow: row; }
   .cover-slot-box + .cover-slot-box {
