@@ -473,7 +473,8 @@ class Conversation:
         if divergence is not None:
             root = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?", (message_id,)).fetchone()
             cover_version = self._record_cover(db, actor, root, {},
-                                               {"stands": divergence, "waiting": [], "payload": None}, 1)
+                                               {"stands": divergence, "waiting": [], "payload": None,
+                                                "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
         covered, superseded = self._supersede_questions(db, actor, topic, message_id) if not record_only else ([], [])
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)

@@ -36,7 +36,7 @@ try {
   const root=(await control({method:'agent_message',operation_id:'958-root',topic_id:sourceTopic,sender:'person',whole_topic:true,body:markdown})).result.message_id;
   const plain=(await control({method:'agent_message',operation_id:'958-plain',topic_id:sourceTopic,sender:'person',whole_topic:true,body:markdown})).result.message_id;
   await control({method:'agent_message',operation_id:'958-reply',topic_id:sourceTopic,sender:'person',reply_to:root,body:'Keeps the dossier cover visible.'});
-  await control({method:'stack_act',kind:'stack.cover',operation_id:'958-cover',sender:facts.actor,message_id:root,args:{stands:markdown}});
+  await control({method:'stack_act',kind:'stack.cover',operation_id:'958-cover',sender:facts.actor,message_id:root,args:{nature:'Tracking',stands:markdown}});
   await control({method:'stack_act',kind:'stack.name',operation_id:'958-name',sender:facts.actor,message_id:root,args:{name:'Written links'}});
   await control({method:'pipeline',kind:'pipeline.configure',operation_id:'958-pipeline',target:{workspace_id:'w1'},args:{enabled:true}});
   const number=(await control({method:'pipeline',kind:'pipeline.item_add',operation_id:'958-record',target:{workspace_id:'w1'},args:{title:'Written record',description:markdown,section:'now',size:'small',sources:[{note:'Isolated958 fixture'}]}})).result.number;

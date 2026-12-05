@@ -42,6 +42,7 @@ try {
     const writeCover = async (body, operation_id) => {
       const result = await control({ method: 'stack_act', kind: 'stack.cover', sender: 'aim-core', message_id: root,
         operation_id, args: {
+          nature: 'Tracking',
           stands: body,
           sections: { what: '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |' },
         } });

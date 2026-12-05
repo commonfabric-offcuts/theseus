@@ -182,7 +182,7 @@ class Recorder:
                 command = [*cli, "retry", saved[0].name.removesuffix(".request.json")]
             else:
                 command = [*cli, "cover", cover, "--release-chart", self.settings["workspace"],
-                           "--release-chart-on-change"]
+                           "--release-chart-on-change", "--nature", "Tracking"]
             result = _run(command)
             if not result.returncode:
                 pending.replace(pending.with_suffix(".done"))

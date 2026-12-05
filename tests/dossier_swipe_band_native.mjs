@@ -21,7 +21,7 @@ try {
     divergence_reason: 'An independent fixture dossier.' });
   assert.equal(posted.status, 'committed', JSON.stringify(posted));
   const cover = await control({ method: 'stack_act', topic_id, sender: agent, kind: 'stack.cover',
-    operation_id: 'swipe-band-check-cover', message_id: posted.result.message_id, args: { stands: 'Weather log is ready.' } });
+    operation_id: 'swipe-band-check-cover', message_id: posted.result.message_id, args: { nature: 'Tracking', stands: 'Weather log is ready.' } });
   assert.equal(cover.status, 'committed', JSON.stringify(cover));
   const reply = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
     operation_id: 'swipe-band-check-reply', body: 'The 8 a.m. reading is in the log.', read: true,

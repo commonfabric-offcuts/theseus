@@ -145,7 +145,7 @@ class AgentPostingCarryCase(ReaderCase):
                 stands = "Changed during upload for a button Ask." if options else "Changed during upload for a free-text Ask."
 
                 def publish_after_cover_edit(store, actor, envelope, stream):
-                    updated.append(self.committed(self.command("stack.cover", {"stands": stands},
+                    updated.append(self.committed(self.command("stack.cover", {"nature": "Tracking", "stands": stands},
                         target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]})))
                     return publish(store, actor, envelope, stream)
 

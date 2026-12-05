@@ -39,7 +39,7 @@ try {
     return { root, reply };
   };
   const proposed = await dossier({
-    id: 'proposed', title: 'Field guide preview', nature: 'research', stands: 'Readers can find the trail plan and download the packet from one page.',
+    id: 'proposed', title: 'Field guide preview', nature: 'Question', stands: 'Readers can find the trail plan and download the packet from one page.',
     criterion: 'The field team can find the route, handout, and revision date.', payload: { kind: 'preview',
       text: 'The field guide preview has the full trail plan, handout, and revision date. The field team can check the full packet now.',
       link: 'https://example.test/field-guide' },
@@ -49,24 +49,24 @@ try {
       why: '**One home for the plan.** The team can share a single address.' },
   });
   const accepted = await dossier({
-    id: 'accepted', title: 'Route map decision', nature: 'decision', stands: 'Use the riverside route for the opening walk.',
+    id: 'accepted', title: 'Route map decision', nature: 'Decision', stands: 'Use the riverside route for the opening walk.',
     criterion: 'The field lead accepts the route map.', payload: { kind: 'decision', text: 'Riverside route approved for the opening walk.', link: 'https://example.test/map' },
   });
   await received({ method: 'agent_thumb', operation_id: '59-owner-thumb', sender: actor, message_id: accepted.reply });
   const tracking = await dossier({
-    id: 'tracking', title: 'Print run', nature: 'tracking', stands: '48 of 60 copies printed.',
+    id: 'tracking', title: 'Print run', nature: 'Tracking', stands: '48 of 60 copies printed.',
     criterion: 'Check the final print count.', fields: { when: '**4:00 PM**\nAt the end of the print run.' },
   });
   const waiting = await dossier({
-    id: 'waiting', title: 'Proof', nature: 'feature', stands: 'The print proof is ready for its final check.',
+    id: 'waiting', title: 'Proof', nature: 'Build', stands: 'The print proof is ready for its final check.',
     criterion: 'The margin on every page clears the trim line.', quiet: true, payload: { kind: 'preview', text: 'Print proof ready.' },
   });
   const open = await dossier({
-    id: 'open', title: 'Spare packets', nature: 'question', stands: 'How many spare packets should we bring?',
+    id: 'open', title: 'Spare packets', nature: 'Question', stands: 'How many spare packets should we bring?',
     criterion: 'The lead confirms the quantity.',
   });
   const working = await dossier({
-    id: 'working', title: 'Handout checklist', nature: 'feature', stands: 'Prepare the handout for print.',
+    id: 'working', title: 'Handout checklist', nature: 'Build', stands: 'Prepare the handout for print.',
     criterion: 'The route and legend appear on the same page.',
     fields: { what: '- [x] Measure the path\n- [ ] Add the **route**\n- [ ] Print the guide\n- [x] Check the scale' },
   });

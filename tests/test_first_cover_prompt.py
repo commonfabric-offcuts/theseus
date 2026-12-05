@@ -31,6 +31,42 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         self.committed(self.command("stack.tag", {"name": name, "applied": True},
                                     {"message_id": message}, {"tag_revision": 0}, actor=actor))
 
+    def test_keeper_sets_and_corrects_the_kind_independently_of_birth(self):
+        code, out, err = self.run_cli("cover", self.root, "--stands", "Check the register.")
+        self.assertNotEqual(code, 0, (out, err))
+        self.assertIn("Question, Decision, Build, Fix, Check, Design, Release, Hand-off, Tracking", err)
+        code, out, err = self.run_cli("cover", self.root, "--nature", "Feature", "--stands", "Check the register.")
+        self.assertNotEqual(code, 0, (out, err))
+
+        code, out, err = self.run_cli("cover", self.root, "--nature", "Question", "--stands", "Check the register.")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("nature: Question", out)
+        reply, prompt = self.reply()
+        self.assertIn("--expected-cover 1", prompt)
+        code, out, err = self.run_cli("birth", reply, "--root", self.root,
+                                      "--expected-name", "0", "--expected-cover", "1", "--done-when", "A date is chosen.")
+        self.assertEqual(code, 0, (out, err))
+
+        code, out, err = self.run_cli("cover", self.root, "--nature", "Decision")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("nature: Decision", out)
+        self.assertIn("done when: A date is chosen.", out)
+        self.assertIn("stands: Check the register.", out)
+        row = self.sql("SELECT json_extract(value, '$.revision_entry.changed_fields[0]') "
+                       "FROM message_acts WHERE kind='cover' AND revision=3 AND message_id=?", (self.root,))
+        self.assertEqual(row, [("nature",)])
+
+    def test_kind_only_write_keeps_the_card_kind_without_inventing_cover_words(self):
+        code, out, err = self.run_cli("cover", self.root, "--nature", "Check")
+        self.assertEqual(code, 0, (out, err))
+        for options in ((), ("--nature", "Check")):
+            with self.subTest(options=options):
+                code, out, err = self.run_cli("cover", self.root, *options)
+                self.assertEqual(code, 0, (out, err))
+                self.assertIn("nature: Check", out)
+        found = self.store.view("owner", "dossier_cover", {"message_id": self.root})
+        self.assertEqual((found["cover"], found["nature"], found["cover_revision"]), (None, "Check", 1))
+
     def test_fresh_cover_keeps_steps_and_the_owner_wait_in_one_place(self):
         reply, prompt = self.reply()
         self.assertIn("The cover is the live interface", prompt)
@@ -77,7 +113,7 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         how = ("Keep this prose.\n\n| Slot | Work | Detail |\n| --- | --- | --- |\n"
                "\ufeff| Now | Check | [notes](https://example.com/notes) |\n"
                "| Next | Decide | Keep this detail |\n\nPast the strip.")
-        code, out, err = self.run_cli("cover", self.root, "--stands", stands, "--how", how)
+        code, out, err = self.run_cli("cover", self.root, "--nature", "Question", "--stands", stands, "--how", how)
         self.assertEqual(code, 0, (out, err))
         code, out, err = self.run_cli("cover", self.root, "--now", "Audit", "--next", "New plan")
         self.assertEqual(code, 0, (out, err))
@@ -104,7 +140,7 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         middle = self.post("Middle example")
         newest = self.tagged_topic("w1", "t-examples", "Newest example topic", ["outsider"])
         saved_stands = "Verify the permit, then bring the dates to the owner."
-        self.committed(self.command("stack.cover", {"stands": saved_stands}, {"message_id": newest},
+        self.committed(self.command("stack.cover", {"nature": "Tracking", "stands": saved_stands}, {"message_id": newest},
                                     {"cover_revision": 0}))
         for message in (middle, oldest, self.root):
             self.tag_example(message)
@@ -134,7 +170,7 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
             examples = facts["birth_it"]["examples"]
             self.assertEqual(observed.call_count, 3)
             code, _, err = self.run_cli("birth", reply, "--root", self.root, "--expected-name", "0",
-                                         "--expected-cover", "0", "--nature", "Cabin decision", actor="outsider")
+                                         "--expected-cover", "0", "--nature", "Decision", actor="outsider")
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(observed.call_count, 3)
         for shown in (output, reread):

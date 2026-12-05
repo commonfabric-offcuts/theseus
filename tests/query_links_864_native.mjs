@@ -24,7 +24,7 @@ try {
   const root = (await control({ method: 'agent_message', operation_id: '864-message', topic_id: 't-864-source', sender: 'person', whole_topic: true, body: markdown })).result.message_id;
   await control({ method: 'agent_message', operation_id: '864-reply', topic_id: 't-864-source', sender: 'person', body: 'A second message keeps the dossier cover visible.', post_args: { reply_to: root } });
   const choices = (await control({ method: 'agent_message', operation_id: '864-choice-links', topic_id: 't-864-source', sender: 'person', whole_topic: true, body: '[Missing topic](?topic=NoSuch864) [Ambiguous topic](?topic=Ambiguous864) [Named topic](?topic=landing) [Id topic](?topic=t1)' })).result.message_id;
-  await control({ method: 'stack_act', kind: 'stack.cover', operation_id: '864-cover', sender: facts.actor, message_id: root, args: { stands: markdown } });
+  await control({ method: 'stack_act', kind: 'stack.cover', operation_id: '864-cover', sender: facts.actor, message_id: root, args: { nature: 'Tracking', stands: markdown } });
   await control({ method: 'stack_act', kind: 'stack.name', operation_id: '864-stack-name', sender: facts.actor, message_id: root, args: { name: 'Written query links' } });
   await control({ method: 'pipeline', kind: 'pipeline.configure', operation_id: '864-pipeline', target: { workspace_id: 'w1' }, args: { enabled: true } });
   const added = await control({ method: 'pipeline', kind: 'pipeline.item_add', operation_id: '864-record', target: { workspace_id: 'w1' }, args: { title: 'Written record', description: markdown, section: 'now', size: 'small', sources: [{ note: 'Scratch864 written link' }] } });

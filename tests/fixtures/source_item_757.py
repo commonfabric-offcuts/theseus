@@ -84,7 +84,7 @@ class SourceItem757:
         f['joined'] = self.post(f, 'A separately filed report to join later.')
         f['unrelated'] = self.post(f, 'Unrelated dossier must keep its own identity.')
         for source, payload in [(f['root'], f['answer']), (f['lone'], f['lone'])]:
-            self.act(f, 'stack.cover', {'stands': 'Cabin is booked',
+            self.act(f, 'stack.cover', {'nature': 'Tracking', 'stands': 'Cabin is booked',
                                       'payload': {'text': 'Cabin decision', 'message_id': payload, 'kind': 'decision'},
                                       'waiting': [{'text': 'Choose the cabin', 'default': 'Keep the current booking'}]},
                      {'message_id': source}, {'cover_revision': 0}, sender=self.writer)

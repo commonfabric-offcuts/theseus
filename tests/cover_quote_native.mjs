@@ -29,7 +29,7 @@ try {
   const prior = await post('reply', 'A prior reply under the same dossier.', { reply_to: root, reply_without_quote: 'Synthetic reading fixture.' });
   const stands = '## Plan\n\n👋 Keep **these** exact words.';
   const cover = await control({ method: 'stack_act', kind: 'stack.cover', sender: 'aim-core', message_id: root,
-    operation_id: 'quote-cover-revision', args: { stands, waiting: [{ text: 'Which choice?', default: 'Wait' }] } });
+    operation_id: 'quote-cover-revision', args: { nature: 'Question', stands, waiting: [{ text: 'Which choice?', default: 'Wait' }] } });
   assert.equal(cover.status, 'committed', JSON.stringify(cover));
   const revision = cover.result.cover_revision;
   assert.ok(revision > 0);

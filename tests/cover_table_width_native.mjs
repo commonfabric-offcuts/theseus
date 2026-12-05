@@ -42,7 +42,7 @@ try {
     [bare, 'bare', table + '\n| ' + 'Irrigation'.repeat(5) + ' | ' + 'IrrigationAdapter'.repeat(7) + ' |'],
   ]) {
     const saved = await control({ method: 'stack_act', kind: 'stack.cover', sender: agent,
-      message_id: root, operation_id: '84-cover-' + key, args: { stands } });
+      message_id: root, operation_id: '84-cover-' + key, args: { nature: 'Tracking', stands } });
     assert.equal(saved.status, 'committed', JSON.stringify(saved));
   }
 

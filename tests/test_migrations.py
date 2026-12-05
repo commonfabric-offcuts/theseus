@@ -3857,7 +3857,7 @@ class TopicPositionStepCase(unittest.TestCase):
         self.topic("t2")
         self.assertEqual(self.command("outline.order_set", {"ids": ["t1", "t2"]}, {"workspace_id": "w1"}, {"order_revision": 0})["status"], "committed")
         self.assertEqual(self.command("message.post", {"body": "Latest in the oldest"}, {"topic_id": "t1"})["status"], "committed")
-        self.assertEqual(self.command("stack.cover", {"stands": "Kept through topic placement"},
+        self.assertEqual(self.command("stack.cover", {"nature": "Tracking", "stands": "Kept through topic placement"},
                                       {"message_id": self.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0][0]}, {"cover_revision": 0})["status"], "committed")
         step_back_by_hand(self.path, "46")
         self.assertEqual(schema(self.path), frozen(SCHEMA_46), "the exact train35 schema")
