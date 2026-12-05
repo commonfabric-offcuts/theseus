@@ -71,6 +71,8 @@ async function trace(useProduction, delay) {
       secure: true, httpOnly: true, sameSite: 'Lax' }]);
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
+    if (process.env.AIM_TOPIC_OPENING_CALLERS)
+      await page.addInitScript(() => { globalThis.topicViewCallers = []; });
     const requests = new Map(), decoding = [], commits = [];
     const started = performance.now();
     let phase = 'opening';
@@ -119,6 +121,8 @@ async function trace(useProduction, delay) {
     await page.locator('#messages .message-card').first().waitFor();
     await pause(settledWindow);
     await Promise.all(decoding);
+    const callers = process.env.AIM_TOPIC_OPENING_CALLERS
+      ? await page.evaluate(() => globalThis.topicViewCallers) : undefined;
     // The second phase proves an independent writer still reaches the open
     // page. Compare its requests separately from the initial opening.
     phase = 'external';
@@ -156,7 +160,7 @@ async function trace(useProduction, delay) {
       messages: topic.messages, delay_ms: delay, commits, opening, reads, external: rows.filter(row => row.phase === 'external'),
       reply: rows.filter(row => row.phase === 'reply'),
       opening_requests: opening.length, distinct_read_requests: reads.length,
-      duplicate_reads: reads.reduce((sum, item) => sum + item.count - 1, 0),
+      duplicate_reads: reads.reduce((sum, item) => sum + item.count - 1, 0), callers,
     };
   } finally {
     await context?.close();

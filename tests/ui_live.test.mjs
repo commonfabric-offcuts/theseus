@@ -45,8 +45,10 @@ test('a late first frame and a coalesced commit keep actual content and reading 
     return [refreshesContent(events.at(-1)), refreshesReading(events.at(-1))];
   };
   assert.deepEqual(frame(6, 5, 0), [false, false], 'Exposures after bootstrap need no opening refresh.');
+  assert.equal(live.contentCurrentAt(5), true);
   assert.deepEqual(frame(7, 5, 7), [false, true]);
   assert.deepEqual(frame(10, 8, 9), [true, true], 'The last commit can be an exposure after a reply and acknowledgment.');
+  assert.equal(live.contentCurrentAt(5), false);
   assert.deepEqual(frame(11, 8, 9), [false, false]);
   sockets[0].send({ seq: 12 });
   assert.equal(refreshesContent(events.at(-1)), true, 'An older feed retains broad refresh.');

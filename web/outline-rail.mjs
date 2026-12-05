@@ -356,17 +356,7 @@ export class OutlineRail {
       if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
       this.sidebarChanges.observe(event);
       if (this.doc.visibilityState !== 'visible' || handles.outcomeChanges) return;
-      const content = refreshesContent(event), reading = refreshesReading(event);
-      if (!content && !reading) return;
-      if (!content && this.sidebarChanges.enabled) {
-        // Read-through changes the reader's counts and unread marks on
-        // visible topic and starred rows. It does not change the outline's
-        // order, page stars, authorization or discovered scope membership.
-        const dirty = new Set(['topics', 'counts', 'stars']);
-        dirty.sidebar = true;
-        this.reload(dirty);
-        return;
-      }
+      if (!refreshesContent(event) && !refreshesReading(event)) return;
       if (!this.sidebarChanges.enabled) {
         // Older servers lack scoped changes. Preserve their immediate load
         // and opaque-key list caching, including folded-outcome counts.

@@ -56,7 +56,7 @@ def open_passkey_topic(store, pin):
     return topic, message
 
 
-def measured_modules(packed, source):
+def measured_modules(packed, source, trace_topic_reads=False):
     module = 'startup-app.mjs' if 'startup-app.mjs' in packed else 'api.mjs'
     code = packed[module] if module in packed else source[module]
     points = {
@@ -66,6 +66,11 @@ def measured_modules(packed, source):
             b"let attempted = false;\n  for (let delay = 350; current(); delay = Math.min(delay * 2, 5000)) {\n"
             b"    if (attempted) globalThis.topicOpeningProbe?.retries.push('read');\n    attempted = true;",
     }
+    if trace_topic_reads:
+        view = b'view(name, args = {}, options) {'
+        points[view] = view + b"""
+      globalThis.topicViewCallers?.push({ name, args, caller: new Error().stack });
+"""
     for before, after in points.items():
         if code.count(before) != 1:
             raise ValueError('The retry probe needs the current app retry loops')
@@ -106,7 +111,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
     live = (path, (root / 'control' / 'authority.json',)) if not no_live and (measure_topics or return_check or people_admin) else None
     original_startup = server.web_build._startup_modules
     def startup_with_retry_probe(web_root, source):
-        return measured_modules(original_startup(web_root, source), source)
+        return measured_modules(original_startup(web_root, source), source, trace_topic_reads)
 
     with patch.object(server.web_build, '_startup_modules', startup_with_retry_probe) if measure_topics else nullcontext():
         local = server.create_server(lambda: store, store.instance_id, viewer if measure_topics else 'owner',

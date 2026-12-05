@@ -37,6 +37,10 @@ export class Live {
   // listener({ kind: 'refused' }) when a socket ends before its first number.
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(event) { for (const listener of [...this.listeners]) listener(event); }
+  contentCurrentAt(seq) {
+    return this.connected && Number.isSafeInteger(seq) && seq <= this.seq &&
+      (this.browserVersions?.content ?? this.seq) <= seq;
+  }
   setState(state, detail = {}) {
     this.connected = state === 'live';
     if (state !== this.state) { this.state = state; this.emit({ kind: 'state', state, ...detail }); }

@@ -30,7 +30,7 @@ test('923 commands and background reads keep their lanes while foreground is ful
     if (path === '/api/command' || options.headers['X-AIM-Read-Class'] === 'background') return answer({ ok: true });
     const gate = held(); gates.push(gate); return gate.promise;
   });
-  const foreground = Array.from({ length: 10 }, () => api.view('workspace'));
+  const foreground = Array.from({ length: 10 }, (_, id) => api.view('workspace', { workspace_id: `w-${id}` }));
   await turn();
   await Promise.all([api.command({ kind: 'fixture' }), api.view('colors', {}, { readClass: 'background' })]);
   const before = sent.slice();

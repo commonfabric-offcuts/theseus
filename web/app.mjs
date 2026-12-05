@@ -4737,7 +4737,7 @@ async function retrySource() {
     }
   }
 }
-function enableFreshness(checkpoint, actorCheckpoint = null) {
+function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = null) {
   if (!checkpoint) {
     shell.fileChangesGap?.();
     updateStatus({ kind: 'manual', message: 'Automatic updates need the updated server. Reload this page to see newer messages.' });
@@ -4745,8 +4745,9 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
   }
   const refreshKeys = () => [...views.refreshKeys(), { key: 'actors', version: 0 },
     { key: 'dossier_draft', version: 0 }];
+  const fileCheckpoint = shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint;
   freshness = new Freshness({ api, bootstrap, topicId: topic.id, checkpoint,
-    actorCheckpoint: shell.startFileChanges?.(actorCheckpoint) ?? actorCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
+    actorCheckpoint: fileCheckpoint, actorTarget: actorCheckpoint?.after_seq ?? 0,
     fileChange: (id, seq) => shell.filesChanged(id, seq), messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
     actorRead: cursor => shell.fileChangesRead(cursor),
@@ -4887,7 +4888,13 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
   const composer = registry.inline?.editors.reply;
   if (composer?.visibleReply && registry.sessionFor(composer).sharedRefreshDue)
     freshness.invalidate('dossier_draft', 0, true);
-  freshness.setVisible(document.visibilityState === 'visible');
+  freshness.invalidate('dossier_move', 0);
+  // Startup checkpoints were read after bootstrap. An already connected
+  // feed can confirm no content has changed between them and the listener.
+  // A retained Files checkpoint can still owe older actor changes.
+  const openingCurrent = live?.contentCurrentAt?.(beforeOpening) &&
+    actorCheckpoint && fileCheckpoint?.after_seq === actorCheckpoint.after_seq;
+  freshness.setVisible(document.visibilityState === 'visible', { changes: !openingCurrent });
 }
 // What could not be done for want of Theseus is done again once Theseus has
 // answered since the attempt that failed began (api.mjs answeredSince): at
@@ -5067,7 +5074,7 @@ async function initialize() {
   if (liveOffered(bootstrap) && !live) {
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
     live.listen(event => {
-      if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews();
+      if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews?.();
       if (event.kind === 'refused') {
         if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
         run(reconnect);
@@ -5150,6 +5157,7 @@ async function initialize() {
     colors = new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => registry?.runtime.current ?? bootstrap.authority });
     colors.listen(paintAgentColors);
   }
+  const colorsRead = openingId ? null : colors.load('foreground').catch(() => {});
   if (!quotedNotebook && topicLinkNeedsLookup(route)) {
     try {
       const resolved = await resolveTopicLink(route, {
@@ -5157,7 +5165,7 @@ async function initialize() {
       });
       if (resolved) {
         route = resolved;
-        openingId = openingTopic(route, route.id);
+        if (Number.isSafeInteger(bootstrap.transport?.live?.seq)) openingId = openingTopic(route, route.id);
       }
     }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
@@ -5168,7 +5176,6 @@ async function initialize() {
       return;
     }
   }
-  const colorsRead = openingId ? null : colors.load('foreground').catch(() => {});
   // An outcome's conversation is its one topic of kind conversation (outcome-conversation.mjs).
   let topicId = route.id;
   // A message's link names the message to open once the page is up (docs/links.md).
@@ -5816,7 +5823,9 @@ async function initialize() {
       await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id);
   };
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
-  document.body.dataset.ready = 'true'; enableFreshness(checkpoint, actorCheckpoint);
+  // In-place prefetch may have sent the opening snapshot alongside bootstrap.
+  document.body.dataset.ready = 'true';
+  enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   let openingNotebook = null;
   if (opening) {
     const cancel = new AbortController(), access = listAccessEpoch;
@@ -5844,7 +5853,7 @@ async function initialize() {
       keepListAnchor(() => paintWorkspace(workspace));
       await refreshMembers(optional);
       if (!current()) return;
-      await colors.load().catch(() => {});
+      await (colorsRead ?? colors.load().catch(() => {}));
       if (current()) await wakeLights.load();
     });
   }
@@ -5876,7 +5885,6 @@ async function initialize() {
   writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: () => !retired && landingSerial === arrivalNavigation });
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
   if (atUnread) run(() => firstReading.then(landOnUnread));
-  freshness.invalidate('dossier_move', 0); freshness.request();
   if (anchored) {
     if (anchoredLand) run(async () => { const arrival = menuArrival && consumeMenuRoute(menuArrival); if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return; if (retired || topicUnavailable) return; if (arrival) openDossierMenuRoute(anchored, menuArrival); else if (notebookReturning()) notebookSheetOf().resume(); });
     else {

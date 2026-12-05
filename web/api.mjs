@@ -525,10 +525,17 @@ export class Api {
         }
         return true;
       };
-      const abort = () => { if (finish()) reject(signal.reason); };
+      const abort = () => {
+        if (waiting && flight.readers === 1 && !flight.settled) {
+          // The last reader gets the transport's normal cancellation result,
+          // including an AttemptError for an interrupted response body.
+          flight.forget();
+          flight.controller.abort(signal.reason);
+        } else if (finish()) reject(signal.reason);
+      };
       signal?.addEventListener('abort', abort, { once: true });
       flight.answer.then(answer => {
-        if (finish()) resolve(structuredClone(answer));
+        if (finish()) resolve(flight.readers ? structuredClone(answer) : answer);
       }, error => { if (finish()) reject(error); });
     });
   }
