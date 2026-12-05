@@ -13,7 +13,7 @@ from test_source_item_covers import Fixture as SourceCoverFixture
 
 class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
     def write(self, root, *options):
-        code, output, error = self.run_cli("cover", root, *options)
+        code, output, error = self.run_cli("cover", root, "--nature", "Tracking", *options)
         self.assertEqual((code, error), (0, ""), (output, error))
         return output
 
@@ -133,9 +133,19 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
     def test_json_prints_the_same_read_and_write_receipts(self):
         root = self.post("Read the exact cover receipt")
         text = "- [x] Done"
-        code, output, error = self.run_cli("--json", "cover", root, "--what", text)
+        code, output, error = self.run_cli("--json", "cover", root, "--nature", "Tracking", "--what", text)
         self.assertEqual((code, error), (0, ""))
         read, written = map(json.loads, output.splitlines())
         self.assertIsNone(read["cover"])
         self.assertTrue(written["result"]["changed"])
         self.assertEqual(written["result"]["cover"]["sections"], [{"key": "what", "text": text}])
+
+    def test_legacy_cover_without_a_kind_still_reads_and_warns(self):
+        root = self.post("Old release notes")
+        self.write(root, "--stands", "Check the proof.")
+        self.sql("UPDATE message_acts SET value=json_remove(value,'$.birth') "
+                 "WHERE kind='cover' AND message_id=?", (root,))
+        code, output, error = self.run_cli("cover", root)
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("stands: Check the proof.", output)
+        self.assertIn("warning: the card has no kind", output)

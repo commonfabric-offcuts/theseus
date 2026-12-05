@@ -18,6 +18,8 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
                                           target={"topic_id": "t1"}, actor=actor))["message_id"]
 
     def write(self, args, revision=0, root=None, actor="agent-a"):
+        if revision == 0 and set(args) - {"note"}:
+            args = {"nature": "Tracking", **args}
         return self.command("stack.cover", args, target={"message_id": root or self.root},
                             expected={"cover_revision": revision}, actor=actor)
 
@@ -103,6 +105,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertFalse(self.committed(self.write({"sections": {"why": "Care for the beds"}}, 1))["changed"])
         self.committed(self.write({"sections": {"why": ""}}, 1))
         self.assertIsNone(self.read()["cover"])
+        self.assertEqual(self.read()["nature"], "Tracking")
 
     def test_whisper_sections_are_visible_only_to_the_whisper_readers(self):
         root = self.post("Between us", addressees=["agent-a"], whisper=True)
@@ -115,7 +118,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertNotIn(words, json.dumps(public))
 
     def test_cli_reads_sections_in_order_and_sets_each_field_on_the_cover_root(self):
-        code, out, err = self.run_cli("cover", self.answer, "--expected", "0", "--where", "North beds",
+        code, out, err = self.run_cli("cover", self.answer, "--expected", "0", "--nature", "Tracking", "--where", "North beds",
                                       "--why", "Water before planting", "--what", "Two beds\nSix trays", "--log", "Checked Tuesday")
         self.assertEqual((code, err), (0, ""), (code, out, err))
         expected = ("  Why: Water before planting", "  What: Two beds", "  Where: North beds", "  Log: Checked Tuesday")
@@ -131,7 +134,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
 
     def test_cli_echo_lists_retained_named_sections_omitted_from_the_write(self):
         code, output, error = self.run_cli(
-            "cover", self.answer, "--where", "North beds", "--when", "Saturday",
+            "cover", self.answer, "--nature", "Tracking", "--where", "North beds", "--when", "Saturday",
             "--why", "Water before planting", "--what", "Two beds", "--log", "Checked Tuesday")
         self.assertEqual((code, error), (0, ""), output)
         self.assertNotIn("untouched sections:", output)
@@ -213,7 +216,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
     def test_cli_note_and_actual_fields_belong_only_to_the_written_revision(self):
         signals = self.signals()
         unread = self.store.view("owner", "topic_messages", {"topic_id": "t1", "limit": 10})["items"]
-        code, output, err = self.run_cli("cover", self.answer, "--expected", "0", "--what", "Trail checked",
+        code, output, err = self.run_cli("cover", self.answer, "--expected", "0", "--nature", "Tracking", "--what", "Trail checked",
                                          "--note", " Signs   verified ")
         self.assertEqual((code, err), (0, ""), output)
         self.assertIn("revision 1", output)
@@ -223,7 +226,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual((code, err), (0, ""), output)
         page = self.history()
         self.assertEqual([item["revision"] for item in page["items"]], [3, 2, 1])
-        self.assertEqual([item["changed_fields"] for item in page["items"]], [[], ["section.when"], ["section.what"]])
+        self.assertEqual([item["changed_fields"] for item in page["items"]], [[], ["section.when"], ["nature", "section.what"]])
         self.assertEqual([item.get("note") for item in page["items"]], ["Corrected the trail label", None, "Signs verified"])
         self.assertTrue(all(isinstance(item["at_ms"], int) and item["by"] == "agent-a" for item in page["items"]))
         self.assertEqual(self.signals(), signals)
@@ -248,7 +251,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(older["items"][0]["changed_fields"], ["section.why"])
         first = self.history(cursor=older["next_cursor"], limit=1)
         self.assertEqual(first["next_cursor"], None)
-        self.assertEqual(first["items"][0]["changed_fields"], ["stands"])
+        self.assertEqual(first["items"][0]["changed_fields"], ["stands", "nature"])
         self.assertIsNone(self.read()["cover"])
 
     def test_history_follows_the_existing_whisper_and_root_fences(self):

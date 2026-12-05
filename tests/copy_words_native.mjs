@@ -45,7 +45,7 @@ try {
   await put('private', 'Privately visible **synthetic note**.', { sender: 'person', addressees: ['aim-core'], whisper: true });
   await put('root', 'Dossier root **source words**.');
   await put('reply', 'Dossier reply **different words**.', { reply_to: ids.root, reply_without_quote: 'Synthetic reply fixture.' });
-  const cover = { stands: '## Decision\n\nCover **written words**.', waiting: [{ text: 'Ready to decide?', default: 'Hold' }],
+  const cover = { nature: 'Decision', stands: '## Decision\n\nCover **written words**.', waiting: [{ text: 'Ready to decide?', default: 'Hold' }],
     payload: { text: 'Sample result', message_id: ids.reply, link: 'https://example.org/result' } };
   for (const [kind, args] of [['stack.name', { name: 'Sample dossier' }], ['stack.cover', cover]]) {
     const receipt = await control({ method: 'stack_act', sender: 'aim-core', kind, message_id: ids.root,

@@ -69,7 +69,7 @@ async function seed(topic, withLongDossier, withRecord) {
       }));
     }
     await committed({ method: 'stack_act', sender: fieldEditor, message_id: root, operation_id: topic + '-cover',
-      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'research',
+      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'Question',
         stands: 'The field team has checked the route and updated the handout.',
         done_when: 'The route, trail markers, and printable handout agree.' } });
     await committed({ method: 'stack_act', sender: facts.actor, message_id: root, operation_id: topic + '-closed',
@@ -103,7 +103,7 @@ async function seedCoverRevisions(topic) {
   const setup = await seedRecordRetention(topic);
   const write = (key, args) => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
     message_id: setup.root, operation_id: topic + '-' + key, args });
-  const initial = await write('revisions-initial', { stands: 'The trail route is ready for review.',
+  const initial = await write('revisions-initial', { nature: 'Tracking', stands: 'The trail route is ready for review.',
     note: 'Field team marked the last junction.' });
   const interleaved = await message(topic, 'between-cover-changes', { sender: trailLead, join: true,
     reply_to: setup.root, read: true, reply_without_quote: 'Fixture reply.',
@@ -469,7 +469,7 @@ async function recordRetentionCase(page, topic, { root, older, latest }) {
   assert.ok(beforeCover.top < height && beforeCover.bottom > 0);
   assert.ok((await box(newest)).top >= height, 'the newest reply is below the screen');
   await committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent, message_id: root,
-    operation_id: topic + '-first-cover', args: { stands: 'The field team has checked the route.' } });
+    operation_id: topic + '-first-cover', args: { nature: 'Tracking', stands: 'The field team has checked the route.' } });
   await recordButton.waitFor({ state: 'visible' });
   assert.equal(await recordButton.getAttribute('aria-expanded'), 'false');
   await frames(page);

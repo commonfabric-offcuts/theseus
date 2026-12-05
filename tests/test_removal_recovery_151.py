@@ -92,7 +92,7 @@ class RecoveryCase(fixtures.ReaderCase):
         for words in ('First root', 'Second root'):
             root = self.post(body=words)
             roots.append(root)
-            self.committed(self.command('stack.cover', {'stands': 'Fixture facts'}, target={'message_id': root}, expected={'cover_revision': 0}, actor='agent-b'))
+            self.committed(self.command('stack.cover', {'nature': 'Tracking', 'stands': 'Fixture facts'}, target={'message_id': root}, expected={'cover_revision': 0}, actor='agent-b'))
             result = self.committed(self.command('stack.cover_refresh', target={'message_id': root}, expected={'cover_revision': 1}))
             requests.append(result['refresh']['request_id'])
         self.committed(self.remove(roots[0]))

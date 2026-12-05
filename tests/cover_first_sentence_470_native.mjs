@@ -49,7 +49,7 @@ try {
     await committed({
       method: 'stack_act', kind: 'stack.birth', operation_id: topic + '-birth',
       sender: agent, message_id: root, args: {
-        reply_id: reply, nature: 'Feature', done_when: 'The transfer is recorded.', stands,
+        reply_id: reply, nature: 'Build', done_when: 'The transfer is recorded.', stands,
       },
     });
     const { cover_revision: revision } = await committed({

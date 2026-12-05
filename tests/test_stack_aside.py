@@ -312,7 +312,7 @@ class StarCoverMergeCase(StackCase):
         for mid, key in [(root, 1.5), (later, 2.5)]:
             self.committed(self.command("stack.place", {"key": key}, target={"message_id": mid},
                                         expected={"place_revision": 0}))
-        self.committed(self.command("stack.cover", {"stands": "Roof ready"}, target={"message_id": root},
+        self.committed(self.command("stack.cover", {"nature": "Build", "stands": "Roof ready"}, target={"message_id": root},
                                     expected={"cover_revision": initial_cover_revision}, actor="agent-a"))
         self.committed(self.star(later))
         pos = self.position(later)
@@ -332,7 +332,7 @@ class StarCoverMergeCase(StackCase):
         later = self.post('Felt, two layers', reply_to=root)
         initial_cover_revision = self.position(root)['cover_revision']
         initial_covers = self.rows('cover')
-        self.committed(self.command('stack.cover', {'stands': 'Materials chosen'},
+        self.committed(self.command('stack.cover', {'nature': 'Build', 'stands': 'Materials chosen'},
                                     target={'message_id': root}, expected={'cover_revision': initial_cover_revision}, actor='agent-a'))
         cover = self.position(later)['cover']
         self.assertIsNotNone(cover, 'a partial position retains the dossier cover')
