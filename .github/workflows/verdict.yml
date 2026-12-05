@@ -573,7 +573,8 @@ jobs:
           # three whole controls PER REQUIRED STEP plus ten complete browser runs per step,
           # first attempts only, begun before this producer. Under five browser runs keeps the old rule.
           # A cancelled shard costs its steps on that run, not the other complete steps. Older pushes
-          # supply those steps' controls. Expired artifacts and omitted steps are named; shortfalls
+          # supply those steps' controls if their commits are reachable from the tested parent.
+          # Expired artifacts, displaced pushes and omitted steps are named; shortfalls
           # are disclosed per step. A read that fails, or an archive
           # that does not match its digest, is a fault: it refuses the verdict and writes no manifest, so "could not
           # read" never passes for "nothing there".
@@ -629,11 +630,15 @@ jobs:
               resolved = subprocess.run(git + ["rev-parse", "--verify", "FETCH_HEAD^{commit}"], capture_output=True)
               if resolved.returncode or resolved.stdout.strip() != sha.encode("ascii"):
                   raise CouldNotRead("the fetched commit for run %d differs from GitHub's recorded head %s" % (run["id"], sha))
+              return sha
           try:
               # Only the protected controller executes. The history run's catalog is Git data read by its AST parser.
               controller = runpy.run_path(controller_path)
               binding = json.load(open(producer_path))
               judged = binding["producer"]
+              tested_base = binding["merge"].get("first_parent")
+              if not (isinstance(tested_base, str) and hex40.fullmatch(tested_base)):
+                  raise CouldNotRead("the tested merge's first parent is missing")
               try:
                   required = controller["source_catalog"](candidate_root, binding["merge"]["sha"])["REQUIRED"]
               except (controller["Refused"], KeyError, TypeError, ValueError) as error:
@@ -701,6 +706,16 @@ jobs:
                       dropped.append({"id": run["id"], "created_at": run.get("created_at"), "html_url": run.get("html_url"),
                                       "why": "artifact expired", "artifacts": expired})
                       continue
+                  sha = fetch_history_commit(run)
+                  ancestry = subprocess.run(
+                      ["git", "-C", candidate_root, "merge-base", "--is-ancestor", sha, tested_base],
+                      capture_output=True)
+                  if ancestry.returncode == 1:
+                      dropped.append({"id": run["id"], "created_at": run.get("created_at"), "html_url": run.get("html_url"),
+                                      "head_sha": sha, "why": "push is outside the tested parent's history"})
+                      continue
+                  if ancestry.returncode:
+                      raise CouldNotRead("the ancestry of run %d relative to the tested parent could not be read" % run["id"])
                   for artifact in artifacts:
                       name, artifact_id = artifact["name"], artifact["id"]
                       digest = artifact.get("digest")
@@ -721,7 +736,6 @@ jobs:
                       except zipfile.BadZipFile as error:
                           raise CouldNotRead("artifact %s of run %d is not a readable archive: %s" % (name, run["id"], error))
                       record["artifacts"].append({key: artifact.get(key) for key in ("id", "name", "size_in_bytes", "digest")})
-                  fetch_history_commit(run)
                   try:
                       missing = controller["history_missing_steps"](
                           os.path.join(history, record["dir"], "release-check", "summary.json"),

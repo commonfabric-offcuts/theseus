@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from tests import test_step_controls_1070 as S
@@ -23,6 +24,142 @@ def tap(failures=(), count=41):
         name = 'retained unit %02d' % n
         lines.extend(('# Subtest: ' + name, '%s %d - %s' % ('not ok' if n in failed else 'ok', n + 1, name)))
     return '\n'.join(lines) + '\n# tests %d\n# pass %d\n# fail %d\n# cancelled 0\n# skipped 0\n# todo 0\n' % (count, count-len(failed), len(failed))
+
+
+class HostedPythonLogCase(unittest.TestCase):
+    profile = {'runner_os': 'macOS', 'runner_arch': 'ARM64', 'image_os': 'macos26'}
+    skipped_case = 'test_probe_uses_the_actual_hashed_environment (test_passkey_helper_344.PasskeyHelperCase)'
+    skipped_reason = "'requires the installed Mac verifier environment'"
+
+    def results(self, log, profile=None, shard=None):
+        with TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / 'python-units.log').write_text(log)
+            step = {'name': 'python-units', 'counts': C.python_counts(log)[0]}
+            if shard is not None:
+                step['python_shard'] = shard
+            return C.unit_results(step, out, profile=profile)
+
+    def test_eligible_skip_keeps_its_explicit_outcome(self):
+        log = f'{self.skipped_case} ... skipped {self.skipped_reason}\nRan 1 test in 0.01s\nOK (skipped=1)\n'
+        rows = self.results(log, self.profile)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['name'], self.skipped_case)
+        self.assertEqual(rows[0]['unit_status'], f'skipped {self.skipped_reason}')
+        self.assertIs(rows[0]['passed'], False)
+        self.assertIs(rows[0]['eligible_skip'], True)
+
+    def test_eligible_skip_requires_a_matching_outcome_in_every_control(self):
+        name = self.skipped_case
+        log = f'{name} ... skipped {self.skipped_reason}\nRan 1 test in 0.01s\nOK (skipped=1)\n'
+        rows = self.results(log, self.profile)
+        profile = dict.fromkeys(C.PROFILE_FIELDS, 'fixture')
+        profile.update(self.profile)
+
+        def records(run_id, outcomes, env):
+            return C.failure_records([('python-units', outcomes, env, '/fixture')],
+                                     None, None, run_id)[0]
+
+        candidate = records(3, rows, profile)
+        shared = records(1, rows, profile)
+        same_profile = records(2, rows, profile)
+        different_profile = records(2, rows, dict(profile, image_version='changed'))
+        ran = records(2, [{'name': name, 'passed': True}], profile)
+        controls = [{'id': number, 'control_steps': ['python-units']} for number in (1, 2)]
+
+        result = C.compare_failures(candidate, shared + same_profile, controls)
+        self.assertTrue(result['passed'])
+        self.assertEqual(result['approved_python_skips'][0]['matched_base_runs'], [1, 2])
+        self.assertEqual(result['expected'], [])
+        for second in (ran, different_profile):
+            with self.subTest(control=second):
+                result = C.compare_failures(candidate, shared + second, controls)
+                self.assertFalse(result['passed'])
+                self.assertEqual(result['unexpected'][0]['case']['name'], name)
+                self.assertEqual(result['approved_python_skips'], [])
+
+    def test_other_skip_identity_reason_and_profile_refuse(self):
+        log = f'{self.skipped_case} ... skipped {self.skipped_reason}\nRan 1 test in 0.01s\nOK (skipped=1)\n'
+        for text, profile in (
+            (log.replace(self.skipped_case, 'test_other (fixture.Test)'), self.profile),
+            (log.replace(self.skipped_reason, "'a different reason'"), self.profile),
+            (log, dict(self.profile, image_os='macos25')),
+            (log, None),
+        ):
+            with self.subTest(profile=profile), self.assertRaisesRegex(C.Refused, 'unapproved skipped'):
+                self.results(text, profile)
+
+    def test_joined_test_and_repeated_failed_subtests_keep_distinct_outcomes(self):
+        first = 'test_one (fixture.Test)'
+        second = 'test_two (fixture.Test)'
+        failure = f'{"=" * 70}\nFAIL: {second} (param=0)\n{"-" * 70}\nTraceback\n'
+        log = (
+            f'{first} ... {second} ... \n'
+            f'{failure}{failure}\nRan 2 tests in 0.01s\nFAILED (failures=2)\n'
+        )
+        receipt = {'unit_shards': 1, 'tests': 2,
+                   'timing': {'wall_seconds': 0.02, 'slowest_tests': [
+                       {'test': first, 'seconds': 0.01}, {'test': second, 'seconds': 0.002},
+                   ]}}
+        log += f'Wall time: 0.020s\nSlowest 25 tests:\n0.010s {first}\n0.002s {second}\n'
+        rows = self.results(log + json.dumps(receipt))
+        self.assertEqual([(r['name'], r['passed']) for r in rows],
+                         [(first, True), (second, False), (second, False)])
+        self.assertNotEqual(rows[1]['phase'], rows[2]['phase'])
+        with self.assertRaisesRegex(C.Refused, 'unit outcomes disagree'):
+            self.results(log.replace('failures=2', 'failures=1'))
+
+    def test_repeated_import_binds_both_planned_source_files(self):
+        name = 'test_images (test_topic_images.TopicImagesCase)'
+        declaration = f'{name} ... ok\n'
+        log = f'{declaration}{declaration}Ran 2 tests in 0.01s\nOK\n'
+        original = 'tests/test_topic_images.py'
+        imported = 'tests/test_file_tags_253.py'
+        both = {'files': [original, imported]}
+        self.assertEqual(C.assigned_python_copies(name, {3: both}), {3: 2})
+        self.assertEqual(C.assigned_python_copies(name, {1: {'files': [original]}, 3: {'files': [imported]}}),
+                         {1: 1, 3: 1})
+        self.assertEqual(len(self.results(log, shard=both)), 2)
+        for files in ([original], [imported], ['tests/test_unrelated.py']):
+            with self.subTest(files=files), self.assertRaisesRegex(C.Refused, 'duplicate executed identity'):
+                self.results(log, shard={'files': files})
+
+    def test_one_control_failure_cannot_clear_two_executions_of_a_check(self):
+        row = {'step': 'python-units', 'case': {'name': 'test_a (test_store.StoreCase)'},
+               'comparison': 'unit-identity', 'unit_status': 'FAIL', 'run_id': 3}
+        controls = [{'id': 2, 'control_steps': ['python-units']}]
+        base_failure = dict(row, run_id=2)
+        result = C.compare_failures([row, row], [base_failure], controls)
+        self.assertEqual(len(result['expected']), 1)
+        self.assertEqual(len(result['unexpected']), 1)
+        self.assertTrue(C.compare_failures([row, row], [base_failure, base_failure], controls)['passed'])
+
+    def test_only_the_destination_seat_fixture_suffix_varies(self):
+        name = ('test_real_trusted_parent_cli_argv_and_present_missing_role_settings '
+                '(test_destination_seats.SeatCase)')
+        original = 'root="/fixture/.1332 A fixture-1234abcd"'
+        same_case = 'root="/fixture/.1332 A fixture-abcd1234"'
+        different_case = 'root="/fixture/.1332 B fixture-abcd1234"'
+        self.assertEqual(C.python_subtest_key(name, original), C.python_subtest_key(name, same_case))
+        self.assertNotEqual(C.python_subtest_key(name, original), C.python_subtest_key(name, different_case))
+        other = 'test_other (fixture.Test)'
+        self.assertNotEqual(C.python_subtest_key(other, original), C.python_subtest_key(other, same_case))
+
+    def test_timing_receipt_binds_partition_and_refuses_fatal_or_truncated_tail(self):
+        case = 'test_one (fixture.Test)'
+        shard = {'index': 1, 'total': 4, 'files': ['tests/test_fixture.py']}
+        receipt = {'unit_shards': 1, 'tests': 1, 'python_shard': shard,
+                   'timing': {'wall_seconds': 0.021, 'slowest_tests': [{'test': case, 'seconds': 0.01}]}}
+        text = (
+            f'{case} ... ok\nRan 1 test in 0.01s\nOK\nWall time: 0.021s\nSlowest 25 tests:\n'
+            f'0.010s {case}\nUNREAD1294_DIAGNOSTIC {{"phase":"fixture"}}\n'
+        )
+        log = text + json.dumps(receipt) + '\n'
+        self.assertTrue(self.results(log, shard=shard)[0]['passed'])
+        for broken in (log + 'Killed\n', log.rstrip()[:-1],
+                       log.replace('0.010s', '0.011s'), log.replace('"index": 1', '"index": 2')):
+            with self.subTest(broken=broken[-60:]), self.assertRaises(C.Refused):
+                self.results(broken, shard=shard)
 
 
 class NonbrowserVerdictCase(unittest.TestCase):
