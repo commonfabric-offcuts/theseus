@@ -308,6 +308,26 @@ class DossierTags:
         return dict(self._topic_tag_folds(db, actor, topic, args.get("cursor"), TAG_FOLD_PAGE),
                     instance_id=self.instance_id, topic_id=topic["id"])
 
+    def _birth_examples(self, db, actor, workspace, root):
+        """The current owner's two newest readable examples for a first responder."""
+        rows = db.execute(
+            "WITH examples AS MATERIALIZED ("
+            " SELECT m.id AS message_id,g.target_seq AS seq,t.id AS topic_id,t.title AS topic_title"
+            " FROM workspaces w CROSS JOIN target_tags g INDEXED BY target_tags_applied"
+            " ON g.workspace_id=w.id AND g.actor_id=w.owner_id"
+            " CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=w.id"
+            " CROSS JOIN messages m ON m.id=g.target_id AND m.topic_id=t.id"
+            " WHERE w.id=:workspace AND g.target_kind='dossier' AND g.name_key='example' AND g.state='applied'"
+            " AND m.id<>:root AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)"
+            f" AND {VISIBLE} AND {READABLE}"
+            " ORDER BY g.target_seq DESC,g.target_id LIMIT 2)"
+            " SELECT e.*,(SELECT json_extract(n.value,'$.name') FROM message_acts n"
+            " WHERE n.message_id=e.message_id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1) AS name"
+            " FROM examples e ORDER BY e.seq DESC,e.message_id",
+            {"actor": actor, "workspace": workspace, "root": root},
+        ).fetchall()
+        return [dict(row) for row in rows]
+
     def _view_dossier_tagged(self, db, actor, args):
         from .dossier_feed import open_list_items
 

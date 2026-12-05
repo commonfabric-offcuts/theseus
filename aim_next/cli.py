@@ -1910,7 +1910,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
     def namer_hint(self, message_id):
         """After posting, offer the shared first-cover or naming act that the current read permits."""
         try:
-            found = self.store.view(self.actor, "stack_namer", {"message_id": message_id})
+            found = self.store.view(self.actor, "stack_namer", {"message_id": message_id, "include_examples": True})
         except (StoreError, OSError):
             found = {"error": {"code": "UNREAD", "retryable": True}}
         error = found.get("error")

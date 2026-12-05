@@ -26,6 +26,86 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual((code, err), (0, expected), (code, out, err))
         return self.latest()[0], out
 
+    def tag_example(self, message, actor="owner", name="Example"):
+        self.committed(self.command("stack.tag", {"name": name, "applied": True},
+                                    {"message_id": message}, {"tag_revision": 0}, actor=actor))
+
+    def tagged_topic(self, workspace, topic, title, participants):
+        opening = {"opening_id": topic}
+        self.committed(self.command("opening.save", {
+            "workspace_id": workspace, "topic_id": topic, "title": title, "body": title,
+            "participants": participants, "attachments": [],
+        }, opening, {"opening_revision": 0}))
+        message = self.committed(self.command("opening.publish", {}, opening,
+                                              {"opening_revision": 1}))["message_id"]
+        self.tag_example(message)
+        return message
+
+    def test_prompt_looks_up_only_two_readable_owner_examples_in_this_outcome(self):
+        oldest = self.post("Oldest example")
+        middle = self.post("Middle example")
+        newest = self.tagged_topic("w1", "t-examples", "Newest example topic", ["outsider"])
+        for message in (middle, oldest, self.root):
+            self.tag_example(message)
+        self.committed(self.command("stack.name", {"name": "Named middle example"},
+                                    {"message_id": middle}, {"name_revision": 0}))
+        prefix_only = self.post("A different tag")
+        self.tag_example(prefix_only, name="Example draft")
+        private = self.post("Private example words", addressees=["agent-b"], whisper=True)
+        self.tag_example(private)
+        hidden = self.tagged_topic("w1", "t-hidden", "Unreadable example topic", [])
+        self.committed(self.command("workspace.create", {"id": "w-other", "title": "Other outcome"}))
+        elsewhere = self.tagged_topic("w-other", "t-elsewhere", "Example outside this outcome", ["outsider"])
+        self.participation("outsider", True)
+
+        lookup = Store._birth_examples
+        with mock.patch.object(Store, "_birth_examples", autospec=True, side_effect=lookup) as observed:
+            reply, output = self.reply("outsider")
+            self.assertEqual(observed.call_count, 1)
+            ordinary = self.store.view("outsider", "stack_namer", {"message_id": reply})
+            self.assertNotIn("examples", ordinary["birth_it"])
+            self.store.view("outsider", "topic_messages", {"topic_id": "t1", "limit": 10})
+            self.assertEqual(observed.call_count, 1)
+            code, reread, err = self.run_cli("birth", reply, actor="outsider")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(observed.call_count, 2)
+            facts = self.store.view("outsider", "stack_namer", {"message_id": reply, "include_examples": True})
+            examples = facts["birth_it"]["examples"]
+            self.assertEqual(observed.call_count, 3)
+            code, _, err = self.run_cli("birth", reply, "--root", self.root, "--expected-name", "0",
+                                         "--expected-cover", "0", "--nature", "Cabin decision", actor="outsider")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(observed.call_count, 3)
+        for shown in (output, reread):
+            self.assertIn("aim-next read t-examples", shown)
+            self.assertLess(shown.index("Newest example topic"), shown.index("Named middle example"))
+            self.assertNotIn("Unreadable example topic", shown)
+            self.assertNotIn("Example outside this outcome", shown)
+        self.assertEqual([row["message_id"] for row in examples], [newest, middle])
+        self.assertFalse({oldest, private, hidden, elsewhere, self.root, prefix_only}
+                         & {row["message_id"] for row in examples})
+
+    def test_bare_birth_uses_the_current_owners_tag(self):
+        original = self.post("Original owner's example")
+        self.tag_example(original)
+        workspace = {"workspace_id": "w1"}
+        version = self.store.view("owner", "workspace", workspace)["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    workspace, {"workspace_revision": version}))
+        later = self.post("New owner's example")
+        self.tag_example(later, actor="other-reader")
+        reply, _ = self.reply()
+        args = {"message_id": reply, "include_examples": True}
+        def example_ids():
+            found = self.store.view("agent-a", "stack_namer", args)
+            return [row["message_id"] for row in found["birth_it"]["examples"]]
+
+        self.assertEqual(example_ids(), [original])
+        version = self.store.view("owner", "workspace", workspace)["workspace"]["version"]
+        self.committed(self.command("workspace.owner_set", {"owner_id": "other-reader"}, workspace,
+                                    {"workspace_revision": version}))
+        self.assertEqual(example_ids(), [later])
+
     def test_actual_reply_prompts_birth_and_pinned_retry_returns_original_result(self):
         reply, out = self.reply()
         self.assertIn("birth %s --root %s --expected-name 0 --expected-cover 0" % (reply, self.root), out)

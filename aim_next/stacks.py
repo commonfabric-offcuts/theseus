@@ -1076,6 +1076,8 @@ class Stacks:
                 and self._closed(db, topic["workspace_id"]) is None and first_public_agent_reply(db, root) == message["id"]):
             result["birth_it"] = {"root_id": root, "reply_id": message["id"], "name_revision": acts["name_revision"],
                                   "cover_revision": acts["cover_revision"], "can_name": namer == actor}
+            if args.get("include_examples"):
+                result["birth_it"]["examples"] = self._birth_examples(db, actor, topic["workspace_id"], root)
         return result
 
     def _name_it(self, db, recipient, message_id):
