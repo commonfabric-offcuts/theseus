@@ -312,11 +312,11 @@ try {
       assert.match(await point(gap).getAttribute('aria-label'), /Release 191.*Lead time 22 min/);
       assert.equal(await words.locator('.release-chart-local-time').count(), 0);
       assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
-      const sourceWords = dossier.locator(`.message-card[data-id="${root}"] > .message-preview`);
-      await sourceWords.click();
-      if (!await page.locator('#reader[open]').count()) await sourceWords.click();
-      await page.locator('#reader[open] #reader-cover-line').click();
-      const readerCover = page.locator('#reader-cover > .dossier-cover');
+      const readerPage = await context.newPage();
+      readerPage.on('pageerror', error => faults.push(error.message));
+      await readerPage.goto(origin + '/?topic=' + topic + '&message=' + root);
+      await readerPage.locator('#reader[open] #reader-cover-line').click();
+      const readerCover = readerPage.locator('#reader-cover > .dossier-cover');
       await expectChoicesAboveChart(readerCover);
       const readerWhat = readerCover.locator('.cover-structured-section');
       await readerWhat.locator('summary').click();
