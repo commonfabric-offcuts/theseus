@@ -715,12 +715,17 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+export function firstSentenceEnd(text) {
+  const ending = /[.!?]["'”’»›)\]}]*(?=\s|$)/u.exec(text);
+  return ending ? ending.index + ending[0].length : null;
+}
+
 // Keep the source maps on either side of a sentence boundary. An authored
 // link remains one control, even if its label contains several sentences.
 export function splitInlineSentence(doc, nodes) {
   const displayed = node => node.textContent || node.text || '';
-  const sentence = /[.!?](?= |$)/.exec(nodes.map(displayed).join(''));
-  if (!sentence) return [nodes, []];
+  const boundary = firstSentenceEnd(nodes.map(displayed).join(''));
+  if (boundary === null) return [nodes, []];
   function split(nodes, boundary) {
     const before = [], after = [];
     for (const node of nodes) {
@@ -748,7 +753,7 @@ export function splitInlineSentence(doc, nodes) {
     }
     return [before, after];
   }
-  return split(nodes, sentence.index + 1);
+  return split(nodes, boundary);
 }
 
 // Literal fields keep every character outside explicit authored links. Reuse

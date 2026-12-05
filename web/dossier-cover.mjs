@@ -19,7 +19,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -431,9 +431,8 @@ function linkedItems(doc, items, context, previous) {
 }
 function plainStands(doc, words, text, first, readerWait, quote, literal) {
   const opening = text.slice(0, first?.end ?? text.length);
-  const sentence = /[.!?](?= |$)/.exec(opening);
   const splitAtWait = readerWait && opening.length < text.length;
-  const boundary = sentence ? sentence.index + 1 : splitAtWait ? opening.length : text.length;
+  const boundary = firstSentenceEnd(opening) ?? (splitAtWait ? opening.length : text.length);
   if (boundary === text.length) {
     if (quote) words.append(literal(doc, text, 0));
     else words.textContent = text;

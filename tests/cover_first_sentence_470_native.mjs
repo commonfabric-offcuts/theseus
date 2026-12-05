@@ -10,9 +10,9 @@ await mkdir(output, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const heading = '👋 The station cleared the morning transfer.';
+const heading = 'The station cleared the morning transfer';
 const body = ' The afternoon crew will bring a fresh schedule and check every platform.';
-const richHeading = '👋 The **station** cleared the [morning transfer](https://example.test/schedule).';
+const richHeading = 'The **station** cleared the [morning transfer](https://example.test/schedule)';
 const richBody = ' The afternoon crew will bring a `fresh schedule` and check every platform.';
 let browser;
 
@@ -22,7 +22,13 @@ try {
 
   for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) for (const rich of [false, true]) {
     const label = `${width}-${colorScheme}-${rich ? 'inline' : 'plain'}`;
-    const stands = (rich ? richHeading : heading) + (rich ? richBody : body).repeat(12);
+    const newline = colorScheme === 'dark';
+    const opening = newline ? '👋 ' : '👋 “';
+    const ending = newline ? '.' : '.”';
+    const expectedHeading = opening + heading + ending;
+    const leadingSpace = newline ? '\n' : ' ';
+    const remainder = text => leadingSpace + text.repeat(12).trimStart();
+    const stands = opening + (rich ? richHeading : heading) + ending + remainder(rich ? richBody : body);
     const topic = 'cover-first-sentence-' + label;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer' }] });
     const committed = async request => {
@@ -70,8 +76,8 @@ try {
         const prose = cover.locator('.cover-stands-body');
         const more = cover.getByRole('button', { name: 'more ›', exact: true });
         assert.equal(await title.count(), 1, await cover.locator('.cover-stands').evaluate(node => node.outerHTML.slice(0, 450)));
-        assert.equal(await title.textContent(), heading);
-        assert.equal(await prose.textContent(), body.repeat(12));
+        assert.equal(await title.textContent(), expectedHeading);
+        assert.equal(await prose.textContent(), remainder(body));
         if (rich) {
           assert.equal(await title.locator('a').getAttribute('href'), 'https://example.test/schedule');
           assert.equal(await title.locator('strong').textContent(), 'station');
@@ -121,7 +127,7 @@ try {
           getSelection().addRange(range);
         }, { fromTitle, firstWord, lastWord });
         await page.keyboard.press('Enter');
-        const quoted = '> ' + expected + '\n\n';
+        const quoted = expected.split('\n').map(line => '> ' + line).join('\n') + '\n\n';
         await composer.waitFor();
         assert.ok((await composer.inputValue()).endsWith(quoted), await composer.inputValue());
       }
@@ -134,8 +140,8 @@ try {
       await sourceWords.click();
       await page.locator('#reader[open] #reader-cover-line').click();
       await checkFold(reader, 'reader');
-      const spanning = rich ? 'cleared the [morning transfer](https://example.test/schedule). The afternoon crew'
-        : 'morning transfer. The afternoon crew';
+      const across = rich ? 'cleared the [morning transfer](https://example.test/schedule)' : 'morning transfer';
+      const spanning = across + ending + leadingSpace + 'The afternoon crew';
       await quote(reader, true, rich ? 'cleared' : 'morning', 'crew', spanning);
       await composer.press('End');
       await composer.pressSequentially('Verified plain cover quotes.');

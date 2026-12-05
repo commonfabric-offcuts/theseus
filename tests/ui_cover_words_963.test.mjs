@@ -54,6 +54,25 @@ test('470 a sentence boundary inside bold keeps the formatting and both source p
   assert.equal(sourcePosition(title.querySelector('strong').children[0],15,true,false),stands.indexOf(' Second'));
   assert.equal(sourcePosition(body.querySelector('strong').children[0],1,false,false),stands.indexOf('Second'));
 });
+for (const [stands, heading, rawExcerpt] of [
+  ['Checks passed.\nThe release is next.', 'Checks passed.', 'passed.\nThe release'],
+  ['**Checks passed.**\nThe release is next.', 'Checks passed.', 'passed.**\nThe release'],
+  ['The note says “Checks passed.” The release is next.', 'The note says “Checks passed.”', 'passed.” The release'],
+]) {
+  test(`470 separates and quotes the sentence ending in ${JSON.stringify(rawExcerpt)}`,()=>{
+    const doc=fixture();
+    doc.getSelection=()=>null;
+    const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
+    const title=words.children[0],body=words.querySelector('.cover-stands-body');
+    const first=title.querySelector('strong')?.children[0] ?? title.children[0];
+    const last=body.children[0];
+    assert.equal(title.text,heading);
+    assert.equal(body.text.trimStart(),'The release is next.');
+    const start=sourcePosition(first,first.data.indexOf('passed'));
+    const end=sourcePosition(last,last.data.indexOf('release')+'release'.length,true);
+    assert.equal(stands.slice(start,end),rawExcerpt);
+  });
+}
 test('963 complete HTML fences keep their existing sandbox and surrounding literal words',()=>{
   const doc=fixture(),stands='Before **literal**\n\n```html\n<button>Run</button>\n```\n\nAfter';
   const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
