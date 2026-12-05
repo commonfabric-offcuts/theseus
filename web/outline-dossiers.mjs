@@ -364,10 +364,9 @@ export class OutlineDossiers {
       } catch(error) {
         if (!current()) return true;
         state.error = readFailure(error);
-        if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') {
-          state.stars = [];
-          state.prefixCleared = true;
-        }
+        const previousStars = state.stars;
+        if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
+        if (state.stars !== previousStars) state.prefixCleared = true;
         this.paint(state);
         this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
       } finally {
