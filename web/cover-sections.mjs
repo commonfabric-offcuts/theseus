@@ -274,7 +274,10 @@ export function refreshCoverItemStages(sheet, items) {
   for (const badge of sheet.querySelectorAll('.cover-bound-stage')) {
     const state = states.get(badge.dataset.coverItemNumber);
     const words = state ? `◉ ${state}` : '';
-    if (badge.textContent !== words) badge.textContent = words;
+    if (badge.textContent !== words) {
+      badge.textContent = words;
+      badge.title = state ?? '';
+    }
     badge.hidden = !state;
   }
 }
