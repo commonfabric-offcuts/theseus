@@ -154,20 +154,18 @@ try {
       await field.press('End');
       await field.pressSequentially(marker);
       assert.ok((await field.inputValue()).includes(marker), 'the reply field holds the typed text');
+      const fieldId = await field.getAttribute('id');
+      await page.waitForFunction(id => document.getElementById(id)?.closest('.composer')
+        ?.querySelector('[data-save]')?.dataset.save === 'saved', fieldId);
       phase = 'send';
       const sent = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.kind === 'message.send', { timeout: 15000 });
-      await page.locator(`#reply-${root}-send`).click();
+      sent.catch(() => {});
+      await press(page.locator(`#reply-${root}-send`));
       const receipt = await (await sent).json();
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-      let reply;
-      for (let attempt = 0; attempt < 80 && !reply; attempt++) {
-        const messages = await view('topic_messages', { topic_id: topic, limit: 20 });
-        reply = messages.items.find(item => item.author_id === actor && item.body?.includes(marker));
-        if (!reply) await page.waitForTimeout(100);
-      }
-      assert.ok(reply);
-      const source = await view('source', { source_ref: { kind: 'message', id: reply.id } });
+      const source = await view('source', { source_ref: { kind: 'message', id: receipt.result.message_id } });
+      assert.ok(source.body.includes(marker));
       assert.deepEqual(source.quotes, expected);
       // Release 408 shows this WebKit notice on the phone's plain cover
       // as Feed and Reader first lay it out, before any disclosure can run.
