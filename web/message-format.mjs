@@ -1019,6 +1019,12 @@ export const drawnText = host => DRAWN.get(host);
 const REVISIONS = new WeakMap();
 export const drawnRevision = host => REVISIONS.get(host);
 
+// Split words drawn by the formatter without losing their original offsets.
+export function sliceFormattedText(doc, node, start, end) {
+  const words = SOURCE.get(node)?.words?.slice(start, end);
+  return words ? placed(doc.createTextNode(words.text), { words }) : null;
+}
+
 export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
 }

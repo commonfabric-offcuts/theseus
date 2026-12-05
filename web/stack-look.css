@@ -663,6 +663,10 @@
 .dossier-cover[data-cover-layout=other] .cover-stands{font-weight:400}
 .cover-structured-section{margin-top:0;border-top:1px solid var(--line)}
 .cover-structured-section>.cover-section-heading{min-height:2rem;align-items:center;padding:0 .22rem;gap:.4rem}
+.cover-bound-stage:not([hidden]) {
+  display:inline-block; margin-inline-start:.35em; border:1px solid var(--line); border-radius:999px;
+  padding:0 .42em; color:var(--muted); font-size:.82em; line-height:1.55; user-select:none;
+}
 .cover-section-label{flex:none;font-weight:600}
 .cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-structured-section[open] .cover-section-peek{display:none}
