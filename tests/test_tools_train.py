@@ -357,20 +357,11 @@ class DeployRefusesTrain(TrainCase):
         self.assertEqual(self.evidence_of("00-train")["guarded_changes"], [])
 
     def test_a_train_needs_the_release_branch_and_repository_and_no_local_known_reds(self):
-        # A train has no local release check, so neither an outcome's measurement nor --known-reds, each of which reads
-        # one, goes with it.
         self.refused_train(self.train(self.merged, [self.head]), self.merged, self.hub(),
                            "--known-reds stands for cases of a local release check's summary, not a merged train",
                            known_reds=Path(self.tmp.name) / "known-reds.json")
         self.again()
-        self.raw.update(outcome="w1", reporter_profile="agent.profile.json")
-        self.config_path.write_text(json.dumps(self.raw))
-        self.config = deploy.load_config(self.config_path)
-        self.refused_train(self.train(self.merged, [self.head]), self.merged, self.hub(),
-                           "measuring w1 reads a release check's summary, which a merged train does not have")
-        self.again()
-        for key in ("outcome", "reporter_profile", "release_branch"):
-            del self.raw[key]
+        del self.raw["release_branch"]
         self.config_path.write_text(json.dumps(self.raw))
         self.config = deploy.load_config(self.config_path)
         self.refused_train(self.train(self.merged, [self.head]), self.merged, self.hub(), "names no release_branch and repository")

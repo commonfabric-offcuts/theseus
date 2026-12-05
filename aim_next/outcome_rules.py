@@ -412,8 +412,11 @@ def tools_changed(before, after):
     return sorted(key for key in set(left) & set(right) if left[key] != right[key])
 
 
-def _members(reading):
-    series = (reading.get("detail") or {}).get("series")
+def _members(reading, name):
+    detail = reading.get("detail") or {}
+    if isinstance(detail.get("runs"), list):
+        return {name: detail}
+    series = detail.get("series")
     if isinstance(series, dict) and series:
         return {member: values for member, values in series.items() if isinstance(values, dict)}
     return None
@@ -468,7 +471,7 @@ def regressions(checks, base, now, allowances=(), rerun=None, commit=None):
             found.append({"check_id": check_id, "kind": "fewer", "why": "not compared: measured with other tools than the live release's"})
             continue
         better, tolerance, repeats = check.get("better") or "lower", check.get("tolerance") or 0.0, check.get("repeats") or 1
-        members_now, members_base = _members(after), _members(against)
+        members_now, members_base = _members(after, name), _members(against, name)
         if members_now and members_base:
             for member in sorted(members_now):
                 runs_now, runs_base = members_now[member].get("runs") or [], (members_base.get(member) or {}).get("runs") or []
@@ -545,7 +548,7 @@ def trade(checks, base, now):
             continue
         direction, tolerance = check.get("better") or "lower", check.get("tolerance") or 0.0
         pairs = []
-        members_now, members_base = _members(after), _members(before)
+        members_now, members_base = _members(after, check["name"]), _members(before, check["name"])
         if members_now and members_base:
             for member in sorted(members_now):
                 runs_now, runs_base = members_now[member].get("runs") or [], (members_base.get(member) or {}).get("runs") or []

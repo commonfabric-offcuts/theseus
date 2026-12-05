@@ -16,8 +16,9 @@ each of its facts is read again from git and GitHub before anything stops.
 --known-reds FILE takes a summary whose only failures are browser cases the
 live commit's own release check failed too (tools/known_reds.py); the release
 record keeps them as known reds, never as passes.
-With an outcome in the config, the summary is first measured as a run of the
-outcome's checks (docs/targets.md, "What got worse"): anything worse than the
+With an outcome in the config, deploy measures its checks before anything stops.
+Train deploys can run the paired release speed checks without a local summary.
+In the existing outcome gate (docs/targets.md, "What got worse"), anything worse than the
 live release opens or posts in a fix topic and the run is recorded, so the
 outcome page shows the stopped candidate, before the deploy refuses.
 Every step writes its result to EVIDENCE_DIR; the first failure stops the run
@@ -38,6 +39,7 @@ import re
 import select
 import subprocess
 import sys
+from tempfile import mkdtemp
 import urllib.error
 import urllib.request
 
@@ -45,12 +47,12 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aim_next.contract import Refusal
-from aim_next import passkey_helper
+from aim_next import passkey_helper, speed_checks
 from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention
+from tools import backup_retention, release_speed
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
@@ -765,20 +767,35 @@ def tell_worse(config, sha, view, found, summary):
     each write named from (check, SHA) so a deploy run again for SHA finds the same topic and post. Returns
     {check_id: topic_id}."""
     told, release = {}, view["candidate_release"]
+    speed_ids = {check["check_id"] for check in view["checks"] if check["source"] in speed_checks.SOURCES}
     for item in found:
-        operation = "fix-%s-%s" % (item["check_id"], sha[:12])
-        known = view["fix_topics"].get(item["check_id"])
+        check_id = item["check_id"]
+        operation = "fix-%s-%s" % (check_id, sha[:12])
+        known = view["fix_topics"].get(check_id)
         if known and known["commit"] == sha:
             # Its reading at SHA already names the topic: this deploy was run again after its run was written.
-            told[item["check_id"]] = known["topic_id"]
-        elif known:
-            as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + item["check_id"],
-                        "--operation", "fix-post-%s-%s" % (item["check_id"], sha[:12]), outcome_checks.fix_body(item, release, summary, False))
-            told[item["check_id"]] = known["topic_id"]
+            told[check_id] = known["topic_id"]
+            continue
+        if check_id in speed_ids:
+            # If the Tell committed and record-checks failed, a fresh browser run
+            # can differ. Keep the operation's words stable across the retry.
+            title = "%s held at the release %d candidate" % (item["name"], release)
+            body = ("The paired speed check held the release %d candidate at `%s`. "
+                    "See [Measurements](?measurements=%s) for the readings and the live comparison."
+                    % (release, sha, config.outcome))
+            if not known:
+                body += "\n\n" + outcome_checks.RENAME
         else:
-            result = as_reporter(config, "start", config.outcome, "--title", outcome_checks.fix_title(item, release), "--with",
-                                 view["coordinator"], "--operation", operation, outcome_checks.fix_body(item, release, summary, True))
-            told[item["check_id"]] = result["topic"]["id"]
+            title = outcome_checks.fix_title(item, release)
+            body = outcome_checks.fix_body(item, release, summary, not known)
+        if known:
+            as_reporter(config, "post", known["topic_id"], "--tells", view["coordinator"], "--subject", "check:" + check_id,
+                        "--operation", "fix-post-%s-%s" % (check_id, sha[:12]), body)
+            told[check_id] = known["topic_id"]
+        else:
+            result = as_reporter(config, "start", config.outcome, "--title", title, "--with",
+                                 view["coordinator"], "--operation", operation, body)
+            told[check_id] = result["topic"]["id"]
     return told
 
 
@@ -810,6 +827,9 @@ def enter_deploy(config, evidence, view, planned):
     if not planned or not piece or piece["stage"] != "checks":
         record(evidence, "03-stage", {"entered": None, "piece": piece, "why": "a restart ships nothing" if not planned else
                                       "no release is being put together" if not piece else "the release is in %s, not checks" % piece["stage"]})
+        return
+    if not view.get("has_deploy_stage", True):
+        record(evidence, "03-stage", {"entered": None, "piece": piece, "why": "this pipeline verifies deployment in Checks"})
         return
     result = as_reporter(config, "enter-stage", piece["id"], "deploy", "--left", "passed")
     record(evidence, "03-stage", {"entered": "deploy", "piece": piece, "result": result})
@@ -848,9 +868,6 @@ def take_train(config, sha, evidence, train, known_reds, github):
     """00-train (items 481, 482): the merged train, each of its facts read again from the live checkout's git and from
     GitHub, or Refused before anything else is read. A record never claims a local check that did not run."""
     try:
-        if config.outcome:
-            raise train_check.Refused("measuring %s reads a release check's summary, which a merged train does not have"
-                                      % config.outcome)
         if known_reds is not None:
             raise train_check.Refused("--known-reds stands for cases of a local release check's summary, not a merged train")
         if not config.release_branch or not config.repository:
@@ -887,6 +904,42 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
                                        producer=producer, github=github, judgment=judgment)
     except (gauntlet_admission.Refused, train_check.Refused, OSError, ValueError, TypeError, KeyError) as error:
         raise Refused(str(error))
+
+
+def outcome_summary(config, sha, head, evidence, summary, view):
+    """Return the summary, its evidence path and the times of any fresh speed pair."""
+    if view is None:
+        if config.outcome:
+            raise train_check.Refused(
+                "the live release cannot read outcome checks for this train; nothing was stopped")
+        return None, None, None
+    active = [check for check in view["checks"] if not check.get("retired_why")]
+    if summary is None:
+        needs_summary = [check["name"] for check in active if check["source"].startswith("release-check:")
+                         and check["source"] not in speed_checks.SOURCES]
+        require(not needs_summary, "the merged train has no release check summary for %s; nothing was stopped"
+                % ", ".join(needs_summary))
+    written = json.loads(Path(summary).read_text()) if summary is not None else None
+    if not any(check["source"] in speed_checks.SOURCES for check in active):
+        return written, (Path(summary).resolve() if summary is not None else None), None
+    held = view.get("speed_holds", [])
+    if held:
+        record(evidence, "02-speed", {"live": head, "candidate": sha, "held": held})
+        raise Refused("%s remains held on this commit pending owner acceptance; nothing was stopped" % names(held))
+    directory = evidence / "release-speed"
+    directory.mkdir(exist_ok=True)
+    place = Path(mkdtemp(prefix="run-", dir=directory))
+    try:
+        speed = release_speed.measure(config.live, head, sha, place)
+        written = speed if written is None else release_speed.append(written, speed)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, release_check.Refused) as error:
+        record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "refused": str(error)})
+        raise Refused("the release speed check could not compare the candidate: %s; nothing was stopped" % error) from None
+    current = run(["git", "-C", str(config.live), "rev-parse", "HEAD"])
+    require(current.returncode == 0 and current.stdout.strip() == head,
+            "the live checkout changed during the release speed check; nothing was stopped")
+    record(evidence, "02-speed", {"live": head, "candidate": sha, "evidence": str(place), "tools": speed["tools"]})
+    return written, (place / "speed.json").resolve(), (speed["started_at"], speed["finished_at"])
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
@@ -990,43 +1043,48 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
             if trained is not None:
                 trained['admission'] = admission
     # 02-checks (12, 104): the candidate's readings beside the live release's, read as the reporter.
-    view, found = None, []
-    if config.outcome:
-        view = live_checks(config, sha)
-        if view is None:
-            # Known from the live code, not a failed read: the import writes this release's run from its record (8.2).
+    view = live_checks(config, sha) if config.outcome else None
+    written, found = None, []
+    if view is None and summary is not None:
+        if config.outcome:
+            # The live code keeps no checks yet. The import can recover this run from its release record.
             record(evidence, "02-checks", {"outcome": config.outcome, "checks": "the live release keeps no outcome checks yet",
                                            "run": outcome_checks.run_from_summary(json.loads(Path(summary).read_text()), [], config.outcome)})
-        else:
+    else:
+        if view is not None:
             # D27: Core never delivers a message to its author, so a coordinator telling itself of a fix wakes nobody.
             require(view["reader"] in view["members"] and view["reader"] != view["coordinator"],
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
-            written = json.loads(Path(summary).read_text())
-            measured = outcome_checks.run_from_summary(written, view["checks"], config.outcome)
-            # A replayed measure compares with its rerun beside the candidate, so that rerun must be of the code now live.
-            replayed = [check["check_id"] for check in view["checks"] if not check.get("retired_why")
-                        and set(release_check.SOURCE_STEPS.get(check["source"], ())) & set(release_check.REPLAYED)]
-            beside = (written.get("base") or {}).get("commit") if isinstance(written.get("base"), dict) else None
-            if replayed and beside != head:
-                raise Refused("the replay was measured beside %s, but release %d (%s) is live; run the release check again; nothing was stopped" % (
-                    beside[:12] if beside else "nothing (the summary has no base)", view["candidate_release"] - 1, head[:12]))
-            # A replayed measure that asks for more runs than the replay made would be told as worse; say so before anything is told.
-            asked = max([check.get("repeats") or 1 for check in view["checks"] if check["check_id"] in replayed] or [1])
-            made = release_check.replay_runs(written)
-            if made is not None and made < asked:
-                raise Refused("the wake replay ran %d time%s and %s asks for %d; run the release check with --repeats %d; nothing was stopped" % (
-                    made, "" if made == 1 else "s", ", ".join(replayed), asked, asked))
-            found = outcome_checks.worse(measured, view)
-            record(evidence, "02-checks", {"outcome": config.outcome, "live": view["live"], "candidate_release": view["candidate_release"],
-                                           "checks": len(view["checks"]), "allowances": view["allowances"], "fix_topics": view["fix_topics"],
-                                           "release_piece": view["release_piece"], "run": measured, "worse": found,
-                                           "titles": [outcome_checks.fix_title(item, view["candidate_release"]) for item in found]})
-            if not dry:
-                # 02-worse, then 02-run: told before the run is written, since a reading never changes and a worse one names its fix topic.
-                told = tell_worse(config, sha, view, found, Path(summary).resolve())
-                record(evidence, "02-worse", {"told": told})
-                record_run(config, evidence, view, measured, found, told)
+        try:
+            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view)
+        except train_check.Refused as error:
+            raise Refused(str(error)) from None
+    if written is not None:
+        measured = outcome_checks.run_from_summary(written, view["checks"], config.outcome, record_times=record_times)
+        # A replayed measure compares with its rerun beside the candidate, so that rerun must be of the code now live.
+        replayed = [check["check_id"] for check in view["checks"] if not check.get("retired_why")
+                    and set(release_check.SOURCE_STEPS.get(check["source"], ())) & set(release_check.REPLAYED)]
+        beside = (written.get("base") or {}).get("commit") if isinstance(written.get("base"), dict) else None
+        if replayed and beside != head:
+            raise Refused("the replay was measured beside %s, but release %d (%s) is live; run the release check again; nothing was stopped" % (
+                beside[:12] if beside else "nothing (the summary has no base)", view["candidate_release"] - 1, head[:12]))
+        # A replayed measure that asks for more runs than the replay made would be told as worse; say so before anything is told.
+        asked = max([check.get("repeats") or 1 for check in view["checks"] if check["check_id"] in replayed] or [1])
+        made = release_check.replay_runs(written)
+        if made is not None and made < asked:
+            raise Refused("the wake replay ran %d time%s and %s asks for %d; run the release check with --repeats %d; nothing was stopped" % (
+                made, "" if made == 1 else "s", ", ".join(replayed), asked, asked))
+        found = outcome_checks.worse(measured, view)
+        record(evidence, "02-checks", {"outcome": config.outcome, "live": view["live"], "candidate_release": view["candidate_release"],
+                                       "checks": len(view["checks"]), "allowances": view["allowances"], "fix_topics": view["fix_topics"],
+                                       "release_piece": view["release_piece"], "run": measured, "worse": found,
+                                       "titles": [outcome_checks.fix_title(item, view["candidate_release"]) for item in found]})
+        if not dry:
+            # 02-worse, then 02-run: told before the run is written, since a reading never changes and a worse one names its fix topic.
+            told = tell_worse(config, sha, view, found, reading_evidence)
+            record(evidence, "02-worse", {"told": told})
+            record_run(config, evidence, view, measured, found, told)
     # The verdict: anything worse first, then a summary that did not pass. Nothing has stopped.
     if found:
         raise Refused("%s got worse: %s" % (names(found), "; ".join(item["why"] for item in found)))
