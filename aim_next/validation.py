@@ -292,6 +292,8 @@ VIEWS = {
     "dossier_tag_names": {"workspace_id", "message_id", "media_id", "page_id", "topic_id", "link_seq", "prefix", "limit", "cursor"},
     "dossier_topic_tags": {"topic_id", "cursor"},
     "dossier_tagged": {"topic_id", "name", "cursor"},
+    "topic_open_dossiers_by_tag": {"topic_id", "name", "cursor", "limit"},
+    "dossier_archive_by_tag": {"topic_id", "name", "cursor", "limit"},
     "tools": {"workspace_id"}, "tool": {"tool_id", "cursor", "limit"}, "topic_tools": {"topic_id"},
 }
 
@@ -401,10 +403,10 @@ def _view_arguments(name, args):
             if cursor != "":
                 from .topic_state import order_position
                 order_position(cursor)
-        elif name in ("topic_dossiers", "topic_open_dossiers"):
+        elif name in ("topic_dossiers", "topic_open_dossiers", "topic_open_dossiers_by_tag"):
             from .dossier_feed import cursor_key
             cursor_key(cursor)
-        elif name == "dossier_archive":
+        elif name in ("dossier_archive", "dossier_archive_by_tag"):
             from .archive_projection import _cursor
             _cursor(args)
         elif name in ("dossier_topic_tags", "dossier_tag_names"):

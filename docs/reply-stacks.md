@@ -1430,3 +1430,11 @@ marks exceed the read's byte budget, the file keeps its place and the read
 can return a short mark preview and tag count. The tag picker reads the
 assignments themselves. The Files rail invalidates its
 cached reads when its reader's file tags or its eligible carriers change.
+
+`topic_open_dossiers_by_tag` and `dossier_archive_by_tag` take `topic_id`,
+`name`, and optional `limit` and `cursor`. Both require a person who can
+read the topic. They return the ordinary Open list rows or Archived replica
+rows for the person's tag. An Archived row carries its current `through`
+and `aside_revision` for Bring back. Open dossiers has no rows in the
+outcome Conversation. Pass the same tag name and the cursor from that
+section to read its next page.

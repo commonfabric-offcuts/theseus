@@ -899,6 +899,8 @@ VIEW_PATHS = {
     "assessments": "paged readable-topic or own-assessor metadata; private citations refused before recording",
     "topic_messages": "VISIBLE in each of its queries; a hidden parent's excerpt is blanked",
     "topic_author_history": "bounded named messages and reply sources pass _message_access before returning only actor labels",
+    "topic_open_dossiers_by_tag": "the authenticated person's applied tags after topic access; visible roots and members only",
+    "dossier_archive_by_tag": "the authenticated person's tag, visible root and scoped aside before the ordinary replica projection",
     "topic_images": "VISIBLE in its window over each topic's newest messages",
     "source": "_message_access applies visible(); quotes are redacted",
     "media": "goes through _source",
@@ -964,6 +966,8 @@ VIEW_PATHS = {
 # Each read of the messages table outside the visibility rule, and why it shows no whisper to anyone outside it.
 MESSAGE_READS = {
     "aim_next/team.py": ("last-writing source and delivery holds links admit only readable public messages; captured delivery range excludes private or unreadable hosted turns", 3),
+    "aim_next/file_tags.py": ("carrier bookkeeping uses already recorded attachment sources; tag writes apply topic access and visible carriers; availability notifications reach only current public readers or the exact authorized whisper pair", 6),
+    "aim_next/dossier_tags.py": ("tag views admit the person and topic and use only the reader's visible dossier roots; writer-only source checks settle stored tag assignments and counts", 4),
     "aim_next/search.py": ("indexed search candidates are scoped by READABLE and VISIBLE before projection", 1),
     "aim_next/search_index.py": ("the derived internal index uses current message facts inside the write transaction; only the search view may return its words", 6),
     "aim_next/changes.py": ("bounded topic-id lookup only for message ids from this reader's private mark/source-cover changes; returns no words, and projected topic rows additionally require a named authorized workspace and current topic access", 1),
