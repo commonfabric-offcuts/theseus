@@ -1110,3 +1110,52 @@ test('1025 reading on, showing full and preference redraw retain the source reas
   scroll.forget('m');assert.equal(scroll.bases.has('m'),false);
  }
 });
+
+test('cover fragment parsing identifies linked cells and preserves Markdown source ranges', () => {
+  const source = [
+    '🌱 Evidence',
+    '',
+    '| Item | Evidence |',
+    '| --- | --- |',
+    '| 29 gaps | [12 of 29 **gaps**](#the-29-gaps) |',
+    '| Sources | **[Linked \\| notes](<#notes-%E2%9C%93>)** and [map](#map) |',
+    '',
+    '## The 29 gaps',
+  ].join('\r\n');
+  const parsed = format.parseBlocks(source, { coverFragments: true });
+  const table = parsed.find(block => block.kind === 'table');
+  assert.deepEqual(table.rows.map(row => row.fragmentLinks.map(cell => cell.map(link => ({
+    ...link, source: source.slice(link.start, link.end),
+  })))), [
+    [[], [{ fragment: 'the-29-gaps', label: '12 of 29 **gaps**',
+      start: source.indexOf('[12'), end: source.indexOf('gaps) |') + 'gaps)'.length,
+      source: '[12 of 29 **gaps**](#the-29-gaps)' }]],
+    [[], [
+      { fragment: 'notes-%E2%9C%93', label: 'Linked | notes', start: source.indexOf('[Linked'),
+        end: source.indexOf('>)**') + 2, source: '[Linked \\| notes](<#notes-%E2%9C%93>)' },
+      { fragment: 'map', label: 'map', start: source.indexOf('[map]'),
+        end: source.indexOf('[map]') + '[map](#map)'.length, source: '[map](#map)' },
+    ]],
+  ]);
+  const ordinary = format.parseBlocks(source).find(block => block.kind === 'table');
+  assert.ok(ordinary.rows.every(row => !Object.hasOwn(row, 'fragmentLinks')));
+  assert.deepEqual(webLinksOf(render(source)), []);
+  assert.match(render(source).textContent, /\[12 of 29 gaps\]\(#the-29-gaps\)/);
+});
+
+test('cover fragment parsing follows the Markdown link boundaries', () => {
+  const source = [
+    '| Evidence | Notes |',
+    '| --- | --- |',
+    '| \\[escaped](#hidden) and \x60[sample](#code)\x60 | [bare hash](#) |',
+    '| [outside](https://example.test/#page) | [no heading](<#has a space>) |',
+    '| [outer [inside](#inner)](#outer) | [town](#café) |',
+    '',
+    '[paragraph](#outside-table)',
+  ].join('\n');
+  const blocks = format.parseBlocks(source, { coverFragments: true });
+  assert.deepEqual(blocks[0].rows.map(row => row.fragmentLinks.map(cell => cell.map(link => link.fragment))),
+    [[[], []], [[], []], [['inner'], ['café']]]);
+  assert.equal(Object.hasOwn(blocks.at(-1), 'fragmentLinks'), false);
+  assert.deepEqual(webLinksOf(render(source)), ['outside']);
+});
