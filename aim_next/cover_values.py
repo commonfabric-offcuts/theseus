@@ -27,7 +27,20 @@ from .whispers import VISIBLE
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
 FIELDS = ("stands", "waiting", "payload", "sections", "nature")
 COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
-COVER_NATURES = ("Question", "Decision", "Build", "Fix", "Check", "Design", "Release", "Hand-off", "Tracking")
+COVER_KIND_GUIDANCE = {
+    "Question": "Find an answer or gather facts.",
+    "Decision": "Choose between options.",
+    "Build": "Make something new.",
+    "Fix": "Correct something that exists.",
+    "Check": "Verify a claim or behavior.",
+    "Design": "Work out how something should look or work.",
+    "Release": "Ship a change and record the result.",
+    "Hand-off": "Pass work and its context to someone else.",
+    "Tracking": "Follow an ongoing activity and its next step.",
+}
+COVER_NATURES = tuple(COVER_KIND_GUIDANCE)
+_DISPLAY_COVER_NATURES = {kind.casefold(): kind for kind in COVER_NATURES}
+_DISPLAY_COVER_NATURES.update(feature="Build", research="Question")
 STANDS_CHARS = 32000
 WAIT_CHARS = 300
 DEFAULT_CHARS = 200
@@ -63,6 +76,10 @@ def cover_nature(value):
     if value not in COVER_NATURES:
         raise Refusal("INVALID_ARGUMENT", "A card needs one of these kinds: " + ", ".join(COVER_NATURES))
     return value
+
+
+def display_cover_nature(value):
+    return _DISPLAY_COVER_NATURES.get(value.strip().casefold()) if isinstance(value, str) else None
 
 
 def _link(value):

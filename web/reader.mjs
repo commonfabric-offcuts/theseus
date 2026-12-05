@@ -1256,9 +1256,9 @@ export class Reader {
     const birthWords = birth && inlineNodes(birth, { doc: document }).map(node => node.textContent).join('');
     words.textContent = coverSummary(cover, document) ?? birthWords ??
       `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`;
-    const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary?.label ?? 'Cover';
+    const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';
     const status = document.createElement('span'); status.className = 'reader-cover-status'; status.textContent = summary?.status ?? '';
-    line.replaceChildren(label, ' ', words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
+    line.replaceChildren(...(label.textContent ? [label, ' '] : []), words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
       : summary?.status ? [' ', status] : []));
     const sheet = coverSheet(document, cover, context, previous);
     if (sheet !== previous) {
