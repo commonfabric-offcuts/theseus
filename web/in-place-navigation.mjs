@@ -518,7 +518,7 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const timing = globalThis.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null;
+    const timing = this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null;
     const way = { target, popped, still, title, timing, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
@@ -572,7 +572,7 @@ export class Shell {
     this.opening = null;
   }
   openingTiming(page) {
-    if (page !== this.page || !['topic', 'conversation'].includes(this.begun?.kind)) return null;
+    if (!this.win?.performance || page !== this.page || !['topic', 'conversation'].includes(this.begun?.kind)) return null;
     const timing = this.enteringTiming;
     this.enteringTiming = null;
     return timing ?? (this.inPlaceRun ? null : new TopicOpeningTiming('cold'));
@@ -613,16 +613,14 @@ export class Shell {
   async waitForBuild(interrupted = () => this.reconnecting(true), timing) {
     const epoch = this.peopleMoveEpoch;
     const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch;
-    const readBuild = () => {
-      const ended = timing?.read('build'), answer = this.served();
-      return ended ? Promise.resolve(answer).finally(ended) : answer;
-    };
-    let build = current() ? await readBuild() : null;
-    for (let delay = 250; current() && build === undefined; delay = Math.min(delay * 2, 4000)) {
+    let build = null;
+    for (let delay = 250; current(); delay = Math.min(delay * 2, 4000)) {
+      const ended = timing?.read('build');
+      try { build = await this.served(); }
+      finally { ended?.(); }
+      if (!current() || build !== undefined) break;
       interrupted();
       await this.pause(delay);
-      if (!current()) break;
-      build = await readBuild();
     }
     this.reconnecting(false);
     return build;

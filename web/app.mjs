@@ -5031,7 +5031,7 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
-  const openTiming = globalThis.performance ? shell.openingTiming?.(thisRun) : null;
+  const openTiming = shell.openingTiming?.(thisRun);
   api.openingTiming = openTiming;
   openTiming?.modulesRan(openTiming.kind === 'cold' ?
     document.querySelector('script[type="module"][src]')?.src : null, appStarted);
