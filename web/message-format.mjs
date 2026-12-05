@@ -381,8 +381,24 @@ function blocksOf(m, partial, depth, meter, images = null) {
 }
 
 // The blocks of text, in order, each with the span of the text it was read from.
-export function parseBlocks(text, { partial = false, meter, images = null } = {}) {
-  return blocksOf(Mapped.of(String(text ?? '')), partial, 0, meter, images);
+export function parseBlocks(text, { partial = false, meter, images = null, coverFragments = false } = {}) {
+  const blocks = blocksOf(Mapped.of(String(text ?? '')), partial, 0, meter, images);
+  if (coverFragments) {
+    for (const block of blocks) {
+      if (block.kind !== 'table') continue;
+      for (const row of block.rows) {
+        row.fragmentLinks = row.cells.map(cell => {
+          if (!cell.text.includes('#')) return [];
+          return readInlineSpans(cell, { meter, coverFragments }).flatMap(span => {
+            if (span.link?.fragment === undefined) return [];
+            return [{ fragment: span.link.fragment, label: cell.text.slice(...span.inner),
+              start: cell.at(span.start), end: cell.at(span.end) }];
+          });
+        });
+      }
+    }
+  }
+  return blocks;
 }
 
 // ---- Inline: `code`, **bold** and __bold__, *italics* and _italics_,
@@ -417,7 +433,7 @@ export function parseBlocks(text, { partial = false, meter, images = null } = {}
 // A link's target with its escapes read: \) is ).
 const unescaped = target => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
-function readInlineSpans(m, { partial = false, meter } = {}) {
+function readInlineSpans(m, { partial = false, meter, coverFragments = false } = {}) {
   const text = m.text, n = text.length;
   const escapes = k => text[k] === '\\' && isEscapable(text[k + 1]);
   // Each run of backticks, by its length: where code that opens with a run of
@@ -507,8 +523,11 @@ function readInlineSpans(m, { partial = false, meter } = {}) {
       else if (c === ']' && open.length) {
         const opener = open.pop(), angled = text[k + 2] === '<';
         const u = k > opener.at + 1 && text[k + 1] === '(' ? (angled ? angleCloses[k + 1] : closes[k + 1]) : -1;
-        const target = u > 0 ? text.slice(k + (angled ? 3 : 2), u - (angled ? 1 : 0)) : '';
-        const link = u > 0 && !opener.holdsLink ? writtenLink(unescaped(target), { meter, localReference: angled }) : null;
+        const target = u > 0 && !opener.holdsLink ? unescaped(text.slice(k + (angled ? 3 : 2), u - (angled ? 1 : 0))) : '';
+        // A cover can ask the parser for a heading target. It receives the
+        // fragment as data, without giving the ordinary link renderer a URL.
+        const fragment = coverFragments && /^#[^\s#\x00-\x1f\x7f]+$/u.test(target);
+        const link = fragment ? { fragment: target.slice(1) } : target && writtenLink(target, { meter, localReference: angled });
         if (link) {
           named[opener.at] = { words: k, end: u + 1, link };
           // Those open around it hold it; the ones below the first that already did, too.
