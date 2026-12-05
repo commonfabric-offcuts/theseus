@@ -233,6 +233,11 @@ export class ThingsRail {
     });
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
+    this.host.addEventListener('pointermove', event => {
+      this.dossierSelection.sweep(event, this.handles?.openDossiers?.pointerMovement === event);
+    }, true);
+    listen(doc, 'keyup', event => { if (event.key === 'Shift' && !event.shiftKey) this.dossierSelection.endSweep(); }, true);
+    listen(win, 'blur', () => this.dossierSelection.endSweep());
     this.host.addEventListener('keydown', event => {
       if (this.tagShortcut(event)) return;
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
