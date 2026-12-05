@@ -1085,7 +1085,7 @@ function paintFoldedWords(row, item, doc, nameOf, record) {
     }
   } else time?.remove();
   paintByline(author, item, nameOf);
-  detailText(words, messagePreview(item));
+  words.textContent = messagePreview(item);
   words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
   paintRemoval(row, item, doc);
 }
