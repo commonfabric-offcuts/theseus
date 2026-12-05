@@ -840,9 +840,10 @@
   display: flex;
   position: relative;
   align-items: stretch;
-  height: 3.6rem;
-  margin: .8rem 0 0;
-  padding: 0;
+  box-sizing: border-box;
+  height: 4.9rem;
+  margin: .25rem 0 0;
+  padding: 1.3rem 0 0;
   border-block-end: 1px solid var(--line);
   list-style: none;
 }
@@ -852,18 +853,22 @@
 }
 .cover-bar-button {
   display: block;
+  position: relative;
   width: 100%;
   height: 100%;
+  min-height: 0;
+  margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   cursor: pointer;
 }
+.cover-bar-button:is(:hover, :focus, :active, [aria-expanded=true]) { background: transparent; }
 .cover-bar-mark {
-  display: block;
-  position: relative;
-  inset-block-start: calc(100% - var(--bar-start) - var(--bar-size));
-  margin-inline: 15%;
+  position: absolute;
+  inset-block-end: var(--bar-start);
+  inset-inline: 15%;
   block-size: var(--bar-size);
   min-block-size: 1px;
   background: var(--accent);
@@ -876,20 +881,21 @@
   display: none;
   position: absolute;
   z-index: 1;
-  inset-block-end: calc(100% + .12rem);
+  inset-block-start: 0;
   inset-inline-start: 0;
   width: max-content;
   max-width: min(13rem, 42vw);
-  padding: .18rem .4rem;
+  padding: 0 .35rem;
   border: 1px solid var(--line);
   border-radius: .3rem;
-  background: var(--stack-folder, var(--bg));
-  color: var(--ink);
+  background: var(--stack-folder-deep, var(--panel));
+  color: var(--stack-folder-ink, var(--ink));
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
-.cover-bar-column:is(:hover, :focus-within) .cover-bar-readout,
-.cover-bar-button[aria-expanded=true] + .cover-bar-readout { display: block; }
+.cover-bars-chart:not(:has(.cover-bar-column:is(:hover, :focus-within))) .cover-bar-button[aria-expanded=true] + .cover-bar-readout,
+.cover-bars-chart:not(:has(.cover-bar-column:hover)) .cover-bar-column:focus-within .cover-bar-readout,
+.cover-bar-column:hover .cover-bar-readout { display: block; }
 @media (max-width:640px) {
   .cover-slot-strip { grid-auto-flow: row; }
   .cover-slot-box + .cover-slot-box {
