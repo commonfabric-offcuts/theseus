@@ -2340,7 +2340,7 @@ function feedOf() {
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
-      ? { choose: chooseRailTag, picked: () => railTag } : null,
+      ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
@@ -4408,16 +4408,26 @@ function chooseRailTag(tag) {
   railTag = tag;
   if (tag) picks.set(topic.id, tag);
   else picks.delete(topic.id);
+  openDossiers?.setTag(tag);
+  stackFeed?.shelf?.tagChanged(tag);
   shell.tagChanged();
-  stackFeed?.shelf?.tags?.paint?.();
 }
 
-async function readOpenDossiers(args, current) {
+function learnRailTagCount({ key, count, count_more: more }) {
+  if (railTag?.key !== key || railTag.count === count && railTag.count_more === more) return;
+  railTag.count = count;
+  railTag.count_more = more;
+  shell.tagChanged();
+}
+
+async function readOpenDossiers(args, current, tag) {
   const topicId = topic.id;
   const answer = checkedView(await registry.cleanup.list(options =>
-    api.view('topic_open_dossiers', { topic_id: topicId, ...args }, options)), bootstrap.instance_id);
+    api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
+      { topic_id: topicId, ...args, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
+  if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
   if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
       answer.next_cursor !== null && !answer.items.length ||
@@ -5433,6 +5443,7 @@ async function initialize() {
         openDossiers.dismissUndo();
         return true;
       }, failed });
+    openDossiers.setTag(railTag);
   }
   paintHeader(topic);
   operatorWriting($('topic-title').parentElement, {
