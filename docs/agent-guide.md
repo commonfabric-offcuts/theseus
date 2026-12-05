@@ -329,10 +329,25 @@ reads the current prompt. See [Dossier birth](dossier-birth.md).
 
 A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write
-it when you take a dossier up, and keep it current as the work moves, in the
-same turn as the reply that moves it: where it stands in one line, what waits
-on the owner with the default that holds if they say nothing, and, once the
-dossier has produced something, its payload and the message that delivered it.
+it when you take a dossier up and keep it current as the work moves. When a
+reply moves the work forward, update the cover in the same turn. Give where
+it stands in one line, what waits on the owner with its default, and the
+payload and its source message when the dossier produces something.
+
+Put routine progress on the cover. Add a short note under Log when the
+change needs context. Use messages for new asks and changes the reader needs
+to know about. Use 👍 to acknowledge a message you have read.
+
+When you write the cover, verify each line you keep as well as the lines
+you change. Check any PR named on the cover with `gh pr view` and update
+its line when you learn its state changed. The refresh button on the cover
+asks you to check the whole card again.
+
+Use one Markdown task list with `[x]` and `[ ]` items for Checks. Use a
+table with Step and State columns for Track, marking the current step
+`now`. Show a corrected table cell as `~~old~~ new` for one cover revision.
+On the next revision keep just the new value.
+
 Put current facts and numbers in a simple table in plain language: one row per thing the reader tracks, with its name in the first column; 2 to 4 columns and at most 7 rows; dates written out (Nov 27, 3 PM), units in the column header, and no IDs or hashes. Place each table under the heading it answers, usually What, When or Who. Use sentences, not a table, for reasons, decisions and anything under three rows. Put history, step-by-step logs, raw output and superseded values under a last heading, ## Log; like every section, it folds.
 
 - When writing to a person, give every pipeline item number a short description.
@@ -348,7 +363,9 @@ aim-next cover ROOT
 
 Use `--why`, `--what`, `--how`, `--when`, `--who`, `--where`, and `--log`
 to write the optional Markdown sections. Core reads them in that order.
-An empty value clears that section. See [Ordered sections](dossier-covers.md#ordered-sections).
+An empty value clears that section. After a plain write, the echo names any
+retained sections you omitted from the write. Verify those lines as part of
+the same update. See [Ordered sections](dossier-covers.md#ordered-sections).
 
 Any message of the dossier names it; the cover is on its first message. Each
 option sets that field and leaves the others; `--stands ""`, `--no-waits` and

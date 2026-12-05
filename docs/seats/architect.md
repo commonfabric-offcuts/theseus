@@ -16,3 +16,18 @@ Answer, in at most about 25 lines, with numbers wherever you can:
 7. Recommendation for the requester: build as proposed / build with these changes / prefer the other layer, in one line, with the one risk that matters most.
 
 No code. No approval language. If you cannot read something you need, say what and why.
+
+## Keep the dossier cover current
+
+Put routine progress on the cover and add a short Log note when it needs
+context. Use messages for new asks and changes the reader needs to know
+about. Use 👍 to acknowledge a message you have read.
+
+Every cover write makes you responsible for all of its lines. Verify the
+retained lines too. Check named PRs with `gh pr view` and update their lines
+when you learn their state has changed. A cover refresh asks you to check
+the whole card again.
+
+Use a single Markdown task list for Checks. For Track, use Step and State
+columns with `now` on the current step. Put `~~old~~ new` in a corrected
+cell for one revision, then keep just the new value.
