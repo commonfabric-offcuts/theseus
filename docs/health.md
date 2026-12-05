@@ -475,10 +475,13 @@ has a null value. Browser resource measurements exclude URLs and request
 arguments.
 
 Newer reports include the time to acquire the journal lock, open or upgrade
-IndexedDB, initialize the topic editor and discover recoverable drafts in
-`waits_ms`. A missing phase never started or did not finish. The first-card
-time can precede these waits because the app draws the admitted feed while
-draft recovery is still running.
+IndexedDB, initialize the topic editor and start finding recoverable drafts in
+`waits_ms`. A missing phase never started or did not finish before the page was
+ready. The first-card time can precede these waits. An admitted topic opening
+restores this tab’s local draft before enabling editing, then checks other saved
+versions in the background. Unread navigation and the opening readiness mark
+can finish while those checks continue. Publishing new writing waits until
+the initial lookup completes.
 
 The `topic_open_timings` view returns the latest 20 opens for the reader.
 With `workspace_id`, it returns the workspace owner's opens for topics

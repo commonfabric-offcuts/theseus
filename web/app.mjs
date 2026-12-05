@@ -252,7 +252,7 @@ const reviewState = editor => {
     Array.isArray(entry.attempts) && entry.attempts.some(attempt => !attempt.detached && !attempt.receipt && attempt.publish_response?.recorded !== true &&
       !(attempt.begin_response?.recorded === true && attempt.begin_response.status === 'rejected'))));
   const recovery = editor.authorityRecovery || (editor.sendConflict ?? editor.conflict) || editor.uploadOpaque ||
-    editor.imageStorageError || editor.recoveryDiscovery || editor.cleanupError || unsettled || retained;
+    editor.imageStorageError || editor.openingRecovery || editor.recoveryDiscovery || editor.cleanupError || unsettled || retained;
   if (!recovery && editor.visibleReply && editor.context.sourceRef?.kind === 'topic' && presentationFor(editor)?.replyDraftHistory)
     return { hidden: false, text: 'Draft history', title: 'See earlier drafts for this topic', history: true };
   return { hidden: !recovery, text: 'Check recovery', title: recovery ? 'Check saved writing and connection recovery' : '' };
@@ -343,6 +343,8 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
   const writing = owner?.registry ?? registry, storage = owner?.journal ?? journal, redraw = owner?.changed ?? changed;
   const retry = () => showVersions(editor, opener, presentation, owner);
   if (!writing.isCurrent(presentation, editor)) throw Error('Open this writing before reviewing its versions.');
+  const checking = editor.openingRecovery === 'checking';
+  if (checking && !editor.authorityRecovery) return;
   const serial = beginReview(differences(editor).length ? 'Review versions' : 'Saved writing and recovery', opener), session = writing.sessionFor(editor);
   const current = () => serial === reviewSerial && review.open && writing.isCurrent(presentation);
   const action = run => () => { if (current() && writing.isCurrent(presentation, editor)) return run(); };
@@ -475,7 +477,10 @@ async function showVersions(editor, opener = $('review-versions'), presentation 
     }
     if (failure) throw failure;
   };
-  try { await appendCandidates(null); } catch (error) { if (current()) reviewStatus(error.message); }
+  // Authority review can open while the startup scan still owns pagination.
+  if (!checking) {
+    try { await appendCandidates(null); } catch (error) { if (current()) reviewStatus(error.message); }
+  }
   if (!current()) return;
   if (!recovery) {
     $('review-retry').hidden = false; $('review-retry').onclick = () => run(retry);
@@ -917,10 +922,17 @@ function stopReadTracking() {
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
 }
 function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
-async function present(presentation, timing = null, firstRecoveryListed = false) {
+async function present(presentation, timing = null) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
-  if (presentation.surface === 'inline') inline.show(presentation);
-  else {
+  if (presentation.surface === 'inline') {
+    inline.show(presentation);
+    if (presentation.editors.reply.openingRecovery) {
+      const discoveryStarted = timingCall(timing, 'span', 'recovery_discovery');
+      inlineDiscovery = recoverInlineVersions(presentation);
+      discoveryStarted?.();
+      return;
+    }
+  } else {
     // A newly opened cold source consumes a canonical slot immediately,
     // without waiting for another arrival to retire passive feed records.
     if (views?.windowOptions && views.messages.size) { views.trimWindow(); paintViews('messages'); }
@@ -952,7 +964,7 @@ async function present(presentation, timing = null, firstRecoveryListed = false)
     notePageRead();
   }
   const discoveryDone = timingCall(timing, 'span', 'recovery_discovery');
-  const discovery = Promise.all(Object.values(presentation.editors).map(editor => discover(presentation, editor, firstRecoveryListed)));
+  const discovery = Promise.all(Object.values(presentation.editors).map(editor => discover(presentation, editor)));
   if (presentation.surface === 'inline') { inlineDiscovery = discovery.finally(discoveryDone); return; }
   // data-discovered says this showing's discovery has finished: the source's
   // earlier copies were looked for, every copy found is listed, and Review is
@@ -1058,25 +1070,42 @@ function listCandidates(editor, page, continued, redraw = changed) {
   candidates.set(editor.key, known ? { items: [...known.items, ...page.items], nextCursor: page.nextCursor } : page);
   redraw(editor);
 }
-async function discover(presentation, editor, firstRecoveryListed = false) {
+// The local editor owns its draft before this runs. Listing other writers'
+// copies can wait on cleanup and the server without holding the page open.
+async function recoverInlineVersions(presentation) {
+  const editor = presentation.editors.reply, owner = registry;
+  const current = () => !owner.disposed && owner.inline === presentation && owner.sessions.get(editor.key)?.editor === editor;
+  editor.openingRecovery = 'checking';
+  changed(editor);
+  const complete = await discover(presentation, editor, current);
+  if (!current()) return;
+  editor.openingRecovery = complete ? null : 'retry';
+  keepListAnchor(() => changed(editor));
+  if (complete) owner.resumeSession(owner.sessionFor(editor));
+}
+async function discover(presentation, editor, owns = () => registry.isCurrent(presentation, editor)) {
   const discovery = editor.versionDiscovery = (editor.versionDiscovery ?? 0) + 1;
-  const current = () => editor.versionDiscovery === discovery && registry.isCurrent(presentation, editor);
+  const current = () => editor.versionDiscovery === discovery && owns();
   try {
-    // The fresh inline editor already checked and listed its first page
-    // inside the cleanup task. Continue from that page's own cursor.
-    let cursor = firstRecoveryListed ? candidates.get(editor.key).nextCursor : undefined;
+    let cursor;
     while (cursor !== null) {
-      const page = await registry.recoveryCandidates(editor, { limit: 10, ...(cursor ? { cursor } : {}) }, (page, continued) => listCandidates(editor, page, continued));
-      if (!current()) break;
+      const page = await registry.recoveryCandidates(editor, { limit: 10, cursor },
+        (page, continued) => listCandidates(editor, page, continued));
+      if (!current()) return false;
       cursor = page.nextCursor ?? null;
     }
     const conflict = editor.conflict;
     if (current() && conflict && conflict.remote === undefined && !editor.authorityRecovery) {
-      const state = validate(await api.view('editor_state', { source_ref: editor.sourceRef, topic_id: editor.context.topicId }));
+      const readOptions = editor.openingRecovery === 'checking' ? { readClass: 'background' } : undefined;
+      const state = validate(await api.view('editor_state', { source_ref: editor.sourceRef, topic_id: editor.context.topicId }, readOptions));
       registry.validateState(state, editor.sourceRef, editor.context.topicId);
       if (current() && editor.conflict === conflict) { conflict.remote = editor.context.kind === 'note' ? state.note : state.draft; changed(editor); }
     }
-  } catch (error) { if (current()) writingSurface(presentation).notice(error); }
+    return current();
+  } catch (error) {
+    if (current() && registry.isCurrent(presentation, editor)) writingSurface(presentation).notice(error);
+    return false;
+  }
 }
 // Rows a foreground read deferred were checked again: what the page lists for
 // exactly those rows is replaced, a copy that moved is added, and every other
@@ -4634,11 +4663,6 @@ async function loadToUnread() {
 // expanded as far as it, the message whole, brought into view and given the
 // focus, so it is plainly on the screen. Reading it there settles it, as any
 // card read on screen, and the count goes with it.
-async function landOnUnread() {
-  // Pressed in the phone's drawer, the drawer gets out of the way as a move would close it (rail-drawer.mjs).
-  if (shell.drawer?.isOpen()) shell.drawer.close();
-  return landUnreadMessage(views.oldestUnread);
-}
 let unreadLanding = 0, unreadLandingBusy = false;
 // Both explicit ways to read the oldest unread message earn the same view
 // and the same revision-fenced mark clear. Capture before any page loads:
@@ -4825,21 +4849,19 @@ async function checkInlineAvailability(read, current) {
   }
 }
 async function initializeInlineComposer(openingState = null, timing = null, retry = retryInline) {
-  // Only the admitted startup editor already owns this opening's recovery
-  // pass. A Retry after a refused open runs the normal presentation lookup.
-  const listOpeningPage = openingState ? (editor, page) => candidates.set(editor.key, page) : null;
-  try { await registry.initializeInline(topic, openingState, timing, listOpeningPage); }
+  try { await registry.initializeInline(topic, openingState, timing); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
   catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retry); return; }
-  // Keep the composer fenced until it has looked for recoverable writing.
-  await inlineDiscovery;
+  if (!openingState) await inlineDiscovery;
 }
 async function retryInline() {
   const p = registry.inline;
   if (!p) return initializeInlineComposer();
   if (p.availabilityChecking || p.editors.reply.authorityRecovery) return;
-  const editor = p.editors.reply, foreground = registry.cleanup.foreground();
+  const editor = p.editors.reply;
+  if (editor.openingRecovery === 'retry') return recoverInlineVersions(p);
+  const foreground = registry.cleanup.foreground();
   const current = () => !registry.disposed && registry.inline === p && registry.sessions.get(editor.key)?.editor === editor;
   try {
     await checkInlineAvailability(async (name, args) => checkedView(await foreground.read(options => api.view(name, args, options)), bootstrap.instance_id), current);
@@ -6143,9 +6165,12 @@ async function initialize() {
       send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
         authority: () => registry.runtime.current })([row], row.id) });
   }
-  // The reader can see the feed during recovery. Its outline stars are
-  // optional and must not compete with the reads that make writing safe.
-  panes.outline?.startStars(shell.handles);
+  // Keep optional stars behind the first version check, without holding
+  // readiness or the unread destination on that check.
+  run(async () => {
+    await inlineDiscovery;
+    if (!retired) panes.outline?.startStars(shell.handles);
+  });
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
   // A message's link opens its topic, or its outcome's conversation, with that
@@ -6162,6 +6187,12 @@ async function initialize() {
       return;
     }
     writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: still });
+    const landOnUnread = () => {
+      if (!still()) return;
+      // Pressing the unread count in the phone drawer closes it like any move.
+      if (shell.drawer?.isOpen()) shell.drawer.close();
+      return landUnreadMessage(views.oldestUnread, { still });
+    };
     if (atUnread) run(() => firstReading.then(landOnUnread));
     if (anchored && anchoredLand) {
       run(async () => {
