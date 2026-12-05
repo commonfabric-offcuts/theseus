@@ -199,7 +199,7 @@ export class ArchiveShelf {
     const panel = this.inPanel();
     const visible = !this.unavailable && (beside || panel);
     const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
-    const showTrash = this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
+    const showTrash = !this.pickedTag && this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
     const showDossiers = hasRows || Boolean(this.pickedTag);
     this.drawn = drawn; this.root.hidden = !(visible && (showDossiers || showTrash));
     this.head.hidden = !showDossiers;
@@ -260,7 +260,7 @@ export class ArchiveShelf {
   // so the flight down always lands where the shelf begins. The first drawing keeps Core's order.
   refresh() {
     if (!this.read || !this.started || this.gone || this.unavailable) return;
-    this.trash?.invalidate();
+    if (!this.pickedTag) this.trash?.invalidate();
     this.refreshPending = true;
     if (!this.pending && (this.beside() || this.inPanel())) queueMicrotask(() => {
       if (this.refreshPending && (this.beside() || this.inPanel())) this.readPage(true);

@@ -115,14 +115,19 @@ export class WorkspaceLinks {
     this.feedback.hidden = true;
   }
   current(handles) { return this.rail.handles === handles && handles?.readable?.() !== false; }
-  async read(handles, view = (name, args) => handles.view(name, args)) {
+  async read(handles, view = (name, args) => handles.view(name, args), tag = null) {
     const items = [], seen = new Set(), max = handles.bootstrap.limits?.workspace_links ?? 500;
+    const name = tag ? 'topic_links_by_tag' : 'workspace_links';
+    const scope = tag ? { topic_id: handles.topic.id, name: tag.name } : { workspace_id: handles.workspaceId };
+    const limit = Math.min(tag ? 24 : 100, handles.bootstrap.limits?.page_max ?? 100);
     let cursor;
     do {
-      const answer = await view('workspace_links', { workspace_id: handles.workspaceId, limit: Math.min(100, handles.bootstrap.limits?.page_max ?? 100),
-        ...(cursor === undefined ? {} : { cursor }) });
+      const answer = await view(name, { ...scope, limit, ...(cursor === undefined ? {} : { cursor }) });
       if (answer.error) throw Object.assign(Error(answer.error.message), answer.error);
-      if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace_id !== handles.workspaceId || !Array.isArray(answer.items)) throw Error('The outcome Links could not be confirmed.');
+      if (answer.instance_id !== handles.bootstrap.instance_id || answer.workspace_id !== handles.workspaceId ||
+          !Array.isArray(answer.items) || tag && (answer.topic_id !== scope.topic_id || answer.key !== tag.key ||
+            answer.items.length > limit))
+        throw Error('The outcome Links could not be confirmed.');
       for (const row of answer.items) {
         if (!row || !Number.isSafeInteger(row.seq) || row.seq <= 0 || typeof row.title !== 'string' ||
             !Number.isSafeInteger(row.revision) || row.revision < 1 || typeof row.removed !== 'boolean' || seen.has(row.seq)) throw Error('The outcome Links could not be confirmed.');
