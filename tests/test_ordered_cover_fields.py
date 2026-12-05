@@ -57,6 +57,36 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual(final["sections"][1], {"key": "what", "text": "Four beds"})
         self.assertEqual([item["key"] for item in final["sections"]], ["why", "what", "how", "when", "who"])
 
+    def test_cli_settled_patches_the_same_cover_and_preserves_markdown(self):
+        code, _, usage = self.run_cli("--help")
+        self.assertEqual(code, 2)
+        self.assertIn("--settled TEXT", usage)
+        self.committed(self.write({"stands": "Existing cover", "sections": {"log": "Checked Tuesday"}}))
+        words = "✓ Team agreed  \r\n  Keep the **north beds**.\r\n\r\nPlain authored text."
+        expected_text = words.replace("\r\n", "\n")
+        options = ("cover", self.answer, "--settled", words)
+        code, output, error = self.run_cli(*options)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("  Settled: ✓ Team agreed\n", output)
+        self.assertIn("  untouched sections: Log\n", output)
+        read = self.read()
+        self.assertEqual(read["cover_revision"], 2)
+        self.assertEqual(read["cover"]["stands"], "Existing cover")
+        self.assertEqual(read["cover"]["sections"], [
+            {"key": "settled", "text": expected_text}, {"key": "log", "text": "Checked Tuesday"},
+        ])
+        stored = self.sql("SELECT value FROM message_acts WHERE message_id=? AND kind='cover' AND revision=2",
+                          (self.root,))[0][0]
+        self.assertEqual(json.loads(stored)["sections"], {"settled": expected_text, "log": "Checked Tuesday"})
+        code, output, error = self.run_cli(*options)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("no change to the cover", output)
+        self.assertEqual(self.read(), read)
+
+        code, output, error = self.run_cli("cover", self.root, "--expected", "2", "--settled", "")
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertEqual(self.read()["cover"]["sections"], [{"key": "log", "text": "Checked Tuesday"}])
+
     def test_section_writes_respect_revision_shape_and_aggregate_length(self):
         self.committed(self.write({"sections": {"why": "Care for the beds"}}))
         before = self.read()

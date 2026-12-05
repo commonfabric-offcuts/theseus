@@ -13,7 +13,10 @@
       "blocks": [
         "table"
       ],
-      "open_wait": {"text": "Choose a review time.", "default": "Tomorrow at 10"},
+      "open_wait": {
+        "text": "Choose a review time.",
+        "default": "Tomorrow at 10"
+      },
       "shape": {
         "boxes": [
           {
@@ -40,6 +43,71 @@
       ],
       "blocks": [
         "table"
+      ],
+      "shape": null
+    },
+    {
+      "name": "pasted whitespace before Slot in the header",
+      "field": "when",
+      "markdown": [
+        "| \ufeffSlot | Work |",
+        "| --- | --- |",
+        "| Now | Review draft |"
+      ],
+      "blocks": [
+        "table"
+      ],
+      "open_wait": {
+        "text": "Choose a review time.",
+        "default": "Tomorrow at 10"
+      },
+      "shape": {
+        "boxes": [
+          {
+            "slot": "Now",
+            "text": "Review draft"
+          }
+        ],
+        "last_box": "Choose a review time.",
+        "echo": "when: strip, Now"
+      }
+    },
+    {
+      "name": "loose strip with a pasted blank separator",
+      "field": "when",
+      "markdown": [
+        "| Slot | Work | Details |",
+        "\ufeff",
+        "| Now | Review draft | Read notes |"
+      ],
+      "blocks": [
+        "table"
+      ],
+      "open_wait": {
+        "text": "Choose a review time.",
+        "default": "Tomorrow at 10"
+      },
+      "shape": {
+        "boxes": [
+          {
+            "slot": "Now",
+            "text": "Review draft · Read notes"
+          }
+        ],
+        "last_box": "Choose a review time.",
+        "echo": "when: strip, Now"
+      }
+    },
+    {
+      "name": "a control character where the strip needs a blank separator",
+      "field": "when",
+      "markdown": [
+        "| Slot | Work | Details |",
+        "\u0085",
+        "| Now | Review draft | Read notes |"
+      ],
+      "blocks": [
+        "paragraph"
       ],
       "shape": null
     }

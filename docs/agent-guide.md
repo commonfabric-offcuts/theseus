@@ -361,8 +361,8 @@ aim-next cover ROOT --payload "The second weekend" --from MESSAGE --kind answer
 aim-next cover ROOT
 ```
 
-Use `--why`, `--what`, `--how`, `--when`, `--who`, `--where`, and `--log`
-to write the optional Markdown sections. Core reads them in that order.
+Use `--why`, `--what`, `--how`, `--when`, `--who`, `--where`, `--settled`,
+and `--log` to write the optional Markdown sections. Core reads them in that order.
 An empty value clears that section. After a plain write, the echo names any
 retained sections you omitted from the write. Verify those lines as part of
 the same update. See [Ordered sections](dossier-covers.md#ordered-sections).

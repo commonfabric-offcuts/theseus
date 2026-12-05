@@ -90,6 +90,80 @@
         "table"
       ],
       "shape": null
+    },
+    {
+      "name": "decimal and exponent bar values",
+      "field": "stands",
+      "markdown": [
+        "## Signed changes {bars}",
+        "",
+        "| Label | Number |",
+        "| --- | --- |",
+        "| Loss | -.5 |",
+        "| Gain | +2e1 |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": {
+        "heading": "Signed changes",
+        "count": 2,
+        "first": {
+          "label": "Loss",
+          "number": -0.5
+        },
+        "last": {
+          "label": "Gain",
+          "number": 20
+        },
+        "echo": "signed changes: bars, 2"
+      }
+    },
+    {
+      "name": "marked table with a nonfinite value",
+      "field": "stands",
+      "markdown": [
+        "## Signed changes {bars}",
+        "",
+        "| Label | Number |",
+        "| --- | --- |",
+        "| Loss | -.5 |",
+        "| Gain | 1e999 |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": null
+    },
+    {
+      "name": "pasted whitespace in a marked numeric cell",
+      "field": "what",
+      "markdown": [
+        "## Review counts {bars}",
+        "",
+        "| Label | Number |",
+        "| --- | --- |",
+        "| Build | \ufeff2 |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": {
+        "heading": "Review counts",
+        "count": 1,
+        "first": {
+          "label": "Build",
+          "number": 2
+        },
+        "last": {
+          "label": "Build",
+          "number": 2
+        },
+        "echo": "review counts: bars, 1"
+      }
     }
   ]
 }

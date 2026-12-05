@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """The CLI's shallow readback of shapes from the returned cover."""
 
+import math
 import re
 
 
@@ -13,6 +14,13 @@ _RULE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 _QUOTE = re.compile(r"^ {0,3}>")
 _BOX = re.compile(r"^[ \t]*[─-╿]")
 _DASHES = re.compile(r":?-+:?")
+_BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
+_BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+# Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
+_TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
+                     "\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029"
+                     "\u202f\u205f\u3000\ufeff")
 
 
 def _fence_runs(line, fence):
@@ -51,21 +59,25 @@ def _fence_open(line, following):
     return opening
 
 
-def _heading_label(words):
+def _heading_labels(words):
     words = words.rstrip(" \t")
     stem = words.rstrip("#")
     if not stem or stem.endswith((" ", "\t")):
         words = stem.rstrip(" \t")
+    marker = _BAR_HEADING.search(words)
+    if marker:
+        return words, words[:marker.start()].lower()
     unfolded = words.removesuffix("{folded}")
-    return unfolded.rstrip(" \t") if unfolded.endswith((" ", "\t")) else words
+    label = unfolded.rstrip(" \t") if unfolded.endswith((" ", "\t")) else words
+    return label, None
 
 
 def _cells(line):
     """Use the page's outer and escaped pipe rules for a table row."""
-    text = line.strip().removeprefix("|")
+    text = line.strip(_TABLE_WHITESPACE).removeprefix("|")
     if text.endswith("|") and not text.endswith("\\|"):
         text = text[:-1]
-    return [cell.replace("\\|", "|").strip() for cell in re.split(r"(?<!\\)\|", text)]
+    return [cell.replace("\\|", "|").strip(_TABLE_WHITESPACE) for cell in re.split(r"(?<!\\)\|", text)]
 
 
 def _delimiter(line):
@@ -100,7 +112,7 @@ def _table_at(lines, index):
     end = index
     while end + 1 < len(lines):
         next_row = end + 1
-        if not lines[next_row].strip():
+        if not lines[next_row].strip(_TABLE_WHITESPACE):
             next_row += 1
         cells = _loose_row(lines[next_row]) if next_row < len(lines) else []
         if len(cells) != width:
@@ -117,7 +129,7 @@ def _list_continuation(line):
 
 def _sections(field, text):
     """Keep source line numbers and mask literal blocks while scanning headings."""
-    label, lines, tables = field, [], []
+    label, bar_label, lines, tables = field, None, [], []
     fence, box, block_end = None, False, 0
     in_list = False
     source = text.split("\n")
@@ -144,8 +156,9 @@ def _sections(field, text):
             continue
         head = _HEADING.match(line)
         if head:
-            yield label, lines, tables
-            label = _heading_label(head[1]) or field
+            yield label, bar_label, lines, tables
+            heading, bar_label = _heading_labels(head[1])
+            label = heading or field
             lines, tables = [], []
             in_list = False
             continue
@@ -168,7 +181,7 @@ def _sections(field, text):
         else:
             lines.append(line)
             in_list = bool(item and not _RULE.fullmatch(line)) or (in_list and _list_continuation(line))
-    yield label, lines, tables
+    yield label, bar_label, lines, tables
 
 
 def _checks(lines):
@@ -195,6 +208,14 @@ def _checks(lines):
     return f"checks, {done} of {total}" if total else None
 
 
+def _bar_table(header, rows):
+    """Match the renderer's two-cell rows with finite decimal values."""
+    return len(header) == 2 and bool(rows) and all(
+        len(row) == 2 and row[0] and _BAR_NUMBER.fullmatch(row[1]) and math.isfinite(float(row[1]))
+        for _, row in rows
+    )
+
+
 def _row_choice_count(header, rows):
     if "Do" not in header or header[0] == "Slot":
         return 0
@@ -216,13 +237,19 @@ def cover_echo(cover, viewer):
     has_now = False
     has_ask = any(wait.get("ask_id") and wait.get("actor_id") == viewer for wait in cover["waiting"])
     for field, text in fields:
-        for label, lines, tables in _sections(field, text):
+        for label, bar_label, lines, tables in _sections(field, text):
             if not tables:
                 checks = _checks(lines)
                 if checks:
                     yield f"  {label}: {checks}"
             for header, rows in tables:
-                if "Step" in header and "State" in header:
+                if bar_label and _bar_table(header, rows):
+                    yield f"  {bar_label}: bars, {len(rows)}"
+                    bar_label = None
+                elif header[0] == "Slot":
+                    slots = " · ".join(row[0] for _, row in rows if row[0])
+                    yield f"  {label}: strip" + (f", {slots}" if slots else "")
+                elif "Step" in header and "State" in header:
                     step, state = header.index("Step"), header.index("State")
                     current = next((row[step] for _, row in rows
                                     if len(row) > max(step, state) and row[state] == "now" and row[step]), "")

@@ -3,6 +3,7 @@ from __future__ import annotations
 """Cover write descriptions use the original CLI request and Core receipt."""
 
 import json
+from pathlib import Path
 from unittest import mock
 
 from aim_next import Store
@@ -105,6 +106,29 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.assertIn("  what: checks, 2 of 2\n", output)
         self.assertNotIn(": track,", output)
         self.assertIn("warning: no next step", output)
+
+    def test_strip_and_bars_echo_use_the_renderer_fixtures(self):
+        for shape in ("strip", "bars"):
+            path = Path(__file__).parent / "cover_shapes" / (shape + ".json")
+            for example in json.loads(path.read_text(encoding="utf-8"))["cases"]:
+                with self.subTest(shape=shape, case=example["name"]):
+                    root = self.post("Read the authored cover shape")
+                    text = "\n".join(example["markdown"])
+                    field = example["field"]
+                    options = ["--" + field, text]
+                    if "open_wait" in example:
+                        wait = example["open_wait"]
+                        options.extend(("--waits", wait["text"], "--default", wait["default"]))
+                    output = self.write(root, *options)
+                    echoes = [line.strip() for line in output.splitlines()
+                              if ": strip" in line or ": bars" in line]
+                    expected = example["shape"]
+                    self.assertEqual(echoes, [expected["echo"]] if expected else [])
+                    cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                    stored = cover["stands"] if field == "stands" else next(
+                        section["text"] for section in cover["sections"] if section["key"] == field
+                    )
+                    self.assertEqual(stored, text)
 
     def test_json_prints_the_same_read_and_write_receipts(self):
         root = self.post("Read the exact cover receipt")

@@ -9,7 +9,7 @@ and is fenced like any other act. Each field can be set or cleared on its own:
 - `stands`: lines of where things stand (item 769);
 - `waiting`: what waits on the outcome's owner, each with the default that holds if they say nothing;
 - `payload`: what the dossier produced, in words, optionally a link and a kind, and the message that delivered it.
-- `sections`: optional Markdown for Why, What, How, When, Who, Where and Log, shown in that order.
+- `sections`: optional Markdown for Why, What, How, When, Who, Where, Settled and Log, shown in that order.
 
 Done is never written by anyone. It is read from the owner's record whenever a cover is written or the owner gives or
 takes back a 👍 on the payload's message: their 👍 on it, or a reply of theirs to it that the cover's writer names as
@@ -26,7 +26,7 @@ from .whispers import VISIBLE
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
 FIELDS = ("stands", "waiting", "payload", "sections")
-COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "log")
+COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
 STANDS_CHARS = 32000
 WAIT_CHARS = 300
 DEFAULT_CHARS = 200
@@ -122,7 +122,7 @@ def written(args):
     if "sections" in args:
         sections = args["sections"]
         if not isinstance(sections, dict) or not sections or set(sections) - set(COVER_SECTIONS):
-            raise Refusal("INVALID_ARGUMENT", "Cover sections are Why, What, How, When, Who, Where and Log")
+            raise Refusal("INVALID_ARGUMENT", "Cover sections are Why, What, How, When, Who, Where, Settled and Log")
         fields["sections"] = {key: _section_markdown(key, text) for key, text in sections.items()}
     return fields
 
