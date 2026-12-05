@@ -54,11 +54,24 @@ try {
       if (event.target.closest('a[data-topic-id]')?.dataset.topicId === otherId)
         globalThis.openingSwitchStarted = performance.now();
     }, true);
-    const observer = new MutationObserver(records => {
-      if (records.some(record => record.attributeName === 'data-ready' && document.body.dataset.ready === 'true'))
-        globalThis.openingReady.push(performance.now());
+    // Timestamp the DOM write itself. The mutation callback can run several
+    // milliseconds later while WebKit drains other work in the current task.
+    const dataset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'dataset');
+    const instrumented = new WeakMap();
+    Object.defineProperty(HTMLElement.prototype, 'dataset', {
+      ...dataset,
+      get() {
+        const value = dataset.get.call(this);
+        if (this !== document.body) return value;
+        if (!instrumented.has(value)) instrumented.set(value, new Proxy(value, {
+          set(fields, key, next) {
+            if (key === 'ready' && next === 'true') globalThis.openingReady.push(performance.now());
+            return Reflect.set(fields, key, next);
+          },
+        }));
+        return instrumented.get(value);
+      },
     });
-    observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['data-ready'] });
   }, other.id);
 
   const waitRecord = async kind => {
