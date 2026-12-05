@@ -91,10 +91,12 @@ try {
         assert.equal(await first.getAttribute('aria-pressed'), 'true');
         if (!phone) {
           const dossier = rail.locator('button[data-open-dossier][role=treeitem]').first();
+          const selectedDossiers = rail.locator('button[data-open-dossier][aria-selected=true]');
           const menu = page.locator('.message-menu-list[role=menu]');
           const openSelectionMenu = async () => {
-            await dossier.click({ modifiers: ['Shift'] });
-            assert.equal(await dossier.getAttribute('aria-selected'), 'true');
+            await dossier.focus();
+            await page.keyboard.press('Shift+ArrowDown');
+            await selectedDossiers.nth(1).waitFor();
             await dossier.press('Shift+F10');
             await menu.waitFor();
           };

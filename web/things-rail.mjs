@@ -537,8 +537,9 @@ export class ThingsRail {
     }
     const tags = this.host.querySelector('.tag-shelf');
     if (this.drawnOnce && tags && !tags.hidden) {
-      tagFoldRows(tags.querySelector('.tag-folds'), rows);
-      tagPanelRows(tags.querySelector('.tag-switches'), rows);
+      const folds = tags.querySelector('.tag-folds');
+      if (folds) tagFoldRows(folds, rows);
+      else tagPanelRows(tags.querySelector('.tag-switches'), rows);
     }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
