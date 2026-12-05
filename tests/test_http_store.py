@@ -228,7 +228,7 @@ class SharedStoreHTTPTests(unittest.TestCase):
         root = self.committed(self.command("topic.create_and_send", "cover-send", {
             "submission_id": "cover-submission"}, {"topic_id": "t-cover"}))["result"]["message_id"]
         stands = "Discussed: cabin\nDecisions: none\nNext: choose"
-        args = {"stands": stands, "waiting": [{"text": "Choose?", "default": "wait"}],
+        args = {"nature": "Question", "stands": stands, "waiting": [{"text": "Choose?", "default": "wait"}],
                 "payload": {"text": "Cabin plan", "message_id": root, "kind": "page", "link": "https://example.test/cabin"}}
         written = self.committed(self.command("stack.cover", "cover-write", args, {"message_id": root}, {"cover_revision": 0}))
         cover = written["result"]["cover"]

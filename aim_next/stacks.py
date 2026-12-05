@@ -278,9 +278,12 @@ def current_acts(db, actor, message_ids, *, source_items=True, context=None):
                     "JOIN workspaces w ON w.id=t.workspace_id LEFT JOIN actors a ON a.id=w.owner_id WHERE t.id=?",
                     (row["topic_id"],)).fetchone()
             owner = owners[row["topic_id"]]
-            acts["cover"] = cover_values.shown(db, actor, cover_values.stored_value(row["value"]), row["actor_id"],
+            value = cover_values.stored_value(row["value"])
+            acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
+            if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
+                acts["cover_nature"] = nature
             if source_items:
                 from .ask_choice_views import cover_answers
                 answers = cover_answers(db, actor, row["message_id"])
@@ -1077,8 +1080,9 @@ class Stacks:
         result = {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                   "name": acts["name"], "name_revision": acts["name_revision"], "namer": namer, "why": why}
         if (message["id"] != root and message["author_id"] == actor and message["reply_to"]
-                and message["private_to"] is None and "birth" not in (acts["cover"] or {})
-                and self._closed(db, topic["workspace_id"]) is None and first_public_agent_reply(db, root) == message["id"]):
+                and message["private_to"] is None and self._closed(db, topic["workspace_id"]) is None
+                and first_public_agent_reply(db, root) == message["id"]
+                and "reply_id" not in (self._act_value(db, root, "cover", "") or {}).get("birth", {})):
             result["birth_it"] = {"root_id": root, "reply_id": message["id"], "name_revision": acts["name_revision"],
                                   "cover_revision": acts["cover_revision"], "can_name": namer == actor}
             if args.get("include_examples"):

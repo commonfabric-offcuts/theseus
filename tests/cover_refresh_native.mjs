@@ -24,7 +24,7 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
   const { seed, open, centre, tap, press, openReader, closeReader, card } = helpers;
   const inputFor = device => device === 'laptop' ? 'laptop' : 'phone';
   const write = async (topic, root, args, suffix, sender = 'aim-core') => {
-    const r = await control({ method: 'stack_act', kind: 'stack.cover', sender, message_id: root, args, operation_id: `${topic}-${suffix}` });
+    const r = await control({ method: 'stack_act', kind: 'stack.cover', sender, message_id: root, args: { nature: 'Question', ...args }, operation_id: `${topic}-${suffix}` });
     assert.equal(r.status, 'committed', JSON.stringify(r)); return r.result;
   };
   const read = root => view('dossier_cover', { message_id: root });

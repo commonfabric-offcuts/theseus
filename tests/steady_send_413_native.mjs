@@ -11,6 +11,8 @@ const widths = process.env.AIM_WIDTH ? [Number(process.env.AIM_WIDTH)] : [390, 1
 const baseline = process.argv.includes('--baseline');
 const previewDir = process.env.AIM_RECORD_PREVIEW_DIR;
 const fieldEditor = 'aim-lead', trailLead = 'aim-spec';
+const longNameAuthor = 'aim-ux';
+const longAuthorName = 'Alexandria Montgomery-Williams '.repeat(10).trim();
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(child);
 let facts;
@@ -67,7 +69,7 @@ async function seed(topic, withLongDossier, withRecord) {
       }));
     }
     await committed({ method: 'stack_act', sender: fieldEditor, message_id: root, operation_id: topic + '-cover',
-      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'research',
+      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'Question',
         stands: 'The field team has checked the route and updated the handout.',
         done_when: 'The route, trail markers, and printable handout agree.' } });
     await committed({ method: 'stack_act', sender: facts.actor, message_id: root, operation_id: topic + '-closed',
@@ -101,13 +103,15 @@ async function seedCoverRevisions(topic) {
   const setup = await seedRecordRetention(topic);
   const write = (key, args) => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
     message_id: setup.root, operation_id: topic + '-' + key, args });
-  const initial = await write('revisions-initial', { stands: 'The trail route is ready for review.',
+  const initial = await write('revisions-initial', { nature: 'Tracking', stands: 'The trail route is ready for review.',
+    sections: { what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Map | Ready |\n| Signs | Draft |' },
     note: 'Field team marked the last junction.' });
   const interleaved = await message(topic, 'between-cover-changes', { sender: trailLead, join: true,
     reply_to: setup.root, read: true, reply_without_quote: 'Fixture reply.',
     body: 'The revised route goes past the footbridge.\n\n' +
       'We checked the trail and wrote down the marker at each junction.\n\n'.repeat(18) });
-  const revised = await write('revisions-section', { sections: { when: 'Saturday morning' },
+  const revised = await write('revisions-section', { sections: { when: 'Saturday morning',
+    what: '| Item | State |\n| --- | --- |\n| Checklist | Added |\n| Map | Ready |\n| Map | Ready |\n| Signs | Printed |' },
     note: 'The field team chose Saturday.' });
   return { ...setup, interleaved, initial, revised, write };
 }
@@ -211,9 +215,43 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
   if (!viewReads.some(countRead)) await page.waitForResponse(response =>
     response.url().endsWith('/api/view') && countRead(response.request().postDataJSON()));
   await frames(page);
+  let closedArrival;
+  if (!baseline) {
+    const preview = control.locator('.stack-record-preview');
+    await preview.getByText('The new handout is ready for the field team.').waitFor();
+    assert.match(await preview.locator('time').textContent(), /\d+:\d{2}/);
+    await control.scrollIntoViewIfNeeded();
+    const closedBefore = await box(control);
+    closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: longNameAuthor, join: true,
+      reply_without_quote: 'Fixture reply to the whole note.', body: 'The new trail map reached the field team.' });
+    await preview.getByText('The new trail map reached the field team.').waitFor();
+    const longAuthor = await preview.evaluate(row => {
+      const author = row.querySelector('.folded-author');
+      const words = row.querySelector('.folded-words');
+      const style = getComputedStyle(author);
+      return {
+        name: author.textContent,
+        clipped: author.scrollWidth > author.clientWidth && style.overflowX === 'hidden' && style.textOverflow === 'ellipsis',
+        separated: author.getBoundingClientRect().right < words.getBoundingClientRect().left,
+        readable: words.clientWidth >= 70,
+      };
+    });
+    assert.equal(longAuthor.name, longAuthorName);
+    assert.equal(longAuthor.clipped && longAuthor.separated && longAuthor.readable, true, JSON.stringify(longAuthor));
+    await frames(page);
+    const closedAfter = await box(control);
+    exact(closedBefore.top, closedAfter.top, 'arrival leaves the closed Record at the same reading position');
+    assert.equal(closedBefore.height, closedAfter.height);
+    assert.equal(await preview.getAttribute('data-unread'), 'true');
+    await snapshot('long-author');
+  }
   const readsAt = viewReads.length;
   await press(control);
   assert.equal(await control.getAttribute('aria-expanded'), 'true');
+  if (closedArrival) {
+    assert.equal(await control.locator('.stack-record-preview').isVisible(), false);
+    assert.equal(await card(page, closedArrival.message_id).evaluate(node => node === document.activeElement), true);
+  }
   const first = card(page, root).locator('.stack-record-row');
   assert.match(await first.locator('time').textContent(), /\d+:\d{2}/);
   assert.match(await first.locator('.folded-words').textContent(), /^Riverside trail field guide/);
@@ -283,7 +321,8 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
     assert.ok(earlierCursors.length <= 2);
   }
   const ids = await section.locator(':scope > .stack-replies > [data-id]:visible').evaluateAll(nodes => nodes.map(node => node.dataset.id));
-  assert.deepEqual(ids, [...replies.map(reply => reply.message_id), latest.message_id, update.message_id]);
+  assert.deepEqual(ids, [...replies.map(reply => reply.message_id), latest.message_id,
+    ...(closedArrival ? [closedArrival.message_id] : []), update.message_id]);
   assert.equal(viewReads.filter(read => read.name === 'topic_messages' && read.args.dossier_id === root).length, earlierCursors.length);
   assert.equal(earlierCursors.length, 2);
   await press(control);
@@ -303,6 +342,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
   const reading = card(page, interleaved.message_id), width = page.viewportSize().width;
   const press = locator => width === 390 ? locator.tap() : locator.click();
   const historyReads = () => viewReads.filter(read => read.name === 'dossier_cover_revisions');
+  const detailReads = () => viewReads.filter(read => read.name === 'dossier_cover_revision');
   const gate = deferred(), requested = deferred(), staleGate = deferred(), staleReady = deferred();
   let delay = true, capHistory = false, delayStale = false;
   await page.route('**/api/view', async route => {
@@ -359,6 +399,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
       ['Field team marked the last junction.', 'The field team chose Saturday.']);
     assert.match(await revisionLines.last().textContent(), /When/);
     assert.deepEqual(historyReads().map(read => read.args), [{ message_id: root }]);
+    assert.equal(detailReads().length, 0, 'opening the Record only reads the revision list');
 
     const live = await message(topic, 'cover-history-live-reply', { reply_to: root,
       reply_without_quote: 'Fixture reply.', body: 'The new route notes arrived.' });
@@ -368,7 +409,46 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     exact(afterHistory.top, afterArrival.top, 'a reply arriving after cover history preserves reading position');
     assert.equal(historyReads().length, 1);
 
-    await write('revisions-correction', { note: 'Corrected the junction label.' });
+    const change = revisionLines.last();
+    const summary = change.getByRole('button');
+    if (width === 390) await press(summary);
+    else await summary.press('Enter');
+    assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+    const detail = change.locator('.stack-cover-revision-detail');
+    await detail.getByText('Saturday morning').waitFor();
+    assert.deepEqual(detailReads().map(read => read.args), [{ message_id: root, revision: revised.cover_revision }]);
+    assert.deepEqual(await detail.locator('del tbody > tr').allTextContents(), ['SignsDraft']);
+    assert.equal(await detail.getByText('Draft', { exact: true }).evaluate(node =>
+      getComputedStyle(node).textDecorationLine), 'line-through');
+    assert.deepEqual(await detail.locator('.stack-cover-change-current tbody > tr').allTextContents(),
+      ['ChecklistAdded', 'SignsPrinted']);
+    assert.equal(await detail.locator('thead').count(), 2);
+    const columns = selector => detail.locator(selector + ' thead th').evaluateAll(cells =>
+      cells.map(cell => {
+        const { left, width } = cell.getBoundingClientRect();
+        return { left, width };
+      }));
+    assert.deepEqual(await columns('del'), await columns('.stack-cover-change-current'));
+    if (previewDir) {
+      const engine = page.context().browser().browserType().name();
+      for (const theme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await change.screenshot({ path: join(previewDir, `revision-detail-${engine}-${width}-${theme}.png`),
+          animations: 'disabled' });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    if (width === 390) await press(summary);
+    else await summary.press('Enter');
+    await detail.waitFor({ state: 'hidden' });
+    await press(summary);
+    await detail.getByText('Saturday morning').waitFor();
+    assert.equal(detailReads().length, 1, 'reopening retains the fetched detail for this Record visit');
+    await press(summary);
+
+    await write('revisions-correction', { note: 'Corrected the junction label.', sections: {
+      what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Map | Ready |\n| Signs | Printed |',
+    } });
     await press(control);
     assert.equal(await revisionLines.count(), 0);
     assert.equal(historyReads().length, 1);
@@ -377,6 +457,13 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     await revisionLines.last().getByText('Corrected the junction label.').waitFor();
     assert.equal(historyReads().length, 2);
     assert.equal(await revisionLines.count(), 2);
+    const removedChange = revisionLines.last();
+    await press(removedChange.getByRole('button'));
+    const removedDetail = removedChange.locator('.stack-cover-revision-detail');
+    await removedDetail.getByText('Checklist').waitFor();
+    assert.deepEqual(await removedDetail.locator('del tbody > tr').allTextContents(), ['ChecklistAdded']);
+    assert.equal(await removedDetail.locator('.stack-cover-change-current').count(), 0);
+    await press(removedChange.getByRole('button'));
     const more = section.getByRole('button', { name: 'Show earlier cover changes' });
     if (width === 390) await press(more);
     else await more.press('Enter');
@@ -432,7 +519,7 @@ async function recordRetentionCase(page, topic, { root, older, latest }) {
   assert.ok(beforeCover.top < height && beforeCover.bottom > 0);
   assert.ok((await box(newest)).top >= height, 'the newest reply is below the screen');
   await committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent, message_id: root,
-    operation_id: topic + '-first-cover', args: { stands: 'The field team has checked the route.' } });
+    operation_id: topic + '-first-cover', args: { nature: 'Tracking', stands: 'The field team has checked the route.' } });
   await recordButton.waitFor({ state: 'visible' });
   assert.equal(await recordButton.getAttribute('aria-expanded'), 'false');
   await frames(page);
@@ -674,6 +761,7 @@ async function rootCase(page, explicit) {
 
 try {
   facts = await control({ method: 'ready' });
+  if (!baseline) await control({ method: 'actor_name', actor_id: longNameAuthor, name: longAuthorName });
   if (previewDir) {
     await mkdir(previewDir, { recursive: true });
     await control({ method: 'actor_name', actor_id: fieldEditor, name: 'Field editor' });

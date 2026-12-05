@@ -69,6 +69,32 @@ test('989 payload then wait fallbacks keep their precedence and payload pill', t
   assert.equal(f.words().textContent, 'Something waits on **Casey**', 'generated actor labels keep their literal names');
 });
 
+test('collapsed Reader summarizes legacy birth records without repeating the raw kind', t => {
+  const f = fixture(t);
+  for (const [nature, label] of [
+    ['Other', null],
+    ['Needs someone to check the chart.', null],
+    ['Feature', 'Build'],
+    ['Research', 'Question'],
+  ]) {
+    f.state.cover.birth = { nature };
+    f.draw();
+    assert.equal(f.words().textContent, 'View cover');
+    assert.equal(f.line.querySelector('.cover-label')?.textContent ?? null, label);
+
+    f.state.cover.waiting = [{ text: 'Confirm the chart', actor_id: 'reader' }];
+    f.draw();
+    assert.equal(f.words().textContent, 'Something waits on you');
+
+    f.state.cover.waiting = [];
+    f.state.cover.birth.done_when = 'Check the **chart** and [record the result](https://example.test/)';
+    f.draw();
+    assert.equal(f.words().textContent, 'Check the chart and record the result');
+    assert.equal(f.line.querySelectorAll('a').length, 0);
+    assert.equal(f.state.cover.birth.nature, nature);
+  }
+});
+
 test('989 repaint follows revision while keeping opened sheet, changing root closes it', t => {
   const f = fixture(t, '**First**'); f.draw(); const before = f.words(); f.host.open = true;
   f.draw(); assert.equal(f.words(), before); assert.equal(f.host.open, true);

@@ -62,7 +62,7 @@ class WaitCase(fixtures.ReaderCase):
         root = self.opening['id']
         explicit = {'text': 'Unrelated decision', 'default': 'Keep waiting'}
         revision = self.store.view('owner', 'dossier_cover', {'message_id': root})['cover_revision']
-        self.committed(self.command('stack.cover', {'waiting': [explicit]}, target={'message_id': root}, expected={'cover_revision': revision}, actor='agent-a'))
+        self.committed(self.command('stack.cover', {'nature': 'Decision', 'waiting': [explicit]}, target={'message_id': root}, expected={'cover_revision': revision}, actor='agent-a'))
         first = self.ask(asked=['owner'], reply_to=root)
         # 932 supersedes an identical addressee set; keep this separate question live.
         second = self.ask(asked=['owner', 'agent-b'], reply_to=root)

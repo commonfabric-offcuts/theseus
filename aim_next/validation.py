@@ -291,6 +291,7 @@ VIEWS = {
     "stack_positions": {"topic_id", "message_ids", "position_format"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
     "open_ask_replies": {"topic_id"},
     "dossier_trash": {"topic_id", "cursor", "limit", "message_ids"},

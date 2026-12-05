@@ -129,6 +129,7 @@ class ImportCase(ReaderCase):
     def test_imported_live_source_updates_the_wait_count(self):
         root = self.opening["id"]
         self.committed(self.command("stack.cover", {
+            "nature": "Tracking",
             "waiting": [{"text": "Waits on item:5.", "default": "Keep the current plan"}],
         }, {"message_id": root}, {"cover_revision": 0}, actor="agent-a"))
 
