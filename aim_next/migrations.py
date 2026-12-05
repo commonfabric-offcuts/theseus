@@ -90,6 +90,7 @@ from .hosted_seats import (SEAT_SCHEMA, SEAT_DOWN, SEAT_OCCUPIED, END_SCHEMA, EN
 
 # Ordered steps between adjacent stored versions: the upgrade, the step back,
 # and a query that is true while the step back would drop someone's records.
+# Disposable Dev lookahead pilot exercises the guarded migration path.
 STEPS = (
     ("8", "9", OPENING_SCHEMA, ("DROP TABLE openings",),
      "SELECT EXISTS (SELECT 1 FROM openings)"),
