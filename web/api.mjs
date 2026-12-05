@@ -107,6 +107,7 @@ const stayed = async () => { while (away) await away.back; };
 // The attempts out now under each signal, each with when it began: what a
 // Deadline gives up on when it passes.
 const out = new WeakMap();
+const deadlineSignals = new WeakSet();
 
 // The server refused this page's session, as a restarted server does, before
 // Core read the request.
@@ -203,6 +204,7 @@ export const notAnswering = () => new AttemptError('Theseus is not answering yet
 export class Deadline {
   constructor(ms, words, code = undefined) {
     this.at = Date.now() + ms; this.words = words; this.code = code; this.controller = new AbortController();
+    deadlineSignals.add(this.signal);
   }
   get signal() { return this.controller.signal; }
   get passed() { return Date.now() >= this.at; }
@@ -288,6 +290,10 @@ function foregroundRead(job, signal) {
 }
 
 const BUSY_BACKOFF_MS = [250, 750, 1500];
+function orderedViewArgs(_key, value) {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(name => [name, value[name]])) : value;
+}
 function busyPause(ms, signal) {
   return new Promise((resolve, reject) => {
     const cancelled = () => {
@@ -320,6 +326,7 @@ export class Api {
     this.formatRead = 0;
     this.peopleCheck = null;
     this.peopleCheckVersion = 0;
+    this.viewsInFlight = new Map();
     // Told when the server refused this Api's session, as a restarted server
     // does: the page renews its session then (app.mjs).
     this.refused = () => {};
@@ -470,18 +477,74 @@ export class Api {
   }
   command(envelope, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing, { current: options?.whileBusy });
+    this.invalidateViews();
+    return this.retryBusy(() => this.request('/api/command', saved, options), options?.signal, options?.timing,
+      { current: options?.whileBusy }).finally(() => this.invalidateViews());
   }
+  // Readers already waiting may finish. A new reader must not join a view
+  // sent before a write or before the page heard about a relevant commit.
+  invalidateViews() { this.viewsInFlight.clear(); }
+
   view(name, args = {}, options) {
-    if (name !== 'topic_messages' && name !== 'stack_positions') return this.request('/api/view', { name, args }, options);
-    const query = this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
+    const positions = name === 'topic_messages' || name === 'stack_positions';
+    const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;
-    return this.request('/api/view', { name, args: query }, options).then(expandPositions);
+    const { signal, timing, whileBusy, readClass } = options ?? {};
+    const data = { name, args: query };
+    // Keep individual timing, busy ownership and Deadline's contact tracking.
+    const read = timing || whileBusy || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+      ? this.request('/api/view', data, options)
+      : this.shareView(data, readClass, signal);
+    return positions ? read.then(expandPositions) : read;
+  }
+
+  shareView(data, readClass, signal) {
+    const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
+    let flight = this.viewsInFlight.get(key);
+    if (!flight) {
+      const controller = new AbortController();
+      const forget = () => { if (this.viewsInFlight.get(key) === next) this.viewsInFlight.delete(key); };
+      const next = { controller, forget, readers: 0, settled: false };
+      next.answer = this.request('/api/view', data, { readClass, signal: controller.signal }).finally(() => {
+        next.settled = true;
+        forget();
+      });
+      this.viewsInFlight.set(key, next);
+      flight = next;
+    }
+    flight.readers++;
+    return new Promise((resolve, reject) => {
+      let waiting = true;
+      const finish = () => {
+        if (!waiting) return false;
+        waiting = false;
+        signal?.removeEventListener('abort', abort);
+        if (--flight.readers === 0 && !flight.settled) {
+          flight.forget();
+          flight.controller.abort();
+        }
+        return true;
+      };
+      const abort = () => {
+        if (waiting && flight.readers === 1 && !flight.settled) {
+          // The last reader gets the transport's normal cancellation result,
+          // including an AttemptError for an interrupted response body.
+          flight.forget();
+          flight.controller.abort(signal.reason);
+        } else if (finish()) reject(signal.reason);
+      };
+      signal?.addEventListener('abort', abort, { once: true });
+      flight.answer.then(answer => {
+        if (finish()) resolve(flight.readers ? structuredClone(answer) : answer);
+      }, error => { if (finish()) reject(error); });
+    });
   }
 
   upload(envelope, blob, options) {
     const saved = JSON.parse(JSON.stringify(envelope));
-    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal, options?.timing, { current: options?.whileBusy });
+    this.invalidateViews();
+    return this.retryBusy(() => attempted(this, () => this.sendUpload(saved, blob, options), options?.signal), options?.signal,
+      options?.timing, { current: options?.whileBusy }).finally(() => this.invalidateViews());
   }
 
   async retryBusy(send, signal, timing, { current, read = false } = {}) {

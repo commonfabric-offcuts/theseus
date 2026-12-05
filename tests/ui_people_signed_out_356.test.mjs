@@ -416,7 +416,7 @@ test('private reads already queued for the foreground lane give their slots to c
     if (sent.length <= 4) return new Promise(resolve => first.push(resolve));
     return new Response('{"ok":true}');
   });
-  const reads = Array.from({ length: 8 }, () => api.view('topic', {}));
+  const reads = Array.from({ length: 8 }, (_, id) => api.view('topic', { topic_id: `t-${id}` }));
   await new Promise(setImmediate);
   assert.deepEqual(sent, Array(4).fill('before'));
   api.peopleChecking = true;

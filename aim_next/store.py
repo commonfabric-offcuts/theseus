@@ -603,7 +603,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             if act is not None:
                 delegation.record(db, act, op_id)
             # What is red may have changed with this act (health.py); the last step before the commit.
-            self._health_commit(db, now)
+            reading = None
+            if (kind == "topic.read_through" and receipt["status"] == "committed"
+                    and writer is None and identity["kind"] == "human"):
+                # This command's visible domain effect is acknowledging the
+                # signed-in reader's deliveries. Health notices still count
+                # as content changes in the same commit.
+                reading = actor, result["acknowledged"]
+            self._health_commit(db, now, read_through=reading)
             db.commit()
             hold.released()
             return receipt
@@ -766,7 +773,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                        [(actor, message_id, number) for message_id, number in grows])
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
-        self._health_commit(db, now)
+        self._health_commit(db, now, exposure_only=True)
         db.commit()
         hold.released()
         hold.publish(self.path, 'read_exposure')

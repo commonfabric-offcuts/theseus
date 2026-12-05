@@ -12,12 +12,21 @@ export function liveOffered(bootstrap) {
   return live?.version === 2 && live.path === '/api/live' && live.protocol === PROTOCOL;
 }
 
+export function refreshesContent(event) {
+  return event.kind === 'commit' ? event.contentChanged !== false : event.state === 'live' && !event.initial;
+}
+
+export function refreshesReading(event) {
+  return event.kind === 'commit' && event.readingChanged === true;
+}
+
 export class Live {
-  constructor({ token, socket = (url, protocols) => new WebSocket(url, protocols), origin = globalThis.location?.origin,
+  constructor({ token, initialSeq = null, socket = (url, protocols) => new WebSocket(url, protocols), origin = globalThis.location?.origin,
     timers: clock = timers, random = Math.random, now = () => Date.now() }) {
-    Object.assign(this, { token, socket, origin, timers: clock, random, now });
+    Object.assign(this, { token, initialSeq, socket, origin, timers: clock, random, now });
     this.listeners = new Set();
     this.connected = false; this.seq = null; this.state = 'idle';
+    this.browserVersions = null;
     this.failures = 0; this.timer = null; this.current = null; this.stopped = false; this.opened = 0;
   }
   // listener({ kind: 'commit', seq, health }) on each new number, and
@@ -28,6 +37,10 @@ export class Live {
   // listener({ kind: 'refused' }) when a socket ends before its first number.
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(event) { for (const listener of [...this.listeners]) listener(event); }
+  contentCurrentAt(seq) {
+    return this.connected && Number.isSafeInteger(seq) && seq <= this.seq &&
+      (this.browserVersions?.content ?? this.seq) <= seq;
+  }
   setState(state, detail = {}) {
     this.connected = state === 'live';
     if (state !== this.state) { this.state = state; this.emit({ kind: 'state', state, ...detail }); }
@@ -72,6 +85,22 @@ export class Live {
         const said = message.health === undefined ? { seq: message.seq } : { seq: message.seq, health: message.health };
         if (typeof message.outcomes === 'string' && message.outcomes.length <= 64) {
           this.outcomes = message.outcomes; said.outcomes = message.outcomes;
+        }
+        const next = message.browser_versions;
+        const first = this.seq === null;
+        const through = first ? this.initialSeq : this.seq;
+        const known = Number.isSafeInteger(through) && through <= message.seq;
+        if (next && [next.content, next.reading].every(value => Number.isSafeInteger(value) && value >= 0 && value <= message.seq)) {
+          const previous = this.browserVersions;
+          said.initial = first;
+          // The bootstrap sample predates the page views. A legacy frame
+          // already asked them to refresh. Neither covers a later change.
+          said.contentChanged = previous ? next.content !== previous.content : !known || next.content > through;
+          said.readingChanged = previous ? next.reading !== previous.reading : known && next.reading > through;
+          this.browserVersions = next;
+        } else {
+          this.browserVersions = null;
+          if (first && through === message.seq) Object.assign(said, { initial: true, contentChanged: false });
         }
         this.setState('live', said);
         if (message.seq !== this.seq) { this.seq = message.seq; this.emit({ kind: 'commit', ...said }); }

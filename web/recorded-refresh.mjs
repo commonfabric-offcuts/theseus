@@ -39,29 +39,45 @@ export function recordedInvalidation(windows) {
 }
 
 export class RecordedActionChanges {
-  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, binding = () => bootstrap }) {
-    Object.assign(this, { bootstrap, readView: read, current, shown, binding });
+  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap }) {
+    Object.assign(this, { bootstrap, readView: read, current, shown, hasConversation, binding });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'topic', id: topicId }, { kind: 'actor', id: bootstrap.actor }];
     this.enabled = supportsAdmission(bootstrap); this.cursors = null; this.bindingKey = null;
+    this.opening = true; this.openingChanged = false;
   }
   // A returned stream with a changed commit goes through a fresh baseline
   // and full views. Quiet repeated state notices do not start a new producer.
-  observe(event) { if (event.state === 'live') this.cursors = null; }
+  observe(event) {
+    if (event.state === 'live') this.cursors = null;
+    if (this.opening && event.kind === 'commit' && event.contentChanged !== false) this.openingChanged = true;
+  }
   identity() { return JSON.stringify(bindingOf(this.binding())); }
   async read(scope, cursor = null) {
     const binding = this.binding();
     return scopedChangesPage(await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }), binding, scope, cursor);
   }
-  async baseline() {
+  async baseline(checkpoints = {}) {
     if (!this.enabled) return false;
-    const identity = this.identity(), pages = await Promise.all(this.scopes.map(scope => this.read(scope)));
+    const identity = this.identity();
+    const cursors = await Promise.all(this.scopes.map(async scope =>
+      checkpoints[scope.kind] ?? (await this.read(scope)).checkpoint));
     if (!this.current() || identity !== this.identity()) return false;
-    this.cursors = pages.map(page => structuredClone(page.checkpoint));
+    this.cursors = cursors.map(cursor => structuredClone(cursor));
     this.bindingKey = identity;
+    this.opening = false;
     return true;
+  }
+  reading() {
+    const dirty = new Set(['topics', 'unread', 'tagRows']);
+    if (this.hasConversation()) dirty.add('conversation');
+    return dirty;
   }
   async next() {
     if (!this.enabled) return { dirty: null, accept() {} };
+    if (this.openingChanged) {
+      this.openingChanged = false;
+      return { dirty: null, accept() {} };
+    }
     if (this.bindingKey !== this.identity()) this.cursors = null;
     if (!this.cursors) { await this.baseline(); return { dirty: null, accept() {} }; }
     const identity = this.identity();
@@ -88,9 +104,9 @@ export class RecordedActionChanges {
   }
 }
 
-export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, binding, owners }) {
-  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, binding });
-  const before = changes.baseline().catch(() => false);
+export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints }) {
+  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding });
+  const before = changes.baseline(checkpoints).catch(() => false);
   const reload = follow(async dirty => {
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
@@ -101,7 +117,7 @@ export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId,
         ? owners.participants(!dirty || selected.has('seatPeople')) : owners[name]()));
     }
     return current() && results.every(value => value !== false);
-  }, changes, before);
+  }, changes, before, false, !checkpoints);
   // Only local recorded notifications default to scoped. followCommits still
   // owns its full manual/visibility refresh and socket retry/coalescing path.
   return (all = false) => reload(all);

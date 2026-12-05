@@ -1,8 +1,8 @@
 import { checkedView, scopedChangesPage, supportsAdmission } from './freshness.mjs';
 import { topicLinkNeedsLookup } from './topic-link-route.mjs';
 
-export function openingTopic(route) {
-  return route?.kind === 'topic' && !topicLinkNeedsLookup(route) &&
+export function openingTopic(route, confirmedTopicId = null) {
+  return route?.kind === 'topic' && !topicLinkNeedsLookup(route, confirmedTopicId) &&
     Object.keys(route).every(key => ['kind', 'id', 'at'].includes(key)) ? route.id : null;
 }
 

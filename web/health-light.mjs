@@ -1,3 +1,5 @@
+import { refreshesContent } from './live.mjs';
+
 // The Health link that heads every page (docs/health.md): quiet while Core
 // says nothing is red, and lit, in words and the alert colour, while Core says
 // something is, by the same rule the Health page reads.
@@ -77,7 +79,7 @@ export class HealthLight {
     const behind = !this.best || this.best.seq < this.known;
     //1135 shares this read on commits/reconnects, even when the feed already
     // supplies the red keys. No second poller or parallel health read.
-    const shared = this.observe && (event?.kind === 'commit' || event?.state === 'live');
+    const shared = this.observe && event && refreshesContent(event);
     if (this.feed() === 'live' && (behind || shared) && !(this.running && this.asking >= this.known)) return this.load();
     return null;
   }

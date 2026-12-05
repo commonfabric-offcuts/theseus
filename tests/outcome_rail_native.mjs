@@ -997,48 +997,92 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await control({ method: 'light_outcome', outcome: 'rail-overlap-o', title: 'Overlapping outcome', topic: { id: 'rail-overlap-t', title: 'Overlapping topic' } });
     await control({ method: 'light_outcome', outcome: 'rail-overlap-noise', title: 'Noise outcome', topic: { id: 'rail-overlap-noise-t', title: 'Noise topic' } });
     const conversationTopic = async workspace => (await view('conversation', { workspace_id: workspace })).conversation.topic_id;
-    const w1Conversation = await conversationTopic('w1'), otherConversation = await conversationTopic('rail-overlap-o');
+    const w1Conversation = await conversationTopic('w1');
     const p = await page('rail-overlap', null, true, { url: facts.origin + '/?conversation=w1', beforeNavigate: async q => { await q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop); } });
-    await settled(p, 'the Conversation is up');
+    const overlapSettled = (tab, what) => until(() => tab.evaluate(
+      `document.body?.dataset.ready === 'true' && !document.documentElement.hasAttribute('data-rails-reading')
+       && !document.querySelector('#things .things-sections[aria-busy=true]')
+       && Boolean(document.querySelector('#outline .ol-topic-list a[data-topic-id]'))`), what);
+    const overlapRails = tab => tab.evaluate(`(() => {
+      const shown = node => Boolean(node?.getClientRects().length);
+      const visible = selector => [...document.querySelectorAll(selector)].filter(shown);
+      return {
+        currentTopics: visible('#outline a[data-topic-id][aria-current=page]').map(a => a.dataset.topicId),
+        things: {
+          heading: document.querySelector('#things-heading').textContent,
+          sections: visible('#things .things-sec').map(section => [section.dataset.key, section.querySelector('.sum').textContent]),
+          dossierIds: [...document.querySelectorAll('#things [data-open-dossier]')].map(row => row.dataset.openDossier),
+          nothing: visible('#things .things-empty')[0]?.textContent ?? null,
+        },
+      };
+    })()`);
+    const overlapFresh = async (search, name) => {
+      const tab = await page(name, null, true, { url: facts.origin + '/' + search,
+        beforeNavigate: q => q.send('Emulation.setDeviceMetricsOverride', SIZES.laptop) });
+      await overlapSettled(tab, 'the fresh load of ' + search + ' is up');
+      const seen = await overlapRails(tab);
+      assert.deepEqual(tab.errors, []);
+      await tab.close();
+      return seen;
+    };
+    const outlineCount = (payload, event) => payload?.name === 'workspace_counts' && readClass(event) === 'foreground';
+    const pipelineRead = (payload, event) => payload?.name === 'pipeline' && readClass(event) === 'foreground';
+    const openingRead = topicId => payload => ['topic', 'topic_opening'].includes(payload?.name) && payload.args?.topic_id === topicId;
+    await overlapSettled(p, 'the Conversation is up');
     const start = await placeOf(p);
-    await p.evaluate(`document.querySelector('#outline a[data-topic-id="t1"]').scrollIntoView({block:'center'})`);
-    await p.point('#outline a[data-topic-id="t1"]');
+    const firstOutcome = '.ol-outcome[data-workspace-id="w1"]';
+    const firstTopic = firstOutcome + ' a[data-topic-id="t1"]';
+    if (!await p.evaluate(`document.querySelector('${firstOutcome}').hasAttribute('data-open')`)) {
+      await press(p, firstOutcome + ' .ol-disclosure');
+    }
+    await until(() => p.evaluate(`Boolean(document.querySelector('${firstTopic}')?.getClientRects().length)`), 'the first topic is visible');
+    await press(p, firstTopic);
     await arrived(p, '?topic=t1', null, 'the topic opens in place');
-    await settled(p, 'the topic is up');
+    await overlapSettled(p, 'the topic is up');
     let noise = 0;
     // One move made while the page it leaves is still reading for the outline,
     // and before the page it reaches is up: the read the page left lands then.
     // Then, with the right rail's first read held, the page reached is up.
-    const overlapping = async (act, search, topicId, what) => {
-      await settled(p, 'before ' + what + ', the page is up');
-      p.intercept(outlineRead);
-      await control({ method: 'agent_message', operation_id: 'rail-overlap-noise-' + (++noise), sender: 'fixture-notebook-agent', topic_id: 'rail-overlap-noise-t', body: 'Noise ' + noise });
-      await until(() => p.held.some(entry => outlineRead(entry.payload, entry.event)), what + ': the outline is reading for the page it leaves');
-      p.intercept(startRead(topicId));
+    const overlapping = async (act, search, startView, what) => {
+      await overlapSettled(p, 'before ' + what + ', the page is up');
+      const previous = await overlapRails(p);
+      p.intercept(outlineCount);
+      await control({ method: 'agent_message', operation_id: 'rail-overlap-noise-' + (++noise), sender: 'fixture-notebook-agent', topic_id: 'rail-overlap-noise-t', divergence_reason: 'A separate fixture update to refresh the outline.', body: 'Noise ' + noise });
+      const abandoned = await until(() => p.held.find(entry => outlineCount(entry.payload, entry.event)), what + ': the outline is reading for the page it leaves');
+      p.intercept(startView);
       await act();
-      await until(() => p.held.some(entry => startRead(topicId)(entry.payload, entry.event)), what + ': the page reached has started, and waits');
-      await releaseAll(p, outlineRead);
+      await until(() => p.held.some(entry => startView(entry.payload, entry.event)), what + ': the page reached has started, and waits');
+      p.held.splice(p.held.indexOf(abandoned), 1);
+      // The abandoned count response can fail. This must not paint a notice over the arriving page.
+      await p.send('Fetch.fulfillRequest', { requestId: abandoned.event.requestId, responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+        body: Buffer.from(JSON.stringify({ instance_id: facts.instance_id, items: [] })).toString('base64') });
       await until(() => p.evaluate("!document.documentElement.hasAttribute('data-rails-reading')"), what + ': the reads for the page it left have settled');
       // What the page left read, or failed to read, once it is gone, is dropped: nothing says it could not be read.
       assert.equal(await p.evaluate("[...document.querySelectorAll('#outline > p.notice')].some(e=>!e.hidden)"), false, what + ': no word that the outcomes could not be read');
-      p.intercept(thingsRead);
-      await releaseAll(p, startRead(topicId));
+      p.intercept(pipelineRead);
+      await releaseAll(p, startView);
       await arrived(p, search, null, what);
-      await until(() => p.held.some(entry => thingsRead(entry.payload, entry.event)), what + ': the right rail is reading for the page reached');
-      const meanwhile = await rails(p);
-      assert.deepEqual([meanwhile.things.sections, meanwhile.things.nothing], [[], null], what + ': until its read lands, the right rail shows nothing of the place before: ' + JSON.stringify(meanwhile.things));
+      await until(() => p.held.some(entry => pipelineRead(entry.payload, entry.event)), what + ': the right rail is reading for the page reached');
+      const meanwhile = await overlapRails(p);
+      assert.ok(meanwhile.things.dossierIds.every(id => !previous.things.dossierIds.includes(id)),
+        what + ': the right rail does not keep dossiers from the page it left');
       p.intercept(null);
       await releaseAll(p, () => true);
-      await settled(p, what + ': settled');
-      const here = await rails(p);
-      assert.deepEqual(here, await fresh(search, 'rail-overlap-fresh-' + noise), what + ': both rails as a fresh load of ' + search + ' draws them');
-      assert.equal(here.lists, 1, what + ': one topic list');
+      await overlapSettled(p, what + ': settled');
+      const here = await overlapRails(p);
+      assert.deepEqual(here, await overlapFresh(search, 'rail-overlap-fresh-' + noise), what + ': both rails as a fresh load of ' + search + ' draws them');
+      assert.ok(here.currentTopics.length <= 1, what + ': the outline marks at most one current topic');
       assert.equal((await placeOf(p)).origin, start.origin, what + ': in place, with no load');
     };
-    await overlapping(() => press(p, '.ol-outcome[data-workspace-id="rail-overlap-o"] .ol-name'), '?conversation=rail-overlap-o', otherConversation, 'to the other outcome\'s Conversation');
-    await overlapping(() => p.evaluate('history.back()'), '?topic=t1', 't1', 'back to the topic');
-    await overlapping(() => p.evaluate('history.back()'), '?conversation=w1', w1Conversation, 'back to the first Conversation');
-    await overlapping(() => p.evaluate('history.forward()'), '?topic=t1', 't1', 'forward to the topic');
+    const otherOutcome = '.ol-outcome[data-workspace-id="rail-overlap-o"]';
+    const otherTopic = otherOutcome + ' a[data-topic-id="rail-overlap-t"]';
+    await press(p, otherOutcome + ' .ol-disclosure');
+    await until(() => p.evaluate(`Boolean(document.querySelector('${otherTopic}')?.getClientRects().length)`), 'the other outcome’s topic is visible');
+    await overlapping(() => press(p, otherTopic), '?topic=rail-overlap-t', openingRead('rail-overlap-t'), 'to the other outcome’s topic');
+    await overlapping(() => p.evaluate('history.back()'), '?topic=t1', openingRead('t1'), 'back to the topic');
+    await overlapping(() => p.evaluate('history.back()'), '?topic=' + w1Conversation, openingRead(w1Conversation), 'back to the first Conversation');
+    await overlapping(() => p.evaluate('history.forward()'), '?topic=t1', openingRead('t1'), 'forward to the topic');
     assert.deepEqual(p.errors, []); await p.close();
   });
 

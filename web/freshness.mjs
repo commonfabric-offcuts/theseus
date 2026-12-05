@@ -150,7 +150,7 @@ export class Freshness {
     if (this.enabled && this.visible && !this.stopped && !this.disposed) this.timer = this.timers.setTimeout(() => { this.timer = null; this.request(); }, delay);
   }
   start() { if (this.visible) return this.request(); }
-  setVisible(visible) { this.visible = visible; this.clearTimer(); if (!visible) this.interrupt(); else return this.request(); }
+  setVisible(visible, options) { this.visible = visible; this.clearTimer(); if (!visible) this.interrupt(); else return this.request(options); }
   interrupt() { ++this.epoch; }
   dispose() { this.disposed = true; this.interrupt(); this.clearTimer(); }
   bindingMatches() { return sameBinding(bindingOf(this.bootstrap), bindingOf(this.binding())); }
@@ -236,11 +236,11 @@ export class Freshness {
     if (!this.current(epoch)) throw Object.assign(Error('Freshness read was superseded.'), { code: 'CLEANUP_DEFERRED' });
     return checkedView(answer, this.bootstrap.instance_id);
   }
-  request({ refresh = false, retry = false } = {}) {
+  request({ refresh = false, retry = false, changes = true } = {}) {
     if (!this.enabled || !this.visible || this.disposed || this.stopped && !retry) return Promise.resolve();
     if (retry) { this.stopped = false; this.failures = 0; }
     if (refresh) for (const { key, version } of this.refreshKeys()) this.invalidate(key, version, true);
-    this.requested = true; this.clearTimer();
+    this.requested ||= changes; this.clearTimer();
     if (!this.running) {
       this.running = this.drain().finally(() => { this.running = null; this.schedule(this.delay ?? 500); });
     }

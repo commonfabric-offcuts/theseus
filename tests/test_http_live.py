@@ -159,7 +159,13 @@ class LiveStreamTests(unittest.TestCase):
             light = json.loads(db.execute("SELECT value FROM metadata WHERE key='health_light'").fetchone()[0])
             outcomes = db.execute("SELECT value FROM metadata WHERE key='outcome_list:test-human'").fetchone()
         self.assertEqual(light["seq"], seq, "Core keeps what is red with every commit")
-        return {"seq": seq, "outcomes": outcomes[0] if outcomes else '0', "health": {"red": light["red"], "seq": seq}}
+        message = {"seq": seq, "outcomes": outcomes[0] if outcomes else '0', "health": {"red": light["red"], "seq": seq}}
+        if "browser_content" in light:
+            # These tests write content and runner state. Both invalidate it,
+            # and neither changes this person's reading state.
+            self.assertEqual(light["browser_content"], seq)
+            message["browser_versions"] = {"content": seq, "reading": 0}
+        return message
 
     def bootstrap(self):
         connection = http.client.HTTPConnection(*self.server.server_address, timeout=5)
@@ -465,7 +471,11 @@ class LiveStreamTests(unittest.TestCase):
         self.assertEqual(self.line(client), self.message(start + 1))
 
     def test_bootstrap_offers_live_only_when_the_instance_has_it(self):
-        self.assertEqual(self.bootstrap()["transport"]["live"], {"version": 2, "path": "/api/live", "protocol": "theseus-live.v1"})
+        live = self.bootstrap()["transport"]["live"]
+        seq = live.pop("seq", None)
+        if seq is not None:
+            self.assertEqual(seq, self.seq())
+        self.assertEqual(live, {"version": 2, "path": "/api/live", "protocol": "theseus-live.v1"})
         self.stop()
         self.start(live=False)
         self.assertNotIn("live", self.bootstrap().get("transport", {}))

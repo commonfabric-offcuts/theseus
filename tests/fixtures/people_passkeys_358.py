@@ -56,7 +56,7 @@ def open_passkey_topic(store, pin):
     return topic, message
 
 
-def measured_modules(packed, source):
+def measured_modules(packed, source, trace_topic_reads=False):
     module = 'startup-app.mjs' if 'startup-app.mjs' in packed else 'api.mjs'
     code = packed[module] if module in packed else source[module]
     points = {
@@ -66,6 +66,11 @@ def measured_modules(packed, source):
             b"let attempted = false;\n  for (let delay = 350; current(); delay = Math.min(delay * 2, 5000)) {\n"
             b"    if (attempted) globalThis.topicOpeningProbe?.retries.push('read');\n    attempted = true;",
     }
+    if trace_topic_reads:
+        view = b'view(name, args = {}, options) {'
+        points[view] = view + b"""
+      globalThis.topicViewCallers?.push({ name, args, caller: new Error().stack });
+"""
     for before, after in points.items():
         if code.count(before) != 1:
             raise ValueError('The retry probe needs the current app retry loops')
@@ -73,7 +78,7 @@ def measured_modules(packed, source):
     return {**packed, module: code}
 
 
-def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False, outline_return=False, people_admin=False, no_live=False):
+def fixture(temporary, helper, *, measure_topics=False, production_seed=None, return_check=False, outline_return=False, people_admin=False, no_live=False, trace_topic_reads=False):
     root = Path(temporary).resolve()
     ledger = None
     if production_seed:
@@ -106,7 +111,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
     live = (path, (root / 'control' / 'authority.json',)) if not no_live and (measure_topics or return_check or people_admin) else None
     original_startup = server.web_build._startup_modules
     def startup_with_retry_probe(web_root, source):
-        return measured_modules(original_startup(web_root, source), source)
+        return measured_modules(original_startup(web_root, source), source, trace_topic_reads)
 
     with patch.object(server.web_build, '_startup_modules', startup_with_retry_probe) if measure_topics else nullcontext():
         local = server.create_server(lambda: store, store.instance_id, viewer if measure_topics else 'owner',
@@ -159,7 +164,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
 
     def return_session(person, device='return-check', age_ms=0):
         # Start with a signed-in fixture account so WebKit and Chrome exercise the same HTTP session checks.
-        assert person in ('alice', 'bob') or people_admin and person == 'owner'
+        assert person in ('alice', 'bob') or people_admin and person == 'owner' or trace_topic_reads and person == viewer
         ident, secret = passkey_setup.encoded(token_bytes(18)), token_bytes(32)
         key = f'{person}-{device}'.encode()
         now = int(time() * 1000)
@@ -175,7 +180,7 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
     def control(request):
         nonlocal listener, thread
         operation = request['operation']
-        if (return_check or people_admin) and operation == 'return_session':
+        if (return_check or people_admin or trace_topic_reads) and operation == 'return_session':
             return return_session(request['person'], request.get('device', 'return-check'),
                                   request.get('age_ms', 0) if people_admin else 0)
         if people_admin and operation == 'session_activity':
@@ -196,6 +201,14 @@ def fixture(temporary, helper, *, measure_topics=False, production_seed=None, re
                 'kind': 'message.post', 'target': {'topic_id': topic}, 'expected': {'authority': pin},
                 'args': {'body': 'Written during confirmation.', 'divergence_reason': 'A new subject while the tab is returning.'},
             })['status']
+        if trace_topic_reads and operation == 'trace_post':
+            assert any(request['topic'] == facts['id'] for facts in topics.values())
+            return store.command('owner', {
+                'v': 1, 'instance_id': store.instance_id, 'operation_id': 'trace-post-' + request['id'],
+                'kind': 'message.post', 'target': {'topic_id': request['topic']}, 'expected': {'authority': pin},
+                'args': {'body': request['body'], 'reply_to': request.get('parent'),
+                         'divergence_reason': request.get('reason')},
+            })
         if operation == 'issue':
             return store.make_passkey_setup_link(request['person'], 'owner', origin)['setup_url']
         if operation == 'expire':
@@ -323,4 +336,5 @@ if __name__ == '__main__':
         fixture(temporary, helper, measure_topics='--measure-topics' in sys.argv or outline_return,
                 return_check='--return-check' in sys.argv or outline_return, outline_return=outline_return,
                 people_admin='--people-admin' in sys.argv, no_live='--no-live' in sys.argv,
+                trace_topic_reads='--trace-topic-reads' in sys.argv,
                 production_seed=os.environ.get('AIM_TOPIC_OPENING_SEED') if '--measure-topics' in sys.argv else None)

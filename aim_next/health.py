@@ -723,7 +723,7 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True):
+    def _health_commit(self, db, now, always=True, *, exposure_only=False, read_through=None):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -748,9 +748,12 @@ class Health:
             every = self._health_reds(db, now, routes)
         red, due = sorted(every), self._health_due(db, now, every)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
+        previous = {}
         try:
-            light_changed = json.loads(kept[LIGHT_KEY])["red"] != red
+            previous = json.loads(kept[LIGHT_KEY])
+            light_changed = previous["red"] != red
         except (KeyError, ValueError, TypeError):
+            previous = {}
             light_changed = True
         due_changed = kept.get(DUE_KEY) != (None if due is None else str(due))
         # While every commit ends here, light_changed never decides alone (a mutant dropping it
@@ -762,8 +765,21 @@ class Health:
             return False
         self._advance_commit_seq(db)
         seq = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
+        # Keep the last content change with its classified commit, so the
+        # stream retains it across exposures and coalesced frames. An older
+        # writer without that stamp may have changed content at its commit.
+        content = seq
+        if not posted and (exposure_only or read_through is not None):
+            content = previous.get("browser_content") if previous.get("seq") == seq - 1 else None
+            if type(content) is not int or not 0 <= content < seq:
+                content = seq - 1
+        if read_through is not None:
+            actor, acknowledged = read_through
+            if acknowledged:
+                db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                           ("browser_read_seq:" + actor, str(seq)))
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq}, separators=(",", ":"))))
+                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq, "browser_content": content}, separators=(",", ":"))))
         if due is None:
             db.execute("DELETE FROM metadata WHERE key=?", (DUE_KEY,))
         else:

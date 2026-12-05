@@ -47,7 +47,7 @@ import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
 import { readFailure } from './freshness.mjs';
-import { reloader } from './live.mjs';
+import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from './pane-keys.mjs';
 import { book, scopeOf, arrangeItems, moved, movedWords, orderOf } from './outline-order.mjs';
@@ -251,11 +251,11 @@ export class OutlineRail {
   begin(feed) {
     this.menus.reset();
     this.host.hidden = !feed;
+    this.dossiers.begin();
+    this.notebookStars.begin();
     this.run += 1; this.handles = null;
     this.resumeOutline = null;
     this.warmOutlineScopes = null;
-    this.dossiers.begin();
-    this.notebookStars.begin();
     this.unlisten?.(); this.unlisten = null;
     this.colorUnlisten?.(); this.colorUnlisten = null;
     for (const outcome of this.outcomes.values()) outcome.rail?.invalidate();
@@ -292,7 +292,8 @@ export class OutlineRail {
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current,
-      read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(), outcomesKey: this.outcomesKey });
+      read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
+      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint });
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
@@ -355,6 +356,7 @@ export class OutlineRail {
       if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
       this.sidebarChanges.observe(event);
       if (this.doc.visibilityState !== 'visible' || handles.outcomeChanges) return;
+      if (!refreshesContent(event) && !refreshesReading(event)) return;
       if (!this.sidebarChanges.enabled) {
         // Older servers lack scoped changes. Preserve their immediate load
         // and opaque-key list caching, including folded-outcome counts.
