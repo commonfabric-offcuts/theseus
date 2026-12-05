@@ -65,7 +65,7 @@ for (const [stands, heading, rawExcerpt] of [
     const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
     const title=words.children[0],body=words.querySelector('.cover-stands-body');
     const first=title.querySelector('strong')?.children[0] ?? title.children[0];
-    const last=body.children[0];
+    const last=body.children.at(-1);
     assert.equal(title.text,heading);
     assert.equal(body.text.trimStart(),'The release is next.');
     const start=sourcePosition(first,first.data.indexOf('passed'));

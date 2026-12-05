@@ -92,6 +92,16 @@ try {
         assert.equal(collapsed.size, '13.5px');
         assert.equal(collapsed.clamp, '3');
         assert.ok(Math.abs(collapsed.height - collapsed.line * 3) < 2);
+        const firstLine = await prose.evaluate(node => {
+          const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+          let text;
+          while ((text = walker.nextNode()) && !text.data.includes('The afternoon')) {}
+          const range = document.createRange();
+          range.setStart(text, text.data.indexOf('The afternoon'));
+          range.setEnd(text, text.data.indexOf('The afternoon') + 'The'.length);
+          return range.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        });
+        assert.ok(firstLine >= 0 && firstLine < collapsed.line / 2, `body starts on line one: ${firstLine}`);
         assert.equal(await title.evaluate(node => getComputedStyle(node).webkitLineClamp), '2');
         await cover.screenshot({ path: join(output, label + '-' + name + '.png') });
         for (let repeat = 0; repeat < 2; repeat++) {

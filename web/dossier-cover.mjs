@@ -447,7 +447,16 @@ function plainStands(doc, words, text, first, readerWait, quote, literal) {
   const body = (start, end) => {
     if (start === end) return null;
     const node = element(doc, 'span', 'cover-stands-body');
-    node.append(literal(doc, text.slice(start, end), start));
+    const fragment = text.slice(start, end);
+    const separator = /^\s+/.exec(fragment)?.[0] ?? '';
+    if (/[\r\n]/.test(separator)) {
+      // The new block supplies the line break. Keep the authored separator
+      // in the source map without spending a visible line of the body on it.
+      const gap = element(doc, 'span');
+      gap.hidden = true;
+      gap.append(literal(doc, separator, start));
+      node.append(gap, literal(doc, fragment.slice(separator.length), start + separator.length));
+    } else node.append(literal(doc, fragment, start));
     words.append(node);
     return node;
   };
