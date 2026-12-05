@@ -60,12 +60,21 @@ function app({loaded=false, readerOpen=false}={}) {
   vm.runInContext(between('function landOn(id,','// A message a link on the page names'),context);
   vm.runInContext(between('async function openDestination(', '// Why the page stayed,'),context);
   return {scope,calls,card,views,doc,presentation,open:route=>context.openDestination(route,'fixture'),
-    initial:async route=>{
+    initial:async (route, { beforeRecovery = () => {} } = {})=>{
       scope.route=route;scope.topicId=route.id;scope.location={hash:''};scope.shell.rename=()=>{};
       // Observe the actual startup branch, including asynchronous work queued by run().
       const queued=[];scope.run=job=>{const promise=Promise.resolve().then(job);queued.push(promise);return promise;};
-      const arrival=between('    if (anchored && anchoredLand) {', '    if (pageAnchor) run');
-      await vm.runInContext('(async()=>{'+between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')")+arrival+'})()',context);
+      Object.assign(scope, { beforeRecovery, noteRead: () => {}, inline: { field: null }, writeTopicOnArrival: () => {} });
+      const anchors = between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')");
+      const notice = between('  const linkedFeed = openingPeopleLink', '  if (dossierPaging) admitDossierPage');
+      const arrival = between('  finishWritingArrival = () => {', '  if (!holdCardReplyRestores) finishWritingArrival();');
+      await vm.runInContext(`(async () => {
+        const arrivalNavigation = landingSerial;
+        let finishWritingArrival;
+        ${anchors}${notice}${arrival}
+        beforeRecovery(() => { landingSerial++; });
+        finishWritingArrival();
+      })()`, context);
       await Promise.all(queued);
     }};
 }
@@ -184,6 +193,20 @@ for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-
   const f=app();const route={kind:'topic',id:'t',message:'root'};
   await (initial?f.initial(route):f.open(route));
   assert.equal(f.scope.reader.dialog.open,true);assert.equal(f.calls.filter(c=>c[0]==='openSource').length,1);
+});
+
+test('446 a superseded linked message clears its opening notice when writing recovers', async () => {
+  const f = app();
+  f.scope.bootstrap.person = true;
+  await f.initial({ kind: 'topic', id: 't', message: 'root' }, {
+    beforeRecovery: chooseNewDestination => {
+      assert.equal(f.doc.byId('messages').dataset.openingLink, 'true');
+      chooseNewDestination();
+    },
+  });
+  assert.equal(f.calls.some(call => call[0] === 'openSource'), false);
+  assert.equal(f.doc.byId('messages').dataset.openingLink, undefined);
+  assert.equal(f.doc.byId('linked-message-opening').hidden, true);
 });
 
 test('780 existing same-topic Reader keeps exact source and writing with no extra open or close',async()=>{
