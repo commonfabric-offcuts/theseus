@@ -1136,7 +1136,7 @@ export function composeFormattedWords(host, text, revision, parts) {
       }
       for (const child of at.childNodes) shift(child);
     };
-    shift(node);
+    if (delta) shift(node);
     SOURCE.set(node, { start, end });
     PART_OFFSETS.set(node, { offset, first: node.firstChild, last: node.lastChild, text: drawnText(node), revision });
   }
