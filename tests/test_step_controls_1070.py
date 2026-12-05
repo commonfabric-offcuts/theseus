@@ -115,19 +115,20 @@ class StepControlsCase(unittest.TestCase):
         (combined / 'provenance.json').write_text(json.dumps(provenance))
         return folder, run
 
-    def collect(self, folders, omit_combined=()):
+    def collect(self, folders, omit_combined=(), displaced_heads=None):
+        displaced_heads = displaced_heads or {}
         origin = self.root / 'origin.git'
         self.git('clone', '--quiet', '--bare', '--no-local', str(self.repo), str(origin))
         self.git('remote', 'add', 'origin', str(origin))
         history = self.root / 'history'
         producer = self.root / 'producer.json'
         producer.write_text(json.dumps({'producer': {'created_at': '2026-11-22T06:00:00Z', 'run_id': '99'},
-                                       'merge': self.merge}))
+                                       'merge': dict(self.merge, first_parent=self.sha)}))
         refusals = self.root / 'refusals'
         refusals.write_text('')
         runs, artifacts, archives = [], {}, {}
         for run_id, folder in enumerate(folders, 1):
-            runs.append({'id': run_id, 'run_attempt': 1, 'head_sha': self.sha, 'head_branch': 'release/live73',
+            runs.append({'id': run_id, 'run_attempt': 1, 'head_sha': displaced_heads.get(run_id, self.sha), 'head_branch': 'release/live73',
                          'event': 'push', 'status': 'completed', 'conclusion': 'cancelled' if run_id in omit_combined else 'failure', 'workflow_id': 123,
                          'path': '.github/workflows/checks.yml', 'head_repository': {'full_name': 'org/repo'},
                          'created_at': '2026-11-22T05:%02d:00Z' % (59 - run_id), 'html_url': 'run/%d' % run_id})
@@ -193,6 +194,20 @@ class StepControlsCase(unittest.TestCase):
         self.assertEqual(records[-1]['steps'], ['native-reader', 'python-units'])
         self.assertTrue(CONTROLLER.compare_failures([known[0]], known)['passed'])
         print(json.dumps({'step_runs': manifest['step_runs'], 'native_failure_controls': [r['run_id'] for r in known]}))
+
+    def test_displaced_push_is_named_and_cannot_take_a_control_slot(self):
+        displaced = self.git('-c', 'user.name=fixture', '-c', 'user.email=fixture@invalid',
+                             'commit-tree', self.tree, '-m', 'displaced push').strip()
+        self.git('branch', 'displaced', displaced)
+        folders = [self.bundle(i)[0] for i in range(1, 5)]
+        path = self.collect(folders, displaced_heads={1: displaced})
+        manifest = json.loads(path.read_text())
+        self.assertEqual(manifest['step_runs'], {name: [2, 3, 4] for name in self.required})
+        self.assertEqual(manifest['browser_window_runs'], {'native-reader': [2, 3, 4]})
+        self.assertEqual([(row['id'], row['why']) for row in manifest['dropped']],
+                         [(1, "push is outside the tested parent's history")])
+        self.assertFalse((path.parent / 'known/1').exists())
+        self.assertEqual([row['id'] for row in self.known(path)[1]], [2, 3, 4])
 
     def test_candidate_with_the_same_cancelled_bundle_still_refuses(self):
         folder, run = self.bundle(1, ('python-units',))

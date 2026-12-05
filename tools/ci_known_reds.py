@@ -420,50 +420,234 @@ def replay_evidence(step, out, traffic):
     require(step.get('counts') == recalculated['counts'] and step.get('series') == recalculated['series'],
             'wake-replay: counts or series differ from evidence')
 
+# The hosted macOS 26 ARM64 image lacks the installed verifier, native runtime and the
+# retained auditor fixture. Keep their explicit skips in the result. Other
+# identities, reasons and runner profiles still owe executed outcomes.
+APPROVED_HOSTED_PYTHON_SKIPS = {
+    "'Requires the reviewed native Codex runtime'": frozenset((
+        'test_actual_sandbox_denies_credentials_but_cli_and_readonly_store_work (test_hosted_read_boundary_662.HostedReadBoundary662Case)',
+        'test_authority_anchor_outside_profile_and_database_folders_is_denied (test_hosted_read_boundary_662.NativeAuthorityLayout662Case)',
+        'test_legacy_queue_home_in_the_same_runner_is_denied_natively (test_hosted_read_boundary_662.NativeAuthorityLayout662Case)',
+        'test_native_app_server_selects_the_host_profile_without_a_model_turn (test_hosted_read_boundary_662.NativeAuthorityLayout662Case)',
+        'test_native_app_server_without_proxy_is_refused_before_any_model_turn (test_hosted_read_boundary_662.NativeAuthorityLayout662Case)',
+        'test_peer_homes_and_runtime_home_are_denied_outside_instances (test_hosted_read_boundary_662.HostedReadBoundary662Case)',
+        'test_raw_store_is_denied_and_authorized_core_read_remains_available (test_hosted_read_boundary_662.HostedReadBoundary662Case)',
+    )),
+    "'Set THESEUS_TEST_CODEX_EXECUTABLE to the reviewed native Codex executable'": frozenset((
+        'test_native_fresh_turn_keeps_trusted_prompt_and_preview_in_distinct_roles (test_codex_fresh_prompt_299.FreshPromptProof)',
+    )),
+    "'explicit frozen auditor fixture root required'": frozenset((
+        'test_actual45_replay_without_aggregate (test_tools_source_readers_8715.FrozenReaders)',
+        'test_actual45_two_failures_exact_audit_bytes (test_tools_source_readers_8715.FrozenReaders)',
+        'test_actual46_two_failures_exact_audit_bytes (test_tools_source_readers_8715.FrozenReaders)',
+        'test_actual52_step_red_reconciliation_both_trains (test_tools_source_readers_8715.FrozenReaders)',
+        'test_each_required_replay_file_missing_or_rewritten_refuses (test_tools_source_readers_8715.FrozenReaders)',
+        'test_genuine_old_green_units_and_node_red (test_tools_source_readers_8715.FrozenReaders)',
+        'test_genuine_unit_inventory_count_and_status_damage_refuses (test_tools_source_readers_8715.FrozenReaders)',
+        'test_original_unit_zip_bytes_both_trains (test_tools_source_readers_8715.FrozenReaders)',
+        'test_original_zip_replay_bytes_and_no_aggregate (test_tools_source_readers_8715.FrozenReaders)',
+        'test_other_step_generic_log_still_required (test_tools_source_readers_8715.FrozenReaders)',
+        'test_replay_actor_count_exit_and_missing_record_guards (test_tools_source_readers_8715.FrozenReaders)',
+        'test_synthetic_three_candidates_each_record_and_log_required (test_tools_source_readers_8715.FrozenReaders)',
+    )),
+    "'requires the installed Mac verifier environment'": frozenset((
+        'test_assertion_requires_the_stored_credential_es256_key_and_valid_signature (test_passkey_ceremonies_345.PasskeyCeremonyCase)',
+        'test_both_ceremonies_require_the_exact_challenge_origin_rp_and_flags (test_passkey_ceremonies_345.PasskeyCeremonyCase)',
+        'test_malformed_inputs_fail_closed (test_passkey_ceremonies_345.PasskeyCeremonyCase)',
+        'test_options_offer_only_es256_and_require_uv_for_both_ceremonies (test_passkey_ceremonies_345.PasskeyCeremonyCase)',
+        'test_probe_uses_the_actual_hashed_environment (test_passkey_helper_344.PasskeyHelperCase)',
+        'test_real_verifier_signs_in_with_a_discoverable_passkey_enrolled_in_setup (test_passkey_sign_in_347.PasskeySignInCase)',
+        'test_registration_requires_the_expected_attestation_and_es256_key (test_passkey_ceremonies_345.PasskeyCeremonyCase)',
+        'test_transaction_accepts_a_real_passkey_verifier_result_for_the_issued_challenge (test_passkey_setup_346.PasskeySetupCase)',
+        'test_valid_none_attestation_and_valid_signed_assertions_return_verified_facts (test_passkey_ceremonies_345.PasskeyCeremonyCase)',
+    )),
+    "'requires the pinned Mac passkey verifier'": frozenset((
+        'test_backup_from_before_revocation_cannot_revive_a_session_or_passkey (test_people_cutover_359.PeopleCutoverCase)',
+    )),
+}
+
+
+PYTHON_IDENTITY = r'[A-Za-z_]\w* \([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\)'
+PYTHON_HEAD = re.compile(r'^(' + PYTHON_IDENTITY + r')(?:\s+\.\.\.\s*(.*))?$')
+PYTHON_JOINED = re.compile(r'(?<= \.\.\. )(?=' + PYTHON_IDENTITY + r' \.\.\. )')
+PYTHON_OUTCOME = re.compile(r'(?:^|[^A-Za-z0-9_])(ok|skipped .+|expected failure|unexpected success|FAIL|ERROR)$')
+PYTHON_REPORT = re.compile(r'^={70}\n(FAIL|ERROR): (' + PYTHON_IDENTITY + r')(?: \((.*)\))?\n-{70}$', re.M)
+PYTHON_END = re.compile(r'^(?:OK|FAILED)(?: \([^\n]*\))?$', re.M)
+PYTHON_TIMING_ROW = re.compile(r'([0-9]+\.[0-9]{3})s (' + PYTHON_IDENTITY + r')')
+PYTHON_READ_DIAGNOSTIC = re.compile(
+    r'757 (?:read-cost VM instructions: before=\d+ after=\d+; \d+ unrelated items \+ \d+ releases'
+    r'|real publication:\d+ prior messages,\d+ readers,source projections=\d+,SQL VM instructions=\d+)')
+# unittest discovers imported TestCase classes as well as their definitions.
+# A repeated identity must be assigned through both of these source files.
+PYTHON_IMPORTED_CASES = {
+    'test_topic_images.TopicImagesCase': ('test_topic_images', 'test_file_tags_253'),
+    'test_http_tailnet.TailnetHTTPTests': ('test_http_tailnet', 'test_people_http_352'),
+    'test_store.StoreCase': ('test_store', 'test_people_http_352'),
+    'test_pipeline_stages.StagesCase': ('test_pipeline_stages', 'test_piece_topics_632'),
+    'test_build_topics.BuildTopicsCase': ('test_build_topics', 'test_piece_topics_632'),
+    'test_agent_reply_passages.ReplyPassageCase': ('test_agent_reply_passages', 'test_no_quote_glyph_1025'),
+}
+
+
+def python_test_class(name):
+    return name.partition(' (')[2].removesuffix(')')
+
+
+def assigned_python_copies(name, partitions):
+    files = {'tests/' + module + '.py' for module in PYTHON_IMPORTED_CASES.get(python_test_class(name), ())}
+    return Counter(index for index, shard in partitions.items() for file in files if file in shard['files'])
+
+
+def python_subtest_key(name, case):
+    if name == ('test_real_trusted_parent_cli_argv_and_present_missing_role_settings '
+                '(test_destination_seats.SeatCase)'):
+        # Each of these two cases uses a fresh fixture directory. Preserve
+        # the A/B case and full path, ignoring only the generated suffix.
+        case = re.sub(r'^(root="/[^"]*/\.1332 [AB] [^"]+-)[a-z0-9_]{8}"$', r'\1<random>"', case)
+    return hashlib.sha256(case.encode()).hexdigest()
+
+
+def python_unit_records(text):
+    """Separate parent test executions from unittest's failed subtest details."""
+    parents, subtests = [], []
+    details, repeats = {}, Counter()
+    for report in PYTHON_REPORT.finditer(text):
+        status, name, case = report.groups()
+        if case is None:
+            require(name not in details, 'python-units: duplicate failure report')
+            details[name] = status
+        else:
+            phase = python_subtest_key(name, case)
+            repeats[name, phase, status] += 1
+            occurrence = repeats[name, phase, status]
+            subtests.append(({'name': name, 'phase': f'{status}:{phase}:{occurrence}'}, status))
+
+    # A traceback diff can contain text that resembles a verbose test line.
+    # Only the prelude contains execution records.
+    prelude = re.split(r'^(?:={70}|Ran \d+ tests? in )', text, maxsplit=1, flags=re.M)[0]
+    subtest_parents = {row['name'] for row, _ in subtests}
+    pending = None
+
+    def finish_unresolved(name, joined=False):
+        status = details.get(name)
+        if status is None and name in subtest_parents:
+            status = 'subtest-failure'
+        if status is None and joined:
+            # Some tests capture stderr across unittest's success marker.
+            # The next declaration can then share the same physical line.
+            # Require the complete parent and exception totals before using
+            # this record.
+            status = 'joined-without-status'
+        require(status is not None, 'python-units: check outcome missing for ' + name)
+        parents.append(({'name': name}, status))
+
+    for line in prelude.splitlines():
+        declarations = PYTHON_JOINED.split(line) if PYTHON_HEAD.fullmatch(line) else [line]
+        for index, declaration in enumerate(declarations):
+            head = PYTHON_HEAD.fullmatch(declaration)
+            rest = declaration.strip()
+            if head:
+                if pending:
+                    finish_unresolved(pending, joined=index > 0)
+                pending, rest = head[1], head[2] or ''
+            # stdout can meet unittest's stderr in the same line, including }ok.
+            status = PYTHON_OUTCOME.search(rest)
+            if pending and status:
+                parents.append(({'name': pending}, status[1]))
+                pending = None
+    if pending:
+        finish_unresolved(pending)
+
+    by_name = {row['name']: status for row, status in parents}
+    require(all(by_name.get(name) == status for name, status in details.items())
+            and all(by_name.get(name) in {'FAIL', 'ERROR', 'subtest-failure'} for name in subtest_parents),
+            'python-units: unbound failure report')
+    return parents, subtests
+
+
 def unit_records(text, node=False):
     """Executed check identities and outcomes from verbose unittest or Node TAP.
 
     TAP includes nested checks: a child's identity includes its named parents,
     not its runner-assigned number. No test code is imported to discover a plan.
     """
-    rows, pending, parents = [], None, {}
+    if not node:
+        return python_unit_records(text)[0]
+    rows, parents = [], {}
     for line in text.splitlines():
-        if node:
-            start = re.match(r'^( *)# Subtest: (.+)$', line)
-            if start:
-                indent = len(start[1])
-                parents = {n: name for n, name in parents.items() if n < indent}
-                parents[indent] = start[2]
-                continue
-            done = re.match(r'^( *)(ok|not ok) \d+ - (.+)$', line)
-            if not done:
-                continue
-            indent, status, name = len(done[1]), done[2], done[3]
-            directive = re.search(r'\s+#\s+(SKIP|TODO)(?:\s.*)?$', name, re.I)
-            if directive:
-                name, status = name[:directive.start()], directive[1].lower()
-            require(parents.get(indent) == name, 'node-units: missing or mismatched Subtest identity')
-            ancestry = [parents[n] for n in sorted(parents) if n < indent]
-            rows.append(({'name': name, 'phase': json.dumps(ancestry) if ancestry else None}, status))
-            parents = {n: value for n, value in parents.items() if n < indent}
-        else:
-            if line.startswith(('FAILED (', 'OK (')):
-                continue
-            head = re.match(r'^(\S+ \([^)]+\))(?:\s+\.\.\.\s*(.*))?$', line)
-            rest = line.strip()
-            if head:
-                require(pending is None, 'python-units: check outcome missing')
-                pending, rest = head[1], head[2] or ''
-            # unittest writes its result on stderr; a test's stdout may end
-            # without a newline, leaving e.g. a JSON object immediately }ok.
-            status = re.search(r'(?:^|[^A-Za-z0-9_])(ok|skipped .+|expected failure|unexpected success|FAIL|ERROR)$', rest)
-            if pending and status:
-                rows.append(({'name': pending}, status[1]))
-                pending = None
-    require(pending is None, 'python-units: final check outcome missing')
+        start = re.match(r'^( *)# Subtest: (.+)$', line)
+        if start:
+            indent = len(start[1])
+            parents = {n: name for n, name in parents.items() if n < indent}
+            parents[indent] = start[2]
+            continue
+        done = re.match(r'^( *)(ok|not ok) \d+ - (.+)$', line)
+        if not done:
+            continue
+        indent, status, name = len(done[1]), done[2], done[3]
+        directive = re.search(r'\s+#\s+(SKIP|TODO)(?:\s.*)?$', name, re.I)
+        if directive:
+            name, status = name[:directive.start()], directive[1].lower()
+        require(parents.get(indent) == name, 'node-units: missing or mismatched Subtest identity')
+        ancestry = [parents[n] for n in sorted(parents) if n < indent]
+        rows.append(({'name': name, 'phase': json.dumps(ancestry) if ancestry else None}, status))
+        parents = {n: value for n, value in parents.items() if n < indent}
     return rows
 
-def unit_results(step, out, allow_empty=False):
+
+def python_unit_tail(tail, tests, shard, allow_timing):
+    """Verify the producer footer and complete, recognized buffered diagnostics."""
+    lines = tail.splitlines()
+    wall = None
+    if lines and allow_timing:
+        wall = re.fullmatch(r'Wall time: ([0-9]+\.[0-9]{3})s', lines[0])
+    if wall:
+        require(len(lines) > 1 and lines[1] == 'Slowest 25 tests:', 'python-units: incomplete timing footer')
+        tail = '\n'.join(lines[2:]).strip()
+    rows = []
+    receipt = None
+    while tail:
+        line, _, remaining = tail.partition('\n')
+        timing_row = PYTHON_TIMING_ROW.fullmatch(line)
+        if wall and timing_row and receipt is None:
+            rows.append(timing_row.groups())
+        elif allow_timing and PYTHON_READ_DIAGNOSTIC.fullmatch(line):
+            pass
+        else:
+            prefix = 'UNREAD1294_DIAGNOSTIC '
+            unread_diagnostic = allow_timing and tail.startswith(prefix)
+            payload = tail[len(prefix):] if unread_diagnostic else tail
+            try:
+                record, end = json.JSONDecoder().raw_decode(payload)
+            except (ValueError, RecursionError):
+                raise Refused('incomplete or abnormal Python unit ending')
+            require(isinstance(record, (dict, list)), 'unsupported buffered Python unit output')
+            if unread_diagnostic:
+                require(isinstance(record, dict), 'invalid buffered unread diagnostic')
+            elif wall and isinstance(record, dict) and 'unit_shards' in record:
+                require(receipt is None, 'python-units: duplicate timing receipt')
+                receipt = record
+            remaining = payload[end:]
+        tail = remaining.strip()
+    if not wall:
+        return False
+    require(isinstance(receipt, dict) and receipt.get('unit_shards') == 1
+            and receipt.get('tests') == tests and receipt.get('python_shard') == shard,
+            'python-units: timing receipt does not bind this partition')
+    timing = receipt.get('timing')
+    require(isinstance(timing, dict) and isinstance(timing.get('slowest_tests'), list)
+            and type(timing.get('wall_seconds')) in (int, float), 'python-units: invalid timing receipt')
+    reported = timing['slowest_tests']
+    require(all(isinstance(row, dict) and isinstance(row.get('test'), str)
+                and type(row.get('seconds')) in (int, float) for row in reported),
+            'python-units: invalid timed case')
+    require('%.3f' % timing['wall_seconds'] == wall[1] and
+            rows == [('%.3f' % row['seconds'], row['test']) for row in reported]
+            and len(rows) == min(tests, 25), 'python-units: timing receipt differs from the log')
+    return True
+
+
+def unit_results(step, out, allow_empty=False, profile=None):
     """Complete individual outcomes, including failures; never a truncated prefix."""
     name = step['name']
     text = evidence_log(out / (name + '.log'))
@@ -472,21 +656,37 @@ def unit_results(step, out, allow_empty=False):
     if name != 'node-units':
         ran = re.findall(r'^Ran (\d+) tests? in ', text, re.M)
         require(len(ran) == 1 and int(ran[0]) == counts['tests'], 'non-browser log/count mismatch')
-    require(not any(counts.get(k, 0) for k in ('skipped', 'todo', 'cancelled', 'expected failures', 'unexpected successes')),
+    node = name == 'node-units'
+    profile = profile or {}
+    skip_eligible_profile = name == 'python-units' and (
+        profile.get('runner_os'), profile.get('runner_arch'), profile.get('image_os')
+    ) == ('macOS', 'ARM64', 'macos26')
+    forbidden = ('todo', 'cancelled', 'expected failures', 'unexpected successes')
+    require(not any(counts.get(k, 0) for k in forbidden) and (skip_eligible_profile or not counts.get('skipped', 0)),
             name + ': unapproved skipped, todo or incomplete checks')
-    rows = unit_records(text, node=name == 'node-units')
+    rows, subtests = (unit_records(text, node=True), []) if node else python_unit_records(text)
     require(type(counts.get('tests')) is int and (counts['tests'] > 0 or allow_empty and counts['tests'] == 0)
             and len(rows) == counts['tests'], name + ': incomplete unit log')
-    outcomes = Counter(status for _, status in rows)
-    allowed = {'ok', 'not ok'} if name == 'node-units' else {'ok', 'FAIL', 'ERROR'}
-    require(set(outcomes) <= allowed,
-            name + ': unapproved skipped/todo or missing individual check outcomes')
-    actual = Counter(key(row) for row, _ in rows)
-    # Node permits distinct passing tests to use the same display name. They
-    # supply no failure admission. Any failing occurrence must be unambiguous;
-    # Python identities already include their module/class and stay unique.
-    require(all(actual[key(row)] == 1 for row, status in rows if name != 'node-units' or status != 'ok'),
-            name + ': duplicate executed identity')
+    allowed = {'ok', 'not ok'} if node else {'ok', 'FAIL', 'ERROR', 'subtest-failure', 'joined-without-status'}
+    skips = set()
+    for row, status in rows:
+        if status in allowed:
+            continue
+        reason = status.removeprefix('skipped ') if status.startswith('skipped ') else None
+        require(skip_eligible_profile and reason in APPROVED_HOSTED_PYTHON_SKIPS
+                and row['name'] in APPROVED_HOSTED_PYTHON_SKIPS[reason],
+                name + ': unapproved skipped/todo or missing individual check outcomes: ' + row['name'])
+        skips.add(row['name'])
+    outcomes = Counter(status for _, status in rows + subtests)
+    actual = Counter(key(row) for row, _ in rows + subtests)
+    for row, status in rows + subtests:
+        count = actual[key(row)]
+        if count == 1 or node and status == 'ok':
+            continue
+        shard = step.get('python_shard')
+        require(not node and status == 'ok' and count == 2 and isinstance(shard, dict)
+                and assigned_python_copies(row['name'], {1: shard}) == {1: 2},
+                name + ': duplicate executed identity')
     if name == 'node-units':
         require(counts.get('pass') == outcomes['ok'] and counts.get('fail') == outcomes['not ok']
                 and counts['pass'] + counts['fail'] == counts['tests'], name + ': unit outcomes disagree with totals')
@@ -496,27 +696,29 @@ def unit_results(step, out, allow_empty=False):
                 name + ': incomplete or abnormal unit ending')
     else:
         require(counts.get('failures', 0) == outcomes['FAIL'] and counts.get('errors', 0) == outcomes['ERROR']
+                and counts.get('skipped', 0) == len(skips)
                 and counts.get('status') == ('FAILED' if outcomes['FAIL'] or outcomes['ERROR'] else 'OK'),
                 name + ': unit outcomes disagree with totals')
-        endings = list(re.finditer(r'^(?:OK|FAILED)(?: \([^\n]*\))?$', text, re.M))
+        endings = list(PYTHON_END.finditer(text))
         require(len(endings) == 1, name + ': incomplete or abnormal unit ending')
         # unittest's stderr summary can precede buffered test stdout. Require
         # explicit completion and complete JSON diagnostics, not an exception,
         # fatal tail or a truncated record.
-        tail = text[endings[0].end():].strip()
-        while tail:
-            try:
-                record, end = json.JSONDecoder().raw_decode(tail)
-            except (ValueError, RecursionError):
-                raise Refused(name + ': incomplete or abnormal unit ending')
-            require(isinstance(record, (dict, list)), name + ': unsupported buffered unit output')
-            tail = tail[end:].strip()
-    return [dict(row, passed=status == 'ok', unit_status=status, comparison='unit-identity') for row, status in rows]
+        verified_timing = python_unit_tail(text[endings[0].end():].strip(), counts['tests'], step.get('python_shard'),
+                                           allow_timing=name == 'python-units')
+        require(verified_timing or not outcomes['joined-without-status'],
+                name + ': missing timing evidence for joined outcome')
+    return [dict(row, passed=status in ('ok', 'joined-without-status'), unit_status=status,
+                 comparison='unit-identity',
+                 **({'eligible_skip': True} if status.startswith('skipped ') else {}))
+            for row, status in rows + subtests if status != 'subtest-failure']
 
 
-def unit_evidence(step, out, allow_empty=False):
-    rows = unit_results(step, out, allow_empty)
-    require(all(row['passed'] for row in rows), step['name'] + ': not every planned check passed')
+def unit_evidence(step, out, allow_empty=False, profile=None):
+    rows = unit_results(step, out, allow_empty, profile)
+    require(all(row['passed'] or row.get('eligible_skip') for row in rows),
+            step['name'] + ': not every planned check passed')
+    return [row for row in rows if row.get('eligible_skip')]
 
 def dispatch_producer(event, environ, path, controller, producer):
     """Bind a Dev dispatch to the producer attempt fetched by the protected workflow."""
@@ -1144,7 +1346,7 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
     require(unique(summary.get('combined_from'), 'combined artifact summaries') ==
             {name + '/summary.json' for name in artifacts}, 'combined artifact inventory differs')
     require({p.name for p in Path(shards).iterdir()} == set(artifacts), 'missing or extra downloaded shard')
-    observed, ran, verified_parts, part_identities = [], [], {}, []
+    observed, ran, verified_parts, part_identities = [], [], {}, {}
     checked_browser_parts = {name: [] for name in split_modes & selected}
     for entry in entries:
         artifact = entry['artifact']
@@ -1249,22 +1451,27 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
                 observed.append((name, rows, profile, raw['checkout']))
             else:
                 if step.get('passed') is False:
-                    rows = nonbrowser_failure_evidence(step, out, traffic)
+                    rows = nonbrowser_failure_evidence(step, out, traffic, profile)
                     observed.append((step['name'], rows, profile, raw['checkout']))
                 else:
                     require(step.get('passed') is True and type(step.get('exit')) is int and step['exit'] == 0,
                             step['name'] + ': non-browser failure cannot be excepted')
                     # Recompute verdicts from raw logs, including each part.
                     if step['name'] in ('python-units', 'deploy-refusals', 'node-units'):
-                        unit_evidence(step, out, allow_empty=partition is not None)
+                        skips = unit_evidence(step, out, allow_empty=partition is not None, profile=profile)
+                        if skips:
+                            observed.append((step['name'], skips, profile, raw['checkout']))
                     elif step['name'] == 'wake-replay':
                         replay_evidence(step, out, traffic)
                 if partition is not None:
-                    part_identities.extend(key(row) for row, _ in unit_records((out/'python-units.log').read_text()))
+                    for row, _ in unit_records((out/'python-units.log').read_text()):
+                        part_identities.setdefault(row['name'], Counter())[index] += 1
         shard_plan(raw['required'], summary['required'])
     if parts and 'python-units' in selected:
         require(set(verified_parts) == set(parts), 'incomplete Python partition coverage')
-        require(len(part_identities) == len(set(part_identities)), 'duplicate executed identity across Python partitions')
+        require(all(sum(copies.values()) == 1 or copies == assigned_python_copies(name, parts)
+                    for name, copies in part_identities.items()),
+                'duplicate executed identity across Python partitions')
         aggregate = partition_aggregate([verified_parts[i] for i in sorted(parts)])
         require(aggregate['counts']['tests'] > 0, 'empty Python aggregate')
         require(by_name['python-units'] == aggregate, 'Python aggregate differs from verified parts')
@@ -1305,14 +1512,15 @@ def _read_evidence(summary_path, provenance_path, shards, root, commit, run, bas
     observed = [item for item in observed if item[0] in selected]
     return observed, summary
 
-def nonbrowser_failure_evidence(step, out, traffic=None):
+def nonbrowser_failure_evidence(step, out, traffic=None, profile=None):
     """Read failures for comparison, while retaining the original failed summary."""
     name = step['name']
     require(step.get('passed') is False, name + ': inconsistent failure verdict')
     if name in ('python-units', 'node-units', 'deploy-refusals'):
         require(type(step.get('exit')) is int and step['exit'] == 1, name + ': abnormal unit failure exit')
-        rows = unit_results(step, out)
-        require(any(not row['passed'] for row in rows), name + ': failing exit without failed check')
+        rows = unit_results(step, out, profile=profile)
+        require(any(not row['passed'] and not row.get('eligible_skip') for row in rows),
+                name + ': failing exit without failed check')
         return rows
     require(name == 'wake-replay', 'unknown non-browser base failure')
     runs = step.get('runs')
@@ -1420,6 +1628,10 @@ def failure_records(observed, root, commit, run_id, window=False):
                 continue
             if row['passed']:
                 continue
+            if row.get('eligible_skip'):
+                failures.append(dict(item, comparison='python-skip',
+                                     unit_status=row['unit_status'], profile=profile_identity(profile)))
+                continue
             if row.get('comparison') in ('unit-identity', 'replay-refusal'):
                 item['comparison'] = row['comparison']
                 if row['comparison'] == 'unit-identity':
@@ -1440,19 +1652,27 @@ def failure_records(observed, root, commit, run_id, window=False):
 
 
 def compare_failures(failures, known, control_runs=None):
-    expected, unexpected, noise = [], [], []
+    expected, unexpected, noise, approved_python_skips = [], [], [], []
     control_runs = control_runs or []
+    python_occurrences = Counter()
     for item in failures:
-        if item.get('comparison') in ('unit-identity', 'replay-refusal'):
+        if item.get('comparison') in ('unit-identity', 'replay-refusal', 'python-skip'):
             eligible = {r['id'] for r in control_runs
                         if item['step'] in r.get('control_steps', r.get('verified_steps', []))}
             matches = [old for old in known if old.get('comparison') == item['comparison']
                        and old['run_id'] in eligible
                        and (old['step'], key(old['case'])) == (item['step'], key(item['case']))
                        and old.get('unit_status') == item.get('unit_status')
-                       and (item['comparison'] != 'replay-refusal' or old['refusal'] == item['refusal'])]
+                       and (item['comparison'] != 'replay-refusal' or old['refusal'] == item['refusal'])
+                       and (item['comparison'] != 'python-skip' or old['profile'] == item['profile'])]
+            if item['step'] == 'python-units':
+                outcome = (key(item['case']), item['unit_status'])
+                python_occurrences[outcome] += 1
+                per_run = Counter(old['run_id'] for old in matches)
+                matches = [old for old in matches if per_run[old['run_id']] >= python_occurrences[outcome]]
             cleared = bool(eligible) and {r['run_id'] for r in matches} == eligible
-            reason = 'not failed by every eligible control'
+            reason = ('skip not recorded by every eligible control with the same runner profile'
+                      if item['comparison'] == 'python-skip' else 'not failed by every eligible control')
         else:
             matches = [old for old in known if 'fingerprint' in item and 'fingerprint' in old
                        and (old['step'], key(old['case']), old['fingerprint'], old['profile']) ==
@@ -1488,10 +1708,16 @@ def compare_failures(failures, known, control_runs=None):
                 cleared = bool(matches)
                 reason = item.get('fingerprint_problem') or 'not shown by recent base runs'
         if cleared:
-            expected.append(dict(item, base_shown=True, cleared=True, matched_base_runs=sorted({r['run_id'] for r in matches})))
+            matched = sorted({r['run_id'] for r in matches})
+            if item.get('comparison') == 'python-skip':
+                approved_python_skips.append({'case': item['case']['name'], 'outcome': item['unit_status'],
+                                              'profile': item['profile'], 'matched_base_runs': matched})
+            else:
+                expected.append(dict(item, base_shown=True, cleared=True, matched_base_runs=matched))
         else:
             unexpected.append(dict(item, base_shown=False, cleared=False, reason=reason))
-    return {'passed': not unexpected, 'expected': expected, 'unexpected': unexpected, 'noise': noise, 'healed': []}
+    return {'passed': not unexpected, 'expected': expected, 'unexpected': unexpected, 'noise': noise, 'healed': [],
+            'approved_python_skips': approved_python_skips}
 
 
 def test_definition_changes(root, base, commit):
@@ -1600,7 +1826,7 @@ def known_base_failures(manifest_path, root, base, producer, required=None):
         known.extend(failures)
         records.append({'id':run_id,'head_sha':sha,'created_at':api['created_at'],
                         'native_failures':sum('comparison' not in f for f in failures),
-                        'nonbrowser_failures':sum('comparison' in f for f in failures),
+                        'nonbrowser_failures':sum('comparison' in f and f['comparison'] != 'python-skip' for f in failures),
                         'verified_steps':sorted(selected if selected is not None else summary['required']),
                         'raw_passed':summary['passed'],'artifacts':artifacts,'mutation_advisories':mutations,
                         'browser_modes':modes,
