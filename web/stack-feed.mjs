@@ -22,7 +22,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, dossierOf } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -1197,7 +1197,8 @@ export class StackFeed {
     if (!found?.section || !found.stack.replies.length) return false;
     const { stack } = found, state = this.state;
     const now = { level: levelOf(state, stack.id) };
-    const next = foldStep(now, way);
+    const hasRecord = hasDossierRecord(state, stack);
+    const next = foldStep(hasRecord && now.level === 'head' ? { level: 'folded' } : now, way);
     if (!next) return false;
     const apply = to => {
       setLevel(state, stack, to.level, { save: true });
@@ -1205,7 +1206,8 @@ export class StackFeed {
     };
     if (way === 'fold') this.acted(entry.dataset.id);
     apply(next);
-    this.say({ open: 'Original message and every reply shown', folded: 'Latest and unread replies shown' }[next.level]);
+    this.say(next.level === 'open' ? 'Original message and every reply shown' :
+      hasRecord ? 'Dossier closed' : 'Latest and unread replies shown');
     return true;
   }
   // Folds a message to its one-line row (on true) or unfolds it, for the
@@ -1781,6 +1783,9 @@ export class StackFeed {
     if (gesture.whole && folds) return this.setAside(gesture.found.stack, true);
     if (gesture.whole && !folds && positionOf(gesture.found.stack)?.below) return this.setAside(gesture.found.stack, false);
     if (!gesture.item) return this.refuseFold('Nothing to fold here');
+    if (!folds && this.state.recordRows.has(gesture.item.id)) {
+      return foldedClick(this.list, this.entryFor(gesture.item.id), { target });
+    }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
   // Feed and Reader share the wheel burst. The action still belongs to
@@ -1866,6 +1871,10 @@ export class StackFeed {
     if (toggle) return;
     const item = this.messages().get(entry.dataset.id);
     if (!item) return;
+    if (this.state.recordRows.has(item.id) && foldedClick(this.list, entry, event)) {
+      event.preventDefault();
+      return;
+    }
     const acts = this.actsOf(item.id, item), found = stackOf(this.list, entry);
     if (found?.head && found.stack.replies.length && found.section?.dataset.headOpen === 'false') return;
     event.preventDefault();
@@ -1886,6 +1895,7 @@ export class StackFeed {
       trash: Boolean(found?.head && position && !position.trashed),
       keepOnArchive: this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
+      hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),
       found: Boolean(found), reader, phone, open: level === 'open', joined: stack?.joins.has(item.id), placed: stack?.placed != null,
       splitSources: Boolean(found && this.readNamed),
       undo: this.undos.length > 0, foldable: stack && foldStep({ level }, 'fold'), openable: stack && foldStep({ level }, 'open'),

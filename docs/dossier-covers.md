@@ -198,6 +198,16 @@ words, a soft top inner shadow and a faint lighter bottom inner edge. Its pills,
 spacing and rounded corners stay the same. The tab stands above the folder even
 when its head's message is closed.
 
+A closed dossier with a cover and its first message shows that cover above
+**Record** (item 429). Record starts folded. Opening it shows the first
+message and loaded replies in order, with a time, author and hue dot, and
+first words on each folded row. A press opens a row in place for this visit.
+An open row stays whole when a reply arrives below it. An on-screen reply
+stays whole and in place when the first cover arrives. It also stays whole
+when its star is removed while reading Record. Closing Record releases those
+holds. **Show earlier replies** uses the existing dossier cursor. The topic
+page still loads eight dossiers at a time, with covers in the same projection.
+
 When the first message is above the loaded page, the folder gets its cover from
 its dossier's place (`stackCover` in `web/stack-order.mjs`). More keeps the existing
 stack's head and place; the one sheet stays above its messages as older messages
@@ -220,8 +230,7 @@ anyone else). When Done came by a named reply the reader can see, the reply's
 number links to it too.
 
 A message on its own takes no cover. If someone wrote one on it, its payload's
-pill and a "waits on" pill show under who wrote it. Only New, and an
-agent-only dossier's quiet row, show no cover.
+pill and a "waits on" pill show under who wrote it. Only New shows no cover.
 
 The look is `web/stack-look.css`'s. It uses the page's semantic tokens, so
 light and dark come from them ([reading-colors.md](reading-colors.md)). The
