@@ -357,7 +357,7 @@ class Covers:
                 self._cover_done_by(db, actor, owner, payload)
             # Done is the owner's record, read now, whoever writes: never what the writer says.
             value["payload"] = dict(payload, done=done_of(db, owner, payload["message_id"], payload.get("done_by")))
-        if current == 0 and has_cover_words(value) and nature is None:
+        if has_cover_words(value) and not has_cover_words(before) and not value.get("birth", {}).get("nature"):
             cover_nature(None)
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         if value == before and note is None:

@@ -67,6 +67,19 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         found = self.store.view("owner", "dossier_cover", {"message_id": self.root})
         self.assertEqual((found["cover"], found["nature"], found["cover_revision"]), (None, "Check", 1))
 
+    def test_empty_cover_revision_does_not_supply_a_kind_for_first_words(self):
+        code, out, err = self.run_cli("cover", self.root)
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("warning: the card has no kind", out)
+
+        code, out, err = self.run_cli("cover", self.root, "--stands", "", "--note", "Draft")
+        self.assertEqual(code, 0, (out, err))
+        code, out, err = self.run_cli("cover", self.root, "--stands", "First words")
+        self.assertNotEqual(code, 0, (out, err))
+        self.assertIn("A card needs one of these kinds", err)
+        found = self.store.view("owner", "dossier_cover", {"message_id": self.root})
+        self.assertEqual((found["cover"], found["cover_revision"]), (None, 1))
+
     def test_fresh_cover_keeps_steps_and_the_owner_wait_in_one_place(self):
         reply, prompt = self.reply()
         self.assertIn("The cover is the live interface", prompt)

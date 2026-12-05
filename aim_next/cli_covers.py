@@ -87,6 +87,8 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
         lines = ["no cover on the dossier of %s (revision %d)" % (root, revision)]
         if nature:
             lines.append("  nature: " + nature)
+        else:
+            lines.append("  warning: the card has no kind; set one with --nature")
         return lines
     lines = ["cover of the dossier of %s (revision %d, by %s at %s)" % (root, revision, cover["by"], _at(cover["at_ms"]))]
     birth = cover.get("birth", {})
