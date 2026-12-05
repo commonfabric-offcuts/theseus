@@ -19,7 +19,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -522,6 +522,11 @@ function addStandsFold(doc, row, words) {
   };
   button.onkeydown = event => event.stopPropagation();
   row.append(button);
+  observeCoverFold(doc, words, row, update);
+}
+
+function observeCoverFold(doc, target, row, update) {
+  const view = doc.defaultView;
   let observer = coverFoldObservers.get(doc);
   if (!observer) {
     const updates = new WeakMap();
@@ -534,7 +539,54 @@ function addStandsFold(doc, row, words) {
     observer = (target, update) => { updates.set(target, update); resize.observe(target); };
     coverFoldObservers.set(doc, observer);
   }
-  view.requestAnimationFrame(() => { if (row.isConnected) observer(words, update); });
+  view.requestAnimationFrame(() => { if (row.isConnected) observer(target, update); });
+}
+
+function addWaitFold(doc, row, words) {
+  const view = doc.defaultView;
+  if (!view?.ResizeObserver || !view.requestAnimationFrame) return;
+  const text = words.textContent;
+  const ending = /\?["'”’»›)\]}]*$/u;
+  let boundary = 0;
+  if (sentences) {
+    for (const { segment, index } of sentences.segment(text)) {
+      if (ending.test(segment.trimEnd())) boundary = index;
+    }
+  } else {
+    let start = 0;
+    for (let end; (end = firstSentenceEnd(text.slice(start))) !== null; start += end) {
+      if (ending.test(text.slice(start, start + end))) boundary = start;
+    }
+  }
+  if (!boundary) return;
+  const [lead, question] = splitInlineAt(doc, [...words.childNodes], boundary, true);
+  if (!question.length) return;
+  const context = element(doc, 'span', 'cover-wait-lead');
+  const prompt = element(doc, 'span', 'cover-wait-question');
+  context.append(...lead);
+  prompt.append(...question);
+  words.replaceChildren(context, prompt);
+
+  const button = element(doc, 'button', 'cover-stands-more cover-wait-more', 'More context');
+  context.id = `cover-wait-lead-${++coverFoldSerial}`;
+  button.hidden = true;
+  button.type = 'button';
+  button.setAttribute('aria-controls', context.id);
+  button.setAttribute('aria-expanded', 'false');
+  button.onclick = event => {
+    event.stopPropagation();
+    const open = context.toggleAttribute('data-expanded');
+    button.setAttribute('aria-expanded', String(open));
+    button.textContent = open ? 'Less context' : 'More context';
+  };
+  button.onkeydown = event => event.stopPropagation();
+  row.append(button);
+  observeCoverFold(doc, context, row, () => view.requestAnimationFrame(() => {
+    if (!context.isConnected) return;
+    const lineHeight = parseFloat(view.getComputedStyle(context).lineHeight);
+    const hidden = context.scrollHeight <= 4 * lineHeight + 1;
+    if (button.hidden !== hidden) button.hidden = hidden;
+  }));
 }
 
 // Render the Markdown between chart fences with its original source offsets.
@@ -854,6 +906,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       link.textContent = linkText + (link.target === '_blank' ? ' ↗' : '');
     }
     row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
+    addWaitFold(doc, row, words);
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);

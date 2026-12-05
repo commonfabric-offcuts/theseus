@@ -18,6 +18,7 @@ ASK_COVER_SCHEMA = [
 ]
 ASK_COVER_DOWN = ("DROP INDEX public_actor_writing", "DROP TABLE ask_cover_links")
 ASK_COVER_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM ask_cover_links)"
+LINKED_WAIT_TEXT_CHARS = 2000
 CORRECTION = ('Supply ask_wait with root_id, cover_revision and questions: each asked person needs actor_id, text, '
               'options, default and reason. Use [] and null for no choices/no default, with a reason; nothing was sent')
 
@@ -96,7 +97,7 @@ class AskCover:
                 literal(default, 200, 'The default')
             if not options or default is None or reason is not None:
                 literal(reason, 300, 'The reason')
-            literal(question['text'], 300, 'The question')
+            literal(question['text'], LINKED_WAIT_TEXT_CHARS, 'The question')
             if not isinstance(question['actor_id'], str):
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
             checked.append(dict(question))

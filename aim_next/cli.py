@@ -36,6 +36,7 @@ class UsageError(ValueError):
     pass
 
 
+from .ask_cover import LINKED_WAIT_TEXT_CHARS
 from .cli_outcome import PipelineVerbs, _words as held_words, register as register_pipeline
 from .cli_clock import ClockVerbs, register as register_clock
 from .cli_targets import WORDS as TARGET_WORDS, TargetVerbs, register as register_targets
@@ -1893,10 +1894,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             if line and not line.startswith(">"):
                 if first is None:
                     first = line
-                if line.endswith("?"):
+                if line.rstrip('*_"\'”’»)]}').endswith("?"):
                     question = line
         text = question or first or "Please respond to this message."
-        text = text if len(text) <= 300 else text[:299] + "…"
+        if len(text) > LINKED_WAIT_TEXT_CHARS:
+            limit = LINKED_WAIT_TEXT_CHARS - 1
+            text = "…" + text[-limit:] if question else text[:limit] + "…"
         options, default = self.options.option, self.options.default
         reason = None
         if not options and default is None:
