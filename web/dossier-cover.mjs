@@ -476,7 +476,13 @@ export function coverSheet(doc, cover, context, previous = null) {
     section.classList.add('cover-structured-section');
     const blocks = parseBlocks(text);
     const nodes = formatNodes(text, { doc });
-    const progress = coverShapeNodes(doc, nodes, blocks);
+    const positions = coverShapeNodes(doc, nodes, blocks);
+    const progress = positions.get(-1);
+    for (const [index, position] of positions) {
+      if (index < 0) continue;
+      nodes[index].classList.add('cover-shaped-heading');
+      nodes[index].append(position);
+    }
     const count = progress ? 0 : sectionEntryCount(blocks);
     if (count) {
       const entries = element(doc, 'span', 'cover-section-count', String(count));

@@ -111,7 +111,7 @@ function drawTrack(doc, node, block) {
   return { list, progress: current >= 0 ? shapeProgress(doc, `${current + 1} of ${rows.length}`, 'Current step', 'track') : null };
 }
 
-export function coverShapeNodes(doc, nodes, blocks, start = 0, end = blocks.length) {
+function shapeSection(doc, nodes, blocks, start, end) {
   let progress = end - start === 1 ? checklistProgress(doc, nodes[start], blocks[start]) : null;
   for (let index = start; index < end; index++) {
     const track = drawTrack(doc, nodes[index], blocks[index]);
@@ -122,18 +122,27 @@ export function coverShapeNodes(doc, nodes, blocks, start = 0, end = blocks.leng
   return progress;
 }
 
+// A heading starts a new shape section in both standing words and fields.
+export function coverShapeNodes(doc, nodes, blocks) {
+  const headings = new Map();
+  let heading = -1;
+  for (let index = 0; index <= blocks.length; index++) {
+    if (index < blocks.length && blocks[index].kind !== 'heading') continue;
+    const progress = shapeSection(doc, nodes, blocks, heading + 1, index);
+    if (progress) headings.set(heading, progress);
+    heading = index;
+  }
+  return headings;
+}
+
 // Group the existing painter's nodes, keeping their source maps/links/marks.
 // A heading owns through the next heading of the same or higher level (14897).
 export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
   const nodes = formatNodes(text, { doc });
   const blocks = parseBlocks(text);
-  const firstHeading = blocks.findIndex(block => block.kind === 'heading');
-  if (firstHeading < 0) {
-    const progress = coverShapeNodes(doc, nodes, blocks);
-    return progress ? [progress, ...nodes] : nodes;
-  }
+  const progress = coverShapeNodes(doc, nodes, blocks);
   const output = [], parents = [], occurrences = new Map();
-  const prefixProgress = coverShapeNodes(doc, nodes, blocks, 0, firstHeading);
+  const prefixProgress = progress.get(-1);
   if (prefixProgress) output.push(prefixProgress);
   const append = node => parents.length ? parents.at(-1).body.append(node) : output.push(node);
   for (const [index, node] of nodes.entries()) {
@@ -153,10 +162,8 @@ export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
     const occurrence = occurrences.get(name) ?? 0; occurrences.set(name, occurrence + 1);
     const sectionId = JSON.stringify([name, occurrence]);
     const { section, summary, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
-    let nextHeading = index + 1;
-    while (nextHeading < blocks.length && blocks[nextHeading].kind !== 'heading') nextHeading++;
-    const progress = coverShapeNodes(doc, nodes, blocks, index + 1, nextHeading);
-    if (progress) summary.append(progress);
+    const position = progress.get(index);
+    if (position) summary.append(position);
     append(section); parents.push({ level: heading.level, body });
   }
   return output;

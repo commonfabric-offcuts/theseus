@@ -765,6 +765,7 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+.cover-shaped-heading { display: flex; align-items: baseline; gap: .4rem; }
 .cover-structured-section:not([open]) > summary > .cover-shape-progress[data-shape=checks] { display: none; }
 .cover-stands > .cover-shape-progress { display: block; margin: 0 0 .3rem; }
 .dossier-cover [data-cover-shape=checks] .md-task {

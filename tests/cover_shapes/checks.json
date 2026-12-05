@@ -40,6 +40,24 @@
       }
     },
     {
+      "name": "task list under an authored What heading",
+      "field": "what",
+      "markdown": [
+        "## Readiness",
+        "",
+        "- [x] Draft written",
+        "- [ ] Tests pending"
+      ],
+      "blocks": [
+        "heading",
+        "list"
+      ],
+      "shape": {
+        "heading": "Readiness",
+        "progress": "1 of 2"
+      }
+    },
+    {
       "name": "task list with surrounding prose",
       "field": "stands",
       "markdown": [

@@ -136,6 +136,13 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
       if (shape === 'checks' || shape === 'track') {
         const blocksWithShape = rendered.filter(node => node.dataset.coverShape);
         assert.deepEqual(blocksWithShape.map(node => node.dataset.coverShape), example.shape ? [shape] : []);
+        if (example.shape?.heading && field !== 'stands') {
+          const named = sheet.querySelector('.cover-structured-section');
+          const heading = named.querySelector('.cover-shaped-heading');
+          assert.ok(heading.text.startsWith(example.shape.heading));
+          assert.ok(heading.querySelector('.cover-shape-progress'));
+          assert.equal(named.querySelector('summary').querySelector('.cover-shape-progress'), null);
+        }
         if (example.shape && shape === 'checks') {
           assert.equal(sheet.querySelector('.cover-shape-progress').textContent, example.shape.progress);
           const marks = blocksWithShape[0].querySelectorAll('.md-marker').map(mark => mark.text);
