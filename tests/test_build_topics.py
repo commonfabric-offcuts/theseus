@@ -331,7 +331,11 @@ class BuildTopicsCase(PipelineCase):
         # The right rail's Now has a row for each piece under way, its topic's (item 297): its marks come from here, not
         # from the page of Build topics it reads, where a quiet topic falls past the first 20.
         self.committed(self.start(numbers=(1,), topic="t1"))
-        self.post("Which one ships first?", topic="t1", addressees=["owner"], intent="ask")
+        question = "Which one ships first?"
+        self.post(question, topic="t1", addressees=["owner"], intent="ask",
+                  ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                      "actor_id": "owner", "text": question, "options": ["Now 1", "Later"],
+                      "default": "Later", "reason": None}]})
         for n in range(3):
             topic = "t-%d" % n
             self.topic(topic, "Built %d" % n)
