@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import re
 
+from .topic_preview import opening
+
 
 COVER_FIRST = ("The cover is the live interface. Keep its Now and Next rows and waits current. "
                "Use the Record for asks, material changes, and evidence. Put status tables on the cover.")
@@ -20,6 +22,8 @@ _DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _STEP_SLOTS = ("Now", "Next")
+_SENTENCE_BREAK = re.compile(r"""[.!?]["'”’»›)\]}]*(?=\s)""")
+_WORD = re.compile(r"[^\W_]+(?:['’\-][^\W_]+)*")
 
 # Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
 _TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
@@ -297,8 +301,16 @@ def cover_next_words(cover):
     return None
 
 
-def cover_echo(cover, viewer):
+def cover_echo(cover, viewer, *, stands_written=False):
     """Describe one committed CLI cover snapshot without looking anything up."""
+    if stands_written:
+        text = cover["stands"] if cover is not None else None
+        heading, truncated = opening(text or "")
+        if truncated or len(heading) > 140 or _SENTENCE_BREAK.search(heading):
+            yield ("  warning: Keep it to one sentence under 140; the page bolds only the first. "
+                   "Put the rest in --what, --how or --log")
+        if len(_WORD.findall(heading)) < 3:
+            yield "  warning: Say where it stands in a sentence"
     if cover is None:
         return
     fields = [("stands", cover["stands"] or "")]

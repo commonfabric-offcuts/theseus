@@ -112,7 +112,7 @@ class Seed:
         for n in range(3):
             self.command("pipeline.item_add", {"title": "Linked item %d" % n, "section": "now",
                          "sources": [{"message_id": self.first}]}, {"workspace_id": "w"})
-        self.command("stack.cover", {"stands": "## Done {folded}\nFixed cover words", "waiting": [], "payload": None},
+        self.command("stack.cover", {"nature": "Tracking", "stands": "## Done {folded}\nFixed cover words", "waiting": [], "payload": None},
                      {"message_id": self.first}, {"cover_revision": 0}, actor="worker")
         self.command("message.star", {"starred": True}, {"message_id": self.first}, {"star_revision": 0}, actor="reader")
         target = [row for row in self.ledger if row["topic_id"] == "target"]

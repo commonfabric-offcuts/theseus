@@ -11,15 +11,14 @@ revisions through `dossier_cover` and `stack_namer` before sending
 | `expected.name_revision`, `expected.cover_revision` | Both observed revisions |
 | `args.reply_id` | The first on-record agent reply in this dossier |
 | `args.name` | Optional minted name, using the existing naming rule |
-| `args.nature` | Optional one-line description, up to 200 characters |
+| `args.nature` | A kind from the agent guide, required if the keeper has yet to set one |
 | `args.done_when` | Optional observable completion criterion, up to 500 characters |
 | `args.stands` | Optional rough cover, using the existing stands field |
 
-Nature is the responder's description. Question, decision, page or research,
-feature, and tracking are starting points. Supply at least one of nature,
-completion criterion, or rough cover. A completion criterion describes what
-would count as completion. The owner's acceptance still comes from the
-payload's existing Done rule.
+Choose a [dossier kind](agent-guide.md#keeping-a-dossiers-cover) and give an
+observable completion criterion and a rough cover. When a keeper has already
+set the kind, the first reply keeps it and can add the remaining facts. The
+owner's acceptance comes from the payload's existing Done rule.
 
 Core checks the public root and the author's first on-record agent reply.
 A private reply or a second agent's reply cannot seed publicly shared facts.
@@ -36,10 +35,15 @@ records commit together and readers hear of the final act version. Retry the
 same operation for its original receipt. A later operation cannot record
 birth again.
 
-The cover's optional `birth` value shows the recorded nature and completion
-criterion to readers of that cover. Regular cover writes preserve these
-fields. Existing records retain their current shape. Cover revisions retain
-birth and name history uses the existing name acts.
+The cover's optional `birth` value holds its kind or earlier nature text and
+its completion criterion. Existing records keep the words their authors
+wrote. The page labels former Feature covers Build and former Research
+covers Question. A cover with an unrecognized kind or no kind has no kind
+label.
+
+The keeper can use `cover MESSAGE --nature KIND` when writing a first cover
+or correcting an existing kind. That write records the change in the cover
+history and leaves the completion criterion in place.
 
 ## The first responder’s CLI prompt
 
