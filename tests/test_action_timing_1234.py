@@ -41,6 +41,39 @@ class ActionTimingCase(fixtures.StoreCase):
         self.assertEqual(self.performance("agent-a")["counts"], dict(complete=0, failed=0, incomplete=0, running=0))
         self.assertEqual(self.performance("agent-a")["slowest"], [])
 
+    def test_topic_open_is_private_capped_and_readable_by_the_workspace_owner_designee(self):
+        self.create_topic()
+        def opening(index):
+            return dict(v=1, id=f"open-{index}", kind="topic_open", opening="cold", topic_id="t1",
+                        messages=30, build="dev-361", browser="webkit", device="desktop", started_ms=index,
+                        elapsed_ms=20, document_ms=2, script_loaded_ms=5, script_ran_ms=9,
+                        first_card_ms=16, burst_ms=14, ready_ms=20, dropped_reads=0,
+                        reads=[dict(view="topic_opening", start_ms=10, end_ms=14)],
+                        tasks=dict(source=None, busy_ms=None, script_ms=None, layout_ms=None))
+        self.record([opening(index) for index in range(16)])
+        self.record([opening(index) for index in range(16, 22)])
+        self.record([dict(opening(21), elapsed_ms=21)])
+        self.assertEqual(self.performance()["retained"], 0)
+        own = self.store.view("owner", "topic_open_timings", {})["items"]
+        self.assertEqual([row["started_ms"] for row in own], list(range(21, 1, -1)))
+        self.assertEqual(own[0]["elapsed_ms"], 20)
+        self.assertEqual(self.store.view("agent-a", "topic_open_timings", {})["items"], [])
+        scoped = {"workspace_id": "w1"}
+        self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
+        from aim_next import delegation
+        with patch.object(delegation, "ENABLED", True):
+            result = self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": True}, scoped)
+            self.assertEqual(result["status"], "committed", result)
+            self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["items"], own)
+            self.assertEqual(self.store.view("agent-b", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
+            result = self.command("workspace.delegation_set", {"writer_id": "agent-a", "present": False}, scoped)
+            self.assertEqual(result["status"], "committed", result)
+            self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
+        candidate = dict(opening(23), title="a private title")
+        result = self.command("performance.record", {"records": [reading(), candidate]})
+        self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.performance()["retained"], 0)
+
     def test_newer_snapshot_updates_one_action_and_older_snapshot_cannot_replace_it(self):
         self.record([reading(outcome="running", elapsed_ms=5)])
         self.record([reading(sequence=3, outcome="failed", failure="transport", elapsed_ms=100)])

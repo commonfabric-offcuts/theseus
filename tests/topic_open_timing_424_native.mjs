@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as pause } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+const { AIM_PLAYWRIGHT_CORE: playwright, AIM_CHROME_FOR_TESTING: chrome, AIM_WEBKIT: webkit } = process.env;
+const engine = process.env.AIM_BROWSER ?? 'chromium', evidence = process.argv[2];
+assert.ok(evidence && playwright && ['chromium', 'webkit'].includes(engine));
+const api = await import(pathToFileURL(resolve(playwright, 'index.mjs')));
+const browser = await api[engine].launch({ executablePath: engine === 'chromium' ? chrome : webkit });
+const { AIM_TOPIC_OPENING_SEED: _seed, ...env } = process.env;
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/people_passkeys_358.py', '--measure-topics', '--trace-topic-reads'],
+  { env: { ...env, PYTHONPATH: process.cwd() }, stdio: ['pipe', 'pipe', 'inherit'] });
+const exit = once(fixture, 'exit');
+const replies = createInterface({ input: fixture.stdout })[Symbol.asyncIterator]();
+const receive = async () => {
+  const reply = JSON.parse((await replies.next()).value);
+  assert.equal(reply.error, undefined, JSON.stringify(reply.error));
+  return reply;
+};
+const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 850 } });
+try {
+  const { origin, viewer, topics } = await receive();
+  fixture.stdin.write(JSON.stringify({ operation: 'return_session', person: viewer }) + '\n');
+  const { value: cookie } = await receive();
+  await context.addCookies([{ url: origin, name: '__Host-theseus-session', value: cookie, secure: true, httpOnly: true,
+    sameSite: 'Lax' }]);
+  const page = await context.newPage(), posted = [], reads = [];
+  page.setDefaultTimeout(20_000);
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (!['/api/view', '/api/bootstrap', '/api/build'].includes(url.pathname)) return;
+    const payload = request.method() === 'POST' ? request.postDataJSON() : null;
+    reads.push({ path: url.pathname, view: payload?.name ?? url.pathname.split('/').at(-1), at: performance.now() });
+  });
+  page.on('response', async response => {
+    const request = response.request();
+    if (request.method() !== 'POST' || new URL(request.url()).pathname !== '/api/command') return;
+    const command = request.postDataJSON();
+    if (command?.kind !== 'performance.record') return;
+    const rows = command.args.records.filter(row => row.kind === 'topic_open');
+    if (!rows.length) return;
+    const receipt = await response.json();
+    for (const row of rows) posted.push({ row, status: response.status(), receipt });
+  });
+  await page.addInitScript(() => {
+    globalThis.openingReady = [];
+    const observer = new MutationObserver(records => {
+      if (records.some(record => record.attributeName === 'data-ready' && document.body.dataset.ready === 'true'))
+        globalThis.openingReady.push(performance.now());
+    });
+    observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['data-ready'] });
+  });
+
+  const busy = topics['Busy fixture topic'], other = topics['Fixture topic'];
+  const waitRecord = async kind => {
+    for (let attempt = 0; attempt < 100; ++attempt) {
+      const matching = posted.filter(e => e.row.opening === kind);
+      if (matching.length) {
+        assert.equal(matching.length, 1);
+        assert.equal(matching[0].status, 200);
+        assert.equal(matching[0].receipt.status, 'committed', JSON.stringify(matching[0].receipt.error));
+        return matching[0].row;
+      }
+      await pause(50);
+    }
+    throw Error(`No ${kind} opening sample was posted`);
+  };
+  await page.goto(origin + '/?topic=' + busy.id, { waitUntil: 'commit' });
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.locator('#messages .message-card').first().waitFor({ state: 'attached' });
+  const cold = await waitRecord('cold');
+  const browserClock = await page.evaluate(() => ({
+    origin: performance.timeOrigin, nav: performance.getEntriesByType('navigation')[0]?.responseEnd,
+    ready: openingReady[0],
+  }));
+  assert.equal(cold.topic_id, busy.id);
+  assert.equal(cold.messages, busy.messages);
+  assert.equal(cold.document_ms, browserClock.nav);
+  assert.ok(Number.isFinite(cold.script_loaded_ms) && cold.script_loaded_ms >= 0);
+  assert.ok(cold.reads.some(row => row.view === 'bootstrap' && row.end_ms >= row.start_ms));
+  assert.ok(cold.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
+  assert.ok(Math.abs(cold.ready_ms - browserClock.ready) <= Math.max(16, browserClock.ready * 0.1));
+
+  const disclosure = page.locator('#outline button.ol-disclosure[aria-controls="ol-topics-fixture"]');
+  if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
+  const link = page.locator(`#ol-topics-fixture a[data-topic-id="${other.id}"]`);
+  await link.click();
+  await page.waitForURL(url => url.searchParams.get('topic') === other.id);
+  await page.locator('body[data-ready=true]').waitFor();
+  const warm = await waitRecord('switch');
+  assert.equal(warm.topic_id, other.id);
+  assert.equal(warm.messages, other.messages);
+  assert.equal(warm.document_ms, null);
+  assert.ok(warm.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
+  assert.equal(await page.evaluate(() => performance.timeOrigin), browserClock.origin);
+  for (const row of [cold, warm]) {
+    const phases = [0, row.document_ms, row.script_loaded_ms, row.script_ran_ms, row.burst_ms,
+      row.first_card_ms, row.ready_ms].filter(value => value !== null).sort((a, b) => a - b);
+    assert.ok(row.first_card_ms > 0 && row.burst_ms > 0);
+    assert.ok(Math.abs(phases.at(-1) - row.elapsed_ms) <= row.elapsed_ms * 0.1);
+    assert.equal(row.dropped_reads, 0);
+    assert.equal(row.browser, engine);
+    assert.equal(row.device, 'desktop');
+  }
+  await pause(200);
+  assert.equal(posted.length, 2);
+  await writeFile(evidence, JSON.stringify({ engine, cold, warm, browserClock, reads }, null, 2) + '\n');
+} finally {
+  await context.close();
+  await browser.close();
+  fixture.stdin.end();
+  assert.equal((await exit)[0], 0);
+}

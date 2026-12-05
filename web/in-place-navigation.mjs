@@ -28,6 +28,7 @@ import { railDrawer } from './rail-drawer.mjs';
 import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
+import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
 
@@ -517,7 +518,8 @@ export class Shell {
     // Where the move began, for what the shell keeps (the outline's drawer opens on the row chosen only while that stands).
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
-    const way = { target, popped, still, title, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const timing = ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch') : null;
+    const way = { target, popped, still, title, timing, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -541,7 +543,7 @@ export class Shell {
     const epoch = this.peopleMoveEpoch;
     this.checkingBuild = true;
     this.prepareOpening(way);
-    const build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); });
+    const build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
     this.checkingBuild = false;
     if (this.peopleFenced || epoch !== this.peopleMoveEpoch) { this.stay(way); return; }
     // The latest choice takes its own guard before any module or document
@@ -557,6 +559,7 @@ export class Shell {
     const token = this.handles?.api?.token;
     if (this.peopleFenced || way.writing || !topicId || !token || previous?.build !== this.build || !supportsAdmission(previous)) return;
     const api = new Api(token), cancel = new AbortController();
+    api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
@@ -567,6 +570,12 @@ export class Shell {
   dropOpening() {
     this.opening?.cancel.abort();
     this.opening = null;
+  }
+  openingTiming(page) {
+    if (page !== this.page || !['topic', 'conversation'].includes(this.begun?.kind)) return null;
+    const timing = this.enteringTiming;
+    this.enteringTiming = null;
+    return timing ?? (this.inPlaceRun ? null : new TopicOpeningTiming('cold'));
   }
   claimOpening(page, route, token) {
     const opening = this.opening;
@@ -601,15 +610,19 @@ export class Shell {
     }
     status.hidden = !waiting;
   }
-  async waitForBuild(interrupted = () => this.reconnecting(true)) {
+  async waitForBuild(interrupted = () => this.reconnecting(true), timing) {
     const epoch = this.peopleMoveEpoch;
     const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch;
-    let build = current() ? await this.served() : null;
+    const readBuild = () => {
+      const ended = timing?.read('build'), answer = this.served();
+      return ended ? Promise.resolve(answer).finally(ended) : answer;
+    };
+    let build = current() ? await readBuild() : null;
     for (let delay = 250; current() && build === undefined; delay = Math.min(delay * 2, 4000)) {
       interrupted();
       await this.pause(delay);
       if (!current()) break;
-      build = await this.served();
+      build = await readBuild();
     }
     this.reconnecting(false);
     return build;
@@ -644,7 +657,8 @@ export class Shell {
     this.page?.refused?.(why);
   }
   // The move in place, on this document's own build.
-  proceed({ target, popped, landing, writing }, cached) {
+  proceed({ target, popped, landing, writing, timing }, cached) {
+    this.enteringTiming = timing;
     if (!popped) this.places.push(routeHref(target));
     this.landing = landing; this.writing = writing;
     this.move(cached);

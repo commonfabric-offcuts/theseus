@@ -462,3 +462,20 @@ starred-status text/hidden/screen-reader state. Existing read/reconnect,
 outline visibility/access and starred retry owners keep their decisions.
 This removes redundant setters at the measured scheduling sites; actual
 CPU/style relief is measured separately with the same fixed input after ship.
+
+## Topic opening observations
+
+A signed-in browser submits one completed `topic_open` record through
+`performance.record` after a cold topic load or an in-place switch. The
+record contains the authorized topic ID, the message count already read for
+that topic, the build, coarse device and browser kinds, and monotonic
+offsets from the start of the open. Foreground read intervals can overlap.
+An unsupported timing source or an interval still unfinished at reporting
+has a null value. Browser resource measurements exclude URLs and request
+arguments.
+
+The `topic_open_timings` view returns the latest 20 opens for the reader.
+With `workspace_id`, it returns the workspace owner's opens for topics
+the caller can still read in that workspace. Other callers need an active
+delegation grant from that owner in the workspace. Timing reports never
+record a topic title or message content, and the view needs no page-open read.

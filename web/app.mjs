@@ -2,6 +2,7 @@ import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, actionReporter, timingCall } from './action-timing.mjs';
 import { removedAttachmentText } from './attachment-open.mjs';
 let actionTimings = null;
+const appStarted = performance.now();
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintCardWords, cardWordOptions } from './message-card-content.mjs';
@@ -5030,6 +5031,10 @@ async function initialize() {
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
+  const openTiming = shell.openingTiming(thisRun);
+  api.openingTiming = openTiming;
+  openTiming?.modulesRan(openTiming.kind === 'cold' ?
+    document.querySelector('script[type="module"][src]')?.src ?? import.meta.url : import.meta.url, appStarted);
   const cachedRun = shell.cachedRun;
   const preparedOpening = shell.claimOpening(thisRun, shell.begun, token);
   try {
@@ -5307,6 +5312,7 @@ async function initialize() {
   try {
     if (opening) {
       messageAnswer = opening.feed;
+      openTiming?.burstAnswered();
       journal = await journalRead;
     } else [messageAnswer, memoryAnswer, , journal, workspace, , outcomeMembers] = await Promise.all([
       (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId }) :
@@ -5325,6 +5331,7 @@ async function initialize() {
     journalRead.then(opened => opened.close()).catch(() => {});
     throw error;
   }
+  openTiming?.burstAnswered();
   const paintWorkspace = workspace => {
     if (!workspace) { $('workspace-name').textContent = topic.workspace_id; return; }
     $('workspace-name').hidden=false;$('workspace-name').textContent = workspace.title;enableNewTopic(workspace.id);here.title = workspace.title;
@@ -5745,6 +5752,7 @@ async function initialize() {
       // Paint the admitted first window while the composer checks saved writing.
       earlyFeed.inert = true;
       admitDossierPage(messageAnswer, dossierPaging, true);
+      if (messageAnswer.items?.length) openTiming?.cardsShown();
     }
     await initializeInlineComposer(opening?.editor);
   } finally {
@@ -5832,6 +5840,7 @@ async function initialize() {
   else if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
+  if (messageAnswer.items?.length) openTiming?.cardsShown();
   // What is drawn above the messages after they paint, in their column: the
   // marks line ("1 marked unread · Read it") and, on a conversation page, its
   // Show row and header, which land with the conversation's first read. The
@@ -5851,6 +5860,14 @@ async function initialize() {
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
   // In-place prefetch may have sent the opening snapshot alongside bootstrap.
   document.body.dataset.ready = 'true';
+  if (openTiming) {
+    const openApi = api;
+    const build = actionTimings?.build ?? 'unversioned';
+    openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
+      current: () => !shell.peopleFenced && !openApi.signedOut,
+      send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
+        authority: () => registry.runtime.current })([row], row.id) });
+  }
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   let openingNotebook = null;
   if (opening) {

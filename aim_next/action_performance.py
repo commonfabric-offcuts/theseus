@@ -105,19 +105,36 @@ def health(db, actor, now):
 
 
 class ActionPerformance:
+    def _view_topic_open_timings(self, db, actor, args):
+        from . import topic_open_timing
+        return topic_open_timing.openings_for(self, db, actor, args.get("workspace_id"))
+
     def _command_performance_record(self, db, actor, envelope):
         from .delivery import _now_ms
         require(envelope["target"] == {} and set(envelope["args"]) == {"records"})
         records = envelope["args"]["records"]
         require(type(records) is list and 1 <= len(records) <= 16)
-        records = [validate(row) for row in records]  # Validate the entire batch before any write.
-        require(len({(r["tab"], r["id"]) for r in records}) == len(records))
+        from . import topic_open_timing
+        actions, openings = [], []
         now = _now_ms()
+        # Validate the entire batch and its topic access before any write.
+        for row in records:
+            if isinstance(row, dict) and row.get("kind") == "topic_open":
+                opening = topic_open_timing.validate(row)
+                topic = self._topic(db, actor, opening["topic_id"])
+                openings.append(dict(opening, workspace_id=topic["workspace_id"], received_ms=now))
+            else:
+                actions.append(validate(row))
+        require(len({(r["tab"], r["id"]) for r in actions}) == len(actions))
+        require(len({row["id"] for row in openings}) == len(openings))
+        opened = topic_open_timing.retain(db, actor, openings) if openings else 0
+        if not actions:
+            return {"accepted": opened, "retained": len(topic_open_timing.saved(db, actor))}, []
         original = state(db, actor)
         value = current(original, now)
         refs = {ref["key"]: ref for ref in value["records"]}
         accepted = 0
-        for row in records:
+        for row in actions:
             key = hashlib.sha256(_json([row["tab"], row["id"]]).encode("utf-8")).hexdigest()
             old = refs.get(key)
             if old is None or row["sequence"] > old["sequence"]:
@@ -135,4 +152,4 @@ class ActionPerformance:
         if accepted or value != original:
             db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (PREFIX + actor + ":index", _json(value)))
-        return {"accepted": accepted, "retained": len(value["records"])}, []
+        return {"accepted": accepted + opened, "retained": len(value["records"])}, []
