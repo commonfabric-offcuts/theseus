@@ -10,6 +10,7 @@ import sys
 import uuid
 
 from aim_next.profile import write_profile
+from aim_next.cover_values import COVER_SECTIONS
 from reader_fixture import ReaderCase
 
 
@@ -96,8 +97,9 @@ class CoverCLI885Case(ReaderCase):
                 with self.subTest(shape=shape, example=example["name"]):
                     field = example["field"]
                     markdown = "\n".join(example["markdown"])
-                    options = ["--stands", markdown, "--when", ""] if field == "stands" else [
-                        "--stands", "", "--" + field, markdown]
+                    options = ["--stands", markdown if field == "stands" else ""]
+                    for section in COVER_SECTIONS:
+                        options.extend(["--" + section, markdown if field == section else ""])
                     wait = example.get("open_wait")
                     if wait:
                         options.extend(["--waits", wait["text"], "--default", wait["default"]])
