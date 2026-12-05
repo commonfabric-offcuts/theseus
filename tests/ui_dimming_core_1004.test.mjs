@@ -166,6 +166,26 @@ test('1004 conflict replays an absolute edit over another device without replaci
   assert.equal(a.choices.dimmed('w','b'),true);assert.equal(core.states.get('reader').dim_revision,2);
   const b=device(core);await b.ready;assert.equal(b.choices.dimmed('w','a'),true);assert.equal(b.choices.dimmed('w','b'),true);
 });
+
+test('opening exposure and read-through leave Dim idle while another device still updates it', async () => {
+  const core = server(), a = device(core);
+  await a.ready;
+  let receive;
+  await a.sync.connect({ api: core.api('reader'), bootstrap: bootstrap('reader'),
+    live: { listen(listener) { receive = listener; return () => {}; } } });
+  for (const readingChanged of [false, true]) {
+    core.calls.length = 0;
+    receive({ kind: 'commit', contentChanged: false, readingChanged });
+    await a.sync.idle();
+    assert.deepEqual(core.calls, []);
+  }
+  const choice = freshDimming();
+  choice.selected = 2;
+  await core.other('reader', choice);
+  receive({ kind: 'commit', contentChanged: true, readingChanged: false });
+  await a.sync.idle();
+  assert.equal(a.choices.selected, 2);
+});
 test('1004 a lost committed answer survives reload and retries the exact original envelope',async()=>{
   const core=server(),api=core.api('reader'),calls=[];let lose=true;
   const broken={view:api.view,async command(e){calls.push(clone(e));const r=await api.command(e);if(lose){lose=false;throw Error('Connection lost');}return r;}};

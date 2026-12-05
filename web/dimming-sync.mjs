@@ -2,6 +2,7 @@
 import { applyDimIntent, decodeDimming, dimmingKey, freshDimming } from './dim-choices.mjs';
 import { checkedView, scopedChangesPage, readFailure } from './freshness.mjs';
 import { openDimJournal } from './dim-journal.mjs';
+import { refreshesContent } from './live.mjs';
 
 const copy = value => structuredClone(value);
 const equal = (a,b) => a === b || Boolean(a && b && typeof a === 'object' && typeof b === 'object' &&
@@ -41,7 +42,7 @@ export class DimmingSync {
       this.paint();
     }
     this.liveOff = live?.listen(event => {
-      if (this.visible() && (event.kind === 'commit' || event.kind === 'state' && event.state === 'live')) this.wakeBehindRail();
+      if (this.visible() && refreshesContent(event)) this.wakeBehindRail();
     }) ?? null;
     return this.wake();
   }
