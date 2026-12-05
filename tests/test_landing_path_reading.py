@@ -165,7 +165,8 @@ class LandingPathReadingCase(unittest.TestCase):
             attempts = []
 
             def cover(args):
-                self.assertEqual(args[-5:], ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change"])
+                self.assertEqual(args[-7:], ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change",
+                                             "--nature", "Tracking"])
                 outbox = Path(args[args.index("--outbox") + 1])
                 attempts.append(outbox)
                 outbox.mkdir(parents=True)
@@ -186,7 +187,8 @@ class LandingPathReadingCase(unittest.TestCase):
             self.settle_chart_trigger(first, "first")
 
             def cover(args):
-                self.assertEqual(args[-5:], ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change"])
+                self.assertEqual(args[-7:], ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change",
+                                             "--nature", "Tracking"])
                 snapshot = list(live)
                 if len(snapshot) == 1:
                     captured.set()
