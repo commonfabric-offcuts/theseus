@@ -59,7 +59,7 @@ async function run(engine, width) {
     page.on('request', request => {
       const query = view(request);
       if (query?.name === 'topic_messages' && query.args.direction === 'before' && query.args.limit === 50 ||
-          query?.name === 'topic_images' && query.args.limit === 24 && query.args.include_pdfs)
+          query?.name === 'topic_images' && query.args.limit === 24 && query.args.include_files)
         reads.push({ name: query.name, topic: query.args.topic_id });
     });
     const mark = (name, since, topic, pairs) => {
@@ -84,11 +84,11 @@ async function run(engine, width) {
     };
     const nextImages = id => page.waitForResponse(response => {
       const query = view(response.request());
-      return query?.name === 'topic_images' && query.args.topic_id === id && query.args.include_pdfs;
+      return query?.name === 'topic_images' && query.args.topic_id === id && query.args.include_files;
     });
     const sawTag = async (response, name) => {
       const image = (await response.json()).items.find(item => item.attachment.id === media(a));
-      assert.ok(image.tags.some(entry => entry.name === name), JSON.stringify(image.tags));
+      assert.ok(image.file_tag_labels.includes(name), JSON.stringify(image.file_tag_labels));
     };
 
     await page.goto(`${origin}/?topic=${a}`);

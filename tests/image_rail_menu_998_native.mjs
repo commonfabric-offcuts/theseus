@@ -74,7 +74,7 @@ try {
     if(baseline){await page.waitForTimeout(150);assert.equal(await menu.count(),0,'280 has no image context menu');result.missingMenu=true;}
     else {
       await menu.waitFor();
-      assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(nodes=>nodes.map(n=>n.querySelector('.menu-description')?.firstChild.textContent??n.childNodes[0].textContent)),['Copy link','Copy image','Download','Archive its message']);
+      assert.deepEqual(await menu.getByRole('menuitem').evaluateAll(nodes=>nodes.map(n=>n.querySelector('.menu-description')?.firstChild.textContent??n.childNodes[0].textContent)),['Copy link','Copy image','Download','Tags…','Archive its message']);
       await page.screenshot({path:`${evidence}/${width}-${look}-${theme}-menu.png`});
       const box=await menu.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=width+1,'menu fits viewport');
       await page.keyboard.press('Escape');await menu.waitFor({state:'hidden'});

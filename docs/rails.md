@@ -319,8 +319,8 @@ the same menu on each surface.
   removed URLs. `workspace.link_batch_undo` takes that outcome and the
   actor's original `operation_id`. It restores the recorded rows if their
   revisions still match and drops the preview overrides created by the batch.
-- **Files** uses the PDF option of `topic_images` for the current topic with
-  the same message window and result limit. A PDF tile names the file. Activating it reads the
+- **Files** uses `topic_images` with `include_files: true` for the current
+  topic. The rail still reads the topic's messages for links and previews. A PDF tile names the file. Activating it reads the
   verified bytes through the message and starts a download. Clicking a
   displayed thumbnail opens its image in a new tab (item 651, docs/images.md).
   Return on the containing image link still opens that message in place.

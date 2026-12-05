@@ -167,6 +167,17 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 #things .file-tile .file-kind svg{width:14px;height:14px;flex:none;color:var(--muted)}
 #things .file-tile .file-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:.68rem;line-height:1.25;overflow-wrap:anywhere}
 
+.rail-tagged-tile{position:relative}
+.rail-tile-tags{position:absolute;bottom:.18rem;right:.18rem;display:flex;align-items:center;gap:.12rem;
+  min-height:.95rem;padding:.04rem .18rem;border-radius:.28rem;background:var(--paper);color:var(--accent);
+  font-size:.65rem;line-height:1;pointer-events:none}
+.rail-tile-tags svg{width:.7rem;height:.7rem}
+#things .things-thumbs a.file-tile.rail-tagged-tile,.outcome-link.rail-tagged-tile{padding-bottom:1.2rem}
+
+.message-menu-list:is([aria-label="Image"],[aria-label="PDF"],[aria-label="File"],[aria-label="Link"]){
+  max-height:calc(100dvh - 16px);overflow-y:auto}
+.message-menu-list:is([aria-label="Image"],[aria-label="PDF"],[aria-label="File"],[aria-label="Link"]) .menu-description{overflow-wrap:anywhere}
+
 /* Outcome Links keep the compact icon/title form of archived dossiers. */
 .things-sec[data-key=previews] .links-grid{grid-template-columns:repeat(auto-fill,minmax(4.5rem,1fr));gap:.55rem .35rem}
 .link-tile{position:relative;min-width:0}

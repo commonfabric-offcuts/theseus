@@ -1416,6 +1416,11 @@ visible tag count, and Search everywhere sums those totals for the same name.
 The pencil puts the suggestion above the ordinary word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
 
+Use **Tags…** in an image, PDF or other file tile's menu.
+Alt+T works on the focused file, saved Link, Notebook page or dossier in
+the Things rail, including Open dossiers, Tags and Archived. The glyph shows the number when there is more than one tag.
+The tile's accessible label and menu list all the names.
+
 Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`
 and the expected `tag_revision` for that name. Read the revision with
 `dossier_tag_names` using the same `media_id` and `topic_id`. A tag belongs to
@@ -1429,8 +1434,12 @@ A person's existing image, PDF and message attachment reads include tag marks
 on eligible files. The image picker and Files rail both omit ineligible
 carriers. A message keeps its original attachment description. When full
 marks exceed the read's byte budget, the file keeps its place and the read
-can return a short mark preview and tag count. The tag picker reads the
-assignments themselves. The Files rail invalidates its
+can return a short mark preview and tag count. The Files rail asks for the
+file list with full names through `topic_images`. When its picker opens,
+`dossier_tag_names` takes `include_applied: true` with `workspace_id`,
+`topic_id` and `media_id` on the empty-prefix read. It supplies all applied
+assignments in `applied_tags` alongside the ordinary suggestions. The Files
+rail invalidates its
 cached reads when its reader's file tags or its eligible carriers change.
 
 `topic_open_dossiers_by_tag` and `dossier_archive_by_tag` take `topic_id`,

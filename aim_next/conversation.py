@@ -1087,8 +1087,11 @@ class Conversation:
         include_pdfs = args.get("include_pdfs", False)
         if type(include_pdfs) is not bool:
             raise Refusal("INVALID_ARGUMENT", "include_pdfs is true or false")
+        include_files = args.get("include_files", False)
+        if type(include_files) is not bool or include_files and limit > 24:
+            raise Refusal("INVALID_ARGUMENT", "The Files rail reads at most 24 files")
         topics = [topic]
-        if topic["kind"] != "conversation":
+        if not include_files and topic["kind"] != "conversation":
             conversation = db.execute("SELECT id FROM topics WHERE workspace_id=? AND kind='conversation'", (topic["workspace_id"],)).fetchone()
             if conversation:
                 try:
@@ -1099,23 +1102,29 @@ class Conversation:
         for place in topics:
             # The Files rail only paints the requested topic. PDFs in another
             # scope must not spend that topic's share of the result limit.
-            pdfs_here = include_pdfs and place["id"] == topic["id"]
+            pdfs_here = include_files or include_pdfs and place["id"] == topic["id"]
             # Each topic's newest messages only, through the (topic_id, seq)
             # index: the window bounds the read however long the topic is.
             rows = db.execute("SELECT m.seq,m.id,m.topic_id,m.author_id,m.sent_ms,m.attachments FROM "
                               "(SELECT m.seq,m.id,m.topic_id,m.author_id,m.sent_ms,m.attachments FROM messages m WHERE m.topic_id=:topic AND " + whispers.VISIBLE + " ORDER BY m.seq DESC LIMIT :window) m "
-                              "WHERE m.attachments<>'[]' ORDER BY m.seq DESC",
-                              {"topic": place["id"], "actor": actor, "window": IMAGE_WINDOW}).fetchall()
-            for row in rows:
+                              "WHERE (:files OR m.attachments<>'[]') ORDER BY m.seq DESC",
+                              {"topic": place["id"], "actor": actor, "window": IMAGE_WINDOW, "files": include_files}).fetchall()
+            for index, row in enumerate(rows):
+                if row["attachments"] == "[]":
+                    continue
                 # A held message's images are left out for agents, as its words are (docs/message-edit.md).
                 if withheld(row["id"]):
                     continue
                 for attachment in json.loads(row["attachments"]):
                     content_type = attachment.get("content_type")
-                    if ((attachment.get("inline") is True and content_type in IMAGE_TYPES)
+                    download = include_files and index < LIMITS["page_default"] and not attachment.get("inline") and content_type != "application/pdf"
+                    if (download or (attachment.get("inline") is True and content_type in IMAGE_TYPES)
                             or (pdfs_here and content_type == "application/pdf")):
-                        found.append((row["seq"], {"source_ref": {"kind": "message", "id": row["id"]}, "topic_id": row["topic_id"],
-                                                   "author_id": row["author_id"], "sent_ms": row["sent_ms"], "attachment": attachment}))
+                        item = {"source_ref": {"kind": "message", "id": row["id"]}, "topic_id": row["topic_id"],
+                                "author_id": row["author_id"], "sent_ms": row["sent_ms"], "attachment": attachment}
+                        if download:
+                            item["download"] = True
+                        found.append((row["seq"], item))
         from .file_tags import add_image_file_marks, file_carrier_pairs, file_marks
         visible = file_carrier_pairs(db, actor, [
             (item["source_ref"]["id"], item["attachment"]["id"]) for _, item in found
@@ -1133,19 +1142,35 @@ class Conversation:
                 continue
             seen.add(ident)
             items.append(item)
-            if len(items) == limit:
+            if not include_files and len(items) == limit:
                 break
+        if include_files:
+            # Keep the thumbnail window's sequence boundary before merging downloads.
+            thumbnails = [item for item in items if not item.get("download")][:limit]
+            downloads = [item for item in items if item.get("download")]
+            items = sorted(thumbnails + downloads, key=lambda item: -item["sent_ms"])[:limit]
         answer = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items,
                   "topics": [place["id"] for place in topics], "window": IMAGE_WINDOW}
         if self._actor_kind(db, actor) == "human" and items:
-            remaining = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
-            if remaining > 0:
-                marks = {
-                    place["id"]: file_marks(db, actor, place["id"], [
-                        item["attachment"]["id"] for item in items if item["topic_id"] == place["id"]
-                    ]) for place in topics
-                }
-                add_image_file_marks(items, marks, remaining)
+            marks = {
+                place["id"]: file_marks(db, actor, place["id"], [
+                    item["attachment"]["id"] for item in items if item["topic_id"] == place["id"]
+                ]) for place in topics
+            }
+            if include_files:
+                for item in items:
+                    item["file_tag_labels"] = [tag["name"] for tag in marks[topic["id"]].get(item["attachment"]["id"], [])]
+            else:
+                remaining = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
+                if remaining > 0:
+                    add_image_file_marks(items, marks, remaining)
+        if include_files:
+            # Preserve complete labels on every returned tile. In the rare
+            # case that file descriptors plus names exceed the wire budget,
+            # leave whole rows at the far end of the inventory.
+            size = len(_json(answer).encode("utf-8"))
+            while items and size > LIMITS["summary_utf8_bytes"]:
+                size -= len(_json(items.pop()).encode("utf-8")) + bool(items)
         return answer
 
     def _effective_reasons(self, db, delivery):

@@ -53,9 +53,10 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, openTagged = null, menuTagged = null, tagFailed = () => {},
+    readTags = null, openTagged = null, menuTagged = null, tagArchived = null, tagFailed = () => {},
     allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
+    this.tagArchived = tagArchived;
     this.doc = doc; this.restore = restore; this.undo = undo; this.changed = changed; this.unread = unread;
     this.read = read; this.allows = allows; this.afterRead = afterRead; this.projected = new Map(); this.given = [];
     this.suppress = new Set(); this.cursor = null; this.remaining = null; this.epoch = 0;
@@ -437,6 +438,8 @@ export class ArchiveShelf {
     const stack = this.stacks.get(replica.dataset.id); if (!stack) return;
     const win = this.doc.defaultView;
     const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack) }];
+    const tags = this.tagArchived?.(replica.dataset.id, replica);
+    if (tags) items.push(tags);
     if (this.moveToTrash) items.push({ label: 'Move to trash', glyph: 'trash', act: () => this.moveToTrash(stack) });
     const menu = openMessageMenu({ anchor, at, items, label: 'Archived dossier', sheet: true, doc: this.doc, win });
     if (!menu?.root) return;

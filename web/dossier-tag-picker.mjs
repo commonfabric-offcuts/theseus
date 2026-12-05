@@ -1,5 +1,6 @@
 import { reach, WAYS } from './arrow-reach.mjs';
 import { placeMessageOverlay } from './message-menu.mjs';
+import { tagMark } from './glyphs.mjs';
 
 const visibleWords = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
 const focus = control => control.focus({ preventScroll: true, focusVisible: true });
@@ -9,12 +10,37 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 const nameProblem = name => [...name].length > 40 ? 'A tag name is at most 40 characters.' : reserved(name);
 
+export const railTagRowSelector = '[data-page-id], [data-rail-image], [data-rail-file], [data-outcome-link]';
+
+export const railTileTagNames = tags => tags.map(tag => tag.name).join(', ');
+
+export function paintRailTileTags(tile, tags) {
+  if (!tags.length) return;
+  const count = tags.length;
+  tile.classList.add('rail-tagged-tile');
+  tile.setAttribute('aria-label', `${tile.getAttribute('aria-label')}, tags: ${railTileTagNames(tags)}`);
+  const doc = tile.ownerDocument;
+  const mark = doc.createElement('span');
+  mark.className = 'rail-tile-tags';
+  mark.setAttribute('aria-hidden', 'true');
+  mark.append(tagMark(doc));
+  if (count > 1) mark.append(String(count));
+  tile.append(mark);
+}
+
+export function railTileTagChoice(row, act) {
+  const resource = row.railTagResource;
+  if (!resource || resource.writable === false && !resource.tags.length) return [];
+  return [{ label: 'Tags…', glyph: 'dossier', keys: resource.writable === false ? null : '⌥T', description: railTileTagNames(resource.tags),
+    disabled: resource.writable === false, act }];
+}
+
 export function railTagShortcut(event) {
-  return !event.defaultPrevented && !event.isComposing && event.altKey &&
+  return !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 && !event.repeat && event.altKey &&
     !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.code === 'KeyT' || event.key === 't');
 }
 
-export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, resolveAnchor = () => anchor, watchAnchor, focusFallback, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
+export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, resolveAnchor = () => anchor, resolveFocus = present => focusTarget !== anchor && focusTarget?.isConnected ? focusTarget : present, watchAnchor, focusFallback, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const root = doc.createElement('section');
   root.className = 'message-menu-list dossier-tag-picker';
@@ -65,11 +91,14 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   footer.append(status, done);
   root.append(header, field, chips, add, footer);
 
-  const rows = new Map(), at = anchor.getBoundingClientRect();
+  const rows = new Map();
+  let at = anchor.getBoundingClientRect();
   let closed = false, ready = false, reading = 0, timer, initial = [], highlighted, typed, undo, busy = false;
   let lookup, initialLoad;
+  const moved = next => ['top', 'left', 'width', 'height'].some(key => Math.abs(at[key] - next[key]) >= 1);
   const observer = watchAnchor && new win.MutationObserver(() => {
-    if (!current()) close(root.contains(doc.activeElement));
+    if (!current()) return close(root.contains(doc.activeElement));
+    if (moved(resolveAnchor().getBoundingClientRect())) placed();
   });
 
   function current() {
@@ -89,8 +118,8 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     trigger?.setAttribute('aria-expanded', 'false');
     const present = resolveAnchor();
     if (!restore || !isCurrent()) return;
-    const preferred = focusTarget !== anchor && focusTarget?.isConnected ? focusTarget : present;
-    const target = present?.isConnected ? preferred : focusFallback?.();
+    const resolved = present?.isConnected ? resolveFocus(present) : null;
+    const target = resolved?.isConnected ? resolved : present?.isConnected ? present : focusFallback?.();
     if (target?.isConnected) focus(target);
   }
 
@@ -112,7 +141,8 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     if (!current()) return close(root.contains(doc.activeElement));
     root.classList.remove('menu-sheet');
     Object.assign(root.style, { top: '', left: '', position: '' });
-    placeMessageOverlay(root, resolveAnchor().getBoundingClientRect(), { sheet: true, win });
+    at = resolveAnchor().getBoundingClientRect();
+    placeMessageOverlay(root, at, { sheet: true, win });
   }
 
   function learn(tag) {
@@ -349,7 +379,8 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
       ]);
       if (!current() || version !== reading) return;
       showName(name);
-      const applied = set ? tags : tags.map(tag => ({ ...tag, applied: true }));
+      const assigned = names.applied_tags ?? tags;
+      const applied = set ? assigned : assigned.map(tag => ({ ...tag, applied: true }));
       const choices = refreshed?.exact ? [...applied, ...names.items, refreshed.exact] : [...applied, ...names.items];
       initial = [...new Set(choices.map(tag => learn(tag).tag.key))];
       ready = true;
