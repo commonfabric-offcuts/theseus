@@ -85,13 +85,19 @@ def board_read(read):
 if len(items) == 2:
     transferred = folder / 'ITEM-STAGE-PREDEPLOY.json'
     merge_receipt = folder / 'ORDINARY-MERGE.json'
-    if mine[0].get('items') != items or not transferred.is_file() or not merge_receipt.is_file():
+    if not transferred.is_file() or not merge_receipt.is_file():
         refuse('the audited pair lacks its exact offer transfer')
     observed = json.JSONDecoder().raw_decode(transferred.read_text())[0]['item']
     merge = json.loads(merge_receipt.read_text())
     problem = decisions.ordinary_pair_transfer_refusal(observed, spec, merge['merge_commit'], merge['offer_message_id'])
     if problem or re.search(r'^DEPLOY EXIT0 ' + re.escape(merge['merge_commit']) + r'$', land, re.M) is None:
         refuse(problem or 'the deploy receipt does not name the verified merge')
+    # Combine moves the members off the source piece. Read their current
+    # membership from the same release piece that held the offer in Checks.
+    release_id = observed['piece']['id']
+    released = next((piece for piece in record.get('pieces', ()) if piece.get('id') == release_id), {})
+    if (released.get('kind'), released.get('items'), released.get('commit')) != ('release', items, merge['merge_commit']):
+        refuse('the live release does not contain both members of the verified pair')
 
 frozen = (mine[0].get('freeze') or {}).get('head_commit')
 try:

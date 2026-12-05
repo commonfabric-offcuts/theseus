@@ -985,6 +985,43 @@ class Publication(Seat):
                 self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
                 self.assertEqual(dossier.read_text(), self.DOSSIER)
 
+    def test_pair_publication_reads_members_from_the_live_release(self):
+        folder = self.folder()
+        attempt = folder / 'attempts' / '1'
+        attempt.mkdir(parents=True)
+        items, merge = [1300, 1301], 'd' * 40
+        spec = {'items': items, 'piece': 'p-source', 'approved_head': A,
+                'source': CARRY, 'base': BASE, 'release': 9, 'topic': 't-release'}
+        (folder / 'SPEC.json').write_text(json.dumps(spec))
+        (attempt / 'node-suite.exit').write_text('0\n')
+        (attempt / 'node-suite.out').write_text(
+            'carry: tests 1 pass 1 fail 0\nlive: tests 1 pass 1 fail 0\nno new node failure\n'
+            'every case that passed on live runs on the carry (1 cases, 0 stopped with a named reason)\n'
+        )
+        (attempt / 'land.out').write_text(
+            '06-migrate {"skipped":true,"schema":"85","why":"same"}\nDEPLOY EXIT0 ' + merge + '\n'
+        )
+        offer = {'status': 'ready', 'head': CARRY, 'base': BASE, 'items': items,
+                 'message_id': 'm-offer', 'source_piece_id': 'p-source', 'merge_commit': merge}
+        release = {'id': 'p-release', 'kind': 'release', 'items': items, 'commit': merge}
+        before_deploy = dict(release, release_number=9, topic={'id': 't-release'}, landing_offer=offer)
+        (folder / 'ITEM-STAGE-PREDEPLOY.json').write_text(json.dumps({'item': {'piece': before_deploy}}))
+        (folder / 'ORDINARY-MERGE.json').write_text(json.dumps({'merge_commit': merge, 'offer_message_id': 'm-offer'}))
+        source = {'id': 'p-source', 'kind': 'piece', 'items': [],
+                  'freeze': {'head_commit': A, 'at_ms': 2000}, 'approval': {'at_ms': 3000}}
+        cli = Path(self.settings['live']) / 'bin' / 'aim-next'
+        dossier = self.posts_dir / 'dossier-1300.txt'
+
+        for current, expected in ((dict(release, items=[1300]), 2), (release, 0)):
+            record = {'item': {'pieces': [source, current]}}
+            cli.write_text(f'print({json.dumps(record)!r})\n')
+            out = self.run_kit('dossier_evidence.py', '1300', dossier, attempt)
+            self.assertEqual(out.returncode, expected, out.stdout + out.stderr)
+            if expected:
+                self.assertEqual(dossier.read_text(), self.DOSSIER)
+            else:
+                self.assertIn('approved in Review', dossier.read_text())
+
     def test_a_post_whose_answer_was_lost_is_finished_without_a_second_post(self):
         first = self.post(STUB_LOSE_ANSWER='1')
         self.assertNotEqual(first.returncode, 0)
