@@ -715,6 +715,47 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
+export function firstSentenceEnd(text) {
+  const ending = /[.!?]["'”’»›)\]}]*(?=\s|$)/u.exec(text);
+  return ending ? ending.index + ending[0].length : null;
+}
+
+// Keep the source maps on either side of a sentence boundary. An authored
+// link remains one control, even if its label contains several sentences.
+export function splitInlineSentence(doc, nodes) {
+  const displayed = node => node.textContent || node.text || '';
+  const boundary = firstSentenceEnd(nodes.map(displayed).join(''));
+  if (boundary === null) return [nodes, []];
+  function split(nodes, boundary) {
+    const before = [], after = [];
+    for (const node of nodes) {
+      const length = displayed(node).length;
+      if (boundary <= 0) after.push(node);
+      else if (boundary >= length || node.tagName === 'A') before.push(node);
+      else if (node.nodeType === 3) {
+        before.push(sliceFormattedText(doc, node, 0, boundary));
+        after.push(sliceFormattedText(doc, node, boundary, length));
+      } else {
+        const [lead, rest] = split([...(node.childNodes ?? node.children)], boundary);
+        if (!rest.length) before.push(node);
+        else {
+          const span = SOURCE.get(node);
+          const end = endOf(lead.at(-1));
+          const continuation = doc.createElement(node.tagName.toLowerCase());
+          continuation.className = node.className;
+          node.replaceChildren(...lead);
+          continuation.append(...rest);
+          before.push(placed(node, { ...span, end }));
+          after.push(placed(continuation, { ...span, start: end }));
+        }
+      }
+      boundary -= length;
+    }
+    return [before, after];
+  }
+  return split(nodes, boundary);
+}
+
 // Literal fields keep every character outside explicit authored links. Reuse
 // the same bracket/code/escape reader, without enabling unrelated formatting.
 export function literalLinkNodes(input, options = {}) {
@@ -1100,7 +1141,7 @@ export function composeFormattedWords(host, text, revision, parts) {
       }
       for (const child of at.childNodes) shift(child);
     };
-    shift(node);
+    if (delta) shift(node);
     SOURCE.set(node, { start, end });
     PART_OFFSETS.set(node, { offset, first: node.firstChild, last: node.lastChild, text: drawnText(node), revision });
   }
