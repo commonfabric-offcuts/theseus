@@ -5828,14 +5828,26 @@ async function initialize() {
     const copied = known !== undefined ? copyText(known) : cardScroll.whole(item.id, 'foreground').then(body => copyText(body), () => false);
     copied.then(done => { if (!done) status(COPY_REFUSED); });
   };
-  installCoverQuote({ host: $('messages'), template: $('quote-selection'),
-    available: source => !retired && !topicUnavailable && !outcomeReached && !authorityReviewPending() && !registry.disposed &&
-      !freshness?.stopped && !registry.current && Boolean(topic) && (!source || messageEntries.has(source.id)),
+  const coverQuoteHost = $('reader-cover');
+  installCoverQuote({ host: $('messages'), readerHost: coverQuoteHost, template: $('quote-selection'),
+    available: (source, surface) => coverActionAvailable(topic?.id) && Boolean(topic) &&
+      (surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
+        !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
+        : !registry.current && (!source || messageEntries.has(source.id))),
     copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
-    quote: quote => run(async () => {
-      const id = quote.source.id, entry = messageEntries.get(id), shownTopic = topic;
+    quote: (quote, fromReader) => run(async () => {
+      const id = quote.source.id, shownTopic = topic, access = listAccessEpoch, request = opening;
+      const current = () => topic === shownTopic && coverActionAvailable(shownTopic.id) &&
+        listAccessEpoch === access && opening === request;
+      if (fromReader) {
+        await reader.close();
+        if (reader.dialog.open || registry.current || !current()) return;
+        if (!messageEntries.has(id) && !await landOnMessage(id, ++landingSerial, current, true)) return;
+        if (registry.current || !current()) return;
+      }
+      const entry = messageEntries.get(id);
       const p = await replyInCard(id, entry && cardIn(entry));
-      if (!p || retired || topic !== shownTopic || !registry.isCurrent(p) || p.sourceUnavailable ||
+      if (!p || !current() || !registry.isCurrent(p) || p.sourceUnavailable ||
           p.source?.source_ref?.id !== id || p.source.topic_id !== shownTopic.id) return;
       cardReplies.surface(p)?.appendQuote(quote, p);
     }) });
