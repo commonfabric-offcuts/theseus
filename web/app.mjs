@@ -1865,6 +1865,7 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'topic') {
     if (authorityReviewPending()) return;
     keepListAnchor(() => {
+      const restoringAccess = topicUnavailable;
       topicUnavailable = false;
       topic = views.topic;
       // Access checks clear the roster. Restore the reader's pick before
@@ -1873,6 +1874,7 @@ function paintViews(kind, reactionId = null) {
         railTag = savedRailTag();
         openDossiers.setTag(railTag);
         stackFeed?.shelf?.tagChanged(railTag);
+        if (restoringAccess) shell.tagChanged();
       }
       if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
         questionStates.archived = Boolean(topic.archived);
