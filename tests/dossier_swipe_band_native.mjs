@@ -13,13 +13,23 @@ const { control, exit } = fixtureControl(fixture);
 let browser;
 
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, actor } = await control({ method: 'ready' });
   const topic_id = 'swipe-band-check';
   await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes' }] });
   const posted = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
     operation_id: 'swipe-band-check-post', body: 'Weather log', join: true, read: true,
     divergence_reason: 'An independent fixture dossier.' });
   assert.equal(posted.status, 'committed', JSON.stringify(posted));
+  const cover = await control({ method: 'stack_act', topic_id, sender: agent, kind: 'stack.cover',
+    operation_id: 'swipe-band-check-cover', message_id: posted.result.message_id, args: { stands: 'Weather log is ready.' } });
+  assert.equal(cover.status, 'committed', JSON.stringify(cover));
+  const reply = await control({ method: 'agent_message', topic_id, sender: agent, source: 'topic',
+    operation_id: 'swipe-band-check-reply', body: 'The 8 a.m. reading is in the log.', read: true,
+    reply_to: posted.result.message_id, join: true, reply_without_quote: 'Fixture reply.' });
+  assert.equal(reply.status, 'committed', JSON.stringify(reply));
+  const folded = await control({ method: 'stack_act', topic_id, sender: actor,
+    kind: 'stack.level', operation_id: 'swipe-band-check-folded', message_id: posted.result.message_id, args: { level: 'folded' } });
+  assert.equal(folded.status, 'committed', JSON.stringify(folded));
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
     const phone = width === 390;
@@ -29,6 +39,36 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/?topic=' + topic_id);
     await page.locator('body[data-ready=true]').waitFor();
+    const dossier = page.locator(`#messages > .reply-stack[data-dossier="${posted.result.message_id}"]`);
+    if (phone) {
+      await dossier.locator(':scope > .dossier-cover').waitFor();
+      await dossier.locator('.stack-record-toggle').waitFor();
+      const reduced = await dossier.evaluate(async section => {
+        const { feedDossierSwipe } = await import('/feed-dossier-swipe.mjs');
+        const cover = section.querySelector(':scope > .dossier-cover');
+        const record = section.querySelector('.stack-record-toggle');
+        const positions = () => [section, cover, record].map(node => {
+          const { x, y } = node.getBoundingClientRect();
+          return [x, y];
+        });
+        const before = positions();
+        const first = feedDossierSwipe(section, false, () => true);
+        first.move(64, false);
+        first.end();
+        const cleared = section.querySelector('.feed-dossier-swipe-band') === null;
+        const next = feedDossierSwipe(section, false, () => true);
+        next.move(80, true);
+        const after = positions();
+        const caught = section.querySelector('.feed-dossier-swipe-band')?.hasAttribute('data-ready');
+        const flight = next.release();
+        return { cleared, caught, before, after, flight: Boolean(flight),
+          remaining: section.querySelectorAll('.feed-dossier-swipe-band').length };
+      });
+      const { before, after, ...state } = reduced;
+      assert.deepEqual(after, before, 'the folder, Cover and Record hold still');
+      assert.deepEqual(state, { cleared: true, caught: true, flight: false, remaining: 0 },
+        'reduced motion clears a short drag, shows the next well, and archives without a flight');
+    }
     await page.locator('#open-dossiers-count').click();
     const popup = page.locator('#open-dossiers-popup');
     const row = popup.locator(`[data-open-dossier="${posted.result.message_id}"]`);
