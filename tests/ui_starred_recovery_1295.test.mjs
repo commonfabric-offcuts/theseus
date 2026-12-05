@@ -100,6 +100,29 @@ test('1295 a failed More resumes its exact cursor and keeps prior extent', async
   assert.deepEqual(f.state.stars.map(s => s.star), [10, 9, 8, 7]); assert.equal(f.state.extent, 7);
 });
 
+for (const pages of [false, true]) test(`waiting More for ${pages ? 'pages' : 'dossiers'} retries the cursor before refreshing a stale extent`, async t => {
+  const f = fixture(t, pages), entry = n => star(n, 'd' + n, pages);
+  f.queue([entry(10), entry(9)], 9);
+  await f.load();
+  f.state.stale = true;
+  f.state.inViewport = true;
+  f.subject.place = () => {};
+  f.subject.outline.starsPaused = true;
+  await f.load(true);
+  f.subject.outline.starsPaused = false;
+  f.jobs.push(offline);
+  f.subject.reveal(f.state);
+  await f.state.busy;
+  assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9]);
+  assert.equal(f.state.extent, 9);
+  f.queue([entry(8)], 8);
+  f.queue([entry(11), entry(10), entry(9), entry(8)]);
+  answered();
+  await flush();
+  assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9, 9, null]);
+  assert.deepEqual(f.state.stars.map(s => s.star), [11, 10, 9, 8]);
+});
+
 for (const retirement of ['navigation', 'actor', 'authority', 'hidden group', 'hidden parent', 'hidden document', 'removed', 'topic access'])
   test('1295 recovery is retired by ' + retirement, async t => {
     const f = fixture(t); f.jobs.push(offline); await f.load();

@@ -23,6 +23,10 @@ without fetching stars for the rows farther down. On a topic open or switch,
 outline star reads wait until the startup recovery pass finishes. The first
 read can cover up to twenty visible parents, five stars of each kind per
 parent, under the usual summary byte bound. More uses that parent's own cursor.
+A More press on a retained row during recovery waits for that pass. It pages
+once if the run, reader, authority, topic and cursor still match. A newer
+navigation choice retires the waiting press. If the continuation loses contact,
+it keeps the same cursor for its retry.
 The commit feed still refreshes affected titles. If an affected row is outside
 the view, its refresh waits until it scrolls back into view. A forbidden read
 removes its titles. Another read failure keeps the last confirmed titles and

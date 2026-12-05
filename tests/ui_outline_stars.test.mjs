@@ -110,3 +110,62 @@ test('scrolling a star page away while it waits for transport quietly defers it'
   } });
   assert.equal(await pages.first(handles, 'stars', 't', () => visible), null);
 });
+
+for (const pages of [false, true]) {
+  const view = pages ? 'memory_stars' : 'stars';
+  const retained = () => {
+    const f = fixture();
+    f.subject.pageStars = pages;
+    f.subject.outline.starsPaused = true;
+    const parent = { dataset: { topicId: 't' }, getClientRects: () => [{}] };
+    Object.assign(f.state, { parent, loaded: true, visible: true, inViewport: true, next: 9, extent: 9 });
+    f.subject.states = new Map([['t', f.state]]);
+    f.subject.place = () => {};
+    return f;
+  };
+  test(`${view} carries a More press through recovery and uses the exact retained cursor once`, async () => {
+    const f = retained();
+    const item = pages ? { star: 8, topic_id: 't', item_id: 'next-page' } : star(8, 'next-dossier');
+    f.queue.push(f.page([item]));
+    await f.subject.load(f.state, true);
+    await f.subject.load(f.state, true);
+    assert.deepEqual(f.calls, []);
+    f.subject.outline.starsPaused = false;
+    f.subject.reveal(f.state);
+    await f.state.busy;
+    assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+    assert.deepEqual(f.state.stars, [item]);
+  });
+  test(`${view} retains More while the new run installs its readers`, async () => {
+    const f = retained(), { handles } = f.subject.outline;
+    f.subject.outline.sender = { bootstrap: handles.bootstrap };
+    f.subject.outline.handles = null;
+    await f.subject.load(f.state, true);
+    assert.deepEqual(f.calls, []);
+    f.subject.outline.handles = { ...handles };
+    f.subject.outline.starsPaused = false;
+    f.queue.push(f.page([]));
+    f.subject.reveal(f.state);
+    await f.state.busy;
+    assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+  });
+  for (const changed of ['another run', 'queued switch', 'authority', 'access', 'cursor', 'parent']) {
+    test(`${view} retires a waiting More press on ${changed}`, async () => {
+      const f = retained(), { handles } = f.subject.outline;
+      await f.subject.load(f.state, true);
+      if (changed === 'another run') {
+        f.subject.begin();
+        f.state.stale = false;
+      }
+      if (changed === 'queued switch') handles.starContinuationCurrent = () => false;
+      if (changed === 'authority') handles.bootstrap.authority = { authority_id: 'new', authority_epoch: '2' };
+      if (changed === 'access') handles.topicReadAllowed = () => false;
+      if (changed === 'cursor') f.state.next = 7;
+      if (changed === 'parent') f.state.parent.dataset.topicId = 'somewhere-else';
+      f.subject.outline.starsPaused = false;
+      f.subject.reveal(f.state);
+      assert.deepEqual(f.calls, []);
+      assert.equal(f.state.pendingMore, null);
+    });
+  }
+}

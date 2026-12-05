@@ -134,6 +134,7 @@ export class OutlineDossiers {
       // The new run can accept sidebar changes while its star reads wait
       // for writing recovery. Refresh any retained pages when visible again.
       state.stale = true;
+      state.pendingMore = null;
       state.busy = null; state.again = false; state.box.setAttribute('aria-busy','false');
     }
   }
@@ -151,10 +152,10 @@ export class OutlineDossiers {
     this.recoveries?.delete(state);
     if (!this.recoveries?.size) { this.unhear?.(); this.unhear = null; }
   }
-  waitForContact(state, error, more, current, token) {
+  waitForContact(state, error, more, current, token, cursor) {
     if (!unreached(error) || !['retry', 'reconnect'].includes(readFailure(error).kind)) return;
     this.recoveries ??= new Map();
-    this.recoveries.set(state, { error, more, current, token });
+    this.recoveries.set(state, { error, more, current, token, cursor });
     this.unhear ??= heard(() => this.recoverAfterContact());
     this.recoverAfterContact();
   }
@@ -165,7 +166,10 @@ export class OutlineDossiers {
     Promise.resolve().then(() => {
       this.recoveryScheduled = false;
       for (const [state, pending] of this.recoveries ?? []) {
-        if (!pending.current()) { this.cancelRecovery(state); continue; }
+        if (!pending.current() || pending.more && state.next !== pending.cursor) {
+          this.cancelRecovery(state);
+          continue;
+        }
         if (!answeredSince(pending.error)) continue;
         // Renewal validates the instance/person before replacing the active
         // token. An answer elsewhere cannot validate a refused old session.
@@ -186,6 +190,7 @@ export class OutlineDossiers {
       if (!ids.has(id) && state.visible) {
         this.viewport?.unobserve(state.parent);
         this.viewport?.unobserve(state.box);
+        state.pendingMore = null;
         state.box.remove(); state.visible = false;
       }
     }
@@ -207,7 +212,7 @@ export class OutlineDossiers {
         state.inViewport = !this.viewport;
         this.viewport?.observe(parent);
       }
-      if (state.inViewport) this.reveal(state);
+      if (state.inViewport || state.pendingMore) this.reveal(state);
       else if (state.loaded || state.error) this.place(state);
     }
     return parents;
@@ -225,13 +230,47 @@ export class OutlineDossiers {
   reveal(state) {
     if (!this.outline.handles || this.outline.starsPaused) return;
     this.place(state);
-    if (!state.busy && (state.stale || !state.loaded && !state.error)) this.load(state);
+    if (state.busy || this.recoveries?.get(state)?.more) return;
+    const pending = state.pendingMore;
+    state.pendingMore = null;
+    if (pending && state.next === pending.cursor && pending.current()) {
+      const refresh = state.stale;
+      this.load(state, true, pending.current);
+      // Refresh the newly extended extent if the run also owes a fresh read.
+      if (refresh) this.load(state);
+      return;
+    }
+    if (state.inViewport !== false && (state.stale || !state.loaded && !state.error)) this.load(state);
+  }
+  queueMore(state, handles) {
+    // A retained More can be pressed before the new run has installed its
+    // readers. Bind it to this run and the identity of the rendered rail.
+    const bootstrap = handles?.bootstrap ?? this.outline.sender?.bootstrap;
+    if (!bootstrap || state.pendingMore || !Number.isSafeInteger(state.next)) return;
+    const { id, next: cursor } = state, epoch = this.epoch;
+    const binding = JSON.stringify(bindingOf(bootstrap)), navigation = handles?.navigationCurrent?.();
+    const current = () => {
+      const active = this.outline.handles;
+      return active && this.epoch === epoch && (!handles || active === handles) &&
+        binding === JSON.stringify(bindingOf(active.bootstrap)) && this.states.get(id) === state &&
+        state.visible !== false && state.box.isConnected !== false && state.parent?.isConnected !== false &&
+        state.parent?.dataset?.topicId === id && state.parent?.getClientRects?.().length !== 0 &&
+        !state.parent?.closest?.('[inert]') && this.outline.doc?.visibilityState !== 'hidden' &&
+        active.topicReadAllowed?.() !== false && active.starContinuationCurrent?.() !== false && navigation?.() !== false;
+    };
+    if (!handles || current()) state.pendingMore = { cursor, current };
   }
   refresh(alreadyReading = null, topicIds = null) {
     const parents = this.sync() ?? [];
     return Promise.all(parents.filter(parent => !topicIds || topicIds.has(parent.dataset.topicId)).map(parent => {
       const state = this.states.get(parent.dataset.topicId);
       if (state?.inViewport === false) { state.stale = true; return true; }
+      if (this.recoveries?.get(state)?.more) {
+        // Keep this change window pending while the exact continuation waits
+        // for contact. Refresh its extent after that continuation settles.
+        state.again = topicIds || state.again === 'scoped' ? 'scoped' : 'page';
+        return false;
+      }
       // A sync read begun during this refresh window is already fresh enough.
       // One that predates the window may have missed its change and must queue.
       return state?.busy && alreadyReading && !alreadyReading.has(state.busy)
@@ -239,7 +278,12 @@ export class OutlineDossiers {
     }));
   }
   async load(state, more = false, recovering = null, scoped = false) {
-    if (!state || !this.outline.handles || this.outline.starsPaused) return true;
+    const handles = this.outline.handles;
+    if (!state) return true;
+    if (!handles || this.outline.starsPaused) {
+      if (more && !recovering) this.queueMore(state, handles);
+      return true;
+    }
     if (state.busy) {
       if (!more) state.again = scoped || state.again === 'scoped' ? 'scoped' : 'page';
       return state.busy;
@@ -247,12 +291,13 @@ export class OutlineDossiers {
     if (more && state.next === null) return true;
     this.cancelRecovery(state);
     state.stale = false;
-    const epoch = this.epoch, handles = this.outline.handles;
+    const epoch = this.epoch, firstCursor = more ? state.next : null;
     const binding = JSON.stringify(bindingOf(handles.bootstrap)), token = handles.api?.token;
     const owned = () => epoch === this.epoch && handles === this.outline.handles &&
       binding === JSON.stringify(bindingOf(handles.bootstrap));
     const mine = () => owned() && (!recovering || recovering());
-    const recoveryCurrent = () => owned() && this.states?.get(state.id) === state && state.visible !== false &&
+    const current = () => mine() && (!more || state.next === firstCursor);
+    const recoveryCurrent = () => mine() && this.states?.get(state.id) === state && state.visible !== false &&
       state.box.isConnected !== false && state.parent?.isConnected !== false &&
       state.parent?.getClientRects?.().length !== 0 &&
       this.outline.doc?.visibilityState !== 'hidden' && handles.topicReadAllowed?.() !== false;
@@ -261,15 +306,16 @@ export class OutlineDossiers {
     const reading = state.busy = Promise.resolve().then(async () => {
       let accepted = false;
       try {
-        let cursor = more ? state.next : null, stars = more ? [...state.stars] : [], next;
+        let cursor = firstCursor, stars = more ? [...state.stars] : [], next;
         do {
+          if (!current()) return true;
           const name = this.pageStars ? 'memory_stars' : 'stars';
           const batch = cursor === null && !scoped && !state.error &&
             handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
           const raw = batch
             ? await this.outline.starPages.first(handles, name, state.id, () => mine() && state.visible && state.inViewport)
-            : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', mine);
-          if (!mine()) return true;
+            : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', current);
+          if (!current()) return true;
           if (batch && raw === null) {
             state.stale = true;
             state.again = false;
@@ -287,11 +333,11 @@ export class OutlineDossiers {
         this.paint(state); accepted = true;
         if (this.pageStars) this.outline.warmOutlineScopes?.();
       } catch(error) {
-        if (!mine()) return true;
+        if (!current()) return true;
         state.error = readFailure(error);
         if (state.error.kind === 'forbidden' || state.error.kind === 'reconnect') state.stars = [];
         this.paint(state);
-        this.waitForContact(state, error, more, recoveryCurrent, token);
+        this.waitForContact(state, error, more, recoveryCurrent, token, firstCursor);
       } finally {
         // Publication can become ineligible while this request is out (for
         // example, its group is folded). Settlement still releases its own
@@ -303,7 +349,7 @@ export class OutlineDossiers {
       }
       // The waiting refresh must include this newer read's result. Otherwise
       // its change cursor could advance while a stale answer is still shown.
-      if (mine() && state.again) {
+      if (mine() && state.again && !this.recoveries?.get(state)?.more) {
         const scoped = state.again === 'scoped';
         state.again = false;
         if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, scoped);
