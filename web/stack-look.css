@@ -625,13 +625,15 @@
 .row-pill .pill-words{overflow:hidden;text-overflow:ellipsis}
 .row-pill[data-state=done],.row-pill[data-state=done] svg{color:var(--accent)}
 .row-pill[data-state=waiting]{color:var(--warn)}
-.cover-wait>a.topic-state,a.pill-waits{text-decoration:none}
+.cover-wait>a.topic-state,a.pill-waits,a.cover-wait-met{text-decoration:none}
 /* A Waiting tap can move its opener behind the Reader before the browser
    drops its touch overlay. Keep that rectangle out of the reading pane. */
 :is(.cover-wait>a.topic-state,a.pill-waits,#topic-description a.topic-state,.state-question,.ol-waiting){
   -webkit-tap-highlight-color:transparent
 }
-.cover-wait>a.topic-state:hover,a.pill-waits:hover{text-decoration:underline}
+.cover-wait>a.topic-state:hover,a.pill-waits:hover,a.cover-wait-met:hover{text-decoration:underline}
+.cover-wait[data-wait-met=true]>.cover-words{color:var(--muted);text-decoration:line-through}
+.cover-wait[data-wait-met=true]>:is(.cover-note,.cover-pending-detail){display:none}
 .only-new .dossier-cover,.reply-stack[data-compact=true]>.dossier-cover,.message-card[data-folded=true]>.row-pills{display:none}
 
 /* Structured covers share the same reading order on the feed and in Reader. */
@@ -710,6 +712,19 @@
 .cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-structured-section[open] .cover-section-peek{display:none}
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
+.cover-settled-credit{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}
+.cover-settled-credit:empty{display:none}
+.cover-settled-paragraph,.cover-settled-item{display:grid;grid-template-columns:1rem minmax(0,1fr) max-content;
+  align-items:start;gap:.35rem}
+.cover-settled-paragraph::before,.cover-settled-item>.md-marker::before{content:"✓";color:var(--ink);font-size:.9rem}
+.cover-settled-item>.md-marker{font-size:0}
+.cover-settled-rule{border:0;background:none;color:var(--muted);font:inherit;font-size:.8rem;
+  text-decoration:underline;text-underline-offset:.13em;cursor:pointer;padding:0 .15rem;min-height:1.55rem}
+.cover-settled-rule:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(max-width:760px),(pointer:coarse){
+  .cover-settled-paragraph,.cover-settled-item{grid-template-columns:1rem minmax(0,1fr)}
+  .cover-settled-rule{grid-column:2;justify-self:start;min-height:44px;margin-block:-.65rem;
+    display:flex;align-items:flex-start;padding-block-start:.35rem}}
 
 /* The cover uses a dark rail panel in both themes. The release chart keeps its
    existing colours, surface and type. */
@@ -868,7 +883,7 @@
   letter-spacing: .09em;
 }
 .cover-slot-wait { position: relative; }
-.cover-slot-wait::before {
+.cover-slot-wait:not(:has(>.cover-wait[data-wait-met=true]))::before {
   position: absolute;
   inset-block: .2rem;
   inset-inline-start: 0;
