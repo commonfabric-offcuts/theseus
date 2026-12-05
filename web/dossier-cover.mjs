@@ -618,6 +618,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   }
   if (placement && !readerWaits.length) area?.remove();
   const strip = sheet.querySelector('.cover-slot-strip');
+  const chartInStands = sheet.querySelector('.cover-stands .dev-release-charts');
   const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
   const sections = [];
   if (next) {
@@ -632,7 +633,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
     section.children[0].querySelector('.cover-wait-peek')?.remove();
   }
   const position = () => {
-    const inStrip = next && strip && sections.every(section => section.open);
+    const inStrip = next && strip && !chartInStands && sections.every(section => section.open);
     if (next) {
       const label = next.children[0];
       label.className = inStrip ? 'cover-slot-label' : 'topic-state mine asks-you';
