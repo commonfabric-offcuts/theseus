@@ -91,6 +91,8 @@ try {
       assert.equal(await links.locator('[data-outcome-link="' + loose + '"]').count(), 0);
       await note.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-resources.png'), animations: 'disabled' });
+      await more.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(output, label + '-more-files.png'), animations: 'disabled' });
       const failTaggedLinks = async route => {
         if (route.request().postDataJSON()?.name === 'topic_links_by_tag')
           return route.fulfill({ json: { instance_id, error: { code: 'INTERNAL', message: 'Fixture Links error', retryable: false } } });
@@ -107,6 +109,8 @@ try {
       assert.equal(await links.locator('[data-outcome-link="' + saved + '"]').isVisible(), true);
       assert.equal(await links.getByText('Nothing here tagged “Field kit”').count(), 0);
       await page.unroute('**/api/view', failTaggedLinks);
+      await links.locator('[data-outcome-link="' + saved + '"]').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(output, label + '-links.png'), animations: 'disabled' });
       const reads = info.reads.slice(start);
       assert.ok(reads.some(read => read?.name === 'topic_files_by_tag' && Array.isArray(read.args.cursor)));
       for (const name of ['topic_pages_by_tag', 'topic_files_by_tag', 'topic_links_by_tag'])

@@ -143,7 +143,7 @@ try {
     const keptTrash = await after(() => row(kept).press('Meta+Backspace'));
     assert.equal(keptTrash.receipt.status, 'committed');
     await toast.getByText('Moved “Kept map” to Trash', { exact: true }).waitFor();
-    await undo(undoToast);
+    await undo(undoToast, 'Took “Kept map” out of Trash');
     await row(kept).waitFor();
     assert.equal(await row(kept).getAttribute('data-kept'), '');
 
@@ -196,7 +196,7 @@ try {
     const triedAgain = await after(() => row(creek).press('Meta+Backspace'));
     assert.equal(triedAgain.receipt.status, 'committed');
     assert.deepEqual(triedAgain.envelope.args.targets.map(target => target.message_id), [creek.message_id]);
-    await undo(undoToast);
+    await undo(undoToast, `Took “${trashName}” out of Trash`);
 
     const beforeTyping = writes.filter(request => request.kind === 'stack.batch').length;
     await rail.evaluate(node => {

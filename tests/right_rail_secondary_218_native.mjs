@@ -852,12 +852,12 @@ try {
     await archive(archiveRight.message_id).scrollIntoViewIfNeeded();
     await openSet(archive(archiveRight.message_id), 2, 'secondary');
     await menu.getByRole('menuitem', { name: 'Move 2 to Trash', exact: true }).click();
-    await page.getByText('Changed 2 dossiers.', { exact: true }).waitFor();
+    await page.getByText('Moved 2 dossiers to Trash', { exact: true }).waitFor();
     await counts.waitFor({ state: 'detached' });
     assert.equal(batches.at(-1).args.act, 'stack.trash');
     assert.deepEqual(batches.at(-1).args.targets.map(item => item.message_id), [archiveLeft.message_id, archiveRight.message_id]);
     await undo.click();
-    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    await page.getByText('Took 2 dossiers out of Trash', { exact: true }).waitFor();
     await archive(archiveLeft.message_id).waitFor();
     await archive(archiveLeft.message_id).click();
     await archive(archiveLeft.message_id).waitFor({ state: 'detached' });
@@ -871,14 +871,15 @@ try {
     await expectSelection(2);
     await openSet(open(archiveRight.message_id), 2);
     await menu.getByRole('menuitem', { name: 'Archive 2', exact: true }).click();
-    await page.getByText('Changed 2 dossiers.', { exact: true }).waitFor();
+    await page.getByText('Archived 2 dossiers', { exact: true }).waitFor();
     assert.equal(batches.at(-1).args.act, 'stack.aside');
     assert.equal(batches.at(-1).args.clear_new, true);
     await counts.waitFor({ state: 'detached' });
     await archive(archiveLeft.message_id).waitFor();
     await archive(archiveRight.message_id).waitFor();
     await undo.click();
-    await page.getByText('Put back the dossier set.', { exact: true }).waitFor();
+    await open(archiveLeft.message_id).waitFor();
+    await open(archiveRight.message_id).waitFor();
     // A large set uses actual browser presses against test rows in the same rail.
     await openFold.locator('ul.open-dossiers-rows').evaluate(list => {
       for (let index = 0; index < 101; index++) {
