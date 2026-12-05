@@ -486,6 +486,9 @@
 .stack-cover-change + .stack-cover-change{margin-block-start:.45rem}
 .stack-cover-change h4{margin:0 0 .12rem;font-size:.85rem;font-variant:small-caps;color:var(--muted)}
 .stack-cover-change del,.stack-cover-change-current{display:block}
+.stack-cover-change :is(.md-table-wrap,.md-table){width:100%}
+.stack-cover-change .md-table{table-layout:fixed}
+.stack-cover-change .md-cell{width:auto;max-width:100%;overflow-wrap:anywhere}
 .stack-cover-change del tbody .md-cell{text-decoration:line-through}
 .stack-cover-change-current{color:var(--ink)}
 .stack-cover-change :is(del,.stack-cover-change-current)>p{margin:.1rem 0}

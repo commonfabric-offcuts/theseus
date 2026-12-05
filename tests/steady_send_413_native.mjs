@@ -423,6 +423,12 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.deepEqual(await detail.locator('.stack-cover-change-current tbody > tr').allTextContents(),
       ['SignsPrinted', 'ChecklistAdded']);
     assert.equal(await detail.locator('thead').count(), 2);
+    const columns = selector => detail.locator(selector + ' thead th').evaluateAll(cells =>
+      cells.map(cell => {
+        const { left, width } = cell.getBoundingClientRect();
+        return { left, width };
+      }));
+    assert.deepEqual(await columns('del'), await columns('.stack-cover-change-current'));
     if (previewDir) {
       const engine = page.context().browser().browserType().name();
       for (const theme of ['light', 'dark']) {
@@ -432,7 +438,8 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
       }
       await page.emulateMedia({ colorScheme: 'light' });
     }
-    await press(summary);
+    if (width === 390) await press(summary);
+    else await summary.press('Enter');
     await detail.waitFor({ state: 'hidden' });
     await press(summary);
     await detail.getByText('Saturday morning').waitFor();
