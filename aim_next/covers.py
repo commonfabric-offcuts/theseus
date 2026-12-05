@@ -414,11 +414,15 @@ class Covers:
                 "cover": acts["cover"], "cover_revision": acts["cover_revision"], "owner": self._cover_owner(db, message["topic_id"]),
                 "refresh": acts.get("cover_refresh"), "refresh_revision": acts.get("cover_refresh_revision", 0)}
 
-    def _view_dossier_cover_revisions(self, db, actor, args):
-        message, _ = self._acted_message(db, actor, {"message_id": args.get("message_id")})
-        root = message["id"]
-        if StackRoots(db, actor).root(root) != root:
+    def _cover_history_root(self, db, actor, message_id):
+        message, _ = self._acted_message(db, actor, {"message_id": message_id})
+        if StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
+        return message
+
+    def _view_dossier_cover_revisions(self, db, actor, args):
+        message = self._cover_history_root(db, actor, args.get("message_id"))
+        root = message["id"]
         cursor = args.get("cursor")
         if cursor is not None and (type(cursor) is not int or not 1 <= cursor <= 2**63 - 1):
             raise Refusal("INVALID_ARGUMENT", "Invalid cover revision cursor")
@@ -443,3 +447,45 @@ class Covers:
 
         return _bounded_page({"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root},
                              range(len(rows)), limit, item, "revision")
+
+    def _view_dossier_cover_revision(self, db, actor, args):
+        message = self._cover_history_root(db, actor, args.get("message_id"))
+        revision = args.get("revision")
+        if type(revision) is not int or not 1 <= revision <= 2**63 - 1:
+            raise Refusal("INVALID_ARGUMENT", "Invalid cover revision")
+        root = message["id"]
+        rows = db.execute(
+            "SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
+            "AND revision<=? ORDER BY revision DESC LIMIT 2", (root, revision),
+        ).fetchall()
+        if not rows or rows[0]["revision"] != revision:
+            raise Refusal("COVER_REVISION_NOT_FOUND", "This cover revision is unavailable")
+
+        def words(row):
+            value = stored_value(row["value"] if row else None)
+            birth, sections = value.get("birth", {}), value.get("sections", {})
+            waits = []
+            for wait in value["waiting"]:
+                lines = [wait["text"]]
+                if wait.get("options"):
+                    lines.append("Options: " + ", ".join(wait["options"]))
+                if wait.get("default"):
+                    lines.append("Default: " + wait["default"])
+                if wait.get("reason"):
+                    lines.append("Reason: " + wait["reason"])
+                waits.append("\n\n".join(lines))
+            return {
+                "stands": value["stands"],
+                "waiting": "\n\n".join(waits) or None,
+                "payload": (value["payload"] or {}).get("text"),
+                **{key: birth.get(key) for key in ("nature", "done_when")},
+                **{"section." + key: sections.get(key) for key in COVER_SECTIONS},
+            }
+
+        before, after = words(rows[1] if len(rows) == 2 else None), words(rows[0])
+        # A stored wait or payload can carry message, actor and answer references.
+        # Expose only the authored cover words of the permitted dossier.
+        fields = [{"field": key, "before": before[key], "after": value}
+                  for key, value in after.items() if before[key] != value]
+        return {"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root,
+                "revision": revision, "fields": fields}

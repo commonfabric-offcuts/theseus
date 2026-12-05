@@ -37,6 +37,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
+import { coverRevisionFieldLabel, drawCoverRevision } from './cover-revision-detail.mjs';
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
 const states = new WeakMap(), drawnIndexes = new WeakMap();
@@ -1201,10 +1202,6 @@ function paintUnreadDisclosure(button, count, open) {
   button.setAttribute('aria-expanded', String(open));
 }
 
-const revisionFieldNames = {
-  stands: 'Where it stands', waiting: 'Waits', payload: 'Payload', nature: 'Nature', done_when: 'Done when',
-};
-
 async function loadCoverRevisions(section, stack, state) {
   const partsOfStack = parts.get(section);
   const history = partsOfStack.coverHistory ??= { items: [], cursor: null, loading: false, failed: false };
@@ -1235,14 +1232,15 @@ async function loadCoverRevisions(section, stack, state) {
   else state.again();
 }
 
-function coverRevisionLine(section, item, doc, nameOf) {
+function coverRevisionLine(section, stack, item, { doc, nameOf, state }) {
   return line(section, `cover-revision:${item.revision}`, () => {
+    const read = state.on?.readCoverRevision;
     const row = element(doc, 'div', 'stack-cover-revision');
+    const summary = read ? element(doc, 'button', 'stack-cover-revision-summary') : row;
     row.dataset.coverRevision = String(item.revision);
     const diamond = element(doc, 'span', 'stack-cover-revision-mark', '◆');
     diamond.setAttribute('aria-hidden', 'true');
-    const fields = item.changed_fields.map(key => key.startsWith('section.')
-      ? key.charAt(8).toUpperCase() + key.slice(9) : revisionFieldNames[key]).filter(Boolean);
+    const fields = item.changed_fields.map(coverRevisionFieldLabel).filter(Boolean);
     const description = element(doc, 'span', 'stack-cover-revision-label',
       `Cover · ${nameOf(item.by)}${fields.length ? ' · ' + fields.join(', ') : ''}`);
     const copy = element(doc, 'span', 'stack-cover-revision-copy');
@@ -1252,7 +1250,40 @@ function coverRevisionLine(section, item, doc, nameOf) {
       note.title = item.note;
       copy.append(note);
     }
-    row.append(diamond, timeNode(item.at_ms, doc), copy);
+    summary.append(diamond, timeNode(item.at_ms, doc), copy);
+    if (read) {
+      const detail = element(doc, 'div', 'stack-cover-revision-detail');
+      summary.type = 'button';
+      summary.setAttribute('aria-expanded', 'false');
+      detail.hidden = true;
+      row.append(summary, detail);
+      let loading = false, loaded = false;
+      summary.onclick = async event => {
+        event.stopPropagation();
+        detail.hidden = !detail.hidden;
+        summary.setAttribute('aria-expanded', String(!detail.hidden));
+        if (detail.hidden || !row.isConnected || loading || loaded) return;
+        loading = true;
+        detail.setAttribute('role', 'status');
+        detail.textContent = 'Loading cover change…';
+        try {
+          const result = await read({ message_id: stack.id, revision: item.revision });
+          if (!row.isConnected) return;
+          if (result?.root_id !== stack.id || result?.topic_id !== stack.head.topic_id ||
+              result?.revision !== item.revision || !Array.isArray(result.fields))
+            throw Error('Cover change unavailable');
+          const changes = drawCoverRevision(doc, result.fields);
+          detail.removeAttribute('role');
+          if (changes.length) detail.replaceChildren(...changes);
+          else detail.textContent = 'No written words changed.';
+          loaded = true;
+        } catch {
+          if (row.isConnected) detail.textContent = 'Could not load this cover change. Close it and try again.';
+        } finally {
+          loading = false;
+        }
+      };
+    }
     return row;
   });
 }
@@ -1446,7 +1477,7 @@ function paintStack(section, stack, byId, context) {
   for (const row of rows) {
     if (row.kind === 'reply' || row.kind === 'join') {
       while (revisionIndex < revisions.length && revisions[revisionIndex].at_ms < row.item.sent_ms)
-        desired.push(coverRevisionLine(section, revisions[revisionIndex++], doc, nameOf));
+        desired.push(coverRevisionLine(section, stack, revisions[revisionIndex++], context));
     }
     if (row.kind === 'reply') {
       const entry = byId.get(row.item.id); entry.hidden = false; desired.push(entry);
@@ -1491,7 +1522,7 @@ function paintStack(section, stack, byId, context) {
     for (const item of row.items ?? []) { const entry = byId.get(item.id); entry.hidden = !state.only?.(item); desired.push(entry); }
   }
   for (; revisionIndex < revisions.length; revisionIndex++)
-    desired.push(coverRevisionLine(section, revisions[revisionIndex], doc, nameOf));
+    desired.push(coverRevisionLine(section, stack, revisions[revisionIndex], context));
   const headVisible = state.only ? state.only(stack.head) : whole || record === true;
   const headEcho = paintReplyEcho(section, head, null, context, headVisible && !state.recordRows.has(stack.id));
   let previous = headVisible ? head : null;

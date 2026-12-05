@@ -188,7 +188,7 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
-    earlierReplies = null, readCoverRevisions = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
+    earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, currentDossier = null, tagSwitches = null, doc = document }) {
@@ -202,7 +202,8 @@ export class StackFeed {
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
-    this.readNamed = readNamed; this.readCoverRevisions = readCoverRevisions; this.archiveTopic = archiveTopic; this.landArchive = landArchive;
+    this.readNamed = readNamed; this.readCoverRevisions = readCoverRevisions; this.readCoverRevision = readCoverRevision;
+    this.archiveTopic = archiveTopic; this.landArchive = landArchive;
     this.tagArchived = tagArchived;
     this.tagSwitches = tagSwitches;
     this.archiveAvailable = true; this.headerStars = new Set();
@@ -365,6 +366,7 @@ export class StackFeed {
       landReply: id => this.landReply(id),
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
+      readCoverRevision: this.readCoverRevision,
       focusRecordMessage: id => this.focusOn(id),
       coverRevisionsChanged: root => this.hold(() => this.arrange(), null, { recordReading: root }),
       ...(this.readNamed && { readEditEcho: async ref =>
