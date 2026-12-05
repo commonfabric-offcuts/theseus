@@ -59,6 +59,9 @@ def notes(randomizer, paragraphs):
 
 
 class History(Seed):
+    target_topic = "target"
+    target_last = False
+
     def __init__(self, root, shape=Shape()):
         self.shape = shape
         self.randomizer = random.Random(shape.random_seed)
@@ -74,10 +77,13 @@ class History(Seed):
         allocations = [1 + budget * w // total for w in weights]
         for n in range(self.shape.messages - self.shape.target_messages - sum(allocations)):
             allocations[n] += 1
-        self.first = self.history("target", self.shape.target_messages)
+        if not self.target_last:
+            self.first = self.history(self.target_topic, self.shape.target_messages)
         for topic, count in zip(other, allocations):
             self.history(topic, count)
-        topics = ["target", *other]
+        if self.target_last:
+            self.first = self.history(self.target_topic, self.shape.target_messages)
+        topics = [self.target_topic, *other]
         for n in range(self.shape.notebooks):
             topic = topics[n % len(topics)]
             subject = self.randomizer.choice(SUBJECTS)
@@ -100,7 +106,7 @@ class History(Seed):
             parent = (latest if randomizer.random() < .2 else root) if randomizer.random() < REPLY_SHARE else None
             author = "owner" if randomizer.random() < .62 else "reader"
             body = notes(randomizer, randomizer.choice(MESSAGE_LENGTHS))
-            if topic == "target":
+            if topic == self.target_topic:
                 body = "Visible release 29\n\n" + body if n == count - 1 else "Historical release log\n\n" + body
             latest = self.post(topic, body, parent, actor=author)
             if parent is None:
