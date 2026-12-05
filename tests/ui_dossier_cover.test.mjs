@@ -49,7 +49,7 @@ test('item 769 the shared sheet draws literal stands lines without parsing label
 test('the sheet says where it stands, its payload with its label, pill and the message that delivered it, and what waits on the owner with its default', () => {
   const doc = miniDocument(), sheet = coverSheet(doc, COVER, context());
   assert.equal(sheet.className, 'dossier-cover');
-  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-payload', 'cover-line cover-wait', 'cover-footer']);
+  assert.deepEqual(sheet.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-line cover-payload', 'cover-footer']);
   assert.equal(sheet.children[0].text, 'Answered: the second weekend');
   assert.equal(of(sheet, 'cover-label')[0].text, 'Payload · answer');
   assert.equal(of(sheet, 'row-pill')[0].dataset.state, 'proposed');
@@ -61,7 +61,7 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   const acceptance = of(sheet, 'cover-payload-acceptance')[0];
   assert.deepEqual(acceptance.children, [of(sheet, 'row-pill')[0], ' ', cite]);
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
-  const wait = sheet.children[2];
+  const wait = sheet.children[1];
   assert.equal(of(wait, 'topic-state')[0].text, 'Waits on you', 'the owner reads "you"');
   assert.ok(of(wait, 'topic-state')[0].classList.contains('mine'));
   assert.equal(of(wait, 'cover-note')[0].text, 'Default: booked Friday.');
@@ -79,7 +79,7 @@ test('a sheet holds only the lines its cover says, and one done with nothing wai
   assert.equal(of(bare, 'cover-label')[0].text, 'Payload', 'no kind, no kind in the label');
   assert.equal(bare.dataset.done, 'true');
   const waits = coverSheet(doc, { ...COVER, payload: null }, context());
-  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-wait', 'cover-footer']);
+  assert.deepEqual(waits.children.map(line => line.className), ['cover-line cover-heading', 'cover-line cover-reader-waits', 'cover-footer']);
   assert.equal(waits.dataset.done, 'false');
   assert.equal(of(waits, 'row-pill').length, 0, 'no payload, no pill');
 });
@@ -214,6 +214,7 @@ test('864 cover written query link stays active alongside 963 formatted words', 
   const words = of(sheet, 'cover-stands')[0], links = [...words.descendants()].filter(node => node.tag === 'a');
   assert.equal(links.length, 1, 'the accepted written query target is a cover link');
   assert.equal(links[0].text, 'The smoke checks');
-  assert.equal(words.text, 'Discussed: literal\nNext: The smoke checks', 'labels and link words remain exact');
+  const authored = words.querySelector('.md-p');
+  assert.equal(authored.text, 'Discussed: literal\nNext: The smoke checks', 'labels and link words remain exact');
   assert.equal([...words.descendants()].find(node => node.tag === 'strong').text, 'literal');
 });
