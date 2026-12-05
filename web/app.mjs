@@ -3500,6 +3500,36 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
 }
+async function readDossierTagNames(workspaceId, id, prefix) {
+  return checkedView(await api.view('dossier_tag_names', {
+    workspace_id: workspaceId, message_id: id, prefix,
+  }, { readClass: 'foreground' }), bootstrap.instance_id);
+}
+
+async function useCoverAsExample(id, topicId, button, callbacks) {
+  const feed = stackFeed, workspaceId = topic?.workspace_id;
+  const current = () => {
+    if (!button.isConnected || feed !== stackFeed || !coverActionAvailable(topicId)) return false;
+    const dossier = feed?.dossierCover(id, { alone: true });
+    return dossier?.topicId === topicId && dossier.rootId === id && dossier.cover.owner === bootstrap.actor;
+  };
+  try {
+    if (!workspaceId || !current()) throw Error('This dossier is unavailable.');
+    // A cleared tag can have a nonzero revision. Use the tag picker's exact
+    // name read on press to keep its versioned write and recovery.
+    const names = await readDossierTagNames(workspaceId, id, 'Example');
+    if (!current() || names.workspace_id !== workspaceId) throw Error('This dossier is unavailable.');
+    const tag = names.exact ?? { name: 'Example', key: 'example', tag_revision: 0 };
+    if (tag.key !== 'example' || typeof tag.name !== 'string' || !Number.isSafeInteger(tag.tag_revision)) {
+      throw Error('The Example tag could not be read.');
+    }
+    if (tag.applied) callbacks.committed();
+    else feed.tagDossier({ id, topic_id: topicId }, tag, true, callbacks);
+  } catch (error) {
+    callbacks.refused(error);
+  }
+}
+
 function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }) {
   const openedTopic = topic, feed = stackFeed, page = shell.page;
   const row = dossierRailRow(anchor), rail = row?.closest('#things');
@@ -3522,7 +3552,7 @@ function tagDossierFrom(item, { anchor, trigger = anchor, focusTarget = anchor }
       return { tags: chosen.acts?.tags ?? [],
         name: chosen.stack_position.name?.text || messagePreview(chosen) || 'Dossier' };
     },
-    readNames: prefix => read('dossier_tag_names', { workspace_id: openedTopic.workspace_id, message_id: item.id, prefix }),
+    readNames: prefix => readDossierTagNames(openedTopic.workspace_id, item.id, prefix),
     writeTag: (tag, applied, callbacks) => feed.tagDossier(item, tag, applied, callbacks),
   });
   if (rail) placeRailTagPicker(rail);
@@ -5181,7 +5211,7 @@ async function initialize() {
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   configureCoverActions({ accept: acceptCoverPayload, ask: (...args) => run(() => askFromCover(...args)),
-    sendChoices: sendCoverChoices });
+    sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);

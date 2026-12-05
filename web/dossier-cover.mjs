@@ -1,5 +1,6 @@
 import { currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
+import { coverExampleControl } from './cover-example.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
 // waits on the outcome's owner (each with the default that holds if they say nothing),
@@ -305,6 +306,14 @@ function coverFooter(doc, cover, context, previous) {
     footer.refresh = refreshControl(doc, cover, context);
     if (footer.refresh) footer.meta.append(footer.refresh);
     footer.refreshKey = refreshKey;
+  }
+  const useExample = context.viewer && context.viewer === cover.owner && context.rootId && coverActions?.useExample;
+  if (useExample && !footer.example) {
+    footer.example = coverExampleControl(doc, context, useExample);
+    footer.row.append(footer.example);
+  } else if (!useExample && footer.example) {
+    footer.example.remove();
+    footer.example = null;
   }
   return footer;
 }
