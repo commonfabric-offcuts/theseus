@@ -408,6 +408,11 @@ An empty value clears that section. After a plain write, the echo names any
 retained sections you omitted from the write. Verify those lines as part of
 the same update. See [Ordered sections](dossier-covers.md#ordered-sections).
 
+Write `--stands` as one sentence with at least three words and at most 140
+characters. The page bolds the first sentence. Put the rest in `--what`, `--how`
+or `--log`. The CLI saves the supplied words and prints any heading warning
+in the cover echo.
+
 Any message of the dossier names it; the cover is on its first message. Each
 option sets that field and leaves the others; `--stands ""`, `--no-waits` and
 `--no-payload` clear one. With no option it prints the cover as it stands, with
