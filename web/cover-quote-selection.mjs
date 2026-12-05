@@ -13,6 +13,7 @@ const FIELD = '[data-cover-quote-part]';
 const PEEK = '[data-cover-peek-part]';
 const LIGHT = 'cover-lit-passage';
 const SHAPED_ROW = '.cover-slot-box,.cover-track-step,.cover-bar-readout';
+const PASSAGE_CONTEXT = '.cover-section,.cover-criterion';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
 // Evidence controls carry the authored link range. They can be crossed by a
@@ -162,14 +163,18 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     if (!surface?.contains(cover)) { clear(); return; }
     if (lit && lit.cover !== cover) clear();
     const words = target.closest(FIELD + ',' + PEEK);
-    if (!words) { clear(); return; }
+    if (!words) {
+      const context = target.closest(PASSAGE_CONTEXT);
+      if (!context || lit?.words.closest(PASSAGE_CONTEXT) !== context) clear();
+      return;
+    }
     const source = coverQuoteSource(words);
     if (!source || !available(source, surface)) { clear(); return; }
     const hit = pointed(words, target, doc, event.clientX, event.clientY);
     if (!hit) { if (lit?.words !== words || target.closest(RETURN_CONTROL)) clear(); return; }
     const row = hit.span.row;
     const control = doc.activeElement?.closest(RETURN_CONTROL);
-    if (control && !yieldsToPassage(target, control)) { clear(); return; }
+    if ((row || hit.shape) && control && !yieldsToPassage(target, control)) { clear(); return; }
     const anchor = event.shiftKey && row && lit?.words === words &&
       lit.anchor.row?.closest('.md-table') === row.closest('.md-table') ? lit.anchor : hit.span;
     if (pressing && anchor === hit.span) { clear(); return false; }
@@ -197,7 +202,10 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     if (hit.shape) {
       paintedRow = hit.shape;
       paintedRow.classList.add('cover-light-row');
-    } else if (!row) fielded = paintLitField(range, words);
+    } else if (!row) {
+      const box = win.getComputedStyle(words).display === 'inline' ? words.parentElement : words;
+      fielded = paintLitField(range, box);
+    }
     highlights.set(LIGHT, new win.Highlight(range));
     return Boolean(row);
   }
