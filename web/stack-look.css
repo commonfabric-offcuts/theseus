@@ -565,7 +565,7 @@
   text-decoration:underline; text-align:start; cursor:pointer;
 }
 .cover-evidence-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
-.cover-evidence-row td { padding:.45rem .7rem; background:var(--row-current); white-space:normal; }
+.cover-evidence-row td { padding:.45rem .7rem; background:color-mix(in srgb,var(--ink) 7%,transparent); white-space:normal; }
 .cover-evidence-row[hidden] { display:none; }
 @media (max-width:640px), (pointer:coarse) {
   .cover-evidence-toggle { min-block-size:44px; }
