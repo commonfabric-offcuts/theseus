@@ -49,6 +49,16 @@ Core derives the flag from the item rows already admitted for the reader.
 The original wait and its default are stored as written. The flag uses the
 same source-topic refresh and snapshot fence as the item rows.
 
+The existing waiting counts still count one dossier per reader. Core updates a
+sparse count-index entry when all of the outcome owner's authored waits on a
+dossier are met. An outstanding authored wait or explicit Ask keeps that
+reader's count. The entry follows the current owner and the same admitted links
+as the cover, including when access or dossier membership changes. Cover writes
+and source transitions update it in their own transaction without recording
+a cover act for a derived change. The existing count views and refresh keys
+carry the result. The first release recorded by this runtime also updates
+already-indexed covers without replaying message history.
+
 Native previews and checks use isolated synthetic data.
 
 ## Bounded correction 9893; migration history remains provisional
