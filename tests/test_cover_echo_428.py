@@ -167,6 +167,17 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.write(root, "--stands", "Ready")
         self.assertNotIn(short_warning, self.write(root, "--next", "Review the map"))
 
+    def test_clearing_the_only_heading_warns_when_the_cover_disappears(self):
+        root = self.post("Check a cover with only a heading")
+        self.write(root, "--stands", "The route is ready.")
+        output = self.write(root, "--stands", "")
+        self.assertIn("wrote the cover", output)
+        self.assertIn("no cover on the dossier", output)
+        self.assertIn("warning: Say where it stands in a sentence", output)
+        saved = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertIsNone(saved["cover"])
+        self.assertEqual(saved["nature"], "Tracking")
+
     def test_legacy_cover_without_a_kind_still_reads_and_warns(self):
         root = self.post("Old release notes")
         self.write(root, "--stands", "Check the proof.")

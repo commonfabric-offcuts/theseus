@@ -303,15 +303,16 @@ def cover_next_words(cover):
 
 def cover_echo(cover, viewer, *, stands_written=False):
     """Describe one committed CLI cover snapshot without looking anything up."""
-    if cover is None:
-        return
     if stands_written:
-        heading, truncated = opening(cover["stands"] or "")
+        text = cover["stands"] if cover is not None else None
+        heading, truncated = opening(text or "")
         if truncated or len(heading) > 140 or _SENTENCE_BREAK.search(heading):
             yield ("  warning: Keep it to one sentence under 140; the page bolds only the first. "
                    "Put the rest in --what, --how or --log")
         if len(_WORD.findall(heading)) < 3:
             yield "  warning: Say where it stands in a sentence"
+    if cover is None:
+        return
     fields = [("stands", cover["stands"] or "")]
     fields.extend((section["key"], section["text"]) for section in cover.get("sections", ()))
     has_now = False
