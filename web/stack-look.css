@@ -1131,3 +1131,26 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .feed-dossier-swipe-flight{position:fixed;inset:0;pointer-events:none;overflow:clip;z-index:25}
 .feed-dossier-swipe-flight>.reply-stack{position:absolute;margin:0;box-sizing:border-box}
 .feed-dossier-swipe-flight>.feed-dossier-swipe-band{border-radius:var(--stack-r-tab) var(--stack-r-tab) var(--stack-r) var(--stack-r)}
+
+.reply-stack > .dossier-cover:has(.dev-release-charts) {
+  max-height: none;
+  overflow-y: visible;
+}
+.cover-reader-waits {
+  display: block;
+  margin-block: .35rem;
+}
+.cover-stands.formatted .md-block + .cover-reader-waits:empty + .md-block {
+  margin-top: .45rem;
+}
+.cover-reader-waits:empty,
+.cover-section[open] > summary > .cover-wait-peek {
+  display: none;
+}
+.cover-wait-peek {
+  color: var(--warn);
+  white-space: nowrap;
+}
+.cover-chart-words {
+  display: block;
+}

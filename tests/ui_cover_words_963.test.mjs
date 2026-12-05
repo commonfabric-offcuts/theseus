@@ -30,7 +30,8 @@ test('963 plain LF, blank lines and literal angle brackets retain their original
   const doc=fixture();
   for(const stands of ['Plain standing words','First\nSecond','First\n\nSecond','Keep <literal> & "words"']) {
     const sheet=coverSheet(doc,{...cover,stands},context),words=sheet.querySelector('.cover-stands');
-    assert.equal(words.textContent,stands);assert.equal(words.children.length,0);
+    assert.equal(words.text, stands);
+    assert.equal(words.children.filter(child => child.nodeType !== 3).length, 0);
     assert.equal(words.className,'cover-words cover-stands');
   }
 });
