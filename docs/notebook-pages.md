@@ -309,6 +309,10 @@ until restored. See [Notebook Cards](decks.md) for menu behavior.
 ## Personal tags in a topic Notebook
 
 A person who can read a topic Notebook can set or clear their own page tags.
+Use **Tags…** in a page row's menu or press Alt+T with the row focused.
+The row shows up to two names beneath its first words, then the number of
+additional tags. The picker shows every applied name and supports selecting
+several without opening the page.
 Send `stack.tag` with `target: {page_id, topic_id}`, `args: {name, applied}`
 and the expected `tag_revision`. Revision zero means no previous assignment
 for that name. To read a previously cleared revision, use `dossier_tag_names`

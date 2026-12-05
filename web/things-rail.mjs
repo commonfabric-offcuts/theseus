@@ -30,6 +30,7 @@ import { reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { tagFoldRows } from './dossier-tag-folds.mjs';
+import { railTagShortcut } from './dossier-tag-picker.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
@@ -228,6 +229,11 @@ export class ThingsRail {
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
     this.host.addEventListener('keydown', event => {
+      const row = event.target.closest?.('[data-page-id]');
+      if (railTagShortcut(event) && this.handles?.tagRailResource?.(row)) {
+        event.preventDefault(); event.stopPropagation();
+        return;
+      }
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(), fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
@@ -650,6 +656,7 @@ export class ThingsRail {
     }
     return held;
   }
+  notebookTagsChanged() { this.changed(); }
   filesChanged(id = this.topicId) {
     if (id) this.kept.delete(id); else this.kept.clear();
     if (id && id !== this.topicId) return;
@@ -971,7 +978,7 @@ export class ThingsRail {
       return items && this.creators.get('topic')?.available ? { sum: '', key: 'note-none', node: () => this.doc.createTextNode('') } : null;
     }
     const doc = this.doc, scope = { kind: 'topic', id: found.topicId }, more = found.notebookNext !== null;
-    return { sum: `${items.length}${more ? '+' : ''}`, key: JSON.stringify(['note', scope, more, items.map(item => [item.id, item.title, item.revision, item.read_revision, item.draft === true])]), node: () => {
+    return { sum: `${items.length}${more ? '+' : ''}`, key: JSON.stringify(['note', scope, more, items.map(item => [item.id, item.title, item.revision, item.read_revision, item.draft === true, item.tags])]), node: () => {
       const list = element(doc, 'ul', { className: 'things-list' }, ...items.map(item => {
         const link = this.placeLink({ ...scope, page: item.id }, this.notebookName(item));
         link.classList.add('ol-page'); link.dataset.pageId = item.id;
@@ -981,6 +988,21 @@ export class ThingsRail {
         // A page shows its own first words under its title, so it reads as a page rather than a link.
         const words = openingWords(item.body, this.notebookName(item));
         if (words) link.append(element(doc, 'span', { className: 'things-opening', textContent: words }));
+        if (Array.isArray(item.tags)) {
+          link.railTagResource = { target: { page_id: item.id, topic_id: found.topicId },
+            title: this.notebookName(item), tags: item.tags };
+          if (item.tags.length) {
+            const names = item.tags.map(tag => tag.name);
+            const marks = element(doc, 'span', { className: 'rail-notebook-tags', title: names.join(', ') }, ...names.slice(0, 2)
+              .map(name => element(doc, 'span', { className: 'rail-notebook-tag', textContent: name })));
+            if (names.length > 2) {
+              const more = element(doc, 'span', { className: 'rail-notebook-tag-more', textContent: `+${names.length - 2}` });
+              more.setAttribute('aria-label', names.slice(2).join(', '));
+              marks.append(more);
+            }
+            link.append(marks);
+          }
+        }
         return element(doc, 'li', {}, link);
       }));
       if (!more) return list;
