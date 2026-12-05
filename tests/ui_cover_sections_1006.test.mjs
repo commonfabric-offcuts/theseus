@@ -131,8 +131,24 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
         : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
       const reference = formatNodes(markdown, { doc });
-      if (!example.shape || !['checks', 'track', 'strip'].includes(shape)) {
+      if (!example.shape) {
         assert.deepEqual(rendered.map(tree), reference.map(tree));
+      }
+      if (shape === 'bars' && example.shape) {
+        const chart = sheet.querySelector('[data-cover-shape=bars]');
+        const marks = chart.querySelectorAll('.cover-bar-column');
+        assert.equal(marks.length, example.shape.count);
+        assert.equal(chart.tagName, 'OL');
+        assert.equal(sheet.querySelector('.md-heading').text, example.shape.heading);
+        const expected = ({ label, number }) => `${label} · ${number}`;
+        assert.equal(marks[0].getAttribute('aria-label'), expected(example.shape.first));
+        assert.equal(marks.at(-1).getAttribute('aria-label'), expected(example.shape.last));
+        const ends = cells => {
+          const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
+          return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
+        };
+        const source = reference.at(-1).querySelector('tbody').children[0].querySelectorAll('.md-cell');
+        assert.deepEqual(ends(marks[0].querySelectorAll('.md-cell')), ends(source));
       }
       if (shape === 'strip') {
         const strip = sheet.querySelector('[data-cover-shape=strip]');
@@ -233,4 +249,12 @@ test('a named-field progress badge preserves the complete authored heading quote
     assert.equal(sourcePosition(authored, authored.childNodes.length, true), heading.length);
     assert.equal(sourcePosition(last, last.data.length, true), heading.length);
   }
+});
+
+test('a marked table with a nonnumeric value retains its ordinary cover rendering', () => {
+  const { paint } = fixture();
+  const sheet = paint('## Counts {bars}\n\n| Release | Hours |\n| --- | --- |\n| Draft | Pending |');
+  assert.ok(sheet.querySelector('.md-table'));
+  assert.equal(sheet.querySelector('[data-cover-shape=bars]'), null);
+  assert.equal(sheet.querySelector('.md-heading').text, 'Counts {bars}');
 });

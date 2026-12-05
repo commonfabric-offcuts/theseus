@@ -836,6 +836,50 @@
   content: '';
 }
 .cover-slot-wait .cover-slot-label { color: var(--warn); }
+.cover-bars-chart {
+  display: flex;
+  position: relative;
+  align-items: stretch;
+  height: 3.6rem;
+  margin: .8rem 0 0;
+  padding: 0;
+  border-block-end: 1px solid var(--line);
+  list-style: none;
+}
+.cover-bar-column {
+  flex: 1;
+  min-width: 0;
+}
+.cover-bar-mark {
+  display: block;
+  position: relative;
+  inset-block-start: calc(100% - var(--bar-start) - var(--bar-size));
+  margin-inline: 15%;
+  block-size: var(--bar-size);
+  min-block-size: 1px;
+  background: var(--accent);
+  opacity: .72;
+  border-radius: .14rem .14rem 0 0;
+}
+.cover-bar-column:is(:hover, :focus-within) .cover-bar-mark { opacity: 1; }
+.cover-bar-column:focus-visible { outline: 1px solid var(--focus); }
+.cover-bar-readout {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  inset-block-end: calc(100% + .12rem);
+  inset-inline-start: 0;
+  width: max-content;
+  max-width: min(13rem, 42vw);
+  padding: .18rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: .3rem;
+  background: var(--stack-folder, var(--bg));
+  color: var(--ink);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.cover-bar-column:is(:hover, :focus-within) .cover-bar-readout { display: block; }
 @media (max-width:640px) {
   .cover-slot-strip { grid-auto-flow: row; }
   .cover-slot-box + .cover-slot-box {
