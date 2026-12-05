@@ -610,7 +610,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 # signed-in reader's deliveries. Health notices still count
                 # as content changes in the same commit.
                 reading = actor, result["acknowledged"]
-            self._health_commit(db, now, read_through=reading)
+            # A private observation adds no browser content and must not wake the page's refresh readers.
+            # If the same transaction publishes a health notice, _health_commit still advances content.
+            opening_sample = (kind == "performance.record" and receipt["status"] == "committed"
+                              and writer is None and identity["kind"] == "human"
+                              and all(row["kind"] == "topic_open" for row in envelope["args"]["records"]))
+            self._health_commit(db, now, content_unchanged=opening_sample, read_through=reading)
             db.commit()
             hold.released()
             return receipt
@@ -773,7 +778,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                        [(actor, message_id, number) for message_id, number in grows])
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
-        self._health_commit(db, now, exposure_only=True)
+        self._health_commit(db, now, content_unchanged=True)
         db.commit()
         hold.released()
         hold.publish(self.path, 'read_exposure')

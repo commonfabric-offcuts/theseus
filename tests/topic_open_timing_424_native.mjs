@@ -47,16 +47,20 @@ try {
     const receipt = await response.json();
     for (const row of rows) posted.push({ row, status: response.status(), receipt });
   });
-  await page.addInitScript(() => {
+  const busy = topics['Busy fixture topic'], other = topics['Fixture topic'];
+  await page.addInitScript(otherId => {
     globalThis.openingReady = [];
+    document.addEventListener('click', event => {
+      if (event.target.closest('a[data-topic-id]')?.dataset.topicId === otherId)
+        globalThis.openingSwitchStarted = performance.now();
+    }, true);
     const observer = new MutationObserver(records => {
       if (records.some(record => record.attributeName === 'data-ready' && document.body.dataset.ready === 'true'))
         globalThis.openingReady.push(performance.now());
     });
     observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['data-ready'] });
-  });
+  }, other.id);
 
-  const busy = topics['Busy fixture topic'], other = topics['Fixture topic'];
   const waitRecord = async kind => {
     for (let attempt = 0; attempt < 100; ++attempt) {
       const matching = posted.filter(e => e.row.opening === kind);
@@ -84,7 +88,7 @@ try {
   assert.ok(Number.isFinite(cold.script_loaded_ms) && cold.script_loaded_ms >= 0);
   assert.ok(cold.reads.some(row => row.view === 'bootstrap' && row.end_ms >= row.start_ms));
   assert.ok(cold.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
-  assert.ok(Math.abs(cold.ready_ms - browserClock.ready) <= Math.max(16, browserClock.ready * 0.1));
+  assert.ok(Math.abs(cold.ready_ms - browserClock.ready) <= browserClock.ready * 0.1);
 
   const disclosure = page.locator('#outline button.ol-disclosure[aria-controls="ol-topics-fixture"]');
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
@@ -97,7 +101,10 @@ try {
   assert.equal(warm.messages, other.messages);
   assert.equal(warm.document_ms, null);
   assert.ok(warm.reads.some(row => row.view === 'topic_opening' && row.end_ms >= row.start_ms));
-  assert.equal(await page.evaluate(() => performance.timeOrigin), browserClock.origin);
+  const switchClock = await page.evaluate(() => ({ origin: performance.timeOrigin,
+    ready: openingReady.at(-1) - openingSwitchStarted }));
+  assert.equal(switchClock.origin, browserClock.origin);
+  assert.ok(Math.abs(warm.ready_ms - switchClock.ready) <= switchClock.ready * 0.1);
   for (const row of [cold, warm]) {
     const phases = [0, row.document_ms, row.script_loaded_ms, row.script_ran_ms, row.burst_ms,
       row.first_card_ms, row.ready_ms].filter(value => value !== null).sort((a, b) => a - b);
@@ -109,7 +116,7 @@ try {
   }
   await pause(200);
   assert.equal(posted.length, 2);
-  await writeFile(evidence, JSON.stringify({ engine, cold, warm, browserClock, reads }, null, 2) + '\n');
+  await writeFile(evidence, JSON.stringify({ engine, cold, warm, browserClock, switchClock, reads }, null, 2) + '\n');
 } finally {
   await context.close();
   await browser.close();

@@ -50,7 +50,13 @@ class ActionTimingCase(fixtures.StoreCase):
                         first_card_ms=16, burst_ms=14, ready_ms=20, dropped_reads=0,
                         reads=[dict(view="topic_opening", start_ms=10, end_ms=14)],
                         tasks=dict(source=None, busy_ms=None, script_ms=None, layout_ms=None))
+        def version():
+            return json.loads(self.sql("SELECT value FROM metadata WHERE key='health_light'")[0][0])
+        before = version()
         self.record([opening(index) for index in range(16)])
+        after = version()
+        self.assertGreater(after["seq"], before["seq"])
+        self.assertEqual(after["browser_content"], before["browser_content"])
         self.record([opening(index) for index in range(16, 22)])
         self.record([dict(opening(21), elapsed_ms=21)])
         self.assertEqual(self.performance()["retained"], 0)
