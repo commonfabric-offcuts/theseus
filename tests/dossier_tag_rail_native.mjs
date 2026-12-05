@@ -146,7 +146,15 @@ try {
       await activate(first);
       await activate(clear);
       await bar.waitFor({ state: 'hidden' });
+      const scoped = ['dossier_archive_by_tag', 'topic_open_dossiers_by_tag',
+        'topic_pages_by_tag', 'topic_files_by_tag', 'topic_links_by_tag'];
+      const pickedName = await first.locator('.tag-switch-name').textContent();
+      const reads = scoped.map(name => page.waitForResponse(response => {
+        const request = response.request().postDataJSON();
+        return request?.name === name && request.args.name === pickedName;
+      }));
       await activate(first);
+      await Promise.all((await Promise.all(reads)).map(response => response.finished()));
       await page.reload();
       await page.locator('body[data-ready=true]').waitFor();
       if (phone) await page.locator('#things-open').tap();

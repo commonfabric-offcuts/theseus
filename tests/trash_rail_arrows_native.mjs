@@ -76,7 +76,7 @@ try {
           await press('ArrowDown');
           assert.equal(await focused(from), true, 'Down from Tags reaches the archived dossier');
           await press('ArrowUp');
-          assert.equal(await focused(tag), true, 'Up from Archived returns to the tag fold');
+          assert.equal(await focused(tag), true, 'Up from Archived returns to the tag switch');
         } else assert.equal(await tags.isHidden(), true, 'An untagged topic hides the Tags panel');
         await from.focus();
         assert.equal(await focused(from), true);

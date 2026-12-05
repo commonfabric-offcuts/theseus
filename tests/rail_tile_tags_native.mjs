@@ -270,6 +270,10 @@ try {
         const tagSwitch = second.locator('#things .tag-switch').filter({ hasText: linkTag });
         await tagSwitch.waitFor();
         assert.equal(await tagSwitch.locator('.tag-switch-count').textContent(), '1');
+        await tagSwitch.click();
+        await second.locator('#things .rail-tag-bar').getByText('1 here', { exact: true }).waitFor();
+        await otherTile.waitFor();
+        assert.equal(await second.locator('#things [data-key=dossiers]').isHidden(), true);
       }
       assert.deepEqual(await Promise.all(['t1', otherTopic].map(topicVersion)), versions);
       await otherTile.locator('.rail-tile-tags svg').waitFor();

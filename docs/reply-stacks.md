@@ -249,7 +249,7 @@ Reads:
 
 ## Personal tag switches
 
-In an ordinary topic, the Tags panel shows the reader’s six most recently
+In a topic and the outcome Conversation, the Tags panel shows the reader’s six most recently
 applied tags and the total number of names with matches. **More tags** reads
 up to 24 more names with `dossier_topic_tags` and the two-part tag cursor.
 
@@ -257,6 +257,7 @@ Selecting a tag narrows Open dossiers, Archived, Notebook, Files and Links
 to the reader’s matches. Each section pages through its own scoped view.
 Files keeps its grid and adds **Show more files** when more matches are
 available. The title count and its Open dossiers popup cover the full topic.
+The outcome Conversation has no Open dossiers section.
 
 The first Archived page provides the Tags panel’s names and counts in
 `tag_folds`. The `dossier_tagged` view remains available to clients that read

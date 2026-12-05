@@ -849,7 +849,8 @@ try {
     await archive(archiveRight.message_id).click({ modifiers: ['Meta'] });
     await expectSelection(2);
     if (engine === 'chromium') await page.screenshot({ path: output + '/1280-archived.png' });
-    await openSet(archive(archiveRight.message_id), 2);
+    await archive(archiveRight.message_id).scrollIntoViewIfNeeded();
+    await openSet(archive(archiveRight.message_id), 2, 'secondary');
     await menu.getByRole('menuitem', { name: 'Move 2 to Trash', exact: true }).click();
     await page.getByText('Changed 2 dossiers.', { exact: true }).waitFor();
     await counts.waitFor({ state: 'detached' });

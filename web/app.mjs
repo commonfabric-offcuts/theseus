@@ -2348,7 +2348,7 @@ function feedOf() {
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
-    tagSwitches: bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
+    tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
@@ -4407,12 +4407,12 @@ function canReadOpenDossiers() {
 let railTag = null;
 
 function savedRailTag() {
-  if (topic?.kind !== 'topic') return null;
+  if (!topic?.id) return null;
   return shell.railTags(bootstrap)?.get(topic.id) ?? null;
 }
 
 function chooseRailTag(tag) {
-  if (!registry || topic?.kind !== 'topic' || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
+  if (!registry || !topic?.id || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
   const picks = shell.railTags(bootstrap);
   if (!picks) return;
   panes.things?.dossierSetMenu.dismiss(true);
@@ -6186,7 +6186,7 @@ const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
-    ...(bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
+    ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background') => checkedView(await api.view(name, args, { readClass }), bootstrap.instance_id),

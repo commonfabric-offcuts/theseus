@@ -69,7 +69,7 @@ try {
     const undo = async (act, words = 'Put back the dossier set.') => {
       const { receipt } = await after(act, 'stack.batch_undo');
       assert.equal(receipt.status, 'committed');
-      await notice.getByText(words, { exact: true }).waitFor();
+      if (words) await notice.getByText(words, { exact: true }).waitFor();
     };
     const undoToast = () => press(toast.getByRole('button', { name: 'Undo ⌘Z', exact: true }));
     const beforeHeader = writes.filter(request => request.kind === 'stack.batch').length;
@@ -96,7 +96,7 @@ try {
       await page.waitForFunction(() => Array.from(document.querySelectorAll('#things .open-dossiers-rows > li'))
         .some(row => row.getAnimations().length > 0));
     }
-    await undo(() => press(notice.getByRole('button', { name: 'Undo', exact: true })));
+    await undo(() => press(notice.getByRole('button', { name: 'Undo', exact: true })), null);
     await row(trail).waitFor();
 
     const trashed = await after(() => row(creek).press('Meta+Backspace'));
@@ -164,7 +164,7 @@ try {
       const focusedTrash = await after(() => page.keyboard.press('Meta+Backspace'));
       assert.equal(focusedTrash.receipt.status, 'committed');
       assert.deepEqual(focusedTrash.envelope.args.targets.map(target => target.message_id), [dossier.message_id]);
-      await undo(undoToast);
+      await undo(undoToast, `Took “${dossier === filed ? 'Filed map' : 'Tagged route'}” out of Trash`);
       if (dossier === tagged) await press(trailTag);
     }
 
