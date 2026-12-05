@@ -179,8 +179,9 @@ class FileMarksCase(ReaderCase):
     def test_files_rail_bounds_long_descriptors_and_keeps_whole_labels(self):
         ids = [f"long-image-{number:02d}" for number in range(24)]
         names = ["\U0001f4c1" * 38 + f"{number:02d}" for number in range(20)]
+        image = (test_topic_images.MEDIA / "one.png").read_bytes()
         for media in ids:
-            self.ready(media, '"' * 1020 + ".png")
+            self.ready(media, '"' * 1020 + ".png", data=image)
             self.post(media)
             for name in names:
                 self.tag(media, name)
