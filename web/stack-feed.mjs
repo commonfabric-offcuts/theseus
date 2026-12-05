@@ -365,6 +365,7 @@ export class StackFeed {
       landReply: id => this.landReply(id),
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
+      focusRecordMessage: id => this.focusOn(id),
       coverRevisionsChanged: root => this.hold(() => this.arrange(), null, { recordReading: root }),
       ...(this.readNamed && { readEditEcho: async ref =>
         checkedView(await this.readNamed('source', { source_ref: ref }), this.instanceId) }),

@@ -37,7 +37,7 @@ try {
       divergence_reason: 'Independent release chart quote fixture.' });
     assert.equal(source.status, 'committed', JSON.stringify(source));
     const root = source.result.message_id;
-    const opening = '🧭 Check the opening prose.\n\n| Detail | Reading |\n| --- | --- |\n| Timing | **Measured** |';
+    const opening = '🧭 Check the opening prose. Keep the release measurements below.\n\n| Detail | Reading |\n| --- | --- |\n| Timing | **Measured** |';
     const stands = makeStands(opening);
     const writeCover = async (body, operation_id) => {
       const result = await control({ method: 'stack_act', kind: 'stack.cover', sender: 'aim-core', message_id: root,
@@ -74,6 +74,8 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       await point(gap).waitFor();
       const cover = dossier.locator('.dossier-cover');
+      assert.equal(await cover.locator('[data-cover-stands-title]').textContent(), '🧭 Check the opening prose.');
+      assert.equal((await cover.locator('.cover-stands-body').textContent()).trim(), 'Keep the release measurements below.');
       const what = cover.locator('.cover-structured-section');
       await what.locator('summary').click();
       await what.locator('.cover-wait-peek').waitFor();
