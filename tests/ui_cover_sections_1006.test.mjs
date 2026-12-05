@@ -333,3 +333,40 @@ test('both Ask controls quote the first visible wait using its stored index', ()
     configureCoverActions(null);
   }
 });
+
+test('linked item stages update in place and retain the authored source', () => {
+  const { doc, paint } = fixture();
+  doc.getSelection = () => null;
+  const text = '🌱 **item:407** then item:408. Use `item:407` in the example.';
+  const fields = [{ key: 'what', text }];
+  const item = { number: 407, state: 'Build', workspace_id: 'outcome', title: 'Test the route' };
+  const open = { ...cover, sections: fields, stands: '', items: [item] };
+  const sheet = paint('', context, open);
+  const body = sheet.querySelector('.cover-section-body');
+  const badges = body.querySelectorAll('.cover-bound-stage');
+  assert.equal(badges.length, 2, 'inline code stays literal');
+  const [linked, unlinked] = badges;
+  assert.equal(linked.text, '◉ Build');
+  assert.equal(linked.hidden, false);
+  assert.equal(unlinked.text, '');
+  assert.equal(unlinked.hidden, true);
+  assert.equal(body.querySelector('code').text, 'item:407');
+  const authored = body.querySelector('strong').childNodes[0];
+  assert.equal(text.slice(sourcePosition(authored, 1), sourcePosition(authored, authored.data.length - 1, true)), 'tem:40');
+  const quote = () => text.slice(sourcePosition(authored, 0), sourcePosition(authored, authored.data.length, true));
+  assert.equal(quote(), '**item:407**', 'the visible badge leaves both bold delimiters in the selected quote');
+
+  const live = { ...open, items: [{ ...item, state: 'Live · release 315' }] };
+  assert.equal(coverSheet(doc, live, context, sheet), sheet);
+  assert.equal(sheet.querySelector('.cover-section-body'), body);
+  assert.equal(body.querySelector('.cover-bound-stage'), linked);
+  assert.equal(body.querySelector('strong').childNodes[0], authored);
+  assert.equal(linked.text, '◉ Live · release 315');
+
+  const ambiguous = { ...live, items: [item, { ...item, workspace_id: 'another-outcome' }] };
+  coverSheet(doc, ambiguous, context, sheet);
+  assert.equal(linked.hidden, true);
+  assert.equal(linked.text, '');
+  assert.equal(body.querySelector('strong').childNodes[0], authored);
+  assert.equal(quote(), '**item:407**', 'hiding the badge keeps the full bold quote');
+});

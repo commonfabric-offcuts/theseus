@@ -19,7 +19,7 @@ import { timeNode } from './times.mjs';
 import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
-import { coverSectionNodes, coverDisclosure, coverShapeNodes } from './cover-sections.mjs';
+import { coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -491,6 +491,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       } else {
         words.classList.add('formatted');
         words.append(...coverSectionNodes(cover.stands, { doc, ...ctx, rootId: cover.root_id ?? ctx.rootId }));
+        wrapCoverItemReferences(doc, words);
       }
     }
     else words.append(...nodes);
@@ -545,6 +546,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     summary.append(preview);
     if (progress) summary.append(progress);
     body.append(...nodes);
+    wrapCoverItemReferences(doc, body);
     quotable(body, `section.${key}`, text);
     line('cover-field', [key, text]).append(section);
   }
@@ -668,10 +670,12 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
+    refreshCoverItemStages(previous, cover.items);
     sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait, askQuote });
     return previous;
   }
   if (slotWait) strip.append(slotWait.node);
+  refreshCoverItemStages(sheet, cover.items);
   sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait, askQuote });
   return sheet;
 }

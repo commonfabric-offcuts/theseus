@@ -1,5 +1,5 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
-import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, replaceListMarker } from './message-format.mjs';
+import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, markSourceDecoration, replaceListMarker, sliceFormattedText, sourcePosition } from './message-format.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -235,6 +235,51 @@ export function coverShapeNodes(doc, nodes, blocks) {
     heading = index;
   }
   return headings;
+}
+
+// A token keeps its authored, selectable words. The stage beside it can
+// change independently when the cover's reader-filtered item list refreshes.
+export function wrapCoverItemReferences(doc, root) {
+  for (const child of [...(root.childNodes ?? [])]) {
+    if (child.nodeType !== 3) {
+      if (!['A', 'BUTTON', 'CODE', 'PRE'].includes(child.tagName)) wrapCoverItemReferences(doc, child);
+      continue;
+    }
+    let at = 0;
+    for (const match of child.data.matchAll(/(?<![\p{L}\p{N}_:])item:([1-9][0-9]*)(?![\p{L}\p{N}_])/gu)) {
+      const start = match.index, end = start + match[0].length;
+      const words = sliceFormattedText(doc, child, start, end);
+      if (!words) break;
+      const badge = markSourceDecoration(doc.createElement('span'), sourcePosition(child, end, true, false));
+      badge.className = 'cover-bound-stage';
+      badge.dataset.coverItemNumber = match[1];
+      badge.hidden = true;
+      if (at < start) root.insertBefore(sliceFormattedText(doc, child, at, start), child);
+      root.insertBefore(words, child);
+      root.insertBefore(badge, child);
+      at = end;
+    }
+    if (!at) continue;
+    if (at < child.data.length) root.insertBefore(sliceFormattedText(doc, child, at, child.data.length), child);
+    child.remove();
+  }
+}
+
+export function refreshCoverItemStages(sheet, items) {
+  const states = new Map();
+  for (const item of items ?? []) {
+    const key = String(item.number);
+    states.set(key, states.has(key) ? null : item.state);
+  }
+  for (const badge of sheet.querySelectorAll('.cover-bound-stage')) {
+    const state = states.get(badge.dataset.coverItemNumber);
+    const words = state ? `◉ ${state}` : '';
+    if (badge.textContent !== words) {
+      badge.textContent = words;
+      badge.title = state ?? '';
+    }
+    badge.hidden = !state;
+  }
 }
 
 // Group the existing painter's nodes, keeping their source maps/links/marks.

@@ -147,7 +147,7 @@ const endOf = node => (node.nodeType === 3 ? sourcePosition(node, node.data.leng
 // to its end.
 export function sourcePosition(node, offset, end = false, includeDelimiters = true) {
   const span = SOURCE.get(node);
-  if (span?.decoration) return 0;
+  if (span?.decoration) return span.start;
   if (node.nodeType === 3) {
     if (!span) {
       // Words drawn inside a link (a [named](link)'s marks among them) are the link's.
@@ -931,9 +931,13 @@ export function clipboardNodes(text, { doc = globalThis.document, displayRules =
 }
 
 // text as nodes for a card or any other place that shows a message's words.
+export function markSourceDecoration(node, offset = 0) {
+  return placed(node, { start: offset, end: offset, decoration: true });
+}
+
 function basisMark(presentation, doc) {
   const mark = replyBasisMark(presentation, doc);
-  const decorate = node => { placed(node, { start: 0, end: 0, decoration: true }); for (const child of node.childNodes ?? []) decorate(child); };
+  const decorate = node => { markSourceDecoration(node); for (const child of node.childNodes ?? []) decorate(child); };
   decorate(mark); return mark;
 }
 
@@ -1018,6 +1022,12 @@ export const drawnText = host => DRAWN.get(host);
 // one who drew them said: a quote of them names it (docs/message-edit.md).
 const REVISIONS = new WeakMap();
 export const drawnRevision = host => REVISIONS.get(host);
+
+// Split words drawn by the formatter without losing their original offsets.
+export function sliceFormattedText(doc, node, start, end) {
+  const words = SOURCE.get(node)?.words?.slice(start, end);
+  return words ? placed(doc.createTextNode(words.text), { words }) : null;
+}
 
 export function literalTextAt(doc, text, offset) {
   return placed(doc.createTextNode(text), { words: new Mapped(text, [[0, offset]], offset) });
