@@ -32,8 +32,6 @@ export class OutlineDossiers {
     if (rail) this.observer.observe(rail, {attributes:true, attributeFilter:['class']});
   }
   begin() {
-    // The next owner must never join a view the retired run already sent.
-    this.outline.handles?.api?.invalidateViews?.();
     this.clearRecoveries();
     this.epoch++;
     // Retire reads, retaining drawn stars and their links through a move.
