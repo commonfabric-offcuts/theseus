@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 from unittest import mock
 
 from aim_next import Store
@@ -45,6 +46,9 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         oldest = self.post("Oldest example")
         middle = self.post("Middle example")
         newest = self.tagged_topic("w1", "t-examples", "Newest example topic", ["outsider"])
+        saved_stands = "Verify the permit, then bring the dates to the owner."
+        self.committed(self.command("stack.cover", {"stands": saved_stands}, {"message_id": newest},
+                                    {"cover_revision": 0}))
         for message in (middle, oldest, self.root):
             self.tag_example(message)
         self.committed(self.command("stack.name", {"name": "Named middle example"},
@@ -77,7 +81,12 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(observed.call_count, 3)
         for shown in (output, reread):
-            self.assertIn("aim-next read t-examples", shown)
+            command_line = next(line for line in shown.splitlines() if line.startswith("  Newest example topic · "))
+            command = command_line.split(" · ", 1)[1]
+            self.assertEqual(shlex.split(command), ["aim-next", "cover", newest])
+            code, cover, err = self.run_cli(*shlex.split(command)[1:], actor="outsider")
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn(saved_stands, cover)
             self.assertLess(shown.index("Newest example topic"), shown.index("Named middle example"))
             self.assertNotIn("Unreadable example topic", shown)
             self.assertNotIn("Example outside this outcome", shown)

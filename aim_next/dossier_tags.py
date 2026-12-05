@@ -312,7 +312,7 @@ class DossierTags:
         """The current owner's two newest readable examples for a first responder."""
         rows = db.execute(
             "WITH examples AS MATERIALIZED ("
-            " SELECT m.id AS message_id,g.target_seq AS seq,t.id AS topic_id,t.title AS topic_title"
+            " SELECT m.id AS message_id,g.target_seq AS seq,t.title AS topic_title"
             " FROM workspaces w CROSS JOIN target_tags g INDEXED BY target_tags_applied"
             " ON g.workspace_id=w.id AND g.actor_id=w.owner_id"
             " CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=w.id"
@@ -321,7 +321,7 @@ class DossierTags:
             " AND m.id<>:root AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id)"
             f" AND {VISIBLE} AND {READABLE}"
             " ORDER BY g.target_seq DESC,g.target_id LIMIT 2)"
-            " SELECT e.*,(SELECT json_extract(n.value,'$.name') FROM message_acts n"
+            " SELECT e.message_id,e.topic_title,(SELECT json_extract(n.value,'$.name') FROM message_acts n"
             " WHERE n.message_id=e.message_id AND n.kind='name' AND n.owner='' ORDER BY n.revision DESC LIMIT 1) AS name"
             " FROM examples e ORDER BY e.seq DESC,e.message_id",
             {"actor": actor, "workspace": workspace, "root": root},

@@ -329,7 +329,7 @@ reads the current prompt. See [Dossier birth](dossier-birth.md).
 
 The prompt can list up to two dossiers with the current outcome owner's
 Example tag, newest first. The list includes only dossiers you can read in
-that outcome. Each example includes a command to open it.
+that outcome. Each example includes a command to read its cover.
 
 A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write

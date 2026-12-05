@@ -116,8 +116,7 @@ class CoverVerbs:
             self.out.plain("Example dossiers from this outcome")
             for example in examples:
                 label = example["name"] or example["topic_title"]
-                self.out.plain("  %s · aim-next read %s --after %d --limit 1" %
-                               (label, shlex.quote(example["topic_id"]), example["seq"] - 1))
+                self.out.plain("  %s · aim-next cover %s" % (label, shlex.quote(example["message_id"])))
         return True
 
     def do_birth(self):
