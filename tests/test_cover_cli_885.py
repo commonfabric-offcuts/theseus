@@ -96,19 +96,32 @@ class CoverCLI885Case(ReaderCase):
                 with self.subTest(shape=shape, example=example["name"]):
                     field = example["field"]
                     markdown = "\n".join(example["markdown"])
-                    args = {"stands": markdown, "sections": {"when": None}, "waiting": []}
-                    if field != "stands":
-                        args.update(stands=None, sections={field: markdown})
-                    if "open_wait" in example:
-                        args["waiting"] = [example["open_wait"]]
-                    receipt = self.committed(self.command("stack.cover", args,
-                        target={"message_id": self.root}, expected={"cover_revision": revision}, actor="agent-b"))
-                    revision = receipt["cover_revision"]
+                    options = ["--stands", markdown, "--when", ""] if field == "stands" else [
+                        "--stands", "", "--" + field, markdown]
+                    wait = example.get("open_wait")
+                    if wait:
+                        options.extend(["--waits", wait["text"], "--default", wait["default"]])
+                    else:
+                        options.append("--no-waits")
+                    output = self.cli("--expected", str(revision), *options)
+                    revision += 1
 
-                    output = self.cli()
                     if field == "stands":
                         self.assertIn("  stands: " + markdown + "\n", output)
                     else:
                         self.assertIn("  " + field.title() + ": " + markdown.splitlines()[0] + "\n", output)
-                    if args["waiting"]:
-                        self.assertIn(example["open_wait"]["text"], output)
+                    if wait:
+                        self.assertIn(wait["text"], output)
+                        self.assertNotIn("warning: no next step", output)
+
+                    expected = example["shape"]
+                    summaries = [line for line in output.splitlines() if line.startswith("  ") and
+                                 (": checks," in line or ": track," in line)]
+                    if expected and shape == "checks":
+                        self.assertEqual(summaries, [f"  {expected['heading']}: checks, {expected['progress']}"])
+                    elif expected and shape == "track":
+                        steps = sum(line.startswith("|") for line in example["markdown"]) - 2
+                        self.assertEqual(summaries, [f"  {expected['heading']}: track, {steps} steps, at {expected['current']}"])
+                        self.assertNotIn("warning: no next step", output)
+                    else:
+                        self.assertEqual(summaries, [])

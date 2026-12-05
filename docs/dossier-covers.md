@@ -52,6 +52,13 @@ shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
 to read the full Markdown. Standing words are the lead for a structured
 cover. Use one or two plain sentences there.
 
+After a plain CLI cover write, the echo adds summaries for a section made up
+of one task list and for tables with Step and State columns. A Track summary
+names the step marked `now`. The echo lists linked items with the stages in
+the write receipt and flags table rows whose cell count differs from the
+header. It warns when the returned cover has no open wait, payload or step
+marked `now`.
+
 With a payload, `owner_name` gives the current owner's display name. A
 pending payload has `done: null`. An accepted payload carries its existing
 `done.by` and `done.at_ms`. When an earlier owner accepted it, the cover also
