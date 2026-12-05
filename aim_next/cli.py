@@ -36,6 +36,7 @@ class UsageError(ValueError):
     pass
 
 
+from .ask_cover import LINKED_WAIT_TEXT_CHARS
 from .cli_outcome import PipelineVerbs, _words as held_words, register as register_pipeline
 from .cli_clock import ClockVerbs, register as register_clock
 from .cli_targets import WORDS as TARGET_WORDS, TargetVerbs, register as register_targets
@@ -512,6 +513,35 @@ def _names(value):
 
 def _ask_line(line):
     return re.sub(r"^(?:@[\w.-]+[,:]?(?:\s+|$))+", "", line.strip()).strip()
+
+
+_ASK_QUESTION_END = re.compile(r"""\?[*_"'”’»›)\]}]*(?:\([^\s()]+\)[*_]*)?(?=\s|$)""")
+
+
+def _ask_wait_text(body):
+    # Consecutive authored lines belong to the same paragraph. Quoted lines
+    # and addressing-only lines do not contribute words to the wait.
+    paragraphs, lines = [], []
+    first = None
+    for raw in body.splitlines() + [""]:
+        line = _ask_line(raw)
+        if line and not line.startswith(">"):
+            first = first or line
+            lines.append(line)
+        elif lines:
+            paragraphs.append(" ".join(lines))
+            lines.clear()
+
+    limit = LINKED_WAIT_TEXT_CHARS
+    for text in reversed(paragraphs):
+        endings = list(_ASK_QUESTION_END.finditer(text))
+        if endings:
+            if len(text) <= limit:
+                return text
+            end = endings[-1].end()
+            return text[:limit - 1] + "…" if end < limit else "…" + text[end - limit + 1:end]
+    text = first or "Please respond to this message."
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 _TIME_CONTINUATION = re.compile(
@@ -1885,18 +1915,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if args.get("reply_to"):
             cover = self.view("dossier_cover", {"message_id": args["reply_to"]})
             root, revision = cover["root_id"], cover["cover_revision"]
-        first, question = None, None
-        for line in args["body"].splitlines():
-            # Agent replies often lead with @names and a quote of the person.
-            # Use the agent's own words, not that addressing or quoted writing.
-            line = _ask_line(line)
-            if line and not line.startswith(">"):
-                if first is None:
-                    first = line
-                if line.endswith("?"):
-                    question = line
-        text = question or first or "Please respond to this message."
-        text = text if len(text) <= 300 else text[:299] + "…"
+        text = _ask_wait_text(args["body"])
         options, default = self.options.option, self.options.default
         reason = None
         if not options and default is None:

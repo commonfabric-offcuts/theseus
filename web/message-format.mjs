@@ -723,37 +723,41 @@ export function firstSentenceEnd(text) {
 // Keep the source maps on either side of a sentence boundary. An authored
 // link remains one control, even if its label contains several sentences.
 export function splitInlineSentence(doc, nodes) {
-  const displayed = node => node.textContent || node.text || '';
-  const boundary = firstSentenceEnd(nodes.map(displayed).join(''));
-  if (boundary === null) return [nodes, []];
-  function split(nodes, boundary) {
-    const before = [], after = [];
-    for (const node of nodes) {
-      const length = displayed(node).length;
-      if (boundary <= 0) after.push(node);
-      else if (boundary >= length || node.tagName === 'A') before.push(node);
-      else if (node.nodeType === 3) {
-        before.push(sliceFormattedText(doc, node, 0, boundary));
-        after.push(sliceFormattedText(doc, node, boundary, length));
-      } else {
-        const [lead, rest] = split([...(node.childNodes ?? node.children)], boundary);
-        if (!rest.length) before.push(node);
-        else {
-          const span = SOURCE.get(node);
-          const end = endOf(lead.at(-1));
-          const continuation = doc.createElement(node.tagName.toLowerCase());
-          continuation.className = node.className;
-          node.replaceChildren(...lead);
-          continuation.append(...rest);
-          before.push(placed(node, { ...span, end }));
-          after.push(placed(continuation, { ...span, start: end }));
-        }
+  const boundary = firstSentenceEnd(nodes.map(displayedInline).join(''));
+  return boundary === null ? [nodes, []] : splitInlineAt(doc, nodes, boundary);
+}
+
+const displayedInline = node => node.textContent || node.text || '';
+
+export function splitInlineAt(doc, nodes, boundary, keepLinkInTail = false) {
+  const before = [], after = [];
+  for (const node of nodes) {
+    const length = displayedInline(node).length;
+    if (boundary <= 0) after.push(node);
+    else if (boundary >= length) before.push(node);
+    else if (node.tagName === 'A' || keepLinkInTail && SOURCE.get(node)?.link)
+      (keepLinkInTail ? after : before).push(node);
+    else if (node.nodeType === 3) {
+      before.push(sliceFormattedText(doc, node, 0, boundary));
+      after.push(sliceFormattedText(doc, node, boundary, length));
+    } else {
+      const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, keepLinkInTail);
+      if (!rest.length) before.push(node);
+      else if (!lead.length) after.push(node);
+      else {
+        const span = SOURCE.get(node);
+        const end = endOf(lead.at(-1));
+        const continuation = doc.createElement(node.tagName.toLowerCase());
+        continuation.className = node.className;
+        node.replaceChildren(...lead);
+        continuation.append(...rest);
+        before.push(placed(node, { ...span, end }));
+        after.push(placed(continuation, { ...span, start: end }));
       }
-      boundary -= length;
     }
-    return [before, after];
+    boundary -= length;
   }
-  return split(nodes, boundary);
+  return [before, after];
 }
 
 // Literal fields keep every character outside explicit authored links. Reuse
