@@ -560,6 +560,16 @@
 .cover-heading:has(.md-table-wrap){grid-column:1 / -1}
 .cover-stands:has(.md-table-wrap){width:100%;min-width:0}
 .dossier-cover .md-table-wrap{width:100%}
+.cover-evidence-toggle {
+  border:0; background:transparent; color:var(--accent); padding:0; font:inherit;
+  text-decoration:underline; text-align:start; cursor:pointer;
+}
+.cover-evidence-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.cover-evidence-row td { padding:.45rem .7rem; background:var(--row-current); white-space:normal; }
+.cover-evidence-row[hidden] { display:none; }
+@media (max-width:640px), (pointer:coarse) {
+  .cover-evidence-toggle { min-block-size:44px; }
+}
 .dossier-cover .md-table{width:100%;table-layout:auto}
 .dossier-cover .md-table th:first-child{width:1%}
 .dossier-cover .md-table :is(th,td):not(:first-child) .md-cell {

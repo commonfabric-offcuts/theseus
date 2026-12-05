@@ -370,3 +370,61 @@ test('linked item stages update in place and retain the authored source', () => 
   assert.equal(body.querySelector('strong').childNodes[0], authored);
   assert.equal(quote(), '**item:407**', 'hiding the badge keeps the full bold quote');
 });
+
+test('a cover table fragment opens its exact evidence below the row with the chart intact', () => {
+  const { paint } = fixture();
+  const markdown = [
+    '| Work | Evidence |',
+    '| --- | --- |',
+    '| Inspect | Before [12 of 29 **gaps**](#gap-evidence) after |',
+    '| File | [Unmatched](#missing) |',
+    '',
+    '## Gap evidence {bars}',
+    '',
+    '| Finding | Count |',
+    '| --- | --- |',
+    '| Missing | 12 |',
+    '| Verified | 17 |',
+    '',
+    '## Next step',
+    '',
+    'Call the survey team.',
+  ].join('\n');
+  for (const field of ['stands', 'what']) {
+    const sheet = field === 'stands' ? paint(markdown) : paint('', context, { sections: [{ key: field, text: markdown }] });
+    const table = sheet.querySelector('.md-table');
+    const rows = table.querySelector('tbody').children;
+    assert.equal(rows.length, 3);
+    const [asking, evidence, following] = rows;
+    const button = asking.querySelector('.cover-evidence-toggle');
+    assert.equal(button.text, '12 of 29 gaps');
+    assert.equal(button.querySelector('strong').text, 'gaps');
+    assert.equal(asking.children[1].text, 'Before 12 of 29 gaps after');
+    assert.equal(following.children[1].text, '[Unmatched](#missing)');
+    assert.equal(evidence.hidden, true);
+    assert.equal(evidence.children[0].id, button.getAttribute('aria-controls'));
+    assert.equal(evidence.children[0].colSpan, 2);
+    assert.equal(evidence.querySelector('[data-cover-shape=bars]').children.length, 2);
+    assert.equal(sheet.querySelectorAll('[data-cover-shape=bars]').length, 1);
+    const start = sourcePosition(button, 0), end = sourcePosition(button, button.children.length, true);
+    assert.equal(markdown.slice(start, end), '[12 of 29 **gaps**](#gap-evidence)');
+    const press = { stopPropagation() {} };
+    button.onclick(press);
+    assert.equal(evidence.hidden, false);
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    button.onclick(press);
+    assert.equal(evidence.hidden, true);
+    assert.equal(button.getAttribute('aria-expanded'), 'false');
+  }
+});
+
+test('a cover keeps literal references when a heading is duplicated or in another field', () => {
+  const { paint } = fixture();
+  const table = '| Work | Evidence |\n| --- | --- |\n| Inspect | [Notes](#notes) |';
+  const duplicate = table + '\n\n## Notes\n\nEast.\n\n## Notes\n\nWest.';
+  const unclear = paint(duplicate);
+  assert.equal(unclear.querySelector('.cover-evidence-toggle'), null);
+  assert.match(unclear.querySelector('.md-table').text, /\[Notes\]\(#notes\)/);
+  const separate = paint('', context, { sections: [{ key: 'what', text: table }, { key: 'how', text: '## Notes\n\nEast.' }] });
+  assert.equal(separate.querySelector('.cover-evidence-toggle'), null);
+});

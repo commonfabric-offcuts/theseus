@@ -1,5 +1,6 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
 import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, markSourceDecoration, replaceListMarker, sliceFormattedText, sourcePosition } from './message-format.mjs';
+import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -286,13 +287,15 @@ export function refreshCoverItemStages(sheet, items) {
 // A heading owns through the next heading of the same or higher level (14897).
 export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
   const nodes = formatNodes(text, { doc });
-  const blocks = parseBlocks(text);
+  const blocks = parseBlocks(text, { coverFragments: true });
   const progress = coverShapeNodes(doc, nodes, blocks);
+  const evidence = foldCoverEvidence(doc, nodes, blocks);
   const output = [], parents = [], occurrences = new Map();
   const prefixProgress = progress.get(-1);
   if (prefixProgress) output.push(prefixProgress);
   const append = node => parents.length ? parents.at(-1).body.append(node) : output.push(node);
   for (const [index, node] of nodes.entries()) {
+    if (evidence.has(index)) continue;
     const heading = blocks[index]?.kind === 'heading' ? blocks[index] : null;
     if (!heading) { append(node); continue; }
     while (parents.length && parents.at(-1).level >= heading.level) parents.pop();
