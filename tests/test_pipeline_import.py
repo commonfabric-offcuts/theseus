@@ -126,6 +126,23 @@ class ImportCase(ReaderCase):
         added = self.committed(self.command("pipeline.item_add", {"title": "Six", "sources": [{"note": "n"}]}, {"workspace_id": "w1"}))
         self.assertEqual(added["number"], 6)
 
+    def test_imported_live_source_updates_the_wait_count(self):
+        root = self.opening["id"]
+        self.committed(self.command("stack.cover", {
+            "waiting": [{"text": "Waits on item:5.", "default": "Keep the current plan"}],
+        }, {"message_id": root}, {"cover_revision": 0}, actor="agent-a"))
+
+        def waiting():
+            return self.store.view("owner", "workspace_counts", {"workspace_ids": ["w1"]})["items"][0]["cover_waiting"]
+
+        self.assertEqual(waiting(), 1)
+        seed = self.seed()
+        seed["items"][4]["sources"] = seed["items"][0]["sources"]
+        self.assertTrue(self.store.import_pipeline(seed, "agent-a")["imported"])
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertTrue(cover["waiting"][0]["met"])
+        self.assertEqual(waiting(), 0)
+
     def refused(self, seed, code):
         with self.assertRaises(Refusal) as raised:
             self.store.import_pipeline(seed, "agent-a")

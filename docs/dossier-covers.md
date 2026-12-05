@@ -310,9 +310,11 @@ authored words. The fold uses the existing cover text and source ranges.
 
 ## Waiting count in the outline (item 756)
 
-`workspaces` items add `cover_waiting`, one per readable cover with a nonempty
-waiting list whose owner is the bound reader, over all unarchived topics of
-that outcome. Duplicate entries and cover revisions never multiply it.
+`workspaces` items add `cover_waiting`, one per readable cover with a pending
+wait addressed to the bound reader, over all unarchived topics of that outcome.
+A cover contributes once when any authored wait for that reader is pending
+or an explicit Ask still needs an answer. Duplicate entries and revisions never
+multiply it.
 `workspace_topics` items carry the same field for that topic. A joined-away
 first message is no longer a cover until it heads its own dossier again.
 Archived topic lists may still display covers, but contribute zero to this
@@ -332,7 +334,9 @@ Every cover act updates it in the same transaction. Migration alone fills it
 from the latest recorded cover revisions; downgrade drops only the derived
 index. Counts recheck current owner, archive state, first-message visibility
 and dossier root identity, seeking only this outcome's current candidates or
-a bounded topic page. No read or server migrates a store.
+a bounded topic page. [Source-item cover counts](source-item-covers.md) describe
+the derived entry for an owner's met authored waits. No read or server
+migrates a store.
 
 ## Question-linked waits
 

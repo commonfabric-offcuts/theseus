@@ -2075,6 +2075,8 @@ def import_seed(store, db, seed, actor, now_ms):
         for position, text in enumerate(notes, 1):
             db.execute("INSERT OR IGNORE INTO release_notes VALUES (?,?,?)", (label, position, text))
     store._change(db, "workspace", workspace_id, "pipeline", "imported", 1)
+    from .source_item_covers import notify
+    notify(store, db, workspace_id, "configured")
     return {"imported": True, "workspace_id": workspace_id, "items": len(seed["items"]), "by_section": counts,
             "ask_again": [item["number"] for item in seed["items"] if item.get("ask_on_page")],
             "unsourced": seed.get("unsourced", [])}

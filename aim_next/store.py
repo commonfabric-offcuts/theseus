@@ -322,7 +322,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         def write(db):
             found["release"], written = write_release(db, record, _now_ms())
             if written:
+                backfill_fence = self._met_wait_backfill_fence(db)
                 self._ship_release(db, found["release"])
+                if backfill_fence is not None:
+                    self._initialize_met_wait_counts(db, backfill_fence)
                 self._clock_record_release(db, found["release"])
             return written
         written = self._operator_write(write, "recorded", "release record")
@@ -1072,6 +1075,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         # Creation and member_set keep the owner on the team, so this adds no one a command could reach.
         db.execute("INSERT OR IGNORE INTO workspace_members VALUES (?,?)", (workspace["id"], workspace["owner_id"]))
         db.execute("UPDATE workspaces SET version=version+1,owner_id=? WHERE id=?", (owner, workspace["id"]))
+        self._refresh_cover_wait_roots(db, workspace=workspace["id"])
         version = workspace["version"] + 1
         self._outcome_change(db, workspace["id"], version)
         for member in (owner, workspace["owner_id"]):

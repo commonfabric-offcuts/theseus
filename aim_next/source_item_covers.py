@@ -197,14 +197,16 @@ def _mask_authored_targets(text):
     return "".join(words)
 
 
-def _project_wait(wait, met_items):
+def wait_reference(text):
     # Keep a marker where literal text appeared so adjacent words do not gain a boundary.
     words = _WAIT_LITERAL.sub(lambda span: _MASKED_LITERAL if span["url"] or span["code"] else span[0],
-                              _mask_authored_targets(wait["text"]))
+                              _mask_authored_targets(text))
     references = [match["number"] for match in _WAIT_ITEM.finditer(words)]
-    if len(references) == 1 and met_items.get(references[0]):
-        return dict(wait, met=True)
-    return wait
+    return references[0] if len(references) == 1 else None
+
+
+def _project_wait(wait, met_items):
+    return dict(wait, met=True) if met_items.get(wait_reference(wait["text"])) else wait
 
 
 def project(db, actor, root, cover, *, relations=None):
@@ -310,8 +312,15 @@ def notify(store, db, workspace, record, access_reader=None, source_messages=Non
         query = ("SELECT " + columns + " FROM pipeline_item_sources s JOIN messages m ON m.id=s.message_id "
                  "WHERE s.workspace_id=? AND s.message_id IS NOT NULL" + clause)
     if bulk:
+        key_query = (query.replace("SELECT " + columns, "SELECT DISTINCT m.id", 1) +
+                     " AND EXISTS (SELECT 1 FROM cover_waiting c WHERE c.topic_id=m.topic_id)")
         query += " GROUP BY m.topic_id,m.author_id,m.private_to"
     rows = db.execute(query, values).fetchall()
+    # Coalesced refresh notices can stand for more than one dossier. Use the
+    # source keys before coalescing to update the counts of all affected roots.
+    if rows:
+        source_ids = [row["id"] for row in (db.execute(key_query, values) if bulk else rows)]
+        store._refresh_cover_wait_roots(db, store._cover_wait_roots(db, source_ids, owner=access_reader))
     # The source alone never grants destination access. Membership changes
     # explicitly refresh the affected reader once, including on revocation.
     admitted = {row[0] for row in db.execute("SELECT owner_id FROM workspaces WHERE id=? UNION "

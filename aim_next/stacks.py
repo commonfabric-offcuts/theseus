@@ -990,11 +990,16 @@ class Stacks:
             # An archive boundary and its order can change independently.
             # Bind positional Undo to the actual rank left by this act.
             value = {**value, "order_after": dossier_order.rank(db, actor, topic, root)}
+        if kind == "join":
+            affected_waits = self._cover_wait_roots(db, [message["id"]])
         version = db.execute("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) VALUES (?,?,?,?,?,?,?,?,?)",
                              (kind, message["id"], message["topic_id"], message["seq"], owner, actor,
                               json.dumps(value, separators=(",", ":"), ensure_ascii=False), _now_ms(), revision)).lastrowid
         if kind == "cover":
             self._index_cover_wait(db, message, value)
+        if kind == "join":
+            affected_waits.update(self._cover_wait_roots(db, [message["id"]]))
+            self._refresh_cover_wait_roots(db, affected_waits)
         if kind == "place":
             dossier_order.placed(db, actor, message, value)
         if not tell:

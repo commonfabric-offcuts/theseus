@@ -36,6 +36,17 @@ COVER_WAIT_BACKFILL = [
     "AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='')"
 ]
 COVER_WAIT_DOWN = ["DROP TABLE cover_waiting"]
+_MET_OWNER_KEY = "cover_waiting_met_owner:"
+_MET_COUNTS_READY = "cover_waiting_met_counts_v1"
+
+
+def _met_candidates(waiting):
+    from .source_item_covers import wait_reference
+
+    # Manual waits are addressed to the current owner. Explicit asks retain
+    # their own answer lifecycle, including on a mixed cover.
+    words = [wait for wait in waiting if not wait.get("ask_id") and wait.get("actor_id") is None]
+    return words if all(wait_reference(wait["text"]) is not None for wait in words) else []
 
 
 class Covers:
@@ -89,6 +100,99 @@ class Covers:
         if value.get("waiting"):
             db.execute("INSERT INTO cover_waiting SELECT ?,id,workspace_id FROM topics WHERE id=?",
                        (message["id"], message["topic_id"]))
+        self._index_met_owner(db, message["id"], self._cover_owner(db, message["topic_id"]),
+                              _met_candidates(value.get("waiting", [])))
+
+    def _index_met_owner(self, db, root, owner, waiting, *, relations=None):
+        from .source_item_covers import project
+
+        key = _MET_OWNER_KEY + root
+        if waiting:
+            projected = project(db, owner, root, {"waiting": waiting}, relations=relations)["waiting"]
+            if all(wait.get("met") for wait in projected):
+                db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
+                           "value=excluded.value WHERE value<>excluded.value", (key, owner))
+                return
+        db.execute("DELETE FROM metadata WHERE key=?", (key,))
+
+    def _cover_wait_roots(self, db, source_ids, *, owner=None):
+        """Resolve only affected source keys to the current cover reader's roots."""
+        rows = db.execute("SELECT m.id,w.owner_id FROM json_each(:sources) s CROSS JOIN messages m ON m.id=s.value "
+                          "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+                          "WHERE (:owner IS NULL OR w.owner_id=:owner) AND EXISTS "
+                          "(SELECT 1 FROM cover_waiting c WHERE c.topic_id=m.topic_id) AND "
+                          + VISIBLE.replace(":actor", "w.owner_id"),
+                          {"sources": json.dumps(list(dict.fromkeys(source_ids))), "owner": owner})
+        roots = {}
+        affected = set()
+        for row in rows:
+            reader = row["owner_id"]
+            if reader not in roots:
+                roots[reader] = StackRoots(db, reader)
+            affected.add(roots[reader].root(row["id"]))
+        return affected
+
+    def _refresh_cover_wait_roots(self, db, roots=None, *, workspace=None):
+        if roots is not None and not roots:
+            return
+        scope = ""
+        params = ()
+        if roots is not None:
+            scope = " WHERE c.message_id IN (SELECT value FROM json_each(?))"
+            params = (json.dumps(sorted(roots)),)
+        elif workspace is not None:
+            scope = " WHERE c.workspace_id=?"
+            params = (workspace,)
+        from .source_item_covers import sources_by_root
+
+        rows = db.execute("SELECT c.message_id,c.topic_id,w.owner_id,(SELECT a.value FROM message_acts a "
+                          "WHERE a.message_id=c.message_id AND a.kind='cover' AND a.owner='' "
+                          "ORDER BY a.revision DESC LIMIT 1) AS words "
+                          "FROM cover_waiting c JOIN workspaces w ON w.id=c.workspace_id" + scope, params)
+        by_owner_topic = {}
+        for row in rows:
+            root, owner = row["message_id"], row["owner_id"]
+            candidates = _met_candidates(stored_value(row["words"])["waiting"])
+            if candidates:
+                by_owner_topic.setdefault((owner, row["topic_id"]), {})[root] = candidates
+            else:
+                self._index_met_owner(db, root, owner, [])
+        for (owner, topic), requested in by_owner_topic.items():
+            sources = sources_by_root(db, owner, topic, requested, StackRoots(db, owner))
+            for root, candidates in requested.items():
+                self._index_met_owner(db, root, owner, candidates, relations=sources.get(root, []))
+
+    def _met_wait_backfill_fence(self, db):
+        # On the first release, keep the existing change boundary so backfill
+        # can reuse a refresh already sent by the item transitions.
+        row = db.execute("SELECT coalesce((SELECT max(seq) FROM changes),0) "
+                         "WHERE NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)", (_MET_COUNTS_READY,)).fetchone()
+        return row[0] if row else None
+
+    def _initialize_met_wait_counts(self, db, release_fence):
+        # The ordinary release record provides a transactional rollout point
+        # for old covers, without a schema step or request-time backfill.
+        topics_by_owner = {}
+        for row in db.execute("SELECT DISTINCT w.owner_id,c.topic_id FROM cover_waiting c "
+                              "JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
+                              "WHERE t.archived=0 ORDER BY w.owner_id,c.topic_id"):
+            topics_by_owner.setdefault(row["owner_id"], []).append(row["topic_id"])
+        before = {owner: self._cover_wait_counts(db, owner, topics=topics)
+                  for owner, topics in topics_by_owner.items()}
+        self._refresh_cover_wait_roots(db)
+        # Use the rendered count so an open Ask or dormant cover does not
+        # produce a refresh when only its stored met entry changes.
+        for owner, topics in topics_by_owner.items():
+            after = self._cover_wait_counts(db, owner, topics=topics)
+            for topic in topics:
+                if before[owner].get(topic, 0) == after.get(topic, 0):
+                    continue
+                announced = db.execute("SELECT 1 FROM changes INDEXED BY source_cover_changes "
+                                       "WHERE scope_kind='actor' AND scope_id=? AND resource_kind='source_cover' "
+                                       "AND resource_id=? AND seq>? LIMIT 1", (owner, topic, release_fence)).fetchone()
+                if announced is None:
+                    self._change(db, "actor", owner, "source_cover", topic, 1)
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
     def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
         """Only current candidates of one listed outcome or a bounded topic page, never act history.
@@ -96,14 +200,18 @@ class Covers:
         if topics is not None and not topics:
             return {}
         scope = "c.workspace_id=:workspace" if topics is None else "c.topic_id IN (SELECT value FROM json_each(:topics))"
-        params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics)}
+        params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
         rows = db.execute("SELECT c.message_id,c.topic_id FROM cover_waiting c "
                           + ("INDEXED BY outcome_cover_waiting " if topics is None else "INDEXED BY topic_cover_waiting ")
                           + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "JOIN messages m ON m.id=c.message_id WHERE " + scope + " AND t.archived=0 AND EXISTS ("
                           "SELECT 1 FROM json_each((SELECT a.value FROM message_acts a WHERE a.message_id=c.message_id "
                           "AND a.kind='cover' AND a.owner='' ORDER BY a.revision DESC LIMIT 1), '$.waiting') wait "
-                          "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor) AND " + VISIBLE,
+                          "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor "
+                          "AND (json_extract(wait.value,'$.ask_id') IS NOT NULL "
+                          "OR json_extract(wait.value,'$.actor_id') IS NOT NULL OR NOT EXISTS "
+                          "(SELECT 1 FROM metadata h WHERE h.key=:met_key||c.message_id AND h.value=:actor))) "
+                          "AND " + VISIBLE,
                           params)
         counts, roots = {}, StackRoots(db, actor)
         for row in rows:
