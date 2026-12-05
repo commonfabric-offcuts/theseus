@@ -176,6 +176,15 @@ try {
       await sourceWords.click();
       await page.locator('#reader[open] #reader-cover-line').click();
       await reader.waitFor();
+      if (!baseline) {
+        const palette = await reader.evaluate(cover => {
+          const pane = cover.closest('.message-pane');
+          const light = node => getComputedStyle(node).getPropertyValue('--pointer-lit-field').trim();
+          return { cover: light(cover), pane: light(pane) };
+        });
+        assert.ok(palette.pane);
+        assert.equal(palette.cover, palette.pane);
+      }
       await verifyQuote('Reader', reader.locator('[data-cover-quote-part=stands] .md-p'), prose, 'Where it stands', { shown: reader, draftBefore });
       if (!baseline) {
         await page.locator(`#reply-${root}-send`).click();

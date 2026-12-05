@@ -784,6 +784,10 @@
 .dossier-cover:not(:has(.dev-release-charts)) button.primary {
   color: var(--on-accent);
 }
+#reader-cover > .dossier-cover {
+  --lit-field: inherit;
+  --pointer-lit-field: inherit;
+}
 .dossier-cover *::highlight(cover-lit-passage) { background-color:var(--pointer-lit-field,var(--lit-field)); color:var(--light-words,#fff); }
 .dossier-cover .cover-light-row {
   background-color: var(--pointer-lit-field,var(--lit-field));
