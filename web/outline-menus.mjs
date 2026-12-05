@@ -10,6 +10,7 @@ import { topicMenuItems } from './topic-menu-items.mjs';
 import { topicFieldFences, topicUpdateEnvelope } from './topic-state.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
 import { reportScriptFault } from './page-notices.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 
 import { menuDoor as railMenuDoor } from './menu-door.mjs';
 
@@ -40,7 +41,11 @@ export class OutlineMenus {
     const row = target.closest?.('a.ol-name, a.ol-dossier[data-dossier-id], a[data-topic-id], a.ol-page[data-page-id], button.reference[data-page-id]');
     return row && this.outline.list.contains(row) ? row : null;
   }
-  reset() { ++this.serial; this.pending = null; this.cancelDoor(); this.menu?.close(false); this.menu = null; }
+  reset() {
+    ++this.serial; this.pending = null; this.cancelDoor(); this.menu?.close(false); this.menu = null;
+    this.dismissUndo?.();
+    this.dismissUndo = null;
+  }
   notice(words) { this.outline.message.textContent = words; this.outline.message.hidden = !words; }
   copyLink(link, handles, selectionHint = true) {
     return copyLinkWithNotice(link, { copy: text => this.copy(text), line: this.outline.message, notice: words => this.notice(words),
@@ -181,6 +186,24 @@ export class OutlineMenus {
     if (key === 'Copy Link') {
       const link = new URL(routeHref({ kind: 'topic', id: item.topic_id, message: item.id }), this.outline.doc.defaultView.location.href).href;
       await this.copyLink(link, handles);
+      return;
+    }
+    if (key === 'star' && label === 'Unstar') {
+      const current = () => this.outline.handles === handles && handles.readable?.() !== false;
+      const refresh = () => { handles.menuChanged?.(); this.outline.dossiers.refresh(); };
+      const restore = await this.commands.unstar(handles, item);
+      if (!current()) return;
+      refresh();
+      if (!restore) return;
+      this.dismissUndo?.();
+      const reverse = () => {
+        this.dismissUndo?.();
+        if (current()) this.perform(handles, async () => { await restore(); if (current()) refresh(); });
+        return false;
+      };
+      const undo = handles.rememberDossierUndo?.(reverse, { kind: 'rail-dossier-unstar' }) ?? reverse;
+      const title = row.title || 'Dossier';
+      this.dismissUndo = showDossierUndo(this.outline.doc, `Unstarred “${title}”`, undo, title, 'Undo');
       return;
     }
     if (handles.route?.kind === 'topic' && handles.route.id === item.topic_id && handles.dossierMenuChoice &&

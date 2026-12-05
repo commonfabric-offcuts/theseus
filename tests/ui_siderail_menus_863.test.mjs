@@ -651,6 +651,43 @@ test('863 loss of a batch response retains the exact request and one Undo uses i
   assert.equal(requests[2].target.operation_id, requests[0].operation_id);
 });
 
+test('420 rail Keep uses the confirmed positions after a star changes', async () => {
+  for (const unstarredAfterMenu of [false, true]) {
+    const f = setMenuFixture(), requests = [], remembered = [];
+    f.handles.topic.kind = 'topic';
+    f.handles.rememberDossierUndo = (undo, options) => { remembered.push({ undo, options }); return undo; };
+    const initial = f.ids.map(message_id => ({ message_id, starred: true, through: 10, aside_revision: 0 }));
+    f.handles.view = async (name, args, priority) => {
+      f.calls.push([name, args, priority]);
+      return { ...f.answer, items: name === 'dossier_selection' ? initial :
+        f.ids.map((message_id, index) => ({ message_id, stack_position: {
+          root_id: message_id, aside_revision: index + 1, below: true, trashed: false,
+          starred: unstarredAfterMenu && index === 0 ? [] : [message_id],
+        } })) };
+    };
+    f.handles.api = { command: async request => {
+      requests.push(request);
+      return { instance_id: 'instance', operation_id: request.operation_id, kind: request.kind, status: 'committed',
+        recorded: true, result: { changed: true, changes: f.ids.map((message_id, index) => ({
+          message_id, acts: [{ after_revision: index + 1 }],
+        })) } };
+    } };
+    await f.setMenu.open(f.row, null);
+    const [{ session }] = f.shown;
+    await f.setMenu.changeDossiers(session, initial, 'aside');
+    assert.equal(remembered.length, 1, 'quiet Keep still has keyboard Undo');
+    assert.deepEqual(f.calls, [
+      ['dossier_selection', { topic_id: 't-topic', message_ids: f.ids }, 'foreground'],
+      ['stack_positions', { topic_id: 't-topic', message_ids: f.ids }, 'foreground'],
+    ]);
+    if (unstarredAfterMenu) {
+      assert.equal(f.notices.at(-1).words, 'Archived 1 dossier');
+      await f.notices.at(-1).button.act();
+      assert.equal(requests[1].target.operation_id, requests[0].operation_id);
+    } else assert.deepEqual(f.notices, []);
+  }
+});
+
 for (const key of ['aside', 'trash']) test(`328 a late rail ${key} receipt keeps the earlier Undo slot`, async () => {
   const f = setMenuFixture(), requests = [], seen = deferred(), answer = deferred();
   const feed = Object.assign(Object.create(StackFeed.prototype), { undos: [], say() {} });
