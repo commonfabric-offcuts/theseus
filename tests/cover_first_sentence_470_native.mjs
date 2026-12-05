@@ -12,15 +12,17 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const heading = '👋 The station cleared the morning transfer.';
 const body = ' The afternoon crew will bring a fresh schedule and check every platform.';
-const stands = heading + body.repeat(12);
+const richHeading = '👋 The **station** cleared the [morning transfer](https://example.test/schedule).';
+const richBody = ' The afternoon crew will bring a `fresh schedule` and check every platform.';
 let browser;
 
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
 
-  for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) {
-    const label = `${width}-${colorScheme}`;
+  for (const width of [390, 1280]) for (const colorScheme of ['light', 'dark']) for (const rich of [false, true]) {
+    const label = `${width}-${colorScheme}-${rich ? 'inline' : 'plain'}`;
+    const stands = (rich ? richHeading : heading) + (rich ? richBody : body).repeat(12);
     const topic = 'cover-first-sentence-' + label;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Station transfer' }] });
     const committed = async request => {
@@ -64,12 +66,17 @@ try {
       const composer = page.locator(`#reply-${root}-writing-body`);
 
       async function checkFold(cover, name) {
-        const title = cover.locator('.cover-stands-title');
+        const title = cover.locator('[data-cover-stands-title]');
         const prose = cover.locator('.cover-stands-body');
         const more = cover.getByRole('button', { name: 'more ›', exact: true });
         assert.equal(await title.count(), 1, await cover.locator('.cover-stands').evaluate(node => node.outerHTML.slice(0, 450)));
         assert.equal(await title.textContent(), heading);
         assert.equal(await prose.textContent(), body.repeat(12));
+        if (rich) {
+          assert.equal(await title.locator('a').getAttribute('href'), 'https://example.test/schedule');
+          assert.equal(await title.locator('strong').textContent(), 'station');
+          assert.equal(await prose.locator('code').count(), 12);
+        }
         await more.waitFor();
         const sizes = async () => prose.evaluate(node => {
           const style = getComputedStyle(node);
@@ -98,12 +105,18 @@ try {
         const words = cover.locator('.cover-stands');
         await words.evaluate((node, { fromTitle, firstWord, lastWord }) => {
           document.activeElement?.blur();
-          const heading = node.querySelector('.cover-stands-title').firstChild;
-          const body = node.querySelector('.cover-stands-body').firstChild;
-          const start = fromTitle ? heading : body;
+          const heading = node.querySelector('[data-cover-stands-title]');
+          const body = node.querySelector('.cover-stands-body');
+          const containing = (part, word) => {
+            const texts = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+            let text;
+            while ((text = texts.nextNode())) if (text.data.includes(word)) return text;
+          };
+          const start = containing(fromTitle ? heading : body, firstWord);
+          const end = containing(body, lastWord);
           const range = document.createRange();
           range.setStart(start, start.data.indexOf(firstWord));
-          range.setEnd(body, body.data.indexOf(lastWord) + lastWord.length);
+          range.setEnd(end, end.data.indexOf(lastWord) + lastWord.length);
           getSelection().removeAllRanges();
           getSelection().addRange(range);
         }, { fromTitle, firstWord, lastWord });
@@ -121,8 +134,9 @@ try {
       await sourceWords.click();
       await page.locator('#reader[open] #reader-cover-line').click();
       await checkFold(reader, 'reader');
-      const spanning = 'morning transfer. The afternoon crew';
-      await quote(reader, true, 'morning', 'crew', spanning);
+      const spanning = rich ? 'cleared the [morning transfer](https://example.test/schedule). The afternoon crew'
+        : 'morning transfer. The afternoon crew';
+      await quote(reader, true, rich ? 'cleared' : 'morning', 'crew', spanning);
       await composer.press('End');
       await composer.pressSequentially('Verified plain cover quotes.');
       await page.locator(`#reply-${root}-send`).click();

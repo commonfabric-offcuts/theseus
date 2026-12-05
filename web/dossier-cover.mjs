@@ -19,7 +19,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -440,7 +440,8 @@ function plainStands(doc, words, text, first, readerWait, quote, literal) {
     coverFoldParts.set(words, [words]);
     return;
   }
-  const heading = element(doc, 'span', 'cover-stands-title');
+  const heading = element(doc, 'span');
+  heading.dataset.coverStandsTitle = '';
   heading.append(literal(doc, text.slice(0, boundary), 0));
   words.append(heading);
 
@@ -459,11 +460,34 @@ function plainStands(doc, words, text, first, readerWait, quote, literal) {
   } else coverFoldParts.set(words, [heading, body(boundary, text.length)]);
 }
 
+function formattedStands(doc, words, host, paragraphs, readerWait) {
+  const [opening, ...following] = host.children;
+  const [heading, remainder] = splitInlineSentence(doc, [...(opening.childNodes ?? opening.children)]);
+  opening.replaceChildren(...heading);
+  opening.dataset.coverStandsTitle = '';
+  const bodyRow = (nodes, next) => {
+    if (!nodes.length) return null;
+    const body = element(doc, 'span', 'cover-stands-body');
+    body.append(...nodes);
+    host.insertBefore(body, next);
+    return body;
+  };
+  if (paragraphs && !readerWait) {
+    const body = bodyRow([...remainder, ...following], null);
+    coverFoldParts.set(words, body ? [opening, body] : [opening]);
+    return;
+  }
+  const body = bodyRow(remainder, following[0] ?? null);
+  coverWaitPositions.set(words, { parent: host, after: body ?? opening });
+  const tail = paragraphs && bodyRow(following, null);
+  coverFoldParts.set(words, [opening, body ?? tail, body && tail].filter(Boolean));
+}
+
 function addStandsFold(doc, row, words) {
   const parts = coverFoldParts.get(words);
   if (!parts) return;
   const view = doc.defaultView;
-  if (!view?.ResizeObserver) return;
+  if (!view?.ResizeObserver || !view.requestAnimationFrame) return;
   row.dataset.coverFold = '';
   const button = element(doc, 'button', 'cover-stands-more', 'more ›');
   words.id = `cover-stands-${++coverFoldSerial}`;
@@ -535,7 +559,7 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
       plainStands(doc, words, text, blocks[0], readerWait, quote, literal);
       continue;
     }
-    if (plain || (hasFence && !hasChart)) {
+    if ((plain && !(hasChart && nodes[0] === node && blocks[0]?.kind === 'paragraph')) || (hasFence && !hasChart)) {
       const first = nodes[0] === node && blocks[0]?.kind === 'paragraph' ? blocks[0] : null;
       if (first) {
         const opening = literal(doc, fragment.text.slice(0, first.end), fragment.offset);
@@ -550,6 +574,10 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
     words.classList.add('formatted');
     const host = hasChart ? element(doc, 'span', 'cover-chart-words') : words;
     host.append(...coverSectionNodes(fragment.text, { doc, ...context }));
+    const paragraphs = !hasChart && blocks.every(block => block.kind === 'paragraph');
+    if (host.children[0]?.classList.contains('md-p') && (paragraphs || hasChart && nodes[0] === node)) {
+      formattedStands(doc, words, host, paragraphs, readerWait);
+    }
     wrapCoverItemReferences(doc, host);
     if (hasChart) {
       words.append(host);

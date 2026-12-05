@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet, coverKey } from '../web/dossier-cover.mjs';
-import { formatNodes } from '../web/message-format.mjs';
+import { formatNodes, sourcePosition } from '../web/message-format.mjs';
 
 const context = { viewer:'reader', nameOf:x=>x, topicId:'topic', rootId:'root' };
 const cover = { owner:'reader', stands:'', waiting:[], revision:7, by:'writer', at_ms:1795230000000 };
@@ -42,6 +42,17 @@ test('963 inline-only marks and escapes follow message formatting and unsafe HTM
     assert.deepEqual(words.children.map(tree),formatNodes(stands,{doc}).map(tree));
     assert.equal(words.querySelectorAll('script').length,0);
   }
+});
+test('470 a sentence boundary inside bold keeps the formatting and both source positions',()=>{
+  const doc=fixture(),stands='👋 **First sentence. Second sentence** with `code`.';
+  const words=coverSheet(doc,{...cover,stands},context).querySelector('.cover-stands');
+  const title=words.children[0],body=words.querySelector('.cover-stands-body');
+  assert.equal(title.text,'👋 First sentence.');
+  assert.equal(title.querySelector('strong').text,'First sentence.');
+  assert.equal(body.querySelector('strong').text,' Second sentence');
+  assert.equal(body.querySelector('code').text,'code');
+  assert.equal(sourcePosition(title.querySelector('strong').children[0],15,true,false),stands.indexOf(' Second'));
+  assert.equal(sourcePosition(body.querySelector('strong').children[0],1,false,false),stands.indexOf('Second'));
 });
 test('963 complete HTML fences keep their existing sandbox and surrounding literal words',()=>{
   const doc=fixture(),stands='Before **literal**\n\n```html\n<button>Run</button>\n```\n\nAfter';
