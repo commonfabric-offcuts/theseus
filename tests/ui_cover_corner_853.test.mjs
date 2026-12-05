@@ -10,6 +10,10 @@ function fixture(t) {
   const doc = miniDocument(), create = doc.createElement, storage = new Map();
   doc.createElement = tag => {
     const node = create(tag); node.style = {};
+    Object.defineProperties(node, {
+      childNodes: { get: () => node.children },
+      parentNode: { get: () => node.parent },
+    });
     node.contains = other => { for (let at = other; at; at = at.parent) if (at === node) return true; return false; };
     return node;
   };
@@ -58,7 +62,8 @@ test('853 waits render Markdown while preserving source links, explicit answers 
   assert.equal(words.querySelectorAll('.md-block').length, 0, 'wait words stay inline beside their label');
   assert.equal(words.querySelector('strong').text, 'Choose');
   assert.equal(words.querySelector('code').text, 'Saturday');
-  assert.equal(words.querySelector('a').href, 'https://example.test/date');
+  assert.equal(words.querySelector('a'), null);
+  assert.equal(sheet.querySelector('.cover-wait-link').href, 'https://example.test/date');
   assert.match(sheet.querySelector('.topic-state').href, /message=source/);
   assert.equal(sheet.querySelector('.cover-note').text, 'Waiting for your answer.');
   assert.equal(waitWords({ text: 'Legacy wait', default: null }), 'Waiting for an answer.');

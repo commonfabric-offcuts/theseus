@@ -16,7 +16,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverSectionNodes, coverDisclosure, coverShapeNodes } from './cover-sections.mjs';
@@ -29,6 +29,8 @@ const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who
 const NATURE_LABELS = new Map([['question', 'Question'], ['decision', 'Decision'], ['research', 'Research'], ['feature', 'Feature'], ['tracking', 'Tracking']]);
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
+let coverActions = null;
+export const configureCoverActions = actions => { coverActions = actions; };
 
 function writtenSections(cover) {
   const sections = new Map((cover.sections ?? []).map(({ key, text }) => [key, text]));
@@ -315,6 +317,24 @@ export function coverQuoteSource(words) {
   return ref ? { ...ref, part } : null;
 }
 
+function coverAskQuote(cover, sections, source) {
+  if (!source) return null;
+  const fields = [
+    ['stands', 'Where it stands', cover.stands],
+    ...sections.map(({ key, label, text }) => [`section.${key}`, label, text]),
+    ['payload', 'Payload', cover.payload?.text],
+    ['done_when', 'Done when', cover.birth?.done_when],
+    ...(cover.waiting ?? []).map(({ text }, index) => [`wait.${cover.quote_wait_indices?.[index] ?? index}`, 'Waiting', text]),
+  ];
+  for (const [part, section, words] of fields) {
+    const line = /\S[^\r\n]*/.exec(words ?? '');
+    if (!line) continue;
+    const excerpt = Array.from(line[0].trimEnd()).slice(0, 160).join('');
+    const start = Array.from(words.slice(0, line.index)).length;
+    return { source: { ...source, part }, excerpt, section, start, end: start + Array.from(excerpt).length };
+  }
+  return null;
+}
 
 function coverCopyWords(cover, context) {
   const payload = cover.payload;
@@ -424,11 +444,29 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (done?.how === 'word' && done.message_id && Number.isSafeInteger(done.seq)) {
       acceptance.append(' ', cite(doc, ctx.topicId, done.message_id, done.seq, 'Acceptance reply'));
     }
+    if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && !done && payload.message_id && coverActions) {
+      const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
+      const status = element(doc, 'span', 'cover-answer-status');
+      status.setAttribute('role', 'status');
+      button.type = 'button';
+      button.onclick = async event => {
+        event.stopPropagation();
+        button.disabled = true;
+        status.textContent = '';
+        try {
+          if (await coverActions.accept(payload.message_id, ctx.topicId, button)) return;
+        } catch (error) { status.textContent = error.message; }
+        button.disabled = false;
+      };
+      button.onkeydown = event => event.stopPropagation();
+      acceptance.append(' ', button, status);
+    }
     words.append(' ', acceptance);
     row.append(words);
   };
   const structured = structuredCover(cover);
   const sections = writtenSections(cover);
+  const askQuote = coverAskQuote(cover, sections, quote);
   const view = structured ? presentation(cover, sections, doc) : null;
   if (view) {
     sheet.dataset.coverLayout = view.nature;
@@ -526,12 +564,27 @@ export function coverSheet(doc, cover, context, previous = null) {
     const row = line('cover-wait', quote ? [wait, cover.owner, index] : [wait, cover.owner]);
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
+    const links = words.querySelectorAll('a');
+    const link = links.length === 1 ? links[0] : null;
+    if (link) {
+      const linkText = link.textContent;
+      const label = inheritSourceSpan(element(doc, 'span'), link);
+      label.append(...link.childNodes);
+      link.parentNode.insertBefore(label, link);
+      link.remove();
+      link.classList.add('ask-choice-chip', 'cover-wait-link');
+      link.textContent = linkText + (link.target === '_blank' ? ' ↗' : '');
+    }
     row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx, inStrip), ' ', quotable(words, `wait.${index}`, wait.text));
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
-    if (choices) row.append(choices);
-    else {
+    if (link) {
+      const group = choices ?? element(doc, 'div', 'ask-choice-group');
+      group.prepend(link);
+      row.append(group);
+    } else if (choices) row.append(choices);
+    if (!choices) {
       const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
@@ -563,6 +616,24 @@ export function coverSheet(doc, cover, context, previous = null) {
   if (!ctx.readOnly) {
     const request = coverRequestLine(doc, cover, ctx);
     if (request) sheet.append(remember(request, ['request', coverKey(cover, context)]));
+    if (coverActions && ctx.rootId) {
+      const keeper = cover.writer ?? cover.by;
+      const prompt = keeper ? `Ask ${ctx.nameOf(keeper)} about this…` : 'Ask about this…';
+      const field = element(doc, 'button', 'cover-ask-field', prompt);
+      const button = element(doc, 'button', 'cover-answer', 'Ask');
+      const shortcut = element(doc, 'span', 'cover-ask-shortcut', '⌘↵');
+      shortcut.setAttribute('aria-hidden', 'true');
+      button.append(' ', shortcut);
+      for (const control of [field, button]) {
+        control.type = 'button';
+        control.onclick = event => {
+          event.stopPropagation();
+          coverActions.ask(ctx.rootId, ctx.topicId, control, sheetRows.get(control.closest('.dossier-cover'))?.askQuote);
+        };
+        control.onkeydown = event => event.stopPropagation();
+      }
+      line('cover-ask', [prompt]).append(field, button);
+    }
     footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
     const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
     sheet.append(remember(footerRow, ['footer']));
@@ -597,11 +668,11 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
-    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait });
+    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait, askQuote });
     return previous;
   }
   if (slotWait) strip.append(slotWait.node);
-  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait });
+  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait, askQuote });
   return sheet;
 }
 

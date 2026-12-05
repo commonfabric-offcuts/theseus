@@ -153,7 +153,7 @@ import { headerClick } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
-import { copyOfCover } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { formatWords, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
@@ -3270,6 +3270,45 @@ async function replyInCard(id, card) {
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
   return p;
 }
+
+function coverActionAvailable(topicId) {
+  return !retired && !topicUnavailable && !outcomeReached && !authorityReviewPending() &&
+    !registry?.disposed && !freshness?.stopped && topic?.id === topicId;
+}
+
+async function acceptCoverPayload(id, topicId, button) {
+  if (!reactions || !button.isConnected || !coverActionAvailable(topicId)) return false;
+  let item = feedMessages().get(id);
+  if (!item?.reactions) {
+    const source = checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass: 'foreground' }), bootstrap.instance_id);
+    if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id ||
+        source.topic_id !== topicId || source.withheld || source.removal || source.withdrawal) {
+      throw Error('The payload message is no longer available.');
+    }
+    item = { id, topic_id: source.topic_id, revision: revisionOf(source), reactions: source.reactions };
+  }
+  if (!button.isConnected || !coverActionAvailable(topicId) || item.topic_id !== topicId ||
+      item.withheld || item.removal || item.withdrawal) return false;
+  const receipt = await thumbMessage(item, true);
+  return receipt?.status === 'committed';
+}
+
+async function askFromCover(id, topicId, button, quote) {
+  if (!button.isConnected || !coverActionAvailable(topicId)) return;
+  if (reader.dialog.open && button.closest('#reader-cover')) {
+    await reader.close();
+    if (reader.dialog.open || !coverActionAvailable(topicId)) return;
+  }
+  const entry = messageEntries.get(id);
+  const presentation = await replyInCard(id, entry && cardIn(entry));
+  if (!presentation || !coverActionAvailable(topicId) || !registry.isCurrent(presentation) ||
+      presentation.sourceUnavailable || presentation.source?.source_ref?.id !== id ||
+      presentation.source.topic_id !== topicId) return;
+  const composer = cardReplies.surface(presentation), draft = composer?.editor?.draft;
+  if (quote && draft && !draft.body && !draft.quotes?.length && !draft.attachments?.length)
+    composer.appendQuote(quote, presentation);
+}
+
 // Every page of the person's marks in this topic.
 function loadMarks() {
   if (!marks || topicUnavailable) return Promise.resolve(true);
@@ -5099,6 +5138,7 @@ async function initialize() {
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
+  configureCoverActions({ accept: acceptCoverPayload, ask: (...args) => run(() => askFromCover(...args)) });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);
