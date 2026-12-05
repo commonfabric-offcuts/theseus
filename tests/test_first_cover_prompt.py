@@ -72,6 +72,22 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         self.assertIn("Cover next · Ask about the cabin · updated ", out)
         self.assertIn(f"aim-next cover {self.root} --expected {found['cover_revision']} --now", out)
 
+    def test_short_steps_edit_the_existing_detail_strip_and_read_its_next_row(self):
+        stands = "| Slot | Work |\n| --- | --- |\n| Next | Old plan |"
+        how = ("Keep this prose.\n\n| Slot | Work | Detail |\n| --- | --- | --- |\n"
+               "| Now | Check | [notes](https://example.com/notes) |\n"
+               "| Next | Decide | Keep this detail |\n\nPast the strip.")
+        code, out, err = self.run_cli("cover", self.root, "--stands", stands, "--how", how)
+        self.assertEqual(code, 0, (out, err))
+        code, out, err = self.run_cli("cover", self.root, "--now", "Audit", "--next", "New plan")
+        self.assertEqual(code, 0, (out, err))
+        found = self.store.view("owner", "dossier_cover", {"message_id": self.root})["cover"]
+        self.assertEqual(found["stands"], stands)
+        self.assertEqual(found["sections"], [{"key": "how", "text":
+            how.replace("Now | Check", "Now | Audit").replace("Next | Decide", "Next | New plan")}])
+        _, reply_output = self.reply()
+        self.assertIn("Cover next · New plan · updated ", reply_output)
+
     def tagged_topic(self, workspace, topic, title, participants):
         opening = {"opening_id": topic}
         self.committed(self.command("opening.save", {

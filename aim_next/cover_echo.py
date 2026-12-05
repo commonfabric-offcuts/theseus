@@ -239,11 +239,11 @@ def _cover_tables(field, text):
 
 def _step_rows(text):
     for header, rows in _cover_tables("How", text):
-        if len(header) == 2 and header[0] == "Slot":
+        if len(header) >= 2 and header[0] == "Slot":
             matched = {row[0].title(): (line, row[1]) for line, row in rows
-                       if len(row) == 2 and row[0].title() in _STEP_SLOTS}
+                       if len(row) == len(header) and row[0].title() in _STEP_SLOTS}
             if matched:
-                yield rows[-1][0], matched
+                yield rows[-1][0], len(header), matched
 
 
 def write_cover_steps(text, now, next_step):
@@ -253,27 +253,33 @@ def write_cover_steps(text, now, next_step):
     if any(not value or "\n" in value or "\r" in value for value in supplied.values()):
         raise ValueError("Write Now and Next as one nonempty line each")
 
-    def row(slot):
-        words = supplied[slot].replace("|", r"\|")
-        return f"| {slot} | {words} |"
+    def words(slot):
+        return supplied[slot].replace("|", r"\|")
+
+    def row(slot, width):
+        return f"| {slot} | {words(slot)} |" + " |" * (width - 2)
 
     strips = list(_step_rows(text))
     if len(strips) > 1:
         raise ValueError("How has more than one Now/Next strip. Edit it explicitly with --how.")
     if not strips:
         strip = ["| Slot | Work |", "| --- | --- |"]
-        strip.extend(row(slot) for slot in supplied)
+        strip.extend(row(slot, 2) for slot in supplied)
         return "\n\n".join(part for part in (text.rstrip(), "\n".join(strip)) if part)
 
-    end, existing = strips[0]
+    end, width, existing = strips[0]
     lines = text.split("\n")
     for slot in supplied:
         if slot in existing:
-            lines[existing[slot][0] - 1] = row(slot)
+            index = existing[slot][0] - 1
+            cells = re.split(r"(?<!\\)\|", lines[index])
+            work = 1 if cells[0].strip() else 2
+            cells[work] = f" {words(slot)} "
+            lines[index] = "|".join(cells)
     if "Next" in supplied and "Next" not in existing:
-        lines.insert(end, row("Next"))
+        lines.insert(end, row("Next", width))
     if "Now" in supplied and "Now" not in existing:
-        lines.insert(existing["Next"][0] - 1, row("Now"))
+        lines.insert(existing["Next"][0] - 1, row("Now", width))
     return "\n".join(lines)
 
 
@@ -281,8 +287,9 @@ def cover_next_words(cover):
     wait = next((wait["text"] for wait in cover["waiting"] if not wait.get("met")), None)
     if wait:
         return wait
-    fields = (cover.get("stands") or "", *(section["text"] for section in cover.get("sections", ())))
-    strips = [rows for field in fields for _, rows in _step_rows(field)]
+    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
+    fields = (sections.pop("how", ""), cover.get("stands") or "", *sections.values())
+    strips = [rows for field in fields for _, _, rows in _step_rows(field)]
     for slot in ("Next", "Now"):
         for rows in strips:
             if rows.get(slot) and rows[slot][1]:
