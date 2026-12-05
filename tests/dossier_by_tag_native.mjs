@@ -4,14 +4,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine = 'chromium', mode = 'enabled'] = process.argv.slice(2);
+const [output, engine = 'chromium'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
-assert.ok(['enabled', 'folds'].includes(mode));
 await mkdir(output, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
-const report = { engine, mode, cases: [] };
+const report = { engine, cases: [] };
 let browser;
 
 try {
@@ -65,7 +64,6 @@ try {
         if (['topic_open_dossiers', 'topic_open_dossiers_by_tag', 'dossier_archive', 'dossier_archive_by_tag'].includes(name))
           reads.push({ name, tag: args.name, cursor: args.cursor });
       });
-      const unfilteredReads = () => reads.filter(read => !read.tag).length;
       const activate = element => phone ? element.tap() : element.click();
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -77,14 +75,7 @@ try {
       await animateCount('#open-dossiers-count', headerCount);
       await shelf.locator('.shelf-dossier').first().waitFor({ state: 'attached' });
       assert.equal(reads.some(read => read.tag), false);
-      if (mode === 'folds') {
-        await rail.locator('.tag-shelf details summary').first().waitFor();
-        assert.equal(await rail.locator('.tag-switch').count(), 0);
-        assert.deepEqual(current.errors, []);
-        current.ok = true;
-        continue;
-      }
-      const unfilteredBeforeSelection = unfilteredReads();
+      await openRows.first().waitFor();
       await activate(row('fieldwork'));
       await bar.getByText('70 here', { exact: true }).waitFor();
       await openRows.nth(39).waitFor();
@@ -102,7 +93,10 @@ try {
       await activate(shelf.locator('.archive-shelf-more:not([hidden])'));
       await archivedRows.nth(26).waitFor({ state: 'attached' });
       assert.equal(await archivedRows.count(), 27);
-      assert.equal(unfilteredReads(), unfilteredBeforeSelection, 'the two filtered sections use only their scoped views');
+      const firstScoped = reads.findIndex(read => read.tag === 'Fieldwork');
+      assert.ok(firstScoped >= 0);
+      assert.deepEqual(reads.slice(firstScoped).filter(read => !read.tag), [],
+        'the two filtered sections use only their scoped views after the pick');
       for (const name of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag'])
         assert.ok(reads.some(read => read.name === name && read.cursor), name + ' must page with a cursor');
 

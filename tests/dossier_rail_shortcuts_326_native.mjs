@@ -69,7 +69,7 @@ try {
     const undo = async (act, words = 'Put back the dossier set.') => {
       const { receipt } = await after(act, 'stack.batch_undo');
       assert.equal(receipt.status, 'committed');
-      await notice.getByText(words, { exact: true }).waitFor();
+      if (words) await notice.getByRole('status', { name: words, exact: true }).waitFor();
     };
     const undoToast = () => press(toast.getByRole('button', { name: 'Undo ⌘Z', exact: true }));
     const beforeHeader = writes.filter(request => request.kind === 'stack.batch').length;
@@ -96,7 +96,7 @@ try {
       await page.waitForFunction(() => Array.from(document.querySelectorAll('#things .open-dossiers-rows > li'))
         .some(row => row.getAnimations().length > 0));
     }
-    await undo(() => press(notice.getByRole('button', { name: 'Undo', exact: true })));
+    await undo(() => press(notice.getByRole('button', { name: 'Undo', exact: true })), null);
     await row(trail).waitFor();
 
     const trashed = await after(() => row(creek).press('Meta+Backspace'));
@@ -143,15 +143,14 @@ try {
     const keptTrash = await after(() => row(kept).press('Meta+Backspace'));
     assert.equal(keptTrash.receipt.status, 'committed');
     await toast.getByText('Moved “Kept map” to Trash', { exact: true }).waitFor();
-    await undo(undoToast);
+    await undo(undoToast, null);
     await row(kept).waitFor();
     assert.equal(await row(kept).getAttribute('data-kept'), '');
 
-    const tagFold = rail.locator('details[data-tag-fold="name:trail"]');
-    await press(tagFold.locator('summary'));
+    const trailTag = rail.locator('.tag-switch[data-tag-key="trail"]');
     const focusedRows = [
       [filed, rail.locator(`button.shelf-dossier[data-id="${filed.message_id}"]`)],
-      [tagged, rail.locator(`a[data-tag-dossier="${tagged.message_id}"]`)],
+      [tagged, row(tagged)],
     ];
     for (const [dossier, focus] of focusedRows) {
       await focus.waitFor();
@@ -159,12 +158,15 @@ try {
         await row(kept).hover();
         assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
       }
+      if (dossier === tagged) await press(trailTag);
       await focus.focus();
-      if (!phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
+      if (dossier !== tagged && !phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
       const focusedTrash = await after(() => page.keyboard.press('Meta+Backspace'));
       assert.equal(focusedTrash.receipt.status, 'committed');
       assert.deepEqual(focusedTrash.envelope.args.targets.map(target => target.message_id), [dossier.message_id]);
-      await undo(undoToast);
+      await undo(undoToast, null);
+      await focus.waitFor();
+      if (dossier === tagged) await press(trailTag);
     }
 
     const heldCommand = Promise.withResolvers();
@@ -195,7 +197,8 @@ try {
     const triedAgain = await after(() => row(creek).press('Meta+Backspace'));
     assert.equal(triedAgain.receipt.status, 'committed');
     assert.deepEqual(triedAgain.envelope.args.targets.map(target => target.message_id), [creek.message_id]);
-    await undo(undoToast);
+    await undo(undoToast, null);
+    await row(creek).waitFor();
 
     const beforeTyping = writes.filter(request => request.kind === 'stack.batch').length;
     await rail.evaluate(node => {

@@ -9,7 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
-import { DossierTagFolds, DossierTagPanel, noTagMatches, tagFoldRows, tagPanelRows } from './dossier-tag-folds.mjs';
+import { DossierTagPanel, noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
 
@@ -53,7 +53,7 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, openTagged = null, menuTagged = null, tagArchived = null, tagSwitches = null, tagFailed = () => {},
+    readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {},
     allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
     this.tagArchived = tagArchived;
@@ -80,11 +80,8 @@ export class ArchiveShelf {
     this.notice = element(doc, 'span', 'archive-shelf-notice');
     this.notice.setAttribute('role', 'status');
     this.root.append(head, this.row, this.more, this.notice);
-    if (readTags) {
-      this.tags = tagSwitches
-        ? new DossierTagPanel({ doc, read: cursor => readTags(null, cursor), ...tagSwitches, failed: tagFailed, afterRead })
-        : new DossierTagFolds({ doc, read: readTags, open: openTagged, menu: menuTagged, failed: tagFailed, afterRead });
-      this.tagRows = tagSwitches ? tagPanelRows : tagFoldRows;
+    if (readTags && tagSwitches) {
+      this.tags = new DossierTagPanel({ doc, read: readTags, ...tagSwitches, failed: tagFailed, afterRead });
       this.tagPanel = element(doc, 'section', 'tag-shelf');
       this.tagPanel.hidden = true;
       const tagHead = element(doc, 'div', 'tag-shelf-head');
@@ -199,7 +196,7 @@ export class ArchiveShelf {
     const panel = this.inPanel();
     const visible = !this.unavailable && (beside || panel);
     const emptyTrash = this.trashEmpty || this.trash?.confirmedEmpty;
-    const showTrash = this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
+    const showTrash = !this.pickedTag && this.trash && (hasRows || this.archiveReady && (!emptyTrash || this.trash.root.open));
     const showDossiers = hasRows || Boolean(this.pickedTag);
     this.drawn = drawn; this.root.hidden = !(visible && (showDossiers || showTrash));
     this.head.hidden = !showDossiers;
@@ -225,7 +222,7 @@ export class ArchiveShelf {
       const rail = this.root.parentElement;
       const sections = rail?.querySelectorAll('.things-sec:not([hidden]) > summary') ?? [];
       const tagRows = [];
-      if (this.tagPanel && !this.tagPanel.hidden) this.tagRows(this.tags.root, tagRows);
+      if (this.tagPanel && !this.tagPanel.hidden) tagPanelRows(this.tags.root, tagRows);
       (tagRows.at(-1)?.el ?? Array.from(sections).at(-1) ?? rail?.querySelector('#things-close'))?.focus({ preventScroll: true });
     }
   }
@@ -260,7 +257,7 @@ export class ArchiveShelf {
   // so the flight down always lands where the shelf begins. The first drawing keeps Core's order.
   refresh() {
     if (!this.read || !this.started || this.gone || this.unavailable) return;
-    this.trash?.invalidate();
+    if (!this.pickedTag) this.trash?.invalidate();
     this.refreshPending = true;
     if (!this.pending && (this.beside() || this.inPanel())) queueMicrotask(() => {
       if (this.refreshPending && (this.beside() || this.inPanel())) this.readPage(true);

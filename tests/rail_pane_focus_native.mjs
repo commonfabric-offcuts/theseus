@@ -115,7 +115,7 @@ try {
         const sources = [
           ['section', '.things-sec[data-key=dossiers] > summary'],
           ['Archived', '.shelf-dossier'],
-          ['tag', '.tag-fold-summary'],
+          ['tag', '.tag-switch'],
           ['Trash', '.archive-trash > summary'],
         ];
         if (!empty) sources.splice(1, 0, ['Open dossiers', '[data-open-dossier]']);

@@ -1871,11 +1871,11 @@ function paintViews(kind, reactionId = null) {
       const restoringAccess = topicUnavailable;
       topicUnavailable = false;
       topic = views.topic;
-      // Access checks clear the roster. Restore the reader's pick before
-      // the rail mounts again and starts either dossier read.
-      if (TAG_FILTER_SWITCHES && openDossiers) {
+      // Restore the reader's pick before the rail reads again, including in
+      // Conversation, where there is no Open dossiers section.
+      if (bootstrap.actor_kind === 'human') {
         railTag = savedRailTag();
-        openDossiers.setTag(railTag);
+        openDossiers?.setTag(railTag);
         stackFeed?.shelf?.tagChanged(railTag);
         if (restoringAccess) shell.tagChanged();
       }
@@ -2351,7 +2351,7 @@ function feedOf() {
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
-    tagSwitches: TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
+    tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
@@ -2374,7 +2374,6 @@ function feedOf() {
       panes.things?.leave();
       return run(() => landOnMessage(id, undefined, undefined, !loaded, true));
     },
-    menuTagged: (id, row, at, current) => menuOpenDossier(id, row, at, () => current() && canReadOpenDossiers()),
     refreshPositions: () => views.readPositions((name, args) => api.view(name, args)), arranged: stacksRedrawn,
     hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
@@ -4408,16 +4407,15 @@ function canReadOpenDossiers() {
   return !retired && !topicUnavailable && !authorityReviewPending() && !registry?.disposed;
 }
 
-const TAG_FILTER_SWITCHES = false;
 let railTag = null;
 
 function savedRailTag() {
-  if (!TAG_FILTER_SWITCHES || topic?.kind !== 'topic') return null;
+  if (!topic?.id) return null;
   return shell.railTags(bootstrap)?.get(topic.id) ?? null;
 }
 
 function chooseRailTag(tag) {
-  if (!TAG_FILTER_SWITCHES || !registry || topic?.kind !== 'topic' || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
+  if (!registry || !topic?.id || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
   const picks = shell.railTags(bootstrap);
   if (!picks) return;
   panes.things?.dossierSetMenu.dismiss(true);
@@ -5834,14 +5832,27 @@ async function initialize() {
     const copied = known !== undefined ? copyText(known) : cardScroll.whole(item.id, 'foreground').then(body => copyText(body), () => false);
     copied.then(done => { if (!done) status(COPY_REFUSED); });
   };
-  installCoverQuote({ host: $('messages'), template: $('quote-selection'),
-    available: source => !retired && !topicUnavailable && !outcomeReached && !authorityReviewPending() && !registry.disposed &&
-      !freshness?.stopped && !registry.current && Boolean(topic) && (!source || messageEntries.has(source.id)),
+  const coverQuoteHost = $('reader-cover');
+  installCoverQuote({ host: $('messages'), readerHost: coverQuoteHost, template: $('quote-selection'),
+    available: (source, surface) => coverActionAvailable(topic?.id) && Boolean(topic) &&
+      (surface === coverQuoteHost ? reader.dialog.open && registry.current?.source?.topic_id === topic.id &&
+        !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
+        : !registry.current && (!source || messageEntries.has(source.id))),
     copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
-    quote: quote => run(async () => {
-      const id = quote.source.id, entry = messageEntries.get(id), shownTopic = topic;
+    quote: (quote, { fromReader, fromReturn }) => run(async () => {
+      const id = quote.source.id, shownTopic = topic, access = listAccessEpoch, request = opening;
+      const current = () => topic === shownTopic && coverActionAvailable(shownTopic.id) &&
+        listAccessEpoch === access && opening === request;
+      if (fromReader) {
+        if (!fromReturn && !messageEntries.has(id)) return;
+        await reader.close();
+        if (reader.dialog.open || registry.current || !current()) return;
+        if (!messageEntries.has(id) && (!fromReturn || !await landOnMessage(id, ++landingSerial, current, true))) return;
+        if (registry.current || !current()) return;
+      }
+      const entry = messageEntries.get(id);
       const p = await replyInCard(id, entry && cardIn(entry));
-      if (!p || retired || topic !== shownTopic || !registry.isCurrent(p) || p.sourceUnavailable ||
+      if (!p || !current() || !registry.isCurrent(p) || p.sourceUnavailable ||
           p.source?.source_ref?.id !== id || p.source.topic_id !== shownTopic.id) return;
       cardReplies.surface(p)?.appendQuote(quote, p);
     }) });
@@ -6200,7 +6211,7 @@ const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
-    ...(TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
+    ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background') => checkedView(await api.view(name, args, { readClass }), bootstrap.instance_id),
@@ -7269,22 +7280,12 @@ const visibleRailTagControl = control => control?.getClientRects().length &&
   getComputedStyle(control).visibility === 'visible' && !control.closest('[inert]');
 
 function railTagAnchor(rail, row, resolveAnchor) {
-  const section = row.closest('details'), fold = row.closest('.tag-fold');
-  const tagControls = [];
-  if (fold) {
-    const siblings = [...fold.parentElement.children], index = siblings.indexOf(fold);
-    // Same fold first, then the closest siblings, going forward on a tie.
-    tagControls.push(fold.firstElementChild);
-    for (let distance = 1; distance < siblings.length; distance++) {
-      tagControls.push(siblings[index + distance]?.firstElementChild, siblings[index - distance]?.firstElementChild);
-    }
-    tagControls.push(fold.parentElement.closest('.tag-fold')?.firstElementChild);
-  }
+  const section = row.closest('details');
   return {
     resolveAnchor, watchAnchor: rail,
     focusFallback: () => [
-      ...tagControls,
-      ...(fold ? rail.querySelectorAll('.tag-fold-summary') : []),
+      rail.querySelector('.tag-switch[aria-pressed=true]'),
+      rail.querySelector('.rail-tag-clear'),
       section?.querySelector('.things-disclosure'),
       ...rail.querySelectorAll('.things-disclosure, #things-close'),
       $('things-open'),
@@ -7293,9 +7294,8 @@ function railTagAnchor(rail, row, resolveAnchor) {
 }
 
 function railDossierTagAnchor(rail, row, id) {
-  const group = row.closest('.tag-fold, .things-sec, .archive-shelf');
-  const attribute = row.hasAttribute('data-tag-dossier') ? 'data-tag-dossier' :
-    row.hasAttribute('data-open-dossier') ? 'data-open-dossier' : 'data-id';
+  const group = row.closest('.things-sec, .archive-shelf');
+  const attribute = row.hasAttribute('data-open-dossier') ? 'data-open-dossier' : 'data-id';
   const isRow = candidate => candidate.getAttribute(attribute) === id &&
     dossierRailRow(candidate) === candidate && visibleRailTagControl(candidate);
   return railTagAnchor(rail, row, () => isRow(row) ? row :

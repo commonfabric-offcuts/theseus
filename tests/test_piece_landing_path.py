@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from test_pipeline_steering import PipelineCase
-from tools.landing.decisions import ordinary_offer_refusal
+from tools.landing.decisions import ordinary_offer_refusal, ordinary_pair_transfer_refusal
 
 
 class LandingPathCase(PipelineCase):
@@ -110,8 +110,8 @@ class LandingPathCase(PipelineCase):
         return self.post(f"(codex) {words} item {self.number}, round 1 at {head}", actor=actor, topic="landing-piece",
                          divergence_reason="Independently reviewed commit")
 
-    def offer(self, audit, actor="agent-a", **updates):
-        args = {"base_commit": "a" * 40, "carry_commit": "b" * 40, "audit": {"message_id": audit, "revision": 1},
+    def offer(self, audit_id, actor="agent-a", **updates):
+        args = {"base_commit": "a" * 40, "carry_commit": "b" * 40, "audit": {"message_id": audit_id, "revision": 1},
                 "argv": ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", f"/fixture/work/{self.number}-land"]}
         args.update(updates)
         return self.command("pipeline.landing_path_offer", args, {"piece_id": self.piece},
@@ -148,6 +148,91 @@ class LandingPathCase(PipelineCase):
                                    "deployed_at": "2026-11-12T09:00:00-08:00"})
         self.assertNotIn("landing_offer", self.item(self.number)["piece"])
         self.rejected(self.offer(cleared), "REVISION_CONFLICT")
+
+    def pair_offer_fixture(self, carry="b" * 40):
+        self.build_topic("landing-pair")
+        first = self.add("Switch on scoped tags", section="now", size="small")
+        second = self.add("Retire folded tags", section="now", size="small")
+        self.number = first
+        self.piece = self.committed(self.command("pipeline.piece_start",
+            {"numbers": [first, second], "topic_id": "landing-pair", "stage_id": "build"},
+            {"workspace_id": "w1"}))["piece_id"]
+        self.offer_fixture()
+        self.committed(self.record(carry_commit=carry))
+        self.committed(self.compare(self.view_reading()["landing_path"]))
+        return first, second
+
+    def pair_verdict(self, status, items, head="b" * 40, round_number=1, actor="agent-b"):
+        words = " and ".join(str(number) for number in items)
+        return self.post(f"(codex) {status} — item {words}, round {round_number} at {head}",
+                         actor=actor, topic="landing-pair", divergence_reason="Independently reviewed landing pair")
+
+    def test_one_exact_audit_can_offer_and_transfer_both_members(self):
+        first, second = self.pair_offer_fixture()
+        self.pair_verdict("ship", [first])
+        self.pair_verdict("ship", [second, second + 1])
+        self.assertIsNone(self.view_reading()["offer"])
+        self.pair_verdict("ship", [first, second], round_number=2)
+        self.assertIsNone(self.view_reading()["offer"])
+        self.pair_verdict("ship", [first, second], actor="agent-a")
+        self.assertIsNone(self.view_reading()["offer"])
+        verdict = self.pair_verdict("ship", [second, first])
+        audit = [{"item": number, "message_id": verdict, "revision": 1} for number in (first, second)]
+        self.rejected(self.offer(verdict), "REVISION_CONFLICT")
+        sent = self.committed(self.offer(verdict, audit=audit))
+        self.assertTrue(sent["changed"])
+        self.assertEqual(self.view_reading()["offer"]["items"], [first, second])
+        self.assertEqual(self.committed(self.offer(verdict, audit=audit)),
+                         {"changed": False, "message_id": sent["message_id"]})
+
+        first_view = self.item(first)
+        self.assertIsNone(ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
+        first_view["piece"]["landing_offer"]["items"] = [first]
+        self.assertIn("both bound items", ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
+        merge = "d" * 40
+        combine = {"piece_ids": [self.piece], "commit_sha": merge, "topic_id": "landing-pair"}
+        proof = {"offer_message_id": sent["message_id"], "parents": ["a" * 40, "b" * 40], "merge_commit": merge}
+        target = {"workspace_id": "w1"}
+        self.rejected(self.command("pipeline.combine", combine, target), "ORDINARY_PAIR_MERGE")
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=dict(proof, parents=["b" * 40, "a" * 40])),
+                                   target), "ORDINARY_PAIR_MERGE")
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=dict(proof, offer_message_id=verdict)),
+                                   target), "ORDINARY_PAIR_MERGE")
+        release = self.committed(self.command("pipeline.combine", dict(combine, ordinary_merge=proof), target))["piece_id"]
+        current = self.item(second)
+        combined = current["piece"]
+        self.assertEqual((combined["id"], combined["items"], combined["commit"]), (release, [first, second], merge))
+        self.assertEqual(combined["landing_offer"]["items"], [first, second])
+        self.assertEqual(combined["landing_offer"]["message_id"], sent["message_id"])
+        self.assertEqual(combined["landing_offer"]["source_piece_id"], self.piece)
+        spec = {"piece": self.piece, "topic": "landing-pair", "items": [first, second], "release": 252,
+                "source": "b" * 40, "base": "a" * 40}
+        message_id = sent["message_id"]
+        self.assertIsNone(ordinary_pair_transfer_refusal(current, spec, merge, message_id))
+        self.assertIn("verified merge", ordinary_pair_transfer_refusal(current, spec, "e" * 40, message_id))
+        self.committed(self.command("pipeline.stage_note", {"note": "Both items approved"}, {"piece_id": release}))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"}, {"piece_id": release}))
+        self.assertIsNone(ordinary_pair_transfer_refusal(self.item(second), spec, merge, message_id))
+
+        self.pair_verdict("hold", [second])
+        self.assertEqual(self.item(first)["piece"]["landing_offer"], {"status": "held", "reason": "an Audit hold"})
+        self.assertIn("Audit hold", ordinary_pair_transfer_refusal(self.item(first), spec, merge, message_id))
+        self.pair_verdict("ship", [second])
+        self.assertNotIn("landing_offer", self.item(first)["piece"], "the transferred pair cannot adopt a changed audit")
+
+    def test_separate_item_approvals_must_name_the_same_head_and_live_base(self):
+        first, second = self.pair_offer_fixture(carry="c" * 40)
+        one = self.pair_verdict("ship", [first])
+        self.pair_verdict("ship", [second], head="c" * 40)
+        self.assertIsNone(self.view_reading()["offer"])
+        two = self.pair_verdict("ship", [second])
+        audit = [{"item": number, "message_id": verdict, "revision": 1}
+                 for number, verdict in ((first, one), (second, two))]
+        self.committed(self.offer(one, audit=audit, carry_commit="c" * 40))
+        self.store.record_release({"release": 252, "commit": "d" * 40, "items": [], "source": "backfill",
+                                   "deployed_at": "2026-11-12T09:00:00-08:00"})
+        self.assertIsNone(self.view_reading()["offer"])
+        self.rejected(self.offer(one, audit=audit, carry_commit="c" * 40), "REVISION_CONFLICT")
 
     def test_roles_schema_change_stays_on_the_judged_path(self):
         self.offer_fixture(["aim_next/migrations.py"])

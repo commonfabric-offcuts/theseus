@@ -8,7 +8,7 @@ import { closeUp } from './fold-motion.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
-import { noTagMatches } from './dossier-tag-folds.mjs';
+import { noTagMatches } from './dossier-tag-panel.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
