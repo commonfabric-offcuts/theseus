@@ -35,7 +35,7 @@ export class RailMenuCommands {
   }
   async send(handles, envelope) {
     const key = JSON.stringify([handles.bootstrap.instance_id, handles.bootstrap.actor, handles.bootstrap.authority,
-      envelope.kind, envelope.target, envelope.args]);
+      envelope.kind, envelope.target, envelope.args, ...(envelope.kind === 'stack.tag' ? [envelope.expected.tag_revision] : [])]);
     if (this.flights.has(key)) return this.flights.get(key);
     const request = this.pending.get(key) ?? envelope; this.pending.set(key, request);
     const task = (async () => {
@@ -43,7 +43,9 @@ export class RailMenuCommands {
       try { receipt = await handles.api.command(request); }
       catch { throw Error('Whether the action was saved is unknown. Choose it again to retry the same request.'); }
       if (receipt?.recorded === true || receipt?.status === 'committed') this.pending.delete(key);
-      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The action was not confirmed. Choose it again to retry the same request.');
+      if (receipt?.status !== 'committed') throw Object.assign(
+        Error(receipt?.error?.message ?? 'The action was not confirmed. Choose it again to retry the same request.'),
+        { receipt });
       return receipt;
     })();
     this.flights.set(key, task);

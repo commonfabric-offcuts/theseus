@@ -9,7 +9,12 @@ const choices = { Star: 'Use Star for this place.', Starred: 'Use Star for this 
 const reserved = name => Object.entries(choices).find(([word]) => word.toLowerCase() === name.toLowerCase())?.[1];
 const nameProblem = name => [...name].length > 40 ? 'A tag name is at most 40 characters.' : reserved(name);
 
-export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
+export function railTagShortcut(event) {
+  return !event.defaultPrevented && !event.isComposing && event.altKey &&
+    !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.code === 'KeyT' || event.key === 't');
+}
+
+export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = anchor, resolveAnchor = () => anchor, watchAnchor, focusFallback, dossierName, outcomeName, loadTags, readNames, writeTag, isCurrent, set = false, statusNote = null, undoSet }) {
   const doc = anchor.ownerDocument, win = doc.defaultView;
   const root = doc.createElement('section');
   root.className = 'message-menu-list dossier-tag-picker';
@@ -63,9 +68,12 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   const rows = new Map(), at = anchor.getBoundingClientRect();
   let closed = false, ready = false, reading = 0, timer, initial = [], highlighted, typed, undo, busy = false;
   let lookup, initialLoad;
+  const observer = watchAnchor && new win.MutationObserver(() => {
+    if (!current()) close(root.contains(doc.activeElement));
+  });
 
   function current() {
-    return !closed && anchor.isConnected && isCurrent();
+    return !closed && resolveAnchor()?.isConnected && isCurrent();
   }
 
   function close(restore = false) {
@@ -76,9 +84,14 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     doc.removeEventListener('scroll', scrolled, true);
     doc.removeEventListener('focusin', unfocused);
     win.removeEventListener('resize', placed);
+    observer?.disconnect();
     root.remove();
     trigger?.setAttribute('aria-expanded', 'false');
-    if (restore && anchor.isConnected && isCurrent()) focus(focusTarget?.isConnected ? focusTarget : anchor);
+    const present = resolveAnchor();
+    if (!restore || !isCurrent()) return;
+    const preferred = focusTarget !== anchor && focusTarget?.isConnected ? focusTarget : present;
+    const target = present?.isConnected ? preferred : focusFallback?.();
+    if (target?.isConnected) focus(target);
   }
 
   function outside(event) {
@@ -91,15 +104,15 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
 
   function scrolled(event) {
     if (root.contains(event.target)) return;
-    const next = anchor.getBoundingClientRect();
-    if (!current() || Math.abs(at.top - next.top) >= 1 || Math.abs(at.left - next.left) >= 1) close(root.contains(doc.activeElement));
+    const next = resolveAnchor()?.getBoundingClientRect();
+    if (!current() || !next || Math.abs(at.top - next.top) >= 1 || Math.abs(at.left - next.left) >= 1) close(root.contains(doc.activeElement));
   }
 
   function placed() {
-    if (!current()) return close();
+    if (!current()) return close(root.contains(doc.activeElement));
     root.classList.remove('menu-sheet');
     Object.assign(root.style, { top: '', left: '', position: '' });
-    placeMessageOverlay(root, anchor.getBoundingClientRect(), { sheet: true, win });
+    placeMessageOverlay(root, resolveAnchor().getBoundingClientRect(), { sheet: true, win });
   }
 
   function learn(tag) {
@@ -111,7 +124,11 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
       button.className = 'dossier-tag-chip';
       row = { tag, button };
       rows.set(tag.key, row);
-      button.addEventListener('click', () => save(row.tag, !row.tag.applied));
+      button.addEventListener('click', () => {
+        // WebKit can leave focus on the body after a chip press on a phone.
+        if (!root.contains(doc.activeElement)) focus(button);
+        save(row.tag, !row.tag.applied);
+      });
       chips.append(button);
     }
     row.tag = tag;
@@ -256,7 +273,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
           if (restoring) undo = null;
           // A new read is needed before retrying a fenced choice.
           if (field.value) change(0);
-          else initialLoad = initialRead();
+          else initialLoad = initialRead(tag.name);
         }
         status.textContent = problem.code === 'TAG_IS_A_PLACE'
           ? reserved(tag.name) ?? 'Use Star, Move below More or Move to Trash for those places.'
@@ -323,15 +340,18 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     }
   });
 
-  async function initialRead() {
+  async function initialRead(conflictedName = null) {
     const version = ++reading;
     ready = false;
     try {
-      const [{ tags, name }, names] = await Promise.all([loadTags(), readNames('')]);
+      const [{ tags, name }, names, refreshed] = await Promise.all([
+        loadTags(), readNames(''), conflictedName ? readNames(conflictedName) : null,
+      ]);
       if (!current() || version !== reading) return;
       showName(name);
       const applied = set ? tags : tags.map(tag => ({ ...tag, applied: true }));
-      initial = [...new Set([...applied, ...names.items].map(tag => learn(tag).tag.key))];
+      const choices = refreshed?.exact ? [...applied, ...names.items, refreshed.exact] : [...applied, ...names.items];
+      initial = [...new Set(choices.map(tag => learn(tag).tag.key))];
       ready = true;
       if (field.value) change(0);
       else showInitial();
@@ -348,6 +368,7 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   doc.addEventListener('focusin', unfocused);
   doc.addEventListener('scroll', scrolled, true);
   win.addEventListener('resize', placed);
+  observer?.observe(watchAnchor, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open'] });
   initialLoad = initialRead();
   return { close, root };
 }
