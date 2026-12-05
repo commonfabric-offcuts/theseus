@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from itertools import chain
 import secrets
 import sqlite3
 import time
@@ -14,13 +15,14 @@ from .message_edit import mark, plain, withheld
 from .notebook_cards import searchable_cards
 from .search_index import CURRENT_MESSAGE
 from .search_query import MAX_EXCERPT_CHARACTERS, SEARCH_TOKENIZER, marked_excerpt, match_expression, tag_filter
-from .search_tags import place_candidates, suggestions, tagged_candidates, word_suggestion
+from .search_tags import place_candidates, suggestions, tagged_candidates, tagged_resources, word_suggestion
 from .stacks import StackRoots, current_acts, dossier_members
 from .whispers import VISIBLE
 
 
 KINDS = ('dossier', 'page', 'file', 'link', 'topic', 'outcome', 'person', 'release', 'item', 'trash')
 DEFAULT_KINDS = KINDS[:-2]
+TAG_RESOURCE_KINDS = ('page', 'file', 'link')
 MAX_RESULTS = 30
 MAX_MATCH_ROWS = 1536
 BUDGET_SECONDS = .075
@@ -35,10 +37,12 @@ LATEST_EDIT = """
 LEFT JOIN message_revisions edited ON edited.message_id=m.id AND edited.revision=(
     SELECT r.revision FROM message_revisions r WHERE r.message_id=m.id ORDER BY r.revision DESC LIMIT 1)
 """
+SEARCH_FIELDS = f"""
+d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,{RESULT_COLUMNS},
+CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,coalesce(edited.revision,1) AS revision
+"""
 SEARCH_COLUMNS = f"""
-SELECT d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,{RESULT_COLUMNS},
-       CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,
-       coalesce(edited.revision,1) AS revision,
+SELECT {SEARCH_FIELDS},
        CASE WHEN d.source='page' AND d.field='page' THEN
             CASE WHEN instr(d.words,'<!-- theseus-card: ') = 0
                  THEN highlight(search_fts,0,:open,:close) END
@@ -94,6 +98,74 @@ JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
 """
 
 
+TAG_RESOURCE_FROM = f"""
+FROM json_each(:tagged_resources) chosen
+CROSS JOIN search_documents d INDEXED BY search_document_source
+  ON d.source=json_extract(chosen.value,'$[0]') AND d.source_id=json_extract(chosen.value,'$[1]')
+  AND d.scope_id=json_extract(chosen.value,'$[2]') AND d.kind=json_extract(chosen.value,'$[3]')
+  AND d.ref=json_extract(chosen.value,'$[4]') AND d.field<>'draft_title'
+LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
+JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id ELSE d.scope_id END
+LEFT JOIN messages m ON d.source='message' AND m.id=d.source_id AND m.topic_id=t.id
+{LATEST_EDIT}
+"""
+TAG_RESOURCE_MATCH = SEARCH_COLUMNS + TAG_RESOURCE_FROM + """
+CROSS JOIN search_fts ON search_fts.rowid=d.id WHERE search_fts MATCH :expression
+"""
+TAG_RESOURCE_ONLY = f"""
+SELECT {SEARCH_FIELDS},
+       CASE WHEN d.source!='page' OR instr(d.words,'<!-- theseus-card: ')=0
+            THEN substr(d.words,1,{MAX_EXCERPT_CHARACTERS}) END AS marked
+{TAG_RESOURCE_FROM}
+"""
+
+
+# Withdrawal or retraction can remove a message from the writing index while
+# its attachment remains openable. Match the eligible attachment's own name.
+TAG_FILE_ROWS = f"""
+SELECT m.seq AS id,'message' AS source,m.id AS source_id,'file' AS kind,
+       'topic' AS scope_kind,t.id AS scope_id,'file' AS field,i.id AS ref,
+       {RESULT_COLUMNS},i.name AS filename
+FROM json_each(:tagged_files) chosen
+CROSS JOIN messages m ON m.id=json_extract(chosen.value,'$[1]')
+CROSS JOIN topics t ON t.id=m.topic_id AND t.id=json_extract(chosen.value,'$[2]')
+JOIN workspaces w ON w.id=t.workspace_id
+CROSS JOIN media_intents i ON i.id=json_extract(chosen.value,'$[4]')
+{LATEST_EDIT}
+"""
+
+
+def _local_fts(expire):
+    db = sqlite3.connect(':memory:')
+    try:
+        db.set_progress_handler(expire, 250)
+        tokenizer = SEARCH_TOKENIZER.replace("'", "''")
+        db.execute(f"CREATE VIRTUAL TABLE local_fts USING fts5(words,tokenize='{tokenizer}')")
+    except sqlite3.Error:
+        db.close()
+        raise
+    return db
+
+
+def _tagged_file_rows(db, params, expire):
+    rows = [dict(row) for row in db.execute(TAG_FILE_ROWS, params)]
+    if params['expression'] is None:
+        for row in rows:
+            yield dict(row, marked=row['filename'][:MAX_EXCERPT_CHARACTERS])
+        return
+    fts = _local_fts(expire)
+    try:
+        fts.executemany('INSERT INTO local_fts(rowid,words) VALUES (?,?)',
+                        ((index, row['filename']) for index, row in enumerate(rows, 1)))
+        for index, marked in fts.execute(
+            "SELECT rowid,snippet(local_fts,0,:open,:close,'…',24) FROM local_fts WHERE local_fts MATCH :expression",
+            params,
+        ):
+            yield dict(rows[index - 1], marked=marked)
+    finally:
+        fts.close()
+
+
 def _page_token(fingerprint, kind, ordinal, identity):
     raw = _json([fingerprint, kind, ordinal, identity]).encode('utf-8')
     return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
@@ -141,21 +213,18 @@ class NotebookMatches:
             return None, None
         visible, cards = projected
         if self.db is None:
-            self.db = sqlite3.connect(':memory:')
-            self.db.set_progress_handler(self.expire, 250)
-            tokenizer = SEARCH_TOKENIZER.replace("'", "''")
-            self.db.execute(f"CREATE VIRTUAL TABLE notebook_fts USING fts5(words,tokenize='{tokenizer}')")
-        self.db.execute('DELETE FROM notebook_fts')
-        self.db.executemany('INSERT INTO notebook_fts(rowid,words) VALUES (?,?)',
+            self.db = _local_fts(self.expire)
+        self.db.execute('DELETE FROM local_fts')
+        self.db.executemany('INSERT INTO local_fts(rowid,words) VALUES (?,?)',
                             ((number, text) for number, (_, text) in enumerate(cards, 1)))
-        match = """SELECT rowid,highlight(notebook_fts,0,:open,:close)
-                   FROM notebook_fts WHERE notebook_fts MATCH :expression ORDER BY rowid LIMIT 1"""
+        match = """SELECT rowid,highlight(local_fts,0,:open,:close)
+                   FROM local_fts WHERE local_fts MATCH :expression ORDER BY rowid LIMIT 1"""
         found = self.db.execute(match, params).fetchone()
         if found:
             return found[1], cards[found[0] - 1][0]
         # All words can occur across cards or in the page title. Keep a page
         # hit when the complete query has no single saved card destination.
-        self.db.execute('INSERT INTO notebook_fts(rowid,words) VALUES (0,?)', (title + '\n' + visible,))
+        self.db.execute('INSERT INTO local_fts(rowid,words) VALUES (0,?)', (title + '\n' + visible,))
         found = self.db.execute(match, params).fetchone()
         return (found[1] if found else None), None
 
@@ -176,7 +245,7 @@ class SearchResults:
             self.acts[identity] = current_acts(self.db, self.actor, [identity], source_items=False).get(identity, {})
         return self.acts[identity]
 
-    def _message(self, row):
+    def _message(self, row, *, tagged_file=False):
         mid, topic = row['source_id'], row['scope_id']
         if withheld(mid):
             return None
@@ -197,14 +266,17 @@ class SearchResults:
         archived = bool(row['archived'] or acts.get('aside') is not None)
         trashed = bool(acts.get('trashed'))
         title = (acts.get('name') or {}).get('text') or row['topic_title']
-        group = 'trash' if trashed else row['kind']
+        group = 'trash' if trashed and not tagged_file else row['kind']
         identity = root if group in ('dossier', 'trash') else (row['ref'] or mid)
         match = {'field': row['field'], 'message_id': mid, 'dossier_id': root}
         if row['kind'] == 'release':
             from .release_cards import card_value
             card = card_value(self.db, mid)
             title = (card or {}).get('payload', {}).get('title') or title
-        if row['kind'] == 'file' and not trashed:
+        if tagged_file:
+            title = row['filename']
+            match['media_id'] = row['ref']
+        elif group == 'file':
             media = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
             title = media['name'] if media else title
             match['media_id'] = row['ref']
@@ -232,10 +304,10 @@ class SearchResults:
             return 'file', row['ref'], found['name'], page['author_id'], None, False, match, location
         return 'page', identity, page['title'], page['author_id'], None, False, match, location
 
-    def read(self, row):
+    def read(self, row, *, tagged_file=False):
         source, key, scope = (row[name] for name in ('source', 'source_id', 'scope_id'))
         if source in ('message', 'cover', 'release'):
-            return self._message(row)
+            return self._message(row, tagged_file=tagged_file)
         if source == 'page':
             return self._page(row)
         match = {'field': row['field']}
@@ -329,8 +401,10 @@ class Search:
         kinds = tuple(kind for kind in KINDS if kind in requested or kind == 'dossier' and archived_only)
         if place == 'Trash':
             kinds = ('trash',) if set(kinds) & {'dossier', 'trash'} else ()
-        elif tag is not None:
+        elif place is not None:
             kinds = ('dossier',) if 'dossier' in kinds else ()
+        elif tag is not None:
+            kinds = tuple(kind for kind in kinds if kind in ('dossier', *TAG_RESOURCE_KINDS))
         statement_key = [self.instance_id, actor, expression, scope, kinds, archived_only]
         if tag_key is not None:
             statement_key.append(tag_key)
@@ -357,12 +431,22 @@ class Search:
         placeholders = ','.join(f':k{index}' for index in range(len(sources)))
         budget_finished = False
         too_many_tags = False
+        too_many_matches = False
         deadline = time.monotonic() + BUDGET_SECONDS
 
         def expire():
             nonlocal budget_finished
             budget_finished |= time.monotonic() >= deadline
             return int(budget_finished)
+
+        def bounded_matches(statement):
+            nonlocal too_many_matches
+            rows = db.execute(statement + f' LIMIT {MAX_MATCH_ROWS + 1}', params)
+            for ordinal, row in enumerate(rows):
+                if ordinal == MAX_MATCH_ROWS:
+                    too_many_matches = True
+                    break
+                yield row
 
         if tag is None and cursor is None and actor_kind == 'human':
             suggestion_deadline = min(deadline, time.monotonic() + TAG_SUGGESTION_SECONDS)
@@ -381,26 +465,44 @@ class Search:
         notebook = NotebookMatches(expire)
         db.set_progress_handler(expire, 250)
         try:
+            statements = []
+            tagged_files = []
             if tag is None or (place in ('Archived', 'Trash') and expression):
-                statement = MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC'
+                statements.append(MATCH + f' AND d.kind IN ({placeholders}) ORDER BY search_fts.rowid DESC')
             else:
                 params['tag_key'] = tag_key
                 if params['topic'] is not None:
                     params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=?',
                                                      (params['topic'],)).fetchone()[0]
+                roots = []
                 if place:
                     roots, too_many_tags = place_candidates(db, actor, params['topic'], params['workspace'],
                                                            place, MAX_MATCH_ROWS, projector.roots)
-                else:
+                elif 'dossier' in groups:
                     roots, too_many_tags = tagged_candidates(db, params, MAX_MATCH_ROWS)
-                params['tagged'] = _json(roots)
-                statement = TAG_MATCH if expression else TAG_ONLY
-            statement += f' LIMIT {MAX_MATCH_ROWS + 1}'
-            for ordinal, row in enumerate(db.execute(statement, params)):
-                if ordinal == MAX_MATCH_ROWS or expire():
-                    budget_finished = True
+                if roots:
+                    params['tagged'] = _json(roots)
+                    statements.append(TAG_MATCH if expression else TAG_ONLY)
+                resources = tuple(kind for kind in TAG_RESOURCE_KINDS if kind in groups)
+                if resources:
+                    targets, partial = tagged_resources(db, params, MAX_MATCH_ROWS - len(roots), resources)
+                    too_many_tags |= partial
+                    if targets:
+                        tagged_files = [target for target in targets if target[3] == 'file']
+                        indexed_targets = [target for target in targets if target[3] != 'file']
+                        if indexed_targets:
+                            params['tagged_resources'] = _json(indexed_targets)
+                            statements.append(TAG_RESOURCE_MATCH if expression else TAG_RESOURCE_ONLY)
+            # Several hits can belong to one dossier. Limit that raw scan
+            # separately from the distinct resources already admitted above.
+            rows = chain.from_iterable(bounded_matches(statement) for statement in statements)
+            if tagged_files:
+                params['tagged_files'] = _json(tagged_files)
+                rows = chain(rows, _tagged_file_rows(db, params, expire))
+            for row in rows:
+                if expire():
                     break
-                result = projector.read(row)
+                result = projector.read(row, tagged_file=tag is not None and place is None and row['kind'] == 'file')
                 if result is None:
                     continue
                 group, identity, title, author, updated, archived, match, location = result
@@ -410,10 +512,16 @@ class Search:
                 if marked is None and group == 'page':
                     body = db.execute('SELECT body FROM memory_revisions WHERE item_id=? AND revision=?',
                                       (identity, match['revision'])).fetchone()[0]
-                    marked, card = notebook.read(title, body, params)
-                    if card:
-                        match.update(field='card', card_id=card)
-                        location = {'cards': identity, 'view': 'cards', 'card': card}
+                    if expression is None:
+                        projected = searchable_cards(body, expire)
+                        if projected is None:
+                            break
+                        marked = (title + '\n' + projected[0])[:MAX_EXCERPT_CHARACTERS]
+                    else:
+                        marked, card = notebook.read(title, body, params)
+                        if card:
+                            match.update(field='card', card_id=card)
+                            location = {'cards': identity, 'view': 'cards', 'card': card}
                 excerpt = ({'text': marked, 'start': 0, 'end': 0} if expression is None else
                            _snippet(marked, opening, closing) if marked is not None else None)
                 if excerpt is None:
@@ -440,7 +548,7 @@ class Search:
             db.set_progress_handler(None, 0)
             notebook.close()
 
-        budget_finished |= too_many_tags
+        budget_finished |= too_many_tags or too_many_matches
         output = []
         group_budget = (LIMITS['summary_utf8_bytes'] - 2048) // len(groups)
         for kind, records in groups.items():

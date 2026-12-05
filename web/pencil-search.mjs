@@ -90,7 +90,7 @@ export class PencilSearch {
       const scope = this.everywhere ? '' : ` in ${this.scopeName()}`;
       const tag = this.tagPresentation(answer);
       const empty = tag?.empty ?? `Nothing${scope} matches "${query}".`;
-      this.paint(groups, { partial: answer.partial, words: groups.length ? '' : empty,
+      this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), words: groups.length ? '' : empty,
         scopeLine: groups.length ? tag?.scopeLine : '', offerScope: true, wordTag: answer.tag_suggestion });
     } catch (error) {
       if (!current()) return;
@@ -117,7 +117,7 @@ export class PencilSearch {
       const results = [...group.results, ...next.results.slice(0, MORE_LIMIT).filter(row => !existing.has(row.id))];
       const groups = this.groups.map(value => value === group ? { ...next, results, expanded: true } : value);
       const selected = this.rows[this.index];
-      this.paint(groups, { partial: answer.partial, selectedIndex, selected: selected?.more === group ? null : selected,
+      this.paint(groups, { partial: answer.partial, tagged: Boolean(answer.tag && !answer.tag_place), selectedIndex, selected: selected?.more === group ? null : selected,
         scopeLine: this.tagPresentation(answer)?.scopeLine, offerScope: true, wordTag: this.wordTag });
     } catch {
       if (current()) this.status.textContent = 'Couldn’t load more matches. Try again.';
@@ -149,7 +149,7 @@ export class PencilSearch {
     };
   }
 
-  paint(groups, { words = '', partial = false, selectedIndex, selected = null, offerScope = false, scopeLine = '', suggestions = [], wordTag = null } = {}) {
+  paint(groups, { words = '', partial = false, tagged = false, selectedIndex, selected = null, offerScope = false, scopeLine = '', suggestions = [], wordTag = null } = {}) {
     this.groups = groups;
     this.wordTag = wordTag;
     this.rows = []; this.options = []; this.index = -1;
@@ -161,7 +161,7 @@ export class PencilSearch {
       this.options.push(option);
       nodes.push(option);
     }
-    nodes.push(...groups.map(group => this.group(group, partial)));
+    nodes.push(...groups.map(group => this.group(group, partial, tagged)));
     const tags = suggestions.filter(suggestion => !suggestion.place);
     const places = suggestions.filter(suggestion => suggestion.place);
     if (tags.length) nodes.push(this.suggestions('tags', `Your tags in ${this.scopeName()}`, tags));
@@ -192,12 +192,12 @@ export class PencilSearch {
     }
   }
 
-  group(group, partial) {
+  group(group, partial, tagged) {
     const doc = this.list.ownerDocument;
     const section = doc.createElement('div');
     const heading = doc.createElement('h3');
     heading.id = `${this.list.id}-${group.kind}-heading`;
-    heading.textContent = GROUP_LABELS[group.kind];
+    heading.textContent = tagged && group.kind === 'page' ? 'Notebook pages' : GROUP_LABELS[group.kind];
     if (!partial && Number.isSafeInteger(group.total)) {
       const count = doc.createElement('span');
       count.textContent = ' ' + group.total;
