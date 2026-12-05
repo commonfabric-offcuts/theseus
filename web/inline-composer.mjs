@@ -695,8 +695,10 @@ export class InlineComposer {
     this.$('save-state').textContent = this.presentation.availabilityUnconfirmed ? 'Topic access unconfirmed — writing kept on this device' : state.message;
     this.$('save-state').dataset.save = this.presentation.availabilityUnconfirmed ? '' : state.sign;
     if (this.callbacks.savedAt) paintSaveTime(this.$('save-state'), this.presentation.availabilityUnconfirmed || !state.sign ? null : this.callbacks.savedAt(editor));
-    this.$('retry').textContent = 'Retry access';
-    this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking || !(this.presentation.availabilityUnconfirmed || editor.unavailable));
+    const retryRecovery = editor.openingRecovery === 'retry';
+    this.$('retry').textContent = retryRecovery ? 'Retry recovery' : 'Retry access';
+    this.$('retry').hidden = Boolean(editor.authorityRecovery || this.presentation.availabilityChecking ||
+      !(retryRecovery || this.presentation.availabilityUnconfirmed || editor.unavailable));
     this.$('send').disabled = state.sendDisabled || editor.peopleSignedOut === true;
     this.$('recipient-input').disabled = state.readOnly;
     this.paintChoice(state.readOnly);
@@ -706,6 +708,7 @@ export class InlineComposer {
     this.$('cancel-image').hidden = !editor.imageReservation;
     const review = this.callbacks.reviewState?.(editor);
     this.$('review-versions').hidden = review ? review.hidden : !this.callbacks.needsReview(editor);
+    this.$('review-versions').disabled = editor.openingRecovery === 'checking';
     if (review) { this.$('review-versions').textContent = review.text; this.$('review-versions').title = review.title; }
     // Status updates do not touch text or caret, even when uploads finish.
     this.paintImages(); this.callbacks.renderPending(this.$('pending'), editor, this.presentation);

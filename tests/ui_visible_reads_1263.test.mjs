@@ -9,6 +9,7 @@ import { TopicViews } from '../web/topic-views.mjs';
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const cut = (start, end) => { const a = app.indexOf(start), b = app.indexOf(end, a); assert.ok(a >= 0 && b > a); return app.slice(a, b); };
 const reading = cut('function readingAllowed()', 'function revokeMedia()');
+const refreshOpeningUnread = cut('  const refreshOpeningUnread = receipt => {', '  // After any recorded answer to a mark');
 const setup = cut('  readThrough = new ReadThrough(', "  document.addEventListener('visibilitychange', noteRead);");
 const release = cut('function releaseWindowReferences()', 'async function readWindowGap(');
 const registration = app.split('\n').findIndex(line => line.trim() === 'messageEntries.set(item.id, entry);');
@@ -23,7 +24,7 @@ function fixture(count = 3) {
   const list = { hidden: false }, main = { inert: false };
   const document = { visibilityState: 'visible', focused: true, hasFocus() { return this.focused; } };
   let receipt = { recorded: true, status: 'committed', result: { acknowledged: 1 } };
-  const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false,
+  const context = { retired: false, readingStopped: false, unreadLandingBusy: false, topicUnavailable: false, denied: false, atUnread: false,
     laidOut: true, innerHeight: 800, halfShown: new Set(), atMiddle: new Set(), seenEntries: new Map(),
     bootstrap: { instance_id: 'fixture1263', actor: 'viewer', authority: { authority_id: 'a', authority_epoch: 'e' } },
     topic: { id: 't' }, registry: { disposed: false, cards: new Map(), current: null }, review: { open: false },
@@ -41,7 +42,7 @@ function fixture(count = 3) {
     reader: null, messageEdit: null, forgetStackMessages() {}, anchorHold: null,
   };
   context.$ = id => id === 'main' ? main : list;
-  const actions = vm.runInNewContext(reading + setup + release + '\n' + dispose + '\n' +
+  const actions = vm.runInNewContext(reading + refreshOpeningUnread + setup + release + '\n' + dispose + '\n' +
     '({ noteRead, register: (item, entry) => {' + register + '}, releaseWindowReferences });', context);
   function add(id, seq, extra = {}) {
     const item = { id, seq, topic_id: 't', author_id: 'outside', ...extra }; records.set(id, item);

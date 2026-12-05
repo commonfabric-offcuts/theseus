@@ -12,10 +12,13 @@ const { control, exit, errors } = fixtureControl(processFixture);
 const report = { engine, expectation, samples: [] };
 let browser;
 
-function observeOpening({ key, place, phase, duration }) {
+function observeOpening({ key, place, phase, duration, unread }) {
   if (place) sessionStorage.setItem(key, JSON.stringify(place));
   const timing = window.openingRecoveryTrace = { reads: {}, commands: [] };
   const wait = () => new Promise(resolve => setTimeout(resolve, duration));
+  document.addEventListener('focusin', event => {
+    if (unread && event.target.closest('[data-id]')?.dataset.id === unread) timing.focusedUnread ??= performance.now();
+  });
   const fetch = window.fetch;
   window.fetch = async (input, options) => {
     const payload = typeof options?.body === 'string' ? JSON.parse(options.body) : null;
@@ -112,7 +115,12 @@ function observeOpening({ key, place, phase, duration }) {
       const field = document.querySelector('#inline-writing-body');
       timing.writingEnabledAtFirstCard ??= Boolean(!feed.inert || (field && !field.disabled && !field.closest('[inert], [hidden]')));
     }
-    if (document.body?.dataset.ready === 'true') timing.ready ??= performance.now();
+    if (document.body?.dataset.ready === 'true' && timing.ready === undefined) {
+      timing.ready = performance.now();
+      const field = document.querySelector('#inline-writing-body');
+      timing.writableAtReady = Boolean(field && !field.disabled && !field.readOnly && !field.closest('[inert]'));
+      timing.reviewDisabledAtReady = document.querySelector('#inline-review-versions')?.disabled;
+    }
     if (!timing.ready && performance.now() < 15000) requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -180,16 +188,17 @@ try {
       await page.goto(url);
       await page.locator('body[data-ready=true]').waitFor();
     }
-    await page.addInitScript(observeOpening, { key, place: arrival === 'saved' ? place : null, phase, duration: 3300 });
+    await page.addInitScript(observeOpening, { key, place: arrival === 'saved' ? place : null, phase, duration: 3300, unread });
     try {
       if (arrival === 'saved') await page.reload({ waitUntil: 'commit' });
       else await page.goto(url + (unread ? '&at=unread' : ''), { waitUntil: 'commit' });
       await page.locator('body[data-ready=true]').waitFor();
       await page.waitForFunction(() => window.openingRecoveryTrace?.ready);
       if (expectation !== 'baseline') await page.waitForFunction(() => window.openingRecoveryTrace?.openingReports?.length);
+      const timed = phase === 'refused' ? 'lock' : phase;
+      await page.waitForFunction(name => window.openingRecoveryTrace?.[name + 'End'] !== undefined, timed);
       const result = await page.evaluate(() => window.openingRecoveryTrace);
       const burst = result.reads.topic_opening.end;
-      const timed = phase === 'refused' ? 'lock' : phase;
       report.samples.push({ arrival, phase, firstCardAfterBurst: result.firstCard - burst, ...result });
       assert.ok(result[timed + 'End'] - result[timed + 'Start'] >= 3200, 'the intended wait was delayed');
       if (expectation === 'baseline') {
@@ -197,8 +206,15 @@ try {
       } else {
         assert.ok(result.firstCard - burst <= 300, 'the admitted cards draw within 300 ms of the opening response');
         assert.ok(result[timed + 'End'] > result.firstCard);
-        assert.equal(result.writingEnabledAtFirstCard, false);
-        assert.equal(result.busyAtFirstCard, 'true');
+        if (phase === 'discovery') {
+          assert.ok(result.ready < result.discoveryEnd, 'other saved versions do not hold the editor open');
+          assert.equal(result.writableAtReady, true, 'the local draft is ready to edit');
+          assert.equal(result.reviewDisabledAtReady, true, 'the startup list owns the recovery cursor');
+          if (unread) assert.ok(result.focusedUnread < result.discoveryEnd, 'unread focus lands while discovery continues');
+        } else {
+          assert.equal(result.writingEnabledAtFirstCard, false);
+          assert.equal(result.busyAtFirstCard, 'true');
+        }
         assert.equal(await page.locator('#messages').getAttribute('aria-busy'), null);
         for (const view of ['marks', 'pipeline_row']) assert.ok(result.reads[view]?.start < result[timed + 'End'], view);
         assert.equal(result.reads.topic_opening.count, 1);
@@ -207,7 +223,8 @@ try {
         assert.equal(result.openingReports.length, 1);
         const [{ status, row }] = result.openingReports;
         assert.equal(status, 'committed');
-        assert.ok(row.waits_ms[spanFor[phase]] >= 3200, JSON.stringify(row.waits_ms));
+        if (phase === 'discovery') assert.ok(row.waits_ms.recovery_discovery < 300, JSON.stringify(row.waits_ms));
+        else assert.ok(row.waits_ms[spanFor[phase]] >= 3200, JSON.stringify(row.waits_ms));
         if (phase === 'refused') {
           assert.deepEqual(Object.keys(row.waits_ms), ['journal_lock']);
           assert.equal(await page.locator('#messages').evaluate(feed => feed.inert), true);
@@ -224,6 +241,92 @@ try {
       if (unread) await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, unread);
       if (arrival === 'saved' && phase !== 'refused') await assertSavedPlace();
     } finally {
+      await page.close();
+    }
+  }
+  if (expectation !== 'baseline') {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const read = IDBIndex.prototype.getAll;
+      let refused = false;
+      IDBIndex.prototype.getAll = function (...args) {
+        if (this.name === 'scopedActive' && !refused) {
+          refused = true;
+          throw new Error('Injected recovery listing refusal');
+        }
+        return read.apply(this, args);
+      };
+    });
+    try {
+      await page.goto(url);
+      await page.locator('body[data-ready=true]').waitFor();
+      await page.locator('#new-message').click();
+      const retry = page.getByRole('button', { name: 'Retry recovery', exact: true });
+      await retry.waitFor();
+      const field = page.locator('#inline-writing-body');
+      assert.equal(await field.inputValue(), draft);
+      assert.equal(await page.locator('#inline-send').isDisabled(), true);
+      const edited = draft + ' with a local edit';
+      await field.fill(edited);
+      await retry.click();
+      await retry.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => !document.querySelector('#inline-send').disabled);
+      assert.equal(await field.inputValue(), edited);
+      assert.equal(await page.locator('#inline-send').isEnabled(), true);
+      report.retryPreservedNewWriting = true;
+    } finally {
+      await page.close();
+    }
+  }
+  if (expectation !== 'baseline') {
+    const destination = 't-' + '7'.repeat(32), from = 't-' + '8'.repeat(32);
+    await control({ method: 'navigation_topics', topics: [
+      { id: destination, title: 'Unread destination with a saved image' }, { id: from, title: 'Previous topic' },
+    ] });
+    const publication = randomUUID();
+    const sent = await control({ method: 'agent_message', operation_id: publication, topic_id: from,
+      sender: 'person', source: 'topic', body: 'Published image', attachments: [{ name: 'retained.png', png: [24, 18] }] });
+    assert.equal(sent.status, 'committed');
+    let target;
+    for (let index = 0; index < 28; index++) {
+      const receipt = await control({ method: 'agent_message', operation_id: randomUUID(), topic_id: destination,
+        join: index === 0, whole_topic: true, read: index === 27, body: 'Unread fixture dossier ' + index,
+        post_args: { divergence_reason: 'Independent unread fixture dossier.' } });
+      assert.equal(receipt.status, 'committed');
+      if (!index) target = receipt.result.message_id;
+    }
+    const saved = 'A topic draft with a saved image';
+    await command('draft.save', { draft_id: randomUUID() }, {
+      topic_id: destination, source_ref: { kind: 'topic', id: destination }, generation: randomUUID(),
+      body: saved, addressees: [], attachments: [{ id: publication + '-media-0' }], quotes: [],
+    }, { draft_revision: 0 });
+    const page = await context.newPage(), hold = 'retained-image-read';
+    let armed = false;
+    try {
+      await page.bringToFront();
+      await page.goto(origin + '/?topic=' + from);
+      await page.locator('body[data-ready=true]').waitFor();
+      const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
+      if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+      await command('message.mark', { message_id: target }, { marked: true }, { mark_revision: 0 });
+      const badge = page.locator('#outline a[data-topic-id="' + destination + '"] .unread-count[data-lands]').first();
+      await badge.filter({ hasText: /^1$/ }).waitFor();
+      await control({ method: 'read_hold', hold_id: hold, name: 'media', phase: 'callback' });
+      armed = true;
+      await badge.click();
+      let held;
+      for (let attempt = 0; attempt < 100 && !held; attempt++) {
+        const { events } = await control({ method: 'admission_events' });
+        held = events.find(event => event.event === 'hold-enter' && event.hold_id === hold);
+        if (!held) await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      assert.equal(held?.read_class, 'background', 'the saved attachment is being checked off the foreground lane');
+      await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, target, { timeout: 2000 });
+      await badge.waitFor({ state: 'hidden', timeout: 2000 });
+      assert.equal(await page.locator('#inline-writing-body').inputValue(), saved);
+      report.heldImageAllowedUnread = true;
+    } finally {
+      if (armed) await control({ method: 'read_release', hold_id: hold });
       await page.close();
     }
   }
