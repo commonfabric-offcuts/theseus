@@ -5770,10 +5770,21 @@ async function initialize() {
       });
     } });
   registry.cleanup.resumeListeners.add(rechecked);
+  // A confirmed read on an unread arrival refreshes the current rail even
+  // when the usual change pass is queued behind background draft recovery.
+  const refreshOpeningUnread = receipt => {
+    if (atUnread && !retired && registry.inline?.editors.reply.openingRecovery === 'checking' &&
+        receipt?.recorded && receipt.status === 'committed' && receipt.result?.topic_id === topicId)
+      run(() => topicRail.load());
+  };
   // After any recorded answer to a mark, this page shows what Core now holds,
   // with or without the live stream.
   marks = new Marks({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current, cancelOpen: () => registry.cancelOpen(),
-    recorded: receipt => { attention?.refresh(); if (commitReload) run(() => commitReload(receipt?.status !== 'committed')); } });
+    recorded: receipt => {
+      refreshOpeningUnread(receipt);
+      attention?.refresh();
+      if (commitReload) run(() => commitReload(receipt?.status !== 'committed'));
+    } });
   marks.listen(paintMarks);
   const reactionPage = shell.page, reactionRegistry = registry;
   reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority: () => reactionRegistry.runtime.current,
@@ -5978,7 +5989,10 @@ async function initialize() {
   readThrough = new ReadThrough({ send: (topicId, from, seq) => {
     const { authority_id, authority_epoch } = bootstrap.authority;
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
-      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } }, args: { from_seq: from, seq } });
+      target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } }, args: { from_seq: from, seq } }).then(receipt => {
+      refreshOpeningUnread(receipt);
+      return receipt;
+    });
   } });
   cardObserver = new IntersectionObserver(cardsSeen(halfShown, entry => entry.isIntersecting && entry.intersectionRatio >= 0.5), { threshold: [0, 0.5] });
   middleObserver = new IntersectionObserver(cardsSeen(atMiddle, entry => entry.isIntersecting), { rootMargin: '-50% 0px -50% 0px', threshold: 0 });
