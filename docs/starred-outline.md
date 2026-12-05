@@ -30,6 +30,14 @@ offers Retry under that parent. Busy reads keep existing titles and controls,
 with aria-busy. A new page or actor starts with no cached titles from the
 previous one.
 
+Core advertises `outline-star-pages-v1` under `read_formats.outline_star_pages`.
+The `outline_star_pages` view accepts `topic_ids` in outline order. Each
+returned item pairs its `topic_id` with the usual scoped `stars` and
+`memory_stars` pages, or an error for that topic. When the combined byte
+limit leaves a suffix unread, `next_cursor` is the last topic included.
+The client then requests the remaining visible topics. An older server uses
+the original scoped views for visible rows.
+
 Rows join the outline's single Tab stop and native arrow navigation as children
 of their topic. Return, a click or a phone tap opens the canonical root in its
 actual topic. This landing reads at most 30 messages, including the root and
