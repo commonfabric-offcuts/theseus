@@ -86,7 +86,7 @@ class CoverQuoteCase(CoverCase):
         self.committed(self.command("stack.birth", {"reply_id": reply, "nature": "Feature", "done_when": criterion},
                                     target={"message_id": root}, expected={"name_revision": 0, "cover_revision": 0},
                                     actor="agent-a"))
-        keys = ("why", "what", "how", "when", "who", "where", "log")
+        keys = ("why", "what", "how", "when", "who", "where", "settled", "log")
         text = "👋 Introduction.\n\nUse **the report**."
         self.committed(self.cover(root, {"sections": dict.fromkeys(keys, text)}, revision=1))
         self.committed(self.cover(root, {"sections": {"what": "The plan changed."}}, revision=2))

@@ -58,7 +58,7 @@ as ◆ lines in time order alongside the reply rows.
 ### Ordered sections
 
 A cover write can add `sections` as an object with any of `why`, `what`,
-`how`, `when`, `who`, `where`, and `log`. Each section holds short Markdown
+`how`, `when`, `who`, `where`, `settled`, and `log`. Each section holds short Markdown
 such as a sentence, list, or table. Line endings become LF. Indentation and
 trailing spaces keep their Markdown meaning. All sections together may
 contain up to 32,000 characters. Each supplied key changes that section.
@@ -66,18 +66,24 @@ Null or blank words clear it. The same cover revision fences the whole write.
 
 ```sh
 aim-next cover ROOT --expected 2 --why "Keep the north beds watered" \
-  --what "Two beds are ready" --when "Saturday morning" --log "Checked Tuesday"
+  --what "Two beds are ready" --when "Saturday morning" \
+  --settled "The crew agreed to keep the north beds." --log "Checked Tuesday"
 ```
 
 Readers see the written sections as an ordered array of `key` and `text`
-objects, skipping blank fields and placing optional Log last. The plain CLI
+objects, skipping blank fields. Optional Settled appears after Where and before Log.
+The plain CLI
 shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
 to read the full Markdown. Standing words are the lead for a structured
 cover. Use one or two plain sentences there.
 
 After a plain CLI cover write, the echo adds summaries for a section made up
 of one task list and for tables with Step and State columns. A Track summary
-names the step marked `now`. The echo lists linked items with the stages in
+names the step marked `now`. A table with `Slot` as its first heading echoes
+its slot labels in row order. A heading ending in `{bars}` echoes the number
+of rows in the first two-column table under it whose rows have labels and
+finite numbers. The echo leaves the stored Markdown intact. The echo lists
+linked items with the stages in
 the write receipt and flags table rows whose cell count differs from the
 header. It warns when the returned cover has no open wait, payload or step
 marked `now`. The echo lists any named sections in the committed cover that
