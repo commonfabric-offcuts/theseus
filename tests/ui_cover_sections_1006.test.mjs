@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { coverSheet } from '../web/dossier-cover.mjs';
+import { configureCoverActions, coverSheet } from '../web/dossier-cover.mjs';
 import { formatNodes, parseBlocks, sourcePosition } from '../web/message-format.mjs';
 
 const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',nameOf:x=>x};
@@ -12,7 +12,7 @@ const raw='Preface\n\n# Today\n\n- **Built** one\n- [Result](https://example.tes
 function fixture(storage=new Map()) {
   const doc=miniDocument(),create=doc.createElement,createText=doc.createTextNode;
   doc.createElement=tag=>{const n=create(tag);n.style={setProperty(){}};
-    Object.defineProperties(n,{childNodes:{get:()=>n.children},parentNode:{get:()=>n.parent}});return n;};
+    Object.defineProperties(n,{childNodes:{get:()=>n.children},parentNode:{get:()=>n.parent},ownerDocument:{get:()=>doc}});return n;};
   doc.createTextNode=text=>{const n=createText(text);Object.defineProperty(n,'parentNode',{get:()=>n.parent});return n;};
   const host=doc.byId('host');doc.querySelectorAll=s=>host.querySelectorAll(s);
   doc.defaultView={crypto:webcrypto,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){}};
@@ -258,4 +258,35 @@ test('a marked table with a nonnumeric value retains its ordinary cover renderin
   assert.ok(sheet.querySelector('.md-table'));
   assert.equal(sheet.querySelector('[data-cover-shape=bars]'), null);
   assert.equal(sheet.querySelector('.md-heading').text, 'Counts {bars}');
+});
+
+test('a single authored wait link takes the choice-button styling and keeps its address', () => {
+  const { paint } = fixture();
+  const wait = { ask_id: 'linked-wait', actor_id: context.viewer, can_choose: false, options: ['Continue'], default: 'Continue' };
+  const withLink = paint('', context, {
+    waiting: [{ ...wait, text: 'Check the [draft](https://example.test/draft).' }],
+  });
+  const coverWait = withLink.querySelector('.cover-wait');
+  assert.equal(coverWait.querySelector('a.cover-wait-link').href, 'https://example.test/draft');
+  assert.equal(coverWait.querySelector('.ask-choice-label').text, 'Continue');
+  const multiple = paint('', context, {
+    waiting: [{ ...wait, text: 'Check the [draft](https://example.test/draft) and [notes](https://example.test/notes).' }],
+  });
+  assert.equal(multiple.querySelector('.cover-wait-link'), null);
+});
+
+test('Accept is available only to the owner of a proposed payload', () => {
+  const { paint } = fixture();
+  const payload = { kind: 'preview', text: 'The draft', message_id: 'payload-message' };
+  const accept = sheet => sheet.querySelector('.cover-payload-acceptance').querySelector('button.cover-answer');
+  configureCoverActions({ accept() {}, ask() {} });
+  try {
+    const owner = { ...context, viewer: cover.owner };
+    assert.equal(accept(paint('', owner, { payload })).text, 'Accept');
+    assert.equal(accept(paint('', context, { payload })), null);
+    assert.equal(accept(paint('', { ...owner, readOnly: true }, { payload })), null);
+    assert.equal(accept(paint('', owner, { payload: { ...payload, done: { how: 'thumb', by: owner.viewer } } })), null);
+  } finally {
+    configureCoverActions(null);
+  }
 });
