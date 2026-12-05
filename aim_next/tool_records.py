@@ -11,6 +11,8 @@ import hashlib
 import json
 import re
 
+from . import judgment
+
 KEYS = ("id", "kind", "name", "summary", "home", "files", "check")
 KINDS = ("skill", "tool")
 ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -18,12 +20,10 @@ RECORD = re.compile(r"skills/([^/]+)\.json")
 # Where a tool's files may live.
 ROOTS = ("skills/", "tools/", "tests/")
 CHECKS = {"python": re.compile(r"tests/test_[^/]+\.py"), "node": re.compile(r"tests/[^/]+\.test\.mjs")}
-# Never a tool's file (R3): deploy and the release checks stay ordinary code. The closed lists, read from the code that
-# guards each by tests/test_tool_records.py, so a file that starts being guarded there is named here or that test fails.
-# tools/train.py's DEPLOY_TOOL and MIGRATIONS (its CONTROLLER, .github/, is outside ROOTS):
-DEPLOY_OWN = ("aim_next/migrations.py", "tools/base_move.py", "tools/checks.py", "tools/ci-input-reads.json", "tools/ci_input_reads.py",
-              "tools/ci_known_reds.py", "tools/continuation_envelope.py", "tools/deploy.py", "tools/known_reds.py", "tools/quarantine.py",
-              "tools/own_case_receipt.py", "tools/release_check.py", "tools/releases.py", "tools/steps_for.py", "tools/train.py", "tools/unit_shards.py")
+# Deploy's own files follow the same list as its train guard. The train
+# planner, its input map and Python shard runner also stay out of the catalog.
+DEPLOY_OWN = judgment.DEPLOY_TOOL + judgment.MIGRATIONS
+DEPLOY_PLANNERS = ("tools/ci-input-reads.json", "tools/train.py", "tools/unit_shards.py")
 # tools/release_check.py and every file it runs besides the unit modules: release_check.harnesses(), the native harnesses
 # with the wake replay, its stand-in and its traffic.
 RELEASE_CHECK_OWN = ("tests/card_marks_native.mjs", "tests/fence_copy_native.mjs", "tests/fixtures/replay/wake-2026-11-05.json",
@@ -32,7 +32,7 @@ RELEASE_CHECK_OWN = ("tests/card_marks_native.mjs", "tests/fence_copy_native.mjs
                      "tools/wake_replay.py", "tools/wake_standin.py")
 # The tool step itself, and the act ledger it edits when a tool goes back.
 STEP_OWN = ("tests/acts.json", "tools/tool_check.py")
-OWN_WORDS = ((DEPLOY_OWN, "the deploy's own code"), (RELEASE_CHECK_OWN, "the release check's own code"),
+OWN_WORDS = ((DEPLOY_OWN + DEPLOY_PLANNERS, "the deploy's own code"), (RELEASE_CHECK_OWN, "the release check's own code"),
              (STEP_OWN, "the tool step's own code"))
 NAME_CHARACTERS, SUMMARY_CHARACTERS, HOME_CHARACTERS, ID_CHARACTERS = 60, 200, 200, 40
 

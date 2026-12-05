@@ -8,6 +8,9 @@ a step yields no reading for the checks that read it, so "did not run" sees it.
 """
 
 import datetime
+from statistics import median
+
+from . import speed_checks
 
 
 def _ms(text):
@@ -106,4 +109,13 @@ def readings(checks, steps, started_ms=None, finished_ms=None):
             out.append({"check_id": check["check_id"], "result": "failed" if lost else "measured", "value": worst,
                         "words": ("a wake never came for %s" % ", ".join(lost)) if lost else "slowest agent %.1f s" % (worst or 0),
                         "detail": {"series": series}})
+        elif source in speed_checks.SOURCES:
+            step = by_name.get(speed_checks.STEP)
+            values = (step or {}).get("values", {}).get(source)
+            if not values:
+                continue
+            value = median(values)
+            out.append({"check_id": check["check_id"], "result": "measured", "value": value,
+                        "words": "%g %s" % (value, check["unit"]),
+                        "detail": {"runs": values}})
     return out
