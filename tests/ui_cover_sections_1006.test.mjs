@@ -177,3 +177,20 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
     });
   }
 }
+
+test('the strip refreshes its final wait box and leaves waits on other readers on the cover', () => {
+  const { doc, paint } = fixture();
+  const sections = [{ key: 'when', text: '| Slot | Work |\n| --- | --- |\n| Now | Review |' }];
+  const mine = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
+  const other = { actor_id: 'another-reader', text: 'Send their notes', default: 'Monday' };
+  const sheet = paint('', context, { sections, waiting: [mine, other] });
+  const waitWords = () => sheet.querySelector('.cover-slot-wait')?.querySelector('.cover-words').text;
+  assert.equal(waitWords(), mine.text);
+  assert.deepEqual(sheet.querySelectorAll(':scope > .cover-wait').map(row => row.querySelector('.cover-words').text), [other.text]);
+  const changed = coverSheet(doc, { ...cover, sections, waiting: [{ ...mine, text: 'Choose a later date' }, other] }, context, sheet);
+  assert.equal(changed, sheet);
+  assert.equal(waitWords(), 'Choose a later date');
+  coverSheet(doc, { ...cover, sections, waiting: [other] }, context, sheet);
+  assert.equal(waitWords(), undefined);
+  assert.equal(sheet.querySelectorAll(':scope > .cover-wait').length, 1);
+});
