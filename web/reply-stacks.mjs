@@ -855,7 +855,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, moreReplies = false, hasRecord = false, recordPreview = false }) {
+function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, moreReplies = false, hasRecord = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -921,7 +921,7 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     };
     return mark;
   };
-  const fresh = checking?.kind === 'fresh' || (!checking && !discloseNew && !recordPreview && head.fresh)
+  const fresh = checking?.kind === 'fresh' || (!checking && !discloseNew && head.fresh)
     ? newMark('stack-fresh', checking ? '✓' : ' · ' + head.fresh + ' new') : null;
   detailChildren(meta, [count, ...(repliers ? [repliers] : []), ...(fresh ? [fresh] : [])]);
   const minted = head.mintedBy ? piece('minted', () => element(doc, 'span', 'stack-named')) : null;
@@ -1320,7 +1320,7 @@ function paintStack(section, stack, byId, context) {
   const newestRecord = record === false && !state.only
     ? stack.replies.reduce((latest, item) => item.seq > latest.seq ? item : latest, stack.head) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
-    discloseNew, moreReplies: Boolean(loadEarlier), hasRecord, recordPreview: Boolean(newestRecord) });
+    discloseNew, moreReplies: Boolean(loadEarlier), hasRecord });
   const recordToggle = record !== null ? line(section, 'record', () => {
     const button = element(doc, 'button', 'stack-earlier stack-record-toggle');
     button.type = 'button';

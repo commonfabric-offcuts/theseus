@@ -193,7 +193,9 @@ test('468 an arrival updates the closed Record preview in place and opening land
  const preview=button.querySelector('.stack-record-preview');
  assert.equal(preview.querySelector('.folded-words').textContent,'Message 5');
  assert.equal(preview.dataset.unread,'false');
- assert.equal(section.querySelector('.stack-fresh'),null);
+ const unreadCount=section.querySelector('.stack-fresh');
+ assert.equal(unreadCount.textContent,' · 1 new');
+ assert.equal(unreadCount.getAttribute('aria-label'),'Open and read the newest new message');
  f.messages.set('m4',{...items[3],seq:6,sent_ms:1796400000006,body:'A new field note'});
  f.draw();
  assert.equal(section.querySelector('.stack-record-preview'),preview);
