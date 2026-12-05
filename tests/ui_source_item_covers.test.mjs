@@ -119,3 +119,18 @@ test('757 admitted cover clock orders real split shapes and decimal boundaries w
   assert.deepEqual(laterActs(lifecycle,split).cover,lifecycle.cover);
   assert.equal(stackCover({head:{id:'source',acts:split,stack_position:lifecycle},replies:[{}]}),lifecycle.cover);
 });
+
+test('439 a lifecycle refresh learns a met wait and a stale snapshot cannot erase it', () => {
+  const views = new TopicViews({ instanceId: 'synthetic', topicId: 't1', reader: 'owner' });
+  const waiting = [{ text: 'Waits on item:1.', default: 'Keep the current booking' }];
+  const position = { root_id: 'root', cover: { ...cover, waiting }, cover_revision: 1,
+    cover_read_seq: [8, 20, 40], at: { acts: 8, messages: 40 } };
+  views.messages.set('root', { id: 'root', topic_id: 't1', stack_position: position });
+
+  const refreshed = { ...position, cover_read_seq: [8, 21, 40],
+    cover: { ...position.cover, waiting: [{ ...waiting[0], met: true }] } };
+  assert.equal(views.learnPositions([{ message_id: 'root', stack_position: refreshed }]), true);
+  assert.equal(views.messages.get('root').stack_position.cover.waiting[0].met, true);
+  assert.equal(views.learnPositions([{ message_id: 'root', stack_position: position }]), false);
+  assert.equal(views.messages.get('root').stack_position.cover.waiting[0].met, true);
+});

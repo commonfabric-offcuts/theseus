@@ -8,9 +8,37 @@ there is no whole-pipeline fact replay on a card read.
 """
 
 import json
+import re
+from urllib.parse import parse_qsl
 
 # Bounded-write default:32 source keys + one topic key, then the existing bulk clock.
 SOURCE_KEYS_PER_READER_TOPIC = 32
+_MASKED_LITERAL = "\x00"
+_WAIT_ITEM = re.compile(
+    r"(?<![\w.*~`/:#=\-\u2010-\u2013\u2015\x00])"
+    r"(?P<emphasis>\*{1,3}|_{1,3})?item:(?P<number>[1-9][0-9]*)"
+    r"(?(emphasis)(?P=emphasis))(?![\w*~`/=\-\u2010-\u2013\u2015\x00]|[.,][0-9]|:\S)"
+)
+# Bare addresses stop at the same characters as STOPS in web/links.mjs.
+_CODE_SPAN = r"(?P<ticks>`+)(?!`)(?P<code>.*?(?<!`)(?P=ticks)(?!`))?"
+_ANGLE_URL = r"<(?i:https?)://[^<>\x00]+>"
+_WAIT_LITERAL = re.compile(
+    r"(?P<url>" + _ANGLE_URL + r"""|(?i:https?)://[^\s`<>"'“”‘’…\x00]+)|\\[\\`]|""" + _CODE_SPAN
+)
+_LINK_LABEL_MARK = re.compile(r"\\[\\`\[\]]|[\[\]]|" + _CODE_SPAN)
+_AUTHORED_URL_START = re.compile(r"(?i:https?)://")
+_MARKDOWN_ESCAPE = r"\\([!-/:-@\[-`{-~])"
+_ANGLE_TARGET = re.compile(r"<((?:" + _MARKDOWN_ESCAPE + r"|\\(?![!-/:-@\[-`{-~])|[^<>\\\r\n\x00])+)>\)")
+_AUTHORED_URL_BOUNDARY = re.compile(_MARKDOWN_ESCAPE + r"|[()\s]")
+_LOCAL_TARGET = re.compile(r"/|~|file:", re.I)
+# Query destinations accepted by writtenLink in web/links.mjs and parseRoute in
+# web/topic-navigation.mjs. Local destinations also require angle brackets.
+_QUERY_FIELDS = {frozenset(fields.split()) for fields in (
+    "", "topic", "topic message", "topic message land", "topic at", "topic page", "topic page revision",
+    "workspace", "workspace page", "workspace page revision", "workspace person",
+    "conversation", "pipeline", "pipeline item", "image message", "cards", "cards view", "cards write",
+    "cards write view", "cards card", "cards view card",
+)}
 
 from .outcome_rules import stage_name
 from .pipeline import SECTION_WORDS
@@ -34,12 +62,12 @@ def _state(db, item):
     # ship an item that never had a piece, so releases must be checked first.
     release = db.execute("SELECT release FROM source_cover_releases WHERE item=? ORDER BY release DESC LIMIT 1", (number,)).fetchone() if item['ships_in_releases'] else None
     if release:
-        return 'Live · release %d' % release[0], piece['id'] if piece else None
+        return 'Live · release %d' % release[0], piece['id'] if piece else None, True
     done = item['finished_note'] or db.execute(
         "SELECT 1 FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
         "WHERE m.workspace_id=? AND m.number=? AND e.left_outcome='done' LIMIT 1", (workspace, number)).fetchone()
     if done:
-        return 'Done', piece['id'] if piece else None
+        return 'Done', piece['id'] if piece else None, True
     if piece:
         entry = db.execute("SELECT e.*,s.name,s.rounds FROM pipeline_stage_entries e JOIN pipeline_stages s "
                            "ON s.workspace_id=e.workspace_id AND s.stage_id=e.stage_id "
@@ -47,7 +75,7 @@ def _state(db, item):
         if entry:
             name = stage_name(entry['name'], entry['rounds'], entry['round'])
             # Release membership, not the old combined piece's Wait, owns it.
-            return name, piece['id']
+            return name, piece['id'], False
     words = json.loads(item['section_words']).get(item['section'], SECTION_WORDS.get(item['section'], 'Dropped'))
     if item['section'] == 'candidates' and item['candidate_group']:
         words += ' · ' + item['candidate_group']
@@ -58,7 +86,7 @@ def _state(db, item):
                           "WHERE m.workspace_id=? AND m.number=? ORDER BY e.seq DESC LIMIT 1", (workspace, number)).fetchone()
     if moved.get('set_aside') or moved.get('set_aside_stays') or (last_end and last_end[0].startswith('Set aside: ')):
         words += ' · set aside'
-    return words, None
+    return words, None, False
 
 
 def _topic(db, root):
@@ -103,17 +131,98 @@ def sources_by_root(db, actor, topic, requested, roots):
     return grouped
 
 
+def _written_target(target, *, angled=False):
+    target = re.sub(_MARKDOWN_ESCAPE, r"\1", target)
+    if _AUTHORED_URL_START.match(target) or (angled and _LOCAL_TARGET.match(target)):
+        return True
+    if not target.startswith("?"):
+        return False
+    parts = parse_qsl(target[1:].partition("#")[0], keep_blank_values=True)
+    fields = dict(parts)
+    if len(fields) != len(parts) or frozenset(fields) not in _QUERY_FIELDS:
+        return False
+    if any(not 0 < len(value) <= 200 or any(ord(char) < 32 for char in value) for value in fields.values()):
+        return False
+    return (fields.get("land", "only") in {"only", "dossier", "waiting"} and
+            fields.get("at", "unread") == "unread" and
+            fields.get("write", "new") == "new" and
+            fields.get("view", "cards") in {"text", "cards"} and
+            ("card" not in fields or
+             (fields.get("view") != "text" and re.fullmatch(r"c-[0-9a-f]{32}", fields["card"]) is not None)) and
+            re.fullmatch(r"[1-9][0-9]{0,8}", fields.get("item", "1")) is not None and
+            re.fullmatch(r"[1-9][0-9]{0,17}", fields.get("revision", "1")) is not None)
+
+
+def _authored_target_end(text, start):
+    """A Markdown link's parenthesized address can hold quotes and balanced parentheses."""
+    if text[start:start + 1] == "<":
+        angled = _ANGLE_TARGET.match(text, start)
+        if angled and _written_target(angled[1], angled=True):
+            return angled.end()
+        return None
+    if not (_AUTHORED_URL_START.match(text, start) or text[start:start + 1] == "?"):
+        return None
+    depth = 1
+    for boundary in _AUTHORED_URL_BOUNDARY.finditer(text, start):
+        word = boundary[0]
+        if word.isspace():
+            break
+        if word == "(":
+            depth += 1
+        elif word == ")":
+            depth -= 1
+            if depth == 0:
+                return boundary.end() if _written_target(text[start:boundary.start()]) else None
+    return None
+
+
+def _mask_authored_targets(text):
+    # Pair nonempty, unescaped link labels before reading bare URLs in the surrounding words.
+    labels, words = [], []
+    at = written = last_link_end = 0
+    while mark := _LINK_LABEL_MARK.search(text, at):
+        at = mark.end()
+        if mark[0] == "[":
+            labels.append(mark.start())
+        elif mark[0] == "]" and labels:
+            label = labels.pop()
+            if label < last_link_end or mark.start() == label + 1 or text[at:at + 1] != "(":
+                continue
+            start = at + 1
+            end = _authored_target_end(text, start)
+            if end is not None:
+                words.extend((text[written:start], _MASKED_LITERAL))
+                at = written = last_link_end = end
+    words.append(text[written:])
+    return "".join(words)
+
+
+def _project_wait(wait, met_items):
+    # Keep a marker where literal text appeared so adjacent words do not gain a boundary.
+    words = _WAIT_LITERAL.sub(lambda span: _MASKED_LITERAL if span["url"] or span["code"] else span[0],
+                              _mask_authored_targets(wait["text"]))
+    references = [match["number"] for match in _WAIT_ITEM.finditer(words)]
+    if len(references) == 1 and met_items.get(references[0]):
+        return dict(wait, met=True)
+    return wait
+
+
 def project(db, actor, root, cover, *, relations=None):
     if relations is None:
         relations = _sources(db, actor, root, admitted=True)
     grouped = {}
     for source in relations:
         grouped.setdefault((source['workspace_id'], source['number']), []).append(source['message_id'])
-    rows = []
+    rows, met_items = [], {}
+    waiting = cover["waiting"] if cover else ()
     for (workspace, number), sources in grouped.items():
         item = db.execute("SELECT i.workspace_id,i.number,i.title,i.section,i.candidate_group,i.finished_note,p.ships_in_releases,p.section_words FROM pipeline_items i JOIN pipelines p "
                           "ON p.workspace_id=i.workspace_id WHERE i.workspace_id=? AND i.number=?", (workspace, number)).fetchone()
-        state, piece = _state(db, item)
+        state, piece, terminal = _state(db, item)
+        if waiting:
+            reference = str(number)
+            # An unqualified number cannot choose between two readable outcomes.
+            met_items[reference] = terminal and reference not in met_items
         rows.append({'workspace_id': workspace, 'number': number, 'title': ' '.join(item['title'].split()),
                      'state': state, 'piece_id': piece, 'sources': list(dict.fromkeys(sources))})
     if not rows:
@@ -122,7 +231,10 @@ def project(db, actor, root, cover, *, relations=None):
         owner = db.execute("SELECT w.owner_id FROM messages m JOIN topics t ON t.id=m.topic_id "
                            "JOIN workspaces w ON w.id=t.workspace_id WHERE m.id=?", (root,)).fetchone()[0]
         cover = {'stands': None, 'waiting': [], 'payload': None, 'by': None, 'at_ms': None, 'owner': owner}
-    return dict(cover, items=rows)
+    result = dict(cover, items=rows)
+    if any(met_items.values()):
+        result["waiting"] = [_project_wait(wait, met_items) for wait in waiting]
+    return result
 
 
 def has_sources(db, actor, root):
