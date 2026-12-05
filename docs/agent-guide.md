@@ -327,6 +327,10 @@ dossier's nature, what would count as completion, and give it a rough cover.
 Include a name when the prompt offers it. For an existing reply, `birth REPLY`
 reads the current prompt. See [Dossier birth](dossier-birth.md).
 
+The prompt can list up to two dossiers with the current outcome owner's
+Example tag, newest first. The list includes only dossiers you can read in
+that outcome. Each example includes a command to read its cover.
+
 A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write
 it when you take a dossier up and keep it current as the work moves. When a

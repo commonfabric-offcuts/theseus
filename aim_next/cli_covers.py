@@ -9,6 +9,7 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 --done-by that is not the owner's reply to that message. Times are absolute local times.
 """
 
+import shlex
 import time
 
 from .cover_echo import cover_echo
@@ -111,6 +112,11 @@ class CoverVerbs:
                        '--nature "What kind of dossier" --done-when "What counts as done" --stands "Rough first cover"' %
                        (hint["reply_id"], hint["root_id"], hint["name_revision"], hint["cover_revision"],
                         ' --name "Two to five words"' if hint["can_name"] else ''))
+        if examples := hint.get("examples"):
+            self.out.plain("Example dossiers from this outcome")
+            for example in examples:
+                label = example["name"] or example["topic_title"]
+                self.out.plain("  %s · aim-next cover %s" % (label, shlex.quote(example["message_id"])))
         return True
 
     def do_birth(self):
@@ -119,7 +125,7 @@ class CoverVerbs:
                 if getattr(options, field) is not None}
         fences = (options.root, options.expected_name, options.expected_cover)
         if not args and all(value is None for value in fences) and options.operation is None:
-            found = self.view("stack_namer", {"message_id": options.reply})
+            found = self.view("stack_namer", {"message_id": options.reply, "include_examples": True})
             if not self.birth_hint(found):
                 self.out.plain("No first cover is due from you for this reply.")
             return

@@ -287,7 +287,8 @@ VIEWS = {
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
     "outcome_live": {"workspace_id", "commit"},
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
-    "stack_positions": {"topic_id", "message_ids", "position_format"}, "stack_namer": {"message_id"}, "dossier_cover": {"message_id"},
+    "stack_positions": {"topic_id", "message_ids", "position_format"},
+    "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
     "open_ask_replies": {"topic_id"},
@@ -377,6 +378,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "Invalid message audience or direction")
     if name == "topic_messages" and args.get("items") not in (None, "open"):
         raise Refusal("INVALID_ARGUMENT", "items is \"open\" or absent")
+    if name == "stack_namer" and type(args.get("include_examples", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "include_examples is true or false")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
         if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format"}:
