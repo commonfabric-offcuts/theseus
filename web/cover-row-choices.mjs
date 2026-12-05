@@ -70,6 +70,7 @@ export function refreshCoverRowChoices(sheet, scope, sendReply) {
   const key = scope ? JSON.stringify([scope.wait.ask_id, scope.wait.revision, scope.topicId]) : null;
   for (const node of sheet.querySelectorAll('.cover-row-choice-table')) {
     const table = tables.get(node);
+    if (!table) continue;
     const { rows, actions, send, status, picks } = table;
     if (table.ask !== key) { table.ask = key; picks.clear(); status.textContent = ''; }
     const enabled = Boolean(key && sendReply);
