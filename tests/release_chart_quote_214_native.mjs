@@ -51,7 +51,7 @@ try {
     const beforeAsk = await writeCover(stands, topic + '-cover');
     const question = 'Confirm this release?';
     const options = ['Release now', 'Hold'];
-    const ask = await control({ method: 'agent_message', source: 'topic', sender: 'aim-core',
+    const ask = await control({ method: 'agent_message', source: 'topic', sender: 'aim-core', whole_topic: true,
       operation_id: topic + '-ask', topic_id: topic, body: question, post_args: {
         reply_to: root, reply_without_quote: 'The choice concerns the entire release cover.',
         addressees: [actor], intent: 'ask', go_ahead: false, ask_wait: {
@@ -312,7 +312,9 @@ try {
       assert.match(await point(gap).getAttribute('aria-label'), /Release 191.*Lead time 22 min/);
       assert.equal(await words.locator('.release-chart-local-time').count(), 0);
       assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
-      await page.goto(origin + '/?topic=' + topic + '&message=' + root);
+      const sourceWords = dossier.locator(`.message-card[data-id="${root}"] > .message-preview`);
+      await sourceWords.click();
+      if (!await page.locator('#reader[open]').count()) await sourceWords.click();
       await page.locator('#reader[open] #reader-cover-line').click();
       const readerCover = page.locator('#reader-cover > .dossier-cover');
       await expectChoicesAboveChart(readerCover);
