@@ -1865,8 +1865,17 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'topic') {
     if (authorityReviewPending()) return;
     keepListAnchor(() => {
+      const restoringAccess = topicUnavailable;
       topicUnavailable = false;
       topic = views.topic;
+      // Access checks clear the roster. Restore the reader's pick before
+      // the rail mounts again and starts either dossier read.
+      if (TAG_FILTER_SWITCHES && openDossiers) {
+        railTag = savedRailTag();
+        openDossiers.setTag(railTag);
+        stackFeed?.shelf?.tagChanged(railTag);
+        if (restoringAccess) shell.tagChanged();
+      }
       if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
         questionStates.archived = Boolean(topic.archived);
         freshness?.invalidate('acts', 0, true);
@@ -2340,7 +2349,7 @@ function feedOf() {
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
-      ? { choose: chooseRailTag, picked: () => railTag } : null,
+      ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
@@ -4399,6 +4408,11 @@ function canReadOpenDossiers() {
 const TAG_FILTER_SWITCHES = false;
 let railTag = null;
 
+function savedRailTag() {
+  if (!TAG_FILTER_SWITCHES || topic?.kind !== 'topic') return null;
+  return shell.railTags(bootstrap)?.get(topic.id) ?? null;
+}
+
 function chooseRailTag(tag) {
   if (!TAG_FILTER_SWITCHES || !registry || topic?.kind !== 'topic' || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
   const picks = shell.railTags(bootstrap);
@@ -4408,16 +4422,26 @@ function chooseRailTag(tag) {
   railTag = tag;
   if (tag) picks.set(topic.id, tag);
   else picks.delete(topic.id);
+  openDossiers?.setTag(tag);
+  stackFeed?.shelf?.tagChanged(tag);
   shell.tagChanged();
-  stackFeed?.shelf?.tags?.paint?.();
 }
 
-async function readOpenDossiers(args, current) {
+function learnRailTagCount({ key, count, count_more: more }) {
+  if (railTag?.key !== key || railTag.count === count && railTag.count_more === more) return;
+  railTag.count = count;
+  railTag.count_more = more;
+  shell.tagChanged();
+}
+
+async function readOpenDossiers(args, current, tag) {
   const topicId = topic.id;
   const answer = checkedView(await registry.cleanup.list(options =>
-    api.view('topic_open_dossiers', { topic_id: topicId, ...args }, options)), bootstrap.instance_id);
+    api.view(tag ? 'topic_open_dossiers_by_tag' : 'topic_open_dossiers',
+      { topic_id: topicId, ...args, ...(tag ? { name: tag.name } : {}) }, options)), bootstrap.instance_id);
   if (!current()) return answer;
   validDossierCounts(answer, topicId);
+  if (tag && answer.key !== tag.key) throw Error('The open dossier tag could not be confirmed.');
   if (!Number.isSafeInteger(answer.commit_seq) || answer.commit_seq < 0 ||
       !dossierCursor(answer.next_cursor) || !Array.isArray(answer.items) || answer.items.length > args.limit ||
       answer.next_cursor !== null && !answer.items.length ||
@@ -5412,7 +5436,7 @@ async function initialize() {
   const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
-  railTag = TAG_FILTER_SWITCHES ? (shell.railTags(bootstrap)?.get(topic.id) ?? null) : null;
+  railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   const dossierPaging = views.dossierPaging = topic.kind === 'topic' ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -5433,6 +5457,7 @@ async function initialize() {
         openDossiers.dismissUndo();
         return true;
       }, failed });
+    openDossiers.setTag(railTag);
   }
   paintHeader(topic);
   operatorWriting($('topic-title').parentElement, {

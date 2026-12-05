@@ -396,6 +396,8 @@ export class DossierTagPanel {
   }
 }
 
+export const noTagMatches = tag => `Nothing here tagged “${tag.name}”`;
+
 export function tagPanelRows(host, rows) {
   for (const el of host?.querySelectorAll(':scope > .tag-switch, :scope > .tag-switch-more:not([hidden])') ?? []) {
     const key = el.dataset.tagKey === undefined ? 'tags:more' : 'tag:' + el.dataset.tagKey;

@@ -1630,16 +1630,21 @@ export class StackFeed {
           throw Error('Could not confirm unread counts for the trashed dossiers.');
         return answer.items;
       } : null,
-      read: this.archiveTopic && this.readNamed ? async cursor => {
+      read: this.archiveTopic && this.readNamed ? async (cursor, tag) => {
         const topicId = this.archiveTopic;
-        const page = checkedView(await this.readNamed('dossier_archive', {
-          topic_id: topicId, limit: 24, ...(cursor ? { cursor } : {}),
+        const page = checkedView(await this.readNamed(tag ? 'dossier_archive_by_tag' : 'dossier_archive', {
+          topic_id: topicId, limit: 24, ...(tag ? { name: tag.name } : {}), ...(cursor ? { cursor } : {}),
         }), this.instanceId);
-        if (page.topic_id !== topicId || !Array.isArray(page.items) || page.items.length > 24 ||
+        if (page.topic_id !== topicId || tag && page.key !== tag.key ||
+            !Array.isArray(page.items) || page.items.length > 24 ||
             page.next_cursor !== null && !Array.isArray(page.next_cursor) ||
             page.remaining !== null && (!Number.isSafeInteger(page.remaining) || page.remaining < 0))
           throw Error('Could not confirm the archived dossiers.');
         if (page.tag_folds !== undefined) confirmTagPage(page.tag_folds, { limit: 6 });
+        const count = page.tag_folds?.selected_count;
+        if (tag && !cursor && (count?.key !== tag.key || !Number.isSafeInteger(count?.count) ||
+            count.count < 0 || count.count > 100 || typeof count.count_more !== 'boolean'))
+          throw Error('Could not confirm the selected tag count.');
         return page;
       } : null,
       moveToTrash: (stack, title) => this.trashStack(stack, title),
