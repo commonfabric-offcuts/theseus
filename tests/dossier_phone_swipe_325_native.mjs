@@ -170,9 +170,12 @@ try {
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
     assert.equal(archives().length, 0, 'meeting the threshold waits for lift');
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
+    const wellAtRelease = await band(plain).boundingBox();
     const archive = outcome('stack.aside', unstarred.message_id);
     await pull.lift(80);
     await flight.waitFor();
+    assert.deepEqual(await flight.locator('.feed-dossier-swipe-band').boundingBox(), wellAtRelease,
+      'the well keeps its original footprint during the release flight');
     assert.equal((await archive).status, 'committed');
     assert.equal(archives().length, 1);
     assert.equal(archives()[0].args.clear_new, true);

@@ -1185,14 +1185,12 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 #messages:has(>[data-feed-dossier-swipe]){overflow-x:clip;overflow-clip-margin:4px}
 .reply-stack[data-feed-dossier-swipe] :is(.stack-head-card>.stack-head,.stack-toggle){translate:var(--feed-swipe-x) 0}
 .reply-stack[data-feed-dossier-swipe] .stack-head-card>.stack-head{background:var(--stack-folder)}
-.reply-stack>.feed-dossier-swipe-band{inset:auto;overflow:hidden;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;
-  box-shadow:inset 0 1px 4px color-mix(in srgb,var(--ink) 20%,transparent)}
-.dossier-swipe-band.feed-dossier-swipe-band{box-sizing:border-box;align-items:flex-start;
+.dossier-swipe-band.feed-dossier-swipe-band{inset:auto;overflow:hidden;border-radius:var(--stack-r-tab) var(--stack-r-tab) 0 0;
+  box-shadow:inset 0 1px 4px color-mix(in srgb,var(--ink) 20%,transparent);box-sizing:border-box;align-items:flex-start;
   padding:.55rem 0 .55rem 3px;gap:2px;font-size:.75rem;white-space:nowrap}
 .feed-dossier-swipe-band>svg{width:13px;flex:none}
 .feed-dossier-swipe-flight{position:fixed;inset:0;pointer-events:none;overflow:clip;z-index:25}
 .feed-dossier-swipe-flight>.reply-stack{position:absolute;margin:0;box-sizing:border-box}
-.feed-dossier-swipe-flight>.feed-dossier-swipe-band{border-radius:var(--stack-r-tab) var(--stack-r-tab) var(--stack-r) var(--stack-r)}
 
 .reply-stack > .dossier-cover:has(.dev-release-charts) {
   max-height: none;

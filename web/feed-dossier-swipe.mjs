@@ -72,8 +72,8 @@ export function feedDossierSwipe(section, kept, current) {
     layer.setAttribute('aria-hidden', 'true');
     const releasedLeft = rect.left + shift;
     Object.assign(ghost.style, { left: `${releasedLeft}px`, top: `${rect.top}px`, width: `${rect.width}px` });
-    Object.assign(background.style, { inset: 'auto', left: `${rect.left}px`, top: `${bandRect.top}px`,
-      width: `${rect.width}px`, height: `${rect.bottom - bandRect.top}px` });
+    Object.assign(background.style, { left: `${bandRect.left}px`, top: `${bandRect.top}px`,
+      width: `${bandRect.width}px`, height: `${bandRect.height}px` });
     const distance = Math.max(0, view.innerWidth - releasedLeft);
     const duration = Math.min(340, Math.max(220, distance / 1.1));
     clear();
