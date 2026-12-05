@@ -235,3 +235,127 @@ class ActionTrace {
     return row;
   }
 }
+
+const openingReadLimit = 96;
+const openingNow = () => performance.now();
+const openingFrame = callback => requestAnimationFrame(callback);
+
+function browserKind(agent) {
+  if (/Firefox|FxiOS/.test(agent)) return 'firefox';
+  if (/Edg|Chrome|CriOS|Chromium/.test(agent)) return 'chromium';
+  if (/Safari|WebKit/.test(agent)) return 'webkit';
+  return 'other';
+}
+
+function deviceKind(agent) {
+  if (/iPad|Tablet/.test(agent) || /Android/.test(agent) && !/Mobile/.test(agent)) return 'tablet';
+  return /Mobile|iPhone|Android/.test(agent) ? 'phone' : 'desktop';
+}
+
+function taskTime(start, end, Observer, later) {
+  const supported = Observer?.supportedEntryTypes ?? [];
+  const kind = supported.includes('long-animation-frame') ? 'long-animation-frame'
+    : supported.includes('longtask') ? 'longtask' : null;
+  const task = { source: kind, busy_ms: kind ? 0 : null, script_ms: null, layout_ms: null };
+  if (!kind) return Promise.resolve(task);
+  return new Promise(resolve => {
+    let observer;
+    const entries = [];
+    try {
+      observer = new Observer(list => entries.push(...list.getEntries()));
+      observer.observe({ type: kind, buffered: true });
+    } catch {
+      observer?.disconnect();
+      resolve({ ...task, source: null, busy_ms: null });
+      return;
+    }
+    later(() => {
+      entries.push(...(observer.takeRecords?.() ?? []));
+      observer.disconnect();
+      for (const entry of entries) {
+        const overlap = Math.min(end, entry.startTime + entry.duration) - Math.max(start, entry.startTime);
+        if (!(overlap > 0)) continue;
+        task.busy_ms += overlap;
+        if (Array.isArray(entry.scripts)) {
+          task.script_ms ??= 0;
+          task.layout_ms ??= 0;
+          for (const script of entry.scripts) {
+            const from = script.startTime;
+            const elapsed = Math.min(end, from + script.duration) - Math.max(start, from);
+            if (!(elapsed > 0)) continue;
+            const layout = Math.min(elapsed, script.forcedStyleAndLayoutDuration || 0);
+            task.script_ms += elapsed - layout;
+            task.layout_ms += layout;
+          }
+        }
+      }
+      resolve(task);
+    });
+  });
+}
+
+export class TopicOpeningTiming {
+  constructor(kind, { clock = openingNow, started = null, paint = openingFrame, later = callback => setTimeout(callback, 0),
+    perf = globalThis.performance, Observer = globalThis.PerformanceObserver, agent = globalThis.navigator?.userAgent ?? '' } = {}) {
+    Object.assign(this, { kind, clock, paint, later, perf, Observer, agent });
+    this.start = kind === 'cold' ? (perf?.getEntriesByType('navigation')[0]?.startTime ?? 0) : started ?? clock();
+    this.reads = [];
+    this.pending = 0;
+    this.dropped = 0;
+  }
+
+  read(view) {
+    if (this.finished) return;
+    if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
+    const row = { view, start_ms: this.clock() - this.start, end_ms: null };
+    this.reads.push(row);
+    this.pending++;
+    return () => {
+      row.end_ms = this.clock() - this.start;
+      if (--this.pending === 0) this.drained?.();
+    };
+  }
+
+  modulesRan(scriptUrl, at = this.clock()) {
+    this.scriptTime = at;
+    this.scriptUrl = scriptUrl;
+  }
+
+  cardsShown() {
+    this.firstCard ??= new Promise(resolve => this.paint(() => this.paint(() => resolve(this.clock()))));
+  }
+
+  burstAnswered() { this.burstTime ??= this.clock(); }
+
+  finish({ topicId, messageCount, build, send, current }) {
+    if (this.finished) return;
+    this.finished = true;
+    const ready = this.clock();
+    const publish = async () => {
+      if (!current()) return;
+      const firstCard = this.firstCard ? await this.firstCard : null;
+      if (!current()) return;
+      const end = Math.max(ready, firstCard ?? ready);
+      const elapsed = time => time == null ? null : Math.max(0, Math.min(end, time) - this.start);
+      const nav = this.kind === 'cold' ? this.perf?.getEntriesByType('navigation')[0] : null;
+      const script = this.scriptUrl ? this.perf?.getEntriesByName(this.scriptUrl, 'resource').at(-1) : null;
+      const drained = this.pending ? new Promise(resolve => {
+        const timer = setTimeout(resolve, 1500);
+        this.drained = () => { clearTimeout(timer); resolve(); };
+      }) : null;
+      const [tasks] = await Promise.all([taskTime(this.start, end, this.Observer, this.later), drained]);
+      if (!current()) return;
+      await send({
+        v: 1, kind: 'topic_open', opening: this.kind, id: crypto.randomUUID(), topic_id: topicId,
+        messages: messageCount, build, browser: browserKind(this.agent), device: deviceKind(this.agent),
+        started_ms: Math.round((this.perf?.timeOrigin ?? Date.now() - this.clock()) + this.start),
+        elapsed_ms: elapsed(end), document_ms: elapsed(nav?.responseEnd || null),
+        script_loaded_ms: script?.responseEnd >= this.start ? elapsed(script.responseEnd) : null,
+        script_ran_ms: elapsed(this.scriptTime), first_card_ms: elapsed(firstCard),
+        burst_ms: elapsed(this.burstTime), ready_ms: elapsed(ready),
+        reads: this.reads.map(row => ({ ...row })), dropped_reads: this.dropped, tasks,
+      });
+    };
+    this.later(() => { void publish().catch(() => {}); });
+  }
+}

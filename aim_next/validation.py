@@ -273,6 +273,7 @@ VIEWS = {
     "source_topics": {"message_id", "cursor", "limit"},
     "wakes": set(),
     "health": set(),
+    "topic_open_timings": {"workspace_id"},
     "health_light": set(),
     "releases": {"cursor", "limit", "order"},
     "conversation": {"workspace_id"},

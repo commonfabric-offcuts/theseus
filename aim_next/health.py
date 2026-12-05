@@ -723,7 +723,7 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True, *, exposure_only=False, read_through=None):
+    def _health_commit(self, db, now, always=True, *, content_unchanged=False, read_through=None):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -769,7 +769,7 @@ class Health:
         # stream retains it across exposures and coalesced frames. An older
         # writer without that stamp may have changed content at its commit.
         content = seq
-        if not posted and (exposure_only or read_through is not None):
+        if not posted and (content_unchanged or read_through is not None):
             content = previous.get("browser_content") if previous.get("seq") == seq - 1 else None
             if type(content) is not int or not 0 <= content < seq:
                 content = seq - 1

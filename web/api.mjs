@@ -411,7 +411,9 @@ export class Api {
     const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
     });
-    return read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
+    const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name);
+    const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
+    return ended ? answer.finally(ended) : answer;
   }
   acceptPeopleRead(answer, signal) {
     if (this.signedOut) throw signInNeeded();
