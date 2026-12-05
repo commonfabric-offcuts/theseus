@@ -2324,11 +2324,11 @@ function paintDossierSourceStatus() {
   }
 }
 // The page's reply stacks and what the person does to them, made with the first messages.
-async function readRecordCoverHistory(args) {
+async function readRecordCover(view, args) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
   if (!registry || !openDossierPage(paging, access)) return null;
   let answer, failure;
-  try { answer = await registry.cleanup.list(options => api.view('dossier_cover_revisions', args, options)); }
+  try { answer = await registry.cleanup.list(options => api.view(view, args, options)); }
   catch (error) { failure = error; }
   await pressHold.over();
   if (views !== sourceViews || !openDossierPage(paging, access)) return null;
@@ -2365,7 +2365,8 @@ function feedOf() {
     },
     archiveCount: () => views?.dossierPaging?.counts?.archived,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
-    readCoverRevisions: readRecordCoverHistory,
+    readCoverRevisions: args => readRecordCover('dossier_cover_revisions', args),
+    readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
       if (cursor) return () => run(() => loadDossierMembers(root, cursor));

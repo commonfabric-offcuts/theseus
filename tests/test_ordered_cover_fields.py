@@ -263,6 +263,38 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         for args in ({"limit": 0}, {"cursor": True}, {"cursor": 2**65}):
             self.assertEqual(self.history(**args)["error"]["code"], "INVALID_ARGUMENT")
 
+    def test_one_revision_returns_only_the_changed_words_at_that_revision(self):
+        private = self.post("Privately delivered", addressees=["agent-a"], whisper=True)
+        self.committed(self.write({"stands": "A private cover."}, root=private))
+        self.committed(self.write({"stands": "The trail is open.", "sections": {"what": "First table"},
+                                   "waiting": [{"text": "Approve the trail", "default": "Wait", "message_id": self.root}],
+                                   "payload": {"message_id": self.answer, "text": "Public result"}}))
+        self.committed(self.write({"stands": "The trail is closed.", "sections": {"what": "Second table"},
+                                   "waiting": [], "payload": None}, 1))
+        self.committed(self.write({"stands": "The trail reopened.",
+                                   "waiting": [{"text": "Approve the trail", "default": "Wait"}]}, 2))
+        self.committed(self.write({"waiting": [{"text": "Approve the trail", "default": "Continue"}]}, 3))
+        args = {"message_id": self.root, "revision": 2}
+        result = self.store.view("agent-b", "dossier_cover_revision", args)
+        self.assertEqual(result["revision"], 2)
+        self.assertEqual(result["fields"], [
+            {"field": "stands", "before": "The trail is open.", "after": "The trail is closed."},
+            {"field": "waiting", "before": "Approve the trail\n\nDefault: Wait", "after": None},
+            {"field": "payload", "before": "Public result", "after": None},
+            {"field": "section.what", "before": "First table", "after": "Second table"},
+        ])
+        self.assertNotIn(self.answer, json.dumps(result))
+        self.assertEqual(self.store.view("agent-b", "dossier_cover_revision", dict(args, revision=4))["fields"], [
+            {"field": "waiting", "before": "Approve the trail\n\nDefault: Wait",
+             "after": "Approve the trail\n\nDefault: Continue"},
+        ])
+        self.assertEqual(self.store.view("agent-b", "dossier_cover_revision",
+                                         {"message_id": private, "revision": 1})["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.store.view("owner", "dossier_cover_revision",
+                                         dict(args, message_id=self.answer))["error"]["code"], "STACK_CHANGED")
+        self.assertEqual(self.store.view("owner", "dossier_cover_revision",
+                                         dict(args, revision=9))["error"]["code"], "COVER_REVISION_NOT_FOUND")
+
     def test_note_validation_and_fence_leave_previous_revision_untouched(self):
         self.rejected(self.write({"note": "A note without any cover yet"}), "INVALID_ARGUMENT")
         self.committed(self.write({"stands": "Checks started"}))

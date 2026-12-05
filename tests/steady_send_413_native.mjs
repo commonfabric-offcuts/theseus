@@ -104,12 +104,14 @@ async function seedCoverRevisions(topic) {
   const write = (key, args) => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
     message_id: setup.root, operation_id: topic + '-' + key, args });
   const initial = await write('revisions-initial', { nature: 'Tracking', stands: 'The trail route is ready for review.',
+    sections: { what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Signs | Draft |' },
     note: 'Field team marked the last junction.' });
   const interleaved = await message(topic, 'between-cover-changes', { sender: trailLead, join: true,
     reply_to: setup.root, read: true, reply_without_quote: 'Fixture reply.',
     body: 'The revised route goes past the footbridge.\n\n' +
       'We checked the trail and wrote down the marker at each junction.\n\n'.repeat(18) });
-  const revised = await write('revisions-section', { sections: { when: 'Saturday morning' },
+  const revised = await write('revisions-section', { sections: { when: 'Saturday morning',
+    what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Signs | Printed |\n| Checklist | Added |' },
     note: 'The field team chose Saturday.' });
   return { ...setup, interleaved, initial, revised, write };
 }
@@ -340,6 +342,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
   const reading = card(page, interleaved.message_id), width = page.viewportSize().width;
   const press = locator => width === 390 ? locator.tap() : locator.click();
   const historyReads = () => viewReads.filter(read => read.name === 'dossier_cover_revisions');
+  const detailReads = () => viewReads.filter(read => read.name === 'dossier_cover_revision');
   const gate = deferred(), requested = deferred(), staleGate = deferred(), staleReady = deferred();
   let delay = true, capHistory = false, delayStale = false;
   await page.route('**/api/view', async route => {
@@ -396,6 +399,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
       ['Field team marked the last junction.', 'The field team chose Saturday.']);
     assert.match(await revisionLines.last().textContent(), /When/);
     assert.deepEqual(historyReads().map(read => read.args), [{ message_id: root }]);
+    assert.equal(detailReads().length, 0, 'opening the Record only reads the revision list');
 
     const live = await message(topic, 'cover-history-live-reply', { reply_to: root,
       reply_without_quote: 'Fixture reply.', body: 'The new route notes arrived.' });
@@ -404,6 +408,36 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     const afterArrival = await box(reading);
     exact(afterHistory.top, afterArrival.top, 'a reply arriving after cover history preserves reading position');
     assert.equal(historyReads().length, 1);
+
+    const change = revisionLines.last();
+    const summary = change.getByRole('button');
+    if (width === 390) await press(summary);
+    else await summary.press('Enter');
+    assert.equal(await summary.getAttribute('aria-expanded'), 'true');
+    const detail = change.locator('.stack-cover-revision-detail');
+    await detail.getByText('Saturday morning').waitFor();
+    assert.deepEqual(detailReads().map(read => read.args), [{ message_id: root, revision: revised.cover_revision }]);
+    assert.deepEqual(await detail.locator('del tbody > tr').allTextContents(), ['SignsDraft']);
+    assert.equal(await detail.getByText('Draft', { exact: true }).evaluate(node =>
+      getComputedStyle(node).textDecorationLine), 'line-through');
+    assert.deepEqual(await detail.locator('.stack-cover-change-current tbody > tr').allTextContents(),
+      ['SignsPrinted', 'ChecklistAdded']);
+    assert.equal(await detail.locator('thead').count(), 2);
+    if (previewDir) {
+      const engine = page.context().browser().browserType().name();
+      for (const theme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await change.screenshot({ path: join(previewDir, `revision-detail-${engine}-${width}-${theme}.png`),
+          animations: 'disabled' });
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
+    await press(summary);
+    await detail.waitFor({ state: 'hidden' });
+    await press(summary);
+    await detail.getByText('Saturday morning').waitFor();
+    assert.equal(detailReads().length, 1, 'reopening retains the fetched detail for this Record visit');
+    await press(summary);
 
     await write('revisions-correction', { note: 'Corrected the junction label.' });
     await press(control);

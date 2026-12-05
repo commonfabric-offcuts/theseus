@@ -477,8 +477,18 @@
 .stack-record-preview[data-color=agent] .folded-author::before{
   background:color-mix(in srgb,var(--agent-tag) 50%,var(--ink))
 }
-.stack-cover-revision{display:flex;flex-wrap:nowrap;align-items:baseline;gap:.2rem .45rem;padding:.3rem .55rem;
+:is(.stack-cover-revision:not(:has(>.stack-cover-revision-summary)),.stack-cover-revision-summary){display:flex;flex-wrap:nowrap;align-items:baseline;gap:.2rem .45rem;padding:.3rem .55rem;
   color:var(--muted);font-size:.86rem;min-width:0}
+.stack-cover-revision-summary{cursor:pointer;border:0;background:transparent;border-radius:.25rem;width:100%;text-align:start;font-family:inherit}
+.stack-cover-revision-summary:hover,.stack-cover-revision-summary[aria-expanded=true]{background:var(--row-hover)}
+.stack-cover-revision-summary:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.stack-cover-revision-detail{padding:.3rem .55rem .55rem 1.3rem;color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.stack-cover-change + .stack-cover-change{margin-block-start:.45rem}
+.stack-cover-change h4{margin:0 0 .12rem;font-size:.85rem;font-variant:small-caps;color:var(--muted)}
+.stack-cover-change del,.stack-cover-change-current{display:block}
+.stack-cover-change del tbody .md-cell{text-decoration:line-through}
+.stack-cover-change-current{color:var(--ink)}
+.stack-cover-change :is(del,.stack-cover-change-current)>p{margin:.1rem 0}
 .stack-cover-revision-mark{flex:none;color:var(--warn);font-size:.72em}
 .stack-cover-revision-copy{display:flex;align-items:baseline;gap:.45rem;flex:1;min-width:0}
 .stack-cover-revision-label,.stack-cover-revision-note{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
