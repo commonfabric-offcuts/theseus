@@ -5983,6 +5983,12 @@ async function initialize() {
   window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing.close(); });
   const linkedFeed = openingPeopleLink ? $('messages') : null;
   const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
+  const finishLinkedOpening = () => {
+    if (!linkedFeed) return;
+    delete linkedFeed.dataset.openingLink;
+    linkedNotice.hidden = true;
+    noteRead();
+  };
   if (linkedFeed) {
     linkedFeed.dataset.openingLink = 'true';
     linkedNotice.hidden = false;
@@ -6079,7 +6085,10 @@ async function initialize() {
   // The older pages begin only after that baseline, as on a card already shown.
   finishWritingArrival = () => {
     finishWritingArrival = null;
-    writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: () => !retired && landingSerial === arrivalNavigation });
+    // Recovery can finish after the outline has already landed another choice.
+    const still = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
+    if (!still()) { finishLinkedOpening(); return; }
+    writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: still });
     if (atUnread) run(() => firstReading.then(landOnUnread));
     if (anchored && anchoredLand) {
       run(async () => {
@@ -6097,13 +6106,7 @@ async function initialize() {
           // A reload before the Reader opens must still have the full link.
           if (shown && openingPeopleLink && !retired) shell.rename(route, location.hash);
           if (!retired && notebookReturning()) notebookSheetOf().resume();
-        } finally {
-          if (openingPeopleLink) {
-            delete linkedFeed.dataset.openingLink;
-            linkedNotice.hidden = true;
-            noteRead();
-          }
-        }
+        } finally { finishLinkedOpening(); }
       });
     } else if (!pageAnchor && notebookReturning()) {
       // Back from a reply stack in another topic, by the way back its Reader showed.

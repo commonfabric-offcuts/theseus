@@ -276,6 +276,52 @@ try {
     report.editorRefusal = true;
     await refused.close();
 
+    const retryTopic = 'retry-dossiers';
+    const [retrySeed] = await control({ method: 'navigation_topics', topics: [
+      { id: retryTopic, title: 'Dossiers before composer retry' },
+    ] });
+    assert.equal(retrySeed.status, 'committed');
+    const retryRoot = retrySeed.result.message_id;
+    const alternate = await control({ method: 'agent_message', sender: actor, source: 'topic', topic_id: retryTopic,
+      operation_id: 'early-dossiers-newer-destination', divergence_reason: 'A separate dossier for the outline landing.',
+      body: 'A newer choice in the same topic.', read: true });
+    assert.equal(alternate.status, 'committed');
+    const alternateRoot = alternate.result.message_id;
+    const starred = await control({ method: 'stack_act', kind: 'message.star', sender: actor, topic_id: retryTopic,
+      operation_id: 'early-dossiers-star-destination', message_id: alternateRoot, args: { starred: true } });
+    assert.equal(starred.status, 'committed');
+    const retry = await context.newPage();
+    const retryTraffic = record(retry);
+    await retry.addInitScript(() => {
+      const open = IDBFactory.prototype.open;
+      let refusedJournal = false;
+      IDBFactory.prototype.open = function (name, ...args) {
+        if (!refusedJournal && name === 'aim-next-pending') {
+          refusedJournal = true;
+          throw Error('The first startup journal was refused.');
+        }
+        return open.call(this, name, ...args);
+      };
+    });
+    await retry.goto(topicUrl(retryTopic) + '&message=' + retryRoot + '&land=dossier');
+    await retry.locator('body[data-ready=true] #messages[inert]').waitFor();
+    const openTopics = retry.locator('#outline button.ol-disclosure[aria-controls="ol-topics-w1"]');
+    if (await openTopics.getAttribute('aria-expanded') !== 'true') await openTopics.click();
+    const isDossierRead = id => read => read.name === 'topic_messages' && read.args.dossier_id === id;
+    const selection = retry.waitForResponse(response => new URL(response.url()).pathname === '/api/view' &&
+      isDossierRead(alternateRoot)(response.request().postDataJSON()));
+    await retry.locator(`#outline a[data-dossier-id="${alternateRoot}"]`).click();
+    await (await selection).finished();
+    await retry.locator('#new-message').click();
+    await retry.locator('#inline-retry').click();
+    await retry.locator('#messages:not([inert]):not([aria-busy])').waitFor();
+    assert.equal(retryTraffic.reads.filter(isDossierRead(retryRoot)).length, 0,
+      'composer recovery does not replay the superseded dossier landing');
+    assert.equal(retryTraffic.reads.filter(isDossierRead(alternateRoot)).length, 1);
+    assert.deepEqual(retryTraffic.errors, []);
+    report.routes.push('refused journal, newer outline landing, composer retry');
+    await retry.close();
+
     const privateWords = 'A dossier in a topic the reader leaves.';
     const shared = await control({ method: 'agent_topic', operation_id: 'early-dossiers-access',
       title: 'A shared topic', body: privateWords });
