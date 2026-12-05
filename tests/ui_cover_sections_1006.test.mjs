@@ -151,6 +151,8 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
           const originalRows = reference.at(-1).querySelector('tbody').children;
           assert.deepEqual(rowBounds(strip.children.slice(0, -1)), rowBounds(originalRows));
           assert.equal(strip.children.at(-1).querySelector('.cover-words').text, example.shape.last_box);
+          assert.equal(strip.children.at(-1).querySelector('.cover-slot-label').text, 'Waiting on you');
+          assert.equal(strip.children.at(-1).querySelector('.topic-state'), null);
           assert.equal(sheet.querySelector('.cover-structured-section').open, true);
         }
       }

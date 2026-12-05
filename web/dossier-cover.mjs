@@ -231,11 +231,11 @@ function waitLink(doc, words, wait, context) {
     : element(doc, 'span', '', words);
 }
 
-function waitsLabel(doc, owner, wait, context) {
+function waitsLabel(doc, owner, wait, context, inStrip = false) {
   const mine = owner === context.viewer;
-  const words = mine ? 'Waits on you' : `Waits on ${context.nameOf(owner)}`;
+  const words = mine ? (inStrip ? 'Waiting on you' : 'Waits on you') : `Waits on ${context.nameOf(owner)}`;
   const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
-  label.className = mine ? 'topic-state mine asks-you' : 'topic-state';
+  label.className = inStrip ? 'cover-slot-label' : (mine ? 'topic-state mine asks-you' : 'topic-state');
   return label;
 }
 
@@ -520,11 +520,12 @@ export function coverSheet(doc, cover, context, previous = null) {
   const strip = sheet.querySelector('.cover-slot-strip');
   const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;
   for (const [visibleIndex, wait] of waits.entries()) {
+    const inStrip = visibleIndex === boxWait;
     const index = cover.quote_wait_indices?.[visibleIndex] ?? visibleIndex;
     const row = line('cover-wait', quote ? [wait, cover.owner, index] : [wait, cover.owner]);
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
-    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
+    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx, inStrip), ' ', quotable(words, `wait.${index}`, wait.text));
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
@@ -545,7 +546,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       if (message) row.append(answerInConversation(doc, ctx.topicId, message));
     }
-    if (visibleIndex === boxWait) {
+    if (inStrip) {
       const box = element(doc, 'li', 'cover-slot-box cover-slot-wait');
       box.append(row);
       strip.append(box);
