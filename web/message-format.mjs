@@ -694,15 +694,6 @@ export function inlineNodes(input, options = {}) {
   return line.draw(line.items, 0, m.text.length);
 }
 
-// The cover can show a link label within the selectable sentence and put
-// the navigation control on the next line. The label keeps its source range.
-export function moveLinkLabel(link, label) {
-  label.append(...link.childNodes);
-  const span = SOURCE.get(link);
-  if (span) placed(label, span);
-  return label;
-}
-
 // Literal fields keep every character outside explicit authored links. Reuse
 // the same bracket/code/escape reader, without enabling unrelated formatting.
 export function literalLinkNodes(input, options = {}) {

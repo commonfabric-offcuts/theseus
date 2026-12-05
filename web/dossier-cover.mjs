@@ -16,7 +16,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, moveLinkLabel, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverSectionNodes, coverDisclosure, coverShapeNodes } from './cover-sections.mjs';
@@ -567,7 +567,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const link = links.length === 1 ? links[0] : null;
     if (link) {
       const linkText = link.textContent;
-      const label = moveLinkLabel(link, element(doc, 'span'));
+      const label = inheritSourceSpan(element(doc, 'span'), link);
+      label.append(...link.childNodes);
       link.parentNode.insertBefore(label, link);
       link.remove();
       link.classList.add('ask-choice-chip', 'cover-wait-link');
