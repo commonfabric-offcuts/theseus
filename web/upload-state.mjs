@@ -41,6 +41,8 @@ export function readableUploads(snapshot) {
 }
 export function imageBarrier(editor) {
   if (editor.context.kind === 'note') return null;
+  if (editor.openingRecovery === 'checking') return 'Checking saved versions before sending.';
+  if (editor.openingRecovery === 'retry') return 'Saved versions could not be checked. Retry before sending.';
   if (editor.imageStorageError) return 'The image change is not saved on this device. Retry before sending.';
   if (editor.adopting || editor.imageReservation || editor.imageBusy) return 'Finish or cancel the image action before sending.';
   if (editor.uploadOpaque) return 'The saved image state needs review.';
