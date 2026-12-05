@@ -102,6 +102,10 @@ export class OpenDossiers {
     this.popup.addEventListener('cancel', cancel);
     this.onPointer = event => {
       this.finishWheel();
+      if (event.isTrusted && event.pointerType === 'mouse') {
+        const { clientX, clientY } = event;
+        this.mousePosition = { clientX, clientY };
+      }
       if (!this.popup.open || this.button.contains(event.target)) return;
       if (!this.popup.contains(event.target) || event.target === this.popup && this.media.matches) this.close(false);
     };
@@ -121,14 +125,30 @@ export class OpenDossiers {
     this.onEscape = event => {
       if (this.popup.open && !event.defaultPrevented && !event.isComposing && event.key === 'Escape') cancel(event);
     };
-    this.onPointerMove = ({ pointerId, pointerType, clientX, clientY, movementX, movementY }) => {
+    this.onPointerMove = event => {
+      const { pointerId, pointerType, clientX, clientY, movementX, movementY } = event;
       const previous = this.pointerPosition;
-      this.pointerPosition = { pointerId, clientX, clientY };
+      this.pointerPosition = { pointerId, clientX, clientY, trusted: event.isTrusted };
       const samePointer = previous && (previous.pointerId === pointerId ||
         (previous.pointerId === undefined && pointerType === 'mouse'));
       // Some browsers report zero movement for real position changes.
-      if (movementX || movementY || (samePointer &&
-          (previous.clientX !== clientX || previous.clientY !== clientY))) this.finishWheel();
+      const changedPoint = samePointer && (previous.clientX !== clientX || previous.clientY !== clientY);
+      const moved = movementX || movementY;
+      let motion = moved || previous?.trusted && changedPoint;
+      if (event.isTrusted && pointerType === 'mouse') {
+        const mouse = this.mousePosition;
+        this.mousePosition = { clientX, clientY };
+        // WebKit can also send a zero-delta move when scrolling changes the hit target.
+        motion = moved || (mouse ? mouse.clientX !== clientX || mouse.clientY !== clientY
+          : !this.pointerRetargetedByScroll);
+      }
+      this.pointerMovement = event.isTrusted && motion ? event : null;
+      if (moved || changedPoint) this.finishWheel();
+    };
+    this.onScroll = ({ target }) => {
+      const box = this.rail?.list.box;
+      if (!this.mousePosition && box && target.contains?.(box) && box.matches(':hover'))
+        this.pointerRetargetedByScroll = true;
     };
     this.onVisibility = () => {
       if (doc.visibilityState === 'visible') this.shown();
@@ -147,6 +167,7 @@ export class OpenDossiers {
     doc.addEventListener('keydown', this.onEscape);
     win.addEventListener('keydown', this.onBackspace);
     doc.addEventListener('pointermove', this.onPointerMove, true);
+    doc.addEventListener('scroll', this.onScroll, true);
     doc.addEventListener('focusin', this.onFocus, true);
     doc.addEventListener('visibilitychange', this.onVisibility);
     win.addEventListener('resize', this.onResize);
@@ -497,7 +518,9 @@ export class OpenDossiers {
       }, across => across < 0, { release: true });
       // A trackpad wheel can arrive before the first pointermove in this page.
       if (event.isTrusted && event.defaultPrevented)
-        this.pointerPosition = { clientX: event.clientX, clientY: event.clientY };
+        this.pointerPosition = { clientX: event.clientX, clientY: event.clientY, trusted: true };
+      if (event.isTrusted && !this.mousePosition)
+        this.mousePosition = { clientX: event.clientX, clientY: event.clientY };
     }, { passive: false });
 
     const cancelSwipe = touchSwipe(box, target => this.swipeArchive(target), across => across > 0, { suppressShortClick: true });
@@ -771,6 +794,7 @@ export class OpenDossiers {
     this.doc.removeEventListener('keydown', this.onEscape);
     this.win.removeEventListener('keydown', this.onBackspace);
     this.doc.removeEventListener('pointermove', this.onPointerMove, true);
+    this.doc.removeEventListener('scroll', this.onScroll, true);
     this.doc.removeEventListener('focusin', this.onFocus, true);
     this.doc.removeEventListener('visibilitychange', this.onVisibility);
     this.win.removeEventListener('resize', this.onResize);

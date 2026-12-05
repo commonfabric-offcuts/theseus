@@ -452,8 +452,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   hears what happened.
 - **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
   or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
-  focused row or its selected set. ⌘Z undoes the last action, including
-  Archive, Trash or a move. After clicking or tapping a row in the right
+  focused row or its selected set. Hold ⇧ and move over rows to select from
+  the last row you clicked. The range starts at the first row you point at
+  if you have yet to click a row. ⌘Z undoes the last action, including Archive,
+  Trash or a move. After clicking or tapping a row in the right
   rail’s Open dossiers section, press ⇧↓ on its feed title to select that
   row and the next.
 - **Put a dossier aside.** On a laptop, swipe right with two fingers on
