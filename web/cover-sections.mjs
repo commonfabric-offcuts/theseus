@@ -60,6 +60,45 @@ export function coverDisclosure(heading, { doc, viewer, topicId, rootId, section
   return { section, summary, body };
 }
 
+export function coverShape(blocks) {
+  if (blocks.length !== 1) return null;
+  const [block] = blocks;
+  if (block.kind === 'list' && block.items.length && block.items.every(item => item.task)) {
+    const done = block.items.filter(item => item.task === 'done').length;
+    return { kind: 'checks', progress: `${done} of ${block.items.length}` };
+  }
+  if (block.kind === 'table') {
+    const headers = block.head.cells.map(cell => cell.text.trim().toLowerCase());
+    const step = headers.indexOf('step'), state = headers.indexOf('state');
+    if (step < 0 || state < 0 || !block.rows.length) return null;
+    const current = block.rows.findIndex(row => row.cells[state]?.text.trim().toLowerCase() === 'now');
+    return { kind: 'track', step, current };
+  }
+  return null;
+}
+
+// Decorate the formatter's own list and table. Their words, links and source
+// positions remain available to selection and copy.
+export function drawCoverShape(doc, summary, node, shape) {
+  if (!shape) return;
+  node.dataset.coverShape = shape.kind;
+  if (shape.kind === 'checks') {
+    const count = doc.createElement('span');
+    count.className = 'cover-check-progress';
+    count.textContent = shape.progress;
+    count.setAttribute('aria-label', `${shape.progress} checks complete`);
+    summary.append(count);
+    return;
+  }
+  const rows = node.querySelector('tbody').children;
+  for (const [index, row] of Array.from(rows).entries()) {
+    const label = row.children[shape.step];
+    if (!label) continue;
+    label.dataset.coverStep = '';
+    if (index === shape.current) row.setAttribute('aria-current', 'step');
+  }
+}
+
 // Group the existing painter's nodes, keeping their source maps/links/marks.
 // A heading owns through the next heading of the same or higher level (14897).
 export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
@@ -84,7 +123,11 @@ export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
     const name = JSON.stringify([heading.level, source]);
     const occurrence = occurrences.get(name) ?? 0; occurrences.set(name, occurrence + 1);
     const sectionId = JSON.stringify([name, occurrence]);
-    const { section, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
+    const { section, summary, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
+    const nextHeading = blocks[index + 2];
+    if (blocks[index + 1] && (!nextHeading || (nextHeading.kind === 'heading' && nextHeading.level <= heading.level))) {
+      drawCoverShape(doc, summary, nodes[index + 1], coverShape([blocks[index + 1]]));
+    }
     append(section); parents.push({ level: heading.level, body });
   }
   return output;

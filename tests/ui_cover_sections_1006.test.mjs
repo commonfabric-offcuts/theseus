@@ -130,6 +130,19 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
         : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
       assert.deepEqual(rendered.map(tree), formatNodes(markdown, { doc }).map(tree));
+      if (shape === 'checks' || shape === 'track') {
+        const blocksWithShape = rendered.filter(node => node.dataset.coverShape);
+        assert.deepEqual(blocksWithShape.map(node => node.dataset.coverShape), example.shape ? [shape] : []);
+        if (example.shape && shape === 'checks') {
+          assert.equal(sheet.querySelector('.cover-check-progress').textContent, example.shape.progress);
+        }
+        if (example.shape && shape === 'track') {
+          const rows = blocksWithShape[0].querySelectorAll('tr').slice(1);
+          const current = rows.filter(row => row.getAttribute('aria-current') === 'step');
+          const labels = current.map(row => row.children.find(cell => 'coverStep' in cell.dataset).text);
+          assert.deepEqual(labels, [example.shape.current]);
+        }
+      }
       if (openWait) assert.equal(sheet.querySelector('.cover-wait').querySelector('.cover-words').text, openWait.text);
     });
   }

@@ -757,6 +757,32 @@
 #messages .reply-stack .message-card:is([data-folded=true],[data-earlier=true]):has(>.dossier-source-status:not(.sr-only)){height:auto;flex-direction:column;align-items:stretch;padding-block:.5rem}
 .message-card:is([data-folded=true],[data-earlier=true])>.dossier-source-status{display:block!important}
 
+.cover-check-progress {
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--muted);
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.cover-structured-section:not([open]) > summary > .cover-check-progress { display: none; }
+.dossier-cover [data-cover-shape=checks] .md-task {
+  padding: .3rem .2rem;
+  border-block-end: 1px solid var(--line);
+}
+.dossier-cover [data-cover-shape=checks] .md-done .md-marker { color: var(--accent); }
+.dossier-cover [data-cover-shape=track] [data-cover-step] {
+  padding-inline-start: .8rem;
+  border-inline-start: 2px solid var(--line);
+}
+.dossier-cover [data-cover-shape=track] [aria-current=step] {
+  background: var(--soft);
+  font-weight: 650;
+}
+.dossier-cover [data-cover-shape=track] [aria-current=step] [data-cover-step] {
+  border-inline-start-color: var(--accent);
+}
+
 /* Direct answers remain real keyboard/touch buttons in covers and singleton pills. */
 .cover-answers { display:inline-flex; align-items:center; flex-wrap:wrap; gap:.35rem; }
 .cover-answer { font:inherit; color:inherit; background:transparent; border:1px solid currentColor; border-radius:.45rem; padding:.4rem .6rem; min-height:44px; cursor:pointer; }

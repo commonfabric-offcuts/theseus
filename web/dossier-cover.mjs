@@ -19,7 +19,7 @@ import { timeNode } from './times.mjs';
 import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
-import { coverSectionNodes, coverDisclosure } from './cover-sections.mjs';
+import { coverSectionNodes, coverDisclosure, coverShape, drawCoverShape } from './cover-sections.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -493,7 +493,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       peekQuotes.set(words, span);
     }
     summary.append(preview);
-    body.append(...formatNodes(text, { doc }));
+    const nodes = formatNodes(text, { doc });
+    drawCoverShape(doc, summary, nodes[0], coverShape(blocks));
+    body.append(...nodes);
     quotable(body, `section.${key}`, text);
     line('cover-field', [key, text]).append(section);
   }
