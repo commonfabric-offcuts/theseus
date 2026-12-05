@@ -558,7 +558,10 @@ export function coverSheet(doc, cover, context, previous = null) {
     else { placeholder.append(items.section); items.row = placeholder; }
   }
   const waits = cover.waiting ?? [];
-  const newest = ctx.viewer && !ctx.readOnly && waits.findLast(wait => wait.actor_id === ctx.viewer && wait.ask_id);
+  const asks = ctx.viewer && !ctx.readOnly ? waits.filter(wait => wait.actor_id === ctx.viewer && wait.ask_id) : [];
+  // Reopening a wait appends it to the cover without changing when its Ask was sent.
+  const newest = asks.length <= 1 ? asks[0] : asks.every(wait => Number.isSafeInteger(wait.ask_seq)) &&
+    asks.reduce((latest, wait) => wait.ask_seq > latest.ask_seq ? wait : latest);
   const rowChoices = newest && { wait: newest, topicId: ctx.topicId };
   const strip = sheet.querySelector('.cover-slot-strip');
   const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;

@@ -359,7 +359,9 @@ clears unsent picks.
 the newest linked Ask using the ordinary reply composer. If a reply is
 already saved, it stays in the composer. An unconfirmed send uses the
 composer's pending reply and **Check confirmation**. The controls reuse
-the cover's existing waiting entries. On cover write, the CLI echoes the
+the cover's existing waiting entries. The reader's visible Asks carry their
+original message sequence from the existing visibility read. Reopening a
+wait does not move the Ask ahead of a newer one. On cover write, the CLI echoes the
 number of selectable rows when the actor has the linked Ask.
 
 ## Light on cover words

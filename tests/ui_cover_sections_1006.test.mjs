@@ -373,7 +373,7 @@ test('linked item stages update in place and retain the authored source', () => 
 });
 
 const rowChoiceWait = {
-  actor_id: context.viewer, ask_id: 'newest-ask', revision: 1,
+  actor_id: context.viewer, ask_id: 'newest-ask', ask_seq: 20, revision: 1,
   text: 'Choose what to do with the trail work.', options: [], default: null,
 };
 
@@ -412,8 +412,8 @@ test('cover choices keep the current selection and use the newest Ask once per c
   try {
     const { doc, paint } = fixture();
     const section = { key: 'what', text: rowChoiceFixtures[0].markdown.join('\n') };
-    const older = { ...rowChoiceWait, ask_id: 'older-ask' };
-    const open = { ...cover, sections: [section], waiting: [older, rowChoiceWait] };
+    const older = { ...rowChoiceWait, ask_id: 'older-ask', ask_seq: 10 };
+    const open = { ...cover, sections: [section], waiting: [rowChoiceWait, older] };
     const sheet = paint('', context, open);
     const [first, third] = sheet.querySelectorAll('.cover-row-choice-group');
     const table = sheet.querySelector('.cover-row-choice-table');
@@ -434,7 +434,7 @@ test('cover choices keep the current selection and use the newest Ask once per c
     assert.equal(calls[0][0].wait.ask_id, rowChoiceWait.ask_id);
     assert.equal(calls[0][1], 'Move row 1, Keep row 3.');
     assert.equal(calls[0][3](), true);
-    const recent = { ...rowChoiceWait, ask_id: 'later-ask' };
+    const recent = { ...rowChoiceWait, ask_id: 'later-ask', ask_seq: 30 };
     assert.equal(coverSheet(doc, { ...open, waiting: [recent] }, context, sheet), sheet);
     assert.equal(calls[0][3](), false);
     finish();
