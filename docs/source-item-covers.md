@@ -57,7 +57,10 @@ as the cover, including when access or dossier membership changes. Cover writes
 and source transitions update it in their own transaction without recording
 a cover act for a derived change. The existing count views and refresh keys
 carry the result. The first release recorded by this runtime also updates
-already-indexed covers without replaying message history.
+already-indexed covers without replaying message history. That backfill sends
+the existing reader-scoped refresh once per owner and topic with a changed
+waiting count, including topics outside the new release’s source dossiers.
+A refresh already sent by that release covers the same owner and topic.
 
 Native previews and checks use isolated synthetic data.
 

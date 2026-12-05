@@ -162,12 +162,37 @@ class Covers:
             for root, candidates in requested.items():
                 self._index_met_owner(db, root, owner, candidates, relations=sources.get(root, []))
 
-    def _initialize_met_wait_counts(self, db):
-        # The ordinary release record provides one transactional rollout point
-        # for old covers, with no schema step and no request-time backfill.
-        if db.execute("SELECT 1 FROM metadata WHERE key=?", (_MET_COUNTS_READY,)).fetchone() is None:
-            self._refresh_cover_wait_roots(db)
-            db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
+    def _met_wait_backfill_fence(self, db):
+        # On the first release, keep the existing change boundary so backfill
+        # can reuse a refresh already sent by the item transitions.
+        row = db.execute("SELECT coalesce((SELECT max(seq) FROM changes),0) "
+                         "WHERE NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)", (_MET_COUNTS_READY,)).fetchone()
+        return row[0] if row else None
+
+    def _initialize_met_wait_counts(self, db, release_fence):
+        # The ordinary release record provides a transactional rollout point
+        # for old covers, without a schema step or request-time backfill.
+        topics_by_owner = {}
+        for row in db.execute("SELECT DISTINCT w.owner_id,c.topic_id FROM cover_waiting c "
+                              "JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
+                              "WHERE t.archived=0 ORDER BY w.owner_id,c.topic_id"):
+            topics_by_owner.setdefault(row["owner_id"], []).append(row["topic_id"])
+        before = {owner: self._cover_wait_counts(db, owner, topics=topics)
+                  for owner, topics in topics_by_owner.items()}
+        self._refresh_cover_wait_roots(db)
+        # Use the rendered count so an open Ask or dormant cover does not
+        # produce a refresh when only its stored met entry changes.
+        for owner, topics in topics_by_owner.items():
+            after = self._cover_wait_counts(db, owner, topics=topics)
+            for topic in topics:
+                if before[owner].get(topic, 0) == after.get(topic, 0):
+                    continue
+                announced = db.execute("SELECT 1 FROM changes INDEXED BY source_cover_changes "
+                                       "WHERE scope_kind='actor' AND scope_id=? AND resource_kind='source_cover' "
+                                       "AND resource_id=? AND seq>? LIMIT 1", (owner, topic, release_fence)).fetchone()
+                if announced is None:
+                    self._change(db, "actor", owner, "source_cover", topic, 1)
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
     def _cover_wait_counts(self, db, actor, workspace_id=None, topics=None):
         """Only current candidates of one listed outcome or a bounded topic page, never act history.

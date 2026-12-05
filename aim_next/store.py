@@ -322,8 +322,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         def write(db):
             found["release"], written = write_release(db, record, _now_ms())
             if written:
+                backfill_fence = self._met_wait_backfill_fence(db)
                 self._ship_release(db, found["release"])
-                self._initialize_met_wait_counts(db)
+                if backfill_fence is not None:
+                    self._initialize_met_wait_counts(db, backfill_fence)
                 self._clock_record_release(db, found["release"])
             return written
         written = self._operator_write(write, "recorded", "release record")
