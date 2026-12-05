@@ -118,11 +118,11 @@ def _list_continuation(line):
 def _sections(field, text):
     """Keep source line numbers and mask literal blocks while scanning headings."""
     label, lines, tables = field, [], []
-    fence, box, table_end = None, False, 0
+    fence, box, block_end = None, False, 0
     in_list = False
     source = text.split("\n")
     for number, line in enumerate(source, 1):
-        if number <= table_end:
+        if number <= block_end:
             continue
         if fence:
             if _fence_end(line, fence) >= 0:
@@ -154,14 +154,20 @@ def _sections(field, text):
             lines.append(line)
             continue
         table = _table_at(source, number - 1)
-        if table is None:
-            lines.append(line)
-            in_list = bool(item and not _RULE.fullmatch(line)) or (in_list and _list_continuation(line))
-        else:
+        if table is not None:
             in_list = False
             # A table owns its rows before they can become headings or fences.
-            table_end, header, rows = table
+            block_end, header, rows = table
             tables.append((header, rows))
+        elif _QUOTE.match(line):
+            in_list = False
+            block_end = number
+            while block_end < len(source) and _QUOTE.match(source[block_end]):
+                block_end += 1
+            lines.append(None)
+        else:
+            lines.append(line)
+            in_list = bool(item and not _RULE.fullmatch(line)) or (in_list and _list_continuation(line))
     yield label, lines, tables
 
 

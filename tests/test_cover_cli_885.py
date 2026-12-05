@@ -125,3 +125,6 @@ class CoverCLI885Case(ReaderCase):
                         self.assertNotIn("warning: no next step", output)
                     else:
                         self.assertEqual(summaries, [])
+                    if "warnings" in example:
+                        warnings = [line.strip() for line in output.splitlines() if line.startswith("  warning:")]
+                        self.assertEqual(warnings, example["warnings"])
