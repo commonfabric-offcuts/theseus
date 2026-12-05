@@ -239,6 +239,7 @@ try {
           await sendQuote(passage, `Plot ${index + 1} quoted the hovered release over the focused release.`);
         }
 
+        await page.mouse.move(2, 2);
         await point(gap, 190).focus();
         assert.equal(await gap.locator('.chart-readout').textContent(), previousPassage);
         await page.keyboard.press('Enter');
@@ -253,8 +254,11 @@ try {
         const closing = words.getByText('closing prose', { exact: true });
         await closing.scrollIntoViewIfNeeded();
         await closing.evaluate(element => {
+          document.activeElement?.blur();
           const range = document.createRange();
-          range.selectNodeContents(element);
+          const words = element.firstChild;
+          range.setStart(words, 0);
+          range.setEnd(words, words.data.length);
           getSelection().removeAllRanges();
           getSelection().addRange(range);
         });
