@@ -74,6 +74,15 @@ function fieldPeek(blocks, doc) {
 
 const sectionPeek = (section, doc) => section ? fieldPeek(parseBlocks(section.text), doc).text : '';
 
+// Count the entries in the current shapes without turning their words into controls.
+function sectionEntryCount(blocks) {
+  return blocks.reduce((count, block) => {
+    if (block.kind === 'list') return count + block.items.length;
+    if (block.kind === 'table') return count + block.rows.length;
+    return count + (block.kind === 'heading' ? 0 : 1);
+  }, 0);
+}
+
 // A folded peek flattens inline markup and whitespace. Locate its visible
 // authored prefix in the formatter's text nodes to get the original offsets.
 function peekSpan(doc, words, text, body) {
@@ -465,7 +474,14 @@ export function coverSheet(doc, cover, context, previous = null) {
     const title = element(doc, 'span', 'cover-section-label', label);
     const { section, summary, body } = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', key]), initiallyOpen: false });
     section.classList.add('cover-structured-section');
-    const peek = fieldPeek(parseBlocks(text), doc);
+    const blocks = parseBlocks(text);
+    const count = sectionEntryCount(blocks);
+    if (count) {
+      const entries = element(doc, 'span', 'cover-section-count', String(count));
+      entries.setAttribute('aria-label', `${count} ${count === 1 ? 'entry' : 'entries'}`);
+      summary.append(entries);
+    }
+    const peek = fieldPeek(blocks, doc);
     const preview = element(doc, 'span', 'cover-section-peek', peek.text);
     const authored = peek.text.slice(peek.prefix?.length ?? 0);
     const span = quote && peekSpan(doc, peek.words, authored, text);
