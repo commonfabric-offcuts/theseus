@@ -464,7 +464,14 @@
 .stack-earlier{align-self:flex-start;display:inline-flex;align-items:center;min-height:2.75rem;margin:0 0 var(--stack-sheet-gap);padding:0 .85rem 0 .7rem;
   border:0;border-radius:var(--stack-r-sheet);background:transparent;color:var(--stack-folder-ink);font-size:.82rem;font-weight:600;text-align:left;cursor:pointer}
 .stack-earlier::before{content:"";flex:none;width:.4rem;height:.4rem;margin-right:.6rem;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}
-.stack-unread-disclosure[aria-expanded=true]::before{transform:rotate(45deg)}
+:is(.stack-unread-disclosure,.stack-record-toggle)[aria-expanded=true]::before{transform:rotate(45deg)}
+.stack-record-toggle{width:100%;margin-bottom:0}
+.stack-record-time{order:-1;flex:none;font-size:.73rem;font-variant-numeric:tabular-nums}
+.message-card[data-folded=true]>.stack-record-row>.folded-author{flex:none;max-inline-size:40%}
+.stack-record-row .folded-author::before{content:"";display:inline-block;width:.42rem;height:.42rem;
+  border-radius:50%;margin-inline-end:.4rem;background:var(--stack-folded-ink)}
+.message-card:is(.agent-card,.person-card) .stack-record-row .folded-author::before{
+  background:color-mix(in srgb, var(--agent-tag) 50%, var(--ink))}
 .stack-earlier>.stack-fresh{white-space:pre}
 .stack-earlier:hover{background:var(--stack-folder-deep)}
 .stack-earlier:focus-visible{outline:2px solid var(--stack-ring);outline-offset:1px}
@@ -729,15 +736,12 @@
 .dossier-cover *::highlight(cover-lit-passage) { background-color:var(--pointer-lit-field,var(--lit-field)); color:var(--light-words,#fff); }
 #reader-cover-line>.reader-cover-status{color:var(--muted);flex:none}
 #reader-cover[open] #reader-cover-line>.reader-cover-status{display:none}
-.reply-stack[data-cover-closed=true]>.dossier-cover{display:none}
 .stack-cover-preview{display:flex;align-items:center;flex:1 1 0;min-width:0;gap:.45rem;color:var(--stack-folder-ink)}
 .stack-cover-preview>.cover-nature{flex:none;max-width:36%;overflow:hidden;text-overflow:ellipsis}
 .stack-cover-lead{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .stack-cover-status{flex:none;color:var(--stack-meta-ink)}
 .stack-cover-preview>.cover-acceptance{flex:0 1 auto;min-width:0;max-width:65%;font-size:inherit;white-space:nowrap;color:var(--stack-folder-ink)}
 .stack-cover-preview>.cover-acceptance>.pill-words{overflow-wrap:normal}
-.reply-stack[data-cover-closed=true]:not([data-compact=true]) .stack-head :is(.stack-who,.card-carries,.stack-named,.stack-repliers){display:none}
-.reply-stack[data-cover-closed=true][data-compact=true] .stack-name{flex:0 1 auto;max-width:28%}
 @media(max-width:760px){
   .cover-structured-section>.cover-section-heading{min-height:44px}
   .cover-payload-copy{display:block}

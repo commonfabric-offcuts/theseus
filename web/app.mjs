@@ -138,7 +138,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
@@ -1367,14 +1367,15 @@ function actedListCard(mark) {
     .find(node => node.getClientRects().length) : card.getClientRects().length ? card : entry;
   return node?.getClientRects().length && node.getBoundingClientRect().height > 0 ? { entry, node, mark } : null;
 }
-function captureListAnchor({ closingWriting = false, reading = null } = {}) {
+function captureListAnchor({ closingWriting = false, reading = null, coverChange = false } = {}) {
   const at = document.activeElement, list = $('messages');
   const writing = !closingWriting && inline?.root.contains(at) && registry.isCurrent(registry.inline) && inView(inline.field);
   const field = !closingWriting && !writing && $('main').contains(at) && typingField(at) && inView(at);
   const acted = !writing && !field ? actedListCard(listActAnchor) : null;
   const first = writing || field || acted ? null : reading ?? firstInView();
   const loading = first?.dataset.line === 'older';
-  const anchor = writing ? inline.field : field ? at : acted ? acted.node : loading ? list : first;
+  const coverReply = coverChange && first && firstCoverReading(list, first, feedMessages);
+  const anchor = writing ? inline.field : field ? at : acted ? acted.node : loading ? list : coverReply || first;
   const control = anchor === list && (first?.dataset.line === 'older') ? first : null;
   const cards = entries(list).filter(entry => drawn(list, entry.dataset.id));
   const cardHold = !writing && !field && !acted && anchor !== list && list.contains(anchor);
@@ -1401,7 +1402,7 @@ function captureListAnchor({ closingWriting = false, reading = null } = {}) {
   const edge = control?.getBoundingClientRect().top, last = cards.at(-1), present = control ? new Set(entries(list)) : null;
   return { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
     topicViews: views,
-    acted, baseline: Boolean(writing || field || acted || control || anchor !== cards[0] || tops.get(anchor) < 0),
+    acted, baseline: Boolean(writing || field || acted || control || coverReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
     newest: entries(list).reduce((seq, card) => Math.max(seq, Number(card.dataset.seq) || 0), 0) };
 }
@@ -1572,7 +1573,7 @@ function releaseTopArrivals(absorb = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false } = {}) {
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const paintHeld = () => {
     if (act) {
@@ -1600,7 +1601,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const olderAnchor = previous?.anchor;
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
-    const saved = captureListAnchor({ closingWriting, reading });
+    const saved = captureListAnchor({ closingWriting, reading, coverChange });
     if ((incoming || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
     listEndHold = null;
@@ -1844,7 +1845,10 @@ function paintViews(kind, reactionId = null) {
   // A star, a stack's name, a join or a place, here or on another device (stack-feed.mjs).
   // An act changes marks/positions, not the admitted original's body. Keep
   // its entry for the acted-card anchor; sync retires only changed membership.
-  if (kind === 'acts') { keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }); return; }
+  if (kind === 'acts') {
+    keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null, { coverChange: true });
+    return;
+  }
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
   if (kind === 'edited') {
     const revised = views.takeRevised(), edits = views.takeEdits();
@@ -1977,7 +1981,7 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
-  }, null, { incoming: kind === 'messages' });
+  }, null, { incoming: kind === 'messages', coverChange: kind === 'messages' });
   paint();
   if (kind === 'messages') noteRead();
 }

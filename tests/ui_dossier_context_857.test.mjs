@@ -2,7 +2,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
-import { arrangeStacks, stackState, setLevel, levelOf, foldedClick, drawn, headClick } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, setLevel, levelOf, foldedClick, drawn, headClick, firstCoverReading } from '../web/reply-stacks.mjs';
 const query = Element.prototype.querySelectorAll;
 Element.prototype.querySelectorAll = function(selector) {
   if (selector === '*') return [...this.descendants()];
@@ -150,4 +150,150 @@ test('a closed dossier keeps its starred reply, active writing and saved latest 
   assert.equal(f.cards.get('m5').hidden, false);
   assert.equal(f.cards.get('m5').dataset.folded, 'true');
   assert.equal(f.state.sections.get('m1').querySelector('.stack-unread-disclosure').textContent, '1 new');
+});
+
+test('429 the closed cover leads to a chronologically folded record that peeks without a saved fold', () => {
+ const items = sample();
+ items[0].acts = { cover: { stands: 'Field notes are ready to check.' } };
+ for (const item of items) item.sent_ms = 1796400000000 + item.seq;
+ const f = fixture(items, []);
+ f.state.levels.set('m1', 'folded');
+ f.draw();
+ const section = f.state.sections.get('m1');
+ const cover = section.querySelector('.dossier-cover'), record = section.querySelector('.stack-record-toggle');
+ assert.ok(cover && record);
+ assert.equal(record.getAttribute('aria-expanded'), 'false');
+ assert.equal(drawn(f.list, 'm5'), false);
+ assert.equal(f.cards.get('m5').hidden, true);
+ record.onclick();
+ assert.equal(record.getAttribute('aria-expanded'), 'true');
+ assert.deepEqual(section.querySelectorAll('.stack-record-row').map(row => row.querySelector('.folded-words').textContent),
+   ['Message 1', 'Message 2', 'Message 3', 'Message 4', 'Message 5']);
+ const newest = f.cards.get('m5');
+ assert.equal(drawn(f.list, 'm5'), true);
+ assert.equal(foldedClick(f.list, newest, { target: newest }), true);
+ assert.equal(newest.dataset.folded, 'false');
+ assert.equal(f.acts(), 0);
+ record.onclick();
+ assert.equal(newest.hidden, true);
+ record.onclick();
+ assert.equal(newest.dataset.folded, 'true');
+});
+
+test('429 a first cover keeps the on-screen newest reply whole until Record is closed again', () => {
+ const f = fixture(sample(), []);
+ f.doc.defaultView = { innerHeight: 800 };
+ const reading = f.cards.get('m5');
+ reading.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 });
+ f.state.levels.set('m1', 'folded');
+ f.draw();
+ assert.equal(reading.hidden, false);
+ f.messages.set('m1', { ...f.messages.get('m1'), acts: { cover: { stands: 'Ready for review.' } } });
+ f.draw();
+ const record = f.state.sections.get('m1').querySelector('.stack-record-toggle');
+ assert.equal(record.getAttribute('aria-expanded'), 'false');
+ assert.equal(reading.hidden, false);
+ assert.notEqual(reading.dataset.folded, 'true');
+ record.onclick();
+ assert.notEqual(reading.dataset.folded, 'true');
+ record.onclick();
+ assert.equal(reading.hidden, true);
+});
+
+test('429 the dossier menu closes covered stacks to the card and record', async () => {
+ const { StackFeed } = await import('../web/stack-feed.mjs');
+ const f = fixture(sample(), []);
+ const feed = { list: f.list, state: f.state, undos: [], actsOf: () => ({}),
+   entryFor: id => f.cards.get(id), arrange: f.draw, focusOn() {} };
+ const levelAction = () => StackFeed.prototype.menuItems.call(feed, f.messages.get('m1')).first.find(choice => choice.key === 'level');
+ f.draw();
+ assert.equal(levelAction().label, 'Show latest and unread replies');
+ f.messages.set('m1', { ...f.messages.get('m1'), acts: { cover: { stands: 'Ready for review.' } } });
+ f.draw();
+ assert.equal(levelAction().label, 'Close dossier');
+ levelAction().act();
+ assert.equal(f.state.sections.get('m1').querySelector('.stack-record-toggle').getAttribute('aria-expanded'), 'false');
+ assert.equal(levelAction().label, 'Show all messages');
+});
+
+test('429 audit a first cover holds the older unread reply in view with the newest offscreen', () => {
+ const f = fixture(sample(), ['m3', 'm4']);
+ f.doc.defaultView = { innerHeight: 800 };
+ const reading = f.cards.get('m3');
+ reading.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 });
+ for (const id of ['m4', 'm5']) f.cards.get(id).getBoundingClientRect = () => ({ top: 850, bottom: 970, height: 120 });
+ f.state.levels.set('m1', 'folded');
+ f.draw();
+ const section = f.state.sections.get('m1');
+ section.querySelector('.stack-unread-disclosure').onclick();
+ assert.equal(reading.hidden, false);
+ assert.notEqual(reading.dataset.folded, 'true');
+ f.messages.set('m1', { ...f.messages.get('m1'), acts: { cover: { stands: 'Ready for review.' } } });
+ f.draw();
+ const record = section.querySelector('.stack-record-toggle');
+ assert.equal(record.getAttribute('aria-expanded'), 'false');
+ assert.equal(reading.hidden, false, 'the reader keeps the older visible reply');
+ assert.notEqual(reading.dataset.folded, 'true');
+ assert.equal(f.cards.get('m4').hidden, true, 'a whole reply below the viewport gets no hold');
+ assert.equal(f.cards.get('m5').hidden, true);
+ record.onclick();
+ assert.notEqual(reading.dataset.folded, 'true');
+ record.onclick();
+ assert.equal(reading.hidden, true, 'an explicit Record close releases the hold');
+});
+
+test('429 a first-cover repaint anchors a surviving reply when the old one is withdrawn', () => {
+ const items = sample();
+ items[2].intent = 'ask';
+ items[2].author_id = 'reader';
+ const f = fixture(items, ['m3', 'm4']);
+ f.doc.defaultView = { innerHeight: 800 };
+ f.doc.querySelector = () => null;
+ f.list.ownerDocument = f.doc;
+ const withdrawn = f.cards.get('m3'), reading = f.cards.get('m4');
+ withdrawn.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 });
+ reading.getBoundingClientRect = () => ({ top: 220, bottom: 340, height: 120 });
+ f.state.levels.set('m1', 'folded');
+ f.draw();
+ f.state.sections.get('m1').querySelector('.stack-unread-disclosure').onclick();
+ assert.equal(withdrawn.hidden, false);
+ assert.equal(reading.hidden, false);
+ const projected = () => f.messages;
+ assert.equal(firstCoverReading(f.list, withdrawn, projected), null);
+ f.messages.set('m1', { ...items[0], acts: { cover: { stands: 'Ready for review.' } } });
+ assert.equal(firstCoverReading(f.list, withdrawn, projected), withdrawn);
+ f.messages.set('m3', { ...items[2], withdrawal: { at_ms: 10 } });
+ assert.equal(firstCoverReading(f.list, withdrawn, projected)?.dataset.id, reading.dataset.id);
+});
+
+for (const expanded of [true, false]) test(`429 audit an unstar keeps the earlier reply whole in ${expanded ? 'an open' : 'a folded'} Record`, () => {
+ const items = sample();
+ items[0].acts = { cover: { stands: 'Ready for review.' } };
+ items[1].acts = { starred: true, folded: true };
+ items[2].acts = { starred: true };
+ const f = fixture(items, []);
+ f.doc.defaultView = { innerHeight: 800 };
+ const reading = f.cards.get('m2'), offscreen = f.cards.get('m3');
+ reading.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 });
+ offscreen.getBoundingClientRect = () => ({ top: 850, bottom: 970, height: 120 });
+ f.state.levels.set('m1', 'folded');
+ f.draw();
+ const record = f.state.sections.get('m1').querySelector('.stack-record-toggle');
+ if (expanded) record.onclick();
+ assert.notEqual(reading.dataset.folded, 'true');
+ f.messages.set('m2', { ...items[1], acts: { starred: false, folded: true } });
+ f.messages.set('m3', { ...items[2], acts: { starred: false } });
+ f.draw();
+ assert.equal(reading.dataset.starred, 'false');
+ assert.notEqual(reading.dataset.folded, 'true', 'losing the star does not replace the card under the reader');
+ if (expanded) assert.equal(offscreen.dataset.folded, 'true', 'an offscreen reply resumes its Record row on unstar');
+ else assert.equal(offscreen.hidden, true, 'an offscreen reply loses its spot in the folded Record');
+ f.draw();
+ assert.notEqual(reading.dataset.folded, 'true', 'the local hold survives subsequent repainting');
+ if (!expanded) record.onclick();
+ record.onclick();
+ assert.equal(reading.hidden, true);
+ record.onclick();
+ assert.equal(reading.dataset.folded, 'true');
+ assert.equal(f.messages.get('m2').acts.folded, true, 'the personal fold stayed saved throughout');
 });
