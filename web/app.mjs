@@ -3311,8 +3311,12 @@ async function acceptCoverPayload(id, topicId, button) {
   return receipt?.status === 'committed';
 }
 
-async function askFromCover(id, topicId, button, quote) {
+async function askFromCover(id, topicId, button, quote, recipient) {
   if (!button.isConnected || !coverActionAvailable(topicId)) return;
+  if (recipient && !whisperPeople().members(topicId).some(person => person.id === recipient && !person.seat_ended)) {
+    status('The rule recipient is unavailable in this topic.');
+    return;
+  }
   if (reader.dialog.open && button.closest('#reader-cover')) {
     await reader.close();
     if (reader.dialog.open || !coverActionAvailable(topicId)) return;
@@ -3323,8 +3327,9 @@ async function askFromCover(id, topicId, button, quote) {
       presentation.sourceUnavailable || presentation.source?.source_ref?.id !== id ||
       presentation.source.topic_id !== topicId) return;
   const composer = cardReplies.surface(presentation), draft = composer?.editor?.draft;
-  if (quote && draft && !draft.body && !draft.quotes?.length && !draft.attachments?.length)
-    composer.appendQuote(quote, presentation);
+  if (!quote || !draft || draft.body || draft.quotes?.length || draft.attachments?.length ||
+      (recipient && (draft.addressees?.length || draft.whisper))) return;
+  if (composer.appendQuote(quote, presentation) && recipient) composer.addName(recipient);
 }
 
 const rowChoiceSends = new Set();
@@ -5211,6 +5216,7 @@ async function initialize() {
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   configureCoverActions({ accept: acceptCoverPayload, ask: (...args) => run(() => askFromCover(...args)),
+    makeRule: (id, topicId, button, quote) => run(() => askFromCover(id, topicId, button, quote, 'tony-hands')),
     sendChoices: sendCoverChoices, useExample: bootstrap.actor_kind === 'human' ? useCoverAsExample : null });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));

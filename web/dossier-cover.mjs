@@ -1,6 +1,7 @@
 import { currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
+import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
 // waits on the outcome's owner (each with the default that holds if they say nothing),
@@ -28,7 +29,7 @@ const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
 const PAYLOAD_LABELS = { answer: 'Payload · answer', decision: 'Payload · decision', preview: 'Payload · preview', page: 'Payload · page', release: 'Payload · release' };
-const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', log: 'Log' };
+const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const NATURE_LABELS = new Map([['question', 'Question'], ['decision', 'Decision'], ['research', 'Research'], ['feature', 'Feature'], ['tracking', 'Tracking']]);
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
@@ -559,7 +560,18 @@ export function coverSheet(doc, cover, context, previous = null) {
     summary.append(preview);
     if (progress) summary.append(progress);
     const evidence = foldCoverEvidence(doc, nodes, blocks);
-    body.append(...nodes.filter((_, index) => !evidence.has(index)));
+    if (key === 'settled') {
+      const makeRule = !ctx.readOnly && quote && coverActions?.makeRule && ((button, start, end) => {
+        const source = coverQuoteSource(body);
+        if (!source) return;
+        const excerpt = text.slice(start, end);
+        const first = Array.from(text.slice(0, start)).length;
+        coverActions.makeRule(ctx.rootId, ctx.topicId, button, {
+          source, excerpt, section: label, start: first, end: first + Array.from(excerpt).length,
+        });
+      });
+      drawSettledEntries(doc, body, nodes, blocks, evidence, makeRule);
+    } else body.append(...nodes.filter((_, index) => !evidence.has(index)));
     wrapCoverItemReferences(doc, body);
     quotable(body, `section.${key}`, text);
     line('cover-field', [key, text]).append(section);
@@ -691,12 +703,14 @@ export function coverSheet(doc, cover, context, previous = null) {
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
     refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
+    refreshSettledCredit(doc, previous, cover, ctx);
     sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait, askQuote });
     return previous;
   }
   if (slotWait) strip.append(slotWait.node);
   refreshCoverItemStages(sheet, cover.items);
   refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
+  refreshSettledCredit(doc, sheet, cover, ctx);
   sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait, askQuote });
   return sheet;
 }

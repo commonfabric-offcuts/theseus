@@ -368,6 +368,36 @@ test('both Ask controls quote the first visible wait using its stored index', ()
   }
 });
 
+test('Settled actions quote their own authored passage from the current cover revision', () => {
+  const { doc, paint } = fixture();
+  doc.getSelection = () => null;
+  const settled = '🌱 Water weekly.\n\n- Keep **the north beds**.\n- Leave the gate open.\n  - Until dusk.\n\n> A note.';
+  const fields = [{ key: 'where', text: 'Garden' }, { key: 'settled', text: settled }, { key: 'log', text: 'Drawn' }];
+  const input = { sections: fields, by: 'first-editor', at_ms: 1_000 };
+  const calls = [];
+  configureCoverActions({ makeRule: (...args) => calls.push(args) });
+  try {
+    const sheet = paint('', context, input);
+    const buttons = sheet.querySelectorAll('.cover-settled-rule');
+    assert.equal(buttons.length, 3);
+    assert.ok(sheet.querySelector('.cover-settled-credit').text.includes('first-editor'));
+    assert.ok(sheet.querySelector('.md-quote'));
+    const same = coverSheet(doc, { ...cover, ...input, revision: 2, by: 'next-editor', at_ms: 2_000 }, context, sheet);
+    assert.equal(same.querySelectorAll('.cover-settled-rule')[1], buttons[1]);
+    assert.ok(same.querySelector('.cover-settled-credit').text.includes('next-editor'));
+    buttons[1].onclick({ stopPropagation() {} });
+    const excerpt = '- Keep **the north beds**.';
+    const start = Array.from(settled.slice(0, settled.indexOf(excerpt))).length;
+    assert.deepEqual(calls, [[context.rootId, context.topicId, buttons[1], {
+      source: { kind: 'cover', id: context.rootId, revision: 2, part: 'section.settled' },
+      excerpt, section: 'Settled', start, end: start + Array.from(excerpt).length,
+    }]]);
+    assert.equal(paint('', { ...context, readOnly: true }, input).querySelector('.cover-settled-rule'), null);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('linked item stages update in place and retain the authored source', () => {
   const { doc, paint } = fixture();
   doc.getSelection = () => null;

@@ -710,6 +710,18 @@
 .cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-structured-section[open] .cover-section-peek{display:none}
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
+.cover-settled-credit{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}
+.cover-settled-credit:empty{display:none}
+.cover-settled-paragraph,.cover-settled-item{display:grid;grid-template-columns:1rem minmax(0,1fr) max-content;
+  align-items:start;gap:.35rem}
+.cover-settled-paragraph::before,.cover-settled-item>.md-marker::before{content:"✓";color:var(--ink);font-size:.9rem}
+.cover-settled-item>.md-marker{font-size:0}
+.cover-settled-rule{border:0;background:none;color:var(--muted);font:inherit;font-size:.8rem;
+  text-decoration:underline;text-underline-offset:.13em;cursor:pointer;padding:0 .15rem;min-height:1.55rem}
+.cover-settled-rule:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(max-width:760px),(pointer:coarse){
+  .cover-settled-paragraph,.cover-settled-item{grid-template-columns:1rem minmax(0,1fr)}
+  .cover-settled-rule{grid-column:2;justify-self:start;min-height:44px}}
 
 /* The cover uses a dark rail panel in both themes. The release chart keeps its
    existing colours, surface and type. */
