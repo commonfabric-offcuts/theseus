@@ -411,7 +411,13 @@ export class OutlineDossiers {
       const notice = doc.createElement('span'); notice.className='muted'; notice.setAttribute('role','status');
       notice.textContent = state.error.kind === 'forbidden' ? `Starred ${noun} are unavailable.` : `Starred ${noun} could not be read.`;
       const retry = state.box.querySelector?.('[data-retry]') ?? doc.createElement('button'); retry.type='button'; retry.textContent='Retry starred '+noun; retry.dataset.retry=''; retry.tabIndex=-1;
-      retry.onclick=()=>this.load(state); nodes.push(notice,retry);
+      retry.onclick = () => {
+        const pending = this.recoveries?.get(state);
+        if (pending?.more && state.next === pending.cursor && pending.current())
+          return this.load(state, true, pending.current);
+        return this.load(state);
+      };
+      nodes.push(notice,retry);
     } else if (state.next !== null) {
       const more = doc.createElement('button'); more.type='button'; more.textContent='More starred '+noun; more.tabIndex=-1;
       more.onclick=()=>this.load(state,true); nodes.push(more);

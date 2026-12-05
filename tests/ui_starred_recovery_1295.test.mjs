@@ -123,6 +123,19 @@ for (const pages of [false, true]) test(`waiting More for ${pages ? 'pages' : 'd
   assert.deepEqual(f.state.stars.map(s => s.star), [11, 10, 9, 8]);
 });
 
+test('Retry on a waiting More keeps its exact cursor before contact returns', async t => {
+  const f = fixture(t);
+  f.queue([star(10), star(9)], 9);
+  await f.load();
+  f.jobs.push(offline);
+  await f.load(true);
+  const retry = f.box.querySelector('[data-retry]');
+  f.queue([star(8)]);
+  await retry.onclick();
+  assert.deepEqual(f.calls.map(c => c.args.cursor ?? null), [null, 9, 9]);
+  assert.deepEqual(f.state.stars.map(s => s.star), [10, 9, 8]);
+});
+
 for (const retirement of ['navigation', 'actor', 'authority', 'hidden group', 'hidden parent', 'hidden document', 'removed', 'topic access'])
   test('1295 recovery is retired by ' + retirement, async t => {
     const f = fixture(t); f.jobs.push(offline); await f.load();
