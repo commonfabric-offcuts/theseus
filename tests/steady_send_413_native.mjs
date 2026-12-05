@@ -104,14 +104,14 @@ async function seedCoverRevisions(topic) {
   const write = (key, args) => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
     message_id: setup.root, operation_id: topic + '-' + key, args });
   const initial = await write('revisions-initial', { nature: 'Tracking', stands: 'The trail route is ready for review.',
-    sections: { what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Signs | Draft |' },
+    sections: { what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Map | Ready |\n| Signs | Draft |' },
     note: 'Field team marked the last junction.' });
   const interleaved = await message(topic, 'between-cover-changes', { sender: trailLead, join: true,
     reply_to: setup.root, read: true, reply_without_quote: 'Fixture reply.',
     body: 'The revised route goes past the footbridge.\n\n' +
       'We checked the trail and wrote down the marker at each junction.\n\n'.repeat(18) });
   const revised = await write('revisions-section', { sections: { when: 'Saturday morning',
-    what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Signs | Printed |\n| Checklist | Added |' },
+    what: '| Item | State |\n| --- | --- |\n| Checklist | Added |\n| Map | Ready |\n| Map | Ready |\n| Signs | Printed |' },
     note: 'The field team chose Saturday.' });
   return { ...setup, interleaved, initial, revised, write };
 }
@@ -421,7 +421,7 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(await detail.getByText('Draft', { exact: true }).evaluate(node =>
       getComputedStyle(node).textDecorationLine), 'line-through');
     assert.deepEqual(await detail.locator('.stack-cover-change-current tbody > tr').allTextContents(),
-      ['SignsPrinted', 'ChecklistAdded']);
+      ['ChecklistAdded', 'SignsPrinted']);
     assert.equal(await detail.locator('thead').count(), 2);
     const columns = selector => detail.locator(selector + ' thead th').evaluateAll(cells =>
       cells.map(cell => {
@@ -446,7 +446,9 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     assert.equal(detailReads().length, 1, 'reopening retains the fetched detail for this Record visit');
     await press(summary);
 
-    await write('revisions-correction', { note: 'Corrected the junction label.' });
+    await write('revisions-correction', { note: 'Corrected the junction label.', sections: {
+      what: '| Item | State |\n| --- | --- |\n| Map | Ready |\n| Map | Ready |\n| Signs | Printed |',
+    } });
     await press(control);
     assert.equal(await revisionLines.count(), 0);
     assert.equal(historyReads().length, 1);
@@ -455,6 +457,13 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
     await revisionLines.last().getByText('Corrected the junction label.').waitFor();
     assert.equal(historyReads().length, 2);
     assert.equal(await revisionLines.count(), 2);
+    const removedChange = revisionLines.last();
+    await press(removedChange.getByRole('button'));
+    const removedDetail = removedChange.locator('.stack-cover-revision-detail');
+    await removedDetail.getByText('Checklist').waitFor();
+    assert.deepEqual(await removedDetail.locator('del tbody > tr').allTextContents(), ['ChecklistAdded']);
+    assert.equal(await removedDetail.locator('.stack-cover-change-current').count(), 0);
+    await press(removedChange.getByRole('button'));
     const more = section.getByRole('button', { name: 'Show earlier cover changes' });
     if (width === 390) await press(more);
     else await more.press('Enter');
