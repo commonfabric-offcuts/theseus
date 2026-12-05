@@ -82,8 +82,16 @@ def board_read(read):
     return decisions.message_from_read([json.loads(x) for x in got.stdout.split('\n') if x.strip()], read['id'])
 
 
-if len(items) == 2 and mine[0].get('items') != items:
-    refuse('the audited build piece does not contain both landing items')
+if len(items) == 2:
+    transferred = folder / 'ITEM-STAGE-PREDEPLOY.json'
+    merge_receipt = folder / 'ORDINARY-MERGE.json'
+    if mine[0].get('items') != items or not transferred.is_file() or not merge_receipt.is_file():
+        refuse('the audited pair lacks its exact offer transfer')
+    observed = json.JSONDecoder().raw_decode(transferred.read_text())[0]['item']
+    merge = json.loads(merge_receipt.read_text())
+    problem = decisions.ordinary_pair_transfer_refusal(observed, spec, merge['merge_commit'], merge['offer_message_id'])
+    if problem or re.search(r'^DEPLOY EXIT0 ' + re.escape(merge['merge_commit']) + r'$', land, re.M) is None:
+        refuse(problem or 'the deploy receipt does not name the verified merge')
 
 frozen = (mine[0].get('freeze') or {}).get('head_commit')
 try:

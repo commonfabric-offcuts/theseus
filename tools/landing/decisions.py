@@ -70,6 +70,20 @@ def ordinary_offer_refusal(observed, source, base):
     return None
 
 
+def ordinary_pair_transfer_refusal(observed, spec, merge, offer_message):
+    refusal = ordinary_offer_refusal(observed, spec["source"], spec["base"])
+    if refusal:
+        return refusal
+    piece = observed.get("piece") or {}
+    offer = piece["landing_offer"]
+    if ((piece.get("kind"), str(piece.get("release_number")), piece.get("commit")) != ("release", str(spec["release"]), merge)
+            or piece.get("items") != spec["items"] or (piece.get("topic") or {}).get("id") != spec["topic"]
+            or (offer.get("source_piece_id"), offer.get("message_id"), offer.get("merge_commit"))
+            != (spec["piece"], offer_message, merge)):
+        return "The release does not retain the exact pair offer and verified merge"
+    return None
+
+
 def proof(spec, piece, carry_read=None):
     """The landing's proof clause for the dossier, or raises ValueError with why there is none.
 
@@ -114,9 +128,7 @@ def merge_authority(spec, current, reuse_combine, carry_read=None):
         candidate = piece.get('train_candidate')
         freeze = piece.get('freeze')
         freeze_head = (freeze or {}).get('head_commit')
-        ordinary_pair = (spec.get('kind') == 'ordinary' and len(spec['items']) == 2
-                         and not ordinary_offer_refusal(current, spec['source'], spec['base']))
-        bound_candidate = (commit == spec['source'] or candidate == spec['source'] or ordinary_pair
+        bound_candidate = (commit == spec['source'] or candidate == spec['source']
                            or (len(spec['items']) == 1 and freeze_head in (spec['approved_head'], spec['source'])))
         if (str(piece.get('release_number')) != str(spec['release'])
                 or commit not in (None, spec['source'])

@@ -136,7 +136,11 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
 
 def combined_offer(store, db, workspace, release, members, link, cache):
     """Recheck the offered source at the revision Combine transferred."""
-    if not link or members != link.get("items", [link["item"]]) or release["commit_sha"] not in (None, link["head"]):
+    if not link or members != link.get("items", [link["item"]]):
+        return None
+    merge_commit = link.get("merge_commit")
+    allowed_commits = (merge_commit,) if merge_commit else (None, link["head"])
+    if release["commit_sha"] not in allowed_commits:
         return None
     source = db.execute("SELECT * FROM pipeline_pieces WHERE id=? AND workspace_id=? AND kind='piece'",
                         (link["source"], workspace["id"])).fetchone()
@@ -163,6 +167,8 @@ def combined_offer(store, db, workspace, release, members, link, cache):
         return None
     if store._held(db, workspace["id"], "release", store._next_release(db)):
         return {"status": "held", "reason": "a holding Ask"}
+    if merge_commit:
+        offer["merge_commit"] = merge_commit
     return dict(offer, source_piece_id=source["id"])
 
 

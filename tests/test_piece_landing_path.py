@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from test_pipeline_steering import PipelineCase
-from tools.landing.decisions import merge_authority, ordinary_offer_refusal
+from tools.landing.decisions import ordinary_offer_refusal, ordinary_pair_transfer_refusal
 
 
 class LandingPathCase(PipelineCase):
@@ -189,22 +189,34 @@ class LandingPathCase(PipelineCase):
         self.assertIsNone(ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
         first_view["piece"]["landing_offer"]["items"] = [first]
         self.assertIn("both bound items", ordinary_offer_refusal(first_view, "b" * 40, "a" * 40))
-        release = self.committed(self.command("pipeline.combine", {"piece_ids": [self.piece],
-            "topic_id": "landing-pair"}, {"workspace_id": "w1"}))["piece_id"]
+        merge = "d" * 40
+        combine = {"piece_ids": [self.piece], "commit_sha": merge, "topic_id": "landing-pair"}
+        proof = {"offer_message_id": sent["message_id"], "parents": ["a" * 40, "b" * 40], "merge_commit": merge}
+        target = {"workspace_id": "w1"}
+        self.rejected(self.command("pipeline.combine", combine, target), "ORDINARY_PAIR_MERGE")
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=dict(proof, parents=["b" * 40, "a" * 40])),
+                                   target), "ORDINARY_PAIR_MERGE")
+        self.rejected(self.command("pipeline.combine", dict(combine, ordinary_merge=dict(proof, offer_message_id=verdict)),
+                                   target), "ORDINARY_PAIR_MERGE")
+        release = self.committed(self.command("pipeline.combine", dict(combine, ordinary_merge=proof), target))["piece_id"]
         current = self.item(second)
         combined = current["piece"]
-        self.assertEqual((combined["id"], combined["items"]), (release, [first, second]))
+        self.assertEqual((combined["id"], combined["items"], combined["commit"]), (release, [first, second], merge))
         self.assertEqual(combined["landing_offer"]["items"], [first, second])
         self.assertEqual(combined["landing_offer"]["message_id"], sent["message_id"])
         self.assertEqual(combined["landing_offer"]["source_piece_id"], self.piece)
-        spec = {"piece": release, "topic": "landing-pair", "kind": "ordinary", "items": [first, second],
-                "release": 252, "source": "b" * 40, "base": "a" * 40, "approved_head": "b" * 40}
-        merge_authority(spec, current, reuse_combine=True)
+        spec = {"piece": self.piece, "topic": "landing-pair", "items": [first, second], "release": 252,
+                "source": "b" * 40, "base": "a" * 40}
+        message_id = sent["message_id"]
+        self.assertIsNone(ordinary_pair_transfer_refusal(current, spec, merge, message_id))
+        self.assertIn("verified merge", ordinary_pair_transfer_refusal(current, spec, "e" * 40, message_id))
+        self.committed(self.command("pipeline.stage_note", {"note": "Both items approved"}, {"piece_id": release}))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"}, {"piece_id": release}))
+        self.assertIsNone(ordinary_pair_transfer_refusal(self.item(second), spec, merge, message_id))
 
         self.pair_verdict("hold", [second])
         self.assertEqual(self.item(first)["piece"]["landing_offer"], {"status": "held", "reason": "an Audit hold"})
-        with self.assertRaisesRegex(RuntimeError, "no longer names the approved landing candidate"):
-            merge_authority(spec, self.item(first), reuse_combine=True)
+        self.assertIn("Audit hold", ordinary_pair_transfer_refusal(self.item(first), spec, merge, message_id))
         self.pair_verdict("ship", [second])
         self.assertNotIn("landing_offer", self.item(first)["piece"], "the transferred pair cannot adopt a changed audit")
 
