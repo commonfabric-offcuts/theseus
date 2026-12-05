@@ -842,6 +842,10 @@ function blockNode(block, doc, cut, meter, copyFences = false, html = false, lin
 export function tableSourceSpan(node) { return SOURCE.get(node); }
 export function listItemSourceSpan(node) { return SOURCE.get(node); }
 
+export function inheritSourceSpan(node, source) {
+  return placed(node, SOURCE.get(source));
+}
+
 export function replaceListMarker(doc, marker, glyph) {
   marker.replaceChildren(placed(doc.createTextNode(glyph), SOURCE.get(marker)));
 }

@@ -1,5 +1,5 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
-import { parseBlocks, formatNodes, inlineNodes, replaceListMarker } from './message-format.mjs';
+import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, replaceListMarker } from './message-format.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -96,7 +96,7 @@ function drawTrack(doc, node, block) {
   list.setAttribute('role', 'list');
   const rows = node.querySelector('tbody').children;
   for (const [index, row] of Array.from(rows).entries()) {
-    const item = doc.createElement('li');
+    const item = inheritSourceSpan(doc.createElement('li'), row);
     item.className = 'cover-track-step';
     if (block.rows[index].cells[state]?.text.trim() === 'done') item.dataset.state = 'done';
     if (index === current) item.setAttribute('aria-current', 'step');

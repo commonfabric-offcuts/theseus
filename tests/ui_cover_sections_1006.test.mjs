@@ -10,9 +10,10 @@ const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',n
 const cover={owner:'owner-1006',root_id:'message-1006',revision:1,waiting:[],stands:''};
 const raw='Preface\n\n# Today\n\n- **Built** one\n- [Result](https://example.test/result)\n\n### Detail\n\nKeep `bytes`\n\n## Next\n\nNext words\n\n# Parked\n\nParked words';
 function fixture(storage=new Map()) {
-  const doc=miniDocument(),create=doc.createElement;
+  const doc=miniDocument(),create=doc.createElement,createText=doc.createTextNode;
   doc.createElement=tag=>{const n=create(tag);n.style={setProperty(){}};
     Object.defineProperties(n,{childNodes:{get:()=>n.children},parentNode:{get:()=>n.parent}});return n;};
+  doc.createTextNode=text=>{const n=createText(text);Object.defineProperty(n,'parentNode',{get:()=>n.parent});return n;};
   const host=doc.byId('host');doc.querySelectorAll=s=>host.querySelectorAll(s);
   doc.defaultView={crypto:webcrypto,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){}};
   const paint=(stands=raw,ctx=context,input={})=>{const sheet=coverSheet(doc,{...cover,stands,...input},ctx);host.append(sheet);return sheet;};
@@ -164,3 +165,21 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
     });
   }
 }
+
+test('a named-field progress badge preserves the complete authored heading quote', () => {
+  const { doc, paint } = fixture();
+  const samples = [
+    ['## Readiness ###', '- [x] Draft written\n- [ ] Tests pending'],
+    ['## Release path ###', '| Step | State |\n| --- | --- |\n| Draft | done |\n| Review | now |'],
+  ];
+  for (const [heading, body] of samples) {
+    const text = heading + '\n\n' + body;
+    const sheet = paint('', context, { sections: [{ key: 'what', text }] });
+    const row = sheet.querySelector('.cover-shaped-heading');
+    const authored = row.querySelector('.md-heading');
+    assert.ok(row.querySelector(':scope > .cover-shape-progress'));
+    const last = authored.childNodes.at(-1);
+    assert.equal(sourcePosition(authored, authored.childNodes.length, true), heading.length);
+    assert.equal(sourcePosition(last, last.data.length, true), heading.length);
+  }
+});
