@@ -102,10 +102,10 @@ class Questions:
             "WHERE json_extract(q.value,'$.message_id')=? OR json_extract(q.value,'$.ask_id')=?)",
             (topic['id'], message['id'], message['id'])).fetchall()
         for cover in covers:
-            value = stored_value(cover['value'])
-            value['waiting'] = [wait for wait in value['waiting'] if (wait.get('ask_id') or wait.get('message_id')) != message['id']]
+            before = stored_value(cover['value'])
+            waiting = [wait for wait in before['waiting'] if (wait.get('ask_id') or wait.get('message_id')) != message['id']]
             root = db.execute("SELECT id,topic_id,seq,author_id,private_to FROM messages WHERE id=?", (cover['message_id'],)).fetchone()
-            affected += self._write_linked_cover(db, actor, root, value)
+            affected += self._write_linked_cover(db, actor, root, before, dict(before, waiting=waiting))
         if is_conversation(topic):
             db.execute("DELETE FROM conversation_waits WHERE ask_id=?", (message['id'],))
             self._sync_waits(db, topic, members)

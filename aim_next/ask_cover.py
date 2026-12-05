@@ -122,7 +122,8 @@ class AskCover:
         # Private asks are forbidden; a public question must never be attached to a private cover.
         if root['private_to'] is not None:
             raise Refusal('WHISPER_STAYS_PRIVATE', 'A public ask needs a public dossier; nothing was sent')
-        value = stored_value(self._act_value(db, root_id, 'cover', ''))
+        before = stored_value(self._act_value(db, root_id, 'cover', ''))
+        value = dict(before, waiting=list(before['waiting']))
         sequence = db.execute('SELECT seq FROM messages WHERE id=?', (message_id,)).fetchone()[0]
         for question in questions:
             wait = dict(question, ask_id=message_id, revision=1)
@@ -130,11 +131,11 @@ class AskCover:
                        (message_id, question['actor_id'], root_id, topic['id'],
                         sequence, _json(wait)))
             value['waiting'].append(wait)
-        return self._write_linked_cover(db, actor, root, value)
+        return self._write_linked_cover(db, actor, root, before, value)
 
-    def _write_linked_cover(self, db, actor, root, value, *, notify_writer=True):
+    def _write_linked_cover(self, db, actor, root, before, value, *, notify_writer=True):
         current = self._act_revision(db, root['id'], 'cover', '')
-        version = self._record_act(db, 'cover', root, '', actor, value, current + 1, tell=notify_writer)
+        version = self._record_cover(db, actor, root, before, value, current + 1, tell=notify_writer)
         if not notify_writer:
             # Administrative work can settle a cover the operator cannot read.
             for reader in self._message_readers(db, root, None):
@@ -152,11 +153,10 @@ class AskCover:
         root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?',
                           (links[0]['root_id'],)).fetchone()
         readers = {link['actor_id'] for link in links}
-        value = stored_value(self._act_value(db, root['id'], 'cover', ''))
-        for wait in value['waiting']:
-            if wait.get('ask_id') == ask_id and wait.get('actor_id') in readers:
-                wait['revision'] = revision
-        return self._write_linked_cover(db, actor, root, value)
+        before = stored_value(self._act_value(db, root['id'], 'cover', ''))
+        waiting = [dict(wait, revision=revision) if wait.get('ask_id') == ask_id and wait.get('actor_id') in readers
+                   else wait for wait in before['waiting']]
+        return self._write_linked_cover(db, actor, root, before, dict(before, waiting=waiting))
 
     def _set_linked_wait(self, db, actor, ask_id, active, *, by=None, notify_writer=True):
         # actor identifies the person asked. Withdrawal is the asker's act,
@@ -176,12 +176,12 @@ class AskCover:
         db.execute('UPDATE ask_cover_links SET active=?,value=? WHERE ask_id=? AND actor_id=?',
                    (int(active), question, ask_id, actor))
         root = db.execute('SELECT id,topic_id,seq,private_to,author_id FROM messages WHERE id=?', (row['root_id'],)).fetchone()
-        value = stored_value(self._act_value(db, root['id'], 'cover', ''))
-        value['waiting'] = [w for w in value['waiting'] if not (w.get('ask_id') == ask_id and w.get('actor_id') == actor)]
+        before = stored_value(self._act_value(db, root['id'], 'cover', ''))
+        value = dict(before, waiting=[w for w in before['waiting'] if not (w.get('ask_id') == ask_id and w.get('actor_id') == actor)])
         if active:
             value['waiting'].append(waiting)
         # Only the public question and the person appear here, never a private answer's identity or words.
-        return self._write_linked_cover(db, actor if by is None else by, root, value, notify_writer=notify_writer)
+        return self._write_linked_cover(db, actor if by is None else by, root, before, value, notify_writer=notify_writer)
 
     def _sync_linked_attention(self, db, topic, actor):
         """Keep the topic projection on its earliest open linked question."""

@@ -68,7 +68,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   const at = doc.activeElement;
   if (!plainReturn(event) || event.defaultPrevented || event.isComposing || writing(event.target) || writing(at) || at?.isContentEditable || doc.querySelector('dialog[open]:not([data-card-reply])')) return null;
   if (at?.matches?.('.dossier-cover summary, .dossier-cover a[href]') && host.contains(at)) return null;
-  if (at?.matches?.('.stack-record-toggle') && host.contains(at)) return null;
+  if (at?.matches?.('.stack-record-toggle, .stack-cover-history-control') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.closest?.('.tag-folds') && at.matches?.('summary, button, a[href]')) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&

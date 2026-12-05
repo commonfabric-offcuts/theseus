@@ -937,6 +937,7 @@ VIEW_PATHS = {
     "dossier_cover": "the message named through _acted_message, which applies visible(); its dossier's root walked up through parents "
                      "each checked by visible(), and the root's cover as message_acts reads it, under the whisper rule; a word that made "
                      "its payload Done shows its message only to a reader who may see it",
+    "dossier_cover_revisions": "the named root must pass _acted_message visibility and the current StackRoots check; only its own cover acts are read",
     "stars": "the reader's own stars on messages they may see: the whisper rule and READABLE in the query",
     "tools": "no message words: the records, what each check found and which outcomes said they use each",
     "tool": "no message words; a went-back line names its topic's title only when READABLE to the reader",

@@ -173,3 +173,70 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertNotIn("sections", cleared["cover"])
         self.committed(self.write({"sections": {"when": "Sunday"}}, 2))
         self.assertEqual(self.read()["refresh"]["state"], "completed")
+
+    def history(self, root=None, actor="owner", **args):
+        return self.store.view(actor, "dossier_cover_revisions", {"message_id": root or self.root, **args})
+
+    def signals(self):
+        return tuple(self.sql("SELECT count(*) FROM " + table)[0][0] for table in ("messages", "deliveries"))
+
+    def test_cli_note_and_actual_fields_belong_only_to_the_written_revision(self):
+        signals = self.signals()
+        unread = self.store.view("owner", "topic_messages", {"topic_id": "t1", "limit": 10})["items"]
+        code, output, err = self.run_cli("cover", self.answer, "--expected", "0", "--what", "Trail checked",
+                                         "--note", " Signs   verified ")
+        self.assertEqual((code, err), (0, ""), output)
+        self.assertIn("revision 1", output)
+        self.committed(self.write({"sections": {"what": "Trail checked", "when": "Saturday"}}, 1))
+        self.assertFalse(self.committed(self.write({"sections": {"when": "Saturday"}}, 2))["changed"])
+        code, output, err = self.run_cli("cover", self.answer, "--expected", "2", "--note", "Corrected the trail label")
+        self.assertEqual((code, err), (0, ""), output)
+        page = self.history()
+        self.assertEqual([item["revision"] for item in page["items"]], [3, 2, 1])
+        self.assertEqual([item["changed_fields"] for item in page["items"]], [[], ["section.when"], ["section.what"]])
+        self.assertEqual([item.get("note") for item in page["items"]], ["Corrected the trail label", None, "Signs verified"])
+        self.assertTrue(all(isinstance(item["at_ms"], int) and item["by"] == "agent-a" for item in page["items"]))
+        self.assertEqual(self.signals(), signals)
+        after = self.store.view("owner", "topic_messages", {"topic_id": "t1", "limit": 10})["items"]
+        self.assertEqual([(item["id"], item["unread"]) for item in after], [(item["id"], item["unread"]) for item in unread])
+        self.assertNotIn("Signs verified", json.dumps(self.read()))
+        exposure = self.sql("SELECT * FROM message_first_exposures WHERE message_id=?", (self.root,))
+        self.assertEqual(len(self.history(actor="agent-a")["items"]), 3)
+        self.assertEqual(self.sql("SELECT * FROM message_first_exposures WHERE message_id=?", (self.root,)), exposure)
+
+    def test_legacy_page_boundary_and_clearing_keep_the_record(self):
+        self.committed(self.write({"stands": "Initial cover"}))
+        self.committed(self.write({"stands": "Initial cover", "sections": {"why": "Preserve this"}}, 1))
+        self.committed(self.write({"stands": None, "sections": {"why": ""}, "note": "Cleared"}, 2))
+        self.sql("UPDATE message_acts SET value=json_remove(value,'$.revision_entry') "
+                 "WHERE kind='cover' AND message_id=? AND revision<=2", (self.root,))
+        current = self.history(limit=1)
+        self.assertEqual(current["next_cursor"], 3)
+        self.assertEqual(current["items"][0]["changed_fields"], ["stands", "section.why"])
+        older = self.history(cursor=current["next_cursor"], limit=1)
+        self.assertEqual(older["next_cursor"], 2)
+        self.assertEqual(older["items"][0]["changed_fields"], ["section.why"])
+        first = self.history(cursor=older["next_cursor"], limit=1)
+        self.assertEqual(first["next_cursor"], None)
+        self.assertEqual(first["items"][0]["changed_fields"], ["stands"])
+        self.assertIsNone(self.read()["cover"])
+
+    def test_history_follows_the_existing_whisper_and_root_fences(self):
+        private = self.post("Between us", addressees=["agent-a"], whisper=True)
+        self.committed(self.write({"stands": "Private cover", "note": "Private note"}, root=private))
+        self.assertEqual(self.history(private, actor="agent-a")["items"][0]["note"], "Private note")
+        self.assertEqual(self.history(private, actor="agent-b")["error"]["code"], "FORBIDDEN")
+        self.assertEqual(self.history(self.answer)["error"]["code"], "STACK_CHANGED")
+        for args in ({"limit": 0}, {"cursor": True}, {"cursor": 2**65}):
+            self.assertEqual(self.history(**args)["error"]["code"], "INVALID_ARGUMENT")
+
+    def test_note_validation_and_fence_leave_previous_revision_untouched(self):
+        self.rejected(self.write({"note": "A note without any cover yet"}), "INVALID_ARGUMENT")
+        self.committed(self.write({"stands": "Checks started"}))
+        for value, revision, code in [("patched", 0, "REVISION_CONFLICT"),
+                                      (" ", 1, "INVALID_ARGUMENT"),
+                                      ("x" * 301, 1, "INVALID_ARGUMENT"),
+                                      ({}, 1, "INVALID_ARGUMENT")]:
+            with self.subTest(revision=revision, code=code):
+                self.rejected(self.write({"note": value}, revision), code)
+        self.assertEqual([row["revision"] for row in self.history()["items"]], [1])
