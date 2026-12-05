@@ -4,6 +4,7 @@ import json
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision, _bounded_page
 from .conversation import _preview
+from .dossier_tags import _tag_name
 from .whispers import actor_kind, private_source_refused
 from .memory_transfer import MemoryTransfers
 from .page_tags import PAGE_MARKS
@@ -472,16 +473,34 @@ class Memory(MemoryTransfers):
         """A Notebook's pages, and whether the reader may write in it (reader_may_write), which a page reads before it
         offers its pencil. A draft page is listed to an agent with its title and its mark and no words (withheld)."""
         scope = self._memory_scope(db, actor, args.get("owner_scope"))
+        return self._memory_item_page(db, actor, scope, args)
+
+    def _view_topic_pages_by_tag(self, db, actor, args):
+        self._tag_reader(db, actor)
+        topic = self._topic(db, actor, args.get("topic_id"))
+        _, key = _tag_name(args.get("name"))
+        scope = {"kind": "topic", "id": topic["id"]}
+        return dict(self._memory_item_page(db, actor, scope, args, tag=(topic["workspace_id"], key)),
+                    topic_id=topic["id"], key=key)
+
+    def _memory_item_page(self, db, actor, scope, args, *, tag=None):
         limit = _page_size(args)
         reader_kind = actor_kind(db, actor)
         agent = reader_kind == "agent"
         tag_marks = reader_kind == "human" and scope["kind"] == "topic"
+        params = dict(actor=actor, kind=scope["kind"], scope=scope["id"], after=args.get("cursor", 0), limit=limit + 1)
+        source = "memory_items i"
+        count = tag is not None and "cursor" not in args
+        total = None
+        if tag is not None:
+            keys, total = self._tagged_page_keys(db, params, tag, count)
+            params["keys"] = _json(keys)
+            source = "json_each(:keys) chosen CROSS JOIN memory_items i ON i.id=chosen.value"
         rows = db.execute("SELECT i.*,r.author_id,r.draft,substr(r.title,1,256) AS title,substr(r.body,1,1024) AS body,length(CAST(r.body AS BLOB)) AS body_bytes,"
                           "coalesce(k.revision,0) AS read_revision" + (PAGE_MARKS if tag_marks else "")
-                          + " FROM memory_items i JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+                          + " FROM " + source + " JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
                           "LEFT JOIN memory_reads k ON k.actor_id=:actor AND k.item_id=i.id WHERE i.scope_kind=:kind AND i.scope_id=:scope "
-                          "AND r.deleted=0 AND i.seq>:after ORDER BY i.seq LIMIT :limit",
-                          dict(actor=actor, kind=scope["kind"], scope=scope["id"], after=args.get("cursor", 0), limit=limit + 1)).fetchall()
+                          "AND r.deleted=0 AND i.seq>:after ORDER BY i.seq LIMIT :limit", params).fetchall()
         items, size = [], 1024
         for row in rows[:limit]:
             withheld = bool(row["draft"]) and agent
@@ -501,7 +520,25 @@ class Memory(MemoryTransfers):
             items.append(item)
             size += encoded
         version = db.execute("SELECT version FROM memory_notebooks WHERE scope_kind=? AND scope_id=?", (scope["kind"], scope["id"])).fetchone()
-        return {"instance_id": self.instance_id, "items": items,
-                "reader_may_write": self._reader_may_write(db, actor, scope["kind"], scope["id"]),
-                "next_cursor": items[-1]["seq"] if len(rows) > len(items) else None,
-                "relevant_versions": {"notebook": version[0] if version else 0}}
+        answer = {"instance_id": self.instance_id, "items": items,
+                  "reader_may_write": self._reader_may_write(db, actor, scope["kind"], scope["id"]),
+                  "next_cursor": items[-1]["seq"] if len(rows) > len(items) else None,
+                  "relevant_versions": {"notebook": version[0] if version else 0}}
+        if count:
+            answer["total"] = total
+        return answer
+
+    def _tagged_page_keys(self, db, params, tag, count):
+        # Count eligible identities before paging. Only the selected keys
+        # drive the ordinary row's body and personal marks queries.
+        workspace, key = tag
+        rows = db.execute(
+            "SELECT i.id" + (",count(*) OVER () AS total" if count else "")
+            + " FROM resource_tags g INDEXED BY resource_tags_shown CROSS JOIN memory_items i ON i.id=g.target_id"
+            " JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision"
+            " WHERE g.actor_id=:actor AND g.workspace_id=:workspace AND g.topic_id=:scope"
+            " AND g.name_key=:tag AND g.target_kind='page' AND g.state='applied'"
+            " AND i.scope_kind='topic' AND i.scope_id=:scope AND i.seq>:after AND r.deleted=0"
+            " ORDER BY i.seq LIMIT :limit", dict(params, workspace=workspace, tag=key),
+        ).fetchall()
+        return [row["id"] for row in rows], rows[0]["total"] if count and rows else 0
