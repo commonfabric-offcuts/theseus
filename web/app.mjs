@@ -4779,11 +4779,11 @@ async function checkInlineAvailability(read, current) {
     }
   }
 }
-async function initializeInlineComposer(openingState = null, timing = null) {
+async function initializeInlineComposer(openingState = null, timing = null, retry = retryInline) {
   try { await registry.initializeInline(topic, openingState, timing); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
-  catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retryInline); return; }
+  catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retry); return; }
   // Keep the composer fenced until it has looked for recoverable writing.
   await inlineDiscovery;
 }
@@ -5437,6 +5437,10 @@ async function initialize() {
   const recoveryAccess = listAccessEpoch;
   let writingRecovery = null;
   let finishWritingArrival = null;
+  const retryTopicWriting = async () => {
+    await writingRecovery;
+    if (!retired && holdCardReplyRestores) await recoverTopicWriting();
+  };
   const recoverTopicWriting = (state = null, pending = null) => {
     if (writingRecovery) return writingRecovery;
     $('messages').setAttribute('aria-busy', 'true');
@@ -5451,7 +5455,7 @@ async function initialize() {
         if (!registry.useJournal(opened)) { opened.close(); return; }
         journal = opened;
       }
-      await initializeInlineComposer(recoveryAccess === listAccessEpoch ? state : null, pending ? openTiming : null);
+      await initializeInlineComposer(recoveryAccess === listAccessEpoch ? state : null, pending ? openTiming : null, retryTopicWriting);
       if (retired || !registry.inline || registry.disposed || shell.peopleFenced || topicUnavailable || authorityReviewPending()) return;
       holdCardReplyRestores = false;
       $('inline-composer').inert = false;

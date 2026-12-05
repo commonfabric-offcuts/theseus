@@ -564,6 +564,27 @@ test('the rail\'s reads begin before the primary composer is initialized, and a 
   assert.equal(order.includes('memory_items:workspace'),false,'the page reads no outcome Notebook for the side rail');
   assert.deepEqual(f.get('outcome-references-list').children,[],'and lists none');
 });
+test('a reconnected topic unlocks the feed after the composer recovers', async () => {
+  const f = fixture();
+  f.registry.inline = null;
+  let attempts = 0;
+  f.registry.initializeInline = async () => {
+    if (!attempts++) throw new AttemptError('The first editor read could not reach Theseus');
+    f.registry.inline = f.p;
+    f.owners().inline.show(f.p);
+    return f.p;
+  };
+  await f.initialize();
+  assert.equal(f.get('messages').inert, true);
+  assert.equal(f.get('inline-writing-body').disabled, true);
+  apiExports.answered();
+  await drain();
+  assert.equal(attempts, 2);
+  assert.equal(f.get('messages').inert, false);
+  assert.equal(f.get('things').inert, false);
+  assert.equal(f.get('messages').getAttribute('aria-busy'), null);
+  assert.equal(f.get('inline-writing-body').value, 'kept');
+});
 test('a recheck replaces only the rechecked rows the page lists, at once, and only for an editor the registry still holds',async()=>{
   const f=fixture(),applied=[],validation=new Promise(()=>{});let holds=true;
   f.registry.initializeInline=async()=>{f.registry.inline=f.p;return f.p;};
