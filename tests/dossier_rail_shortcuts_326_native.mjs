@@ -143,7 +143,7 @@ try {
     const keptTrash = await after(() => row(kept).press('Meta+Backspace'));
     assert.equal(keptTrash.receipt.status, 'committed');
     await toast.getByText('Moved “Kept map” to Trash', { exact: true }).waitFor();
-    await undo(undoToast, 'Took “Kept map” out of Trash');
+    await undo(undoToast, null);
     await row(kept).waitFor();
     assert.equal(await row(kept).getAttribute('data-kept'), '');
 
@@ -164,7 +164,8 @@ try {
       const focusedTrash = await after(() => page.keyboard.press('Meta+Backspace'));
       assert.equal(focusedTrash.receipt.status, 'committed');
       assert.deepEqual(focusedTrash.envelope.args.targets.map(target => target.message_id), [dossier.message_id]);
-      await undo(undoToast, `Took “${dossier === filed ? 'Filed map' : 'Tagged route'}” out of Trash`);
+      await undo(undoToast, null);
+      await focus.waitFor();
       if (dossier === tagged) await press(trailTag);
     }
 
@@ -196,7 +197,8 @@ try {
     const triedAgain = await after(() => row(creek).press('Meta+Backspace'));
     assert.equal(triedAgain.receipt.status, 'committed');
     assert.deepEqual(triedAgain.envelope.args.targets.map(target => target.message_id), [creek.message_id]);
-    await undo(undoToast, `Took “${trashName}” out of Trash`);
+    await undo(undoToast, null);
+    await row(creek).waitFor();
 
     const beforeTyping = writes.filter(request => request.kind === 'stack.batch').length;
     await rail.evaluate(node => {

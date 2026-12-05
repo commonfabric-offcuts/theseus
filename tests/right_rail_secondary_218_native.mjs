@@ -856,8 +856,7 @@ try {
     await counts.waitFor({ state: 'detached' });
     assert.equal(batches.at(-1).args.act, 'stack.trash');
     assert.deepEqual(batches.at(-1).args.targets.map(item => item.message_id), [archiveLeft.message_id, archiveRight.message_id]);
-    await undo.click();
-    await page.getByText('Took 2 dossiers out of Trash', { exact: true }).waitFor();
+    assert.equal((await confirmedCommand('stack.batch_undo', () => undo.click())).status, 'committed');
     await archive(archiveLeft.message_id).waitFor();
     await archive(archiveLeft.message_id).click();
     await archive(archiveLeft.message_id).waitFor({ state: 'detached' });
