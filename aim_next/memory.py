@@ -320,11 +320,15 @@ class Memory(MemoryTransfers):
                 if error.code != "FORBIDDEN":
                     raise
         limit = _page_size(args)
+        # A transfer leaves the original star act intact. Start from the
+        # page's current scope, then find this reader's latest act for it.
         rows = sorted([row for kind, scope in scopes for row in db.execute(
-            "SELECT a.id AS star,a.item_id,i.scope_kind,i.scope_id,i.current_revision,r.title FROM memory_star_acts a "
-            "JOIN memory_items i ON i.id=a.item_id JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
-            "WHERE a.actor_id=? AND i.scope_kind=? AND i.scope_id=? AND a.id<? AND a.starred=1 AND r.deleted=0 "
-            "AND NOT EXISTS (SELECT 1 FROM memory_star_acts n WHERE n.actor_id=a.actor_id AND n.item_id=a.item_id AND n.id>a.id) "
+            "SELECT a.id AS star,a.item_id,i.scope_kind,i.scope_id,i.current_revision,r.title "
+            "FROM memory_items i INDEXED BY scoped_memory_items "
+            "CROSS JOIN memory_star_acts a ON a.id=(SELECT n.id FROM memory_star_acts n "
+            "WHERE n.actor_id=? AND n.item_id=i.id ORDER BY n.id DESC LIMIT 1) "
+            "JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision "
+            "WHERE i.scope_kind=? AND i.scope_id=? AND a.id<? AND a.starred=1 AND r.deleted=0 "
             "ORDER BY a.id DESC LIMIT ?", (actor, kind, scope, args.get("cursor", 9223372036854775807), limit+1)).fetchall()],
             key=lambda row: -row["star"])[:limit+1]
         return _bounded_page({"instance_id": self.instance_id, "topic_id": topic["id"]}, rows, limit,

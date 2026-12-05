@@ -2,11 +2,11 @@
 // read in bounded star pages; the existing guard owns every navigation.
 import { messagePreview } from './message-preview.mjs';
 import { routeHref, paintUnread, landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
-import { bindingOf, checkedView, readFailure } from './freshness.mjs';
+import { bindingOf, checkedView, readFailure, supportsAdmission } from './freshness.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { answeredSince, attemptOf, heard, sessionRefused, unreached } from './api.mjs';
 
-const PAGE = 50;
+const PAGE = 50, TOPICS_PER_PAGE = 20;
 export const dossierTitle = item => item.name || messagePreview({ ...item, preview: true }) || 'Untitled dossier';
 export function dossierRows(stars) {
   const seen = new Set();
@@ -18,6 +18,82 @@ export function dossierRows(stars) {
 }
 const plain = e => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
+// The two projections of a newly visible topic share one request. Batch
+// before reaching the document's foreground queue, and send one slice at a
+// time even when a large group has just opened.
+export class OutlineStarPages {
+  constructor(outline) {
+    this.outline = outline;
+    this.waiting = new Map();
+    this.running = false;
+    this.timer = null;
+  }
+  first(handles, name, topic, current) {
+    return new Promise((resolve, reject) => {
+      const row = this.waiting.get(topic) ?? [];
+      row.push({ handles, name, current, resolve, reject });
+      this.waiting.set(topic, row);
+      this.schedule();
+    });
+  }
+  schedule() {
+    if (this.running || this.timer !== null || !this.waiting.size) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush();
+    }, 0);
+  }
+  async flush() {
+    const handles = this.outline.handles;
+    const topics = new Set(), jobs = [];
+    for (const [topic, pending] of this.waiting) {
+      if (topics.size === TOPICS_PER_PAGE) break;
+      this.waiting.delete(topic);
+      for (const job of pending) {
+        if (handles !== job.handles || !job.current()) job.resolve(null);
+        else {
+          topics.add(topic);
+          jobs.push({ topic, ...job });
+        }
+      }
+    }
+    if (!jobs.length) { this.schedule(); return; }
+    const current = () => handles === this.outline.handles && jobs.some(job => job.current());
+    this.running = true;
+    try {
+      const instance = handles.bootstrap.instance_id;
+      const readClass = supportsAdmission(handles.bootstrap) ? 'background' : 'foreground';
+      const answer = checkedView(await this.outline.read('outline_star_pages',
+        { topic_ids: [...topics] }, readClass, current), instance);
+      const ids = [...topics], rows = answer.items;
+      if (!Array.isArray(rows) || !rows.length || rows.length > ids.length ||
+          rows.some((row, index) => row?.topic_id !== ids[index]) ||
+          answer.next_cursor !== (rows.length < ids.length ? rows.at(-1).topic_id : null))
+        throw Error('The outline stars have a different set of topics.');
+      const byTopic = new Map(rows.map(row => [row.topic_id, row]));
+      for (const job of jobs) {
+        const row = byTopic.get(job.topic);
+        if (row) job.resolve(row.error ? { instance_id: instance, error: row.error } : row[job.name]);
+        else {
+          // A large preview used the remaining bytes of this page. Keep the
+          // waiting jobs for the next page, still fenced to their own run.
+          const pending = this.waiting.get(job.topic) ?? [];
+          this.waiting.set(job.topic, [job, ...pending]);
+        }
+      }
+    } catch (error) {
+      const active = current();
+      for (const job of jobs) {
+        if (active) job.reject(error);
+        else job.resolve(null);
+      }
+    } finally {
+      this.running = false;
+      this.schedule();
+    }
+  }
+}
+
 export class OutlineDossiers {
   constructor(outline, {pages = false} = {}) {
     this.pageStars = pages;
@@ -28,6 +104,22 @@ export class OutlineDossiers {
       if (records.some(record => !record.target.closest?.('.ol-dossiers'))) this.sync();
     });
     this.observer.observe(outline.list, {childList:true, subtree:true, attributes:true, attributeFilter:['hidden','inert','open']});
+    const Observer = outline.doc.defaultView.IntersectionObserver;
+    this.viewport = Observer ? new Observer(entries => {
+      for (const { target, isIntersecting } of entries) {
+        const state = this.states.get(target.dataset.topicId ?? target.dataset.parentTopicId);
+        if (!state?.visible) continue;
+        if (target === state.parent) state.parentVisible = isIntersecting;
+        else if (target === state.box) state.boxVisible = isIntersecting;
+        else continue;
+        const visible = state.parentVisible || state.boxVisible;
+        // Notebook changes are tracked only while this part of the rail is
+        // shown. Catch up from Core when it enters the view again.
+        if (this.pageStars && state.inViewport && !visible) state.stale = true;
+        state.inViewport = visible;
+        if (visible) this.reveal(state);
+      }
+    }) : null;
     const rail = outline.host.closest('.rail');
     if (rail) this.observer.observe(rail, {attributes:true, attributeFilter:['class']});
   }
@@ -39,12 +131,16 @@ export class OutlineDossiers {
     // Retire reads, retaining drawn stars and their links through a move.
     // The next run refreshes them; a late old reply cannot publish or clear it.
     for (const state of this.states.values()) {
+      // The new run can accept sidebar changes while its star reads wait
+      // for writing recovery. Refresh any retained pages when visible again.
+      state.stale = true;
       state.busy = null; state.again = false; state.box.setAttribute('aria-busy','false');
     }
   }
   reset() {
     this.clearRecoveries();
     this.epoch++;
+    this.viewport?.disconnect();
     for (const state of this.states.values()) state.box.remove();
     this.states.clear();
   }
@@ -84,10 +180,14 @@ export class OutlineDossiers {
     return [...new Map(parents.map(parent => [parent.dataset.topicId, parent])).values()];
   }
   sync() {
-    if (!this.outline.handles) return;
+    if (!this.outline.handles || this.outline.starsPaused) return;
     const parents = this.parents(), ids = new Set(parents.map(el => el.dataset.topicId));
     for (const [id, state] of this.states) {
-      if (!ids.has(id)) { state.box.remove(); state.visible = false; continue; }
+      if (!ids.has(id) && state.visible) {
+        this.viewport?.unobserve(state.parent);
+        this.viewport?.unobserve(state.box);
+        state.box.remove(); state.visible = false;
+      }
     }
     for (const parent of parents) {
       const id = parent.dataset.topicId;
@@ -95,36 +195,58 @@ export class OutlineDossiers {
       if (!state) {
         const box = this.outline.doc.createElement('div');
         box.className = 'ol-dossiers' + (this.pageStars?' ol-pages':''); box.dataset.parentTopicId = id;
-        state = {id, parent, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
+        state = {id, box, stars:[], next:null, extent:null, links:new Map(), loaded:false, busy:null, error:null};
         this.states.set(id, state);
       }
-      const returned = state.visible === false;
-      state.visible = true; state.parent = parent;
-      // TopicRail retains its own ordering and rows. Restore this topic's
-      // children after its row if that list has just drawn again.
-      const after=this.pageStars&&parent.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')?parent.nextElementSibling:parent;
-      if (after.nextElementSibling !== state.box) after.after(state.box);
-      if (returned || !state.loaded && !state.busy && !state.error) this.load(state);
+      if (!state.visible || state.parent !== parent) {
+        const returned = state.visible === false;
+        if (state.visible) this.viewport?.unobserve(state.parent);
+        state.visible = true; state.parent = parent;
+        state.stale ||= returned;
+        state.parentVisible = state.boxVisible = false;
+        state.inViewport = !this.viewport;
+        this.viewport?.observe(parent);
+      }
+      if (state.inViewport) this.reveal(state);
+      else if (state.loaded || state.error) this.place(state);
     }
     return parents;
+  }
+  place({ parent, box }) {
+    // TopicRail can redraw the rows. Keep each known child immediately after
+    // its parent, with Notebook pages after the dossier rows.
+    const after = this.pageStars && parent.nextElementSibling?.matches('.ol-dossiers:not(.ol-pages)')
+      ? parent.nextElementSibling : parent;
+    if (after.nextElementSibling !== box) {
+      after.after(box);
+      this.viewport?.observe(box);
+    }
+  }
+  reveal(state) {
+    if (!this.outline.handles || this.outline.starsPaused) return;
+    this.place(state);
+    if (!state.busy && (state.stale || !state.loaded && !state.error)) this.load(state);
   }
   refresh(alreadyReading = null, topicIds = null) {
     const parents = this.sync() ?? [];
     return Promise.all(parents.filter(parent => !topicIds || topicIds.has(parent.dataset.topicId)).map(parent => {
       const state = this.states.get(parent.dataset.topicId);
+      if (state?.inViewport === false) { state.stale = true; return true; }
       // A sync read begun during this refresh window is already fresh enough.
       // One that predates the window may have missed its change and must queue.
-      return state?.busy && alreadyReading && !alreadyReading.has(state.busy) ? state.busy : this.load(state);
+      return state?.busy && alreadyReading && !alreadyReading.has(state.busy)
+        ? state.busy : this.load(state, false, null, Boolean(topicIds));
     }));
   }
-  async load(state, more = false, recovering = null) {
-    if (!state || !this.outline.handles) return true;
+  async load(state, more = false, recovering = null, scoped = false) {
+    if (!state || !this.outline.handles || this.outline.starsPaused) return true;
     if (state.busy) {
-      if (!more) state.again = true;
+      if (!more) state.again = scoped || state.again === 'scoped' ? 'scoped' : 'page';
       return state.busy;
     }
     if (more && state.next === null) return true;
     this.cancelRecovery(state);
+    state.stale = false;
     const epoch = this.epoch, handles = this.outline.handles;
     const binding = JSON.stringify(bindingOf(handles.bootstrap)), token = handles.api?.token;
     const owned = () => epoch === this.epoch && handles === this.outline.handles &&
@@ -141,8 +263,19 @@ export class OutlineDossiers {
       try {
         let cursor = more ? state.next : null, stars = more ? [...state.stars] : [], next;
         do {
-          const answer = checkedView(await this.outline.read(this.pageStars?'memory_stars':'stars', {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground'), handles.bootstrap.instance_id);
+          const name = this.pageStars ? 'memory_stars' : 'stars';
+          const batch = cursor === null && !scoped && !state.error &&
+            handles.bootstrap.read_formats?.outline_star_pages?.includes('outline-star-pages-v1');
+          const raw = batch
+            ? await this.outline.starPages.first(handles, name, state.id, () => mine() && state.visible && state.inViewport)
+            : await this.outline.read(name, {topic_id:state.id, limit:PAGE, ...(cursor === null ? {} : {cursor})}, 'foreground', mine);
           if (!mine()) return true;
+          if (batch && raw === null) {
+            state.stale = true;
+            state.again = false;
+            return true;
+          }
+          const answer = checkedView(raw, handles.bootstrap.instance_id);
           if (!Array.isArray(answer.items) || answer.items.some(s => s.topic_id !== state.id || (this.pageStars?!s.item_id:!s.dossier?.id)) ||
               !(answer.next_cursor === null || Number.isSafeInteger(answer.next_cursor) && (cursor === null || answer.next_cursor < cursor))) throw Error('The starred dossiers could not be confirmed.');
           stars.push(...answer.items); next = answer.next_cursor; cursor = next;
@@ -165,13 +298,16 @@ export class OutlineDossiers {
         // slot; an old request must never release a newer run's read.
         if (state.busy === reading) {
           state.busy = null; state.box.setAttribute('aria-busy','false');
+          if (mine() && state.stale && state.visible && state.inViewport) queueMicrotask(() => this.reveal(state));
         }
       }
       // The waiting refresh must include this newer read's result. Otherwise
       // its change cursor could advance while a stale answer is still shown.
       if (mine() && state.again) {
+        const scoped = state.again === 'scoped';
         state.again = false;
-        if (state.visible !== false) return this.load(state);
+        if (state.visible !== false && state.inViewport !== false) return this.load(state, false, null, scoped);
+        state.stale = true;
       }
       return accepted;
     });

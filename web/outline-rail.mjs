@@ -53,7 +53,7 @@ import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from 
 import { book, scopeOf, arrangeItems, moved, movedWords, orderOf } from './outline-order.mjs';
 import { panes } from './panes.mjs';
 import { presses, questionTarget } from './waiting-questions.mjs';
-import { OutlineDossiers } from './outline-dossiers.mjs';
+import { OutlineDossiers, OutlineStarPages } from './outline-dossiers.mjs';
 import { glyph } from './glyphs.mjs';
 import { RailDimming } from './rail-dimming.mjs';
 import { RailTopicFold } from './rail-topic-fold.mjs';
@@ -188,6 +188,7 @@ export class OutlineRail {
     this.phoneMedia.addEventListener?.('change', () => this.paint());
     this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
     this.menus = new OutlineMenus(this);
+    this.starPages = new OutlineStarPages(this);
     this.dossiers = new OutlineDossiers(this);
     this.notebookStars = new OutlineDossiers(this,{pages:true});
     // ↑ above its first row (New outcome, the heading's pencil) and ↓ below its last go on in the side rail: up to the
@@ -276,6 +277,7 @@ export class OutlineRail {
   ready(handles) {
     if (!['topic', 'conversation', 'workspace'].includes(handles.route?.kind)) return;
     this.handles = handles;
+    this.starsPaused = Boolean(handles.deferOutlineStars);
     this.outcomesKey = handles.live?.outcomes ?? null; this.readOutcomesKey = null;
     this.starting = handles.route?.kind === 'workspace';
     const { bootstrap } = handles;
@@ -342,8 +344,16 @@ export class OutlineRail {
       if (handles.outcomeChanges) handles.outcomeChanges.outlineReturn = true;
       else returnRead = changed();
     } : null;
+    let warming = false;
     this.warmOutlineScopes = returns ? () => {
-      if (this.doc.visibilityState === 'visible' && this.sidebarChanges.hasNewScopes()) changed();
+      if (warming) return;
+      warming = true;
+      // The whole star page is painted together. Learn its visible Notebook
+      // scopes once, after the children have taken their place in the rail.
+      this.doc.defaultView.requestAnimationFrame(() => setTimeout(() => {
+        warming = false;
+        if (current() && this.doc.visibilityState === 'visible' && this.sidebarChanges.hasNewScopes()) changed();
+      }, 0));
     } : null;
     const unlistenOutcome = handles.outcomeChanges?.listen(async (dirty, outlineReturn) => {
       if (!returns) return this.reload(dirty);
@@ -389,6 +399,12 @@ export class OutlineRail {
     this.paint();
     if (!handles.outcomeChanges) { if (this.sidebarChanges.enabled) changed(); else this.reload(); }
   }
+  startStars(handles) {
+    if (this.handles !== handles || !this.starsPaused) return;
+    this.starsPaused = false;
+    this.dossiers.sync();
+    this.notebookStars.sync();
+  }
   // Watch the authorized open workspace lists and only Notebook topics whose
   // starred pages are displayed. Personal changes cover stars/counts globally.
   changeContext() {
@@ -406,7 +422,7 @@ export class OutlineRail {
       if (!this.pages?.loaded.has(current.workspace_id)) scopes.push({ kind: 'topic', id: current.id });
     }
     for (const [id, state] of this.dossiers.states) if (state.visible !== false && state.stars.length) starredTopics.add(id);
-    for (const [id, state] of this.notebookStars.states) if (state.visible !== false && state.stars.length) {
+    for (const [id, state] of this.notebookStars.states) if (state.visible !== false && state.inViewport !== false && state.stars.length) {
       pages.set(id, new Set(state.stars.map(item => item.item_id)));
       scopes.push({ kind: 'topic', id });
     }

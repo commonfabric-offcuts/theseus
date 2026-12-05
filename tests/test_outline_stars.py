@@ -70,6 +70,31 @@ class OutlineStars(StackCase):
         self.assertEqual(denied["error"]["code"], "FORBIDDEN")
         self.assertEqual(self.scoped(limit=0)["error"]["code"], "INVALID_ARGUMENT")
 
+    def test_outline_first_pages_reuse_exact_scoped_cursors_and_fence_each_topic(self):
+        roots = [self.post(f"Batch dossier {index}") for index in range(6)]
+        for root in roots:
+            self.committed(self.star(root))
+        for index in range(6):
+            target = {"item_id": f"batch-memory-{index}", "owner_scope": {"kind": "topic", "id": "t1"}}
+            self.committed(self.command("memory.create", {"title": f"Page {index}", "body": "Notebook words",
+                                                         "attachments": [], "references": []},
+                                        target=target, expected={"item_revision": 0}))
+            self.committed(self.command("memory.star", {"starred": True},
+                                        target={"item_id": target["item_id"]}, expected={"star_revision": 0}))
+        answer = self.store.view("owner", "outline_star_pages", {"topic_ids": ["missing", "t1"]})
+        missing, topic = answer["items"]
+        self.assertEqual(missing["topic_id"], "missing")
+        self.assertEqual(set(missing), {"topic_id", "error"})
+        self.assertEqual(missing["error"]["code"], "FORBIDDEN")
+        self.assertEqual(topic["stars"], self.scoped(limit=5))
+        self.assertEqual(topic["memory_stars"], self.store.view("owner", "memory_stars", {"topic_id": "t1", "limit": 5}))
+        self.assertEqual(answer["next_cursor"], None)
+        self.assertEqual(self.scoped(cursor=topic["stars"]["next_cursor"])["items"][0]["dossier"]["id"], roots[0])
+        memory = self.store.view("owner", "memory_stars", {"topic_id": "t1", "cursor": topic["memory_stars"]["next_cursor"]})
+        self.assertEqual([item["item_id"] for item in memory["items"]], ["batch-memory-0"])
+        self.assertEqual(self.store.view("owner", "outline_star_pages", {"topic_ids": ["t1", "t1"]})["error"]["code"], "INVALID_ARGUMENT")
+        self.assertEqual(self.store.view("outsider", "outline_star_pages", {"topic_ids": ["t1"]})["items"][0]["error"]["code"], "FORBIDDEN")
+
     def test_dossier_landing_keeps_root_and_scopes_members_before_limiting(self):
         root = self.post("Old dossier root")
         first = self.post("First reply", reply_to=root)

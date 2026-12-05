@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dossierRows, dossierTitle, OutlineDossiers } from '../web/outline-dossiers.mjs';
+import { dossierRows, dossierTitle, OutlineDossiers, OutlineStarPages } from '../web/outline-dossiers.mjs';
 
 const star = (n, id, name='') => ({star:n,topic_id:'t',dossier:{id,name,body:'**First words**\nMore'}});
 test('outline dossiers preserve star order and real identity, and use the feed title rule', () => {
@@ -76,4 +76,37 @@ test('1005 navigation retains starred nodes and fences a late read before a fres
   assert.equal(f.state.box,box);assert.equal(f.state.stars[0].dossier.id,'kept');assert.equal(f.state.busy,null);
   release(f.page([star(2,'old-run')])());await old;assert.equal(f.state.stars[0].dossier.id,'kept');
   f.queue.push(f.page([star(3,'fresh')]));await f.subject.load(f.state);assert.equal(f.state.stars[0].dossier.id,'fresh');
+});
+
+test('the two visible star projections share one read and follow a byte-limited prefix', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } }, calls = [];
+  const outline = { handles, async read(name, { topic_ids }) {
+    calls.push({ name, topic_ids });
+    const topic_id = topic_ids[0];
+    return { instance_id: 'instance', items: [{ topic_id, stars: topic_id + '-dossiers', memory_stars: topic_id + '-pages' }],
+      next_cursor: topic_ids.length > 1 ? topic_id : null };
+  } };
+  const pages = new OutlineStarPages(outline);
+  const answers = await Promise.all([
+    pages.first(handles, 'stars', 't', () => true),
+    pages.first(handles, 'memory_stars', 't', () => true),
+    pages.first(handles, 'memory_stars', 'u', () => true),
+  ]);
+  assert.deepEqual(answers, ['t-dossiers', 't-pages', 'u-pages']);
+  assert.deepEqual(calls, [
+    { name: 'outline_star_pages', topic_ids: ['t', 'u'] },
+    { name: 'outline_star_pages', topic_ids: ['u'] },
+  ]);
+});
+
+test('scrolling a star page away while it waits for transport quietly defers it', async () => {
+  const handles = { bootstrap: { instance_id: 'instance' } };
+  let visible = true;
+  const pages = new OutlineStarPages({ handles, async read(_name, _args, _lane, current) {
+    assert.equal(current(), true);
+    visible = false;
+    assert.equal(current(), false);
+    throw Object.assign(Error('Retired read'), { code: 'READ_SUPERSEDED' });
+  } });
+  assert.equal(await pages.first(handles, 'stars', 't', () => visible), null);
 });

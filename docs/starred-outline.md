@@ -17,12 +17,18 @@ answers keep their current shape. Pagination remains by star ID; the outline
 deduplicates dossier IDs across the pages it has read. More starred dossiers
 under a topic reads the next page. Refresh rereads the extent already loaded.
 
-The outline reads only drawn, loaded topic parents. Folding a parent hides
-its children; an unloaded parent has none. New reads, rename, star and unstar
-follow the existing commit feed. A forbidden read removes its titles; another
-read failure keeps the last confirmed titles and offers Retry under that
-parent. Busy reads keep existing titles and controls, with aria-busy. A new
-page or actor starts with no cached titles from the previous one.
+The outline starts a topic's star reads when its row comes into view. Folding
+a parent hides its children. Scrolling to a loaded row reveals its children
+without fetching stars for the rows farther down. On a topic open or switch,
+outline star reads wait until the startup recovery pass finishes. The first
+read can cover up to twenty visible parents, five stars of each kind per
+parent, under the usual summary byte bound. More uses that parent's own cursor.
+The commit feed still refreshes affected titles. If an affected row is outside
+the view, its refresh waits until it scrolls back into view. A forbidden read
+removes its titles. Another read failure keeps the last confirmed titles and
+offers Retry under that parent. Busy reads keep existing titles and controls,
+with aria-busy. A new page or actor starts with no cached titles from the
+previous one.
 
 Rows join the outline's single Tab stop and native arrow navigation as children
 of their topic. Return, a click or a phone tap opens the canonical root in its
