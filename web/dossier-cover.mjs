@@ -609,7 +609,8 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
 
 function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   let area = sheet.querySelector('.cover-reader-waits');
-  const placement = coverWaitPositions.get(sheet.querySelector('.cover-stands'));
+  const stands = sheet.querySelector('.cover-stands');
+  const placement = coverWaitPositions.get(stands);
   if (placement && readerWaits.length && !area) {
     area = element(doc, 'span', 'cover-reader-waits');
     const { parent, after } = placement;
@@ -618,7 +619,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   }
   if (placement && !readerWaits.length) area?.remove();
   const strip = sheet.querySelector('.cover-slot-strip');
-  const chartInStands = sheet.querySelector('.cover-stands .dev-release-charts');
+  const chartInStands = strip && stands?.querySelector('.dev-release-charts');
   const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
   const sections = [];
   if (next) {
