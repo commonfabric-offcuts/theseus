@@ -625,13 +625,14 @@
 .row-pill .pill-words{overflow:hidden;text-overflow:ellipsis}
 .row-pill[data-state=done],.row-pill[data-state=done] svg{color:var(--accent)}
 .row-pill[data-state=waiting]{color:var(--warn)}
-.cover-wait>a.topic-state,a.pill-waits{text-decoration:none}
+.cover-wait>a.topic-state,a.pill-waits,a.cover-wait-met{text-decoration:none}
 /* A Waiting tap can move its opener behind the Reader before the browser
    drops its touch overlay. Keep that rectangle out of the reading pane. */
 :is(.cover-wait>a.topic-state,a.pill-waits,#topic-description a.topic-state,.state-question,.ol-waiting){
   -webkit-tap-highlight-color:transparent
 }
-.cover-wait>a.topic-state:hover,a.pill-waits:hover{text-decoration:underline}
+.cover-wait>a.topic-state:hover,a.pill-waits:hover,a.cover-wait-met:hover{text-decoration:underline}
+.cover-wait[data-wait-met=true]>.cover-pending-detail{display:none}
 .only-new .dossier-cover,.reply-stack[data-compact=true]>.dossier-cover,.message-card[data-folded=true]>.row-pills{display:none}
 
 /* Structured covers share the same reading order on the feed and in Reader. */
@@ -880,7 +881,7 @@
   letter-spacing: .09em;
 }
 .cover-slot-wait { position: relative; }
-.cover-slot-wait::before {
+.cover-slot-wait:not(:has(>.cover-wait[data-wait-met=true]))::before {
   position: absolute;
   inset-block: .2rem;
   inset-inline-start: 0;

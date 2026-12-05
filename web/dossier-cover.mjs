@@ -237,12 +237,31 @@ function waitLink(doc, words, wait, context) {
     : element(doc, 'span', '', words);
 }
 
+function metWaitPill(doc, context, wait, count = 1) {
+  const pill = context.readOnly ? element(doc, 'span') : waitLink(doc, '', wait, context);
+  pill.className = 'row-pill cover-wait-met';
+  pill.dataset.state = 'done';
+  pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', count === 1 ? 'Met' : `${count} met`));
+  return pill;
+}
+
 function waitsLabel(doc, owner, wait, context, inStrip = false) {
+  if (wait.met === true) return metWaitPill(doc, context, wait);
   const mine = owner === context.viewer;
   const words = mine ? (inStrip ? 'Waiting on you' : 'Waits on you') : `Waits on ${context.nameOf(owner)}`;
   const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
   label.className = inStrip ? 'cover-slot-label' : (mine ? 'topic-state mine asks-you' : 'topic-state');
   return label;
+}
+
+function refreshWaitState(row, next) {
+  if (next.dataset.waitMet === undefined || next.dataset.waitMet === row.dataset.waitMet) return;
+  row.dataset.waitMet = next.dataset.waitMet;
+  const label = row.children[0], current = next.children[0];
+  label.className = current.className;
+  if (current.dataset.state) label.dataset.state = current.dataset.state;
+  else delete label.dataset.state;
+  label.replaceChildren(...current.childNodes);
 }
 
 // The cover as its sheet: where it stands; the payload, with its label, words,
@@ -360,8 +379,8 @@ function coverCopyWords(cover, context) {
     for (const { label, text } of writtenSections(cover)) parts.push(`${label}\n${text}`);
   }
   for (const wait of cover.waiting ?? []) {
-    const name = context.nameOf(wait.actor_id ?? cover.owner);
-    parts.push(`Waits on ${name}: ${wait.text}${wait.default == null ? '' : ` (default: ${wait.default})`}`);
+    const label = wait.met === true ? 'Met' : `Waits on ${context.nameOf(wait.actor_id ?? cover.owner)}`;
+    parts.push(`${label}: ${wait.text}${wait.default == null ? '' : ` (default: ${wait.default})`}`);
   }
   if (!structured) parts.push(delivery);
   return parts.filter(Boolean).join('\n\n');
@@ -594,7 +613,9 @@ export function coverSheet(doc, cover, context, previous = null) {
   for (const [visibleIndex, wait] of waits.entries()) {
     const inStrip = visibleIndex === boxWait;
     const index = cover.quote_wait_indices?.[visibleIndex] ?? visibleIndex;
-    const row = line('cover-wait', quote ? [wait, cover.owner, index] : [wait, cover.owner]);
+    const { met, ...written } = wait;
+    const row = line('cover-wait', [written, cover.owner, quote ? index : null]);
+    row.dataset.waitMet = String(met === true);
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
@@ -619,6 +640,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     } else if (choices) row.append(choices);
     if (!choices) {
       const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
+      if (!wait.options?.length && wait.default == null && !wait.ask_id) note.classList.add('cover-pending-detail');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
         const options = 'options' in wait ? (wait.options.length ? `Options: ${wait.options.join(' | ')} · ` : 'No choices · ') : '';
@@ -631,7 +653,11 @@ export function coverSheet(doc, cover, context, previous = null) {
     const answers = coverAnswers(doc, wait, waitContext); if (answers) row.append(answers);
     if (ctx.readOnly && !actions && !wait.go_ahead_changed && (wait.actor_id ?? cover.owner) === ctx.viewer) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
-      if (message) row.append(answerInConversation(doc, ctx.topicId, message));
+      if (message) {
+        const answer = answerInConversation(doc, ctx.topicId, message);
+        if (!wait.ask_id) answer.classList.add('cover-pending-detail');
+        row.append(answer);
+      }
     }
     if (inStrip) {
       const box = element(doc, 'li', 'cover-slot-box cover-slot-wait');
@@ -681,7 +707,11 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (!available.has(key)) available.set(key, []);
       available.get(key).push(node);
     }
-    const desired = new Map([...rows].map(([node, key]) => [preferred.get(node) ?? available.get(key)?.shift() ?? node, key]));
+    const desired = new Map([...rows].map(([node, key]) => {
+      const retained = preferred.get(node) ?? available.get(key)?.shift() ?? node;
+      if (retained !== node) refreshWaitState(retained, node);
+      return [retained, key];
+    }));
     for (const node of [...previous.children]) if (!desired.has(node)) node.remove();
     let index = 0;
     for (const node of desired.keys()) {
@@ -692,6 +722,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const retainedStrip = slotWait ? previous.querySelector('.cover-slot-strip') : null;
     const priorWait = kept.slotWait;
     if (slotWait && priorWait?.node.parentNode === retainedStrip && priorWait.key === slotWait.key) {
+      refreshWaitState(priorWait.node.children[0], slotWait.node.children[0]);
       slotWait = priorWait;
     } else {
       priorWait?.node.remove();
@@ -740,16 +771,24 @@ export function coverPills(doc, cover, context) {
   for (const item of cover.items ?? []) {
     const row = element(doc, 'span', 'cover-item'); row.append(itemRow(doc, item)); pills.append(row);
   }
-  if ((cover.waiting ?? []).length) {
-    const pill = waitLink(doc, '', cover.waiting[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
-    const count = cover.waiting.length;
-    pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(cover.waiting.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-    pill.title = cover.waiting.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+  const waiting = cover.waiting ?? [];
+  const pending = waiting.filter(wait => wait.met !== true);
+  const met = waiting.filter(wait => wait.met === true);
+  if (pending.length) {
+    const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
+    const count = pending.length;
+    pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
+    pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
     pills.append(pill);
-    for (const wait of cover.waiting) {
-      const choices = choiceControls(doc, wait, ctx); if (choices) pills.append(choices);
-      const answers = coverAnswers(doc, wait, ctx); if (answers) pills.append(answers);
-    }
+  }
+  if (met.length) {
+    const pill = metWaitPill(doc, ctx, met[0], met.length);
+    pill.title = met.map(wait => wait.text).join('\n');
+    pills.append(pill);
+  }
+  for (const wait of waiting) {
+    const choices = choiceControls(doc, wait, ctx); if (choices) pills.append(choices);
+    const answers = coverAnswers(doc, wait, ctx); if (answers) pills.append(answers);
   }
   for (const answer of cover.answered_choices ?? []) {
     const choices = choiceControls(doc, answer, ctx); if (choices) pills.append(choices);
