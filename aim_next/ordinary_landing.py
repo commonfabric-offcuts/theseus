@@ -1,4 +1,4 @@
-"""The current offer for an item whose ordinary landing evidence agrees."""
+"""The current offer for a piece whose ordinary landing evidence agrees."""
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +13,10 @@ from .health import HEALTH_ACTOR
 from .message_edit import current_words
 
 
-VERDICT = re.compile(r"^\([^\n)]+\)\s+(ship|hold)\s*(?:[—–-]\s*)?item (\d+), round \d+ at ([0-9a-f]{40})\s*$", re.I)
+VERDICT = re.compile(
+    r"^\([^\n)]+\)\s+(?P<status>ship|hold)\s*(?:[—–-]\s*)?item "
+    r"(?P<items>[1-9][0-9]*(?:(?:\s+and\s+|,\s*)[1-9][0-9]*)?), "
+    r"round (?P<round>[0-9]+) at (?P<head>[0-9a-f]{40})\s*$", re.I)
 OFFER_KEY = "ordinary_landing_offer.v1:"
 
 
@@ -38,7 +41,7 @@ def _build_actor(db, workspace):
     return None
 
 
-def _audit_verdict(db, workspace, piece, number, freeze, carry, recipient):
+def _audit_verdict(db, workspace, piece, members, freeze, carry, recipient, approval):
     author = _audit_actor(db, workspace)
     if author is None or author == recipient:
         return None
@@ -50,14 +53,36 @@ def _audit_verdict(db, workspace, piece, number, freeze, carry, recipient):
         (piece["topic_id"], author, freeze["at_ms"]),
     )
     heads = {freeze["head_commit"], carry}
+    wanted = {str(number): number for number in members}
+    found = {}
     for row in rows:
         words, revision, _ = current_words(db, row["id"], plain=True)
         line = next((line.strip() for line in (words or "").splitlines() if line.strip() and not line.lstrip().startswith(">")), "")
         verdict = VERDICT.fullmatch(line)
-        if verdict is None or verdict[2] != str(number) or verdict[3].lower() not in heads:
+        if verdict is None or verdict["head"].lower() not in heads:
             continue
-        return verdict[1].lower(), {"message_id": row["id"], "revision": revision}
-    return None
+        numbers = re.findall(r"[0-9]+", verdict["items"])
+        if len(numbers) != len(set(numbers)) or any(number not in wanted for number in numbers):
+            continue
+        status = verdict["status"].lower()
+        audit = {"message_id": row["id"], "revision": revision}
+        if len(members) == 1:
+            return status, audit
+        for number in numbers:
+            found.setdefault(wanted[number], (status, audit, verdict["head"].lower(), verdict["round"]))
+        if len(found) == len(members):
+            break
+    if any(status == "hold" for status, _, _, _ in found.values()):
+        return "hold", None
+    if len(found) != len(members):
+        return None
+    reviewed = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
+                          (approval["seq"], piece["id"])).fetchone()
+    if reviewed is None or any(round_number != str(reviewed["round"]) for _, _, _, round_number in found.values()):
+        return None
+    if len({head for _, _, head, _ in found.values()}) != 1:
+        return None
+    return "ship", [dict(found[number][1], item=number) for number in members]
 
 
 def landing_live_base(db, cache):
@@ -74,7 +99,7 @@ def comparison_passed(reading, now_ms):
 
 
 def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
-    if (not freeze or freeze["judged"] or not reading or len(members) != 1 or not stage
+    if (not freeze or freeze["judged"] or not reading or len(members) not in (1, 2) or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
     observation = reading["observation"]
@@ -91,7 +116,8 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     recipient = _build_actor(db, workspace)
     if not recipient:
         return None
-    verdict, audit = _audit_verdict(db, workspace["id"], piece, item, freeze, reading["carry_commit"], recipient) or (None, None)
+    verdict, audit = _audit_verdict(db, workspace["id"], piece, members, freeze, reading["carry_commit"],
+                                    recipient, observation["approval"]) or (None, None)
     if verdict == "hold":
         return {"status": "held", "reason": "an Audit hold"}
     if store._held(db, workspace["id"], "piece", piece["id"]):
@@ -99,21 +125,29 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     if verdict != "ship" or stage["stage_id"] != "wait":
         return None
     offer = {"item": item, "head": reading["carry_commit"], "base": reading["base_commit"], "recipient": recipient}
-    key = OFFER_KEY + hashlib.sha256(_json([piece["id"], offer]).encode()).hexdigest()
+    identity = [piece["id"], offer]
+    if len(members) == 2:
+        offer["items"] = members
+        identity.append(audit)
+    key = OFFER_KEY + hashlib.sha256(_json(identity).encode()).hexdigest()
     sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
     return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None)
 
 
 def combined_offer(store, db, workspace, release, members, link, cache):
     """Recheck the offered source at the revision Combine transferred."""
-    if not link or members != [link["item"]] or release["commit_sha"] not in (None, link["head"]):
+    if not link or members != link.get("items", [link["item"]]):
+        return None
+    merge_commit = link.get("merge_commit")
+    allowed_commits = (merge_commit,) if merge_commit else (None, link["head"])
+    if release["commit_sha"] not in allowed_commits:
         return None
     source = db.execute("SELECT * FROM pipeline_pieces WHERE id=? AND workspace_id=? AND kind='piece'",
                         (link["source"], workspace["id"])).fetchone()
     entry = db.execute("SELECT * FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
                        (link["entry"], link["source"])).fetchone()
     observed = link["observation"]
-    # Combine ends the one source entry and transfers its one member in the
+    # Combine ends the one source entry and transfers its members in the
     # same transaction, advancing its revision once. Later source changes
     # must not revive the earlier offer.
     if (source is None or source["version"] != observed["piece_revision"] + 1 or entry is None
@@ -133,6 +167,8 @@ def combined_offer(store, db, workspace, release, members, link, cache):
         return None
     if store._held(db, workspace["id"], "release", store._next_release(db)):
         return {"status": "held", "reason": "a holding Ask"}
+    if merge_commit:
+        offer["merge_commit"] = merge_commit
     return dict(offer, source_piece_id=source["id"])
 
 
@@ -150,7 +186,8 @@ def tell_offer(store, db, actor, topic, offer, argv):
         return {"message_id": offer["message_id"], "changed": False}, []
     if not store._health_author(db):
         raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
-    body = (f"Item {offer['item']} is ready to land. The exact carry is `{offer['head']}` "
+    subject = f"Items {offer['items'][0]} and {offer['items'][1]} are" if "items" in offer else f"Item {offer['item']} is"
+    body = (f"{subject} ready to land. The exact carry is `{offer['head']}` "
             f"on live `{offer['base']}`. The final preflight runs first.\n\n"
             f"```sh\n{shlex.join(argv)}\n```")
     snapshot = {"body": body, "intent": "tell", "addressees": [actor], "attachments": [], "quotes": []}

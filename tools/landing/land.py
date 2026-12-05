@@ -26,6 +26,8 @@ WT = Path(SPEC['wt']); BASE = SPEC['base']; SOURCE = SPEC['source']; TREE = SPEC
 ITEMS = SPEC['items']; PIECE = SPEC['piece']; TOPIC = SPEC['topic']; RELEASE = SPEC['release']; REVIEW = SPEC['review']
 TITLE = SPEC['title']; FILES = SPEC['files']; KIND = SPEC.get('kind', 'ordinary'); JUDGMENT = SPEC.get('judgment')
 PREFLIGHT = '--preflight' in sys.argv
+PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2
+pair_offer_message = None
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
@@ -54,6 +56,7 @@ def require_offer(observed):
         raise RuntimeError(refusal)
 
 def before_merge(attempt):
+    global pair_offer_message
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     require_offer(observed)
@@ -63,7 +66,11 @@ def before_merge(attempt):
         raw = run(CLI + ['read', ref['topic'], '--after', str(ref['seq'] - 1), '--limit', '1'])
         carry_read = decisions.message_from_read([json.loads(line) for line in raw.splitlines() if line.strip()],
                                                  ref['id'])
-    return decisions.merge_authority(SPEC, observed, REUSE_COMBINE, carry_read)
+    authority = decisions.merge_authority(SPEC, observed, REUSE_COMBINE, carry_read)
+    if PAIRED_ORDINARY:
+        pair_offer_message = observed['piece']['landing_offer']['message_id']
+        return authority, pair_offer_message
+    return authority
 
 def stage(name, argv):
     # Stage moves may need fable's authority; a refusal is recorded, never worked around.
@@ -140,6 +147,8 @@ try:
     # checked here, before any effect, and no ENTER-WAIT or second combine is attempted on it.
     release_piece_record=current.get('piece') or {}
     REUSE_COMBINE=release_piece_record.get('kind')=='release'
+    if PAIRED_ORDINARY and REUSE_COMBINE:
+        raise RuntimeError('The ordinary pair must transfer its offer when it combines the verified GitHub merge')
     if REUSE_COMBINE:
         assert str(release_piece_record.get('release_number'))==str(RELEASE), ('release piece number', release_piece_record.get('release_number'), RELEASE)
         assert release_piece_record.get('commit') in (None, SOURCE), ('release piece commit', release_piece_record.get('commit'), SOURCE)
@@ -250,16 +259,30 @@ try:
         train_record['lookahead'] = SPEC['lookahead']
     save('TRAIN.json', train_record)
     phase='combine'
-    stage('STAGE-NOTE.json', ['stage-note',PIECE,REVIEW]) if PIECE else save('STAGE-NOTE.json',{'skipped':'no piece'})
+    if not PAIRED_ORDINARY:
+        stage('STAGE-NOTE.json', ['stage-note',PIECE,REVIEW]) if PIECE else save('STAGE-NOTE.json',{'skipped':'no piece'})
     if PIECE and REUSE_COMBINE:
         save('COMBINE.json',{'reused':PIECE,'release':RELEASE,'merge':merge})
         current=item('COMBINE-READBACK.json')
         assert current['piece']['id']==PIECE and current['stage']['stage_id'] in ('combine','checks'), ('release piece changed', current['piece'].get('id'), current['stage'])
         release_piece=PIECE
     elif PIECE:
-        assert stage('COMBINE.json', ['combine',WORKSPACE,'--release',str(RELEASE),'--pieces',PIECE,'--topic',TOPIC,'--commit',merge]), 'combine refused'
+        extra = []
+        if PAIRED_ORDINARY:
+            # merge_pull already verified both parents and the exact carried tree.
+            save('ORDINARY-MERGE.json', {'offer_message_id': pair_offer_message, 'parents': [BASE, SOURCE], 'merge_commit': merge})
+            extra = ['--ordinary-merge', str(OUT/'ORDINARY-MERGE.json')]
+        assert stage('COMBINE.json', ['combine',WORKSPACE,'--release',str(RELEASE),'--pieces',PIECE,
+                                     '--topic',TOPIC,'--commit',merge,*extra]), 'combine refused'
         current=item('COMBINE-READBACK.json')
         release_piece=current['piece']['id']
+        if PAIRED_ORDINARY:
+            refusal = decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message)
+            if refusal:
+                raise RuntimeError(refusal)
+            # The release owns this progress note. Changing the source here
+            # would make its exact offer and comparison stale.
+            assert stage('STAGE-NOTE.json', ['stage-note',release_piece,REVIEW]), 'stage note refused'
     else:
         save('COMBINE.json',{'skipped':'no piece'})
     if PIECE and current['stage']['stage_id']!='checks':
@@ -272,6 +295,11 @@ try:
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
         if host_policy['kind']=='restart': wait_boundary(INSTANCE, SETTINGS['seat'])
+        if PAIRED_ORDINARY:
+            current = item('ITEM-STAGE-PREDEPLOY.json')
+            refusal = decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message)
+            if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
+                raise RuntimeError(refusal or 'The audited pair left Checks before deploy')
         phase='deploy';save('DEPLOY-START.json',{'at':now(),'release':RELEASE,'merge':merge,'source':SOURCE,'base':BASE,'tree':TREE})
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
