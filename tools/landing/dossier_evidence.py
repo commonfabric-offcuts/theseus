@@ -41,8 +41,11 @@ if attempt.resolve().parent.name != 'attempts':
     refuse('%s is not an attempt inside a landing folder' % attempt)
 folder = attempt.resolve().parent.parent
 spec = json.loads((folder / 'SPEC.json').read_text())
-if not (isinstance(spec.get('piece'), str) and isinstance(spec.get('approved_head'), str) and spec.get('items') == [int(item)]):
-    refuse('SPEC.json does not name this item alone with its piece and approved head')
+items = spec.get('items')
+if not (isinstance(spec.get('piece'), str) and isinstance(spec.get('approved_head'), str)
+        and isinstance(items, list) and len(items) in (1, 2) and all(type(number) is int for number in items)
+        and len(set(items)) == len(items) and items[0] == int(item)):
+    refuse('SPEC.json does not name this landing with its piece and approved head')
 out = subprocess.run(AN + ['item', config.get('workspace'), item, '--json'], capture_output=True, text=True)
 if out.returncode != 0 or not out.stdout.strip():
     refuse('item %s unreadable' % item)
@@ -57,7 +60,9 @@ if len(mine) == 1 and mine[0].get('kind') == 'release':
     if not premerge.exists():
         refuse('the combined landing has no pre-merge source offer receipt')
     observed = json.JSONDecoder().raw_decode(premerge.read_text())[0]['item']
-    if ((observed.get('piece') or {}).get('id') != spec['piece']
+    offered_piece = observed.get('piece') or {}
+    if (offered_piece.get('id') != spec['piece']
+            or (len(items) == 2 and offered_piece.get('items') != items)
             or decisions.ordinary_offer_refusal(observed, spec['source'], spec['base'])):
         refuse('the pre-merge receipt does not name the combined landing and its exact offer')
     source = observed['piece']['landing_offer'].get('source_piece_id')
@@ -76,6 +81,9 @@ def board_read(read):
         return None
     return decisions.message_from_read([json.loads(x) for x in got.stdout.split('\n') if x.strip()], read['id'])
 
+
+if len(items) == 2 and mine[0].get('items') != items:
+    refuse('the audited build piece does not contain both landing items')
 
 frozen = (mine[0].get('freeze') or {}).get('head_commit')
 try:

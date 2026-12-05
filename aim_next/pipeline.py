@@ -1398,7 +1398,7 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             # A combine is a durable candidate plan. Git membership and the
             # authenticated run are checked by admission outside this transaction.
             payload["judged_train"] = {"candidate_commit": args.get("commit_sha"), "sources": train_sources}
-        if len(selected) == 1 and not multiple and not judged[0]:
+        if len(selected) == 1 and not judged[0]:
             source, entry, members, freeze = selected[0]
             approval = self._piece_approval(db, source["id"], freeze)
             cache = {}
@@ -1408,6 +1408,8 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
                     and args.get("commit_sha") in (None, offer["head"])):
                 payload["ordinary_offer"] = {key: offer[key] for key in ("item", "head", "key", "message_id")}
                 payload["ordinary_offer"].update(source=source["id"], entry=entry["seq"], observation=reading["observation"])
+                if "items" in offer:
+                    payload["ordinary_offer"]["items"] = offer["items"]
         self._fact(db, workspace["id"], "combine", ms, actor, payload)
         self._settle(db, workspace["id"])
         version = self._bump(db, workspace["id"], release_id)

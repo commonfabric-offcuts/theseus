@@ -58,11 +58,15 @@ def carry_refusal(spec, source_parents):
 
 
 def ordinary_offer_refusal(observed, source, base):
-    offer = (observed.get('piece') or {}).get('landing_offer') or {}
+    piece = observed.get('piece') or {}
+    offer = piece.get('landing_offer') or {}
     if offer.get('status') == 'held':
         return 'This ordinary landing waits on ' + offer['reason']
     if (offer.get('status'), offer.get('head'), offer.get('base')) != ('ready', source, base) or not offer.get('message_id'):
         return 'The ordinary landing offer is not current for this carry and live base'
+    items = piece.get('items') or []
+    if len(items) > 1 and offer.get('items') != items:
+        return 'The ordinary landing offer does not name both bound items'
     return None
 
 
@@ -110,7 +114,9 @@ def merge_authority(spec, current, reuse_combine, carry_read=None):
         candidate = piece.get('train_candidate')
         freeze = piece.get('freeze')
         freeze_head = (freeze or {}).get('head_commit')
-        bound_candidate = (commit == spec['source'] or candidate == spec['source']
+        ordinary_pair = (spec.get('kind') == 'ordinary' and len(spec['items']) == 2
+                         and not ordinary_offer_refusal(current, spec['source'], spec['base']))
+        bound_candidate = (commit == spec['source'] or candidate == spec['source'] or ordinary_pair
                            or (len(spec['items']) == 1 and freeze_head in (spec['approved_head'], spec['source'])))
         if (str(piece.get('release_number')) != str(spec['release'])
                 or commit not in (None, spec['source'])
