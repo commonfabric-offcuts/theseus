@@ -19,10 +19,10 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
-import { coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
+import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 
 const element = (doc, tag, className, text) => {
@@ -607,7 +607,12 @@ export function coverSheet(doc, cover, context, previous = null) {
   // Reopening a wait appends it to the cover without changing when its Ask was sent.
   const newest = asks.length <= 1 ? asks[0] : asks.every(wait => Number.isSafeInteger(wait.ask_seq)) &&
     asks.reduce((latest, wait) => wait.ask_seq > latest.ask_seq ? wait : latest);
-  const rowChoices = newest && { wait: newest, topicId: ctx.topicId };
+  const rowChoices = newest && coverActions?.sendChoices && { wait: newest, topicId: ctx.topicId };
+  const choiceSections = rowChoices ? coverChoiceSections(sheet) : null;
+  const firstChoiceSection = choiceSections?.keys().next().value;
+  const firstChoiceLine = firstChoiceSection?.closest('.cover-line');
+  const choiceLabels = firstChoiceLine && [...new Set([...choiceSections.keys()]
+    .map(section => section.children[0].children[0].textContent.trim()).filter(Boolean))];
   const strip = sheet.querySelector('.cover-slot-strip');
   const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;
   let slotWait = null;
@@ -615,7 +620,10 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inStrip = visibleIndex === boxWait;
     const index = cover.quote_wait_indices?.[visibleIndex] ?? visibleIndex;
     const { met, ...written } = wait;
-    const row = line('cover-wait', [written, cover.owner, quote ? index : null]);
+    const cue = wait === newest && choiceLabels?.length
+      ? `Choose in ${new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels)}${inStrip ? '' : ' below'}.` : null;
+    const row = line('cover-wait', [written, cover.owner, quote ? index : null, cue]);
+    if (cue && !inStrip) sheet.insertBefore(row, firstChoiceLine);
     row.dataset.waitMet = String(met === true);
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
@@ -639,11 +647,14 @@ export function coverSheet(doc, cover, context, previous = null) {
       group.prepend(link);
       row.append(group);
     } else if (choices) row.append(choices);
-    if (!choices) {
-      const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
+    if (cue) row.append(markSourceDecoration(element(doc, 'span', 'cover-note', cue)));
+    if (!choices && (!cue || wait.default != null)) {
+      const { options: waitOptions, ...withoutOptions } = wait;
+      const detailWait = cue && !waitOptions?.length ? withoutOptions : wait;
+      const detail = waitWords(detailWait, ctx), note = element(doc, 'span', 'cover-note');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
-        const options = 'options' in wait ? (wait.options.length ? `Options: ${wait.options.join(' | ')} · ` : 'No choices · ') : '';
+        const options = 'options' in detailWait ? (waitOptions.length ? `Options: ${waitOptions.join(' | ')} · ` : 'No choices · ') : '';
         const at = options.length + 'Default: '.length;
         const value = literalWords(element(doc, 'span'), wait.default, cover.revision);
         note.append(detail.slice(0, at), quotable(value, `default.${index}`, wait.default), detail.slice(at + wait.default.length));
@@ -707,7 +718,8 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (!available.has(key)) available.set(key, []);
       available.get(key).push(node);
     }
-    const desired = new Map([...rows].map(([node, key]) => {
+    const desired = new Map([...sheet.children].filter(node => rows.has(node)).map(node => {
+      const key = rows.get(node);
       const retained = preferred.get(node) ?? available.get(key)?.shift() ?? node;
       if (retained !== node) refreshWaitState(retained, node);
       return [retained, key];
@@ -734,6 +746,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
     refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
+    refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait, askQuote });
     return previous;
@@ -741,6 +754,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   if (slotWait) strip.append(slotWait.node);
   refreshCoverItemStages(sheet, cover.items);
   refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
+  refreshCoverChoiceSections(doc, sheet, choiceSections);
   refreshSettledCredit(doc, sheet, cover, ctx);
   sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait, askQuote });
   return sheet;

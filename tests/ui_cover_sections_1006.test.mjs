@@ -523,6 +523,43 @@ const rowChoiceWait = {
   text: 'Choose what to do with the trail work.', options: [], default: null,
 };
 
+test('459 the current Ask opens its Do section and a reader can keep it folded', () => {
+  configureCoverActions({ sendChoices() {} });
+  try {
+    const { doc, paint, storage } = fixture();
+    const text = '| Work | Do |\n| --- | --- |\n| Inspect | Keep / Later |\n| Note | Recorded |';
+    const waits = [rowChoiceWait, { ...rowChoiceWait, ask_id: 'old-ask', ask_seq: 4 }];
+    const data = { ...cover, sections: [{ key: 'what', text }], waiting: waits };
+    const sheet = paint('', context, data);
+    const field = sheet.querySelector('.cover-structured-section');
+    const summary = field.children[0];
+    assert.equal(field.open, true, 'an unanswered linked Ask shows its choices without a tap');
+    assert.match(sheet.querySelector('.cover-wait').text, /Choose in What below/);
+    assert.ok(sheet.children.indexOf(sheet.querySelector('.cover-wait')) < sheet.children.indexOf(field.parent));
+    assert.match(sheet.querySelectorAll('.cover-wait')[1].text, /Waiting for your answer/);
+    field.open = false;
+    assert.equal(coverSheet(doc, data, context, sheet), sheet);
+    assert.equal(field.open, false, 'a repaint does not undo a native toggle before its event');
+    field.listeners.toggle();
+    assert.equal(summary.querySelector('.cover-choice-count').textContent, '· 1 row to choose');
+    const restored = fixture(storage).paint('', context, data);
+    assert.equal(restored.querySelector('.cover-structured-section').open, false);
+    assert.match(restored.querySelector('.cover-wait').text, /Choose in What below/);
+    assert.equal(coverSheet(doc, { ...data, waiting: [] }, context, sheet), sheet);
+    assert.equal(field.open, false);
+    assert.equal(summary.querySelector('.cover-choice-count'), null);
+    assert.equal(coverSheet(doc, data, context, sheet), sheet);
+    assert.equal(field.open, false);
+    assert.match(summary.text, /1 row to choose/);
+    const uncertain = [{ ...rowChoiceWait, ask_seq: undefined }, waits[1]];
+    assert.equal(coverSheet(doc, { ...data, waiting: uncertain }, context, sheet), sheet);
+    assert.equal(summary.querySelector('.cover-choice-count'), null);
+    assert.ok(sheet.querySelector('.cover-row-choice-group').hidden);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('a row can keep its Do choices while its separate evidence folds beneath it', () => {
   configureCoverActions({ sendChoices() {} });
   try {

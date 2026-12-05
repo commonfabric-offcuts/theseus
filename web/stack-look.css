@@ -711,6 +711,12 @@
 .cover-section-label{flex:none;font-weight:600}
 .cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-structured-section[open] .cover-section-peek{display:none}
+.cover-section-heading>.cover-choice-count{flex:none;color:var(--accent);font-size:.75rem}
+.cover-section[open]>.cover-section-heading>.cover-choice-count,
+.cover-section:not([open])>.cover-section-heading:has(>.cover-choice-count)>:is(.cover-section-count,.cover-section-peek){display:none}
+#reader-cover[open]:has(.cover-row-choice-actions:not([hidden])){
+  max-block-size:75%;overflow-y:auto;overscroll-behavior-y:contain;scroll-padding-block:.5rem
+}
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
 .cover-settled-credit{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}
 .cover-settled-credit:empty{display:none}
