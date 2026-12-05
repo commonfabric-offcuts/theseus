@@ -529,6 +529,10 @@ class DossierTags:
         self._tag_reader(db, actor)
         workspace = args.get("workspace_id")
         root = args.get("message_id")
+        include_applied = args.get("include_applied", False)
+        if type(include_applied) is not bool or include_applied and (
+                not {"workspace_id", "topic_id", "media_id"} <= args.keys() or args.get("prefix", "") != "" or "cursor" in args):
+            raise Refusal("INVALID_ARGUMENT", "Read applied marks with the first page of names for one file")
         file_topic = None
         if "link_seq" in args:
             if root is not None or {"page_id", "media_id", "topic_id"} & args.keys():
@@ -597,6 +601,10 @@ class DossierTags:
         exact = db.execute(query + " AND n.name_key=:prefix", params).fetchone() if prefix else None
         items = [dict(row, applied=bool(row["applied"])) for row in rows[:limit]]
         next_cursor = [items[-1]["used_ms"], items[-1]["key"]] if len(rows) > limit else None
-        return {"instance_id": self.instance_id, "workspace_id": workspace,
-                "items": items, "next_cursor": next_cursor,
-                "exact": dict(exact, applied=bool(exact["applied"])) if exact else None}
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace,
+                  "items": items, "next_cursor": next_cursor,
+                  "exact": dict(exact, applied=bool(exact["applied"])) if exact else None}
+        if include_applied:
+            from .file_tags import file_marks
+            answer["applied_tags"] = file_marks(db, actor, file_topic, [root]).get(root, [])
+        return answer

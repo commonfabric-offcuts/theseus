@@ -19,7 +19,7 @@
 // the page when there is room; it reads only while it shows. What it shows
 // is drawn for one topic: when it changes, what was shown goes at once, and a
 // read for a topic left behind draws nothing.
-import { DossierSelection } from './dossier-selection.mjs';
+import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
 import { paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget } from './topic-navigation.mjs';
 import { paintThumb } from './image-pick.mjs';
@@ -30,7 +30,7 @@ import { refreshesContent, reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { tagFoldRows } from './dossier-tag-folds.mjs';
-import { railTagShortcut } from './dossier-tag-picker.mjs';
+import { paintRailTileTags, railTagRowSelector, railTagShortcut, railTileTagNames } from './dossier-tag-picker.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
 import { WorkspaceLinks } from './workspace-links.mjs';
@@ -57,6 +57,10 @@ export const SECTIONS = [
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
 const OPEN_DOSSIERS = ['dossiers', 'Open dossiers'];
+function railImageLabel(resource) {
+  return resource?.tags.length ? `Open image in a new tab, tags: ${railTileTagNames(resource.tags)}` : 'Open image in a new tab';
+}
+
 // How far back the rail looks for links in the current topic.
 export const MESSAGES = 50;
 // How many Notebook pages the section lists at first, and how many more each More pages brings.
@@ -229,11 +233,7 @@ export class ThingsRail {
     this.host.addEventListener('mousedown', event => this.dossierSelection.pointer(event), true);
     this.host.addEventListener('click', event => this.dossierSelection.click(event), true);
     this.host.addEventListener('keydown', event => {
-      const row = event.target.closest?.('[data-page-id]');
-      if (railTagShortcut(event) && this.handles?.tagRailResource?.(row)) {
-        event.preventDefault(); event.stopPropagation();
-        return;
-      }
+      if (this.tagShortcut(event)) return;
       if (!this.dossierShortcut(event) && !this.dossierSelection.key(event)) this.gridKey(event);
     }, true);
     this.tree = new KeyTree({ root: this.host, doc, label: 'The topic\'s things', column: this.host, rows: () => this.treeRows(), fallback: (...args) => this.missingRow(...args), act: (action, row, rows) => this.act(action, row, rows) });
@@ -334,6 +334,18 @@ export class ThingsRail {
       if (control) { consume(); control.focus({ preventScroll: true }); revealSelection(control); }
     }
   }
+  tagShortcut(event) {
+    if (!railTagShortcut(event) || writing(event.target) || writing(this.doc.activeElement)) return false;
+    const dossier = dossierRailRow(event.target);
+    const opened = dossier
+      ? this.handles?.tagRailDossier?.(dossier.dataset.openDossier ?? dossier.dataset.tagDossier ?? dossier.dataset.id, dossier)
+      : this.handles?.tagRailResource?.(event.target.closest?.(railTagRowSelector), event.target);
+    if (!opened) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
   dossierShortcut(event) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey ||
         event.altKey || event.ctrlKey || event.shiftKey || writing(event.target) || writing(this.doc.activeElement))
@@ -726,24 +738,11 @@ export class ThingsRail {
       this.kept.delete(topicId); this.clear(); return true;
     }
     const messages = found.flatMap(read => read.value ? read.value.messages.map(message => ({ ...message, place: read.value.place })) : []);
-    const images = new Map();
-    for (const read of found) for (const image of read.value?.images ?? []) if (!images.has(image.attachment.id)) images.set(image.attachment.id, { ...image, place: read.value.place });
-    // The image inventory serves previews. Other attachments already arrive
-    // in the bounded topic message read and link back to their own message.
-    for (const message of [...messages].reverse()) {
-      if (message.withheld || message.topic_id !== topicId) continue;
-      for (const attachment of message.attachments ?? []) {
-        if (message.unavailable_file_ids?.includes(attachment.id) || attachment.inline ||
-            attachment.content_type === 'application/pdf' || images.has(attachment.id)) continue;
-        images.set(attachment.id, { attachment, tags: message.file_tags?.[attachment.id],
-          tag_count: message.file_tag_counts?.[attachment.id], download: true,
-          source_ref: { kind: 'message', id: message.id }, topic_id: topicId, sent_ms: message.sent_ms, author_id: message.author_id });
-      }
-    }
+    const images = found.flatMap(read => (read.value?.images ?? []).map(image => ({ ...image, place: read.value.place })));
     this.paint({ topicId, pipeline: pipe.value ?? (pipe.error ? undefined : null), notebook: notes.value === null ? null : notes.value?.items ?? (notes.error ? undefined : []),
       links: linksRead.value ?? (linksRead.error && denied(linksRead.error) ? null : undefined),
       notebookMayWrite: notes.value?.reader_may_write === true, notebookNext: notes.value?.next ?? null,
-      messages, images: [...images.values()].sort((a, b) => (b.sent_ms ?? 0) - (a.sent_ms ?? 0)).slice(0, 24),
+      messages, images,
       tools: toolsRead.value === null ? [] : toolsRead.value ?? (toolsRead.error ? undefined : []) });
     this.drawnOnce = true;
     this.holder.removeAttribute('aria-busy');
@@ -780,14 +779,15 @@ export class ThingsRail {
     const pending = this.pendingMessages = new Set();
     const [messages, images] = await Promise.allSettled([
       view('topic_messages', { topic_id: place.id, direction: 'before', limit: MESSAGES }),
-      view('topic_images', { topic_id: place.id, limit, include_pdfs: true }),
+      view('topic_images', { topic_id: place.id, limit, include_files: true }),
     ]);
     if (this.pendingMessages === pending) this.pendingMessages = null;
     // The pass owns both reads even if one fails. A queued reload starts
     // only after the other has settled, and a partial pair never enters kept.
     if (messages.status === 'rejected') throw messages.reason;
     if (images.status === 'rejected') throw images.reason;
-    const value = { place, messages: messages.value.items ?? [], images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
+    const value = { place, messages: messages.value.items ?? [],
+      images: (images.value.items ?? []).filter(image => image.topic_id === place.id) };
     if (serial === this.serial && value.messages.some(message => pending.has(message.id))) {
       this.filesChanged(place.id);
       throw Error('The rail read was superseded.');
@@ -874,6 +874,8 @@ export class ThingsRail {
       images: this.imageSection(found.images, reader),
       tools: found.tools === undefined ? undefined : this.toolSection(found.tools),
     };
+    const focusedImage = this.doc.activeElement?.matches?.('img.image-thumb')
+      ? this.doc.activeElement.closest('[data-rail-image]')?.dataset.railImage : null;
     const linkFocus = this.links?.focusKey();
     let any = false;
     for (const [key] of SECTIONS) {
@@ -906,6 +908,11 @@ export class ThingsRail {
     if (builtFrom) {
       this.buildFrom = null;
       if (!this.doc.activeElement || this.doc.activeElement === this.doc.body) builtFrom.focus();
+    }
+    if (focusedImage && this.doc.activeElement === this.doc.body) {
+      const row = [...this.sections.get('images').body.querySelectorAll('[data-rail-image]')]
+        .find(tile => tile.dataset.railImage === focusedImage);
+      (row?.querySelector('img.image-thumb:not([hidden])') ?? row)?.focus({ preventScroll: true });
     }
     this.links?.restoreFocus(linkFocus);
     if (this.nothing.hidden !== any) this.nothing.hidden = any;
@@ -1055,8 +1062,16 @@ export class ThingsRail {
     if (!images.length) return this.files?.available()
       ? { sum: '', key: 'files-none', node: () => element(doc, 'p', { className: 'things-quiet', textContent: 'No files yet.' }) }
       : null;
+    const markFile = (link, image) => {
+      if (bootstrap.actor_kind !== 'human') return link;
+      const { attachment, topic_id, file_tag_labels = [] } = image;
+      const tags = file_tag_labels.map(name => ({ name }));
+      link.railTagResource = { target: { media_id: attachment.id, topic_id }, title: attachment.name ?? 'Attachment', tags };
+      paintRailTileTags(link, tags);
+      return link;
+    };
     return { sum: String(images.length), key: JSON.stringify(['img', images.map(image =>
-      [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.tags, image.tag_count])]), node: () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
+      [image.source_ref.id, image.attachment.id, image.attachment.sha256, image.file_tag_labels])]), node: () => element(doc, 'div', { className: 'things-thumbs' }, ...images.map(image => {
       const attachment = image.attachment;
       if (attachment.content_type === 'application/pdf') {
         const name = attachment.name;
@@ -1086,7 +1101,7 @@ export class ThingsRail {
             notice('');
           } catch (error) { notice(error); }
         };
-        return link;
+        return markFile(link, image);
       }
       if (image.download) {
         const name = attachment.name ?? 'Attachment';
@@ -1096,15 +1111,16 @@ export class ThingsRail {
         link.className = 'thumb file-tile'; link.title = name;
         link.setAttribute('aria-label', name); link.dataset.railFile = attachment.id;
         link.railFile = image;
-        return link;
+        return markFile(link, image);
       }
       const label = `${attachment.name ?? 'Image'}, from ${image.author_id === reader ? 'you' : image.author_id}, ${datedTime(image.sent_ms)}`;
       const link = this.placeLink({ kind: 'topic', id: image.topic_id, message: image.source_ref.id }, '');
       link.className = 'thumb'; link.title = label; link.setAttribute('aria-label', label);
       link.dataset.railImage = image.attachment.id; link.railImage = image;
+      markFile(link, image);
       paintThumb(link, `${image.source_ref.id}:${image.attachment.id}`,
         () => inTurn(async () => (await api.media(bootstrap.instance_id, image.attachment, image.source_ref)).blob),
-        undefined, { linkModifiers: true });
+        undefined, { linkModifiers: true, alt: railImageLabel(link.railTagResource) });
       return link;
     })) };
   }

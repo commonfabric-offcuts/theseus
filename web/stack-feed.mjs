@@ -188,7 +188,7 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
-    earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null,
+    earlierReplies = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, swipedArchive = () => {},
     focusOpenHeading = null, currentDossier = null, doc = document }) {
@@ -204,6 +204,7 @@ export class StackFeed {
     this.thumbPending = thumbPending;
     this.readNamed = readNamed; this.archiveTopic = archiveTopic; this.landArchive = landArchive;
     this.menuTagged = menuTagged;
+    this.tagArchived = tagArchived;
     this.archiveAvailable = true; this.headerStars = new Set();
     this.coordinationChoice = new CoordinationChoice({ instanceId, viewer, view: doc.defaultView ?? globalThis.window });
     this.state.showCoordination = this.coordinationChoice.on;
@@ -1546,7 +1547,7 @@ export class StackFeed {
         return confirmTagPage(page, { dossier: Boolean(tag), previous: cursor });
       } : null,
       openTagged: id => this.landArchive(id, false),
-      menuTagged: this.menuTagged, tagFailed: this.status,
+      menuTagged: this.menuTagged, tagFailed: this.status, tagArchived: this.tagArchived,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = TRASH_PAGE_SIZE;
         const page = checkedView(await this.readNamed('dossier_trash', {

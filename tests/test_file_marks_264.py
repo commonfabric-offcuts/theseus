@@ -164,6 +164,35 @@ class FileMarksCase(ReaderCase):
                                     for item in answer["items"]))
                 self.assertLessEqual(self.json_size(answer), LIMITS["summary_utf8_bytes"])
 
+        rail = self.store.view("owner", "topic_images", {"topic_id": "t1", "limit": 24, "include_files": True})
+        self.assertNotIn("error", rail, rail)
+        self.assertEqual([item["attachment"]["id"] for item in rail["items"]], ids[::-1])
+        expected = ["\U0001f4c1" * 38 + f"{number:02d}" for number in range(20)]
+        for item in rail["items"]:
+            self.assertEqual(item["file_tag_labels"], expected)
+            self.assertNotIn("tags", item)
+        self.assertLessEqual(self.json_size(rail), LIMITS["summary_utf8_bytes"])
+        agent = self.store.view("agent-a", "topic_images", {"topic_id": "t1", "include_files": True})
+        self.assertEqual(len(agent["items"]), 24)
+        self.assertTrue(all("file_tag_labels" not in item for item in agent["items"]))
+
+    def test_files_rail_bounds_long_descriptors_and_keeps_whole_labels(self):
+        ids = [f"long-image-{number:02d}" for number in range(24)]
+        names = ["\U0001f4c1" * 38 + f"{number:02d}" for number in range(20)]
+        for media in ids:
+            self.ready(media, '"' * 1020 + ".png")
+            self.post(media)
+            for name in names:
+                self.tag(media, name)
+        rail = self.store.view("owner", "topic_images", {"topic_id": "t1", "include_files": True})
+        self.assertNotIn("error", rail, rail)
+        count = len(rail["items"])
+        self.assertLess(count, 24)
+        self.assertGreater(count, 0)
+        self.assertEqual([item["attachment"]["id"] for item in rail["items"]], ids[::-1][:count])
+        self.assertTrue(all(item["file_tag_labels"] == names for item in rail["items"]))
+        self.assertLessEqual(self.json_size(rail), LIMITS["summary_utf8_bytes"])
+
     def test_named_message_keeps_all_downloads_when_full_marks_overflow(self):
         media = ["notes-a", "notes-b", "notes-c"]
         for file in media:

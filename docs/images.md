@@ -104,3 +104,14 @@ it:
 WebP) are listed. The window bounds the read however long the topic is, so an
 image older than the newest 200 messages is not offered. A reader who may not
 read the topic is refused as for `topic`.
+
+The Files rail uses `include_files: true` with `limit` up to 24. Here the view
+reads only the requested topic. Inline images and PDFs still use the
+200-message window, and other files come from its newest 50 readable messages.
+Other files set `download: true` and open their source message. The rail
+orders the newest eligible carrier of each file by its sent time. Each row
+for a person includes `file_tag_labels`, a list of that reader's full tag
+names. Agents get neither labels nor counts. If all rows cannot fit within
+the response size limit, the rail gets the newest whole rows with their full
+labels. The picker reads assignment revisions with its existing tag-name
+request.

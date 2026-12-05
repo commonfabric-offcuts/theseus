@@ -46,6 +46,27 @@ class FileTagsCase(ReaderCase):
         return self.store.view(actor, "dossier_tag_names",
                                dict(workspace_id="w1", topic_id=topic, media_id=media, prefix=prefix))
 
+    def test_picker_includes_all_applied_marks_for_one_reader_and_file(self):
+        self.ready_image("media-one", "one.png")
+        self.carrier()
+        self.committed(self.tag(name="Keep"))
+        self.committed(self.tag(name="North shore"))
+        self.committed(self.tag(name="Temporary"))
+        self.committed(self.tag(name="Temporary", revision=1, applied=False))
+        args = dict(workspace_id="w1", topic_id="t1", media_id="media-one", include_applied=True)
+        exact = self.store.view("owner", "dossier_tag_names", args)
+        self.assertEqual(exact["workspace_id"], "w1")
+        self.assertEqual(exact["applied_tags"], [
+            dict(key="keep", name="Keep", tag_revision=1),
+            dict(key="north shore", name="North shore", tag_revision=1),
+        ])
+        self.participation("other-reader", True)
+        self.assertEqual(self.store.view("other-reader", "dossier_tag_names", args)["applied_tags"], [])
+        self.assertEqual(self.store.view("agent-a", "dossier_tag_names", args)["error"]["code"], "FORBIDDEN")
+        for invalid in (dict(args, media_id="other-media"), dict(args, workspace_id="wrong"),
+                        dict(args, prefix="keep"), dict(args, include_applied=1)):
+            self.assertIn("error", self.store.view("owner", "dossier_tag_names", invalid))
+
     def test_two_carriers_share_one_tag_and_tile_even_in_trash(self):
         self.ready_image("media-one", "one.png")
         first, second = self.carrier(), self.carrier()

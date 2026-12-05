@@ -124,10 +124,10 @@ export class Freshness {
   constructor({ api, bootstrap, topicId, checkpoint, actorCheckpoint = null, read, keys, refresh, binding = () => bootstrap,
     status = () => {}, authorityLost = async () => {}, denied = async () => {}, rebuild = async () => {},
     refreshKeys = () => [], timers: clock = timers, random = Math.random, yieldRead = () => new Promise(resolve => setTimeout(resolve, 0)),
-    live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {},
+    live = null, actorTarget = 0, fileChange = () => {}, fileWorkspaceChange = () => {}, messageChange = () => {}, tagChange = () => {},
     actorRead = () => {}, changeGap = () => {} }) {
     Object.assign(this, { api, bootstrap: copy(bootstrap), topicId, read, keys, refresh, binding, status, authorityLost, denied, rebuild,
-      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, actorRead, changeGap });
+      refreshKeys, timers: clock, random, yieldRead, live, actorTarget, fileChange, fileWorkspaceChange, messageChange, tagChange, actorRead, changeGap });
     // settled: the last pass ran to its end and found nothing left to read.
     this.settled = false;
     this.checkpoint = copy(checkpoint); this.continuation = null; this.actorCheckpoint = copy(actorCheckpoint);
@@ -185,7 +185,7 @@ export class Freshness {
     while (input && current()) {
       const answer = actorPage(await read('changes', { scope: actorScope(this.bootstrap), limit: 50, cursor: input }), this.bootstrap, input);
       if (!current()) return;
-      const files = new Map(), fileWorkspaces = new Map();
+      const files = new Map(), fileWorkspaces = new Map(), taggedTopics = new Set(), taggedWorkspaces = new Set();
       for (const item of answer.items) {
         if (item.resource_kind === 'actors' && item.resource_id === this.bootstrap.instance_id && integer(item.version))
           this.invalidate('actors', item.version);
@@ -210,6 +210,8 @@ export class Freshness {
           this.invalidate('dossier_draft', item.version);
         // The same bounded pair supplies links from messages, including whispers and moved dossiers.
         if (['file_tags', 'file_carriers', 'whisper', 'dossier_move'].includes(item.resource_kind)) files.set(item.resource_id, item.seq);
+        if (['file_tags', 'memory_tags'].includes(item.resource_kind)) taggedTopics.add(item.resource_id);
+        if (item.resource_kind === 'link_tags') taggedWorkspaces.add(item.resource_id);
         // A reader can miss file carrier events while outside a workspace.
         if (item.resource_kind === 'workspace') fileWorkspaces.set(item.resource_id, item.seq);
         // The edit session of one of the person's messages moved: a page editing it learns another device took it.
@@ -217,6 +219,7 @@ export class Freshness {
       }
       for (const [topic, seq] of files) this.fileChange(topic, seq);
       for (const [workspace, seq] of fileWorkspaces) this.fileWorkspaceChange(workspace, seq);
+      if (taggedTopics.size || taggedWorkspaces.size) this.tagChange(taggedTopics, taggedWorkspaces);
       input = answer.has_more ? answer.continuation : null;
       if (!answer.has_more) {
         this.actorCheckpoint = copy(answer.checkpoint);
