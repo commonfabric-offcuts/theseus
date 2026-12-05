@@ -138,6 +138,7 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         const chart = sheet.querySelector('[data-cover-shape=bars]');
         const marks = chart.querySelectorAll('.cover-bar-column');
         assert.equal(marks.length, example.shape.count);
+        assert.equal(sheet.querySelector('.cover-shape-progress').text, String(example.shape.count));
         assert.equal(chart.tagName, 'OL');
         assert.equal(sheet.querySelector('.md-heading').text, example.shape.heading);
         const expected = ({ label, number }) => `${label} · ${number}`;

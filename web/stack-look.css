@@ -841,7 +841,7 @@
   position: relative;
   align-items: stretch;
   box-sizing: border-box;
-  height: 4.9rem;
+  height: calc(2.4rem + 1.3rem + 1px);
   margin: .25rem 0 0;
   padding: 1.3rem 0 0;
   border-block-end: 1px solid var(--line);
@@ -863,19 +863,19 @@
   border-radius: 0;
   background: transparent;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 .cover-bar-button:is(:hover, :focus, :active, [aria-expanded=true]) { background: transparent; }
 .cover-bar-mark {
   position: absolute;
   inset-block-end: var(--bar-start);
-  inset-inline: 15%;
+  inset-inline: min(1px, 18%);
   block-size: var(--bar-size);
   min-block-size: 1px;
-  background: var(--accent);
-  opacity: .72;
+  background: #3a4a52;
   border-radius: .14rem .14rem 0 0;
 }
-.cover-bar-button:is(:hover, :focus-visible, [aria-expanded=true]) .cover-bar-mark { opacity: 1; }
+.cover-bar-button:is(:hover, :focus, [aria-expanded=true]) .cover-bar-mark { background: var(--ink); }
 .cover-bar-button:focus-visible { outline: 1px solid var(--focus); }
 .cover-bar-readout {
   display: none;

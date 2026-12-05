@@ -207,6 +207,7 @@ function shapeSection(doc, nodes, blocks, start, end) {
       label.append(...inlineNodes(heading.words.slice(0, bars.index), { doc }));
       nodes[start - 1] = label;
       nodes[index] = chart;
+      progress = shapeProgress(doc, String(chart.children.length), 'Bars', 'bars');
       bars = null;
       continue;
     }
