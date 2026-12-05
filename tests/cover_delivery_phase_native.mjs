@@ -108,19 +108,11 @@ try {
       assert.equal(await cover(proposed).locator('.cover-structured-section[open]').count(), 0);
       const filter = page.locator('#agent-coordination-show button');
       if (await page.locator('#messages').getAttribute('data-show-coordination') !== 'true') await press(filter);
-      const preview = stack(waiting).locator('.stack-cover-preview');
-      await preview.waitFor();
-      assert.equal(await stack(waiting).getAttribute('data-compact'), 'true');
-      assert.match(await preview.locator('.cover-acceptance').textContent(), /^Waiting on .+'s ok$/);
-      assert.equal(await preview.locator('.cover-acceptance').evaluate(node => getComputedStyle(node).borderStyle), 'dashed');
-      assert.equal(await cover(waiting).isVisible(), false);
-      assert.ok(await preview.evaluate(node => {
-        const r = node.closest('.stack-head').getBoundingClientRect();
-        const c = node.querySelector('.cover-acceptance').getBoundingClientRect();
-        const nature = node.querySelector('.cover-nature');
-        const lead = node.querySelector('.stack-cover-lead');
-        return c.right <= r.right + 1 && nature.clientWidth >= nature.scrollWidth - 1 && lead.clientWidth > 8;
-      }), JSON.stringify(screen));
+      const record = stack(waiting).getByRole('button', { name: 'Record', exact: true });
+      await cover(waiting).waitFor();
+      assert.equal(await record.getAttribute('aria-expanded'), 'false');
+      assert.match(await cover(waiting).locator('.cover-acceptance').textContent(), /^Waiting on .+'s ok$/);
+      assert.equal(await cover(waiting).locator('.cover-acceptance').evaluate(node => getComputedStyle(node).borderStyle), 'dashed');
       const previewFile = 'cover-' + width + '-' + look + '-' + colorScheme + '.png';
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: join(output, previewFile), fullPage: true, animations: 'disabled' });

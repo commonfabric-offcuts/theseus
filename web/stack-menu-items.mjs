@@ -14,7 +14,10 @@ export function stackMenuItems(s, act) {
   if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
   else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));
   if (s.reader || !s.found) return { first: items, last: [] };
-  if (s.head && s.hasReplies) items.push(choice('level', s.open ? 'Show latest and unread replies' : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));
+  if (s.head && s.hasReplies) {
+    const close = s.hasRecord ? 'Close dossier' : 'Show latest and unread replies';
+    items.push(choice('level', s.open ? close : 'Show all messages', s.open ? 'latest' : 'all', [s.open ? 'folded' : 'open']));
+  }
   if (s.joined) items.push(choice('split', 'Split back out', 'split'));
   if (s.splitSources) items.push(choice('split-sources', 'Split back out…', 'split'));
   const moves = [choice('move-up', 'Move its stack up', 'up', ['up'], { keys: '⌘↑' }),

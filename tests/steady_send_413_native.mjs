@@ -1,13 +1,17 @@
 // Native regression for viewport ownership during Live updates and Send.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const engines = process.env.AIM_ENGINE ? [process.env.AIM_ENGINE] : ['chromium', 'webkit'];
 const widths = process.env.AIM_WIDTH ? [Number(process.env.AIM_WIDTH)] : [390, 1280];
 const baseline = process.argv.includes('--baseline');
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media']);
+const previewDir = process.env.AIM_RECORD_PREVIEW_DIR;
+const fieldEditor = 'aim-lead', trailLead = 'aim-spec';
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(child);
 let facts;
 const card = (page, id) => page.locator('#messages .message-card[data-id="' + id + '"]');
@@ -22,7 +26,9 @@ const deferred = () => {
   return { release, waiting };
 };
 async function committed(request) {
-  const receipt = await control(request);
+  const receipt = await control(request).catch(error => {
+    throw Error(`${request.method} ${request.operation_id}: ${error.message}`, { cause: error });
+  });
   assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
   return receipt.result;
 }
@@ -31,22 +37,66 @@ function message(topic, key, args = {}) {
     topic_id: topic, sender: facts.agent, body: 'Field notes ' + key,
     divergence_reason: 'Independent fixture note.', ...args });
 }
-async function seed(topic, withLongDossier) {
+async function seed(topic, withLongDossier, withRecord) {
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Viewport checks' }] });
+  if (withRecord) for (let index = 0; index < 3; index++) {
+    await message(topic, 'previous-' + index, { join: index === 0, read: true });
+  }
   const items = [];
   for (let index = 0; index < 7; index++) {
-    items.push(await message(topic, 'root-' + index, { join: index === 0, read: true,
-      body: 'Field note ' + index + '\n\n' + 'A distinct paragraph to give the reader room to scroll. '.repeat(9) }));
+    items.push(await message(topic, 'root-' + index, { join: index === 0 && !withRecord, read: true,
+      ...(withRecord && index === 6 && { sender: 'person' }),
+      // The separate legacy reading case exercises the uncovered dossier's
+      // latest-and-unread view, which still opens the latest reply whole.
+      ...(withLongDossier && index === 6 && { whole_topic: true, sender: 'person' }),
+      body: (withRecord && index === 6 ? 'Riverside trail field guide' : 'Field note ' + index) + '\n\n' + 'A distinct paragraph to give the reader room to scroll. '.repeat(9) }));
   }
   if (withLongDossier) for (let index = 0; index < 4; index++) {
     await message(topic, 'long-reply-' + index, { reply_to: items[6].message_id, read: true,
       reply_without_quote: 'Fixture reply to the whole note.',
       body: 'Earlier reply ' + index + '\n\n' + 'A distinct paragraph to give the reader room to scroll. '.repeat(9) });
   }
-  await message(topic, 'last-reply', { reply_to: items[6].message_id, read: true,
-    reply_without_quote: 'Fixture reply to the whole note.', body: 'The previous newest reply.' });
-  return { items };
+  const root = items[6].message_id, replies = [];
+  if (withRecord) {
+    for (let index = 0; index < 16; index++) {
+      replies.push(await message(topic, 'record-' + index, {
+        sender: index % 2 ? trailLead : fieldEditor, join: index < 2, reply_to: root, read: true,
+        reply_without_quote: 'Fixture reply to the whole note.',
+        body: 'Site visit ' + (index + 1) + ' confirmed the trail signs.\n\n' +
+          'We recorded the marker and sent the edit to the field team. '.repeat(5),
+      }));
+    }
+    await committed({ method: 'stack_act', sender: fieldEditor, message_id: root, operation_id: topic + '-cover',
+      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'research',
+        stands: 'The field team has checked the route and updated the handout.',
+        done_when: 'The route, trail markers, and printable handout agree.' } });
+    await committed({ method: 'stack_act', sender: facts.actor, message_id: root, operation_id: topic + '-closed',
+      kind: 'stack.level', args: { level: 'folded' } });
+  }
+  const latest = await message(topic, 'last-reply', { reply_to: root, read: true,
+    ...(withRecord && { sender: fieldEditor }),
+    reply_without_quote: 'Fixture reply to the whole note.',
+    body: withRecord ? 'The new handout is ready for the field team.\n\n' +
+      'The routes and turn-by-turn directions agree with the signs we saw at the trail. '.repeat(6) : 'The previous newest reply.' });
+  return { items, root, latest, replies };
 }
+async function seedRecordRetention(topic) {
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Record reading checks' }] });
+  for (let index = 0; index < 4; index++) {
+    await message(topic, 'previous-' + index, { join: index === 0, read: true });
+  }
+  const { message_id: root } = await message(topic, 'root', { sender: 'person', whole_topic: true,
+    read: true, body: 'Record reading test' });
+  const older = await message(topic, 'older', { reply_to: root, reply_without_quote: 'Fixture reply.',
+    body: 'The earlier reply holds the notes from the site visit.\n\n' +
+      'We checked the trail and wrote down the marker at each junction.\n\n'.repeat(26) });
+  const latest = await message(topic, 'latest', { reply_to: root, reply_without_quote: 'Fixture reply.',
+    body: 'The latest reply confirms the handout arrived.' });
+  await committed({ method: 'stack_act', kind: 'stack.level', sender: facts.actor, message_id: root,
+    operation_id: topic + '-closed', args: { level: 'folded' } });
+  return { root, older, latest };
+}
+
 const box = locator => locator.evaluate(element => {
   const { top, bottom, height } = element.getBoundingClientRect();
   return { y: scrollY, top, bottom, height, focus: document.activeElement === element };
@@ -108,6 +158,183 @@ async function replyOrderCase(page, topic, { items }) {
     assert.equal(await card(second, update.message_id).count(), 1);
     record({ phase: 'dossier rises', before, after, root, secondTab: true });
   } finally { await second.close(); }
+}
+
+async function recordCase(page, topic, { root, latest, replies }, viewReads) {
+  const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
+  const cover = section.locator(':scope > .dossier-cover');
+  const control = section.getByRole('button', { name: 'Record', exact: true });
+  const earlier = section.getByRole('button', { name: 'Show earlier replies', exact: true });
+  const rows = () => section.locator('.stack-record-row');
+  const writes = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/api/command')) writes.push(request.postDataJSON().kind);
+  });
+  await cover.waitFor({ state: 'visible' });
+  assert.equal(await control.getAttribute('aria-expanded'), 'false');
+  assert.equal(await section.locator(':scope > .stack-replies > [data-id]:visible').count(), 0);
+  assert.equal(await earlier.count(), 0);
+  assert.equal(await page.locator('#messages > .reply-stack').count(), 8, 'the initial topic draws eight dossiers');
+  assert.equal(viewReads.filter(read => ['topic_opening', 'topic_dossiers'].includes(read.name) &&
+    read.args.topic_id === topic).length, 1, JSON.stringify(viewReads));
+  assert.equal(viewReads.filter(read => read.name === 'topic_messages' && read.args.dossier_id).length, 0);
+  assert.equal(viewReads.filter(read => read.name === 'dossier_cover').length, 0);
+  const width = page.viewportSize().width;
+  const touch = width === 390;
+  const press = locator => touch ? locator.tap() : locator.click();
+  const snapshot = async label => {
+    if (!previewDir) return;
+    if (width === 390) await section.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 120));
+    for (const theme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await frames(page);
+      await page.screenshot({ path: join(previewDir, `record-${width}-${theme}-${label}.png`), animations: 'disabled' });
+    }
+  };
+  await snapshot('folded');
+  const countRead = read => read.name === 'topic_dossier_counts' && read.args.topic_id === topic;
+  if (!viewReads.some(countRead)) await page.waitForResponse(response =>
+    response.url().endsWith('/api/view') && countRead(response.request().postDataJSON()));
+  await frames(page);
+  const readsAt = viewReads.length;
+  await press(control);
+  assert.equal(await control.getAttribute('aria-expanded'), 'true');
+  const first = card(page, root).locator('.stack-record-row');
+  assert.match(await first.locator('time').textContent(), /\d+:\d{2}/);
+  assert.match(await first.locator('.folded-words').textContent(), /^Riverside trail field guide/);
+  const dot = id => card(page, id).locator('.stack-record-row .folded-author').evaluate(author => {
+    const probe = author.ownerDocument.createElement('span');
+    probe.style.backgroundColor = 'color-mix(in srgb, var(--agent-tag) 50%, var(--ink))';
+    author.append(probe);
+    const expected = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return { expected, actual: getComputedStyle(author, '::before').backgroundColor };
+  });
+  const hues = {};
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme });
+    const [editor, lead] = await Promise.all([dot(latest.message_id), dot(replies.at(-1).message_id)]);
+    assert.equal(editor.actual, editor.expected, `Field editor dot in ${theme}`);
+    assert.equal(lead.actual, lead.expected, `Trail lead dot in ${theme}`);
+    assert.notEqual(editor.actual, lead.actual, `the two agent dots are distinct in ${theme}`);
+    hues[theme] = { fieldEditor: editor.actual, trailLead: lead.actual };
+  }
+  await snapshot('unfolded');
+  const old = card(page, latest.message_id);
+  await press(old.locator('.stack-record-row'));
+  assert.notEqual(await old.getAttribute('data-folded'), 'true');
+  if (!touch) {
+    const previous = card(page, replies.at(-1).message_id);
+    await previous.focus();
+    await page.keyboard.press('x');
+    assert.notEqual(await previous.getAttribute('data-folded'), 'true');
+  }
+  assert.deepEqual(viewReads.slice(readsAt).filter(read => read.name === 'dossier_cover' ||
+    read.name === 'topic_dossiers' || countRead(read) ||
+    read.name === 'topic_messages' && read.args.dossier_id), [], 'opening Record and peeking use resident data');
+  if (touch) {
+    await old.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 90));
+    await frames(page);
+  } else await position(page, old, 90);
+  const before = await box(old);
+  exact(90, before.top, 'the reply is positioned inside the viewport before arrival');
+  const update = await message(topic, 'record-live-arrival', { reply_to: root,
+    reply_without_quote: 'Fixture reply to the whole note.', body: 'The field team collected the new handout.' });
+  const arrival = card(page, update.message_id);
+  await arrival.locator('.stack-record-row').waitFor({ state: 'visible' });
+  await frames(page);
+  const after = await box(old);
+  exact(before.top, after.top, 'a reply arriving below an open record row keeps its reading position');
+  assert.notEqual(await old.getAttribute('data-folded'), 'true');
+  assert.equal(await section.locator(':scope > .stack-replies > [data-id]:visible').last().getAttribute('data-id'), update.message_id);
+
+  const earlierCursors = [];
+  while (await earlier.count()) {
+    const earlierRead = page.waitForResponse(response => {
+      const req = response.request();
+      return req.url().endsWith('/api/view') && req.postDataJSON().name === 'topic_messages' &&
+        req.postDataJSON().args.dossier_id === root;
+    });
+    await press(earlier);
+    const response = await earlierRead;
+    const { limit, cursor } = response.request().postDataJSON().args;
+    assert.equal(limit, 12);
+    assert.ok(cursor && !earlierCursors.includes(cursor));
+    earlierCursors.push(cursor);
+    const result = await response.json();
+    assert.ok(result.items?.length > 0, JSON.stringify(result));
+    const oldest = result.items.find(item => item.id !== root);
+    await card(page, oldest.id).locator('.stack-record-row').waitFor();
+    assert.ok(earlierCursors.length <= 2);
+  }
+  const ids = await section.locator(':scope > .stack-replies > [data-id]:visible').evaluateAll(nodes => nodes.map(node => node.dataset.id));
+  assert.deepEqual(ids, [...replies.map(reply => reply.message_id), latest.message_id, update.message_id]);
+  assert.equal(viewReads.filter(read => read.name === 'topic_messages' && read.args.dossier_id === root).length, earlierCursors.length);
+  assert.equal(earlierCursors.length, 2);
+  await press(control);
+  assert.equal(await control.getAttribute('aria-expanded'), 'false');
+  if (touch) await press(control);
+  else await control.press('Enter');
+  assert.equal(await control.getAttribute('aria-expanded'), 'true');
+  assert.equal(await rows().count(), ids.length + 1);
+  assert.ok(!writes.some(kind => kind === 'message.fold' || kind === 'message.unfold' || kind === 'stack.level'), JSON.stringify(writes));
+  record({ phase: 'closed record', width, before, after, earlierCursors, hues, topicOpen: viewReads.slice(0, readsAt).map(read => read.name), writes });
+}
+
+async function recordRetentionCase(page, topic, { root, older, latest }) {
+  const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
+  const reading = card(page, older.message_id), newest = card(page, latest.message_id);
+  const disclosure = section.locator('.stack-unread-disclosure');
+  const recordButton = section.getByRole('button', { name: 'Record', exact: true });
+  const width = page.viewportSize().width, height = page.viewportSize().height;
+  const press = locator => width === 390 ? locator.tap() : locator.click();
+  const at = async offset => {
+    await reading.evaluate((node, top) => window.scrollBy(0, node.getBoundingClientRect().top - top), offset);
+    await frames(page);
+  };
+  await press(disclosure);
+  await reading.waitFor({ state: 'visible' });
+  assert.notEqual(await reading.getAttribute('data-folded'), 'true');
+  await at(275);
+  const beforeCover = await box(reading);
+  assert.ok(beforeCover.top < height && beforeCover.bottom > 0);
+  assert.ok((await box(newest)).top >= height, 'the newest reply is below the screen');
+  await committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent, message_id: root,
+    operation_id: topic + '-first-cover', args: { stands: 'The field team has checked the route.' } });
+  await recordButton.waitFor({ state: 'visible' });
+  assert.equal(await recordButton.getAttribute('aria-expanded'), 'false');
+  await frames(page);
+  const afterCover = await box(reading);
+  assert.ok(afterCover.height > 0 && afterCover.top < height && afterCover.bottom > 0, JSON.stringify(afterCover));
+  assert.notEqual(await reading.getAttribute('data-folded'), 'true');
+  exact(beforeCover.top, afterCover.top, 'the first cover keeps the older open reply in position');
+  await press(recordButton);
+  await press(recordButton);
+  assert.equal(await reading.isVisible(), false, 'closing Record releases the first cover hold');
+  await press(recordButton);
+  await reading.locator('.stack-record-row').waitFor();
+
+  const otherDeviceStar = starred => committed({ method: 'stack_act', kind: 'message.star', sender: facts.actor,
+    message_id: older.message_id, operation_id: topic + '-star-' + starred, args: { starred } });
+  const waitStar = starred => page.waitForFunction(({ id, value }) =>
+    document.querySelector('#messages .message-card[data-id="' + id + '"]')?.dataset.starred === value,
+  { id: older.message_id, value: String(starred) });
+  await otherDeviceStar(true);
+  await waitStar(true);
+  assert.notEqual(await reading.getAttribute('data-folded'), 'true');
+  await at(80);
+  const beforeUnstar = await box(reading);
+  await otherDeviceStar(false);
+  await waitStar(false);
+  await frames(page);
+  const afterUnstar = await box(reading);
+  assert.notEqual(await reading.getAttribute('data-folded'), 'true');
+  exact(beforeUnstar.top, afterUnstar.top, 'unstar keeps the open reply in position');
+  await press(recordButton);
+  assert.equal(await reading.isVisible(), false, 'closing Record releases the unstar hold');
+  await press(recordButton);
+  await reading.locator('.stack-record-row').waitFor();
+  record({ phase: 'record retention', width, beforeCover, afterCover, beforeUnstar, afterUnstar });
 }
 
 async function readCase(page, topic, { items }) {
@@ -315,12 +542,19 @@ async function rootCase(page, explicit) {
 
 try {
   facts = await control({ method: 'ready' });
+  if (previewDir) {
+    await mkdir(previewDir, { recursive: true });
+    await control({ method: 'actor_name', actor_id: fieldEditor, name: 'Field editor' });
+    await control({ method: 'actor_name', actor_id: trailLead, name: 'Trail lead' });
+  }
   for (const engine of engines) {
     const browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
     try {
       for (const width of widths) {
         const cases = [
           ['reading', readCase],
+          ['record', recordCase],
+          ['record-retention', recordRetentionCase],
           ['reply-order', replyOrderCase],
           ['inline-fast-top', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: false, at: 6 })],
           ['inline-delayed-middle', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: true, at: 3 })],
@@ -335,9 +569,16 @@ try {
           const topic = ['steady-413', engine, width, name, attempt].join('-');
           let context;
           try {
-            const setup = await seed(topic, name === 'reading');
-            context = await browser.newContext({ viewport: { width, height: 844 } });
-            const page = await context.newPage(), pageErrors = [];
+            const retention = name === 'record-retention';
+            const setup = retention ? await seedRecordRetention(topic) : await seed(topic, name === 'reading', name === 'record');
+            const recordView = name.startsWith('record');
+            const phone = recordView && width === 390;
+            context = await browser.newContext({ viewport: { width, height: 844 },
+              ...(recordView && { colorScheme: 'light', reducedMotion: 'reduce', isMobile: phone, hasTouch: phone }) });
+            const page = await context.newPage(), pageErrors = [], viewReads = [];
+            if (name === 'record') page.on('request', request => {
+              if (request.url().endsWith('/api/view')) viewReads.push(request.postDataJSON());
+            });
             page.setDefaultTimeout(10000);
             page.on('pageerror', error => pageErrors.push(error.message));
             if (name === 'show-sent') await page.routeWebSocket('**/api/live', socket => socket.close());
@@ -356,9 +597,10 @@ try {
               }
             });
             await page.goto(facts.origin + '/?topic=' + topic);
-            await card(page, setup.items[6].message_id).waitFor({ state: 'visible' });
+            if (recordView) await page.locator('body[data-ready=true]').waitFor();
+            else await card(page, setup.items[6].message_id).waitFor({ state: 'visible' });
             await frames(page);
-            await check(page, topic, setup);
+            await check(page, topic, setup, viewReads);
             assert.deepEqual(pageErrors, []);
             record({ engine, width, name, passed: true });
           } catch (error) {
