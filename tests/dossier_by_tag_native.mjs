@@ -15,7 +15,7 @@ const report = { engine, mode, cases: [] };
 let browser;
 
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, instance_id: instanceId } = await control({ method: 'ready' });
   const topic = 'tagged-dossiers';
   await control({ method: 'light_outcome', outcome: 'fieldwork', title: 'Fieldwork',
     topic: { id: topic, title: 'Survey work' } });
@@ -189,6 +189,46 @@ try {
         release.resolve();
         await page.unroute('**/api/view', delayFieldwork);
       }
+      await activate(row('fieldwork'));
+      await openRows.nth(39).waitFor();
+      await archivedRows.nth(23).waitFor({ state: 'attached' });
+      if (phone) await activate(page.locator('#things-close'));
+
+      const denyTopic = async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name !== 'changes' || args.scope?.kind !== 'topic' || args.scope.id !== topic)
+          return route.continue();
+        return route.fulfill({ json: { instance_id: instanceId,
+          error: { code: 'FORBIDDEN', message: 'Fixture access denied', retryable: false } } });
+      };
+      await page.route('**/api/view', denyTopic);
+      await command({ method: 'agent_message', sender: 'fixture-notebook-agent', reply_to: unrelated,
+        reply_without_quote: 'Fixture update to provoke the topic read.', body: 'Update during access check ' + label });
+      await animateCount('#topic-title', 'Topic unavailable');
+      await page.unroute('**/api/view', denyTopic);
+      assert.equal(await openRows.count(), 0, 'denied access removes the open rows');
+      assert.equal(await archivedRows.count(), 0, 'denied access removes the archived rows');
+
+      const recoveryRead = reads.length;
+      await activate(page.getByRole('button', { name: 'Retry updates' }));
+      await animateCount('#topic-title', 'Survey work');
+      if (phone) await activate(page.locator('#things-open'));
+      await openRows.first().waitFor();
+      await archivedRows.first().waitFor({ state: 'attached' });
+      const recovered = reads.slice(recoveryRead);
+      assert.deepEqual(recovered.filter(read => !read.tag), [], 'retry keeps both sections on their by-tag views');
+      for (const name of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag'])
+        assert.ok(recovered.some(read => read.name === name && read.tag === 'Fieldwork'), name + ' recovers the selected tag');
+      await bar.getByText('70 here', { exact: true }).waitFor();
+      assert.equal(await openRows.count(), 40);
+      assert.equal(await archivedRows.count(), 24);
+      assert.equal(await selected.locator('[data-open-dossier="' + unrelated + '"]').count(), 0);
+      assert.equal(await shelf.locator('[data-id="' + archiveUntyped + '"]').count(), 0);
+
+      if (phone) await activate(page.locator('#things-close'));
+      await activate(header);
+      await popup.locator('[data-open-dossier="' + unrelated + '"]').waitFor();
+      assert.equal(await header.textContent(), headerCount);
       assert.deepEqual(current.errors, []);
       current.ok = true;
 

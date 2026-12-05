@@ -1867,6 +1867,13 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => {
       topicUnavailable = false;
       topic = views.topic;
+      // Access checks clear the roster. Restore the reader's pick before
+      // the rail mounts again and starts either dossier read.
+      if (TAG_FILTER_SWITCHES && openDossiers) {
+        railTag = savedRailTag();
+        openDossiers.setTag(railTag);
+        stackFeed?.shelf?.tagChanged(railTag);
+      }
       if (questionStates && questionStates.archived !== Boolean(topic.archived)) {
         questionStates.archived = Boolean(topic.archived);
         freshness?.invalidate('acts', 0, true);
@@ -4399,6 +4406,11 @@ function canReadOpenDossiers() {
 const TAG_FILTER_SWITCHES = false;
 let railTag = null;
 
+function savedRailTag() {
+  if (!TAG_FILTER_SWITCHES || topic?.kind !== 'topic') return null;
+  return shell.railTags(bootstrap)?.get(topic.id) ?? null;
+}
+
 function chooseRailTag(tag) {
   if (!TAG_FILTER_SWITCHES || !registry || topic?.kind !== 'topic' || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
   const picks = shell.railTags(bootstrap);
@@ -5422,7 +5434,7 @@ async function initialize() {
   const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
-  railTag = TAG_FILTER_SWITCHES ? (shell.railTags(bootstrap)?.get(topic.id) ?? null) : null;
+  railTag = savedRailTag();
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   const dossierPaging = views.dossierPaging = topic.kind === 'topic' ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
