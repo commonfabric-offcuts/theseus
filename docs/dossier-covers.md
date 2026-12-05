@@ -411,11 +411,14 @@ The topic cover shares the message and Reader palette for pointer Light.
 Middle is black in light appearance and grey in dark appearance. Vivid
 with Darker uses the dossier folder's assigned agent hue, including a
 reader's colour choice. Neutral folders use the shared neutral palette.
-The same palette paints cover prose and the full width of a lit table row.
-An authored passage under a mouse or trackpad can be copied with Command+C
-or quoted with Return in the dossier root's inline reply. Native selection
-and the Return action of a focused control retain priority. Folded peeks
-offer Light for displayed words that map to a contiguous authored range.
+The same palette paints the full line height of cover prose and the full
+width of a lit table row. An authored passage under a mouse or trackpad
+can be copied with Command+C or quoted with Return from the feed or Reader.
+The quote opens the dossier root's inline reply and appends to its draft.
+Native selection and focused controls keep their keyboard actions. An open
+heading or bar button yields Return when the pointer lights the passage it
+reveals. Folded peeks offer Light for displayed words that map to a
+contiguous authored range.
 The same root and stored cover revision identify a quote from `done_when`
 or `section.<key>` as from stands, a payload, or a wait. Coordinates count
 Unicode code points in the authored field, including its Markdown.

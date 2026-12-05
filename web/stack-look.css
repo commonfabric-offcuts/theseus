@@ -784,7 +784,19 @@
 .dossier-cover:not(:has(.dev-release-charts)) button.primary {
   color: var(--on-accent);
 }
+#reader-cover > .dossier-cover {
+  --lit-field: inherit;
+  --pointer-lit-field: inherit;
+}
 .dossier-cover *::highlight(cover-lit-passage) { background-color:var(--pointer-lit-field,var(--lit-field)); color:var(--light-words,#fff); }
+.dossier-cover .cover-light-row {
+  background-color: var(--pointer-lit-field,var(--lit-field));
+  color: var(--light-words,#fff);
+  border-radius: 0;
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
+}
+.dossier-cover .cover-light-row .md-cell { color: inherit; }
 #reader-cover-line>.reader-cover-status{color:var(--muted);flex:none}
 #reader-cover[open] #reader-cover-line>.reader-cover-status{display:none}
 .stack-cover-preview{display:flex;align-items:center;flex:1 1 0;min-width:0;gap:.45rem;color:var(--stack-folder-ink)}
