@@ -344,6 +344,9 @@ function coverFooter(doc, cover, context, previous) {
 const sheetRows = new WeakMap();
 const peekQuotes = new WeakMap();
 const coverWaitPositions = new WeakMap();
+const coverFoldParts = new WeakMap();
+const coverFoldObservers = new WeakMap();
+let coverFoldSerial = 0;
 export const copyOfCover = sheet => sheetRows.get(sheet)?.copy;
 export const coverPeekSpan = words => peekQuotes.get(words);
 export function coverQuoteSource(words) {
@@ -426,8 +429,85 @@ function linkedItems(doc, items, context, previous) {
   if (removedFocus) group.summary.focus({ preventScroll: true });
   return group;
 }
+function plainStands(doc, words, text, first, readerWait, quote, literal) {
+  const opening = text.slice(0, first?.end ?? text.length);
+  const sentence = /[.!?](?= |$)/.exec(opening);
+  const splitAtWait = readerWait && opening.length < text.length;
+  const boundary = sentence ? sentence.index + 1 : splitAtWait ? opening.length : text.length;
+  if (boundary === text.length) {
+    if (quote) words.append(literal(doc, text, 0));
+    else words.textContent = text;
+    coverFoldParts.set(words, [words]);
+    return;
+  }
+  const heading = element(doc, 'span', 'cover-stands-title');
+  heading.append(literal(doc, text.slice(0, boundary), 0));
+  words.append(heading);
+
+  const body = (start, end) => {
+    if (start === end) return null;
+    const node = element(doc, 'span', 'cover-stands-body');
+    node.append(literal(doc, text.slice(start, end), start));
+    words.append(node);
+    return node;
+  };
+  if (splitAtWait) {
+    const leadingBody = body(boundary, opening.length);
+    coverWaitPositions.set(words, { parent: words, after: leadingBody ?? heading });
+    const trailingBody = body(opening.length, text.length);
+    coverFoldParts.set(words, leadingBody ? [heading, leadingBody, trailingBody] : [heading, trailingBody]);
+  } else coverFoldParts.set(words, [heading, body(boundary, text.length)]);
+}
+
+function addStandsFold(doc, row, words) {
+  const parts = coverFoldParts.get(words);
+  if (!parts) return;
+  const view = doc.defaultView;
+  if (!view?.ResizeObserver) return;
+  row.dataset.coverFold = '';
+  const button = element(doc, 'button', 'cover-stands-more', 'more ›');
+  words.id = `cover-stands-${++coverFoldSerial}`;
+  button.hidden = true;
+  button.type = 'button';
+  button.setAttribute('aria-controls', words.id);
+  button.setAttribute('aria-expanded', 'false');
+  const update = () => {
+    const linesIn = part => Math.round(part.scrollHeight / parseFloat(view.getComputedStyle(part).lineHeight));
+    const [heading, body, tail] = parts;
+    const bodyLines = body ? linesIn(body) : 0;
+    const tailRoom = Math.max(0, 3 - bodyLines);
+    if (tail) {
+      tail.style.setProperty('--cover-lines', String(tailRoom || 1));
+      tail.toggleAttribute('data-cover-tail-hidden', !tailRoom);
+    }
+    button.hidden = linesIn(heading) <= 2 && bodyLines <= 3 &&
+      (!tail || (tailRoom > 0 && linesIn(tail) <= tailRoom));
+  };
+  button.onclick = event => {
+    event.stopPropagation();
+    const expanded = row.toggleAttribute('data-cover-expanded');
+    button.setAttribute('aria-expanded', String(expanded));
+    button.textContent = expanded ? 'less ‹' : 'more ›';
+  };
+  button.onkeydown = event => event.stopPropagation();
+  row.append(button);
+  let observer = coverFoldObservers.get(doc);
+  if (!observer) {
+    const updates = new WeakMap();
+    const resize = new view.ResizeObserver(entries => {
+      for (const { target } of entries) {
+        if (target.isConnected) updates.get(target)?.();
+        else resize.unobserve(target);
+      }
+    });
+    observer = (target, update) => { updates.set(target, update); resize.observe(target); };
+    coverFoldObservers.set(doc, observer);
+  }
+  view.requestAnimationFrame(() => { if (row.isConnected) observer(words, update); });
+}
+
 // Render the Markdown between chart fences with its original source offsets.
-function coverStands(doc, text, cover, context, quote) {
+function coverStands(doc, text, cover, context, quote, readerWait) {
   const words = element(doc, 'span', 'cover-words cover-stands');
   const fragments = new Map();
   const literal = (doc, text, offset) => {
@@ -451,13 +531,12 @@ function coverStands(doc, text, cover, context, quote) {
     const plain = inline.every(node => node.nodeType === 3) &&
       inline.map(node => node.textContent).join('') === fragment.text &&
       blocks.every(block => block.kind === 'paragraph');
+    if (plain && !hasFence) {
+      plainStands(doc, words, text, blocks[0], readerWait, quote, literal);
+      continue;
+    }
     if (plain || (hasFence && !hasChart)) {
       const first = nodes[0] === node && blocks[0]?.kind === 'paragraph' ? blocks[0] : null;
-      if (!hasFence && (!first || first.end === fragment.text.length)) {
-        if (quote) literalWords(words, text, cover.revision);
-        else words.textContent = text;
-        continue;
-      }
       if (first) {
         const opening = literal(doc, fragment.text.slice(0, first.end), fragment.offset);
         words.append(opening);
@@ -631,13 +710,15 @@ export function coverSheet(doc, cover, context, previous = null) {
   }
   const waits = cover.waiting ?? [];
   const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
-  const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote) : null;
+  const readerWait = waits.some(isReaderWait);
+  const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
-    const row = line('cover-heading', [cover.stands, view?.nature]);
+    const row = line('cover-heading', [cover.stands, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
     if (view?.nature === 'research') row.append(element(doc, 'span', 'cover-label', 'Finding'));
     row.append(stands);
+    addStandsFold(doc, row, stands);
   }
-  if (waits.some(isReaderWait) && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
+  if (readerWait && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
   if (payload && !structured) drawPayload();
   if (cover.birth?.done_when?.trim()) {
     const label = view.nature === 'question' ? 'Answered when' : 'Done when';
