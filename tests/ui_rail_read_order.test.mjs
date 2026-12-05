@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { RailReadOrder } from '../web/rail-read-order.mjs';
 import { reloader } from '../web/live.mjs';
 import { ThingsRail } from '../web/things-rail.mjs';
-import { DossierTagPanel } from '../web/dossier-tag-folds.mjs';
+import { DossierTagPanel } from '../web/dossier-tag-panel.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 

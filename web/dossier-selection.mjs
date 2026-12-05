@@ -5,7 +5,6 @@ const DOSSIER_SELECTION_LIMIT = 100;
 const ROWS = [
   ['button[data-open-dossier]', 'openDossier', 'open'],
   ['.archive-shelf-row .shelf-dossier', 'id', 'archived'],
-  ['a[data-tag-dossier]', 'tagDossier', 'tags'],
   ['a[data-page-id]', 'pageId', 'notebook'],
   ['a[data-rail-image]', 'railImage', 'images'],
   ['a[data-rail-file]', 'railFile', 'images'],
@@ -15,7 +14,6 @@ const ROW = ROWS.map(([selector]) => selector).join(', ');
 const COUNTERS = {
   open: '.things-sec[data-key=dossiers] .sum',
   archived: '.archive-shelf-head .archive-shelf-count',
-  tags: '.tag-shelf-count',
   notebook: '.things-sec[data-key=notebook] .sum',
   images: '.things-sec[data-key=images] .sum',
   previews: '.things-sec[data-key=previews] .sum',

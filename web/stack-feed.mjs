@@ -35,7 +35,7 @@ import { firstCoverMenuItem } from './cover-refresh.mjs';
 import { foldInMotion, closeUp } from './fold-motion.mjs';
 import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
-import { confirmTagPage } from './dossier-tag-folds.mjs';
+import { confirmTagPage } from './dossier-tag-panel.mjs';
 import { feedDossierSwipe } from './feed-dossier-swipe.mjs';
 import { showDossierUndo } from './dossier-undo-notice.mjs';
 
@@ -188,7 +188,7 @@ export class StackFeed {
   // the menu a right-click on a message opens, from anchor (a title bar's ⋯). colorOf: as arrangeStacks takes it.
   constructor({ list, messages, viewer, instanceId, authority, send, keep, unread, nameOf, actorName = nameOf, quiet = () => false, filterHost = null, reread = () => {}, starsChanged = () => {}, status = () => {}, line = () => null,
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
-    earlierReplies = null, readCoverRevisions = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null, tagArchived = null,
+    earlierReplies = null, readCoverRevisions = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, currentDossier = null, tagSwitches = null, doc = document }) {
@@ -203,7 +203,6 @@ export class StackFeed {
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
     this.readNamed = readNamed; this.readCoverRevisions = readCoverRevisions; this.archiveTopic = archiveTopic; this.landArchive = landArchive;
-    this.menuTagged = menuTagged;
     this.tagArchived = tagArchived;
     this.tagSwitches = tagSwitches;
     this.archiveAvailable = true; this.headerStars = new Set();
@@ -1595,16 +1594,15 @@ export class StackFeed {
     if (!this.shelf && !this.list.ownerDocument.getElementById('things')) return null;
     // Brought back from the shelf, the dossier keeps the keys, as the feed's own Bring back does.
     this.shelf ??= new ArchiveShelf({ doc: this.list.ownerDocument, unread: this.unread, afterRead: () => this.press.over(),
-      readTags: this.archiveTopic && this.readNamed ? async (tag, cursor) => {
+      readTags: this.archiveTopic && this.readNamed && this.tagSwitches ? async cursor => {
         const topicId = this.archiveTopic;
-        const page = checkedView(await this.readNamed(tag ? 'dossier_tagged' : 'dossier_topic_tags', {
-          topic_id: topicId, ...(tag ? { name: tag.name } : {}), ...(cursor === null ? {} : { cursor }),
+        const page = checkedView(await this.readNamed('dossier_topic_tags', {
+          topic_id: topicId, ...(cursor === null ? {} : { cursor }),
         }), this.instanceId);
-        if (page.topic_id !== topicId || tag && page.key !== tag.key) throw Error('Could not confirm the tagged dossiers.');
-        return confirmTagPage(page, { dossier: Boolean(tag), previous: cursor });
+        if (page.topic_id !== topicId) throw Error('Could not confirm the topic’s tags.');
+        return confirmTagPage(page, { previous: cursor });
       } : null,
-      openTagged: id => this.landArchive(id, false),
-      menuTagged: this.menuTagged, tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches,
+      tagFailed: this.status, tagArchived: this.tagArchived, tagSwitches: this.tagSwitches,
       readTrash: this.archiveTopic && this.readNamed ? async cursor => {
         const topicId = this.archiveTopic, limit = TRASH_PAGE_SIZE;
         const page = checkedView(await this.readNamed('dossier_trash', {
