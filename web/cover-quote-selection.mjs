@@ -96,7 +96,7 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     return null;
   };
   const uncovered = () => activeHost() === host;
-  const choose = (words, excerpt) => {
+  const choose = (words, excerpt, fromReturn = false) => {
     const surface = activeHost(), source = coverQuoteSource(words), body = drawnText(words);
     if (!source || !surface?.contains(words) || !available(source, surface) || typeof body !== 'string' ||
         body.slice(excerpt.start, excerpt.end) !== excerpt.text ||
@@ -105,17 +105,17 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     const start = Array.from(body.slice(0, excerpt.start)).length;
     const end = start + Array.from(excerpt.text).length;
     doc.getSelection()?.removeAllRanges();
-    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, surface === readerHost);
+    return quote({ source, start, end, excerpt: excerpt.text, section: excerpt.section }, { fromReader: surface === readerHost, fromReturn });
   };
-  const quoteChart = target => {
+  const quoteChart = (target, fromReturn = false) => {
     const chart = releaseChartQuoteSpan(target), words = entryOf(target);
     const source = words && coverQuoteSource(words);
     const surface = activeHost();
     if (!chart || !source || !surface?.contains(words) || !available(source, surface)) return false;
-    choose(words, { ...chart.span, section: fieldNames.stands });
+    choose(words, { ...chart.span, section: fieldNames.stands }, fromReturn);
     return true;
   };
-  const quoteChartReadout = stop => quoteChart(stop?.closest('.chart-card')?.querySelector('.chart-readout'));
+  const quoteChartReadout = stop => quoteChart(stop?.closest('.chart-card')?.querySelector('.chart-readout'), true);
   const chartClick = event => {
     const button = element(event.target)?.closest('.release-chart-quote');
     if (button && quoteChart(button)) event.stopPropagation();
@@ -263,8 +263,8 @@ export function installCoverQuote({ host, readerHost, template, available, quote
     }
     if (!field && !hover) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    if (picked) choose(words, picked);
-    else if (hover && returning) { clear(); choose(hover.words, hover.excerpt); }
+    if (picked) choose(words, picked, true);
+    else if (hover && returning) { clear(); choose(hover.words, hover.excerpt, true); }
     else if (hover && copying) copy(tableLight.copied() ?? hover.excerpt.text);
   }, { capture: true });
 }

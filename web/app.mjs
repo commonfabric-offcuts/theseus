@@ -5835,14 +5835,15 @@ async function initialize() {
         !registry.current.sourceUnavailable && (!source || source.id === reader.coverDossier)
         : !registry.current && (!source || messageEntries.has(source.id))),
     copy: words => copyText(words).then(done => { if (!done) status(COPY_REFUSED); }),
-    quote: (quote, fromReader) => run(async () => {
+    quote: (quote, { fromReader, fromReturn }) => run(async () => {
       const id = quote.source.id, shownTopic = topic, access = listAccessEpoch, request = opening;
       const current = () => topic === shownTopic && coverActionAvailable(shownTopic.id) &&
         listAccessEpoch === access && opening === request;
       if (fromReader) {
+        if (!fromReturn && !messageEntries.has(id)) return;
         await reader.close();
         if (reader.dialog.open || registry.current || !current()) return;
-        if (!messageEntries.has(id) && !await landOnMessage(id, ++landingSerial, current, true)) return;
+        if (!messageEntries.has(id) && (!fromReturn || !await landOnMessage(id, ++landingSerial, current, true))) return;
         if (registry.current || !current()) return;
       }
       const entry = messageEntries.get(id);
