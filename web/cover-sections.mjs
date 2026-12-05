@@ -1,5 +1,5 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
-import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, replaceListMarker, sliceFormattedText } from './message-format.mjs';
+import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, markSourceDecoration, replaceListMarker, sliceFormattedText, sourcePosition } from './message-format.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -250,7 +250,7 @@ export function wrapCoverItemReferences(doc, root) {
       const start = match.index, end = start + match[0].length;
       const words = sliceFormattedText(doc, child, start, end);
       if (!words) break;
-      const badge = doc.createElement('span');
+      const badge = markSourceDecoration(doc.createElement('span'), sourcePosition(child, end, true, false));
       badge.className = 'cover-bound-stage';
       badge.dataset.coverItemNumber = match[1];
       badge.hidden = true;

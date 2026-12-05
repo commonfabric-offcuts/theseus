@@ -353,6 +353,8 @@ test('linked item stages update in place and retain the authored source', () => 
   assert.equal(body.querySelector('code').text, 'item:407');
   const authored = body.querySelector('strong').childNodes[0];
   assert.equal(text.slice(sourcePosition(authored, 1), sourcePosition(authored, authored.data.length - 1, true)), 'tem:40');
+  const quote = () => text.slice(sourcePosition(authored, 0), sourcePosition(authored, authored.data.length, true));
+  assert.equal(quote(), '**item:407**', 'the visible badge leaves both bold delimiters in the selected quote');
 
   const live = { ...open, items: [{ ...item, state: 'Live · release 315' }] };
   assert.equal(coverSheet(doc, live, context, sheet), sheet);
@@ -366,4 +368,5 @@ test('linked item stages update in place and retain the authored source', () => 
   assert.equal(linked.hidden, true);
   assert.equal(linked.text, '');
   assert.equal(body.querySelector('strong').childNodes[0], authored);
+  assert.equal(quote(), '**item:407**', 'hiding the badge keeps the full bold quote');
 });
