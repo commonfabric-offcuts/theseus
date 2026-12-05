@@ -664,7 +664,7 @@
 .cover-structured-section{margin-top:0;border-top:1px solid var(--line)}
 .cover-structured-section>.cover-section-heading{min-height:2rem;align-items:center;padding:0 .22rem;gap:.4rem}
 .cover-bound-stage:not([hidden]) {
-  display:inline-block; box-sizing:border-box; inline-size:9.4em; margin-inline-start:.35em;
+  display:inline-block; box-sizing:border-box; inline-size:12em; max-inline-size:100%; margin-inline-start:.35em;
   border:1px solid var(--line); border-radius:999px; padding:0 .42em; color:var(--muted);
   font-size:.82em; line-height:1.55; user-select:none; vertical-align:top;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center;
