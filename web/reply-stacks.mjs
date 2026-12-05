@@ -855,7 +855,7 @@ const replies = n => (n === 1 ? 'reply' : 'replies');
 // image, the reader's own note and saved reply: marks.mjs, item 127), how many
 // replied and who, and what is new. The 646 star toggles its actual first message.
 const headDetails = new WeakMap();
-function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, moreReplies = false, hasRecord = false }) {
+function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = false, discloseNew = false, moreReplies = false, hasRecord = false, recordPreview = false }) {
   let row = headRows.get(card);
   if (!row) { row = element(doc, 'span', 'stack-head'); headRows.set(card, row); }
   if (card.firstElementChild !== row) card.prepend(row);
@@ -921,7 +921,8 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     };
     return mark;
   };
-  const fresh = checking?.kind === 'fresh' || (!checking && !discloseNew && head.fresh) ? newMark('stack-fresh', checking ? '✓' : ' · ' + head.fresh + ' new') : null;
+  const fresh = checking?.kind === 'fresh' || (!checking && !discloseNew && !recordPreview && head.fresh)
+    ? newMark('stack-fresh', checking ? '✓' : ' · ' + head.fresh + ' new') : null;
   detailChildren(meta, [count, ...(repliers ? [repliers] : []), ...(fresh ? [fresh] : [])]);
   const minted = head.mintedBy ? piece('minted', () => element(doc, 'span', 'stack-named')) : null;
   if (minted) {
@@ -1072,6 +1073,23 @@ function unhead(entry) {
 // its first words, and that it is folded (stack-look.css hides the rest of the
 // card). folded false takes the row away and the card reads whole. A head's
 // row goes after its title row, which stays first.
+function paintFoldedWords(row, item, doc, nameOf, record) {
+  const [author, words] = row.children;
+  const time = row.querySelector(':scope > .stack-record-time');
+  if (record && Number.isSafeInteger(item.sent_ms)) {
+    if (time?.dataset.ms !== String(item.sent_ms)) {
+      const stamp = timeNode(item.sent_ms, doc);
+      stamp.className = 'stack-record-time';
+      time?.remove();
+      row.append(stamp);
+    }
+  } else time?.remove();
+  paintByline(author, item, nameOf);
+  detailText(words, messagePreview(item));
+  words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
+  paintRemoval(row, item, doc);
+}
+
 function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
   if (context || record) entry.dataset.stackContext = 'true';
   else delete entry.dataset.stackContext;
@@ -1083,21 +1101,8 @@ function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
     row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'), element(doc, 'span', 'folded-cue', 'Folded'));
     foldedRows.set(card, row);
   }
-  const [author, words] = row.children;
   row.classList.toggle('stack-record-row', Boolean(record));
-  const time = row.querySelector(':scope > .stack-record-time');
-  if (record && Number.isSafeInteger(item.sent_ms)) {
-    if (time?.dataset.ms !== String(item.sent_ms)) {
-      const stamp = timeNode(item.sent_ms, doc);
-      stamp.className = 'stack-record-time';
-      time?.remove();
-      row.append(stamp);
-    }
-  } else time?.remove();
-  paintByline(author, item, nameOf);
-  words.textContent = messagePreview(item);
-  words.classList.toggle('retracted-words', item.removal?.kind === 'retracted');
-  paintRemoval(row, item, doc);
+  paintFoldedWords(row, item, doc, nameOf, record);
   const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
   if (at !== row) card.insertBefore(row, at);
   card.dataset.folded = 'true';
@@ -1312,14 +1317,32 @@ function paintStack(section, stack, byId, context) {
   }
   const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
+  const newestRecord = record === false && !state.only
+    ? stack.replies.reduce((latest, item) => item.seq > latest.seq ? item : latest, stack.head) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
-    discloseNew, moreReplies: Boolean(loadEarlier), hasRecord });
+    discloseNew, moreReplies: Boolean(loadEarlier), hasRecord, recordPreview: Boolean(newestRecord) });
   const recordToggle = record !== null ? line(section, 'record', () => {
-    const button = element(doc, 'button', 'stack-earlier stack-record-toggle', 'Record');
+    const button = element(doc, 'button', 'stack-earlier stack-record-toggle');
     button.type = 'button';
+    button.setAttribute('aria-label', 'Record');
+    const label = element(doc, 'span', 'stack-record-label', 'Record');
+    const preview = element(doc, 'span', 'stack-record-preview');
+    preview.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'));
+    button.append(label, preview);
     return button;
   }) : null;
   if (recordToggle) {
+    const [label, preview] = recordToggle.children;
+    label.hidden = Boolean(newestRecord);
+    preview.hidden = !newestRecord;
+    if (newestRecord) {
+      paintFoldedWords(preview, newestRecord, doc, nameOf, true);
+      const color = colorOf(newestRecord);
+      for (const name of AGENT_PALETTE) preview.classList.toggle(`agent-${name}`, color === name);
+      preview.dataset.unread = String(unread(newestRecord));
+      preview.dataset.color = color ? 'agent' : '';
+      recordToggle.setAttribute('aria-description', [preview.dataset.unread === 'true' && 'Unread', ...[...preview.children].slice(0, 2).map(part => part.textContent)].filter(Boolean).join('. '));
+    } else recordToggle.removeAttribute('aria-description');
     recordToggle.setAttribute('aria-controls', p.replies.id);
     recordToggle.setAttribute('aria-expanded', String(record));
     recordToggle.onclick = () => {
@@ -1333,10 +1356,12 @@ function paintStack(section, stack, byId, context) {
         state.recordOpen.add(stack.id);
         if (state.on?.readCoverRevisions) {
           void loadCoverRevisions(section, stack, state);
+          if (newestRecord) state.on?.focusRecordMessage?.(newestRecord.id);
           return;
         }
       }
       state.again();
+      if (newestRecord) state.on?.focusRecordMessage?.(newestRecord.id);
     };
   }
   if (record && !whole && !state.peeked.has(stack.id)) {
