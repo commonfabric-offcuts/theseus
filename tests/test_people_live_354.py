@@ -12,6 +12,7 @@ from aim_next import live, passkey_sign_in, server
 from aim_next.passkey_setup import encoded
 from aim_next.people_http import COOKIE_NAME
 from aim_next.store import StoreOpenError
+from tests.fixtures.people_passkeys_358 import open_passkey_topic
 import test_http_live as wire
 import test_people_http_352 as web
 import test_people_http_353 as identity
@@ -84,6 +85,21 @@ class PeopleLiveCase(unittest.TestCase):
         self.assertNotIn(stamps['outcome_list:owner'], (a['outcomes'], b['outcomes']))
         self.assertEqual(a['seq'], b['seq'])
         self.assertEqual(a.get('health'), b.get('health'))
+
+    def test_read_through_changes_only_that_readers_stamp(self):
+        alice, bob = self.signed('alice', 10), self.signed('bob', 20)
+        topic, _ = open_passkey_topic(self.store, self.pin)
+        first, second = self.open(alice)[1], self.open(bob)[1]
+        opening = self.line(first)
+        self.assertEqual(opening['browser_versions'], self.line(second)['browser_versions'])
+        receipt = self.command('topic.read_through', {'seq': 99}, {'topic_id': topic}, actor='alice')
+        self.assertEqual(receipt['status'], 'committed')
+        self.assertGreater(receipt['result']['acknowledged'], 0)
+        read, other = self.line(first), self.line(second)
+        self.assertEqual(read['seq'], other['seq'])
+        content = opening['browser_versions']['content']
+        self.assertEqual(read['browser_versions'], {'content': content, 'reading': read['seq']})
+        self.assertEqual(other['browser_versions'], {'content': content, 'reading': 0})
 
     def test_sign_out_revocation_and_switch_off_close_only_the_affected_session(self):
         alice, bob = self.signed('alice', 10), self.signed('bob', 20)

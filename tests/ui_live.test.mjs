@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Live, liveOffered, reloader } from '../web/live.mjs';
+import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from '../web/live.mjs';
+import { Api } from '../web/api.mjs';
 import { Freshness } from '../web/freshness.mjs';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -19,10 +20,10 @@ function socket(url, protocols) {
     refuse() { s.onerror?.({}); s.onclose?.({ code: 1006 }); } };
   return s;
 }
-function fixture({ throws = 0 } = {}) {
+function fixture({ throws = 0, initialSeq = null } = {}) {
   const sockets = [], events = [], times = clock(), now = { ms: 0 };
   let refusals = throws;
-  const live = new Live({ token: 'secret', origin: 'http://127.0.0.1:5192', timers: times, random: () => 0, now: () => now.ms,
+  const live = new Live({ token: 'secret', initialSeq, origin: 'http://127.0.0.1:5192', timers: times, random: () => 0, now: () => now.ms,
     socket: (url, protocols) => { if (refusals-- > 0) throw Error('blocked'); const s = socket(url, protocols); sockets.push(s); return s; } });
   live.listen(event => events.push(event));
   return { live, sockets, events, times, now };
@@ -34,6 +35,63 @@ test('only the advertised version 2 WebSocket is used', () => {
     { live: { version: 2, path: '/elsewhere', protocol: 'theseus-live.v1' } }]) {
     assert.equal(liveOffered({ transport }), false);
   }
+});
+
+test('a late first frame and a coalesced commit keep actual content and reading changes', () => {
+  const { live, sockets, events } = fixture({ initialSeq: 5 });
+  live.start();
+  const frame = (seq, content, reading) => {
+    sockets[0].send({ seq, browser_versions: { content, reading } });
+    return [refreshesContent(events.at(-1)), refreshesReading(events.at(-1))];
+  };
+  assert.deepEqual(frame(6, 5, 0), [false, false], 'Exposures after bootstrap need no opening refresh.');
+  assert.deepEqual(frame(7, 5, 7), [false, true]);
+  assert.deepEqual(frame(10, 8, 9), [true, true], 'The last commit can be an exposure after a reply and acknowledgment.');
+  assert.deepEqual(frame(11, 8, 9), [false, false]);
+  sockets[0].send({ seq: 12 });
+  assert.equal(refreshesContent(events.at(-1)), true, 'An older feed retains broad refresh.');
+  const late = fixture({ initialSeq: 5 });
+  late.live.start();
+  late.sockets[0].send({ seq: 9, browser_versions: { content: 7, reading: 8 } });
+  assert.equal(refreshesContent(late.events.at(-1)), true);
+  assert.equal(refreshesReading(late.events.at(-1)), true);
+  const upgraded = fixture({ initialSeq: 5 });
+  upgraded.live.start();
+  upgraded.sockets[0].send({ seq: 5 });
+  assert.equal(refreshesContent(upgraded.events.at(-1)), false);
+  upgraded.sockets[0].send({ seq: 6, browser_versions: { content: 5, reading: 0 } });
+  assert.equal(refreshesContent(upgraded.events.at(-1)), false, 'The first stamped exposure covers no new content.');
+});
+
+test('identical views share only an in-flight read, with independent cancellation and response objects', async () => {
+  const requests = [];
+  const api = new Api('fixture', (path, options) => new Promise(resolve => {
+    requests.push({ path, options, finish: value => resolve({ ok: true, json: async () => value }) });
+  }));
+  const first = new AbortController(), second = new AbortController();
+  const cancelled = api.view('topic', { b: [2, 1], a: 'x' }, { signal: first.signal });
+  const left = api.view('topic', { a: 'x', b: [2, 1] }, { signal: second.signal });
+  const right = api.view('topic', { a: 'x', b: [2, 1] });
+  await tick();
+  assert.equal(requests.length, 1);
+  const refused = assert.rejects(cancelled, { name: 'AbortError' });
+  first.abort();
+  await refused;
+  assert.equal(requests[0].options.signal.aborted, false);
+  api.invalidateViews();
+  const fresh = api.view('topic', { a: 'x', b: [2, 1] });
+  await tick();
+  assert.equal(requests.length, 2);
+  requests[0].finish({ items: [{ revision: 1 }] });
+  requests[1].finish({ items: [{ revision: 2 }] });
+  (await left).items[0].revision = 9;
+  assert.equal((await right).items[0].revision, 1);
+  assert.equal((await fresh).items[0].revision, 2);
+  const later = api.view('topic', { a: 'x', b: [2, 1] });
+  await tick();
+  assert.equal(requests.length, 3);
+  requests[2].finish({ items: [{ revision: 3 }] });
+  assert.equal((await later).items[0].revision, 3);
 });
 
 test('904 Live retains and forwards the reader-scoped outcome-list key without fabricating an old-server key', () => {

@@ -473,7 +473,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 raise session_refusal()
 
     @staticmethod
-    def _advance_commit_seq(db):
+    def _advance_commit_seq(db, *, browser_content=True):
         # The sequence stops one short of SQLite's largest integer, past which
         # CAST+1 would store a float: every value it writes is one the store
         # accepts again (commit_identity_intact).
@@ -482,6 +482,20 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         identified = db.execute("UPDATE metadata SET value=? WHERE key='commit_id'", (uuid.uuid4().hex,)).rowcount
         if changed != 1 or identified != 1:
             raise StoreError("The durable commit identity is unavailable")
+        seq = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
+        content = str(seq if browser_content else seq - 1)
+        if not browser_content:
+            previous = db.execute("SELECT value FROM metadata WHERE key='browser_content_seq'").fetchone()
+            if previous and isinstance(previous[0], str):
+                stamp, _, version = previous[0].partition(':')
+                if (stamp == str(seq - 1) and len(version) <= 19 and version.isascii() and version.isdigit()
+                        and int(version) < seq):
+                    content = version
+        # Pair the content stamp with the commit we classified. A writer
+        # rolled back to older software can make commits without this pair.
+        db.execute("INSERT INTO metadata VALUES ('browser_content_seq',?) "
+                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (f"{seq}:{content}",))
+        return seq
 
     def _actor(self, db, actor):
         _identifier(actor, "actor")
@@ -603,7 +617,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             if act is not None:
                 delegation.record(db, act, op_id)
             # What is red may have changed with this act (health.py); the last step before the commit.
-            self._health_commit(db, now)
+            reading = None
+            if (kind == "topic.read_through" and receipt["status"] == "committed"
+                    and writer is None and identity["kind"] == "human"):
+                # This command's visible domain effect is acknowledging the
+                # signed-in reader's deliveries. Health notices still count
+                # as content changes in the same commit.
+                reading = actor, result["acknowledged"]
+            self._health_commit(db, now, read_through=reading)
             db.commit()
             hold.released()
             return receipt
@@ -766,7 +787,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                        [(actor, message_id, number) for message_id, number in grows])
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
-        self._health_commit(db, now)
+        self._health_commit(db, now, exposure_only=True)
         db.commit()
         hold.released()
         hold.publish(self.path, 'read_exposure')

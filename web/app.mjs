@@ -70,7 +70,7 @@ import { openOpeningStore } from './opening-store.mjs';
 import { OutcomeCreation } from './creation.mjs';
 import { CreateOutcomeView, showUnfinished } from './creation-view.mjs';
 import { ReadThrough } from './read-through.mjs';
-import { Live, liveOffered, reloader } from './live.mjs';
+import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
@@ -3538,7 +3538,7 @@ function moveDossier(id, anchor) {
     read: (name, args) => api.view(name, args, { readClass: 'foreground' }),
     send: envelope => api.command(envelope),
     binding: () => ({ instanceId: bootstrap.instance_id, authority: registry.runtime.current }),
-    moved: () => { freshness?.invalidate('dossier_move', 0, true); freshness?.request(); }
+    moved: () => { openDossiers?.invalidate(); freshness?.invalidate('dossier_move', 0, true); freshness?.request(); }
   });
 }
 // The rail reads one source; it does not open it to construct this list.
@@ -4767,7 +4767,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
         }
         return result !== false;
       }
-      if (['topic', 'acts', 'dossier_move'].includes(key) || /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
+      if (key === 'topic' || key === 'acts' || key === 'dossier_move' && version > 0 ||
+          /^(whisper|edit|removal|reaction|question|withdrawal):/.test(key)) openDossiers?.invalidate();
       if (key === 'availability') { await checkAvailability(read, current, false); return true; }
       if (key === 'starred') return views.readStarred(read, () => current() && !topicUnavailable && !authorityReviewPending());
       if (key === 'acts' || key === 'topic') views.resetStars();
@@ -4877,7 +4878,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null) {
   // Back live, Topic settings asks Core about a save whose answer was lost.
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
-    if (event.kind === 'commit' || event.state === 'live') freshness.request();
+    if (refreshesContent(event)) freshness.request();
     else if (event.state === 'down' || event.state === 'unavailable') freshness.schedule(freshness.delay ?? 500);
   });
   document.addEventListener('visibilitychange', () => freshness.setVisible(document.visibilityState === 'visible'));
@@ -5064,8 +5065,9 @@ async function initialize() {
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);
   if (liveOffered(bootstrap) && !live) {
-    live = new Live({ token });
+    live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
     live.listen(event => {
+      if (refreshesContent(event) || refreshesReading(event)) api.invalidateViews();
       if (event.kind === 'refused') {
         if (asked.kind === 'people' && bootstrap.people_admin === true && bootstrap.person) return;
         run(reconnect);
@@ -5083,7 +5085,7 @@ async function initialize() {
     const ask = $('notify'), offer = () => { ask.hidden = !attention.canAsk; };
     ask.onclick = () => run(async () => { await attention.ask(); offer(); });
     offer();
-    live?.listen(event => { if (event.kind === 'commit' || event.state === 'live') attention.refresh(); });
+    live?.listen(event => { if (refreshesContent(event) || refreshesReading(event)) attention.refresh(); });
     attention.listen(answer => { if (waitingHost) paintWaiting(waitingHost, answer, (id, title) => openDestination({ kind: 'topic', id }, title)); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') attention.refresh(); });
     attention.refresh();
@@ -5129,7 +5131,7 @@ async function initialize() {
     if (list === 'addressable-names') refreshMembers();
   });
   let route = parseRoute(new URL(location.href));
-  const openingId = openingTopic(route);
+  let openingId = openingTopic(route);
   const arrivalNavigation = landingSerial, quotedNotebook = notebookQuoteRoute(route);
   if(route.page && !quotedNotebook) {
     try {
@@ -5148,9 +5150,16 @@ async function initialize() {
     colors = new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => registry?.runtime.current ?? bootstrap.authority });
     colors.listen(paintAgentColors);
   }
-  const colorsRead = openingId ? null : colors.load('foreground').catch(() => {});
   if (!quotedNotebook && topicLinkNeedsLookup(route)) {
-    try { route = await resolveTopicLink(route, { read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id }) ?? route; }
+    try {
+      const resolved = await resolveTopicLink(route, {
+        read: (name, args) => api.view(name, args, { readClass: 'foreground' }), instanceId: bootstrap.instance_id,
+      });
+      if (resolved) {
+        route = resolved;
+        openingId = openingTopic(route, route.id);
+      }
+    }
     catch { /* An unconfirmed label keeps the route's existing startup path. */ }
     if (!['topic', 'conversation'].includes(route.kind)) {
       void refreshDirectory();
@@ -5159,6 +5168,7 @@ async function initialize() {
       return;
     }
   }
+  const colorsRead = openingId ? null : colors.load('foreground').catch(() => {});
   // An outcome's conversation is its one topic of kind conversation (outcome-conversation.mjs).
   let topicId = route.id;
   // A message's link names the message to open once the page is up (docs/links.md).
@@ -5250,13 +5260,12 @@ async function initialize() {
       !topicUnavailable && !outcomeReached && !authorityReviewPending(),
     refresh: () => run(() => freshness?.request({ refresh: true })),
   });
-  // "Tools this topic improves" (docs/skills-and-tools.md): read with the page, and again as Topic settings opens.
+  // "Tools this topic improves" is read when Topic settings opens.
   // One for the topic being read: a topic reached in place replaces the one before, so its chips never paint here.
   settings ??= new TopicSettings({ dialog: $('topic-settings'), gear: $('settings-open'), heading: $('settings-title'), close: $('settings-close'),
     opened: () => { topicState?.restoreTitleSurface(); const tools = topicTools; if (tools) run(() => tools.load()); } });
   $('topic-tools').hidden = true; $('topic-tools').replaceChildren();
   topicTools = here.conversation ? null : new TopicTools({ host: $('topic-tools'), topicId: topic.id, instanceId: bootstrap.instance_id, read: pipelineView, send: pipelineSend });
-  if (topicTools) { const tools = topicTools; run(() => tools.load()); }
   // Every independent read starts in this turn after the confirmed topic.
   // Join them at their first use; fatal lists/journal failures settle even
   // while optional reads are pending, with no early editor or source wiring.
@@ -5734,8 +5743,6 @@ async function initialize() {
     attention, open: openDestination, sections: [pipeline,
       { name: 'topics', node: $('topic-navigation'), load: () => topicRail.load() }] });
   placeBrand(document.querySelector('.rail'));
-  outcomeScope.load();
-  run(loadConversation);
   // The open topic's marks are the person's own, read by the person's scope
   // and paged; the open Reader's button follows them. The New line follows
   // what the person has read, here or anywhere else. The topic's own Notebook
@@ -5743,10 +5750,12 @@ async function initialize() {
   // elsewhere, loses its light; and an outcome's page in the Reader is read
   // where it stands, so the Reader offers a revision made since.
   commitReload = recordedActionRefresh({ follow: followCommits, bootstrap, workspaceId: topic.workspace_id, topicId: topic.id,
+    checkpoints: checkpoint && actorCheckpoint ? { topic: checkpoint, actor: actorCheckpoint } : undefined,
     read: async (name, args) => checkedView(await registry.cleanup.read(options => api.view(name, args, options)), bootstrap.instance_id),
     binding: () => ({ ...bootstrap, authority: registry.runtime.current }),
     current: () => !retired && shell.page === thisRun && !registry.disposed && !authorityReviewPending(),
     shown: () => registry.current?.source?.source_ref?.kind === 'memory',
+    hasConversation: () => here?.view !== null || here?.conversation === true,
     owners: { sections: dirty => outcomeScope.load(dirty), conversation: loadConversation, marks: loadMarks,
       unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
       tagRows: () => stackFeed?.shelf?.tags?.refreshRows(views.unreadAt),
@@ -5756,6 +5765,8 @@ async function initialize() {
       } },
   });
   $('review-versions').onclick = () => run(() => showVersions(reader.editor, $('review-versions'), reader.presentation));
+  outcomeScope.load();
+  run(loadConversation);
   $('updates-retry').onclick = () => run(async () => {
     if (updateState?.kind === 'reconnect') {
       reconnectRetried = null;
@@ -5806,6 +5817,7 @@ async function initialize() {
   };
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
   document.body.dataset.ready = 'true'; enableFreshness(checkpoint, actorCheckpoint);
+  let openingNotebook = null;
   if (opening) {
     const cancel = new AbortController(), access = listAccessEpoch;
     const current = () => !cancel.signal.aborted && !retired && !registry.disposed && !topicUnavailable &&
@@ -5814,11 +5826,12 @@ async function initialize() {
     const optional = { view: (name, args) => api.view(name, args, {
       signal: cancel.signal, readClass: 'background', whileBusy: current,
     }) };
+    openingNotebook = optional.view('memory_items', { owner_scope: views.scope, limit: 20 })
+      .then(answer => checkedView(answer, bootstrap.instance_id)).catch(() => null);
     // These reads can make their own controls useful after the first card.
     // Use one optional request at a time and stop with its page.
     run(async () => {
-      const memory = await optional.view('memory_items', { owner_scope: views.scope, limit: 20 })
-        .then(answer => checkedView(answer, bootstrap.instance_id)).catch(() => null);
+      const memory = await openingNotebook;
       if (!current()) return;
       if (memory) {
         inline.callbacks.notebook.mayWrite = memory.reader_may_write === true;
@@ -5837,7 +5850,8 @@ async function initialize() {
   }
   // The rails beside the page read through this run from now on (rails.mjs).
   readyRails(topic.workspace_id, { ...(openingPeopleLink ? { initialRoute: route } : {}),
-    topic, topicRail, openDossiers, topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
+    topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint,
+    topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     fileChangesCovered: () => shell.fileChangesCovered(actorCheckpoint),
     fileChangesTracked: () => Boolean(actorCheckpoint && shell.fileCheckpoint), awaitFileChanges: () => freshness?.request(),
     addFilesAllowed: () => !retired && !authorityReviewPending() && registry?.inline?.destinationAvailable &&
@@ -6052,8 +6066,8 @@ async function refreshDirectory(fresh = false) {
 // Returns the page's one reload, which its first read goes through as well;
 // the page calls this before its first read, so a commit while that read is
 // out is read after it.
-function followCommits(load, changes = null, before = Promise.resolve(), outline = false) {
-  let owed = false, full = true;
+function followCommits(load, changes = null, before = Promise.resolve(), outline = false, initiallyFull = true) {
+  let owed = false, full = initiallyFull, scoped = false, reading = false;
   const returns = outline && changes.enabled && live && 'seq' in live
     ? new OutlineReturn(live, document.visibilityState === 'visible') : null;
   const pass = reloader(async () => {
@@ -6062,10 +6076,12 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
     const seq = returns?.sequence();
     const outlineReturn = changes?.outlineReturn;
     if (outlineReturn) changes.outlineReturn = false;
+    const readingOnly = !full && reading && !scoped && !owed && changes?.reading;
+    reading = scoped = false;
     owed = true;
     let batch = null;
     if (changes && !full) {
-      try { batch = await changes.next(); }
+      try { batch = readingOnly ? { dirty: changes.reading(), accept() {} } : await changes.next(); }
       catch {
         // A failed change window is no evidence that the lists are current.
         // Use their existing full-read/error owners without accepting a cursor.
@@ -6085,12 +6101,22 @@ function followCommits(load, changes = null, before = Promise.resolve(), outline
       if (returns) returns.read = seq;
     }
   });
-  const reload = (all = true) => { full ||= all; return pass(); };
+  const reload = (all = true) => { full ||= all; scoped = true; return pass(); };
   if (live) {
     live.listen(event => {
       returns?.observe(event);
       changes?.observe(event);
-      if ((event.kind === 'commit' || event.state === 'live' && owed) && document.visibilityState === 'visible') run(() => reload(false));
+      const content = refreshesContent(event), read = refreshesReading(event);
+      if ((content || read) && (event.kind === 'commit' || owed) && document.visibilityState === 'visible') {
+        if (read && !content && changes?.reading) {
+          reading = true;
+          run(pass);
+        } else {
+          // Merge a real commit into any already queued reading-only pass.
+          scoped = true;
+          run(() => reload(false));
+        }
+      }
     });
     document.addEventListener('visibilitychange', () => {
       const visible = document.visibilityState === 'visible';

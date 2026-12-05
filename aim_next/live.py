@@ -18,6 +18,24 @@ from .store import StoreOpenError, _connect
 LOCK_WAIT_MS = 2 ** 31 - 1
 
 
+def _browser_versions(values, seq, read_key, light):
+    # A writer that did not publish this commit's health may also lack
+    # the refresh stamps. Let that frame ask the original readers again.
+    if light is None:
+        return None
+    stamp = values.get('browser_content_seq')
+    if not isinstance(stamp, str):
+        return None
+    commit, _, content = stamp.partition(':')
+    if commit != str(seq):
+        return None
+    reading = values.get(read_key, '0')
+    if not all(isinstance(value, str) and len(value) <= 19 and value.isascii() and value.isdigit() and int(value) <= seq
+               for value in (content, reading)):
+        return None
+    return {'content': int(content), 'reading': int(reading)}
+
+
 def person_snapshot(store, person):
     """Read this session and its actor's outcome stamp in one bound snapshot."""
     def read(db):
@@ -25,11 +43,14 @@ def person_snapshot(store, person):
         if (session['person_id'], session['id']) != (person.person_id, person.session_id):
             raise session_refusal()
         outcome_key = 'outcome_list:' + person.person_id
-        values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN ('commit_seq','health_light',?)", (outcome_key,)))
+        read_key = 'browser_read_seq:' + person.person_id
+        values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
+                                 "('commit_seq','health_light','browser_content_seq',?,?)", (outcome_key, read_key)))
         seq = int(values['commit_seq'])
         last_used = session['last_used_ms'] if session['last_used_ms'] is not None else session['created_ms']
         expires = min(session['expires_ms'], last_used + SESSION_MAX_IDLE)
-        return seq, _light(values.get('health_light'), seq), values.get(outcome_key, '0'), expires
+        light = _light(values.get('health_light'), seq)
+        return seq, light, values.get(outcome_key, '0'), _browser_versions(values, seq, read_key, light), expires
 
     try:
         return store._passkey_read(read)
@@ -103,6 +124,7 @@ class LiveFeed:
         self.light = None  # what is red at self.seq, or None when Core kept none for it
         self.actor = actor
         self.outcomes = '0'
+        self.browser_versions = None
         self.ended = None
         self.stopped = False
         self.reading = False  # the thread is in a read that may wait on a writer's lock
@@ -137,7 +159,9 @@ class LiveFeed:
             db.execute("PRAGMA query_only=ON")
             # One statement, so the number and what is red with it are one snapshot.
             outcome_key = 'outcome_list:' + (self.actor or '')
-            values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN ('commit_seq','health_due','health_light',?)", (outcome_key,)))
+            read_key = 'browser_read_seq:' + (self.actor or '')
+            values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
+                                     "('commit_seq','health_due','health_light','browser_content_seq',?,?)", (outcome_key, read_key)))
             runner = db.execute("SELECT runner_pid FROM runner_state WHERE id=1 AND state='running'").fetchone()
         finally:
             db.close()
@@ -145,8 +169,10 @@ class LiveFeed:
         if not isinstance(row, str) or not row.isascii() or not row.isdigit():
             raise ValueError("commit_seq is unreadable")
         due = due if isinstance(due, str) and due.isascii() and due.isdigit() else None
-        return (int(row), runner[0] if runner else None, None if due is None else int(due),
-                _light(values.get("health_light"), int(row)), values.get(outcome_key, '0'))
+        seq = int(row)
+        light = _light(values.get("health_light"), seq)
+        return (seq, runner[0] if runner else None, None if due is None else int(due),
+                light, values.get(outcome_key, '0'), _browser_versions(values, seq, read_key, light))
 
     def _settled_seq(self):
         """The commit number, the running runner's pid and Core's next health moment once no writer holds the lock, or None if the feed is stopping.
@@ -176,10 +202,10 @@ class LiveFeed:
                     read = self._settled_seq()
                     if read is None:
                         break
-                    seq, runner, due, light, outcomes = read
+                    seq, runner, due, light, outcomes, browser_versions = read
                     with self.lock:
                         if seq != self.seq:
-                            self.seq, self.light, self.outcomes = seq, light, outcomes
+                            self.seq, self.light, self.outcomes, self.browser_versions = seq, light, outcomes, browser_versions
                             self._wake_all()
                     if not self._watch_runner(runner):
                         break
@@ -306,9 +332,9 @@ class LiveFeed:
             return self.seq, self.light, self.ended
 
     def commit_snapshot(self):
-        """The same commit's light and this reader's outcome-list key."""
+        """The same commit's light, reader's outline key and browser refresh numbers."""
         with self.lock:
-            return self.seq, self.light, self.outcomes, self.ended
+            return self.seq, self.light, self.outcomes, self.browser_versions, self.ended
 
     def subscribe(self):
         """A descriptor that becomes readable on each new commit and when the feed ends,

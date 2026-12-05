@@ -1031,8 +1031,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.read_admission is not None:
                 result["transport"] = {"read_admission": self.server.read_admission.capability()}
             # Offered only while the feed runs: an ended feed would only say so.
-            if self.server.live_feed is not None and self.server.live_feed.state()[1] is None:
-                result.setdefault("transport", {})["live"] = {"version": 2, "path": "/api/live", "protocol": LIVE_PROTOCOL}
+            if self.server.live_feed is not None:
+                seq, ended = self.server.live_feed.state()
+                if ended is None:
+                    offer = {"version": 2, "path": "/api/live", "protocol": LIVE_PROTOCOL}
+                    if seq is not None:
+                        offer["seq"] = seq
+                    result.setdefault("transport", {})["live"] = offer
             self._json_response(200, result)
             return
         if path == "/api/live":
@@ -1130,7 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
             sent, pending, ping, received = None, b"", None, b""
             expires = self.person_request.expires_ms if self.person_request is not None else None
             while True:
-                seq, light, outcomes, ended = feed.commit_snapshot()
+                seq, light, outcomes, browser_versions, ended = feed.commit_snapshot()
                 wait = None
                 retrying = False
                 if self.person_request is not None:
@@ -1141,7 +1146,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         if person_store is None:
                             person_store = self.server.store_factory()
-                        seq, light, outcomes, expires = person_snapshot(person_store, self.person_request)
+                        seq, light, outcomes, browser_versions, expires = person_snapshot(person_store, self.person_request)
                     except (Refusal, OSError):
                         return
                     except StoreError as error:
@@ -1159,6 +1164,8 @@ class Handler(BaseHTTPRequestHandler):
                         message = {"seq": seq, "outcomes": outcomes}
                         if light is not None:
                             message['health'] = light
+                        if browser_versions is not None:
+                            message['browser_versions'] = browser_versions
                         pending, sent = _ws_frame(json.dumps(message, separators=(",", ":")).encode("ascii")), seq
                     if ended:
                         pending += _ws_frame(json.dumps({"end": ended}, separators=(",", ":")).encode("ascii")) + _ws_frame(b"\x03\xe8", 8)

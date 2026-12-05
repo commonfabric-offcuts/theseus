@@ -26,7 +26,7 @@ import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
 import { readFailure } from './freshness.mjs';
 import { pipelineHref } from './pipeline.mjs';
-import { reloader } from './live.mjs';
+import { refreshesContent, reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { tagFoldRows } from './dossier-tag-folds.mjs';
@@ -606,13 +606,14 @@ export class ThingsRail {
     // Core sends media carrier changes only to human readers.
     if (handles.bootstrap.actor_kind !== 'human') this.kept.delete(handles.topic.id);
     this.handles = handles;
+    this.openingNotebook = this.shows() ? handles.openingNotebook : null;
     if (handles.openDossiers) handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);
     this.clear();
     const dossiers = this.sections.get('dossiers');
     if (dossiers) handles.openDossiers?.mountRail(dossiers, this.folds.isOpen('dossiers'),
       () => this.shows() && dossiers.details.getClientRects().length > 0);
-    this.unlisten = handles.live?.listen(event => { if (event.kind === 'commit' || event.state === 'live') this.changed(); }) ?? null;
+    this.unlisten = handles.live?.listen(event => { if (refreshesContent(event)) this.changed(); }) ?? null;
     // A new Notebook page starts from the pencil beside this section's heading
     // (docs/notebook-pages.md): always this topic's. It goes as the next run begins.
     const details = this.sections.get('notebook').details, make = handles.notebookCreate;
@@ -683,6 +684,8 @@ export class ThingsRail {
   async load() {
     const handles = this.handles;
     if (!handles) return true;
+    const openingNotebook = this.openingNotebook;
+    this.openingNotebook = null;
     const serial = ++this.serial, workspace = handles.workspaceId, topicId = this.topicId;
     const current = () => serial === this.serial && handles === this.handles;
     // Give the visible rail a foreground turn, one read at a time per page.
@@ -703,7 +706,8 @@ export class ThingsRail {
     const pipeline = settle(this.readPipeline(view, workspace));
     const tools = !readable(topicId) ? settle(Promise.resolve(null))
       : settle(view('topic_tools', { topic_id: topicId }).then(answer => answer.linked.map(tool => ({ ...tool, home: tool.home_workspace_id }))));
-    const notebook = !readable(topicId) ? settle(Promise.resolve(null)) : settle(this.readNotebook(view, { kind: 'topic', id: topicId }));
+    const notebook = !readable(topicId) ? settle(Promise.resolve(null)) :
+      settle(this.readNotebook(view, { kind: 'topic', id: topicId }, this.notebookWant, openingNotebook));
     const links = this.links ? settle(readable(topicId) ? this.links.read(handles, view) : Promise.resolve(null)) : settle(Promise.resolve(undefined));
     const places = [this.topicPlace(handles)].filter(place => readable(place.id));
     if (serial !== this.serial || handles !== this.handles) return true;
@@ -788,11 +792,13 @@ export class ThingsRail {
   // (NOTEBOOK_PAGE, and as many again for each More pages), in Core's pages;
   // next says whether there are more, and whether the reader may write in it
   // comes with the first page.
-  async readNotebook(view, owner_scope, want = this.notebookWant) {
+  async readNotebook(view, owner_scope, want = this.notebookWant, opening = null) {
     const items = [], most = this.handles?.pageMax ?? NOTEBOOK_PAGE;
     let cursor = null, mayWrite;
     do {
-      const answer = await view('memory_items', { owner_scope, limit: Math.max(1, Math.min(most, want - items.length)), ...(cursor === null ? {} : { cursor }) });
+      const limit = Math.max(1, Math.min(most, want - items.length));
+      const first = opening && cursor === null && limit === NOTEBOOK_PAGE ? await opening : null;
+      const answer = first ?? await view('memory_items', { owner_scope, limit, ...(cursor === null ? {} : { cursor }) });
       items.push(...(answer.items ?? [])); cursor = answer.next_cursor ?? null; mayWrite ??= answer.reader_may_write;
     } while (cursor !== null && items.length < want);
     return { items, next: cursor, reader_may_write: mayWrite };

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { recordedActionRefresh, RecordedActionChanges, recordedReads } from '../web/recorded-refresh.mjs';
 import { OutcomeScope } from '../web/outcome-scope.mjs';
-import { reloader } from '../web/live.mjs';
+import { refreshesContent, refreshesReading, reloader } from '../web/live.mjs';
 import { checkedView } from '../web/freshness.mjs';
 import { Marks } from '../web/marks.mjs';
 import { RecoveryCleanup } from '../web/cleanup.mjs';
@@ -39,6 +39,7 @@ function fixture(bootstrap = offered) {
     registry: { disposed: false, current: null, runtime: { current: { ...offered.authority } } },
     attention: { refresh() {} }, Marks,
     authorityReviewPending: () => context.denied, reloader, recordedActionRefresh, checkedView, outcomeScope: scope,
+    refreshesContent, refreshesReading, checkpoint: null, actorCheckpoint: null,
     loadConversation: load('conversation'), loadMarks: load('marks'), loadUnread: load('unread'), loadReadState: load('read'),
     views: { unreadAt: 0 }, stackFeed: { shelf: { tags: { refreshRows: load('tagRows') } } },
     loadShownPage: load('shown'), wakeLights: { load: load('wakes') }, participantsPanel: { paint: () => loads.push('participants') },

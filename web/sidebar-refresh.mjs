@@ -58,8 +58,8 @@ export function sidebarInvalidation(windows, context) {
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey });
+  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint });
     this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey;
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
@@ -73,6 +73,12 @@ export class SidebarChanges {
     try {
       for (const scope of unique) {
         const key = JSON.stringify(scope); let cursor = this.cursors.get(key), page; const items = [];
+        // The page's bound actor checkpoint predates the first outline
+        // projection. Keep it as that projection's starting window.
+        if (baseline && scope.kind === 'actor' && this.actorCheckpoint) {
+          checkpoints.set(key, structuredClone(this.actorCheckpoint));
+          continue;
+        }
         if (!cursor) newScopes.push(scope);
         do {
           const answer = await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }, 'background');
@@ -98,6 +104,10 @@ export class SidebarChanges {
       }
     }
     if (dirty && outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
-    return { dirty, accept: () => { if (this.current()) { this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; } } };
+    return { dirty, accept: () => {
+      if (this.current()) {
+        this.cursors = checkpoints; this.readOutcomesKey = outcomesKey; this.actorCheckpoint = null;
+      }
+    } };
   }
 }

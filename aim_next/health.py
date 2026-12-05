@@ -723,7 +723,7 @@ class Health:
         row = db.execute("SELECT enabled, " + ACTOR_SEAT_ENDED + " FROM actors AS a WHERE id=? AND kind='agent'", (agent,)).fetchone()
         return {"actor_id": agent, "enabled": bool(row and row[0]), "seat_ended": bool(row and row[1])}
 
-    def _health_commit(self, db, now, always=True):
+    def _health_commit(self, db, now, always=True, *, exposure_only=False, read_through=None):
         """The last step of every act's transaction: post what the team is told now and was not, then
         advance the commit and keep what is red at it, read after every other write.
 
@@ -760,8 +760,15 @@ class Health:
         # kept light that is missing or unreadable, which only a commit outside this step leaves.
         if not (always or posted or light_changed or due_changed):
             return False
-        self._advance_commit_seq(db)
-        seq = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
+        # A read can record first exposure or settle one reader's deliveries.
+        # Keep separate last-change numbers so a stream that coalesces frames
+        # still reports an intervening content change.
+        seq = self._advance_commit_seq(db, browser_content=bool(posted or not (exposure_only or read_through)))
+        if read_through is not None:
+            actor, acknowledged = read_through
+            if acknowledged:
+                db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                           ("browser_read_seq:" + actor, str(seq)))
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (LIGHT_KEY, json.dumps({"red": red, "seq": seq}, separators=(",", ":"))))
         if due is None:

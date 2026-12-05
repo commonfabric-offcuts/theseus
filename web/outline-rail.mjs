@@ -47,7 +47,7 @@ import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
 import { readFailure } from './freshness.mjs';
-import { reloader } from './live.mjs';
+import { refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { KeyTree } from './key-tree.mjs';
 import { KEY_WORDS, MESSAGE_KEY_WORDS, DOSSIER_RAIL_KEY_WORDS, keyAction } from './pane-keys.mjs';
 import { book, scopeOf, arrangeItems, moved, movedWords, orderOf } from './outline-order.mjs';
@@ -292,7 +292,8 @@ export class OutlineRail {
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current,
-      read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(), outcomesKey: this.outcomesKey });
+      read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
+      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint });
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
@@ -355,6 +356,17 @@ export class OutlineRail {
       if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes;
       this.sidebarChanges.observe(event);
       if (this.doc.visibilityState !== 'visible' || handles.outcomeChanges) return;
+      const content = refreshesContent(event), reading = refreshesReading(event);
+      if (!content && !reading) return;
+      if (!content && this.sidebarChanges.enabled) {
+        // Read-through changes the reader's counts and unread marks on
+        // visible topic and starred rows. It does not change the outline's
+        // order, page stars, authorization or discovered scope membership.
+        const dirty = new Set(['topics', 'counts', 'stars']);
+        dirty.sidebar = true;
+        this.reload(dirty);
+        return;
+      }
       if (!this.sidebarChanges.enabled) {
         // Older servers lack scoped changes. Preserve their immediate load
         // and opaque-key list caching, including folded-outcome counts.
