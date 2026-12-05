@@ -37,7 +37,7 @@ import { ArchiveShelf } from './archive-shelf.mjs';
 import { TRASH_PAGE_SIZE } from './archive-trash.mjs';
 import { confirmTagPage } from './dossier-tag-folds.mjs';
 import { feedDossierSwipe } from './feed-dossier-swipe.mjs';
-import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 
 // The line a card is pressed by and read from: its title bar on a dossier's
 // first message, else who wrote it, else its folded or earlier row.
@@ -190,13 +190,13 @@ export class StackFeed {
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, menuTagged = null, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
-    keepArchivedStarred = false, unsent = () => false, swipedArchive = () => {},
+    keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, currentDossier = null, tagSwitches = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
-    this.swipedArchive = swipedArchive;
+    this.dossierNotice = dossierNotice;
     this.focusOpenHeading = focusOpenHeading;
     this.currentDossier = currentDossier;
     this.archiveReads = new Map();
@@ -715,7 +715,7 @@ export class StackFeed {
   // (app.mjs, retired elements). Once none is left, it listens no more.
   dispose() {
     this.gone = true; this.starredFoldFeedback?.clear(); this.cancelSwipe();
-    this.dismissSwipeUndo?.();
+    this.dismissDossierNotice?.();
     for (const cancel of this.swipeFlights?.values() ?? []) cancel();
     this.swipeFlights?.clear();
     this.shelf?.leave(); if (!this.doubts.size) this.deafen();
@@ -820,7 +820,7 @@ export class StackFeed {
   star(item) {
     return this.cardAct(item.id, () => {
       const on = !this.actsOf(item.id, item).starred;
-      this.act('message.star', item, { starred: on });
+      this.toggleStar(item, on, this.stackFor(item.id));
       if (on && this.actsOf(item.id, item).folded) { this.state.peeked.delete(item.id); this.act('message.fold', item, { folded: false }); }
       this.arrange(); this.say(on ? 'Starred, for you only' : 'Star taken off');
     });
@@ -854,12 +854,46 @@ export class StackFeed {
       // Keep this header's New mark, folding and focus. Existing message.star
       // owns the command, revision fence, uncertain-result recovery and More.
       await this.cardAct(anchor, () => {
-        const sent = this.act('message.star', known, { starred: on }, [], { quiet: true });
+        const sent = this.toggleStar(known, on, current, { quiet: true });
         this.arrange(); return sent;
       });
       if (!this.gone) this.say(on ? 'Starred, for you only' : 'Star taken off');
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
     finally { this.headerStars.delete(root); }
+  }
+  toggleStar(item, starred, stack, options = {}) {
+    const position = stack && positionOf(stack);
+    if (starred || !this.keepArchivedStarred || !position?.below) {
+      return this.act('message.star', item, { starred }, [], options);
+    }
+    const members = [stack.head, ...stack.replies];
+    const stillKept = (latest, actsVersion) => {
+      if (latest.at?.acts >= actsVersion) return Boolean(latest.starred?.length);
+      const stars = new Set(latest.starred);
+      for (const member of members) {
+        const settled = this.messages().get(member.id) ?? this.standIns.get(member.id);
+        if (settled?.acts?.starred) stars.add(member.id);
+        else if (settled) stars.delete(member.id);
+      }
+      return [...stars].some(id => id !== item.id);
+    };
+    const title = this.dossierName(position.root_id) || messagePreview(stack.head) || 'Dossier';
+    return this.act('message.star', item, { starred }, [], { ...options, committed: result => {
+      if (this.gone || !result.changed || result.starred !== false || !Number.isSafeInteger(result.star_revision)) return;
+      const latest = this.rootOf(stack)?.position;
+      const settled = (this.messages().get(item.id) ?? this.standIns.get(item.id) ?? item).acts;
+      if (!latest?.below || latest.trashed || settled?.star_revision !== result.star_revision || stillKept(latest, result.acts_version)) return;
+      const saved = { ...item, acts: { ...item.acts, starred: false, star_revision: result.star_revision } };
+      this.showUnstarUndo(title, () => {
+        this.confirmedAct('message.star', saved, { starred: true })
+          .catch(error => { if (!this.gone && !(error instanceof ActFailure)) this.status(error); });
+        return false;
+      });
+    } });
+  }
+  showUnstarUndo(title, restore) {
+    const undo = this.remember(() => { dismiss?.(); return restore(); }, { kind: 'kept-dossier' });
+    const dismiss = this.showDossierUndo(`Unstarred and archived “${title}”`, undo, title);
   }
   // The right rail's Unstar, for a message here or in another place: one this
   // page shows takes the star off its card too.
@@ -867,25 +901,39 @@ export class StackFeed {
     const item = this.messages().get(star.message_id) ?? { id: star.message_id, acts: { starred: true, star_revision: star.star_revision } };
     if (!this.actsOf(item.id, item).starred) return;
     return this.cardAct(item.id, () => {
-      this.act('message.star', item, { starred: false });
+      this.toggleStar(item, false, this.stackFor(item.id));
       this.arrange(); this.say('Star taken off');
     });
   }
   async unstarDossier(item, stack) {
     try {
-      await unstarDossier({ ...item, stack_position: positionOf(stack) }, { instanceId: this.instanceId,
-        read: this.readNamed, send: member => this.act('message.star', member, { starred: false }), current: () => !this.gone });
+      const position = positionOf(stack), source = { ...item, id: position.root_id, stack_position: position };
+      if (this.keepArchivedStarred && position.below) {
+        const restore = await this.removeDossierStars(source, () => !this.gone);
+        if (restore && !this.gone && this.rootOf(stack)?.position.below && !this.state.starred.has(position.root_id)) {
+          this.showUnstarUndo(this.dossierName(position.root_id) || messagePreview(stack.head) || 'Dossier', restore);
+        }
+      } else {
+        await unstarDossier(source, { instanceId: this.instanceId,
+          read: this.readNamed, send: member => this.act('message.star', member, { starred: false }), current: () => !this.gone });
+      }
       if (!this.gone) { this.reread(); this.say('Stars taken off this dossier'); }
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
   }
   async unstarKeptDossier(item, current) {
+    const restore = await this.removeDossierStars(item, current);
+    return restore && this.remember(restore, { kind: 'kept-dossier' });
+  }
+  async removeDossierStars(item, current) {
     const removed = [];
     const restar = () => Promise.all(removed.map(member => this.confirmedAct('message.star', member, { starred: true })));
     try {
       await unstarDossier(item, { instanceId: this.instanceId, read: this.readNamed, current,
         send: async member => {
           const result = await this.confirmedAct('message.star', member, { starred: false });
-          if (result.changed) removed.push({ ...member, acts: { ...member.acts, starred: false, star_revision: result.star_revision } });
+          if (result.changed && result.starred === false && Number.isSafeInteger(result.star_revision)) {
+            removed.push({ ...member, acts: { ...member.acts, starred: false, star_revision: result.star_revision } });
+          }
         } });
     } catch (error) {
       if (removed.length && current()) await restar();
@@ -893,10 +941,10 @@ export class StackFeed {
       return null;
     }
     if (this.gone || !removed.length) return null;
-    return this.remember(() => {
-      restar().then(() => this.say('Put back')).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
+    return () => {
+      restar().then(() => this.say('Put back')).catch(error => { if (!this.gone && !(error instanceof ActFailure)) this.status(error); });
       return false;
-    }, { kind: 'kept-dossier' });
+    };
   }
 
   async bringBackKeptDossier(item) {
@@ -1473,7 +1521,7 @@ export class StackFeed {
   }
   // The archive shelf, at the foot of the right rail: none where the page has no right rail, and
   // there the feed keeps its own Archived (N).
-  async trashStack(stack) {
+  async trashStack(stack, dossierTitle) {
     const position = positionOf(stack);
     if (!position || this.gone) return;
     const id = position.root_id, topic_id = stack.head.topic_id;
@@ -1487,19 +1535,20 @@ export class StackFeed {
         if (page.items?.length !== 1 || item?.id !== id || item.topic_id !== topic_id || item.withheld ||
             item.stack_position?.root_id !== id) throw Error('The dossier changed. Open its menu again.');
       }
-      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages) });
+      this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind, restored } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
     }
-    let saved;
-    const title = undoable && (this.dossierName(item.id) || messagePreview(item) || 'Dossier');
+    let saved, dismiss;
+    const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || messagePreview(item) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
+      dismiss?.();
       this.setTrash(saved, !saved.acts.trashed, { undoable: false, restored: report && (result => {
-        report(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`);
+        report(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, title);
       }) });
       return false; // Trash announces the reversal on confirmation.
     }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
@@ -1516,7 +1565,10 @@ export class StackFeed {
         this.shelf?.trashChanged(result);
         this.press.after('stacks', () => this.arrange());
         this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
-        if (result.changed) restored?.(result);
+        if (result.changed) {
+          if (saved) dismiss = this.showDossierUndo(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, undo, title);
+          restored?.(result);
+        }
       },
     }).catch(() => { if (!this.gone) this.shelf?.trash?.reload(); });
     return true;
@@ -1528,7 +1580,7 @@ export class StackFeed {
   actOnTrash(row, choice) {
     const item = { id: row.message_id, topic_id: this.archiveTopic, body: row.excerpt,
       acts: { trashed: true, trash_revision: row.trash_revision, starred: row.starred, star_revision: row.star_revision } };
-    if (choice === 'restore') return this.setTrash(item, false);
+    if (choice === 'restore') return this.setTrash(item, false, { dossierTitle: row.name });
     if (this.gone || this.trashPending(item.id, 'message.star', 'starred')) return;
     this.act('message.star', item, { starred: !row.starred }, [], { quiet: true, committed: result => {
       if (this.gone) return;
@@ -1590,20 +1642,20 @@ export class StackFeed {
         if (page.tag_folds !== undefined) confirmTagPage(page.tag_folds, { limit: 6 });
         return page;
       } : null,
-      moveToTrash: stack => this.trashStack(stack),
+      moveToTrash: (stack, title) => this.trashStack(stack, title),
       trashAction: (row, choice) => this.actOnTrash(row, choice),
       allows: row => {
         const queued = this.pending.get(row.message_id)?.at(-1);
         const held = this.standIns.get(row.message_id)?.acts;
         return queued?.aside !== null && !(held?.aside_revision > row.aside_revision && held.aside === null);
       },
-      restore: stack => {
+      restore: (stack, dossierTitle) => {
         const committed = stack.archivedProjection || this.shelf?.inPanel() ? () => {
           if (this.gone) return;
           this.shelf?.refresh();
           this.landArchive(dossierOf(stack), !stack.archivedProjection);
         } : null;
-        if (!this.setAside(stack, false, { committed })) return;
+        if (!this.setAside(stack, false, { committed, dossierTitle })) return;
         // A new mark on the replica promises the feed's same exact-message
         // read, not just a restored dossier whose unread reply is still folded.
         const mark = this.state.sections?.get(stack.id)?.querySelector('.stack-new-action');
@@ -1617,7 +1669,7 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
-  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision, phoneSwipe } = {}) {
+  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision, phoneSwipe, dossierTitle } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -1645,9 +1697,10 @@ export class StackFeed {
     // Brought back from the shelf: where its replica sits now, for the flight back up.
     const from = !below ? this.shelf?.replicaRect(stack.id) ?? null : null;
     if (below) this.shelf?.putAway(stack.id); else this.shelf?.broughtBack(stack.id);
-    let asideRevision;
-    const title = undoable && (this.dossierName(root) || messagePreview(item) || 'Dossier');
+    let asideRevision, dismiss;
+    const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || messagePreview(item) || 'Dossier');
     const restore = (at, report) => {
+      dismiss?.();
       if (!report) return this.setAside(stack, position.through !== null, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: asideRevision,
       });
@@ -1658,10 +1711,9 @@ export class StackFeed {
         if (!this.gone && result.changed) {
           if (result.through === null) {
             this.shelf?.broughtBack(stack.id);
-            report(`Brought back “${title}”`);
           } else {
             this.shelf?.putAway(stack.id);
-            report(`Archived “${title}”`);
+            report(`Archived “${title}”`, title);
           }
         }
       }).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
@@ -1680,27 +1732,30 @@ export class StackFeed {
     const callbacks = { quiet: true };
     if (committed) callbacks.committed = committed;
     if (envelope) callbacks.envelope = envelope;
-    if (undo && phoneSwipe && this.keepArchivedStarred) {
+    if (undo) {
       const undoEntry = this.undos.at(-1);
+      callbacks.recorded = result => {
+        if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone)
+          asideRevision = result.aside_revision;
+        else undo.discard();
+      };
       callbacks.committed = result => {
-        // Use the position read after the receipt to tell whether a star
-        // still keeps this dossier in Open dossiers.
+        // The existing position refresh can see a star changed after the
+        // action. Keep is quiet while the archive leaves the dossier in view.
         if (!this.gone && this.undos.includes(undoEntry) && asideRevision !== undefined) {
           const latest = this.rootOf(stack)?.position;
-          const archived = latest?.aside_revision >= asideRevision
-            ? latest.aside_revision === asideRevision && latest.below && !latest.trashed && !latest.starred?.length
-            : !kept;
-          if (archived) this.showSwipeUndo(title, undo);
+          const current = latest?.aside_revision === asideRevision && !latest.trashed;
+          const unconfirmed = !latest || latest.aside_revision < asideRevision;
+          const archived = current && latest.below && (!this.keepArchivedStarred || !latest.starred?.length);
+          if (below && (archived || unconfirmed && !kept)) {
+            dismiss = this.showDossierUndo(`Archived “${title}”`, undo, title, root);
+          } else if (!below && this.dossierNoticeRoot === root) {
+            this.dismissDossierNotice?.();
+          }
         }
         committed?.(result);
       };
     }
-    if (undo) callbacks.recorded = result => {
-      if (result.changed === true && Number.isSafeInteger(result.aside_revision) && !this.gone) {
-        asideRevision = result.aside_revision;
-        if (phoneSwipe && !this.keepArchivedStarred) this.showSwipeUndo(title, undo);
-      } else undo.discard();
-    };
     if (undo || moveFocus) callbacks.refused = () => {
       undo?.discard();
       if (phoneSwipe) finishSwipe();
@@ -1762,22 +1817,14 @@ export class StackFeed {
     };
     return Object.assign(act, { drag, horizontal: true });
   }
-  showSwipeUndo(title, undo) {
-    if (this.keepArchivedStarred) {
-      this.swipedArchive(title, undo);
-      return;
-    }
-    // A Conversation has no Open dossiers popup to host its Archive Undo.
-    this.dismissSwipeUndo?.();
-    const dismiss = () => {
-      clearTimeout(timer);
-      notice.remove();
-      if (this.dismissSwipeUndo === dismiss) this.dismissSwipeUndo = null;
-    };
-    const notice = dossierUndoNotice(this.doc, `Archived “${title}”`, () => { dismiss(); undo(); }, undefined, title);
-    const timer = setTimeout(dismiss, DOSSIER_UNDO_MS);
-    this.dismissSwipeUndo = dismiss;
-    this.doc.body.append(notice);
+  showDossierUndo(words, undo, title, root = null) {
+    this.dismissDossierNotice?.();
+    const dismiss = this.dossierNotice
+      ? this.dossierNotice(words, undo, title)
+      : showDossierUndo(this.doc, words, undo, title);
+    this.dismissDossierNotice = dismiss;
+    this.dossierNoticeRoot = root;
+    return dismiss;
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).
   swipeAct(target, folds, through = false) {

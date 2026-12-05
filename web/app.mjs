@@ -2339,7 +2339,7 @@ function feedOf() {
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
       ? { choose: chooseRailTag, picked: () => railTag } : null,
-    swipedArchive: (title, undo) => showKeptDossierUndo(`Archived “${title}”`, undo, title),
+    dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
@@ -4451,6 +4451,7 @@ function keptDossierAct(root, row, action) {
       if (action === 'back') return feed.bringBackKeptDossier(item);
       if (action === 'trash') return feed.setTrash(item, true, {
         through: feed.observedThrough(root, position.at.messages), undoKind: 'kept-dossier',
+        dossierTitle: position.name?.text,
       });
       if (!position.below || !position.starred?.length) return;
       const undo = await feed.unstarKeptDossier(item, current);
@@ -4461,10 +4462,11 @@ function keptDossierAct(root, row, action) {
   });
 }
 
-function showKeptDossierUndo(words, undo, dossierTitle) {
-  if (undo && canReadOpenDossiers()) openDossiers?.showUndo(words, undo, {
-    host: reader.dialog.open ? reader.dialog : undefined, dossierTitle,
-  });
+function showOpenDossierUndo(words, undo, dossierTitle) {
+  if (!undo || !openDossiers || !canReadOpenDossiers()) return;
+  const roster = openDossiers;
+  const notice = roster.showUndo(words, undo, { host: reader.dialog.open ? reader.dialog : undefined, dossierTitle });
+  return () => { if (roster.toast === notice) roster.dismissUndo(); };
 }
 
 async function landKeptDossier(projection, row, unread = false) {
@@ -4475,7 +4477,6 @@ async function landKeptDossier(projection, row, unread = false) {
   const still = () => samePage() && readingGesture === gesture;
   const result = await keptDossierAct(root, row, 'back');
   if (!result || !samePage()) return;
-  showKeptDossierUndo(`Brought back “${projection.title}”`, result.undo);
   if (still() && landingSerial === landing && document.activeElement === focus) {
     roster.close(false);
     const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
@@ -4487,7 +4488,7 @@ async function landKeptDossier(projection, row, unread = false) {
 function openKeptDossierMenu(item, projection, row, at) {
   const { id, topic_id } = item, title = projection.title, roster = openDossiers;
   const showUndo = (words, undo) => {
-    if (openDossiers === roster) showKeptDossierUndo(words, undo, title);
+    if (openDossiers === roster) showOpenDossierUndo(words, undo, title);
   };
   const items = [
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },

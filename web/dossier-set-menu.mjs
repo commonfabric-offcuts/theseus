@@ -40,6 +40,7 @@ export class DossierSetMenu {
 
   reset() {
     this.dismiss();
+    this.showing = null;
     this.notice?.remove();
     this.notice = null;
   }
@@ -248,7 +249,9 @@ export class DossierSetMenu {
       archived === 0 ? `Keep ${kept} in Open dossiers` : `Archive ${archived}, keep ${kept}`;
     const starred = !state.items.every(item => item.starred);
     const run = (act, options, targets, key) => () => {
-      if (session.current()) this.batch(session, act, options, state.items.map(targets), key);
+      if (!session.current()) return;
+      const retained = starred ? undefined : new Set(ids.filter(id => this.selection?.rowFor?.(id)?.hasAttribute('data-kept')));
+      this.batch(session, act, options, state.items.map(targets), key, retained);
     };
     const items = [{
       key: 'star', label: `${starred ? 'Star' : 'Unstar'} ${size}`, glyph: starred ? 'star' : 'starred',
@@ -377,13 +380,14 @@ export class DossierSetMenu {
       items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
   }
 
-  batch(session, act, options, targets, key) {
+  batch(session, act, options, targets, key, keptRoots = new Set()) {
     const { handles } = session, limit = this.selection.limit;
     if (!session.current() || !targets.length || targets.length > limit) return;
-    const dossierUndo = !session.files && ['stack.aside', 'stack.trash'].includes(act)
+    const unstarKept = act === 'message.star' && options.starred === false && keptRoots.size > 0;
+    const dossierUndo = !session.files && (unstarKept || ['stack.aside', 'stack.trash'].includes(act))
       ? session.dossierUndo ?? this.reserveUndo(handles, session) : null;
     return this.send(handles, { kind: 'stack.batch', target: { topic_id: handles.topic.id },
-      args: { act, ...options, targets }, session, key, dossierUndo });
+      args: { act, ...options, targets }, session, key, dossierUndo, keptRoots, unstarKept });
   }
 
   async archiveRow(root, callbacks) {
@@ -397,9 +401,9 @@ export class DossierSetMenu {
       return;
     }
     const rowArchive = { ...callbacks, root };
-    rowArchive.undo = handles.rememberDossierUndo?.((at, report) => {
+    rowArchive.undo = handles.rememberDossierUndo?.(() => {
       this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id: rowArchive.forward },
-        args: {}, rowUndo: rowArchive, undoWords: report && `Brought back “${rowArchive.title}”` });
+        args: {}, rowUndo: rowArchive, quietUndo: true });
       return false;
     }, { kind: 'kept-dossier',
       ready: () => Boolean(rowArchive.forward && this.current(handles) && !this.pending.has(this.scope(handles))) });
@@ -432,9 +436,10 @@ export class DossierSetMenu {
     };
     const undoKind = links ? 'workspace.link_batch_undo' : notebook ? 'memory.batch_undo' : 'stack.batch_undo';
     entry.undo = handles.rememberDossierUndo?.((_at, report) => {
+      entry.used = true;
       const target = links ? { workspace_id: handles.workspaceId } : { topic_id: handles.topic.id };
       this.send(handles, { kind: undoKind, target: { ...target, operation_id: entry.operationId },
-        args: {}, undoWords: report && entry.words });
+        args: {}, undoWords: report && entry.words, undoTitle: entry.title, quietUndo: entry.quiet, forwardNotice: entry.notice });
       return false;
     }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
       shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
@@ -442,10 +447,26 @@ export class DossierSetMenu {
   }
 
   remember(handles, operation_id, count, options, entry = null) {
-    const { notebook, files, links, shortcut, undoWords } = options;
+    const { notebook, files, links, shortcut, undoWords, undoTitle, action, moved, retryNotice } = options;
     entry ??= this.reserveUndo(handles, options);
-    Object.assign(entry, { operationId: operation_id, words: undoWords });
+    Object.assign(entry, { operationId: operation_id, words: undoWords, title: undoTitle });
     const { undo } = entry;
+    if (entry.used) return;
+    if (action === 'stack.aside' || action === 'stack.trash' || action === 'unstar-kept') {
+      if (moved === 0) {
+        if (this.notice && this.notice === retryNotice) {
+          this.notice.remove();
+          this.notice = null;
+        }
+        return;
+      }
+      const who = moved === 1 && count === 1 && undoTitle ? `“${undoTitle}”` : dossierCount(moved);
+      const words = action === 'stack.trash' ? `Moved ${who} to Trash` :
+        action === 'unstar-kept' ? `Unstarred and archived ${who}` : `Archived ${who}`;
+      this.message(words, undo && { label: 'Undo', act: undo }, undoTitle ?? '');
+      entry.notice = this.notice;
+      return;
+    }
     if (shortcut?.key === 'trash') {
       const words = `Moved ${shortcut.title ? `“${shortcut.title}”` : dossierCount(count)} to Trash`;
       if (undo && handles.openDossiers) {
@@ -541,6 +562,7 @@ export class DossierSetMenu {
     if (operation.session?.shortcut?.key === 'aside' && receipt.result.changed)
       handles.openDossiers?.closeRailArchiveGap(args.targets.map(target => target.message_id));
     handles.menuChanged();
+    this.showing = operation;
     if (rowArchive) {
       if (receipt.result.changed) {
         rowArchive.forward = request.operation_id;
@@ -556,7 +578,14 @@ export class DossierSetMenu {
         rowArchive.undo?.discard();
         rowArchive.refused('The dossier was already archived.');
       }
-    } else if (kind === 'stack.batch_undo') this.message(operation.undoWords || 'Put back the dossier set.');
+    } else if (kind === 'stack.batch_undo') {
+      if (operation.quietUndo) {
+        if (this.notice && (this.notice === operation.forwardNotice || this.notice === operation.retryNotice)) {
+          this.notice.remove();
+          this.notice = null;
+        }
+      } else this.message(operation.undoWords || 'Put back the dossier set.', null, operation.undoTitle ?? '');
+    }
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
     else if (linkUndo) this.message('Put back the link set.');
     else if (receipt.result.changed) {
@@ -565,10 +594,31 @@ export class DossierSetMenu {
       const title = args.targets?.length === 1 && session?.anchor?.querySelector('.open-dossier-title, .shelf-title')?.textContent;
       const names = session?.shortcut?.title || title;
       const who = count === 1 && names ? `“${names}”` : dossierCount(count);
-      const undoWords = fileArchive ? null : args.act === 'stack.aside' ? `Brought back ${who}` :
-        args.act === 'stack.trash' ? `Took ${who} out of Trash` : null;
+      const undoWords = fileArchive ? null : args.act === 'stack.trash' ? `Took ${who} out of Trash` :
+        operation.unstarKept ? `Restored stars to ${who}` : null;
+      const action = fileArchive || session?.shortcut?.key === 'trash' ? null :
+        operation.unstarKept ? 'unstar-kept' : args.act;
+      // The committed write makes its Undo available even while the rail
+      // checks which of the changed dossiers actually left Open dossiers.
+      if (dossierUndo) Object.assign(dossierUndo, {
+        operationId: request.operation_id, words: undoWords, title: names, quiet: !fileArchive && args.act === 'stack.aside',
+      });
+      let moved = count;
+      if ((action === 'stack.aside' && handles.topic.kind === 'topic') || action === 'unstar-kept') {
+        const { changes } = receipt.result;
+        const positions = await this.readPositions(handles, changes.map(change => change.message_id));
+        if (!this.current(handles) || this.showing !== operation || this.pending.has(scope)) return receipt.result;
+        moved = changes.filter(({ message_id, acts }) => {
+          const position = positions?.get(message_id);
+          if (position?.below !== true || position.trashed || position.starred.length) return false;
+          if (action === 'unstar-kept') return operation.keptRoots.has(message_id);
+          const revision = acts?.[0]?.after_revision;
+          return Number.isSafeInteger(revision) && position.aside_revision === revision;
+        }).length;
+      }
       this.remember(handles, request.operation_id, count,
-        { notebook, files: fileArchive, links: linkRemoval, shortcut: session?.shortcut, undoWords }, dossierUndo);
+        { notebook, files: fileArchive, links: linkRemoval, shortcut: session?.shortcut, undoWords, undoTitle: names,
+          action, moved, retryNotice: operation.retryNotice }, dossierUndo);
     } else if (linkRemoval) this.message('The selected links were already removed.');
     else if (notebook) this.message('Pages were already up to date.');
     else {
@@ -578,17 +628,25 @@ export class DossierSetMenu {
     return receipt.result;
   }
 
-  async confirmArchivePosition(handles, root, revision) {
+  async readPositions(handles, ids) {
     const topic_id = handles.topic.id;
     try {
-      const page = await handles.view('stack_positions', { topic_id, message_ids: [root] }, 'foreground');
-      const row = Array.isArray(page?.items) && page.items.length === 1 ? page.items[0] : null;
-      const position = row?.stack_position;
-      if (page?.instance_id === handles.bootstrap.instance_id && page.topic_id === topic_id && row?.message_id === root &&
-          position?.root_id === root && position.aside_revision === revision && position.below === true &&
-          position.trashed !== true && Array.isArray(position.starred)) return position;
-    } catch { /* The confirmed Archive and its Undo do not depend on this read. */ }
-    return null;
+      const page = await handles.view('stack_positions', { topic_id, message_ids: ids }, 'foreground');
+      if (page?.instance_id !== handles.bootstrap.instance_id || page.topic_id !== topic_id ||
+          !Array.isArray(page.items) || page.items.length !== ids.length) return null;
+      const expected = new Set(ids), found = new Map();
+      for (const { message_id, stack_position: position } of page.items) {
+        if (!expected.delete(message_id) || position?.root_id !== message_id || !Array.isArray(position.starred)) return null;
+        found.set(message_id, position);
+      }
+      return found;
+    } catch { return null; }
+  }
+
+  async confirmArchivePosition(handles, root, revision) {
+    // A failed read leaves the committed Archive and its Undo available.
+    const position = (await this.readPositions(handles, [root]))?.get(root);
+    return position?.aside_revision === revision && position.below === true && position.trashed !== true ? position : null;
   }
 
   retryNotice(handles, operation, requested = false) {
@@ -599,6 +657,7 @@ export class DossierSetMenu {
       return;
     }
     this.message(words, { label: 'Retry', act: retry });
+    operation.retryNotice = this.notice;
   }
 }
 
