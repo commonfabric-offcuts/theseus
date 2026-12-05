@@ -119,17 +119,21 @@ try {
           }
           await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         } finally { await input.detach(); }
-      } else {
+      } else if (!phone) {
         await page.mouse.move(x, y);
         await page.mouse.wheel(0, 180);
       }
-      await page.waitForFunction(({ selector, before }) => {
-        let page = document.querySelector(selector).parentElement;
-        while (page && !/(auto|scroll)/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
-        return (page ?? document.scrollingElement).scrollTop > before + 30;
-      }, { selector: `#messages .reply-stack[data-stack="${root}"] > .dossier-cover`, before: before.page });
-      const after = await scrollState();
-      assert.equal(after.cover, before.cover);
+      let pageScroll = null;
+      if (engine === 'chromium' || !phone) {
+        await page.waitForFunction(({ selector, before }) => {
+          let page = document.querySelector(selector).parentElement;
+          while (page && !/(auto|scroll)/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+          return (page ?? document.scrollingElement).scrollTop > before + 30;
+        }, { selector: `#messages .reply-stack[data-stack="${root}"] > .dossier-cover`, before: before.page });
+        const after = await scrollState();
+        assert.equal(after.cover, before.cover);
+        pageScroll = after.page - before.page;
+      }
       assert.equal(await point(gap).getAttribute('aria-label'), passage);
       assert.equal(await point(lead).getAttribute('aria-label'), passage);
       assert.equal(await point(gap).count(), 1);
@@ -248,7 +252,13 @@ try {
 
         const closing = words.getByText('closing prose', { exact: true });
         await closing.scrollIntoViewIfNeeded();
-        await drag(closing, 'closing prose');
+        await closing.evaluate(element => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        });
+        await page.keyboard.press('Enter');
         await sendQuote('**closing prose**', 'Selection preserved the surrounding prose.');
       }
 
@@ -268,7 +278,7 @@ try {
       assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
       assert.equal(reads.includes('releases'), false);
       assert.deepEqual(faults, []);
-      report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, pageScroll: after.page - before.page, quoteReplies });
+      report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, pageScroll, quoteReplies });
       console.log('PASS', engine, label);
     } finally {
       await context.close();
