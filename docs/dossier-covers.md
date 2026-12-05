@@ -396,6 +396,13 @@ dossier, matching cells show one set of choices per row. Cells with other
 words stay as written. A second press clears a pick. Reloading the page
 clears unsent picks.
 
+The reader's current Ask points to the section with the choices. The section
+opens by default while the Ask is open. The reader can keep it closed using
+the existing fold preference, and the heading shows how many rows accept a
+choice. Both the topic feed and Reader use the cover's existing data.
+In the Reader, a tall open choice section scrolls above the composer so the
+Send choices button remains reachable.
+
 **Send choices** groups rows by the selected words and sends one reply to
 the newest linked Ask using the ordinary reply composer. If a reply is
 already saved, it stays in the composer. An unconfirmed send uses the
