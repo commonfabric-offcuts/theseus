@@ -188,7 +188,43 @@ try {
         const archivedMenu = await menu(dossierRows[1][0], 'Archived dossier');
         await archivedMenu.getByRole('menuitem', { name: /^Tags…/ }).click();
         await popup.getByRole('button', { name: 'Earlier route', exact: true }).and(popup.locator('[aria-pressed=true]')).waitFor();
+        await apply('Open route');
         await closePopup();
+
+        const fold = page.locator('#things .tag-fold[data-tag-fold="name:open route"]');
+        const summary = fold.locator(':scope > summary');
+        await summary.click();
+        const clearFromFold = async id => {
+          const row = fold.locator('[data-tag-dossier="' + id + '"]');
+          await row.waitFor();
+          await row.focus();
+          await page.keyboard.press('Alt+t');
+          if (id === archive.message_id) {
+            await apply('Keep this row');
+            await page.locator('#things .tag-fold[data-tag-fold="name:keep this row"]').waitFor();
+            assert.equal(await row.isVisible(), true);
+            await page.waitForFunction(id => {
+              const row = document.querySelector(`[data-tag-fold="name:open route"] [data-tag-dossier="${id}"]`);
+              const popup = document.querySelector('.dossier-tag-picker');
+              if (!row || !popup) return false;
+              const anchor = row.getBoundingClientRect(), picker = popup.getBoundingClientRect();
+              return Math.abs(picker.top - anchor.bottom - 4) <= 1 ||
+                Math.abs(picker.bottom - anchor.top + 4) <= 1;
+            }, id);
+            await popup.getByRole('textbox', { name: 'Find or add a tag' }).fill('Open route');
+          }
+          await popup.getByRole('button', { name: 'Open route', exact: true }).and(popup.locator('[aria-pressed=true]')).click();
+          await row.waitFor({ state: 'detached' });
+          await popup.waitFor({ state: 'detached' });
+        };
+        await clearFromFold(archive.message_id);
+        await summary.and(page.locator(':focus')).waitFor();
+
+        const nextFold = await fold.evaluate(el => (el.nextElementSibling ?? el.previousElementSibling)?.dataset.tagFold);
+        assert.ok(nextFold, 'a neighboring fold remains after clearing the last assignment');
+        await clearFromFold(posted.result.message_id);
+        await fold.waitFor({ state: 'detached' });
+        await page.locator('#things .tag-fold[data-tag-fold="' + nextFold + '"] > summary:focus').waitFor();
       }
 
       const links = await section(page, 'previews');

@@ -91,11 +91,14 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
   footer.append(status, done);
   root.append(header, field, chips, add, footer);
 
-  const rows = new Map(), at = anchor.getBoundingClientRect();
+  const rows = new Map();
+  let at = anchor.getBoundingClientRect();
   let closed = false, ready = false, reading = 0, timer, initial = [], highlighted, typed, undo, busy = false;
   let lookup, initialLoad;
+  const moved = next => ['top', 'left', 'width', 'height'].some(key => Math.abs(at[key] - next[key]) >= 1);
   const observer = watchAnchor && new win.MutationObserver(() => {
-    if (!current()) close(root.contains(doc.activeElement));
+    if (!current()) return close(root.contains(doc.activeElement));
+    if (moved(resolveAnchor().getBoundingClientRect())) placed();
   });
 
   function current() {
@@ -138,7 +141,8 @@ export function openDossierTagPicker({ anchor, trigger = anchor, focusTarget = a
     if (!current()) return close(root.contains(doc.activeElement));
     root.classList.remove('menu-sheet');
     Object.assign(root.style, { top: '', left: '', position: '' });
-    placeMessageOverlay(root, resolveAnchor().getBoundingClientRect(), { sheet: true, win });
+    at = resolveAnchor().getBoundingClientRect();
+    placeMessageOverlay(root, at, { sheet: true, win });
   }
 
   function learn(tag) {
