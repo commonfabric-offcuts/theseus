@@ -37,6 +37,12 @@ class StagesCase(PipelineCase):
     def enter(self, piece, stage, actor="owner", **args):
         return self.command("pipeline.stage_enter", dict({"stage_id": stage, "left_outcome": "approved"}, **args), {"piece_id": piece}, actor=actor)
 
+    def ask_owner(self, body, *, actor="agent-a", topic="t1"):
+        return self.post(body, actor=actor, topic=topic, addressees=["owner"], intent="ask",
+                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                             "actor_id": "owner", "text": body, "options": ["Proceed", "Hold"],
+                             "default": "Hold", "reason": None}]})
+
     def entries(self, piece):
         return self.sql("SELECT stage_id,round,left_outcome,left_ms IS NOT NULL FROM pipeline_stage_entries WHERE piece_id=? ORDER BY seq", (piece,))
 
@@ -83,7 +89,7 @@ class StagesCase(PipelineCase):
         self.rejected(self.enter(piece, "tony-reads", actor="agent-a"), "ASK_REQUIRED")
         tell = self.post("Ready for you", actor="agent-a", addressees=["owner"], intent="tell")
         self.rejected(self.enter(piece, "tony-reads", actor="agent-a", ask_message_id=tell), "ASK_REQUIRED")
-        ask = self.post("@owner would you read 1 and 2?", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner would you read 1 and 2?")
         self.committed(self.enter(piece, "tony-reads", actor="agent-a", ask_message_id=ask))
         shown = self.store.view("owner", "pipeline", {"workspace_id": "w1"})["pieces"][0]["stage"]
         self.assertEqual((shown["owner_gate"], shown["you_leave_it"], shown["gate_words"]), (True, True, "Tony says when"))
@@ -98,7 +104,7 @@ class StagesCase(PipelineCase):
         # off a stage, remove such a stage, or give the owner's word to one.
         set_by = lambda actor, stages: self.command("pipeline.stages_set", {"stages": list(stages)}, {"workspace_id": "w1"}, actor=actor)
         piece = self.committed(self.start())["piece_id"]
-        ask = self.post("@owner would you read 1 and 2?", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner would you read 1 and 2?")
         self.committed(self.enter(piece, "tony-reads", actor="agent-a", ask_message_id=ask))
         self.rejected(self.enter(piece, "wait", actor="agent-a", left_outcome="passed"), "STAGE_GATED")
         kept = lambda: self.sql("SELECT stage_id,position,gate FROM pipeline_stages ORDER BY stage_id")
@@ -233,7 +239,7 @@ class StagesCase(PipelineCase):
         held = self.add("The coordinator's, held", section="now", actor="agent-a", size="small")
         with_owners = self.committed(self.start(numbers=(mine, 3), actor="agent-a"))["piece_id"]
         on_the_owners_word = self.committed(self.start(numbers=(held,), topic="t2", actor="agent-a"))["piece_id"]
-        ask = self.post("@owner would you read it?", actor="agent-a", topic="t2", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner would you read it?", topic="t2")
         self.committed(self.enter(on_the_owners_word, "tony-reads", actor="agent-a", ask_message_id=ask))
         aside = lambda actor: {shown["id"]: shown["you_set_aside"] for shown in self.store.view(actor, "pipeline", {"workspace_id": "w1"})["pieces"]}
         self.assertEqual(aside("owner"), {with_owners: True, on_the_owners_word: True})
@@ -365,7 +371,7 @@ class StagesCase(PipelineCase):
         self.release_stages()
         piece = self.committed(self.start())["piece_id"]
         self.freeze_source(piece)
-        ask = self.post("@owner would you read 1 and 2?", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner would you read 1 and 2?")
         self.committed(self.enter(piece, "tony-reads", actor="agent-a", ask_message_id=ask))
         self.rejected(self.enter(piece, "wait", actor="agent-a", left_outcome="passed"), "STAGE_GATED")
         held = self.entries(piece)
@@ -389,10 +395,10 @@ class StagesCase(PipelineCase):
         self.rejected(self.combine([piece]), "ASK_REQUIRED")
         self.assertEqual((self.entries(piece), self.sql("SELECT count(*) FROM pipeline_pieces WHERE kind='release'")), ([("wait", 1, None, 0)], [(0,)]))
         tell = self.post("Release 23 is ready", actor="agent-b", addressees=["owner"], intent="tell")
-        someone_elses = self.post("@owner may I release 23?", actor="agent-a", addressees=["owner"], intent="ask")
+        someone_elses = self.ask_owner("@owner may I release 23?")
         for ask in (tell, someone_elses):
             self.rejected(self.combine([piece], actor="agent-b", ask_message_id=ask), "ASK_REQUIRED")
-        ask = self.post("@owner may I release 23?", actor="agent-b", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner may I release 23?", actor="agent-b")
         release = self.committed(self.combine([piece], actor="agent-b", ask_message_id=ask))["piece_id"]
         self.assertEqual(self.sql("SELECT stage_id,ask_message_id,left_ms FROM pipeline_stage_entries WHERE piece_id=?", (release,)),
                          [("approve", ask, None)])
@@ -416,7 +422,7 @@ class StagesCase(PipelineCase):
         # The coordinator placed this item, so the coordinator may drop it, except while the owner holds its piece.
         number = self.add("Placed by the coordinator", section="now", actor="agent-a", size="small")
         piece = self.committed(self.start(numbers=(number,)))["piece_id"]
-        ask = self.post("@owner would you read it?", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner would you read it?")
         self.committed(self.enter(piece, "tony-reads", actor="agent-a", ask_message_id=ask))
         self.rejected(self.move(number, actor="agent-a", section="dropped", underway_confirmed=True), "STAGE_GATED")
         self.assertEqual((self.item(number)["section"], self.entries(piece)[-1]), ("now", ("tony-reads", 1, None, 0)), "nothing changed")
@@ -427,9 +433,9 @@ class StagesCase(PipelineCase):
         # The rule lives where entries are opened and closed, so no command can step around it.
         import sqlite3
         piece = self.committed(self.start())["piece_id"]
-        ask = self.post("@owner would you read 1 and 2?", actor="agent-a", addressees=["owner"], intent="ask")
+        ask = self.ask_owner("@owner would you read 1 and 2?")
         self.topic("t2")
-        elsewhere = self.post("@owner would you read 1 and 2?", actor="agent-a", topic="t2", addressees=["owner"], intent="ask")
+        elsewhere = self.ask_owner("@owner would you read 1 and 2?", topic="t2")
         not_the_owner = self.post("@agent-b would you read 1 and 2?", actor="agent-a", addressees=["agent-b"], intent="ask")
         with sqlite3.connect(str(self.path)) as db:
             db.execute("PRAGMA foreign_keys=ON")

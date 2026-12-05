@@ -356,14 +356,18 @@ class ReplyPassageCase(StoreCase):
     def test_cli_quote_text_sent_passage_equals_explicit_offset_form(self):
         parent = self.parent()
         text = self.parent_text[2:17]
+        hints = []
         for operation, flags in [("text-form", ("--quote", text)),
                                  ("offset-form", ("--quote-revision", "2", "--quote-start", "2", "--quote-end", "17"))]:
-            code, out, err = self.quote_cli("post", "t1", "--reply-to", parent, *flags,
-                                          "--operation", operation, "Same answer")
-            self.assertEqual((code, err), (0, ""))
+            code, _, err = self.quote_cli("post", "t1", "--reply-to", parent, *flags,
+                                         "--operation", operation, "Same answer")
+            self.assertEqual(code, 0, err)
+            hints.append(err)
         self.assertEqual(self.quote_request("text-form"), self.quote_request("offset-form"))
         messages = self.sql("SELECT id,body,quotes FROM messages WHERE author_id='agent-a' ORDER BY seq")
         self.assertEqual(len(messages), 2)
+        first = messages[0][0]
+        self.assertEqual(hints, ["", f"You posted in this dossier recently. aim-next edit {first} --expected 1 - instead?\n"])
         self.assertEqual(messages[0][1:], messages[1][1:])
         bases = [self.store.view("agent-a", "source", {"kind": "message", "id": row[0]})["reply_basis"] for row in messages]
         self.assertEqual(bases[0], bases[1])
@@ -384,6 +388,7 @@ class ReplyPassageCase(StoreCase):
         parent = self.parent()
         handler = Handler.__new__(Handler)
         handler.path = "/api/command"
+        handler.person_request = None
         handler.server = SimpleNamespace(actor="agent-a", read_through_slots=None)
         handler._authorize = lambda **kwargs: None
         handler._store_call = lambda action, **kwargs: action(self.store)
