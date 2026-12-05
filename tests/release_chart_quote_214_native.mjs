@@ -21,7 +21,7 @@ previous = dict(row, release=190, deployed_ms=1799999145000, gap_minutes=12, lea
     {'number': 199, 'title': 'Fold the rail', 'first_build_ms': None, 'review_rounds': 1}])
 chart = dict(version=4, kind='dev_releases', gap_cap_minutes=60, lead_cap_minutes=120,
              releases=[previous, row], projected_at_ms=1800000000000, projected=[])
-print(update_stands(argv[1], chart) + '\\n\\nKeep the closing prose.')
+print(update_stands(argv[1], chart) + '\\n\\nKeep the **closing prose**.')
 `, prefix, title], { encoding: 'utf8' }).trimEnd();
 
 let browser;
@@ -36,10 +36,16 @@ try {
       operation_id: topic + '-root', topic_id: topic, body: 'A dossier with a release chart.', addressees: [actor], intent: 'tell',
       divergence_reason: 'Independent release chart quote fixture.' });
     assert.equal(source.status, 'committed', JSON.stringify(source));
-    const root = source.result.message_id, stands = makeStands('🧭 Check the opening prose.');
+    const root = source.result.message_id;
+    const opening = '🧭 Check the opening prose.\n\n| Detail | Reading |\n| --- | --- |\n| Timing | **Measured** |';
+    const stands = makeStands(opening);
     const writeCover = async (body, operation_id) => {
       const result = await control({ method: 'stack_act', kind: 'stack.cover', sender: 'aim-core', message_id: root,
-        operation_id, args: { stands: body } });
+        operation_id, args: {
+          stands: body,
+          waiting: [{ text: 'Confirm this release?', default: 'Hold' }],
+          sections: { what: '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |' },
+        } });
       assert.equal(result.status, 'committed', JSON.stringify(result));
       return result.result.cover_revision;
     };
@@ -67,6 +73,67 @@ try {
       const send = composer.locator(`#reply-${root}-send`);
       await page.locator('body[data-ready=true]').waitFor();
       await point(gap).waitFor();
+      const cover = dossier.locator('.dossier-cover');
+      const what = cover.locator('.cover-structured-section');
+      await what.locator('summary').click();
+      await what.locator('.cover-wait-peek').waitFor();
+      const waiting = cover.locator('.cover-reader-waits .cover-wait');
+      await waiting.waitFor();
+      const table = words.locator('.md-table-wrap');
+      await table.getByText('Measured').waitFor();
+      const positions = await cover.evaluate(card => {
+        const top = selector => card.querySelector(selector).getBoundingClientRect().top;
+        return {
+          paragraph: top('.md-p'),
+          wait: top('.cover-reader-waits'),
+          table: top('.md-table-wrap'),
+          chart: top('.dev-release-charts'),
+          overflow: getComputedStyle(card).overflowY,
+        };
+      });
+      assert.ok(positions.paragraph < positions.wait && positions.wait < positions.table && positions.table < positions.chart);
+      assert.equal(positions.overflow, 'visible');
+      await waiting.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(output, label + '-visible-wait.png') });
+      await what.locator('summary').click();
+      await what.locator('.cover-slot-wait').waitFor();
+      assert.equal(await waiting.count(), 0);
+      await what.locator('summary').blur();
+      const plot = lead.locator('.release-chart-scroll');
+      await plot.evaluate(node => node.scrollIntoView({ block: 'center' }));
+      const scrollState = () => plot.evaluate(node => {
+        const card = node.closest('.dossier-cover');
+        let page = card.parentElement;
+        while (page && !/(auto|scroll)/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+        return { page: (page ?? document.scrollingElement).scrollTop, cover: card.scrollTop };
+      });
+      const before = await scrollState();
+      const bounds = await plot.boundingBox();
+      const x = Math.round(bounds.x + bounds.width / 2), y = Math.round(bounds.y + bounds.height / 2);
+      if (phone && engine === 'chromium') {
+        const input = await context.newCDPSession(page);
+        try {
+          await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          for (const offset of [24, 60, 100, 140]) {
+            await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - offset }] });
+          }
+          await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } finally { await input.detach(); }
+      } else if (!phone) {
+        await page.mouse.move(x, y);
+        await page.mouse.wheel(0, 180);
+      }
+      let pageScroll = null;
+      if (engine === 'chromium' || !phone) {
+        await page.waitForFunction(({ selector, before }) => {
+          let page = document.querySelector(selector).parentElement;
+          while (page && !/(auto|scroll)/.test(getComputedStyle(page).overflowY)) page = page.parentElement;
+          return (page ?? document.scrollingElement).scrollTop > before + 30;
+        }, { selector: `#messages .reply-stack[data-stack="${root}"] > .dossier-cover`, before: before.page });
+        const after = await scrollState();
+        assert.equal(after.cover, before.cover);
+        pageScroll = after.page - before.page;
+      }
       assert.equal(await point(gap).getAttribute('aria-label'), passage);
       assert.equal(await point(lead).getAttribute('aria-label'), passage);
       assert.equal(await point(gap).count(), 1);
@@ -125,8 +192,10 @@ try {
       };
       const drag = async (host, text) => {
         const edges = await host.evaluate((element, text) => {
-          const node = [...element.childNodes].find(child => child.nodeType === 3 && child.data.includes(text));
-          if (!node) throw Error('Missing literal passage');
+          const words = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = words.nextNode()) && !node.data.includes(text)) {}
+          if (!node) throw Error('Missing passage');
           const index = node.data.indexOf(text);
           return [index, index + text.length].map(offset => {
             const range = document.createRange();
@@ -170,6 +239,7 @@ try {
           await sendQuote(passage, `Plot ${index + 1} quoted the hovered release over the focused release.`);
         }
 
+        await page.mouse.move(2, 2);
         await point(gap, 190).focus();
         assert.equal(await gap.locator('.chart-readout').textContent(), previousPassage);
         await page.keyboard.press('Enter');
@@ -181,9 +251,19 @@ try {
         await drag(readout, 'Lead time 22 min');
         await sendQuote('Lead time 22 min', 'Selection preserved release detail.');
 
-        await words.scrollIntoViewIfNeeded();
-        await drag(words, 'closing prose');
-        await sendQuote('closing prose', 'Selection preserved the surrounding prose.');
+        const closing = words.getByText('closing prose', { exact: true });
+        await closing.scrollIntoViewIfNeeded();
+        await closing.evaluate(element => {
+          document.activeElement?.blur();
+          const range = document.createRange();
+          const words = element.firstChild;
+          range.setStart(words, 0);
+          range.setEnd(words, words.data.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        });
+        await page.keyboard.press('Enter');
+        await sendQuote('**closing prose**', 'Selection preserved the surrounding prose.');
       }
 
       const next = await writeCover(makeStands('The chart was refreshed.', 'Updated item wording'), topic + '-refresh');
@@ -202,7 +282,7 @@ try {
       assert.equal(await words.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
       assert.equal(reads.includes('releases'), false);
       assert.deepEqual(faults, []);
-      report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, quoteReplies });
+      report.cases.push({ width, colorScheme, timeZone, localTime: localTime.local, pageScroll, quoteReplies });
       console.log('PASS', engine, label);
     } finally {
       await context.close();

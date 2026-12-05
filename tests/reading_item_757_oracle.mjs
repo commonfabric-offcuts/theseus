@@ -9,9 +9,9 @@ export function assertRows757(actual, cover) {
 }
 export function assertSheet757(actual, cover) {
   assertRows757(actual.rows, cover);
-  const order = [ ...(cover.stands ? ['cover-stands'] : []), ...(cover.payload ? ['cover-payload'] : []),
-    ...cover.items.map(() => 'cover-item'), ...cover.waiting.map(() => 'cover-wait') ];
-  assert.deepEqual(actual.order, order, 'manual stands/payload precede rows; waits/defaults follow');
+  const order = [...(cover.stands ? ['cover-stands'] : []), ...cover.waiting.map(() => 'cover-wait'),
+    ...(cover.payload ? ['cover-payload'] : []), ...cover.items.map(() => 'cover-item')];
+  assert.deepEqual(actual.order, order, 'the reader’s waits follow the opening words, then the payload and item rows');
   assert.equal(actual.stands, cover.stands);
   if (cover.payload) {
     assert.ok(actual.payload.includes(cover.payload.text), 'manual payload words stay exact');
@@ -27,7 +27,8 @@ export function snapshot757(selector, sheet = true) {
   return `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;
     const row=x=>({title:x.querySelector('a')?.textContent,state:x.querySelector('.cover-item-state')?.textContent,href:x.querySelector('a')?.getAttribute('href')});
     return {drawn:Boolean(e.getClientRects().length),rows:[...e.querySelectorAll(':scope > .cover-item, :scope > .cover-items > .cover-linked-items > .cover-section-body > .cover-item')].map(row),
-      order:[...e.children].flatMap(c=>c.classList.contains('cover-items')?[...c.querySelectorAll('.cover-item')].map(()=>'cover-item'):[c.classList.contains('cover-heading')?'cover-stands':[...c.classList].find(n=>/^cover-(stands|payload|item|wait)$/.test(n))]).filter(Boolean),
+      order:[...e.children].flatMap(c=>c.classList.contains('cover-items')?[...c.querySelectorAll('.cover-item')].map(()=>'cover-item'):
+        c.classList.contains('cover-reader-waits')?[...c.querySelectorAll('.cover-wait')].map(()=>'cover-wait'):[c.classList.contains('cover-heading')?'cover-stands':[...c.classList].find(n=>/^cover-(stands|payload|item|wait)$/.test(n))]).filter(Boolean),
       stands:e.querySelector('.cover-stands')?.textContent??null,payload:e.querySelector('.cover-payload .cover-words')?.textContent??null,
       cite:e.querySelector('.cover-payload .cover-src')?.textContent??null,citeHref:e.querySelector('.cover-payload .cover-src')?.getAttribute('href')??null,
       acceptance:e.querySelector('.pill-payload')?.dataset.state??null,
