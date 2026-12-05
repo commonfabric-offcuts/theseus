@@ -11,6 +11,7 @@ const widths = process.env.AIM_WIDTH ? [Number(process.env.AIM_WIDTH)] : [390, 1
 const baseline = process.argv.includes('--baseline');
 const previewDir = process.env.AIM_RECORD_PREVIEW_DIR;
 const fieldEditor = 'aim-lead', trailLead = 'aim-spec';
+const longTrailLead = 'Alexandria Montgomery-Williams '.repeat(10).trim();
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(child);
 let facts;
@@ -221,6 +222,20 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
     closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: trailLead,
       reply_without_quote: 'Fixture reply to the whole note.', body: 'The new trail map reached the field team.' });
     await preview.getByText('The new trail map reached the field team.').waitFor();
+    const longAuthor = await preview.evaluate(row => {
+      const author = row.querySelector('.folded-author');
+      const words = row.querySelector('.folded-words');
+      const style = getComputedStyle(author);
+      return {
+        name: author.textContent,
+        clipped: author.scrollWidth > author.clientWidth && style.overflowX === 'hidden' && style.textOverflow === 'ellipsis',
+        separated: author.getBoundingClientRect().right < words.getBoundingClientRect().left,
+        readable: words.clientWidth >= 70,
+      };
+    });
+    assert.equal(longAuthor.name, longTrailLead);
+    assert.equal(longAuthor.clipped && longAuthor.separated && longAuthor.readable, true, JSON.stringify(longAuthor));
+    if (previewDir) await snapshot('long-author');
     await frames(page);
     const closedAfter = await box(control);
     exact(closedBefore.top, closedAfter.top, 'arrival leaves the closed Record at the same reading position');
@@ -695,10 +710,11 @@ async function rootCase(page, explicit) {
 
 try {
   facts = await control({ method: 'ready' });
+  if (!baseline) await control({ method: 'actor_name', actor_id: trailLead, name: longTrailLead });
   if (previewDir) {
     await mkdir(previewDir, { recursive: true });
     await control({ method: 'actor_name', actor_id: fieldEditor, name: 'Field editor' });
-    await control({ method: 'actor_name', actor_id: trailLead, name: 'Trail lead' });
+
     await control({ method: 'actor_name', actor_id: facts.agent, name: 'Route editor' });
   }
   for (const engine of engines) {
