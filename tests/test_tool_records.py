@@ -49,6 +49,8 @@ class RecordsCase(unittest.TestCase):
         cases = [
             (self.tool(files=["tools/deploy.py"], check=None),
              "skills/kite-flyer.json names tools/deploy.py, which is the deploy's own code; deploy and the release checks stay ordinary code."),
+            (self.tool(files=["tools/unit_shards.py"], check=None),
+             "skills/kite-flyer.json names tools/unit_shards.py, which is the deploy's own code; deploy and the release checks stay ordinary code."),
             (self.tool(files=["tests/test_tools_kite.py"], check={"python": "tests/test_tools_kite.py"}, colour="red"),
              "skills/kite-flyer.json: unknown key 'colour'"),
             (self.tool(files=["tools/kite.py"]), "the check tests/test_tools_kite.py is not one of kite-flyer's files."),
