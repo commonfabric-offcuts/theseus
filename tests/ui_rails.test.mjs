@@ -460,7 +460,12 @@ test('a move on this document\'s own build reads the served build first and move
 test('a move that finds another build while writing is not yet safe stays where it is and says so, Reload asks the browser\'s guard, and a back is put back', async () => {
   const read = answerable(), held = shellAt('?topic=t1', { build: 'A', served: read.served });
   held.shell.doc = { body: { dataset: { ready: 'true' } }, activeElement: null };
-  let holds = false, reloads = [];
+  let holds = false;
+  const reloads = [], warmed = [];
+  held.shell.prefetchBuild = build => {
+    warmed.push(build);
+    return new Promise(() => {});
+  };
   held.shell.page.updated = reload => reloads.push(reload);
   held.shell.guard(() => holds);
   held.shell.go({ kind: 'topic', id: 't2' });
@@ -470,10 +475,12 @@ test('a move that finds another build while writing is not yet safe stays where 
   await read.answer('B');
   assert.deepEqual([held.moves, held.h.entries, held.win.order, held.win.reloads], [[], [], [], 0], 'the page stays: no load, no move, no entry');
   assert.equal(reloads.length, 0, 'the earlier choice leaves no notice');
+  assert.deepEqual(warmed, [], 'the earlier choice starts no download');
   assert.deepEqual([held.page.opened.map(t => t.id), read.asked.length], [['t9'], 1], 'the newest choice goes through its own guard and reads the build');
   await read.answer('B');
   assert.equal(await chosen, true);
   assert.deepEqual([held.moves, held.win.order, reloads.length, held.shell.moving], [[], [], 1, false], 'the newest choice stays and says Theseus updated, with Reload');
+  assert.deepEqual(warmed, ['B'], 'Reload is available while the new build warms');
   assert.equal(held.shell.doc.body.dataset.ready, 'true', 'and the page is ready again where it stays');
   reloads[0]();
   assert.deepEqual(held.win.order, ['reload'], 'Reload loads with no departure while the guard holds: the browser asks the person first');

@@ -14022,8 +14022,8 @@
    "break": [
     [
      "web/in-place-navigation.mjs",
-     "if (build !== null && build !== this.build) { this.updated(way, why); return; }",
-     "if (false) { this.updated(way, why); return; }"
+     "if (build !== null && build !== this.build) { this.updated(way, why, build); return; }",
+     "if (false) { this.updated(way, why, build); return; }"
     ]
    ],
    "check": {
