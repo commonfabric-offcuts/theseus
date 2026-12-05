@@ -757,7 +757,7 @@
 #messages .reply-stack .message-card:is([data-folded=true],[data-earlier=true]):has(>.dossier-source-status:not(.sr-only)){height:auto;flex-direction:column;align-items:stretch;padding-block:.5rem}
 .message-card:is([data-folded=true],[data-earlier=true])>.dossier-source-status{display:block!important}
 
-.cover-check-progress {
+.cover-shape-progress {
   margin-inline-start: auto;
   flex: none;
   color: var(--muted);
@@ -765,23 +765,45 @@
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
-.cover-structured-section:not([open]) > summary > .cover-check-progress { display: none; }
-.cover-stands > .cover-check-progress { display: block; margin: 0 0 .3rem; }
+.cover-structured-section:not([open]) > summary > .cover-shape-progress[data-shape=checks] { display: none; }
+.cover-stands > .cover-shape-progress { display: block; margin: 0 0 .3rem; }
 .dossier-cover [data-cover-shape=checks] .md-task {
   padding: .3rem .2rem;
   border-block-end: 1px solid var(--line);
 }
-.dossier-cover [data-cover-shape=checks] .md-done .md-marker { color: var(--accent); }
-.dossier-cover [data-cover-shape=track] [data-cover-step] {
-  padding-inline-start: .8rem;
-  border-inline-start: 2px solid var(--line);
+.dossier-cover [data-cover-shape=checks] .md-done .md-marker { color: var(--ok, var(--accent)); }
+.dossier-cover [data-cover-shape=checks] .md-item-words { color: var(--ink); }
+.cover-track {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: .5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.dossier-cover [data-cover-shape=track] [aria-current=step] {
-  background: var(--soft);
+.cover-track-step {
+  display: grid;
+  align-content: start;
+  gap: .22rem;
+  min-width: 0;
+  padding: .4rem .55rem;
+  border-block-start: 3px solid var(--step-line, var(--line));
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.cover-track-step[data-state=done] { --step-line: var(--ok, var(--accent)); }
+.cover-track-step[aria-current=step] { --step-line: var(--warn); }
+.cover-track-name {
+  grid-row: 1;
+  color: var(--ink);
   font-weight: 650;
 }
-.dossier-cover [data-cover-shape=track] [aria-current=step] [data-cover-step] {
-  border-inline-start-color: var(--accent);
+@media (max-width:640px) {
+  .cover-track { grid-template-columns: minmax(0, 1fr); }
+  .cover-track-step {
+    border-block-start: 0;
+    border-inline-start: 3px solid var(--step-line, var(--line));
+  }
 }
 
 /* Direct answers remain real keyboard/touch buttons in covers and singleton pills. */

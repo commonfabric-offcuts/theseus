@@ -475,7 +475,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     const { section, summary, body } = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', key]), initiallyOpen: false });
     section.classList.add('cover-structured-section');
     const blocks = parseBlocks(text);
-    const count = sectionEntryCount(blocks);
+    const nodes = formatNodes(text, { doc });
+    const progress = coverShapeNodes(doc, nodes, blocks);
+    const count = progress ? 0 : sectionEntryCount(blocks);
     if (count) {
       const entries = element(doc, 'span', 'cover-section-count', String(count));
       entries.setAttribute('aria-label', `${count} ${count === 1 ? 'entry' : 'entries'}`);
@@ -493,8 +495,6 @@ export function coverSheet(doc, cover, context, previous = null) {
       peekQuotes.set(words, span);
     }
     summary.append(preview);
-    const nodes = formatNodes(text, { doc });
-    const progress = coverShapeNodes(doc, nodes, blocks);
     if (progress) summary.append(progress);
     body.append(...nodes);
     quotable(body, `section.${key}`, text);

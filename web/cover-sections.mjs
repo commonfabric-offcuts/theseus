@@ -1,5 +1,5 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
-import { parseBlocks, formatNodes, inlineNodes } from './message-format.mjs';
+import { parseBlocks, formatNodes, inlineNodes, replaceListMarker } from './message-format.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -62,37 +62,64 @@ export function coverDisclosure(heading, { doc, viewer, topicId, rootId, section
 
 // Decorate the formatter's own nodes so words, links and source positions
 // remain available to selection and copy.
-function checklistProgress(doc, node, block) {
-  if (block?.kind !== 'list' || !block.items.length || !block.items.every(item => item.task)) return null;
-  node.dataset.coverShape = 'checks';
-  const done = block.items.filter(item => item.task === 'done').length;
-  const progress = `${done} of ${block.items.length}`;
+function shapeProgress(doc, progress, label, shape) {
   const count = doc.createElement('span');
-  count.className = 'cover-check-progress';
+  count.className = 'cover-shape-progress';
+  count.dataset.shape = shape;
   count.textContent = progress;
-  count.setAttribute('aria-label', `${progress} checks complete`);
+  count.setAttribute('aria-label', `${label} ${progress}`);
   return count;
 }
 
-function drawTrack(node, block) {
+function checklistProgress(doc, node, block) {
+  if (block?.kind !== 'list' || !block.items.length || !block.items.every(item => item.task)) return null;
+  node.dataset.coverShape = 'checks';
+  const markers = Array.from(node.querySelectorAll('.md-marker'));
+  for (const [index, item] of block.items.entries()) {
+    const marker = markers[index];
+    replaceListMarker(doc, marker, item.task === 'done' ? '✓' : '○');
+    marker.setAttribute('aria-label', item.task === 'done' ? 'Complete' : 'Open');
+  }
+  const done = block.items.filter(item => item.task === 'done').length;
+  return shapeProgress(doc, `${done} of ${block.items.length}`, 'Checks complete', 'checks');
+}
+
+function drawTrack(doc, node, block) {
   if (block?.kind !== 'table') return;
   const headers = block.head.cells.map(cell => cell.text.trim());
   const step = headers.indexOf('Step'), state = headers.indexOf('State');
   if (step < 0 || state < 0) return;
-  node.dataset.coverShape = 'track';
   const current = block.rows.findIndex(row => row.cells[state]?.text.trim() === 'now' && row.cells[step]?.text.trim());
+  const list = doc.createElement('ol');
+  list.className = 'md-block cover-track';
+  list.dataset.coverShape = 'track';
+  list.setAttribute('role', 'list');
   const rows = node.querySelector('tbody').children;
   for (const [index, row] of Array.from(rows).entries()) {
-    const label = row.children[step];
-    if (!label) continue;
-    label.dataset.coverStep = '';
-    if (index === current) row.setAttribute('aria-current', 'step');
+    const item = doc.createElement('li');
+    item.className = 'cover-track-step';
+    if (block.rows[index].cells[state]?.text.trim() === 'done') item.dataset.state = 'done';
+    if (index === current) item.setAttribute('aria-current', 'step');
+    for (const [column, cell] of block.rows[index].cells.entries()) {
+      if (!cell.text.trim()) continue;
+      const words = row.children[column].querySelector('.md-cell');
+      words.classList.toggle('cover-track-name', column === step);
+      item.append(words);
+    }
+    list.append(item);
   }
+  return { list, progress: current >= 0 ? shapeProgress(doc, `${current + 1} of ${rows.length}`, 'Current step', 'track') : null };
 }
 
-export function coverShapeNodes(doc, nodes, blocks) {
-  for (const [index, block] of blocks.entries()) drawTrack(nodes[index], block);
-  return blocks.length === 1 ? checklistProgress(doc, nodes[0], blocks[0]) : null;
+export function coverShapeNodes(doc, nodes, blocks, start = 0, end = blocks.length) {
+  let progress = end - start === 1 ? checklistProgress(doc, nodes[start], blocks[start]) : null;
+  for (let index = start; index < end; index++) {
+    const track = drawTrack(doc, nodes[index], blocks[index]);
+    if (!track) continue;
+    nodes[index] = track.list;
+    progress ??= track.progress;
+  }
+  return progress;
 }
 
 // Group the existing painter's nodes, keeping their source maps/links/marks.
@@ -106,18 +133,12 @@ export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
     return progress ? [progress, ...nodes] : nodes;
   }
   const output = [], parents = [], occurrences = new Map();
-  if (firstHeading === 1) {
-    const progress = checklistProgress(doc, nodes[0], blocks[0]);
-    if (progress) output.push(progress);
-  }
+  const prefixProgress = coverShapeNodes(doc, nodes, blocks, 0, firstHeading);
+  if (prefixProgress) output.push(prefixProgress);
   const append = node => parents.length ? parents.at(-1).body.append(node) : output.push(node);
   for (const [index, node] of nodes.entries()) {
     const heading = blocks[index]?.kind === 'heading' ? blocks[index] : null;
-    if (!heading) {
-      drawTrack(node, blocks[index]);
-      append(node);
-      continue;
-    }
+    if (!heading) { append(node); continue; }
     while (parents.length && parents.at(-1).level >= heading.level) parents.pop();
     const marker = /[ \t]+\{folded\}$/.exec(heading.words.text);
     let label = node, source = text.slice(heading.start, heading.end);
@@ -132,11 +153,10 @@ export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
     const occurrence = occurrences.get(name) ?? 0; occurrences.set(name, occurrence + 1);
     const sectionId = JSON.stringify([name, occurrence]);
     const { section, summary, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
-    const nextHeading = blocks[index + 2];
-    if (!nextHeading || nextHeading.kind === 'heading') {
-      const progress = checklistProgress(doc, nodes[index + 1], blocks[index + 1]);
-      if (progress) summary.append(progress);
-    }
+    let nextHeading = index + 1;
+    while (nextHeading < blocks.length && blocks[nextHeading].kind !== 'heading') nextHeading++;
+    const progress = coverShapeNodes(doc, nodes, blocks, index + 1, nextHeading);
+    if (progress) summary.append(progress);
     append(section); parents.push({ level: heading.level, body });
   }
   return output;

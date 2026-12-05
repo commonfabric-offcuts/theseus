@@ -129,18 +129,28 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
       const rendered = field === 'stands'
         ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
         : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
-      assert.deepEqual(rendered.map(tree), formatNodes(markdown, { doc }).map(tree));
+      const reference = formatNodes(markdown, { doc });
+      if (!example.shape || !['checks', 'track'].includes(shape)) {
+        assert.deepEqual(rendered.map(tree), reference.map(tree));
+      }
       if (shape === 'checks' || shape === 'track') {
         const blocksWithShape = rendered.filter(node => node.dataset.coverShape);
         assert.deepEqual(blocksWithShape.map(node => node.dataset.coverShape), example.shape ? [shape] : []);
         if (example.shape && shape === 'checks') {
-          assert.equal(sheet.querySelector('.cover-check-progress').textContent, example.shape.progress);
+          assert.equal(sheet.querySelector('.cover-shape-progress').textContent, example.shape.progress);
+          const marks = blocksWithShape[0].querySelectorAll('.md-marker').map(mark => mark.text);
+          assert.deepEqual(marks, parsed.at(-1).items.map(item => item.task === 'done' ? '✓' : '○'));
+          assert.deepEqual(blocksWithShape[0].querySelectorAll('.md-item-words').map(tree), reference.at(-1).querySelectorAll('.md-item-words').map(tree));
         }
         if (example.shape && shape === 'track') {
-          const rows = blocksWithShape[0].querySelectorAll('tr').slice(1);
-          const current = rows.filter(row => row.getAttribute('aria-current') === 'step');
-          const labels = current.map(row => row.children.find(cell => 'coverStep' in cell.dataset).text);
-          assert.deepEqual(labels, [example.shape.current]);
+          assert.equal(blocksWithShape[0].tagName, 'OL');
+          const steps = blocksWithShape[0].querySelectorAll('li');
+          const current = steps.filter(step => step.getAttribute('aria-current') === 'step');
+          assert.deepEqual(current.map(step => step.querySelector('.cover-track-name').text), [example.shape.current]);
+          assert.equal(sheet.querySelector('.cover-shape-progress').textContent, `${steps.indexOf(current[0]) + 1} of ${steps.length}`);
+          const wordsAndOffsets = cells => cells.map(cell => [cell.text, sourcePosition(cell, 0)]);
+          const original = reference.at(-1).querySelector('tbody').querySelectorAll('.md-cell');
+          assert.deepEqual(wordsAndOffsets(blocksWithShape[0].querySelectorAll('.md-cell')), wordsAndOffsets(original));
         }
       }
       if (openWait) assert.equal(sheet.querySelector('.cover-wait').querySelector('.cover-words').text, openWait.text);
