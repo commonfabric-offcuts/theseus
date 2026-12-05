@@ -748,9 +748,12 @@ class Health:
             every = self._health_reds(db, now, routes)
         red, due = sorted(every), self._health_due(db, now, every)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
+        previous = {}
         try:
-            light_changed = json.loads(kept[LIGHT_KEY])["red"] != red
+            previous = json.loads(kept[LIGHT_KEY])
+            light_changed = previous["red"] != red
         except (KeyError, ValueError, TypeError):
+            previous = {}
             light_changed = True
         due_changed = kept.get(DUE_KEY) != (None if due is None else str(due))
         # While every commit ends here, light_changed never decides alone (a mutant dropping it
@@ -760,17 +763,23 @@ class Health:
         # kept light that is missing or unreadable, which only a commit outside this step leaves.
         if not (always or posted or light_changed or due_changed):
             return False
-        # A read can record first exposure or settle one reader's deliveries.
-        # Keep separate last-change numbers so a stream that coalesces frames
-        # still reports an intervening content change.
-        seq = self._advance_commit_seq(db, browser_content=bool(posted or not (exposure_only or read_through)))
+        self._advance_commit_seq(db)
+        seq = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
+        # Keep the last content change with its classified commit, so the
+        # stream retains it across exposures and coalesced frames. An older
+        # writer without that stamp may have changed content at its commit.
+        content = seq
+        if not posted and (exposure_only or read_through is not None):
+            content = previous.get("browser_content") if previous.get("seq") == seq - 1 else None
+            if type(content) is not int or not 0 <= content < seq:
+                content = seq - 1
         if read_through is not None:
             actor, acknowledged = read_through
             if acknowledged:
                 db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                            ("browser_read_seq:" + actor, str(seq)))
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq}, separators=(",", ":"))))
+                   (LIGHT_KEY, json.dumps({"red": red, "seq": seq, "browser_content": content}, separators=(",", ":"))))
         if due is None:
             db.execute("DELETE FROM metadata WHERE key=?", (DUE_KEY,))
         else:

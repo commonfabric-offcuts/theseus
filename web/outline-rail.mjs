@@ -251,11 +251,12 @@ export class OutlineRail {
   begin(feed) {
     this.menus.reset();
     this.host.hidden = !feed;
-    this.run += 1; this.handles = null;
+    this.run += 1;
     this.resumeOutline = null;
     this.warmOutlineScopes = null;
     this.dossiers.begin();
     this.notebookStars.begin();
+    this.handles = null;
     this.unlisten?.(); this.unlisten = null;
     this.colorUnlisten?.(); this.colorUnlisten = null;
     for (const outcome of this.outcomes.values()) outcome.rail?.invalidate();

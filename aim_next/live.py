@@ -18,24 +18,6 @@ from .store import StoreOpenError, _connect
 LOCK_WAIT_MS = 2 ** 31 - 1
 
 
-def _browser_versions(values, seq, read_key, light):
-    # A writer that did not publish this commit's health may also lack
-    # the refresh stamps. Let that frame ask the original readers again.
-    if light is None:
-        return None
-    stamp = values.get('browser_content_seq')
-    if not isinstance(stamp, str):
-        return None
-    commit, _, content = stamp.partition(':')
-    if commit != str(seq):
-        return None
-    reading = values.get(read_key, '0')
-    if not all(isinstance(value, str) and len(value) <= 19 and value.isascii() and value.isdigit() and int(value) <= seq
-               for value in (content, reading)):
-        return None
-    return {'content': int(content), 'reading': int(reading)}
-
-
 def person_snapshot(store, person):
     """Read this session and its actor's outcome stamp in one bound snapshot."""
     def read(db):
@@ -45,12 +27,12 @@ def person_snapshot(store, person):
         outcome_key = 'outcome_list:' + person.person_id
         read_key = 'browser_read_seq:' + person.person_id
         values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
-                                 "('commit_seq','health_light','browser_content_seq',?,?)", (outcome_key, read_key)))
+                                 "('commit_seq','health_light',?,?)", (outcome_key, read_key)))
         seq = int(values['commit_seq'])
         last_used = session['last_used_ms'] if session['last_used_ms'] is not None else session['created_ms']
         expires = min(session['expires_ms'], last_used + SESSION_MAX_IDLE)
-        light = _light(values.get('health_light'), seq)
-        return seq, light, values.get(outcome_key, '0'), _browser_versions(values, seq, read_key, light), expires
+        light, browser_versions = _light(values.get('health_light'), seq, values.get(read_key, '0'))
+        return seq, light, values.get(outcome_key, '0'), browser_versions, expires
 
     try:
         return store._passkey_read(read)
@@ -161,7 +143,7 @@ class LiveFeed:
             outcome_key = 'outcome_list:' + (self.actor or '')
             read_key = 'browser_read_seq:' + (self.actor or '')
             values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
-                                     "('commit_seq','health_due','health_light','browser_content_seq',?,?)", (outcome_key, read_key)))
+                                     "('commit_seq','health_due','health_light',?,?)", (outcome_key, read_key)))
             runner = db.execute("SELECT runner_pid FROM runner_state WHERE id=1 AND state='running'").fetchone()
         finally:
             db.close()
@@ -170,9 +152,9 @@ class LiveFeed:
             raise ValueError("commit_seq is unreadable")
         due = due if isinstance(due, str) and due.isascii() and due.isdigit() else None
         seq = int(row)
-        light = _light(values.get("health_light"), seq)
+        light, browser_versions = _light(values.get("health_light"), seq, values.get(read_key, '0'))
         return (seq, runner[0] if runner else None, None if due is None else int(due),
-                light, values.get(outcome_key, '0'), _browser_versions(values, seq, read_key, light))
+                light, values.get(outcome_key, '0'), browser_versions)
 
     def _settled_seq(self):
         """The commit number, the running runner's pid and Core's next health moment once no writer holds the lock, or None if the feed is stopping.
@@ -387,14 +369,18 @@ class LiveFeed:
         self._close_pipe()
 
 
-def _light(text, seq):
-    """What is red at commit seq, as {"red": [...], "seq": seq}, from Core's kept value; None when
-    Core kept none for that commit (an older Core, or a commit that did not settle it)."""
+def _light(text, seq, reading):
+    """The commit's red lights and optional browser refresh stamps from Core's kept value."""
     try:
         value = json.loads(text) if isinstance(text, str) else None
     except ValueError:
-        return None
+        return None, None
     if (not isinstance(value, dict) or type(value.get("seq")) is not int or value["seq"] != seq
             or not isinstance(value.get("red"), list) or not all(isinstance(key, str) for key in value["red"])):
-        return None
-    return {"red": value["red"], "seq": seq}
+        return None, None
+    content = value.get("browser_content")
+    versions = None
+    if (type(content) is int and 0 <= content <= seq and isinstance(reading, str)
+            and len(reading) <= 19 and reading.isascii() and reading.isdigit() and int(reading) <= seq):
+        versions = {"content": content, "reading": int(reading)}
+    return {"red": value["red"], "seq": seq}, versions

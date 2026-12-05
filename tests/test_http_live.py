@@ -158,13 +158,12 @@ class LiveStreamTests(unittest.TestCase):
         with sqlite3.connect(str(self.db)) as db:
             light = json.loads(db.execute("SELECT value FROM metadata WHERE key='health_light'").fetchone()[0])
             outcomes = db.execute("SELECT value FROM metadata WHERE key='outcome_list:test-human'").fetchone()
-            content = db.execute("SELECT value FROM metadata WHERE key='browser_content_seq'").fetchone()
         self.assertEqual(light["seq"], seq, "Core keeps what is red with every commit")
         message = {"seq": seq, "outcomes": outcomes[0] if outcomes else '0', "health": {"red": light["red"], "seq": seq}}
-        if content is not None:
+        if "browser_content" in light:
             # These tests write content and runner state. Both invalidate it,
             # and neither changes this person's reading state.
-            self.assertEqual(content[0], f"{seq}:{seq}")
+            self.assertEqual(light["browser_content"], seq)
             message["browser_versions"] = {"content": seq, "reading": 0}
         return message
 
