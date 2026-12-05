@@ -121,6 +121,11 @@ try {
           card.focus();
           return card.closest('#messages').inert && document.activeElement !== card;
         }), true, 'a painted dossier cannot take focus while the pencil loads');
+        assert.equal(await page.locator('#messages').getAttribute('aria-busy'), 'true');
+        const { x, y, width, height } = await card.boundingBox();
+        const point = [x + width / 2, y + height / 2];
+        await page.mouse.move(...point);
+        assert.equal(await page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, point), 'progress');
         await card.click({ force: true });
         assert.equal(await page.locator('#new-message-sheet').evaluate(dialog => dialog.open), false);
         assert.equal(await page.locator('#reader').evaluate(dialog => dialog.open), false);
@@ -135,6 +140,8 @@ try {
       await release();
     }
     await page.locator(visible).filter({ hasText: words }).waitFor();
+    assert.equal(await page.locator('#messages').getAttribute('aria-busy'), null);
+    assert.equal(await page.locator('#main').evaluate(main => getComputedStyle(main).cursor), 'auto');
     const sample = await until(() => page.evaluate(() => window.dossierPaint), 'the first painted frame');
     assert.equal(sample.inert, mode === 'candidate');
     const reads = traffic.reads.slice(readStart).filter(startupRead);

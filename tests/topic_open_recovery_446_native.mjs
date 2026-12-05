@@ -108,6 +108,7 @@ function observeOpening({ key, place, phase, duration }) {
     const card = feed?.querySelector('.message-card');
     if (card?.getClientRects().length && getComputedStyle(card).visibility === 'visible') {
       timing.firstCard ??= performance.now();
+      timing.busyAtFirstCard ??= feed.getAttribute('aria-busy');
       const field = document.querySelector('#inline-writing-body');
       timing.writingEnabledAtFirstCard ??= Boolean(!feed.inert || (field && !field.disabled && !field.closest('[inert], [hidden]')));
     }
@@ -197,6 +198,8 @@ try {
         assert.ok(result.firstCard - burst <= 300, 'the admitted cards draw within 300 ms of the opening response');
         assert.ok(result[timed + 'End'] > result.firstCard);
         assert.equal(result.writingEnabledAtFirstCard, false);
+        assert.equal(result.busyAtFirstCard, 'true');
+        assert.equal(await page.locator('#messages').getAttribute('aria-busy'), null);
         for (const view of ['marks', 'pipeline_row']) assert.ok(result.reads[view]?.start < result[timed + 'End'], view);
         assert.equal(result.reads.topic_opening.count, 1);
         assert.equal(result.reads.editor_state, undefined);

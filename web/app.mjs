@@ -5439,6 +5439,7 @@ async function initialize() {
   let finishWritingArrival = null;
   const recoverTopicWriting = (state = null, pending = null) => {
     if (writingRecovery) return writingRecovery;
+    $('messages').setAttribute('aria-busy', 'true');
     $('inline-composer').inert = true;
     writingRecovery = (async () => {
       const { opened, error } = journal ? {} : await (pending ?? startJournal());
@@ -5461,7 +5462,10 @@ async function initialize() {
       finishWritingArrival?.();
     })().finally(() => {
       writingRecovery = null;
-      if (!retired) $('inline-composer').inert = false;
+      if (!retired) {
+        $('messages').removeAttribute('aria-busy');
+        $('inline-composer').inert = false;
+      }
     });
     return writingRecovery;
   };
@@ -5901,6 +5905,7 @@ async function initialize() {
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
   holdCardReplyRestores = true;
   $('messages').inert = true;
+  $('messages').setAttribute('aria-busy', 'true');
   // Rail reads can fill their normal panels while the topic's actions wait.
   $('things').inert = true;
   // Every ordinary topic row, including the conversation; Build topics stay
