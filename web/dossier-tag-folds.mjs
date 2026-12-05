@@ -397,8 +397,10 @@ export class DossierTagPanel {
 }
 
 export function tagPanelRows(host, rows) {
-  for (const el of host?.querySelectorAll(':scope > .tag-switch, :scope > .tag-switch-more:not([hidden])') ?? [])
-    rows.push({ el, level: 1, set: host, key: 'tag:' + (el.dataset.tagKey ?? 'more'), parent: null });
+  for (const el of host?.querySelectorAll(':scope > .tag-switch, :scope > .tag-switch-more:not([hidden])') ?? []) {
+    const key = el.dataset.tagKey === undefined ? 'tags:more' : 'tag:' + el.dataset.tagKey;
+    rows.push({ el, level: 1, set: host, key, parent: null });
+  }
 }
 
 export function tagFoldRows(host, rows, parent = null, level = 1, prefix = 'tag:') {

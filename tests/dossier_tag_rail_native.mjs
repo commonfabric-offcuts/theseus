@@ -34,7 +34,7 @@ try {
   const archived = roots.at(-1), trashed = await post('Old potting notes');
   const unrelated = await post('Weather and rain');
   for (let i = 1; i <= 25; i++) await tags(roots[i % roots.length], 'Seed batch ' + String(i).padStart(2, '0'));
-  for (const [index, name] of ['Mulch', 'Herbs', 'Early planting', 'Weekend', 'Seed orders'].entries())
+  for (const [index, name] of [mode === 'switches' ? 'More' : 'Mulch', 'Herbs', 'Early planting', 'Weekend', 'Seed orders'].entries())
     await tags(roots[index], name);
   for (const id of [...roots, trashed]) await tags(id, 'Garden');
   const withCover = roots.at(-2);
@@ -50,6 +50,7 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.browserVersion = browser.version();
 
+  let refreshDossier = 10;
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     const label = width + '-' + colorScheme, phone = width === 390;
     const context = await browser.newContext({ viewport: { width, height: 860 }, colorScheme, reducedMotion: 'reduce',
@@ -116,8 +117,18 @@ try {
         assert.equal(await second.getAttribute('aria-pressed'), 'true');
         await activate(second);
         await bar.waitFor({ state: 'hidden' });
-        await activate(tagsPanel.locator('.tag-switch-more'));
+        const more = tagsPanel.locator('.tag-switch-more[role=treeitem]');
+        const moreTag = tagsPanel.locator('.tag-switch[data-tag-key="more"]');
+        const moreTagCount = moreTag.locator('.tag-switch-count');
+        const nextCount = Number(await moreTagCount.textContent()) + 1;
+        await more.focus();
+        await tags(roots[refreshDossier++], 'More');
+        await moreTagCount.filter({ hasText: new RegExp('^' + nextCount + '$') }).waitFor();
+        assert.equal(await more.evaluate(el => el.ownerDocument.activeElement === el), true,
+          'the pagination button keeps focus when the tag named More repaints');
+        await page.keyboard.press('Enter');
         await switches.nth(6).waitFor();
+        assert.equal(await moreTag.getAttribute('aria-pressed'), 'false');
         assert.equal(requests.filter(read => read.name === 'dossier_topic_tags').length, 1);
         await activate(switches.nth(6));
         assert.equal(await selected.count(), 1);
@@ -151,7 +162,7 @@ try {
         assert.equal(await selected.count(), 0);
         assert.equal(await bar.isHidden(), true);
         assert.deepEqual(errors, []);
-        report.cases.push({ label, switches: 6, resetOnReload: true });
+        report.cases.push({ label, switches: 6, moreRetainsFocus: true, resetOnReload: true });
         console.log('PASS', label);
         continue;
       }
