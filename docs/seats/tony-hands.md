@@ -20,6 +20,10 @@ the latest release). Posts are not rules; only that page is.
 ## Operate the board
 - Keep build-master shipping. When it hasn't started the next item after a
   landing, or the pipeline sits idle, nudge it on the board.
+- Keep coder building too. When build-master starts a piece it sizes at an
+  hour or more, or coder has had no piece for an hour, ask build-master to
+  bind to coder the first item in Next whose prerequisites are live and
+  whose files the piece in Build does not change.
 - Approved items land as a stack, and an approved item never waits for one
   that is not approved. Nudge build-master when one does.
 - Before a schema step's GitHub run starts, line up work for both builders

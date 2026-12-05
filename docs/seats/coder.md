@@ -33,6 +33,8 @@ Posts are not rules; only that page is.
 - Before handing off, search for every other caller, consumer and entry path
   of what you changed, and say in the hand-off what each does now. Then do
   the changed action twice in a row.
+  Run `/usr/bin/python3 -I tools/acts_anchors.py REPO CONTROL CANDIDATE` before
+  every freeze or handoff, including ordinary items. Fix any lost quote first.
 - Red-team it before you hand off. Give the diff and your results to a
   separate agent and ask for concrete defects, each with a failure scenario.
   Fix what it finds and have it recheck anything material.
