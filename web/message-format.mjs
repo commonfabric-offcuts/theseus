@@ -743,6 +743,7 @@ export function splitInlineAt(doc, nodes, boundary, keepLinkInTail = false) {
     } else {
       const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, keepLinkInTail);
       if (!rest.length) before.push(node);
+      else if (!lead.length) after.push(node);
       else {
         const span = SOURCE.get(node);
         const end = endOf(lead.at(-1));

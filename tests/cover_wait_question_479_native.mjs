@@ -6,12 +6,17 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [output, engine = 'chromium', mode] = process.argv.slice(2);
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const sample = process.env.AIM_479_FIXTURE_DIR;
-const question = sample ? 'Where should it go?' : 'Which platform should open first?';
+const linked = mode === 'linked-question';
+const linkLabel = 'The bridge is closed. Which route should open?';
+const deadline = 'Please choose before noon.';
+const link = `[${linkLabel}](https://example.test/routes)`;
+const sample = linked ? null : process.env.AIM_479_FIXTURE_DIR;
+const question = linked ? linkLabel + ' ' + deadline : sample ? 'Where should it go?' : 'Which platform should open first?';
 const ask = sample ? JSON.parse(await readFile(join(sample, 'ask-7975-full.json'), 'utf8')) : null;
 const recordedCover = sample ? JSON.parse(await readFile(join(sample, 'day-cover-rev47.json'), 'utf8')).cover : null;
-const words = ask?.message_body ?? '🧭 The **station team** checked the timetable. ' +
-  'The old schedule leaves two platforms open and sends the last train past the transfer. '.repeat(8) + question;
+const words = linked ? `The team checked the schedule. **${link} ${deadline}**`
+  : ask?.message_body ?? '🧭 The **station team** checked the timetable. ' +
+    'The old schedule leaves two platforms open and sends the last train past the transfer. '.repeat(8) + question;
 const options = ask?.ask_cover_link.options ?? ['Open platform one', 'Open platform two'];
 const strip = '| Slot | Work |\n| --- | --- |\n| Now | Check the transfer |\n| Next | Open the selected platform |';
 const chart = recordedCover?.stands ?? execFileSync('/usr/bin/python3', ['-B', '-c', `
@@ -35,7 +40,7 @@ try {
   const view = (name, args) => control({ method: 'agent_view', actor, name, args });
   if (mode !== 'baseline') browser = await playwright[engine].launch(engine === 'chromium'
     ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const width of [390, 1280]) for (const layout of ['plain', 'strip', 'chart']) {
+  for (const width of [390, 1280]) for (const layout of linked ? ['plain'] : ['plain', 'strip', 'chart']) {
     const phone = width === 390, label = `${engine}-${width}-${layout}`, topic = 'cover-question-' + label;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Cover question checks' }] });
     const { message_id: root } = await committed({ method: 'agent_message', source: 'topic', sender: agent, join: true,
@@ -53,7 +58,8 @@ try {
       console.log(JSON.stringify({ layout, width, previousLength: wait.text.length, missingQuestion: true }));
       continue;
     }
-    if (mode === 'baseline-ui') assert.equal(wait.text.length, 300);
+    if (linked) assert.equal(wait.text, words);
+    else if (mode === 'baseline-ui') assert.equal(wait.text.length, 300);
     else assert.ok(wait.text.length > 300 && wait.text.endsWith(question), wait);
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone, isMobile: phone,
       colorScheme: phone ? 'light' : 'dark', reducedMotion: 'reduce' });
@@ -133,16 +139,21 @@ try {
             node.querySelector('.dev-release-charts').getBoundingClientRect().top;
         }));
         phase = surface + ' quote';
-        const excerpt = surface === 'reader' ? question.slice(question.indexOf(' ') + 1) : question;
+        const atomicLink = linked && surface === 'feed';
+        const excerpt = linked ? atomicLink ? '**' + link : deadline + '**'
+          : surface === 'reader' ? question.slice(question.indexOf(' ') + 1) : question;
+        const selectedWords = linked ? atomicLink ? linkLabel : deadline : excerpt;
         await prompt.scrollIntoViewIfNeeded();
-        await prompt.evaluate((node, excerpt) => {
+        await prompt.evaluate((node, { selectedWords, atomicLink, linked }) => {
           document.activeElement?.blur();
-          const text = node.firstChild, start = text.data.indexOf(excerpt), range = document.createRange();
+          const text = atomicLink ? node.querySelector('strong span').firstChild
+            : linked ? node.querySelector('strong').lastChild : node.firstChild;
+          const start = text.data.indexOf(selectedWords), range = document.createRange();
           range.setStart(text, start);
-          range.setEnd(text, start + excerpt.length);
+          range.setEnd(text, start + selectedWords.length);
           getSelection().removeAllRanges();
           getSelection().addRange(range);
-        }, excerpt);
+        }, { selectedWords, atomicLink, linked });
         await page.keyboard.press('Enter');
         await field.waitFor();
         assert.ok((await field.inputValue()).includes('> ' + excerpt), await field.inputValue());

@@ -4,10 +4,26 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from unittest import mock
 
+from aim_next.cli import _ask_wait_text
+
 import reader_fixture as fixtures
 
 
 class AskChoiceCase(fixtures.ReaderCase):
+    def test_default_wait_keeps_wrapped_questions_and_questions_followed_by_prose(self):
+        for body, expected in (
+            ("Which of the two routes should we choose\nfor Friday's trip?",
+             "Which of the two routes should we choose for Friday's trip?"),
+            ("@owner\n> Can we delay?\n\nThe schedule changed.\n\nWhich route should open? Please answer by noon.",
+             "Which route should open? Please answer by noon."),
+            ("The schedule changed.\n\n**[Which route should open?](https://example.test/routes)** Please answer by noon.",
+             "**[Which route should open?](https://example.test/routes)** Please answer by noon."),
+            ("Could we leave later? " + "The following note is long. " * 100,
+             ("Could we leave later? " + "The following note is long. " * 100)[:1999] + "…"),
+        ):
+            with self.subTest(expected=expected[:80]):
+                self.assertEqual(_ask_wait_text(body), expected)
+
     def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a"):
         cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
