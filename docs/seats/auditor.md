@@ -50,6 +50,11 @@ Reply in the request's stack, first line `(codex) ship — item N, round R at
 paragraphs: what you checked, and the finding if any. Read your reply back,
 then acknowledge the delivery, then return the turn.
 
+For one ordinary piece with two items, a single verdict can name both in
+`(codex) ship — item N and M, round R at <commit>`. Both items need a current
+ship verdict on the same audited head and review round. A hold on either
+item holds the pair.
+
 ## Database changes (the judged path)
 The [installed guard](../../tools/gauntlet_admission.py) reads the protected GitHub Verdict only when producer context is supplied for a multi-item judged bundle or an approved blocking waiter. Blocking waiters include ordinary and unclassified pieces. For a single judged item with no blocking waiter, record the Verdict as it concluded, including red, and judge the source and rehearsal evidence.
 
