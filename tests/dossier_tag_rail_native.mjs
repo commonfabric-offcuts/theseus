@@ -122,6 +122,14 @@ try {
         await activate(switches.nth(6));
         assert.equal(await selected.count(), 1);
         assert.equal(await switches.nth(6).getAttribute('aria-pressed'), 'true');
+        const picked = await selected.locator('.tag-switch-name').textContent();
+        const name = bar.locator('.rail-tag-name');
+        assert.equal(await name.textContent(), picked);
+        assert.equal(await name.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        const status = rail.locator('.rail-top-controls > [role=status]');
+        const spoken = `Tagged “${picked}”, 1 here`;
+        assert.equal(await status.textContent(), spoken);
+        assert.ok((await status.ariaSnapshot()).includes(spoken));
         await page.screenshot({ path: join(output, label + '-tag-switches.png'), animations: 'disabled' });
         await page.keyboard.press('Escape');
         await bar.waitFor({ state: 'hidden' });

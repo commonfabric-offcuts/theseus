@@ -280,12 +280,14 @@ export class ThingsRail {
     this.tagClear = element(doc, 'button', { type: 'button', className: 'quiet rail-tag-clear', textContent: '✕' });
     this.tagClear.setAttribute('aria-label', 'Clear tag');
     this.tagClear.onclick = () => this.clearPickedTag();
-    const tagStatus = element(doc, 'span', { className: 'rail-tag-status' },
+    const tagLabel = element(doc, 'span', { className: 'rail-tag-status' },
       tagMark(doc, { 'aria-hidden': 'true' }), this.tagName, this.tagCount);
-    tagStatus.setAttribute('role', 'status');
-    tagStatus.setAttribute('aria-atomic', 'true');
-    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true }, tagStatus, this.tagClear);
-    const controls = element(doc, 'div', { className: 'rail-top-controls' }, this.tagBar, this.selectionBar);
+    tagLabel.setAttribute('aria-hidden', 'true');
+    this.tagStatus = element(doc, 'span', { className: 'sr-only' });
+    this.tagStatus.setAttribute('role', 'status');
+    this.tagStatus.setAttribute('aria-atomic', 'true');
+    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true }, tagLabel, this.tagClear);
+    const controls = element(doc, 'div', { className: 'rail-top-controls' }, this.tagStatus, this.tagBar, this.selectionBar);
     controls.dataset.selectionOccluder = 'top';
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
@@ -675,9 +677,15 @@ export class ThingsRail {
   tagChanged() {
     const tag = this.handles?.readable?.() === false ? null : this.handles?.pickedTag?.();
     this.tagBar.hidden = !tag;
-    if (!tag) return;
-    this.tagName.textContent = `Tagged “${tag.name}”`;
-    this.tagCount.textContent = `${tag.count_more ? '100+' : tag.count} here`;
+    if (!tag) {
+      this.tagStatus.textContent = '';
+      return;
+    }
+    const count = `${tag.count_more ? '100+' : tag.count} here`;
+    const status = `Tagged “${tag.name}”, ${count}`;
+    this.tagName.textContent = tag.name;
+    this.tagCount.textContent = count;
+    if (this.tagStatus.textContent !== status) this.tagStatus.textContent = status;
   }
   changed() { this.stale = true; if (this.shows() && this.doc.visibilityState === 'visible') this.reload(); }
   // The page has read its topic again, or can no longer read it. A topic it
