@@ -117,6 +117,7 @@ for (const pages of [false, true]) {
     const f = fixture();
     f.subject.pageStars = pages;
     f.subject.outline.starsPaused = true;
+    f.subject.outline.starMove = 0;
     const parent = { dataset: { topicId: 't' }, getClientRects: () => [{}] };
     Object.assign(f.state, { parent, loaded: true, visible: true, inViewport: true, next: 9, extent: 9 });
     f.subject.states = new Map([['t', f.state]]);
@@ -148,6 +149,30 @@ for (const pages of [false, true]) {
     f.subject.reveal(f.state);
     await f.state.busy;
     assert.deepEqual(f.calls, [{ name: view, args: { topic_id: 't', limit: 50, cursor: 9 }, lane: 'foreground' }]);
+  });
+  test(`${view} keeps a waiting press when the current run lands on its own card`, async () => {
+    const f = retained();
+    let landing = true;
+    f.subject.outline.handles.navigationCurrent = () => () => landing;
+    await f.subject.load(f.state, true);
+    f.subject.outline.starsPaused = false;
+    f.queue.push(f.page([]));
+    f.subject.reveal(f.state);
+    landing = false;
+    await f.state.busy;
+    assert.equal(f.calls[0].args.cursor, 9);
+  });
+  test(`${view} drops a press from before the handles if a new move wins before dispatch`, async () => {
+    const f = retained(), { handles } = f.subject.outline;
+    f.subject.outline.sender = { bootstrap: handles.bootstrap };
+    f.subject.outline.handles = null;
+    await f.subject.load(f.state, true);
+    f.subject.outline.handles = handles;
+    f.subject.outline.starsPaused = false;
+    f.subject.reveal(f.state);
+    f.subject.outline.starMove++;
+    await f.state.busy;
+    assert.deepEqual(f.calls, []);
   });
   for (const changed of ['another run', 'queued switch', 'authority', 'access', 'cursor', 'parent']) {
     test(`${view} retires a waiting More press on ${changed}`, async () => {

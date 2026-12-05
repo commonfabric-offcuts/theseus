@@ -248,15 +248,15 @@ export class OutlineDossiers {
     const bootstrap = handles?.bootstrap ?? this.outline.sender?.bootstrap;
     if (!bootstrap || state.pendingMore || !Number.isSafeInteger(state.next)) return;
     const { id, next: cursor } = state, epoch = this.epoch;
-    const binding = JSON.stringify(bindingOf(bootstrap)), navigation = handles?.navigationCurrent?.();
+    const binding = JSON.stringify(bindingOf(bootstrap)), move = this.outline.starMove;
     const current = () => {
       const active = this.outline.handles;
-      return active && this.epoch === epoch && (!handles || active === handles) &&
+      return active && this.epoch === epoch && move === this.outline.starMove && (!handles || active === handles) &&
         binding === JSON.stringify(bindingOf(active.bootstrap)) && this.states.get(id) === state &&
         state.visible !== false && state.box.isConnected !== false && state.parent?.isConnected !== false &&
         state.parent?.dataset?.topicId === id && state.parent?.getClientRects?.().length !== 0 &&
         !state.parent?.closest?.('[inert]') && this.outline.doc?.visibilityState !== 'hidden' &&
-        active.topicReadAllowed?.() !== false && active.starContinuationCurrent?.() !== false && navigation?.() !== false;
+        active.topicReadAllowed?.() !== false && active.starContinuationCurrent?.() !== false;
     };
     if (!handles || current()) state.pendingMore = { cursor, current };
   }
@@ -344,6 +344,10 @@ export class OutlineDossiers {
         // slot; an old request must never release a newer run's read.
         if (state.busy === reading) {
           state.busy = null; state.box.setAttribute('aria-busy','false');
+          if (more && !accepted && !current() && owned()) {
+            state.stale = true;
+            state.again = false;
+          }
           if (mine() && state.stale && state.visible && state.inViewport) queueMicrotask(() => this.reveal(state));
         }
       }

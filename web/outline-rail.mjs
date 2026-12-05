@@ -188,6 +188,7 @@ export class OutlineRail {
     this.phoneMedia.addEventListener?.('change', () => this.paint());
     this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
     this.menus = new OutlineMenus(this);
+    this.starMove = 0;
     this.starPages = new OutlineStarPages(this);
     this.dossiers = new OutlineDossiers(this);
     this.notebookStars = new OutlineDossiers(this,{pages:true});
@@ -873,7 +874,11 @@ export class OutlineRail {
   // A move begins (in-place-navigation.mjs): one begun from elsewhere than the
   // outline (from: what a press was on, the focus for a key, null for back and
   // forward) leaves the row chosen there no longer the person's last choice.
-  leaving(from) { this.badgeChoice++; if (!this.host.contains(from)) this.tree.away(); }
+  leaving(from) {
+    this.starMove++;
+    this.badgeChoice++;
+    if (!this.host.contains(from)) this.tree.away();
+  }
   // The outline's own topic lists for an outcome (TopicRail, as the side rail
   // drew them), made the first time they are wanted.
   ownRail(outcome) {
