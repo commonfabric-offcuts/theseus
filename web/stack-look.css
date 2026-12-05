@@ -568,7 +568,7 @@
   content:'›'; display:inline-block; margin-inline-end:.3em; color:var(--muted);
 }
 .cover-evidence-toggle[aria-expanded=true]::before { transform:rotate(90deg); }
-.cover-evidence-toggle:hover { text-decoration:underline; }
+@media(hover:hover) { .cover-evidence-toggle:hover { text-decoration:underline; } }
 .cover-evidence-toggle:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .cover-evidence-row td { padding:.45rem .7rem; background:color-mix(in srgb,var(--ink) 7%,transparent); white-space:normal; }
 .cover-evidence-row[hidden] { display:none; }
