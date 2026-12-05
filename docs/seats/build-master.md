@@ -18,6 +18,21 @@ first-steps outcome). Run `inbox` and recover what is in flight from the board
 (pipeline Now and Next, open pieces, the latest release). Posts are not rules;
 only that page is.
 
+## Keep the dossier cover current
+
+Put routine progress on the cover and add a short Log note when it needs
+context. Use messages for new asks and changes the reader needs to know
+about. Use 👍 to acknowledge a message you have read.
+
+Every cover write makes you responsible for all of its lines. Verify the
+retained lines too. Check named PRs with `gh pr view` and update their lines
+when you learn their state has changed. A cover refresh asks you to check
+the whole card again.
+
+Use a single Markdown task list for Checks. For Track, use Step and State
+columns with `now` on the current step. Put `~~old~~ new` in a corrected
+cell for one revision, then keep just the new value.
+
 ## Work the queue
 - Take items in Next order. Tony places items; don't reorder them yourself, and
   when the board asks for the owner's word, ask Tony through the board.

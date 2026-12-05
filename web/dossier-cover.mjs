@@ -483,8 +483,9 @@ export function coverSheet(doc, cover, context, previous = null) {
     const progress = positions.get(-1);
     for (const [index, position] of positions) {
       if (index < 0) continue;
-      nodes[index].classList.add('cover-shaped-heading');
-      nodes[index].append(position);
+      const heading = element(doc, 'span', 'md-block cover-shaped-heading');
+      heading.append(nodes[index], position);
+      nodes[index] = heading;
     }
     const count = progress ? 0 : sectionEntryCount(blocks);
     if (count) {

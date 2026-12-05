@@ -10,9 +10,10 @@ const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',n
 const cover={owner:'owner-1006',root_id:'message-1006',revision:1,waiting:[],stands:''};
 const raw='Preface\n\n# Today\n\n- **Built** one\n- [Result](https://example.test/result)\n\n### Detail\n\nKeep `bytes`\n\n## Next\n\nNext words\n\n# Parked\n\nParked words';
 function fixture(storage=new Map()) {
-  const doc=miniDocument(),create=doc.createElement;
+  const doc=miniDocument(),create=doc.createElement,createText=doc.createTextNode;
   doc.createElement=tag=>{const n=create(tag);n.style={setProperty(){}};
     Object.defineProperties(n,{childNodes:{get:()=>n.children},parentNode:{get:()=>n.parent}});return n;};
+  doc.createTextNode=text=>{const n=createText(text);Object.defineProperty(n,'parentNode',{get:()=>n.parent});return n;};
   const host=doc.byId('host');doc.querySelectorAll=s=>host.querySelectorAll(s);
   doc.defaultView={crypto:webcrypto,localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},addEventListener(){}};
   const paint=(stands=raw,ctx=context,input={})=>{const sheet=coverSheet(doc,{...cover,stands,...input},ctx);host.append(sheet);return sheet;};
@@ -142,6 +143,13 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
             text: box.querySelector('.cover-slot-detail').text,
           }));
           assert.deepEqual(boxes, example.shape.boxes);
+          const rowBounds = rows => rows.map(row => {
+            const cells = row.querySelectorAll('.md-cell');
+            const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
+            return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
+          });
+          const originalRows = reference.at(-1).querySelector('tbody').children;
+          assert.deepEqual(rowBounds(strip.children.slice(0, -1)), rowBounds(originalRows));
           assert.equal(strip.children.at(-1).querySelector('.cover-words').text, example.shape.last_box);
           assert.equal(sheet.querySelector('.cover-structured-section').open, true);
         }
@@ -193,4 +201,22 @@ test('the strip refreshes its final wait box and leaves waits on other readers o
   coverSheet(doc, { ...cover, sections, waiting: [other] }, context, sheet);
   assert.equal(waitWords(), undefined);
   assert.equal(sheet.querySelectorAll(':scope > .cover-wait').length, 1);
+});
+
+test('a named-field progress badge preserves the complete authored heading quote', () => {
+  const { doc, paint } = fixture();
+  const samples = [
+    ['## Readiness ###', '- [x] Draft written\n- [ ] Tests pending'],
+    ['## Release path ###', '| Step | State |\n| --- | --- |\n| Draft | done |\n| Review | now |'],
+  ];
+  for (const [heading, body] of samples) {
+    const text = heading + '\n\n' + body;
+    const sheet = paint('', context, { sections: [{ key: 'what', text }] });
+    const row = sheet.querySelector('.cover-shaped-heading');
+    const authored = row.querySelector('.md-heading');
+    assert.ok(row.querySelector(':scope > .cover-shape-progress'));
+    const last = authored.childNodes.at(-1);
+    assert.equal(sourcePosition(authored, authored.childNodes.length, true), heading.length);
+    assert.equal(sourcePosition(last, last.data.length, true), heading.length);
+  }
 });

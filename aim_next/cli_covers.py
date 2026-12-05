@@ -207,8 +207,14 @@ class CoverVerbs:
         expected = found["cover_revision"] if self.options.expected is None else self.options.expected
         result = self.command("stack.cover", {"message_id": found["root_id"]}, args, {"cover_revision": expected})
         self.out.plain("%s the cover of the dossier of %s" % ("wrote" if result["changed"] else "no change to", result["message_id"]))
-        for line in cover_lines(result["message_id"], result["cover_revision"], result["cover"], found["owner"]):
+        cover = result["cover"]
+        for line in cover_lines(result["message_id"], result["cover_revision"], cover, found["owner"]):
             self.out.plain(line)
         if not self.out.as_json:
-            for line in cover_echo(result["cover"]):
+            for line in cover_echo(cover):
                 self.out.plain(line)
+            supplied = args.get("sections", {})
+            untouched = [section["key"].title() for section in (cover or {}).get("sections", ())
+                         if section["key"] not in supplied]
+            if untouched:
+                self.out.plain("  untouched sections: " + ", ".join(untouched))

@@ -1,5 +1,5 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
-import { parseBlocks, formatNodes, inlineNodes, replaceListMarker } from './message-format.mjs';
+import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, replaceListMarker } from './message-format.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -96,7 +96,7 @@ function drawTrack(doc, node, block) {
   list.setAttribute('role', 'list');
   const rows = node.querySelector('tbody').children;
   for (const [index, row] of Array.from(rows).entries()) {
-    const item = doc.createElement('li');
+    const item = inheritSourceSpan(doc.createElement('li'), row);
     item.className = 'cover-track-step';
     if (block.rows[index].cells[state]?.text.trim() === 'done') item.dataset.state = 'done';
     if (index === current) item.setAttribute('aria-current', 'step');
@@ -119,7 +119,7 @@ function drawSlotStrip(doc, node, block) {
   strip.setAttribute('role', 'list');
   const rows = node.querySelector('tbody').children;
   for (const [index, row] of Array.from(rows).entries()) {
-    const box = doc.createElement('li');
+    const box = inheritSourceSpan(doc.createElement('li'), row);
     box.className = 'cover-slot-box';
     const slot = row.children[0]?.querySelector('.md-cell');
     if (slot) {
@@ -133,7 +133,10 @@ function drawSlotStrip(doc, node, block) {
       if (detail.children.length) detail.append(' · ');
       detail.append(row.children[column].querySelector('.md-cell'));
     }
-    if (detail.children.length) box.append(detail);
+    if (detail.children.length) {
+      inheritSourceSpan(detail, detail.children[0], detail.children[detail.children.length - 1]);
+      box.append(detail);
+    }
     strip.append(box);
   }
   return strip;
