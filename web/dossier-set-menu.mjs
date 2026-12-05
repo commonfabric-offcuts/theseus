@@ -375,13 +375,12 @@ export class DossierSetMenu {
 
   changeDossiers(session, items, key) {
     const archive = key === 'aside';
-    if (archive) session.keptRoots = new Set(items.filter(item => item.starred).map(item => item.message_id));
     return this.batch(session, archive ? 'stack.aside' : 'stack.trash',
       archive ? { clear_new: true } : { trashed: true },
       items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
   }
 
-  batch(session, act, options, targets, key, keptRoots = session.keptRoots ?? new Set()) {
+  batch(session, act, options, targets, key, keptRoots = new Set()) {
     const { handles } = session, limit = this.selection.limit;
     if (!session.current() || !targets.length || targets.length > limit) return;
     const unstarKept = act === 'message.star' && options.starred === false && keptRoots.size > 0;
@@ -611,10 +610,10 @@ export class DossierSetMenu {
         if (!this.current(handles) || this.showing !== operation || this.pending.has(scope)) return receipt.result;
         moved = changes.filter(({ message_id, acts }) => {
           const position = positions?.get(message_id);
-          const wasKept = operation.keptRoots?.has(message_id);
-          if (action === 'unstar-kept') return wasKept && (!position || position.below && !position.trashed && !position.starred.length);
-          if (!position) return !wasKept;
-          return position.aside_revision === acts?.[0]?.after_revision && position.below && !position.trashed && !position.starred.length;
+          if (position?.below !== true || position.trashed || position.starred.length) return false;
+          if (action === 'unstar-kept') return operation.keptRoots.has(message_id);
+          const revision = acts?.[0]?.after_revision;
+          return Number.isSafeInteger(revision) && position.aside_revision === revision;
         }).length;
       }
       this.remember(handles, request.operation_id, count,
