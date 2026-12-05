@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet } from '../web/dossier-cover.mjs';
-import { formatNodes, sourcePosition } from '../web/message-format.mjs';
+import { formatNodes, parseBlocks, sourcePosition } from '../web/message-format.mjs';
 
 const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',nameOf:x=>x};
 const cover={owner:'owner-1006',root_id:'message-1006',revision:1,waiting:[],stands:''};
@@ -74,3 +75,62 @@ test('1006 a cover with no headings remains exactly963, and complete HTML fences
   const html=paint('# Literal\n```html\n<button>Run</button>\n```');
   assert.equal(sections(html).length,0);assert.equal(html.querySelector('iframe').getAttribute('sandbox'),'allow-scripts');
 });
+
+// Check the expected values against the parser input available to each painter.
+function assertShapeSource(shape, parsed, expected, openWait) {
+  const [first, body = first] = parsed;
+  if (expected.heading) {
+    assert.equal(first.words.text, expected.heading + (shape === 'bars' ? ' {bars}' : ''));
+  }
+  if (shape === 'checks') {
+    assert.ok(body.items.every(item => item.task));
+    assert.equal(`${body.items.filter(item => item.task === 'done').length} of ${body.items.length}`, expected.progress);
+    return;
+  }
+
+  const rows = body.rows.map(row => row.cells.map(cell => cell.text));
+  if (shape === 'track') {
+    const headers = body.head.cells.map(cell => cell.text);
+    const step = headers.indexOf('Step'), state = headers.indexOf('State');
+    assert.ok(step >= 0 && state >= 0);
+    assert.deepEqual(rows.filter(row => row[state] === 'now').map(row => row[step]), [expected.current]);
+  } else if (shape === 'strip') {
+    assert.equal(body.head.cells[0].text, 'Slot');
+    assert.deepEqual(rows.map(([slot, ...cells]) => ({ slot, text: cells.join(' · ') })), expected.boxes);
+    assert.equal(openWait.text, expected.last_box);
+    assert.equal(expected.echo, 'when: strip, ' + rows.map(([slot]) => slot).join(' · '));
+  } else {
+    assert.equal(body.head.cells.length, 2);
+    assert.equal(rows.length, expected.count);
+    const bar = ([label, number]) => ({ label, number: Number(number) });
+    assert.deepEqual(bar(rows[0]), expected.first);
+    assert.deepEqual(bar(rows.at(-1)), expected.last);
+    assert.equal(expected.echo, `${expected.heading.toLowerCase()}: bars, ${rows.length}`);
+  }
+}
+
+// Shape expectations are shared with the CLI. Exercise the current renderer
+// with the same inputs that the shape-specific renderers will use.
+for (const shape of ['checks', 'track', 'strip', 'bars']) {
+  const { cases } = JSON.parse(readFileSync(new URL(`./cover_shapes/${shape}.json`, import.meta.url), 'utf8'));
+  for (const example of cases) {
+    test(`cover shape fixture ${shape}: ${example.name}`, () => {
+      const { doc, paint } = fixture();
+      const { field, blocks, open_wait: openWait } = example;
+      const markdown = example.markdown.join('\n');
+      const waiting = openWait ? [{ actor_id: context.viewer, ...openWait }] : [];
+      const parsed = parseBlocks(markdown);
+      assert.deepEqual(parsed.map(block => block.kind), blocks);
+      if (example.shape) assertShapeSource(shape, parsed, example.shape, openWait);
+
+      const sheet = field === 'stands'
+        ? paint(markdown, context, { waiting })
+        : paint('', context, { waiting, sections: [{ key: field, text: markdown }] });
+      const rendered = field === 'stands'
+        ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
+        : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
+      assert.deepEqual(rendered.map(tree), formatNodes(markdown, { doc }).map(tree));
+      if (openWait) assert.equal(sheet.querySelector('.cover-wait').querySelector('.cover-words').text, openWait.text);
+    });
+  }
+}

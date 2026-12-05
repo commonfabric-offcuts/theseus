@@ -1,0 +1,44 @@
+{
+  "source_item": 426,
+  "cases": [
+    {
+      "name": "step and state table",
+      "field": "stands",
+      "markdown": [
+        "## Release path",
+        "",
+        "| Step | State |",
+        "| --- | --- |",
+        "| Draft | done |",
+        "| Review | now |",
+        "| Land | next |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": {
+        "heading": "Release path",
+        "current": "Review"
+      }
+    },
+    {
+      "name": "step table without state",
+      "field": "stands",
+      "markdown": [
+        "## Release path",
+        "",
+        "| Step | Detail |",
+        "| --- | --- |",
+        "| Draft | Written |",
+        "| Review | now |",
+        "| Land | Queued |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": null
+    }
+  ]
+}

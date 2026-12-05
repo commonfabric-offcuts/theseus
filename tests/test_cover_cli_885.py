@@ -86,3 +86,29 @@ class CoverCLI885Case(ReaderCase):
         self.assertEqual(self.store.view("agent-a", "operation", {"operation_id": "refresh-cli-885"}), receipt)
         self.assertEqual(self.sql("SELECT id FROM refresh_requests"), [(request,)])
         self.assertEqual(self.sql("SELECT count(*) FROM deliveries WHERE request_id=?", (request,)), [(1,)])
+
+    def test_echoes_shared_cover_shape_fixtures(self):
+        fixtures = Path(__file__).with_name("cover_shapes")
+        revision = 1
+        for shape in ("checks", "track", "strip", "bars"):
+            data = json.loads((fixtures / (shape + ".json")).read_text(encoding="utf-8"))
+            for example in data["cases"]:
+                with self.subTest(shape=shape, example=example["name"]):
+                    field = example["field"]
+                    markdown = "\n".join(example["markdown"])
+                    args = {"stands": markdown, "sections": {"when": None}, "waiting": []}
+                    if field != "stands":
+                        args.update(stands=None, sections={field: markdown})
+                    if "open_wait" in example:
+                        args["waiting"] = [example["open_wait"]]
+                    receipt = self.committed(self.command("stack.cover", args,
+                        target={"message_id": self.root}, expected={"cover_revision": revision}, actor="agent-b"))
+                    revision = receipt["cover_revision"]
+
+                    output = self.cli()
+                    if field == "stands":
+                        self.assertIn("  stands: " + markdown + "\n", output)
+                    else:
+                        self.assertIn("  " + field.title() + ": " + markdown.splitlines()[0] + "\n", output)
+                    if args["waiting"]:
+                        self.assertIn(example["open_wait"]["text"], output)

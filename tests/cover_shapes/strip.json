@@ -1,0 +1,47 @@
+{
+  "source_item": 436,
+  "cases": [
+    {
+      "name": "slot table and a wait on the reader",
+      "field": "when",
+      "markdown": [
+        "| Slot | Work | Detail |",
+        "| --- | --- | --- |",
+        "| Now | Review draft | Read the changes |",
+        "| Next | Land | After approval |"
+      ],
+      "blocks": [
+        "table"
+      ],
+      "open_wait": {"text": "Choose a review time.", "default": "Tomorrow at 10"},
+      "shape": {
+        "boxes": [
+          {
+            "slot": "Now",
+            "text": "Review draft · Read the changes"
+          },
+          {
+            "slot": "Next",
+            "text": "Land · After approval"
+          }
+        ],
+        "last_box": "Choose a review time.",
+        "echo": "when: strip, Now · Next"
+      }
+    },
+    {
+      "name": "slot appears after the first column",
+      "field": "when",
+      "markdown": [
+        "| Work | Slot | Detail |",
+        "| --- | --- | --- |",
+        "| Review draft | Now | Read the changes |",
+        "| Land | Next | After approval |"
+      ],
+      "blocks": [
+        "table"
+      ],
+      "shape": null
+    }
+  ]
+}
