@@ -652,6 +652,98 @@ test('863 loss of a batch response retains the exact request and one Undo uses i
   assert.equal(requests[2].target.operation_id, requests[0].operation_id);
 });
 
+test('420 rail Keep uses the confirmed positions after a star changes', async () => {
+  for (const unstarredAfterMenu of [false, true]) {
+    const f = setMenuFixture(), requests = [], remembered = [];
+    f.handles.topic.kind = 'topic';
+    f.handles.rememberDossierUndo = (undo, options) => { remembered.push({ undo, options }); return undo; };
+    const initial = f.ids.map(message_id => ({ message_id, starred: true, through: 10, aside_revision: 0 }));
+    f.handles.view = async (name, args, priority) => {
+      f.calls.push([name, args, priority]);
+      return { ...f.answer, items: name === 'dossier_selection' ? initial :
+        f.ids.map((message_id, index) => ({ message_id, stack_position: {
+          root_id: message_id, aside_revision: index + 1, below: true, trashed: false,
+          starred: unstarredAfterMenu && index === 0 ? [] : [message_id],
+        } })) };
+    };
+    f.handles.api = { command: async request => {
+      requests.push(request);
+      return { instance_id: 'instance', operation_id: request.operation_id, kind: request.kind, status: 'committed',
+        recorded: true, result: { changed: true, changes: f.ids.map((message_id, index) => ({
+          message_id, acts: [{ after_revision: index + 1 }],
+        })) } };
+    } };
+    await f.setMenu.open(f.row, null);
+    const [{ session }] = f.shown;
+    await f.setMenu.changeDossiers(session, initial, 'aside');
+    assert.equal(remembered.length, 1, 'quiet Keep still has keyboard Undo');
+    assert.deepEqual(f.calls, [
+      ['dossier_selection', { topic_id: 't-topic', message_ids: f.ids }, 'foreground'],
+      ['stack_positions', { topic_id: 't-topic', message_ids: f.ids }, 'foreground'],
+    ]);
+    if (unstarredAfterMenu) {
+      assert.equal(f.notices.at(-1).words, 'Archived 1 dossier');
+      await f.notices.at(-1).button.act();
+      assert.equal(requests[1].target.operation_id, requests[0].operation_id);
+    } else assert.deepEqual(f.notices, []);
+  }
+});
+
+for (const confirmation of ['refused', 'removed', 'later placement']) {
+  test(`420 rail Archive uses the batch placement when confirmation is ${confirmation}`, async () => {
+    const f = setMenuFixture(1), commands = [];
+    const feed = Object.assign(Object.create(StackFeed.prototype), { undos: [], say() {} });
+    const [message_id] = f.ids;
+    const initial = { message_id, through: 10, starred: false, aside_revision: 0 };
+    let starred = false;
+    f.row.querySelector = () => null;
+    f.handles.topic.kind = 'topic';
+    f.handles.rememberDossierUndo = (...args) => feed.remember(...args);
+    f.handles.view = async (name, args, priority) => {
+      f.calls.push([name, args, priority]);
+      if (name === 'dossier_selection') return { ...f.answer, items: [initial] };
+      if (confirmation === 'refused') throw new Error('Placement read refused');
+      return { ...f.answer, items: [{ message_id, stack_position: {
+        root_id: message_id, aside_revision: confirmation === 'later placement' ? 2 : 1,
+        below: true, trashed: false, starred: starred ? [message_id] : [],
+      } }] };
+    };
+    f.handles.api = { command: async request => {
+      commands.push(request);
+      const committed = { instance_id: 'instance', operation_id: request.operation_id, kind: request.kind,
+        recorded: true, status: 'committed' };
+      if (request.kind === 'stack.batch_undo') return { ...committed, result: { changed: true } };
+      assert.equal(request.args.targets[0].revision, 0, 'Archive fences placement independently of the star');
+      assert.equal(starred, confirmation === 'refused');
+      return { ...committed, result: { changed: true, changes: [{ message_id, acts: [{ after_revision: 1 }] }] } };
+    } };
+
+    await f.setMenu.open(f.row, null);
+    const [{ session, state }] = f.shown;
+    assert.equal(state.items[0].starred, false);
+    // A star in another tab leaves the open menu's selection unchanged.
+    starred = confirmation === 'refused';
+    await f.setMenu.changeDossiers(session, state.items, 'aside');
+
+    assert.deepEqual(f.calls, [
+      ['dossier_selection', { topic_id: 't-topic', message_ids: [message_id] }, 'foreground'],
+      ['stack_positions', { topic_id: 't-topic', message_ids: [message_id] }, 'foreground'],
+    ]);
+    if (confirmation === 'removed') {
+      assert.equal(f.notices.length, 1);
+      assert.equal(f.notices[0].words, 'Archived 1 dossier');
+      assert.equal(f.notices[0].button.label, 'Undo');
+      assert.equal(f.notices[0].button.act(), true);
+    } else {
+      assert.deepEqual(f.notices, [], 'an unconfirmed removal stays quiet');
+      assert.equal(feed.undoRailDossier(() => {}), true, 'the committed batch still has keyboard Undo');
+    }
+    assert.equal(commands.length, 2);
+    assert.equal(commands[1].kind, 'stack.batch_undo');
+    assert.equal(commands[1].target.operation_id, commands[0].operation_id);
+  });
+}
+
 for (const key of ['aside', 'trash']) test(`328 a late rail ${key} receipt keeps the earlier Undo slot`, async () => {
   const f = setMenuFixture(), requests = [], seen = deferred(), answer = deferred();
   const feed = Object.assign(Object.create(StackFeed.prototype), { undos: [], say() {} });
