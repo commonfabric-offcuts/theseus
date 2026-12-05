@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', mode, widthOnly] = process.argv.slice(2);
@@ -34,7 +34,7 @@ try {
       join: true, body: 'An ordinary dossier.', read: true, divergence_reason: 'Independent fixture dossier.' });
     await act('stack.name', plain, { name: plainTitle }, agent);
 
-    const page = await browser.newPage({ viewport: { width, height: 860 }, hasTouch: phone, isMobile: phone });
+    const page = await browser.newPage({ viewport: { width, height: 860 }, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(9000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -47,12 +47,19 @@ try {
       const recorded = async receipt => assert.equal((await (await receipt).json()).status, 'committed');
       await page.goto(origin + '/?topic=' + topic_id);
       await page.locator('body[data-ready=true]').waitFor();
+      for (const asset of ['app.mjs', 'archive-shelf.mjs', 'dossier-set-menu.mjs', 'dossier-undo-notice.mjs',
+        'outline-menus.mjs', 'rail-menu-commands.mjs', 'stack-feed.mjs', 'things-rail.mjs', 'rails.css']) {
+        const served = await page.request.get(origin + '/' + asset);
+        assert.ok(served.ok(), asset);
+        assert.deepEqual(await served.body(), await readFile('web/' + asset), asset);
+      }
       const section = page.locator(`#messages .reply-stack[data-stack="${root}"]`);
-      const row = page.locator(`#open-dossiers-popup [data-open-dossier="${root}"]`);
+      const rail = phone ? '#open-dossiers-popup' : '#things';
+      const row = page.locator(`${rail} [data-open-dossier="${root}"][data-kept]`);
       const ordinary = page.locator(`#messages .reply-stack[data-stack="${plain}"]`);
       const ordinaryHead = ordinary.locator('.stack-head').first();
       const open = async () => {
-        if (!await page.locator('#open-dossiers-popup').isVisible()) await page.locator('#open-dossiers-count').click();
+        if (phone && !await page.locator('#open-dossiers-popup').isVisible()) await page.locator('#open-dossiers-count').click();
       };
       const notice = page.locator('.kept-dossier-toast');
       const checkNotice = async (words, image) => {
@@ -76,9 +83,11 @@ try {
 
       const press = target => phone ? target.tap() : target.click();
       const menu = async (row, choice) => {
-        const tool = row.locator('xpath=ancestor::section[contains(@class, "reply-stack")]//button[@data-tool="menu"]').first();
-        if (await tool.isVisible()) await press(tool);
-        else await row.click({ button: 'right' });
+        if (row === ordinaryHead) {
+          const tool = ordinary.locator(':scope > .stack-tools > [data-tool="menu"]');
+          await tool.scrollIntoViewIfNeeded();
+          await tool.evaluate(button => button.click());
+        } else await row.click({ button: 'right' });
         const name = new RegExp('^' + choice + '\\b', 'i');
         await press(page.getByRole('menuitem', { name }).or(page.getByRole('menuitemcheckbox', { name })).last());
       };
@@ -129,13 +138,17 @@ try {
       if (phone) await page.keyboard.press('Escape');
       console.log(`PASS ${engine} ${width}: Trash from kept row twice, restore from Trash shelf, Undo in both directions`);
 
+      const archiveFromFeed = async () => {
+        if (phone) await ordinary.locator('.stack-name').first().press('Meta+ArrowRight');
+        else await menu(ordinaryHead, 'Archive');
+      };
       await ordinary.waitFor();
-      await menu(ordinaryHead, 'Archive');
+      await archiveFromFeed();
       await ordinary.waitFor({ state: 'hidden' });
       await checkNotice(`Archived “${plainTitle}”`, 'feed-archive');
       await undo();
       await ordinary.waitFor();
-      await menu(ordinaryHead, 'Archive');
+      await archiveFromFeed();
       await ordinary.waitFor({ state: 'hidden' });
       await checkNotice(`Archived “${plainTitle}”`, 'feed-archive-again');
 
@@ -164,9 +177,10 @@ try {
       await menu(ordinaryHead, 'Star');
       await recorded(giveStar);
       await notice.waitFor({ state: 'hidden' });
-      const keptAgain = page.locator(`#open-dossiers-popup [data-open-dossier="${plain}"][data-kept]`);
+      const keptAgain = page.locator(`${rail} [data-open-dossier="${plain}"][data-kept]`);
       const keep = receiptFor('stack.aside', plain);
-      await menu(ordinaryHead, 'Keep');
+      if (phone) await ordinary.locator('.stack-name').first().press('Meta+ArrowRight');
+      else await menu(ordinaryHead, 'Keep');
       await recorded(keep);
       await ordinary.waitFor({ state: 'hidden' });
       await open();

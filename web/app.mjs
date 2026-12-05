@@ -4459,9 +4459,10 @@ async function landKeptDossier(projection, row, unread = false) {
   const still = () => samePage() && readingGesture === gesture;
   const result = await keptDossierAct(root, row, 'back');
   if (!result || !samePage()) return;
+  const land = still() && landingSerial === landing && document.activeElement === focus;
+  if (land) roster.close(false);
   showOpenDossierUndo(`Brought back “${projection.title}”`, result.undo, projection.title);
-  if (still() && landingSerial === landing && document.activeElement === focus) {
-    roster.close(false);
+  if (land) {
     const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
     const section = jumped && still() && dossierSection(root);
     if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);

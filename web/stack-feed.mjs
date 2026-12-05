@@ -867,7 +867,7 @@ export class StackFeed {
     }
     const members = [stack.head, ...stack.replies];
     const stillKept = (latest, actsVersion) => {
-      if (latest.at.acts >= actsVersion) return latest.starred?.some(id => id !== item.id);
+      if (latest.at?.acts >= actsVersion) return Boolean(latest.starred?.length);
       const stars = new Set(latest.starred);
       for (const member of members) {
         const settled = this.messages().get(member.id) ?? this.standIns.get(member.id);

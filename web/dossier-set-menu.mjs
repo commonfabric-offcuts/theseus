@@ -248,9 +248,10 @@ export class DossierSetMenu {
     const archiveLabel = kept === 0 ? `Archive ${size}` :
       archived === 0 ? `Keep ${kept} in Open dossiers` : `Archive ${archived}, keep ${kept}`;
     const starred = !state.items.every(item => item.starred);
-    const retained = new Set(ids.filter(id => this.selection.rowFor?.(id)?.hasAttribute('data-kept')));
     const run = (act, options, targets, key) => () => {
-      if (session.current()) this.batch(session, act, options, state.items.map(targets), key, retained);
+      if (!session.current()) return;
+      const retained = starred ? undefined : new Set(ids.filter(id => this.selection?.rowFor?.(id)?.hasAttribute('data-kept')));
+      this.batch(session, act, options, state.items.map(targets), key, retained);
     };
     const items = [{
       key: 'star', label: `${starred ? 'Star' : 'Unstar'} ${size}`, glyph: starred ? 'star' : 'starred',
@@ -374,13 +375,13 @@ export class DossierSetMenu {
 
   changeDossiers(session, items, key) {
     const archive = key === 'aside';
-    const keptRoots = new Set(items.filter(item => item.starred).map(item => item.message_id));
+    if (archive) session.keptRoots = new Set(items.filter(item => item.starred).map(item => item.message_id));
     return this.batch(session, archive ? 'stack.aside' : 'stack.trash',
       archive ? { clear_new: true } : { trashed: true },
-      items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key, keptRoots);
+      items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
   }
 
-  batch(session, act, options, targets, key, keptRoots = new Set()) {
+  batch(session, act, options, targets, key, keptRoots = session.keptRoots ?? new Set()) {
     const { handles } = session, limit = this.selection.limit;
     if (!session.current() || !targets.length || targets.length > limit) return;
     const unstarKept = act === 'message.star' && options.starred === false && keptRoots.size > 0;
