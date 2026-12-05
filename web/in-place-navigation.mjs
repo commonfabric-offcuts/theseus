@@ -436,6 +436,9 @@ export class Shell {
     if (this.fileCheckpoint && seq <= this.fileCheckpoint.after_seq) return;
     for (const listener of this.listeners) listener.messageEdited?.(id);
   }
+  notebookTagsChanged() {
+    if (this.handles) for (const listener of this.listeners) listener.notebookTagsChanged?.();
+  }
   // listener: { begin(feed, route), ready(handles), topicChanged(), filesChanged(id), messageEdited(id), leaving(from) }; each hears
   // every run, and leaving(from) every move in place as it begins, from what began it (null for back and forward).
   follow(listener) {
