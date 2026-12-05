@@ -418,13 +418,16 @@ test('cover choices keep the current selection and use the newest Ask once per c
     const [first, third] = sheet.querySelectorAll('.cover-row-choice-group');
     const table = sheet.querySelector('.cover-row-choice-table');
     const send = table.querySelector('.cover-answer');
+    const preview = table.querySelector('.cover-row-choice-preview');
     const event = { stopPropagation() {} };
     assert.equal(send.disabled, true);
+    assert.equal(preview.textContent, '');
     third.children[0].onclick(event);
     first.children[2].onclick(event);
     first.children[0].onclick(event);
     assert.equal(first.children[2].getAttribute('aria-pressed'), 'false');
     assert.equal(first.children[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(preview.textContent, 'Posts “Move row 1, Keep row 3.” as your reply.');
     const sending = send.onclick(event);
     await send.onclick(event);
     assert.equal(calls.length, 1);
@@ -439,6 +442,7 @@ test('cover choices keep the current selection and use the newest Ask once per c
     assert.equal(first.children[0].disabled, false);
     assert.equal(first.children[0].getAttribute('aria-pressed'), 'false');
     assert.equal(send.disabled, true);
+    assert.equal(preview.textContent, '');
   } finally {
     configureCoverActions(null);
   }

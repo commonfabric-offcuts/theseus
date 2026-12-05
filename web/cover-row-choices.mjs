@@ -46,10 +46,11 @@ export function prepareCoverRowChoices(doc, wrapper, block) {
     group.setAttribute('aria-label', `Row ${index + 1}`);
     group.hidden = true;
     const buttons = labels.map(label => {
-      const button = element(doc, 'button', 'ask-choice-chip cover-row-choice');
+      const button = element(doc, 'button', 'cover-row-choice');
       button.type = 'button';
       button.textContent = label;
       button.setAttribute('aria-pressed', 'false');
+      button.toggleAttribute('data-destructive', label.toLowerCase() === 'delete');
       group.append(button);
       return { button, label };
     });
@@ -58,16 +59,17 @@ export function prepareCoverRowChoices(doc, wrapper, block) {
   }
   if (!rows.length) return;
   const actions = markSourceDecoration(element(doc, 'span', 'cover-row-choice-actions'));
-  const send = element(doc, 'button', 'cover-answer');
+  const send = element(doc, 'button', 'cover-answer cover-row-choice-send');
   send.type = 'button';
   send.textContent = 'Send choices';
+  const preview = element(doc, 'span', 'cover-row-choice-preview');
   const status = element(doc, 'span', 'cover-row-choice-status');
   status.setAttribute('role', 'status');
   actions.hidden = true;
-  actions.append(send, status);
+  actions.append(send, preview, status);
   wrapper.classList.add('cover-row-choice-table');
   wrapper.append(actions);
-  tables.set(wrapper, { rows, actions, send, status, picks: new Map(), ask: null, busy: false });
+  tables.set(wrapper, { rows, actions, send, preview, status, picks: new Map(), ask: null, busy: false });
 }
 
 export function refreshCoverRowChoices(sheet, scope, sendReply) {
@@ -75,13 +77,14 @@ export function refreshCoverRowChoices(sheet, scope, sendReply) {
   for (const node of sheet.querySelectorAll('.cover-row-choice-table')) {
     const table = tables.get(node);
     if (!table) continue;
-    const { rows, actions, send, status, picks } = table;
+    const { rows, actions, send, preview, status, picks } = table;
     if (table.ask !== key) { table.ask = key; picks.clear(); status.textContent = ''; }
     const enabled = Boolean(key && sendReply);
     const paint = () => {
       const active = enabled && table.ask === key;
       actions.hidden = !active;
       send.disabled = !active || table.busy || !picks.size;
+      preview.textContent = active && picks.size ? `Posts “${coverRowChoiceText(picks)}” as your reply.` : '';
       for (const { number, words, group, buttons } of rows) {
         words.hidden = active;
         group.hidden = !active;
