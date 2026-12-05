@@ -140,6 +140,44 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         self.assertTrue(written["result"]["changed"])
         self.assertEqual(written["result"]["cover"]["sections"], [{"key": "what", "text": text}])
 
+    def test_heading_warnings_describe_the_saved_stands_without_changing_it(self):
+        root = self.post("Check the cover heading")
+        long_warning = ("Keep it to one sentence under 140; the page bolds only the first. "
+                        "Put the rest in --what, --how or --log")
+        short_warning = "Say where it stands in a sentence"
+        at_limit = "The cover is " + "é" * 127
+        for stands, expected in (
+            ("The route is ready.", []),
+            (at_limit, []),
+            (at_limit + "é", [long_warning]),
+            ("**The route is ready.**\nThe map still needs review.", [long_warning]),
+            ("The report says “The route is ready.” The map still needs review.", [long_warning]),
+            ("Read [the finished map](https://example.test/a.long.path).", []),
+            ("Nearly ready.", [short_warning]),
+            ("", [short_warning]),
+        ):
+            with self.subTest(stands=stands):
+                output = self.write(root, "--stands", stands, "--now", "Review the words")
+                warnings = [line.removeprefix("  warning: ") for line in output.splitlines()
+                            if line.startswith("  warning: ")]
+                self.assertEqual(warnings, expected)
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                self.assertEqual(cover["stands"], stands or None)
+
+        self.write(root, "--stands", "Ready")
+        self.assertNotIn(short_warning, self.write(root, "--next", "Review the map"))
+
+    def test_clearing_the_only_heading_warns_when_the_cover_disappears(self):
+        root = self.post("Check a cover with only a heading")
+        self.write(root, "--stands", "The route is ready.")
+        output = self.write(root, "--stands", "")
+        self.assertIn("wrote the cover", output)
+        self.assertIn("no cover on the dossier", output)
+        self.assertIn("warning: Say where it stands in a sentence", output)
+        saved = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertIsNone(saved["cover"])
+        self.assertEqual(saved["nature"], "Tracking")
+
     def test_legacy_cover_without_a_kind_still_reads_and_warns(self):
         root = self.post("Old release notes")
         self.write(root, "--stands", "Check the proof.")
