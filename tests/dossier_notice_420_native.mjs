@@ -178,6 +178,8 @@ try {
         await bringBack();
         await recorded(restore);
         await ordinary.waitFor();
+        // The committed restore clears the earlier Archive notice after its position refresh.
+        await notice.getByRole('status', { name: /^Archived / }).waitFor({ state: 'hidden' });
         await quiet('Bringing an archived dossier back stays quiet');
         if (attempt === 1) {
           await undoRestore(plain);
