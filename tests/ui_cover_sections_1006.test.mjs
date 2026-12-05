@@ -142,9 +142,10 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         assert.equal(sheet.querySelector('.cover-shape-progress').text, String(example.shape.count));
         assert.equal(chart.tagName, 'OL');
         assert.equal(sheet.querySelector('.md-heading').text, example.shape.heading);
-        const expected = ({ label, number }) => `${label} · ${number}`;
-        assert.equal(marks[0].querySelector('button').getAttribute('aria-label'), expected(example.shape.first));
-        assert.equal(marks.at(-1).querySelector('button').getAttribute('aria-label'), expected(example.shape.last));
+        const rows = parsed.at(-1).rows;
+        const readout = row => row.cells.map(cell => cell.text.trim()).join(' · ');
+        assert.equal(marks[0].querySelector('button').getAttribute('aria-label'), readout(rows[0]));
+        assert.equal(marks.at(-1).querySelector('button').getAttribute('aria-label'), readout(rows.at(-1)));
         const ends = cells => {
           const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
           return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
