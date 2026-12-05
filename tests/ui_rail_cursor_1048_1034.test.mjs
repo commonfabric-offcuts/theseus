@@ -20,7 +20,8 @@ function revealFixture({ hidden = false, overlap = true, inside = false } = {}) 
   const shelf = node(rail, 'shelf', hidden ? { width: 0, height: 0, top: 0, bottom: 0 } :
     { width: 300, height: 400, top: 600, bottom: 1000, left: overlap ? 0 : 500, right: overlap ? 300 : 800 }, { overflowY: 'auto' });
   const selected = node(inside ? shelf : rail, 'selection', { top: 550, bottom: 620, left: 10, right: 90 });
-  rail.querySelectorAll = selector => { assert.equal(selector, '[data-selection-occluder="bottom"]'); return [shelf]; };
+  rail.querySelectorAll = selector => { assert.equal(selector, '[data-selection-occluder]'); return [shelf]; };
+  shelf.dataset = { selectionOccluder: 'bottom' };
   shelf.contains = el => el === selected && inside;
   return { selected, scrolls };
 }

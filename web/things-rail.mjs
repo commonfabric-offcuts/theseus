@@ -29,7 +29,7 @@ import { pipelineHref } from './pipeline.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { tagFoldRows } from './dossier-tag-folds.mjs';
+import { tagFoldRows, tagPanelRows } from './dossier-tag-folds.mjs';
 import { paintRailTileTags, railTagRowSelector, railTagShortcut, railTileTagNames } from './dossier-tag-picker.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
@@ -37,9 +37,10 @@ import { WorkspaceLinks } from './workspace-links.mjs';
 import { RailFiles } from './rail-files.mjs';
 import { OutlineMenus } from './outline-menus.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
+import { dismissMenuIn } from './message-menu.mjs';
 import { revealSelection } from './reveal.mjs';
 import { nearest } from './arrow-reach.mjs';
-import { glyph } from './glyphs.mjs';
+import { glyph, tagMark } from './glyphs.mjs';
 import { lineText } from './lines.mjs';
 
 // A Notebook page's first words: its body's lines without Markdown marks, joined, after its own title when it opens with
@@ -240,10 +241,15 @@ export class ThingsRail {
     // The sheet closes with Escape, its ✕ and a tap beside it; the shell keeps these across moves.
     listen(doc, 'keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
+      const canFilter = Boolean(this.handles?.pickedTag);
+      if (canFilter && !this.host.contains(event.target) && writing(event.target)) return;
       const pending = this.dossierExtension;
       this.dossierExtension = null;
-      if (this.dossierSetMenu.dismiss(true) || this.dossierSelection.clear()) {
+      if (this.dossierSetMenu.dismiss(true) || (canFilter && dismissMenuIn(this.host)) || this.dossierSelection.clear()) {
         event.preventDefault();
+      } else if (this.shows() && this.handles?.pickedTag?.()) {
+        event.preventDefault();
+        this.clearPickedTag();
       } else if (this.isOpen()) {
         event.preventDefault(); this.close(true);
       } else if (pending) event.preventDefault();
@@ -269,6 +275,18 @@ export class ThingsRail {
       this.closer.focus({ preventScroll: true });
     };
     this.selectionBar = element(doc, 'div', { className: 'things-selection-bar', hidden: true }, this.selectionCount, done);
+    this.tagName = element(doc, 'span', { className: 'rail-tag-name' });
+    this.tagCount = element(doc, 'span', { className: 'rail-tag-count' });
+    this.tagClear = element(doc, 'button', { type: 'button', className: 'quiet rail-tag-clear', textContent: '✕' });
+    this.tagClear.setAttribute('aria-label', 'Clear tag');
+    this.tagClear.onclick = () => this.clearPickedTag();
+    const tagStatus = element(doc, 'span', { className: 'rail-tag-status' },
+      tagMark(doc, { 'aria-hidden': 'true' }), this.tagName, this.tagCount);
+    tagStatus.setAttribute('role', 'status');
+    tagStatus.setAttribute('aria-atomic', 'true');
+    this.tagBar = element(doc, 'div', { className: 'rail-tag-bar', hidden: true }, tagStatus, this.tagClear);
+    const controls = element(doc, 'div', { className: 'rail-top-controls' }, this.tagBar, this.selectionBar);
+    controls.dataset.selectionOccluder = 'top';
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
     for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
@@ -309,7 +327,7 @@ export class ThingsRail {
     this.retry = element(doc, 'button', { type: 'button', className: 'things-read-retry', textContent: 'Try again', hidden: true });
     this.retry.onclick = () => this.reload();
     this.host.replaceChildren(element(doc, 'div', { className: 'things-head' }, this.heading, this.closer),
-      this.selectionBar, holder, this.nothing, this.message, this.retry);
+      controls, holder, this.nothing, this.message, this.retry);
     this.host.hidden = true;
   }
   // A disclosure is its own stop, like the outline's. Its ↑/↓ continue at
@@ -518,7 +536,10 @@ export class ThingsRail {
       }
     }
     const tags = this.host.querySelector('.tag-shelf');
-    if (this.drawnOnce && tags && !tags.hidden) tagFoldRows(tags.querySelector('.tag-folds'), rows);
+    if (this.drawnOnce && tags && !tags.hidden) {
+      tagFoldRows(tags.querySelector('.tag-folds'), rows);
+      tagPanelRows(tags.querySelector('.tag-switches'), rows);
+    }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {
       for (const el of shelf.querySelectorAll('.shelf-dossier')) {
@@ -640,6 +661,23 @@ export class ThingsRail {
     this.stale = true;
     if (this.shows()) this.reload();
   }
+  clearPickedTag() {
+    const key = this.handles?.pickedTag?.()?.key;
+    if (!key) return;
+    this.handles.clearTag?.();
+    const switches = [...this.host.querySelectorAll('.tag-switch')];
+    const control = switches.find(button => button.dataset.tagKey === key) ?? switches[0];
+    if (control) control.focus({ preventScroll: true });
+    else if (this.isOpen()) this.closer.focus({ preventScroll: true });
+    else this.tree.focus();
+  }
+  tagChanged() {
+    const tag = this.handles?.readable?.() === false ? null : this.handles?.pickedTag?.();
+    this.tagBar.hidden = !tag;
+    if (!tag) return;
+    this.tagName.textContent = `Tagged “${tag.name}”`;
+    this.tagCount.textContent = `${tag.count_more ? '100+' : tag.count} here`;
+  }
   changed() { this.stale = true; if (this.shows() && this.doc.visibilityState === 'visible') this.reload(); }
   // The page has read its topic again, or can no longer read it. A topic it
   // can no longer read is hidden at once, as the page hides its messages:
@@ -686,6 +724,7 @@ export class ThingsRail {
   // Nothing of the topic before stays on screen: every section goes,
   // with its words, until this one's read lands.
   clear() {
+    this.tagChanged();
     this.dossierSelection?.clear(true);
     this.dossierSetMenu?.reset();
     this.imageMenus?.reset(); this.imageReturn = null; this.links?.reset(); this.notebookMenus?.reset();

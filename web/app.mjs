@@ -2337,6 +2337,8 @@ function feedOf() {
     landReply: id => run(() => landOnMessage(id, undefined, undefined, false, true)),
     archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
+    tagSwitches: TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
+      ? { choose: chooseRailTag, picked: () => railTag } : null,
     swipedArchive: (title, undo) => showKeptDossierUndo(`Archived “${title}”`, undo, title),
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
@@ -4392,6 +4394,22 @@ function canReadOpenDossiers() {
   return !retired && !topicUnavailable && !authorityReviewPending() && !registry?.disposed;
 }
 
+const TAG_FILTER_SWITCHES = false;
+let railTag = null;
+
+function chooseRailTag(tag) {
+  if (!TAG_FILTER_SWITCHES || !registry || topic?.kind !== 'topic' || !canReadOpenDossiers() || railTag?.key === tag?.key) return;
+  const picks = shell.railTags(bootstrap);
+  if (!picks) return;
+  panes.things?.dossierSetMenu.dismiss(true);
+  panes.things?.dossierSelection.clear();
+  railTag = tag;
+  if (tag) picks.set(topic.id, tag);
+  else picks.delete(topic.id);
+  shell.tagChanged();
+  stackFeed?.shelf?.tags?.paint?.();
+}
+
 async function readOpenDossiers(args, current) {
   const topicId = topic.id;
   const answer = checkedView(await registry.cleanup.list(options =>
@@ -5389,6 +5407,7 @@ async function initialize() {
   const result = opening?.header ?? validate(await api.view('topic', { topic_id: topicId })); topic = result.topic;
   views.topic = topic; views.participants = result.participants;
   if (topic.id !== topicId) throw Error('The topic identity could not be confirmed.');
+  railTag = TAG_FILTER_SWITCHES ? (shell.railTags(bootstrap)?.get(topic.id) ?? null) : null;
   here = { workspaceId: topic.workspace_id, title: topic.workspace_id, view: null, conversation: topic.kind === 'conversation' };
   const dossierPaging = views.dossierPaging = topic.kind === 'topic' ? {
     topicId, cursor: null, replies: new Map(), newest: 0, countAt: -1, gaps: [], gapButtons: new Map(),
@@ -5918,7 +5937,7 @@ async function initialize() {
     hasConversation: () => here?.view !== null || here?.conversation === true,
     owners: { sections: dirty => outcomeScope.load(dirty), conversation: loadConversation, marks: loadMarks,
       unread: loadUnread, read: loadReadState, shown: loadShownPage, wakes: () => wakeLights.load(),
-      tagRows: () => stackFeed?.shelf?.tags?.refreshRows(views.unreadAt),
+      tagRows: () => stackFeed?.shelf?.tags?.refreshRows?.(views.unreadAt),
       participants: seatChanged => {
         if (seatChanged) return refreshSeatPeople();
         participantsPanel?.paint(); return true;
@@ -6095,6 +6114,8 @@ const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+    ...(TAG_FILTER_SWITCHES && bootstrap.actor_kind === 'human' && topic?.kind === 'topic'
+      ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background') => checkedView(await api.view(name, args, { readClass }), bootstrap.instance_id),
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,

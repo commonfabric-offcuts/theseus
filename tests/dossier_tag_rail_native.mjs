@@ -4,13 +4,14 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine = 'chromium'] = process.argv.slice(2);
+const [output, engine = 'chromium', mode = 'folds'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
+assert.ok(['folds', 'switches'].includes(mode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
-const report = { engine, cases: [] };
+const report = { engine, mode, cases: [] };
 let browser;
 
 try {
@@ -71,13 +72,87 @@ try {
       const rail = page.locator('#things');
       const shelf = rail.locator('.archive-shelf');
       const tagsPanel = rail.locator(':scope > .tag-shelf');
+      const activate = target => phone ? target.tap() : target.click();
+      if (mode === 'switches') {
+        // This runs only in a test checkout with the dormant switch enabled.
+        const switches = tagsPanel.locator('.tag-switch');
+        const selected = tagsPanel.locator('.tag-switch[aria-pressed=true]');
+        const bar = rail.locator('.rail-tag-bar');
+        const clear = bar.locator('[aria-label="Clear tag"]');
+        await switches.first().waitFor();
+        assert.equal(await switches.count(), 6);
+        assert.equal(await bar.isHidden(), true);
+        assert.equal(requests.filter(read => read.name !== 'dossier_archive').length, 0);
+        const first = switches.first(), second = switches.nth(1);
+        await activate(first);
+        await bar.waitFor();
+        const count = await first.locator('.tag-switch-count').textContent();
+        assert.equal(await bar.locator('.rail-tag-count').textContent(), count + ' here');
+        assert.equal(await first.getAttribute('aria-pressed'), 'true');
+        if (!phone) {
+          const replica = shelf.locator(`.shelf-dossier[data-id="${archived}"]`);
+          const menu = page.locator('.message-menu-list[role=menu]');
+          const openSelectionMenu = async () => {
+            await replica.click({ modifiers: ['Shift'] });
+            assert.equal(await replica.getAttribute('aria-selected'), 'true');
+            await replica.press('Shift+F10');
+            await menu.waitFor();
+          };
+          await openSelectionMenu();
+          await page.keyboard.press('Escape');
+          await menu.waitFor({ state: 'hidden' });
+          assert.equal(await replica.getAttribute('aria-selected'), 'true');
+          await page.keyboard.press('Escape');
+          assert.equal(await rail.getAttribute('aria-multiselectable'), null);
+          assert.equal(await first.getAttribute('aria-pressed'), 'true');
+          await openSelectionMenu();
+        }
+        await activate(second);
+        assert.equal(await rail.getAttribute('aria-multiselectable'), null);
+        assert.equal(await page.locator('.message-menu-list[role=menu]').isHidden(), true);
+        assert.equal(await first.getAttribute('aria-pressed'), 'false');
+        assert.equal(await second.getAttribute('aria-pressed'), 'true');
+        await activate(second);
+        await bar.waitFor({ state: 'hidden' });
+        await activate(tagsPanel.locator('.tag-switch-more'));
+        await switches.nth(6).waitFor();
+        assert.equal(requests.filter(read => read.name === 'dossier_topic_tags').length, 1);
+        await activate(switches.nth(6));
+        assert.equal(await selected.count(), 1);
+        assert.equal(await switches.nth(6).getAttribute('aria-pressed'), 'true');
+        await page.screenshot({ path: join(output, label + '-tag-switches.png'), animations: 'disabled' });
+        await page.keyboard.press('Escape');
+        await bar.waitFor({ state: 'hidden' });
+        assert.equal(await selected.count(), 0);
+        if (phone) {
+          assert.equal(await page.locator('html').getAttribute('data-things-open'), '');
+          await page.keyboard.press('Escape');
+          await rail.waitFor({ state: 'hidden' });
+          await page.locator('#things-open').tap();
+        }
+        await activate(first);
+        await activate(clear);
+        await bar.waitFor({ state: 'hidden' });
+        await activate(first);
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        if (phone) await page.locator('#things-open').tap();
+        await switches.first().waitFor();
+        assert.equal(await selected.count(), 0);
+        assert.equal(await bar.isHidden(), true);
+        assert.deepEqual(errors, []);
+        report.cases.push({ label, switches: 6, resetOnReload: true });
+        console.log('PASS', label);
+        continue;
+      }
       const folds = tagsPanel.locator(':scope > .tag-folds');
       const garden = folds.locator(':scope > details[data-tag-fold="name:garden"]');
       const gardenSummary = folds.getByText('Garden', { exact: true }).locator('..');
       const moreTags = folds.locator(':scope > details[data-tag-fold=more]');
       const moreSummary = moreTags.locator(':scope > summary');
-      const activate = target => phone ? target.tap() : target.click();
       await gardenSummary.waitFor();
+      assert.equal(await tagsPanel.locator('.tag-switches').count(), 0);
+      assert.equal(await page.locator('#things .rail-tag-bar').isHidden(), true);
       assert.equal(await tagsPanel.getByRole('heading', { name: 'Tags', exact: true }).count(), 1);
       assert.equal(await tagsPanel.locator('.tag-shelf-count').textContent(), '31');
       assert.ok(await tagsPanel.evaluate(panel => panel.nextElementSibling.classList.contains('archive-shelf') &&
