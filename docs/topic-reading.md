@@ -383,6 +383,10 @@ punctuation shows it as written, and before anything else stays.
   scrolls or changes size. A row draws the cells it was written with; a row
   shorter than the widest ends in one empty cell across the rest. An
   excerpt's cut last table row stays as words.
+  A cover can request fragment destinations such as `#evidence` when it
+  parses a table. Each data row then has a `fragmentLinks` list for each
+  cell, with the fragment, label and authored Markdown range. Parsing the
+  table for ordinary message rendering keeps those fragments as written.
 - **Lists.** Items nest by indent, and each keeps its own number or bullet.
   `- [ ]` and `- [x]` show ☐ and ☑, a mark rather than a control, since a card
   is a button; a ticked item's words are quieter.
