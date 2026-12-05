@@ -69,6 +69,13 @@ export class EditorRegistry {
     return session;
   }
 
+  useJournal(journal) {
+    if (this.disposed || this.journal) return false;
+    this.journal = journal;
+    this.cleanup.journal = journal;
+    return true;
+  }
+
   get interactive() { return this.current ?? this.inline; }
   // The presentation in front, holding this registered editor, whether or not
   // an open is under way.
@@ -97,13 +104,14 @@ export class EditorRegistry {
   isClosing(presentation) { return Boolean(presentation && this.closing?.presentation === presentation); }
   isSourceCurrent(presentation) { return Boolean(presentation?.source && this.current?.source === presentation.source && !this.pendingOpen && !this.disposed); }
 
-  async initializeInline(topic, openingState = null) {
+  async initializeInline(topic, openingState = null, timing = null) {
     if (this.disposed || !topic?.id) throw Error('A confirmed topic is required before writing.');
     if (this.inline) {
       if (this.inline.topic.id !== topic.id) throw Error('This composer belongs to another topic.');
       return this.inline;
     }
     if (this.initializingInline) return this.initializingInline;
+    const editorDone = timingCall(timing, 'span', 'initial_editor');
     const initialize = async () => {
       const sourceRef = { kind: 'topic', id: topic.id };
       const state = openingState ?? await foregroundRead(this.cleanup, options => this.api.view('editor_state', { source_ref: sourceRef, topic_id: topic.id, limit: this.pendingPageSize, unsent: true }, options), () => !this.disposed);
@@ -112,15 +120,17 @@ export class EditorRegistry {
       if (this.disposed) return null;
       const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId: topic.id, kind: 'reply' };
       this.setPending(editorKey(context), copy(state.submissions));
-      const reply = await this.register(context, state.draft);
+      const reply = await this.register(context, state.draft, timing ? { timing, editorDone } : null);
       if (this.disposed) return null;
       reply.unavailable = !state.source_available || !state.destination_available;
       this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply',
         destinationAvailable: !reply.unavailable, replyDraftHistory: state.submissions.discarded_reply === true };
-      await this.present(this.inline); this.activity(); return this.inline;
+      editorDone?.();
+      await this.present(this.inline, timing); this.activity(); return this.inline;
     };
     this.initializingInline = initialize();
-    try { return await this.initializingInline; } finally { this.initializingInline = null; }
+    try { return await this.initializingInline; }
+    finally { editorDone?.(); this.initializingInline = null; }
   }
 
   // Each message reply has its own presentation, but its registered writing is
@@ -288,16 +298,17 @@ export class EditorRegistry {
     return page;
   }
 
-  async register(context, remote) {
+  async register(context, remote, opening = null) {
+    if (!this.journal) throw Error('Reply recovery is not ready.');
     const key = editorKey(context);
     if (this.sessions.has(key)) return this.sessions.get(key).editor;
     if (this.registering.has(key)) return this.registering.get(key);
-    const pending = this.createEditor(context, remote);
+    const pending = this.createEditor(context, remote, opening);
     this.registering.set(key, pending);
     try { return await pending; } finally { if (this.registering.get(key) === pending) this.registering.delete(key); }
   }
 
-  async createEditor(context, remote) {
+  async createEditor(context, remote, opening = null) {
     const key = editorKey(context);
     const row = await this.journal.own(key);
     if (row && (row.scope !== JSON.stringify([context.instanceId, context.actor]) || row.editorKey !== key ||
@@ -348,7 +359,9 @@ export class EditorRegistry {
       editor.recoveryServerDraft = copy(remote ?? null);
       session.uploads = new Uploads(session, this);
       session.uploads.importRetained();
-      await this.recoveryCandidates(editor);
+      opening?.editorDone?.();
+      const discoveryDone = timingCall(opening?.timing, 'span', 'recovery_discovery');
+      try { await this.recoveryCandidates(editor); } finally { discoveryDone?.(); }
       // A reply kept on this device that Theseus did not take, from a page
       // that was reloaded or lost its connection, goes on now that it answers.
       this.resumeSession(session);

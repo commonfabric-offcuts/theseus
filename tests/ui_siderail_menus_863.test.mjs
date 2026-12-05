@@ -341,7 +341,8 @@ test('863 incoming command-like acts are rejected; a move handoff opens only the
 
 test('863 actual startup consumes Rename before landing and cannot open it after a cancelled landing or reload', async () => {
   const at = app.indexOf("  const anchored = route.kind === 'topic'"), stop = app.indexOf("  if (route.kind === 'conversation')", at);
-  const arrival = app.lastIndexOf('  if (anchored) {'), end = app.indexOf("  // A Notebook page's link opens the page in the Reader", arrival);
+  const arrival = app.indexOf('    if (anchored && anchoredLand) {'), end = app.indexOf('    if (pageAnchor) run', arrival);
+  assert.ok(arrival > stop && end > arrival);
   for (const lands of [true, false]) {
     const url = new URL('https://fixture.invalid/?topic=t-one&message=m-one&land=only#act=rename'), calls = [], queued = [];
     const win = { location: url, history: { replaceState(_state, _title, href) { url.href = href; calls.push('consume'); } } };
