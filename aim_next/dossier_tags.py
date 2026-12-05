@@ -139,31 +139,50 @@ PLACE_NAMES = {"star": "Starred", "starred": "Starred", "archive": "Archived",
 DOSSIER_LIMIT_WORDS = "A dossier holds up to 20 tags. Remove one to add another."
 OUTCOME_LIMIT_WORDS = "{title} has 1,000 tags in use, the most it holds. Use one of them, or take one you no longer use off its dossiers."
 
-# An applied row has already passed its writer's reachability checks. The
-# resource schema gives outcome-wide links one row per reader and name.
 TOPIC_DOSSIER_ASSIGNMENTS = (
     "FROM target_tags INDEXED BY target_tags_scope WHERE actor_id=:actor AND workspace_id=:workspace "
     "AND name_key={key} AND target_kind='dossier' AND topic_id=:topic AND state!='cleared' AND state='applied'"
 )
-TOPIC_TAG_ASSIGNMENTS = (
-    TOPIC_DOSSIER_ASSIGNMENTS,
-    "FROM resource_tags INDEXED BY resource_tags_shown WHERE actor_id=:actor AND workspace_id=:workspace "
-    "AND name_key={key} AND topic_id=:topic AND state='applied'",
-    "FROM resource_tags INDEXED BY resource_tags_shown WHERE actor_id=:actor AND workspace_id=:workspace "
-    "AND name_key={key} AND topic_id IS NULL AND state='applied'",
-)
-TOPIC_TAG_USED = "max(" + ",".join(
-    "coalesce((SELECT changed_ms " + source.format(key="n.name_key")
-    + " ORDER BY changed_ms DESC LIMIT 1),-1)" for source in TOPIC_TAG_ASSIGNMENTS
-) + ")"
-TOPIC_TAG_ROWS = " UNION ALL ".join("SELECT 1 " + source.format(key=":key") for source in TOPIC_TAG_ASSIGNMENTS)
 
 
-def topic_tag_count(db, actor, workspace, topic, key):
-    count = db.execute("SELECT count(*) FROM (" + TOPIC_TAG_ROWS + " LIMIT :limit)",
-                       dict(actor=actor, workspace=workspace, topic=topic, key=key,
-                            limit=TAG_FOLD_COUNT + 1)).fetchone()[0]
-    return {"count": min(count, TAG_FOLD_COUNT), "count_more": count > TAG_FOLD_COUNT}
+def _topic_tag_rollup(conversation):
+    # Writers settle reachability before a tag is applied. The ordinary topic
+    # has each such dossier in either Open or Archived. A Conversation only
+    # counts its currently archived roots, determined once per tagged root.
+    dossiers = (
+        "WITH dossiers AS MATERIALIZED ("
+        " SELECT target_id,name_key,changed_ms FROM target_tags INDEXED BY target_tags_scope"
+        " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic"
+        " AND target_kind='dossier' AND state='applied' AND state!='cleared'),"
+    )
+    archived = ""
+    dossier_scope = ""
+    if conversation:
+        from .stacks import dossier_members
+
+        archived = (
+            "archived AS MATERIALIZED ("
+            " SELECT d.target_id FROM (SELECT DISTINCT target_id FROM dossiers) d"
+            " CROSS JOIN message_acts a ON a.message_id=d.target_id"
+            " WHERE a.kind='aside' AND a.owner=:actor AND a.topic_id=:topic"
+            " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
+            " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor)"
+            " AND json_extract(a.value,'$.through') IS NOT NULL"
+            " AND NOT EXISTS (" + dossier_members("SELECT a.message_id") +
+            " SELECT 1 FROM members p CROSS JOIN messages reply ON reply.id=p.id"
+            " WHERE reply.author_id<>:actor AND reply.seq>json_extract(a.value,'$.through'))),"
+        )
+        dossier_scope = " WHERE target_id IN (SELECT target_id FROM archived)"
+    return (
+        dossiers + archived +
+        " assignments AS (SELECT name_key,changed_ms FROM dossiers" + dossier_scope +
+        " UNION ALL SELECT name_key,changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
+        " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id=:topic AND state='applied'"
+        " UNION ALL SELECT name_key,changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
+        " WHERE actor_id=:actor AND workspace_id=:workspace AND topic_id IS NULL AND state='applied'),"
+        " counts AS MATERIALIZED (SELECT name_key,count(*) AS amount,max(changed_ms) AS last_used"
+        " FROM assignments GROUP BY name_key)"
+    )
 
 
 def change_tag_counts(db, actor, workspace, key, before, after, *, dossier=False, used_ms=None):
@@ -255,31 +274,32 @@ class DossierTags:
         if self._actor_kind(db, actor) != "human":
             raise Refusal("FORBIDDEN", "Dossier tags belong to their reader")
 
-    def _topic_tag_folds(self, db, actor, topic, cursor=None, limit=TAG_FOLD_HEADS):
+    def _topic_tag_folds(self, db, actor, topic, cursor=None, limit=TAG_FOLD_HEADS, *, selected=None):
         last_used, last_key = _tag_cursor(cursor, "Invalid tag fold cursor")
         params = {"actor": actor, "workspace": topic["workspace_id"], "topic": topic["id"],
-                  "last": last_used, "key": last_key, "limit": limit + TAG_FOLD_PAGE}
-        # At most one ordered seek per assignment scope and name in use.
-        # The heading counts this same set
-        # on the first page, before trimming it to the displayed names.
-        columns = "*, count(*) OVER () AS total" if cursor is None else "*"
+                  "last": last_used, "key": last_key, "limit": limit + TAG_FOLD_PAGE,
+                  "selected": selected}
+        extra = ",count(*) OVER () AS total" if cursor is None else ""
+        if selected is not None:
+            extra += ",coalesce((SELECT amount FROM counts WHERE name_key=:selected),0) AS selected_amount"
         rows = db.execute(
-            "WITH used AS MATERIALIZED ("
-            f" SELECT n.name_key AS key,n.name,{TOPIC_TAG_USED} AS last_used"
-            " FROM tag_names n INDEXED BY tag_names_prefix"
-            " WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0)"
-            f" SELECT {columns} FROM used WHERE last_used>=0 AND"
-            " (:last IS NULL OR last_used<:last OR (last_used=:last AND key>:key))"
-            " ORDER BY last_used DESC,key LIMIT :limit", params).fetchall()
-        items = []
-        for row in rows[:limit]:
-            item = dict(row, **topic_tag_count(db, actor, params["workspace"], topic["id"], row["key"]))
-            item.pop("total", None)
-            items.append(item)
+            _topic_tag_rollup(topic["kind"] == "conversation") +
+            " SELECT c.name_key AS key,n.name,c.last_used,c.amount" + extra +
+            " FROM counts c CROSS JOIN tag_names n ON n.name_key=c.name_key"
+            " AND n.actor_id=:actor AND n.workspace_id=:workspace"
+            " WHERE (:last IS NULL OR c.last_used<:last OR (c.last_used=:last AND c.name_key>:key))"
+            " ORDER BY c.last_used DESC,c.name_key LIMIT :limit", params).fetchall()
+        items = [dict(key=row["key"], name=row["name"], last_used=row["last_used"],
+                      count=min(row["amount"], TAG_FOLD_COUNT), count_more=row["amount"] > TAG_FOLD_COUNT)
+                 for row in rows[:limit]]
         next_cursor = [items[-1]["last_used"], items[-1]["key"]] if len(rows) > limit else None
         result = {"items": items, "next_cursor": next_cursor, "next_count": len(rows) - len(items)}
         if cursor is None:
             result["total"] = rows[0]["total"] if rows else 0
+        if selected is not None:
+            amount = rows[0]["selected_amount"] if rows else 0
+            result["selected_count"] = {"key": selected, "count": min(amount, TAG_FOLD_COUNT),
+                                        "count_more": amount > TAG_FOLD_COUNT}
         return result
 
     def _view_dossier_topic_tags(self, db, actor, args):
@@ -342,6 +362,8 @@ class DossierTags:
         _, key = _tag_name(args.get("name"))
         page = archive_page(db, actor, topic["id"], self.instance_id, args,
                             keep_starred=topic["kind"] == "topic", tag=(topic["workspace_id"], key))
+        if args.get("cursor") is None:
+            page["tag_folds"] = self._topic_tag_folds(db, actor, topic, selected=key)
         return dict(page, key=key)
 
     def _tag_root(self, db, actor, message_id):

@@ -1447,3 +1447,11 @@ in that topic and returns up to 24 files by default. Its cursor carries
 the message sequence and attachment ID. Notebook pages use their ordinary
 Notebook order and row shape. Saved Links use the outcome's visible saved
 rows and require outcome access.
+
+The first Archived read carries the Tags panel in `tag_folds`. Its total
+counts names with eligible matches in the current topic, before the panel's
+page limit. Each name counts the distinct resources that the reader can page
+with the tag. The first tagged Archived read also carries
+`tag_folds.selected_count` for the filter bar's “N here” count. Both counts
+cap at 100 and set `count_more` when the count exceeds 100. A Conversation
+counts its currently archived dossiers and eligible resources.
