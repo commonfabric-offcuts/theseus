@@ -116,6 +116,24 @@ async function seedCoverRevisions(topic) {
   return { ...setup, interleaved, initial, revised, write };
 }
 
+async function seedCoverRevisionReplyPage(topic) {
+  const { root } = await seedRecordRetention(topic);
+  const write = note => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
+    message_id: root, operation_id: topic + '-' + note, args: { nature: 'Tracking', note } });
+  const first = await write('Marked the crossing.');
+  const boundary = await message(topic, 'older-boundary', { sender: trailLead, join: true, read: true, reply_to: root,
+    reply_without_quote: 'Fixture reply.', body: 'Use the crossing past the old mill.' });
+  const second = await write('Added the return route.');
+  const third = await write('Checked the return route.');
+  for (let index = 0; index < 12; index++) {
+    await message(topic, 'newer-reply-' + index, { read: true, reply_to: root,
+      reply_without_quote: 'Fixture reply.' });
+  }
+  await write('Formatted the guide.');
+  const newest = await write('Printed the guide.');
+  return { root, first, boundary, second, third, newest };
+}
+
 const box = locator => locator.evaluate(element => {
   const { top, bottom, height } = element.getBoundingClientRect();
   return { y: scrollY, top, bottom, height, focus: document.activeElement === element };
@@ -544,6 +562,45 @@ async function recordCoverRevisionsCase(page, topic, { root, interleaved, initia
   } finally { gate.release(); staleGate.release(); olderGate.release(); }
 }
 
+async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boundary, second, third, newest }, viewReads) {
+  const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
+  const recordButton = section.getByRole('button', { name: 'Record', exact: true });
+  const earlier = section.getByRole('button', { name: 'Show earlier replies', exact: true });
+  const revisions = section.locator(':scope > .stack-replies > [data-cover-revision]');
+  const groups = section.locator(':scope > .stack-replies > [data-cover-run]');
+  const reads = name => viewReads.filter(read => read.name === name);
+  const width = page.viewportSize().width, press = node => width === 390 ? node.tap() : node.click();
+  await press(recordButton);
+  await earlier.waitFor();
+  await revisions.getByText('Printed the guide.').waitFor({ state: 'attached' });
+  assert.equal(await card(page, boundary.message_id).count(), 0);
+  assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(node => Number(node.dataset.coverRun))),
+    [newest.cover_revision], 'group only inside the loaded reply interval');
+  for (const revision of [first, second, third]) {
+    await section.locator('[data-cover-revision="' + revision.cover_revision + '"]').waitFor();
+  }
+  assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 0);
+  assert.equal(reads('dossier_cover_revisions').length, 1);
+  assert.equal(reads('dossier_cover_revision').length, 0);
+
+  await press(earlier);
+  await card(page, boundary.message_id).locator('.stack-record-row').waitFor();
+  await section.locator('[data-cover-run="' + third.cover_revision + '"]').waitFor();
+  const order = await section.locator(':scope > .stack-replies > :is([data-id], [data-cover-run], [data-cover-revision])')
+    .evaluateAll(nodes => nodes.map(node => node.dataset.id ?? node.dataset.coverRun ?? node.dataset.coverRevision));
+  const firstIndex = order.indexOf(String(first.cover_revision));
+  const boundaryIndex = order.indexOf(boundary.message_id);
+  assert.ok(firstIndex >= 0 && firstIndex < boundaryIndex, JSON.stringify(order));
+  assert.deepEqual(order.slice(boundaryIndex, boundaryIndex + 4),
+    [boundary.message_id, String(third.cover_revision), String(second.cover_revision), String(third.cover_revision)]);
+  assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(node => Number(node.dataset.coverRun))),
+    [third.cover_revision, newest.cover_revision], 'group consecutive revisions after the older interval is known');
+  assert.equal(reads('topic_messages').filter(read => read.args.dossier_id === root).length, 1);
+  assert.equal(reads('dossier_cover_revisions').length, 1);
+  assert.equal(reads('dossier_cover_revision').length, 0);
+  record({ phase: 'cover groups with older replies', width, messageReads: 1, historyReads: 1, detailReads: 0 });
+}
+
 async function recordRetentionCase(page, topic, { root, older, latest }) {
   const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
   const reading = card(page, older.message_id), newest = card(page, latest.message_id);
@@ -821,6 +878,7 @@ try {
           ['record', recordCase],
           ['record-retention', recordRetentionCase],
           ['record-cover-revisions', recordCoverRevisionsCase],
+          ['record-cover-revisions-reply-page', recordCoverRevisionReplyPageCase],
           ['reply-order', replyOrderCase],
           ['inline-fast-top', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: false, at: 6 })],
           ['inline-delayed-middle', (page, topic, setup) => sendCase(page, topic, setup, { reader: false, delayed: true, at: 3 })],
@@ -837,13 +895,14 @@ try {
           try {
             const retention = name === 'record-retention';
             const setup = name === 'record-cover-revisions' ? await seedCoverRevisions(topic)
-              : retention ? await seedRecordRetention(topic) : await seed(topic, name === 'reading', name === 'record');
+              : name === 'record-cover-revisions-reply-page' ? await seedCoverRevisionReplyPage(topic)
+                : retention ? await seedRecordRetention(topic) : await seed(topic, name === 'reading', name === 'record');
             const recordView = name.startsWith('record');
             const phone = recordView && width === 390;
             context = await browser.newContext({ viewport: { width, height: 844 },
               ...(recordView && { colorScheme: 'light', reducedMotion: 'reduce', isMobile: phone, hasTouch: phone }) });
             const page = await context.newPage(), pageErrors = [], viewReads = [];
-            if (name === 'record' || name === 'record-cover-revisions') page.on('request', request => {
+            if (name === 'record' || name.startsWith('record-cover-revisions')) page.on('request', request => {
               if (request.url().endsWith('/api/view')) viewReads.push(request.postDataJSON());
             });
             page.setDefaultTimeout(10000);

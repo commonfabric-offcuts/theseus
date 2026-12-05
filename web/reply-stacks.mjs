@@ -1378,12 +1378,12 @@ function paintStack(section, stack, byId, context) {
       }
     }
   }
-  const loadEarlier = state.on?.earlierReplies?.(stack.dossier);
+  const earlierReplies = state.on?.earlierReplies?.(stack.dossier);
   const discloseNew = level === 'folded' && !state.only && record === null;
   const newestRecord = record === false && !state.only
     ? stack.replies.reduce((latest, item) => item.seq > latest.seq ? item : latest, stack.head) : null;
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: open && !separate, state, unread, nameOf, doc, separate,
-    discloseNew, moreReplies: Boolean(loadEarlier), hasRecord });
+    discloseNew, moreReplies: Boolean(earlierReplies), hasRecord });
   const recordToggle = record !== null ? line(section, 'record', () => {
     const button = element(doc, 'button', 'stack-earlier stack-record-toggle');
     button.type = 'button';
@@ -1473,12 +1473,12 @@ function paintStack(section, stack, byId, context) {
     }
   }
   const rows = single ? [] : rowsOf(stack, { level, kept, writing: item => state.writing.has(item.id), unread, newReply, reading: item => state.reading.has(item.id), revealed: item => state.revealedFilled.has(item.id), peeked: item => state.peeked.has(item.id), earlier: earlierOpen, held, headWhole: open, newOpen: state.only ? null : newOpen, record });
-  if (loadEarlier && (drawnOpen || single || record)) {
+  if (earlierReplies && (drawnOpen || single || record)) {
     const button = line(section, 'earlier-replies', () => {
       const node = element(doc, 'button', 'stack-earlier', 'Show earlier replies');
       node.type = 'button'; return node;
     });
-    button.onclick = () => loadEarlier();
+    button.onclick = () => earlierReplies.load();
     desired.push(button);
   }
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
@@ -1503,12 +1503,17 @@ function paintStack(section, stack, byId, context) {
     desired.push(notice);
   }
   const revisions = history?.items ?? [];
+  // A named or pinned reply can be resident before the paging cursor.
+  // Only the contiguous page after that cursor proves where a run starts.
+  const checkedAfter = revisions.length > 1 && earlierReplies
+    ? stack.replies.find(item => item.seq === earlierReplies.cursor)?.sent_ms ?? Infinity
+    : -Infinity;
   let revisionIndex = 0;
   const appendRevisionsBefore = limit => {
     while (revisions[revisionIndex]?.at_ms < limit) {
       const start = revisionIndex++;
-      const writer = revisions[start].by;
-      while (writer && revisions[revisionIndex]?.at_ms < limit && revisions[revisionIndex].by === writer)
+      const { by: writer, at_ms } = revisions[start];
+      while (at_ms > checkedAfter && writer && revisions[revisionIndex]?.at_ms < limit && revisions[revisionIndex].by === writer)
         revisionIndex++;
       const run = revisions.slice(start, revisionIndex);
       const members = run.map(item => coverRevisionLine(section, stack, item, context));

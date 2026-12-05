@@ -2369,7 +2369,7 @@ function feedOf() {
     readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
-      if (cursor) return () => run(() => loadDossierMembers(root, cursor));
+      if (cursor) return { cursor, load: () => run(() => loadDossierMembers(root, cursor)) };
     },
     landArchive: (id, loaded) => {
       panes.things?.leave();
