@@ -732,9 +732,9 @@
   .cover-settled-rule{grid-column:2;justify-self:start;min-height:44px;margin-block:-.65rem;
     display:flex;align-items:flex-start;padding-block-start:.35rem}}
 
-/* The cover uses a dark rail panel in both themes. The release chart keeps its
-   existing colours, surface and type. */
-.dossier-cover:not(:has(.dev-release-charts)) {
+/* Covers use the dark rail panel in both themes. */
+.dossier-cover,
+.reply-stack > .dossier-cover {
   color-scheme: dark;
   --panel: #090b0b;
   --ink: #e6ecea;
@@ -752,10 +752,21 @@
   box-shadow: none;
   font-variant-numeric: tabular-nums;
 }
-#reader-cover > .dossier-cover:not(:has(.dev-release-charts)) {
+#reader-cover > .dossier-cover {
   margin: 0 .35rem .35rem;
   padding: .6rem .7rem;
   border-radius: .4rem;
+}
+.dossier-cover .dev-release-charts {
+  --panel: #111616;
+  --chart-ink: #b3c2bf;
+  --chart-grid: #2c3936;
+}
+.dossier-cover :is(.release-chart-forecast-label, .release-chart-forecast-stamp) {
+  fill: #e8c67f;
+}
+.dossier-cover .release-chart-forecast-prefix {
+  color: #e8c67f;
 }
 .dossier-cover:not(:has(.dev-release-charts)) .cover-header {
   padding-block-end: .5rem;
