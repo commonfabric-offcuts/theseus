@@ -90,18 +90,18 @@ try {
         assert.equal(await bar.locator('.rail-tag-count').textContent(), count + ' here');
         assert.equal(await first.getAttribute('aria-pressed'), 'true');
         if (!phone) {
-          const replica = shelf.locator(`.shelf-dossier[data-id="${archived}"]`);
+          const dossier = rail.locator('button[data-open-dossier][role=treeitem]').first();
           const menu = page.locator('.message-menu-list[role=menu]');
           const openSelectionMenu = async () => {
-            await replica.click({ modifiers: ['Shift'] });
-            assert.equal(await replica.getAttribute('aria-selected'), 'true');
-            await replica.press('Shift+F10');
+            await dossier.click({ modifiers: ['Shift'] });
+            assert.equal(await dossier.getAttribute('aria-selected'), 'true');
+            await dossier.press('Shift+F10');
             await menu.waitFor();
           };
           await openSelectionMenu();
           await page.keyboard.press('Escape');
           await menu.waitFor({ state: 'hidden' });
-          assert.equal(await replica.getAttribute('aria-selected'), 'true');
+          assert.equal(await dossier.getAttribute('aria-selected'), 'true');
           await page.keyboard.press('Escape');
           assert.equal(await rail.getAttribute('aria-multiselectable'), null);
           assert.equal(await first.getAttribute('aria-pressed'), 'true');
