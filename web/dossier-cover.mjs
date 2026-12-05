@@ -622,7 +622,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   const chartInStands = strip && stands?.querySelector('.dev-release-charts');
   const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
   const sections = [];
-  if (next) {
+  if (next && !chartInStands) {
     for (let node = strip?.parentNode ?? strip?.parent; node && node !== sheet; node = node.parentNode ?? node.parent) {
       if (node.classList?.contains('cover-section')) sections.push(node);
     }

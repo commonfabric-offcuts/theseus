@@ -90,6 +90,7 @@ try {
       assert.equal(await cover.locator('[data-cover-stands-title]').textContent(), '🧭 Check the opening prose.');
       assert.equal((await cover.locator('.cover-stands-body').textContent()).trim(), 'Keep the release measurements below.');
       const expectChoicesAboveChart = async sheet => {
+        assert.equal(await sheet.locator('.cover-wait-peek').count(), 0);
         const wait = sheet.locator('.cover-reader-waits .cover-wait');
         await wait.getByText(question, { exact: true }).waitFor();
         for (const option of options) {
@@ -107,7 +108,8 @@ try {
       const what = cover.locator('.cover-structured-section');
       await expectChoicesAboveChart(cover);
       await what.locator('summary').click();
-      await what.locator('.cover-wait-peek').waitFor();
+      assert.equal(await what.evaluate(section => section.open), false);
+      await expectChoicesAboveChart(cover);
       const waiting = cover.locator('.cover-reader-waits .cover-wait');
       await waiting.waitFor();
       const table = words.locator('.md-table-wrap');
