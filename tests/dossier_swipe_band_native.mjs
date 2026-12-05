@@ -69,6 +69,49 @@ try {
       assert.deepEqual(state, { cleared: true, caught: true, flight: false, remaining: 0 },
         'reduced motion clears a short drag, shows the next well, and archives without a flight');
     }
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const handoff = await dossier.evaluate(async section => {
+      const { feedDossierSwipe } = await import('/feed-dossier-swipe.mjs');
+      const box = node => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const draw = node => ({
+        tab: box(node.querySelector('.stack-head-card > .stack-head')),
+        cover: box(node.querySelector(':scope > .dossier-cover')),
+        record: box(node.querySelector('.stack-record-toggle')),
+      });
+      const rest = draw(section);
+      const drag = feedDossierSwipe(section, false, () => true);
+      drag.move(80, true);
+      const before = draw(section);
+      const well = box(section.querySelector('.feed-dossier-swipe-band'));
+      const departure = drag.release();
+      const cleanup = departure.start(() => {});
+      try {
+        const layer = document.querySelector('.feed-dossier-swipe-flight');
+        const ghost = layer.querySelector(':scope > .reply-stack');
+        const [motion] = ghost.getAnimations();
+        motion.pause();
+        motion.currentTime = 0;
+        const first = draw(ghost);
+        const flightWell = box(layer.querySelector('.feed-dossier-swipe-band'));
+        motion.currentTime = departure.duration / 2;
+        const middle = draw(ghost);
+        motion.currentTime = departure.duration;
+        const end = draw(ghost);
+        return { rest, before, first, middle, end, well, flightWell };
+      } finally {
+        cleanup();
+      }
+    });
+    assert.deepEqual(handoff.first, handoff.before, 'the tab, cover and Record keep their positions in the first flight frame');
+    assert.deepEqual(handoff.flightWell, handoff.well, 'the well keeps its footprint in the first flight frame');
+    assert.ok(handoff.middle.cover.x > handoff.first.cover.x, 'the cover slides with the dossier');
+    const tabOffset = frame => frame.tab.x - frame.cover.x;
+    assert.ok(tabOffset(handoff.middle) < tabOffset(handoff.first), 'the tab offset closes during departure');
+    assert.equal(tabOffset(handoff.end), tabOffset(handoff.rest), 'the tab and cover finish together');
+    if (phone) await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('#open-dossiers-count').click();
     const popup = page.locator('#open-dossiers-popup');
     const row = popup.locator(`[data-open-dossier="${posted.result.message_id}"]`);
