@@ -398,6 +398,32 @@ test('Settled actions quote their own authored passage from the current cover re
   }
 });
 
+test('literal checkmark decisions split physical lines and keep their individual quote offsets', () => {
+  const { doc, paint } = fixture();
+  doc.getSelection = () => null;
+  const excerpts = ['✓ 🌱 Keep **the north beds**.', '✓ Close the gate at dusk.'];
+  const text = excerpts.join('  \r\n');
+  const calls = [];
+  configureCoverActions({ makeRule: (...args) => calls.push(args) });
+  try {
+    const sheet = paint('', context, { sections: [{ key: 'settled', text }] });
+    const rows = sheet.querySelectorAll('.cover-settled-paragraph');
+    assert.equal(sheet.querySelector('.cover-section-count').text, '2');
+    assert.deepEqual(rows.map(row => row.querySelector('.md-p').text),
+      ['🌱 Keep the north beds.', 'Close the gate at dusk.']);
+    for (const row of rows) row.querySelector('.cover-settled-rule').onclick({ stopPropagation() {} });
+    assert.deepEqual(calls.map(call => call[3]), excerpts.map(excerpt => {
+      const start = Array.from(text.slice(0, text.indexOf(excerpt))).length;
+      return {
+        source: { kind: 'cover', id: context.rootId, revision: cover.revision, part: 'section.settled' },
+        excerpt, section: 'Settled', start, end: start + Array.from(excerpt).length,
+      };
+    }));
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('linked item stages update in place and retain the authored source', () => {
   const { doc, paint } = fixture();
   doc.getSelection = () => null;

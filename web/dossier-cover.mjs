@@ -1,7 +1,7 @@
 import { currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 import { coverExampleControl } from './cover-example.mjs';
-import { drawSettledEntries, refreshSettledCredit } from './cover-settled.mjs';
+import { drawSettledEntries, refreshSettledCredit, settledParagraphParts } from './cover-settled.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
 // waits on the outcome's owner (each with the default that holds if they say nothing),
@@ -81,10 +81,11 @@ function fieldPeek(blocks, doc) {
 const sectionPeek = (section, doc) => section ? fieldPeek(parseBlocks(section.text), doc).text : '';
 
 // Count the entries in the current shapes without turning their words into controls.
-function sectionEntryCount(blocks) {
+function sectionEntryCount(blocks, settled = false) {
   return blocks.reduce((count, block) => {
     if (block.kind === 'list') return count + block.items.length;
     if (block.kind === 'table') return count + block.rows.length;
+    if (settled && block.kind === 'paragraph') return count + (settledParagraphParts(block)?.length ?? 1);
     return count + (block.kind === 'heading' ? 0 : 1);
   }, 0);
 }
@@ -559,7 +560,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       heading.append(nodes[index], position);
       nodes[index] = heading;
     }
-    const count = progress ? 0 : sectionEntryCount(blocks);
+    const count = progress ? 0 : sectionEntryCount(blocks, key === 'settled');
     if (count) {
       const entries = element(doc, 'span', 'cover-section-count', String(count));
       entries.setAttribute('aria-label', `${count} ${count === 1 ? 'entry' : 'entries'}`);

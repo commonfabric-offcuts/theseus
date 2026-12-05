@@ -1,4 +1,4 @@
-import { markSourceDecoration } from './message-format.mjs';
+import { inlineNodes, markSourceDecoration } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 
 function decisionControl(doc, row, part, makeRule) {
@@ -17,6 +17,30 @@ function decisionControl(doc, row, part, makeRule) {
   row.append(button);
 }
 
+export function settledParagraphParts(block) {
+  if (block.kind !== 'paragraph') return null;
+  const { words } = block;
+  const checks = [...words.text.matchAll(/^([ \t]*✓\uFE0F?[ \t]+)(\S[^\n]*)/gm)];
+  if (!checks.length) return null;
+  const parts = [];
+  let start = 0;
+  for (const match of checks) {
+    const from = match.index;
+    if (from > start) {
+      const plain = words.slice(start, from).trim();
+      parts.push({ words: plain, start: plain.pos(0), end: plain.end() });
+    }
+    const to = from + match[0].trimEnd().length;
+    parts.push({ words: words.slice(from + match[1].length, to), start: words.pos(from), end: words.at(to) });
+    start = from + match[0].length + 1;
+  }
+  if (start < words.text.length) {
+    const plain = words.slice(start).trim();
+    parts.push({ words: plain, start: plain.pos(0), end: plain.end() });
+  }
+  return parts;
+}
+
 export function drawSettledEntries(doc, body, nodes, blocks, evidence, makeRule) {
   const credit = doc.createElement('div');
   credit.className = 'cover-settled-credit';
@@ -26,11 +50,19 @@ export function drawSettledEntries(doc, body, nodes, blocks, evidence, makeRule)
     if (evidence.has(index)) continue;
     const block = blocks[index];
     if (block?.kind === 'paragraph' && node.classList.contains('md-p')) {
-      const row = doc.createElement('div');
-      row.className = 'cover-settled-paragraph';
-      row.append(node);
-      decisionControl(doc, row, block, makeRule);
-      body.append(row);
+      const parts = settledParagraphParts(block);
+      for (const part of parts ?? [block]) {
+        const row = doc.createElement('div');
+        row.className = 'cover-settled-paragraph';
+        if (parts) {
+          const content = doc.createElement('span');
+          content.className = 'md-block md-p';
+          content.append(...inlineNodes(part.words, { doc }));
+          row.append(content);
+        } else row.append(node);
+        decisionControl(doc, row, part, makeRule);
+        body.append(row);
+      }
       continue;
     }
     if (block?.kind === 'list' && !block.ordered && node.classList.contains('md-list')) {
