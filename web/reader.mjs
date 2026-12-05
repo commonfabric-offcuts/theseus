@@ -1250,15 +1250,17 @@ export class Reader {
     const { cover } = found, shown = { ...context, owner: cover.owner, ownerName: cover.owner_name, acceptedByName: cover.accepted_by_name };
     const summary = structuredCover(cover) ? coverStatus(document, cover) : null;
     const words = document.createElement('span'); words.className = 'reader-cover-words';
+    const criterion = cover.birth?.done_when;
+    const criterionWords = criterion?.trim() ? inlineNodes(criterion, { doc: document }).map(node => node.textContent).join('') : null;
     const waitingOn = [...new Set(cover.waiting.map(wait => wait.actor_id ?? cover.owner))]
       .map(id => id === shown.viewer ? 'you' : shown.nameOf(id)).join(', ');
-    const birth = cover.birth?.done_when ?? cover.birth?.nature;
-    const birthWords = birth && inlineNodes(birth, { doc: document }).map(node => node.textContent).join('');
-    words.textContent = coverSummary(cover, document) ?? birthWords ??
-      `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`;
-    const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary?.label ?? 'Cover';
+    const waitSummary = cover.waiting.length
+      ? `${cover.waiting.length === 1 ? 'Something waits' : `${cover.waiting.length} things wait`} on ${waitingOn}`
+      : null;
+    words.textContent = coverSummary(cover, document) ?? criterionWords ?? waitSummary ?? 'View cover';
+    const label = document.createElement('span'); label.className = 'cover-label'; label.textContent = summary ? summary.label ?? '' : 'Cover';
     const status = document.createElement('span'); status.className = 'reader-cover-status'; status.textContent = summary?.status ?? '';
-    line.replaceChildren(label, ' ', words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
+    line.replaceChildren(...(label.textContent ? [label, ' '] : []), words, ...(cover.payload ? [' ', payloadPill(document, cover.payload, shown)]
       : summary?.status ? [' ', status] : []));
     const sheet = coverSheet(document, cover, context, previous);
     if (sheet !== previous) {

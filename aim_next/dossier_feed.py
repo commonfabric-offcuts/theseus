@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _identifier
+from .cover_values import display_cover_nature
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import mark, revision, withheld, words
@@ -220,15 +221,13 @@ def open_list_items(db, actor, topic, rows, ask_waits, *, include_archive_state=
                 waits = ask_waits(db, topic, member, actor)
             if include_archive_state and member["author_id"] != actor:
                 newest_other = max(newest_other, member["seq"])
-        kind = current.get("cover_nature") if not hidden else None
+        kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
         stage = None
         if cover and not hidden:
             waiting = cover.get("waiting", [])
             on_you = any((wait.get("actor_id") or cover.get("owner")) == actor for wait in waiting)
             waits = waits or on_you
-            kind = (cover.get("birth") or {}).get("nature", kind or "").strip()[:180] or "Other"
-            if kind.lower() in ("question", "decision", "research", "feature", "tracking", "other"):
-                kind = kind.capitalize()
+            kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
             payload = cover.get("payload")
             if waits:
                 stage = "Waiting on you"

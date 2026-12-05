@@ -30,9 +30,10 @@ try {
     const author = quiet ? 'fixture-outside-agent' : 'person';
     const reviewers = quiet ? { addressees: [author] } : {};
     const root = await post(id, author, title, quiet ? { join: true, addressees: [agent], divergence_reason: 'A separate review.' } : { divergence_reason: 'A separate cover example.' });
+    await act('stack.cover', id + '-kind', agent, root, { nature });
     const reply = await post(id + '-reply', agent, payload?.text ?? 'I added the first cover.',
       { ...reviewers, reply_to: root, reply_without_quote: 'The first cover answers the whole question.' });
-    await act('stack.birth', id + '-birth', agent, root, { reply_id: reply, nature, stands, done_when: criterion });
+    await act('stack.birth', id + '-birth', agent, root, { reply_id: reply, stands, done_when: criterion });
     if (fields || payload) await act('stack.cover', id + '-cover', agent, root, { stands,
       ...(fields ? { sections: fields } : {}), ...(payload ? { payload: { ...payload, message_id: reply } } : {}),
     });
@@ -95,6 +96,9 @@ try {
       for (const [example, phase] of [[proposed, 'Delivered'], [accepted, 'Accepted'], [open, 'Open'], [working, 'Working']]) {
         assert.equal(await cover(example).locator('.cover-phase').textContent(), phase);
       }
+      for (const [example, label] of [[proposed, 'Question'], [accepted, 'Decision'], [tracking, 'Tracking'], [working, 'Build']]) {
+        assert.equal(await cover(example).locator('.cover-nature').textContent(), label);
+      }
       assert.equal(await cover(tracking).locator('.cover-phase').count(), 0);
       assert.equal(await cover(tracking).locator('.cover-next').textContent(), 'next 4:00 PM');
       assert.match(await cover(accepted).locator('.cover-acceptance').textContent(), / accepted$/);
@@ -116,6 +120,9 @@ try {
       const previewFile = 'cover-' + width + '-' + look + '-' + colorScheme + '.png';
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: join(output, previewFile), fullPage: true, animations: 'disabled' });
+      if (look === 'bookends') {
+        await cover(proposed).screenshot({ path: join(output, 'kind-feed-' + width + '-' + colorScheme + '.png') });
+      }
       await press(stack(waiting).locator(':scope > .stack-toggle'));
       await cover(waiting).waitFor();
       const summary = fields.nth(1).locator('summary');
@@ -147,10 +154,14 @@ try {
       await press(reader.locator(':scope > summary'));
       const readerSheet = reader.locator('.dossier-cover');
       await readerSheet.waitFor();
+      assert.equal(await readerSheet.locator('.cover-nature').textContent(), 'Question');
       assert.deepEqual(await readerSheet.locator('.cover-section-label').allTextContents(), ['Why', 'What', 'How', 'When', 'Who', 'Where', 'Log']);
       assert.equal(await readerSheet.locator('.cover-structured-section[open] .cover-section-label').textContent(), 'What');
       assert.deepEqual(await readerSheet.locator(':scope > .cover-line').evaluateAll(rows => rows.slice(0, 3).map(row => row.className)),
         ['cover-line cover-header', 'cover-line cover-payload', 'cover-line cover-heading']);
+      if (look === 'bookends') {
+        await readerSheet.screenshot({ path: join(output, 'kind-reader-' + width + '-' + colorScheme + '.png') });
+      }
       await page.goto(origin + '/?topic=' + topic + '&message=' + working.reply);
       await page.locator('#reader-cover-line .reader-cover-words').waitFor();
       assert.equal(await page.locator('#reader-cover-line .reader-cover-words').textContent(), checklist);

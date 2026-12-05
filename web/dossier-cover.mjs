@@ -24,13 +24,13 @@ import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
+import { dossierKind } from './dossier-kind.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
 const PAYLOAD_LABELS = { answer: 'Payload · answer', decision: 'Payload · decision', preview: 'Payload · preview', page: 'Payload · page', release: 'Payload · release' };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
-const NATURE_LABELS = new Map([['question', 'Question'], ['decision', 'Decision'], ['research', 'Research'], ['feature', 'Feature'], ['tracking', 'Tracking']]);
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
@@ -120,9 +120,8 @@ function peekSpan(doc, words, text, body) {
 
 function presentation(cover, sections, doc) {
   const writtenNature = cover.birth?.nature?.trim();
-  const matched = writtenNature?.toLowerCase();
-  const nature = NATURE_LABELS.has(matched) ? matched : 'other';
-  const label = NATURE_LABELS.get(nature) ?? (writtenNature && matched !== 'none' && matched !== 'other' ? writtenNature : 'Other');
+  const label = dossierKind(writtenNature);
+  const nature = writtenNature?.toLowerCase() === 'research' ? 'research' : label?.toLowerCase() ?? 'other';
   const when = sections.find(section => section.key === 'when');
   const next = nature === 'tracking' && when ? `next ${firstLine(when.text, doc)}` : null;
   const phase = nature === 'other' || nature === 'tracking' ? null
@@ -137,7 +136,7 @@ export function coverStatus(doc, cover) {
 
 function coverHeader(doc, cover, view, context) {
   const header = element(doc, 'div', 'cover-header-content');
-  header.append(element(doc, 'span', 'cover-nature', view.label));
+  if (view.label) header.append(element(doc, 'span', 'cover-nature', view.label));
   if (view.phase !== null) {
     const status = element(doc, 'span', 'cover-status');
     const bars = element(doc, 'span', 'cover-phase-bars');
@@ -204,7 +203,7 @@ export function coverPreview(doc, cover, context) {
   const sections = writtenSections(cover);
   const { label, next, phase } = presentation(cover, sections, doc);
   const preview = element(doc, 'span', 'stack-cover-preview');
-  preview.append(element(doc, 'span', 'cover-nature', label));
+  if (label) preview.append(element(doc, 'span', 'cover-nature', label));
   const lead = cover.stands ? firstLine(cover.stands, doc) : sectionPeek(sections[0], doc) || firstLine(cover.payload?.text ?? '', doc);
   if (lead) {
     const snippet = element(doc, 'span', 'stack-cover-lead', lead);
