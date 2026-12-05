@@ -71,7 +71,7 @@ try {
         const focused = locator => locator.evaluate(node => node === document.activeElement);
         const press = key => page.keyboard.press(key);
         if (index) {
-          const tag = tags.locator('.tag-folds > details > summary').last();
+          const tag = tags.locator('.tag-switch, .tag-switch-more:not([hidden])').last();
           await tag.focus();
           await press('ArrowDown');
           assert.equal(await focused(from), true, 'Down from Tags reaches the archived dossier');

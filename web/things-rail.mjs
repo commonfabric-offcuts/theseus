@@ -29,7 +29,7 @@ import { pipelineHref } from './pipeline.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { listen } from './in-place-navigation.mjs';
 import { KeyTree } from './key-tree.mjs';
-import { noTagMatches, tagFoldRows, tagPanelRows } from './dossier-tag-folds.mjs';
+import { noTagMatches, tagPanelRows } from './dossier-tag-panel.mjs';
 import { paintRailTileTags, railTagRowSelector, railTagShortcut, railTileTagNames } from './dossier-tag-picker.mjs';
 import { panes } from './panes.mjs';
 import { ImageRailMenu } from './image-rail-menu.mjs';
@@ -364,7 +364,7 @@ export class ThingsRail {
     if (!railTagShortcut(event) || writing(event.target) || writing(this.doc.activeElement)) return false;
     const dossier = dossierRailRow(event.target);
     const opened = dossier
-      ? this.handles?.tagRailDossier?.(dossier.dataset.openDossier ?? dossier.dataset.tagDossier ?? dossier.dataset.id, dossier)
+      ? this.handles?.tagRailDossier?.(dossier.dataset.openDossier ?? dossier.dataset.id, dossier)
       : this.handles?.tagRailResource?.(event.target.closest?.(railTagRowSelector), event.target);
     if (!opened) return false;
     event.preventDefault();
@@ -545,9 +545,7 @@ export class ThingsRail {
     }
     const tags = this.host.querySelector('.tag-shelf');
     if (this.drawnOnce && tags && !tags.hidden) {
-      const folds = tags.querySelector('.tag-folds');
-      if (folds) tagFoldRows(folds, rows);
-      else tagPanelRows(tags.querySelector('.tag-switches'), rows);
+      tagPanelRows(tags.querySelector('.tag-switches'), rows);
     }
     const shelf = this.host.querySelector('.archive-shelf');
     if (this.drawnOnce && shelf && !shelf.hidden) {

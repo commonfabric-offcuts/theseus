@@ -233,7 +233,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
   #things .rail-top-controls:has(.rail-tag-bar:not([hidden]))>.things-selection-bar:not([hidden]){position:static;margin-top:.35rem}
   #things .things-selection-count{color:var(--accent);font-weight:650;font-size:.85rem}
   #things .things-selection-done{min-width:44px;min-height:44px;color:var(--accent)}
-  #things :is(button[data-open-dossier],.archive-shelf-row .shelf-dossier,a[data-tag-dossier],
+  #things :is(button[data-open-dossier],.archive-shelf-row .shelf-dossier,
     a.ol-page[data-page-id],a[data-rail-image],a[data-rail-file],a[data-outcome-link]){-webkit-touch-callout:none}
   .rail.open .ol-topics .topic-list a.nav-item{color:var(--ink)}
   [data-rails] .things{inset:auto 0 0 0;max-height:82dvh;border-top:1px solid var(--line);border-radius:1rem 1rem 0 0;padding-bottom:max(1rem,env(safe-area-inset-bottom));transform:translateY(100%)}

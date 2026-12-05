@@ -4,14 +4,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine = 'chromium', mode = 'enabled'] = process.argv.slice(2);
+const [output, engine = 'chromium'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
-assert.ok(['enabled', 'folds'].includes(mode));
 await mkdir(output, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
-const report = { engine, mode, cases: [] };
+const report = { engine, cases: [] };
 let browser;
 
 try {
@@ -77,13 +76,6 @@ try {
       await animateCount('#open-dossiers-count', headerCount);
       await shelf.locator('.shelf-dossier').first().waitFor({ state: 'attached' });
       assert.equal(reads.some(read => read.tag), false);
-      if (mode === 'folds') {
-        await rail.locator('.tag-shelf details summary').first().waitFor();
-        assert.equal(await rail.locator('.tag-switch').count(), 0);
-        assert.deepEqual(current.errors, []);
-        current.ok = true;
-        continue;
-      }
       const unfilteredBeforeSelection = unfilteredReads();
       await activate(row('fieldwork'));
       await bar.getByText('70 here', { exact: true }).waitFor();

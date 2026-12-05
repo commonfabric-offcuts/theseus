@@ -56,7 +56,7 @@ try {
   }
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
 
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
+  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark'], [1280, 'dark'], [390, 'light']]) {
     const phone = width === 390, label = width + '-' + colorScheme;
     const context = await browser.newContext({ viewport: { width, height: 860 }, colorScheme, reducedMotion: 'reduce',
       isMobile: phone, hasTouch: phone });
@@ -92,7 +92,8 @@ try {
       await note.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, label + '-resources.png'), animations: 'disabled' });
       const failTaggedLinks = async route => {
-        if (route.request().postDataJSON()?.name === 'topic_links_by_tag') return route.abort();
+        if (route.request().postDataJSON()?.name === 'topic_links_by_tag')
+          return route.fulfill({ json: { instance_id, error: { code: 'INTERNAL', message: 'Fixture Links error', retryable: false } } });
         return route.fallback();
       };
       await page.route('**/api/view', failTaggedLinks);
@@ -102,7 +103,7 @@ try {
       assert.deepEqual((await tiles.evaluateAll(nodes => nodes.map(node => node.dataset.railImage))).sort(), [...files].sort());
       await page.waitForFunction(() => document.activeElement?.hasAttribute('data-rail-image'));
       assert.equal(await more.count(), 0);
-      await rail.getByText('Some of this could not be read just now; try again.').waitFor();
+      await rail.getByText('Some of this could not be read just now; what shows is what was read last.').waitFor();
       assert.equal(await links.locator('[data-outcome-link="' + saved + '"]').isVisible(), true);
       assert.equal(await links.getByText('Nothing here tagged “Field kit”').count(), 0);
       await page.unroute('**/api/view', failTaggedLinks);

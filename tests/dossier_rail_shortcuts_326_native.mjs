@@ -147,11 +147,10 @@ try {
     await row(kept).waitFor();
     assert.equal(await row(kept).getAttribute('data-kept'), '');
 
-    const tagFold = rail.locator('details[data-tag-fold="name:trail"]');
-    await press(tagFold.locator('summary'));
+    const trailTag = rail.locator('.tag-switch[data-tag-key="trail"]');
     const focusedRows = [
       [filed, rail.locator(`button.shelf-dossier[data-id="${filed.message_id}"]`)],
-      [tagged, rail.locator(`a[data-tag-dossier="${tagged.message_id}"]`)],
+      [tagged, row(tagged)],
     ];
     for (const [dossier, focus] of focusedRows) {
       await focus.waitFor();
@@ -159,12 +158,14 @@ try {
         await row(kept).hover();
         assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
       }
+      if (dossier === tagged) await press(trailTag);
       await focus.focus();
-      if (!phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
+      if (dossier !== tagged && !phone) assert.equal(await row(kept).evaluate(button => button.matches(':hover')), true);
       const focusedTrash = await after(() => page.keyboard.press('Meta+Backspace'));
       assert.equal(focusedTrash.receipt.status, 'committed');
       assert.deepEqual(focusedTrash.envelope.args.targets.map(target => target.message_id), [dossier.message_id]);
       await undo(undoToast);
+      if (dossier === tagged) await press(trailTag);
     }
 
     const heldCommand = Promise.withResolvers();
