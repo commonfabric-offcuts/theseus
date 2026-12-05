@@ -295,6 +295,7 @@ try {
       assert.equal(await otherTile.count(), 0);
       await bar.waitFor({ state: 'hidden' });
       await second.unroute('**/api/view', denyConversation);
+      if (phone) await activate(second.locator('#things-close'));
       await activate(second.getByRole('button', { name: 'Retry updates' }));
       await second.waitForFunction(title => document.querySelector('#topic-title')?.textContent === title, conversationTitle);
       const openRail = second.locator('#things-open');
