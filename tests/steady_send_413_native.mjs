@@ -11,6 +11,8 @@ const widths = process.env.AIM_WIDTH ? [Number(process.env.AIM_WIDTH)] : [390, 1
 const baseline = process.argv.includes('--baseline');
 const previewDir = process.env.AIM_RECORD_PREVIEW_DIR;
 const fieldEditor = 'aim-lead', trailLead = 'aim-spec';
+const longNameAuthor = 'aim-ux';
+const longAuthorName = 'Alexandria Montgomery-Williams '.repeat(10).trim();
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(child);
 let facts;
@@ -218,14 +220,28 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
     assert.match(await preview.locator('time').textContent(), /\d+:\d{2}/);
     await control.scrollIntoViewIfNeeded();
     const closedBefore = await box(control);
-    closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: trailLead,
+    closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: longNameAuthor, join: true,
       reply_without_quote: 'Fixture reply to the whole note.', body: 'The new trail map reached the field team.' });
     await preview.getByText('The new trail map reached the field team.').waitFor();
+    const longAuthor = await preview.evaluate(row => {
+      const author = row.querySelector('.folded-author');
+      const words = row.querySelector('.folded-words');
+      const style = getComputedStyle(author);
+      return {
+        name: author.textContent,
+        clipped: author.scrollWidth > author.clientWidth && style.overflowX === 'hidden' && style.textOverflow === 'ellipsis',
+        separated: author.getBoundingClientRect().right < words.getBoundingClientRect().left,
+        readable: words.clientWidth >= 70,
+      };
+    });
+    assert.equal(longAuthor.name, longAuthorName);
+    assert.equal(longAuthor.clipped && longAuthor.separated && longAuthor.readable, true, JSON.stringify(longAuthor));
     await frames(page);
     const closedAfter = await box(control);
     exact(closedBefore.top, closedAfter.top, 'arrival leaves the closed Record at the same reading position');
     assert.equal(closedBefore.height, closedAfter.height);
     assert.equal(await preview.getAttribute('data-unread'), 'true');
+    await snapshot('long-author');
   }
   const readsAt = viewReads.length;
   await press(control);
@@ -695,6 +711,7 @@ async function rootCase(page, explicit) {
 
 try {
   facts = await control({ method: 'ready' });
+  if (!baseline) await control({ method: 'actor_name', actor_id: longNameAuthor, name: longAuthorName });
   if (previewDir) {
     await mkdir(previewDir, { recursive: true });
     await control({ method: 'actor_name', actor_id: fieldEditor, name: 'Field editor' });

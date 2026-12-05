@@ -469,7 +469,7 @@
 .stack-record-preview:not([hidden]){
   display:flex;align-items:baseline;gap:.45rem;min-width:0;font-weight:400;white-space:nowrap
 }
-.stack-record-preview .folded-author{flex:0 1 auto;min-width:0;max-inline-size:40%}
+.stack-record-preview .folded-author{flex:0 1 auto;min-width:0;max-inline-size:40%;overflow:hidden;text-overflow:ellipsis}
 .stack-record-preview .folded-words{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .stack-record-preview[data-unread=true]::before{
   content:"";order:-2;align-self:center;flex:none;width:.4rem;height:.4rem;border-radius:50%;background:var(--accent)
