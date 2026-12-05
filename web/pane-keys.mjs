@@ -72,6 +72,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.matches?.('.stack-record-toggle, .stack-cover-history-control') && host.contains(at)) return null;
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.closest?.('.tag-folds') && at.matches?.('summary, button, a[href]')) return null;
+  if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"]') &&
