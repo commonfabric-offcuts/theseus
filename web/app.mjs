@@ -4826,7 +4826,10 @@ async function checkInlineAvailability(read, current) {
   }
 }
 async function initializeInlineComposer(openingState = null, timing = null, retry = retryInline) {
-  try { await registry.initializeInline(topic, openingState, timing, (editor, page) => candidates.set(editor.key, page)); }
+  // Only the admitted startup editor already owns this opening's recovery
+  // pass. A Retry after a refused open runs the normal presentation lookup.
+  const listOpeningPage = openingState ? (editor, page) => candidates.set(editor.key, page) : null;
+  try { await registry.initializeInline(topic, openingState, timing, listOpeningPage); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
   catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retry); return; }
