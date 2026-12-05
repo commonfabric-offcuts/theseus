@@ -1385,14 +1385,17 @@ optional `message_id` when requesting more. The message identifies the
 dossier whose applied state the picker shows.
 
 Search accepts `tag:name` and `tag:"two words"`.
-The optional search words match current text and covers inside those dossiers.
+Results group into Dossiers, Notebook pages, Files and Links. Optional
+words match each kind's own text. A file appears once per attachment and
+opens a readable message in a topic where the reader tagged it.
 The tag name is exact, with the same case and spacing rules as the tag picker.
 Archived dossiers can match. Trash, inaccessible dossiers, and other readers’
 tags are absent. Only a person can use the tag filter.
 
-Core seeks the reader’s tag index with a 1,536-dossier cap. It then reads
-search documents for those dossiers’ visible members under the existing
-search time and result limits. The sheet marks a partial answer and names
+Core seeks the reader’s tag index and caps eligible candidates at 1,536.
+It checks scope and access, chooses eligible file carriers, and deduplicates
+attachments before the cap. It reads search documents and filenames under
+the existing search time and result limits. The sheet marks a partial answer and names
 the outcome, tag and any search words above the results. The empty state
 also names the words when the search included them. The existing search
 request carries the whole query.
@@ -1407,11 +1410,10 @@ outcome and keeps the same candidate and time limits.
 Ordinary search can include one `tag_suggestion` with the reader’s tag name
 and its count. An exact name wins, otherwise the most recently used name
 with the typed prefix wins. The seek uses the active tag-name index under
-the existing search time budget. Search suggests tags on searchable dossiers.
-The topic scope counts its dossiers and caps the count at 100+. Outcome search
-uses the dossier subtotal, and Search everywhere sums those subtotals for the
-same name. The picker and Tags panel count every eligible kind. Word matches
-and their paging stay the same. The pencil puts the suggestion above the word results.
+the existing search time budget. The topic scope counts the reader's visible
+tagged resources there and caps the count at 100+. Outcome search uses the
+visible tag count, and Search everywhere sums those totals for the same name.
+The pencil puts the suggestion above the ordinary word results.
 Selecting it by click or by Tab then Return runs the exact tag search.
 
 Files use `stack.tag` with `target: {media_id, topic_id}`, `args: {name, applied}`

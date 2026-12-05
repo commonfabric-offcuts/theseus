@@ -3,6 +3,7 @@ from __future__ import annotations
 from .contract import READABLE
 from .dossier_tags import (NAME_LENGTH, TAG_FOLD_COUNT, TOPIC_DOSSIER_ASSIGNMENTS,
                            _normalize, _prefix_end)
+from .file_tags import FILE_AVAILABLE, FILE_CARRIER_VISIBLE
 from .whispers import VISIBLE
 
 
@@ -39,20 +40,33 @@ TAGGED_CANDIDATES = f"""
 """
 
 
-# Suggestions describe the dossiers that tag search can return until item 262.
-TOPIC_DOSSIER_TAG = TOPIC_DOSSIER_ASSIGNMENTS.format(key="n.name_key")
-TOPIC_DOSSIER_USED = "(SELECT changed_ms " + TOPIC_DOSSIER_TAG + " ORDER BY changed_ms DESC LIMIT 1)"
+def _topic_assignments(key):
+    resources = (
+        "SELECT changed_ms FROM resource_tags INDEXED BY resource_tags_shown"
+        " WHERE actor_id=:actor AND workspace_id=:workspace AND name_key=" + key + " AND state='applied'"
+    )
+    return ("SELECT changed_ms " + TOPIC_DOSSIER_ASSIGNMENTS.format(key=key),
+            resources + " AND topic_id=:topic",
+            resources + " AND topic_id IS NULL")
+
+
+TOPIC_ASSIGNMENTS = _topic_assignments("n.name_key")
+TOPIC_TAGS = " UNION ALL ".join(TOPIC_ASSIGNMENTS)
+# Look up the last use in each scope without counting its assignments.
+TOPIC_TAG_USED = "(SELECT max(used) FROM (" + " UNION ALL ".join(
+    f"SELECT ({query} ORDER BY changed_ms DESC LIMIT 1) AS used" for query in TOPIC_ASSIGNMENTS
+) + "))"
 
 
 def suggestions(db, actor, workspace, topic=None):
-    where = "WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0 AND n.dossier_count>0"
+    where = "WHERE n.actor_id=:actor AND n.workspace_id=:workspace AND n.shown_count>0"
     params = dict(actor=actor, workspace=workspace, topic=topic)
     if topic is None:
-        tags = db.execute("SELECT n.name,n.dossier_count AS count FROM tag_names n INDEXED BY tag_names_recent "
+        tags = db.execute("SELECT n.name,n.shown_count AS count FROM tag_names n INDEXED BY tag_names_recent "
                           + where + " ORDER BY n.used_ms DESC,n.name_key LIMIT 8", params)
         result = [dict(row, place=False) for row in tags]
     else:
-        tags = db.execute(f"SELECT n.name,n.name_key,{TOPIC_DOSSIER_USED} AS last_used "
+        tags = db.execute(f"SELECT n.name,n.name_key,{TOPIC_TAG_USED} AS last_used "
                           "FROM tag_names n INDEXED BY tag_names_prefix " + where
                           + " AND last_used IS NOT NULL ORDER BY last_used DESC,n.name_key LIMIT 8", params).fetchall()
         result = [dict(_topic_suggestion(db, row, params), place=False) for row in tags]
@@ -60,7 +74,7 @@ def suggestions(db, actor, workspace, topic=None):
 
 
 def _topic_suggestion(db, row, params):
-    query = "SELECT count(*) FROM (SELECT 1 " + TOPIC_DOSSIER_ASSIGNMENTS.format(key=":key") + " LIMIT :limit)"
+    query = "SELECT count(*) FROM (" + " UNION ALL ".join(_topic_assignments(":key")) + " LIMIT :limit)"
     count = db.execute(query, dict(params, key=row['name_key'], limit=TAG_FOLD_COUNT + 1)).fetchone()[0]
     answer = dict(name=row['name'], count=min(count, TAG_FOLD_COUNT))
     if count > TAG_FOLD_COUNT:
@@ -78,7 +92,7 @@ def word_suggestion(db, actor, scope, words):
     source = 'FROM tag_names n INDEXED BY tag_names_prefix'
     if params['topic'] is not None:
         params['workspace'] = db.execute('SELECT workspace_id FROM topics WHERE id=:topic', params).fetchone()[0]
-        scoped = f'n.workspace_id=:workspace AND EXISTS (SELECT 1 {TOPIC_DOSSIER_TAG})'
+        scoped = f'n.workspace_id=:workspace AND EXISTS ({TOPIC_TAGS})'
     elif scope.get('everywhere'):
         source = f'FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix'
         scoped = 'n.workspace_id=s.id'
@@ -87,11 +101,11 @@ def word_suggestion(db, actor, scope, words):
     upper = 'AND n.name_key<:upper' if params['upper'] is not None else ''
     row = db.execute(f"""
         WITH matches AS MATERIALIZED (
-            SELECT n.name,n.name_key,n.dossier_count,n.used_ms,n.workspace_id
+            SELECT n.name,n.name_key,n.shown_count,n.used_ms,n.workspace_id
             {source}
-            WHERE n.actor_id=:actor AND {scoped} AND n.shown_count>0 AND n.dossier_count>0 AND n.name_key>=:prefix {upper}
+            WHERE n.actor_id=:actor AND {scoped} AND n.shown_count>0 AND n.name_key>=:prefix {upper}
         )
-        SELECT name,name_key,(SELECT sum(dossier_count) FROM matches WHERE name_key=chosen.name_key) AS count
+        SELECT name,name_key,(SELECT sum(shown_count) FROM matches WHERE name_key=chosen.name_key) AS count
         FROM (SELECT name,name_key FROM matches
               ORDER BY (name_key=:prefix) DESC,used_ms DESC,name_key,workspace_id LIMIT 1) chosen
     """, params).fetchone()
@@ -115,6 +129,65 @@ def tagged_candidates(db, params, limit):
         query += ' AND g.topic_id=:topic'
     rows = db.execute(query + ' LIMIT :tag_limit', dict(params, tag_limit=limit + 1)).fetchall()
     return [row[0] for row in rows[:limit]], len(rows) > limit
+
+
+# These are readable source identities, not FTS hits. Bound them before
+# touching the search documents. File candidates use the tagged topic and
+# choose one eligible message carrier before deduplicating by attachment.
+_RESOURCE_SCOPES = {
+    'page': (
+        "SELECT g.target_id,'page',i.id,t.id,'' {source}"
+        " CROSS JOIN memory_items i ON i.id=g.target_id AND i.scope_kind='topic' AND i.scope_id=t.id"
+        " JOIN memory_revisions r ON r.item_id=i.id AND r.revision=i.current_revision"
+        " WHERE {tag} AND r.deleted=0 AND " + READABLE
+    ),
+    'file': (
+        "SELECT g.target_id,'message',m.id,t.id,g.target_id {source}"
+        " CROSS JOIN media_intents i ON i.id=g.target_id"
+        " CROSS JOIN messages m ON m.seq=(SELECT m.seq FROM message_file_carriers carrier"
+        " CROSS JOIN messages m ON m.id=carrier.message_id"
+        " WHERE carrier.media_id=g.target_id AND carrier.topic_id=t.id AND m.topic_id=t.id AND "
+        + FILE_CARRIER_VISIBLE + " ORDER BY m.seq DESC LIMIT 1)"
+        " WHERE {tag} AND " + READABLE + " AND " + FILE_AVAILABLE
+    ),
+    'link': (
+        "SELECT g.target_id,'link',g.target_id,w.id,'' {source}"
+        " CROSS JOIN workspace_links l ON l.seq=CAST(g.target_id AS INTEGER) AND l.workspace_id=w.id"
+        " WHERE {tag} AND l.removed=0 AND (w.owner_id=:actor OR EXISTS"
+        " (SELECT 1 FROM workspace_members s WHERE s.workspace_id=w.id AND s.actor_id=:actor))"
+        # Link writers settle applied rows to the current navigation-equivalent
+        # winner. A saved Link is shared by every readable topic in its outcome.
+    ),
+}
+
+
+def tagged_resources(db, params, limit, kinds):
+    scoped = params['workspace'] is not None
+    source = ("FROM tag_names n INDEXED BY tag_names_prefix" if scoped else
+              f"FROM ({TAG_WORKSPACES}) s CROSS JOIN tag_names n INDEXED BY tag_names_prefix")
+    workspace = ':workspace' if scoped else 's.id'
+    source += " CROSS JOIN workspaces w ON w.id=n.workspace_id"
+    name = ("n.actor_id=:actor AND n.workspace_id=" + workspace +
+            " AND n.name_key=:tag_key AND n.shown_count>0 AND n.resource_shown_count>0")
+    targets = (" CROSS JOIN resource_tags g INDEXED BY resource_tags_shown"
+               " ON g.actor_id=n.actor_id AND g.workspace_id=n.workspace_id AND g.name_key=n.name_key"
+               " AND g.target_kind=:kind AND g.state='applied'")
+    topic_filter = " AND g.topic_id=:topic" if params['topic'] is not None else ""
+    topics = " CROSS JOIN topics t ON t.id=g.topic_id AND t.workspace_id=w.id"
+    result = []
+    for kind in kinds:
+        target_scope = source + targets + (" AND g.topic_id IS NULL" if kind == 'link' else topic_filter + topics)
+        seen = set()
+        for identity, owner, source_id, scope_id, ref in db.execute(
+            _RESOURCE_SCOPES[kind].format(source=target_scope, tag=name), dict(params, kind=kind)
+        ):
+            if identity in seen:
+                continue
+            if len(result) == limit:
+                return result, True
+            seen.add(identity)
+            result.append((owner, source_id, scope_id, kind, ref))
+    return result, False
 
 
 def place_candidates(db, actor, topic, workspace, place, limit, roots):
