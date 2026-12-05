@@ -11,6 +11,7 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 
 import time
 
+from .cover_echo import cover_echo
 from .cover_values import COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
 
@@ -208,3 +209,6 @@ class CoverVerbs:
         self.out.plain("%s the cover of the dossier of %s" % ("wrote" if result["changed"] else "no change to", result["message_id"]))
         for line in cover_lines(result["message_id"], result["cover_revision"], result["cover"], found["owner"]):
             self.out.plain(line)
+        if not self.out.as_json:
+            for line in cover_echo(result["cover"]):
+                self.out.plain(line)

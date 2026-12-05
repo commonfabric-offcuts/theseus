@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+"""Cover write descriptions use the original CLI request and Core receipt."""
+
+import json
+from unittest import mock
+
+from aim_next import Store
+from test_agent_verbs import AgentVerbCase
+from test_source_item_covers import Fixture as SourceCoverFixture
+
+
+class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
+    def write(self, root, *options):
+        code, output, error = self.run_cli("cover", root, *options)
+        self.assertEqual((code, error), (0, ""), (output, error))
+        return output
+
+    def test_named_fields_and_committed_item_stages_use_the_existing_round_trip(self):
+        root = self.post("Two tasks with different stages")
+        drafting = self.file("Prepare the draft", root)
+        reviewing = self.file("Review the draft", root)
+        self.start(drafting)
+        self.start(reviewing, stage="review")
+
+        track = ("| Step | State |\n| --- | --- |\n| Draft | done |\n| Tests | done |\n"
+                 "| Ready to merge | now |\n| Release | next |")
+        lookups = []
+        original_view = Store.view
+
+        def counted_view(store, actor, name, args):
+            lookups.append((name, args))
+            return original_view(store, actor, name, args)
+
+        with mock.patch.object(Store, "view", counted_view):
+            output = self.write(root, "--what", "- [x] Draft\n- [X] Tests\n- [x] Review", "--when", track)
+        self.assertEqual(lookups, [("capabilities", {}), ("dossier_cover", {"message_id": root})])
+        self.assertIn("  what: checks, 3 of 3\n", output)
+        self.assertIn("  when: track, 4 steps, at Ready to merge\n", output)
+        self.assertIn(f"  item {drafting} · Prepare the draft · Build\n", output)
+        self.assertIn(f"  item {reviewing} · Review the draft · Review\n", output)
+        self.assertNotIn("warning: no next step", output)
+
+        repeat = self.write(root, "--when", track)
+        self.assertTrue(repeat.startswith("no change to the cover"))
+        self.assertIn("  when: track, 4 steps, at Ready to merge\n", repeat)
+        code, readback, error = self.run_cli("cover", root)
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("  When: | Step | State |\n", readback)
+        self.assertNotIn(": track,", readback)
+
+    def test_malformed_rows_have_source_line_numbers_and_escaped_pipes_stay_in_cells(self):
+        root = self.post("Review the cover table")
+        table = ("Notes first\n\n| Name | Detail |\n| --- | --- |\n"
+                 "| One |\n| Two | Left \\| right |\n| Three | brief | extra |")
+        output = self.write(root, "--what", table)
+        warnings = [line.strip() for line in output.splitlines() if line.startswith("  warning:")]
+        self.assertEqual(warnings, [
+            "warning: what line 5 has 1 cell, header has 2",
+            "warning: what line 7 has 3 cells, header has 2",
+            "warning: no next step (no wait, payload or now)",
+        ])
+
+    def test_literal_examples_and_now_in_prose_do_not_count_as_a_next_step(self):
+        root = self.post("Check the written examples")
+        text = ("Now is a good time to revisit this.\n\n"
+                "```md\nShow ```inner span```\n## Test table\n| Step | State |\n| --- | --- |\n"
+                "| Example | now |\n| Too few |\n```\n\n"
+                "~~~md\n## Test tasks\n- [x] Example only\n~~~")
+        output = self.write(root, "--stands", text)
+        self.assertIn("  warning: no next step (no wait, payload or now)\n", output)
+        self.assertNotIn(": track,", output)
+        self.assertNotIn(": checks,", output)
+        self.assertNotIn("header has", output)
+
+        waiting = self.write(root, "--waits", "Choose a time?", "--default", "Tomorrow")
+        self.assertNotIn("warning: no next step", waiting)
+        payload = self.write(root, "--no-waits", "--payload", "Draft review", "--from", root)
+        self.assertNotIn("warning: no next step", payload)
+
+    def test_loose_tracks_and_box_boundaries_match_the_page_blocks(self):
+        root = self.post("Review the authored sections")
+        text = ("## Draft\t{folded}\n\n- [x] Draft done\n\n"
+                "## Printout\n\n- [x] Sample\n  ┌───┐\n  │ B │\n  └───┘\n\n"
+                "## Rollout\n\n- [x] Draft | state | note |\n"
+                "  Step | State | Notes |\n  Release | now | ready |")
+        output = self.write(root, "--stands", text)
+        self.assertIn("  Draft: checks, 1 of 1\n", output)
+        self.assertNotIn("  Printout: checks,", output)
+        self.assertIn("  Rollout: track, 1 step, at Release\n", output)
+        self.assertNotIn("warning: no next step", output)
+
+    def test_table_owns_rows_that_look_like_headings(self):
+        root = self.post("Review a table with optional outer pipes")
+        text = "## Rollout\n\nStep | State\n--- | ---\n## Release | now"
+        output = self.write(root, "--stands", text)
+        self.assertIn("  Rollout: track, 1 step, at ## Release\n", output)
+        self.assertNotIn("warning: no next step", output)
+
+    def test_task_list_owns_items_that_look_like_table_headers(self):
+        root = self.post("Review a list with pipe characters")
+        text = ("- [x] Prep\n- [x] Draft | Step | State\n"
+                "  --- | --- | ---\n  Detail | Publish | now")
+        output = self.write(root, "--what", text)
+        self.assertIn("  what: checks, 2 of 2\n", output)
+        self.assertNotIn(": track,", output)
+        self.assertIn("warning: no next step", output)
+
+    def test_json_prints_the_same_read_and_write_receipts(self):
+        root = self.post("Read the exact cover receipt")
+        text = "- [x] Done"
+        code, output, error = self.run_cli("--json", "cover", root, "--what", text)
+        self.assertEqual((code, error), (0, ""))
+        read, written = map(json.loads, output.splitlines())
+        self.assertIsNone(read["cover"])
+        self.assertTrue(written["result"]["changed"])
+        self.assertEqual(written["result"]["cover"]["sections"], [{"key": "what", "text": text}])

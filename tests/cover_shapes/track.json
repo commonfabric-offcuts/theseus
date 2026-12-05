@@ -39,6 +39,33 @@
         "table"
       ],
       "shape": null
+    },
+    {
+      "name": "continued quote before table-like words and a short row",
+      "field": "stands",
+      "markdown": [
+        "> Example only",
+        "> Notes | Step | State",
+        "--- | --- | ---",
+        "Guide | Release | now",
+        "| Extra |"
+      ],
+      "blocks": ["quote", "paragraph"],
+      "shape": null,
+      "warnings": ["warning: no next step (no wait, payload or now)"]
+    },
+    {
+      "name": "continued quote before table-like words",
+      "field": "stands",
+      "markdown": [
+        "> Example only",
+        "> Notes | Step | State",
+        "--- | --- | ---",
+        "Guide | Release | now"
+      ],
+      "blocks": ["quote", "paragraph"],
+      "shape": null,
+      "warnings": ["warning: no next step (no wait, payload or now)"]
     }
   ]
 }
