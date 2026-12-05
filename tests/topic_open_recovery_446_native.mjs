@@ -278,6 +278,58 @@ try {
       await page.close();
     }
   }
+  if (expectation !== 'baseline') {
+    const destination = 't-' + '7'.repeat(32), from = 't-' + '8'.repeat(32);
+    await control({ method: 'navigation_topics', topics: [
+      { id: destination, title: 'Unread destination with a saved image' }, { id: from, title: 'Previous topic' },
+    ] });
+    const publication = randomUUID();
+    const sent = await control({ method: 'agent_message', operation_id: publication, topic_id: from,
+      sender: 'person', source: 'topic', body: 'Published image', attachments: [{ name: 'retained.png', png: [24, 18] }] });
+    assert.equal(sent.status, 'committed');
+    let target;
+    for (let index = 0; index < 28; index++) {
+      const receipt = await control({ method: 'agent_message', operation_id: randomUUID(), topic_id: destination,
+        join: index === 0, whole_topic: true, read: index === 27, body: 'Unread fixture dossier ' + index,
+        post_args: { divergence_reason: 'Independent unread fixture dossier.' } });
+      assert.equal(receipt.status, 'committed');
+      if (!index) target = receipt.result.message_id;
+    }
+    const saved = 'A topic draft with a saved image';
+    await command('draft.save', { draft_id: randomUUID() }, {
+      topic_id: destination, source_ref: { kind: 'topic', id: destination }, generation: randomUUID(),
+      body: saved, addressees: [], attachments: [{ id: publication + '-media-0' }], quotes: [],
+    }, { draft_revision: 0 });
+    const page = await context.newPage(), hold = 'retained-image-read';
+    let armed = false;
+    try {
+      await page.bringToFront();
+      await page.goto(origin + '/?topic=' + from);
+      await page.locator('body[data-ready=true]').waitFor();
+      const disclosure = page.locator('#outline .ol-outcome[data-workspace-id=w1] .ol-disclosure');
+      if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+      await command('message.mark', { message_id: target }, { marked: true }, { mark_revision: 0 });
+      const badge = page.locator('#outline a[data-topic-id="' + destination + '"] .unread-count[data-lands]').first();
+      await badge.filter({ hasText: /^1$/ }).waitFor();
+      await control({ method: 'read_hold', hold_id: hold, name: 'media', phase: 'callback' });
+      armed = true;
+      await badge.click();
+      let held;
+      for (let attempt = 0; attempt < 100 && !held; attempt++) {
+        const { events } = await control({ method: 'admission_events' });
+        held = events.find(event => event.event === 'hold-enter' && event.hold_id === hold);
+        if (!held) await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      assert.equal(held?.read_class, 'background', 'the saved attachment is being checked off the foreground lane');
+      await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, target, { timeout: 2000 });
+      await badge.waitFor({ state: 'hidden', timeout: 2000 });
+      assert.equal(await page.locator('#inline-writing-body').inputValue(), saved);
+      report.heldImageAllowedUnread = true;
+    } finally {
+      if (armed) await control({ method: 'read_release', hold_id: hold });
+      await page.close();
+    }
+  }
   await context.close();
 } finally {
   await browser?.close();
