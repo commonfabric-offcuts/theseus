@@ -144,7 +144,18 @@ def stored_value(raw):
     value = dict(EMPTY_COVER, waiting=[])
     if raw:
         value.update(json.loads(raw) if isinstance(raw, str) else raw)
+    value.pop("revision_entry", None)
     return value
+
+
+def changed_cover_fields(before, after):
+    """Names of fields that differ after normalization, including individual sections."""
+    changed = [key for key in ("stands", "waiting", "payload") if before.get(key, EMPTY_COVER[key]) != after.get(key, EMPTY_COVER[key])]
+    old_birth, new_birth = before.get("birth", {}), after.get("birth", {})
+    changed.extend(key for key in ("nature", "done_when") if old_birth.get(key) != new_birth.get(key))
+    old_sections, new_sections = before.get("sections", {}), after.get("sections", {})
+    changed.extend("section." + key for key in COVER_SECTIONS if old_sections.get(key) != new_sections.get(key))
+    return changed
 
 
 def has_cover_words(value):

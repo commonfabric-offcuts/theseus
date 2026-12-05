@@ -32,6 +32,29 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
 
 A cover with every field clear is no cover, and the page shows none.
 
+### Cover changes in the Record
+
+`aim-next cover ROOT --expected 2 --what "Checks passed" --note "Verified both browsers"`
+keeps a short plain-text note with the new revision. The note is at most 300
+characters after whitespace is folded. On a dossier with a recorded cover,
+`cover --note` can record a correction without changing the cover's fields.
+A write with unchanged fields and no note keeps its existing revision.
+
+Core stores the note and the names of fields that actually changed in the
+same immutable act as the cover. This adds no message, delivery, unread
+mark or reply count. Older revisions derive their changed fields from
+adjacent acts. The current cover and feed projections keep their existing
+shape.
+
+Opening a closed dossier's Record calls `dossier_cover_revisions` with its
+root `message_id`. The read returns `topic_id`, `root_id`, and a bounded
+page of `items` with `revision`, `at_ms`, `by`, optional `note` and
+`changed_fields`. The latest revisions are first. An optional `cursor`
+loads revisions strictly before it and `limit` sets the page size up to
+40. Readers can choose to load the earlier revisions via `next_cursor`.
+Only readers of the dossier can read its revisions. The Record shows them
+as ◆ lines in time order alongside the reply rows.
+
 ### Ordered sections
 
 A cover write can add `sections` as an object with any of `why`, `what`,

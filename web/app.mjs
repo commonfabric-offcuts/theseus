@@ -138,7 +138,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
-import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
 import { newestNew } from './stack-order.mjs';
@@ -1367,7 +1367,7 @@ function actedListCard(mark) {
     .find(node => node.getClientRects().length) : card.getClientRects().length ? card : entry;
   return node?.getClientRects().length && node.getBoundingClientRect().height > 0 ? { entry, node, mark } : null;
 }
-function captureListAnchor({ closingWriting = false, reading = null, coverChange = false } = {}) {
+function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null } = {}) {
   const at = document.activeElement, list = $('messages');
   const writing = !closingWriting && inline?.root.contains(at) && registry.isCurrent(registry.inline) && inView(inline.field);
   const field = !closingWriting && !writing && $('main').contains(at) && typingField(at) && inView(at);
@@ -1375,7 +1375,8 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const first = writing || field || acted ? null : reading ?? firstInView();
   const loading = first?.dataset.line === 'older';
   const coverReply = coverChange && first && firstCoverReading(list, first, feedMessages);
-  const anchor = writing ? inline.field : field ? at : acted ? acted.node : loading ? list : coverReply || first;
+  const recordReply = recordReading && first && recordHistoryReading(list, recordReading, first);
+  const anchor = writing ? inline.field : field ? at : acted ? acted.node : loading ? list : recordReply || coverReply || first;
   const control = anchor === list && (first?.dataset.line === 'older') ? first : null;
   const cards = entries(list).filter(entry => drawn(list, entry.dataset.id));
   const cardHold = !writing && !field && !acted && anchor !== list && list.contains(anchor);
@@ -1402,7 +1403,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const edge = control?.getBoundingClientRect().top, last = cards.at(-1), present = control ? new Set(entries(list)) : null;
   return { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
     topicViews: views,
-    acted, baseline: Boolean(writing || field || acted || control || coverReply || anchor !== cards[0] || tops.get(anchor) < 0),
+    acted, baseline: Boolean(writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
     newest: entries(list).reduce((seq, card) => Math.max(seq, Number(card.dataset.seq) || 0), 0) };
 }
@@ -1573,7 +1574,8 @@ function releaseTopArrivals(absorb = false) {
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
 }
-function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false } = {}) {
+function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
+  const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const paintHeld = () => {
     if (act) {
@@ -1588,7 +1590,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     }
 
     // Nested stack arrangements belong to the same repaint and the same hold.
-    if (anchorDepth || anchorActing && !act && !incoming) return paint();
+    if (anchorDepth || anchorActing && !act && !preserveReading) return paint();
     // Each paint captures its own list and arrival identities. A saved
     // dossier replaces only the element and position used for restoration.
     if (anchorHold) {
@@ -1601,8 +1603,8 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const olderAnchor = previous?.anchor;
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
-    const saved = captureListAnchor({ closingWriting, reading, coverChange });
-    if ((incoming || closingWriting) && saved.y > 0) saved.baseline = true;
+    const saved = captureListAnchor({ closingWriting, reading, coverChange, recordReading });
+    if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
     listEndHold = null;
     saved.retryEnd = incoming;
@@ -1635,7 +1637,7 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   };
   // A local submission may be the visible reading owner while it is absent
   // from canonical selectors. Nested paints and deliberate acts keep theirs.
-  return !act && !anchorDepth && (!anchorActing || incoming) ? keepPendingSendPlace(list, paintHeld, {
+  return !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
     current: () => Boolean(registry && views && !registry.disposed && !retired && !topicUnavailable &&
       !authorityReviewPending() && views === sourceViews && listAccessEpoch === access),
     restore: restorePendingSendPlace, keepPageAnchor: true,
@@ -1798,7 +1800,7 @@ function inView(node) { const box = node.getBoundingClientRect(); return box.bot
 // its stack moves it no more than one above the stack.
 const MESSAGE_ENTRIES = '#messages > [data-id], #messages > .reply-stack > [data-id], #messages > .reply-stack > .stack-replies > [data-id]';
 function firstInView() {
-  return [...document.querySelectorAll(`${MESSAGE_ENTRIES}, #messages .dossier-cover, #messages .stack-earlier, #messages > [data-line=older]`)].find(inView);
+  return [...document.querySelectorAll(`${MESSAGE_ENTRIES}, #messages .dossier-cover, #messages [data-cover-revision], #messages .stack-earlier:not(.stack-cover-history-control), #messages > [data-line=older]`)].find(inView);
 }
 // The first card drawn now, after last, that the list did not hold before:
 // one loaded, not one a fold or a join only draws again.
@@ -2308,6 +2310,17 @@ function paintDossierSourceStatus() {
   }
 }
 // The page's reply stacks and what the person does to them, made with the first messages.
+async function readRecordCoverHistory(args) {
+  const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
+  if (!registry || !openDossierPage(paging, access)) return null;
+  let answer, failure;
+  try { answer = await registry.cleanup.list(options => api.view('dossier_cover_revisions', args, options)); }
+  catch (error) { failure = error; }
+  await pressHold.over();
+  if (views !== sourceViews || !openDossierPage(paging, access)) return null;
+  if (failure) throw failure;
+  return checkedView(answer, bootstrap.instance_id);
+}
 function feedOf() {
   stackFeed ??= new StackFeed({ list: $('messages'), messages: feedMessages, viewer: bootstrap.actor, instanceId: bootstrap.instance_id,
     readNamed: (name, args) => api.view(name, args, { readClass: 'foreground' }),
@@ -2336,6 +2349,7 @@ function feedOf() {
     },
     archiveCount: () => views?.dossierPaging?.counts?.archived,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
+    readCoverRevisions: readRecordCoverHistory,
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
       if (cursor) return () => run(() => loadDossierMembers(root, cursor));
@@ -2346,7 +2360,7 @@ function feedOf() {
     },
     menuTagged: (id, row, at, current) => menuOpenDossier(id, row, at, () => current() && canReadOpenDossiers()),
     refreshPositions: () => views.readPositions((name, args) => api.view(name, args)), arranged: stacksRedrawn,
-    hold: (paint, act) => keepListAnchor(paint, act), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
+    hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
     // A title bar's ⋯ opens the menu a right-click on its first message opens (item 473).

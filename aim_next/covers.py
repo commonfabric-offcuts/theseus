@@ -19,8 +19,8 @@ fenced on.
 import json
 import re
 
-from .contract import Refusal
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, done_of, owners_word, shown, stored_value, written
+from .contract import Refusal, _bounded_page, _page_size
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, done_of, owners_word, shown, stored_value, written
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
 
@@ -143,6 +143,12 @@ class Covers:
         if not seen:
             raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
 
+    def _record_cover(self, db, actor, message, before, value, revision, note=None, *, tell=True):
+        entry = {"changed_fields": changed_cover_fields(before, value)}
+        if note is not None:
+            entry["note"] = note
+        return self._record_act(db, "cover", message, "", actor, dict(value, revision_entry=entry), revision, tell=tell)
+
     def _command_stack_birth(self, db, actor, envelope):
         root, topic = self._acted_message(db, actor, envelope["target"])
         args, expected = envelope["args"], envelope["expected"]
@@ -187,7 +193,7 @@ class Covers:
             self._record_act(db, "name", root, "", actor, name, 1, tell=False)
             revisions["name_revision"] = 1
         revisions["cover_revision"] += 1
-        version = self._record_act(db, "cover", root, "", actor, value, revisions["cover_revision"])
+        version = self._record_cover(db, actor, root, before, value, revisions["cover_revision"])
         version = self._cover_refreshed(db, actor, root, before, value, revisions["cover_revision"], version)
         cover = current_acts(db, actor, [root["id"]])[root["id"]]["cover"]
         return dict(revisions, message_id=root["id"], topic_id=root["topic_id"], cover=cover, acts_version=version), [
@@ -195,7 +201,10 @@ class Covers:
 
     def _command_stack_cover(self, db, actor, envelope):
         message, topic = self._acted_message(db, actor, envelope["target"])
-        fields = written(envelope["args"])
+        args = dict(envelope["args"])
+        note = _line(args.pop("note"), "The revision note", 300) if "note" in args else None
+        fields = written(args) if args or note is None else {}
+        changes_cover = bool(fields)
         # A cover is the dossier's, on its first message as the writer's Core finds it.
         if StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
@@ -206,6 +215,8 @@ class Covers:
         if envelope["expected"]["cover_revision"] != current:
             raise Refusal("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed", {"cover_revision": current})
         before = stored_value(self._act_value(db, message["id"], "cover", ""))
+        if note is not None and not fields and current == 0:
+            raise Refusal("INVALID_ARGUMENT", "Write the first cover before adding a note on its own")
         if "waiting" in fields:
             fields["waiting"] += [w for w in before["waiting"] if w.get("ask_id")]
         section_patch = fields.pop("sections", None)
@@ -225,7 +236,7 @@ class Covers:
                     self._cover_payload(db, actor, message, wait["message_id"], what="wait source")
         owner = self._cover_owner(db, message["topic_id"])
         # A section patch leaves the stored acceptance in place unless it also sets the payload.
-        if value["payload"] is not None and (section_patch is None or "payload" in fields):
+        if value["payload"] is not None and changes_cover and (section_patch is None or "payload" in fields):
             payload = value["payload"]
             if "payload" in fields:
                 payload = dict(payload, seq=self._cover_payload(db, actor, message, payload["message_id"])["seq"])
@@ -233,10 +244,10 @@ class Covers:
             # Done is the owner's record, read now, whoever writes: never what the writer says.
             value["payload"] = dict(payload, done=done_of(db, owner, payload["message_id"], payload.get("done_by")))
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
-        if value == before:
+        if value == before and note is None:
             acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
-        version = self._record_act(db, "cover", message, "", actor, value, current + 1)
+        version = self._record_cover(db, actor, message, before, value, current + 1, note)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
         cover = current_acts(db, actor, [message["id"]])[message["id"]]["cover"]
         return dict(result, cover=cover, cover_revision=current + 1, changed=True, acts_version=version), [
@@ -259,13 +270,14 @@ class Covers:
             done = done_of(db, actor, message_id, value["payload"].get("done_by"))
             if value["payload"].get("done") == done:
                 continue
-            value["payload"] = dict(value["payload"], done=done)
+            before = value
+            value = dict(before, payload=dict(before["payload"], done=done))
             # The cover is on its dossier's first message, which the owner reads to have acted on its payload.
             root = db.execute("SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to FROM messages m WHERE m.id=:id AND " + VISIBLE,
                               {"id": row["message_id"], "actor": actor}).fetchone()
             if root is None:
                 continue
-            version = self._record_act(db, "cover", root, "", actor, value, row["revision"] + 1)
+            version = self._record_cover(db, actor, root, before, value, row["revision"] + 1)
             affected.append({"kind": "acts", "id": row["topic_id"], "version": version})
         return affected
 
@@ -280,3 +292,33 @@ class Covers:
                 **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
                 "cover": acts["cover"], "cover_revision": acts["cover_revision"], "owner": self._cover_owner(db, message["topic_id"]),
                 "refresh": acts.get("cover_refresh"), "refresh_revision": acts.get("cover_refresh_revision", 0)}
+
+    def _view_dossier_cover_revisions(self, db, actor, args):
+        message, _ = self._acted_message(db, actor, {"message_id": args.get("message_id")})
+        root = message["id"]
+        if StackRoots(db, actor).root(root) != root:
+            raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
+        cursor = args.get("cursor")
+        if cursor is not None and (type(cursor) is not int or not 1 <= cursor <= 2**63 - 1):
+            raise Refusal("INVALID_ARGUMENT", "Invalid cover revision cursor")
+        limit = min(_page_size(args), 40)
+        # The unique act index seeks to this root and revision. One older row
+        # supplies the preceding value for the last legacy row on the page.
+        boundary = "" if cursor is None else "AND revision<? "
+        params = (root, limit + 1) if cursor is None else (root, cursor, limit + 1)
+        rows = db.execute("SELECT revision,at_ms,actor_id,value FROM message_acts "
+                          "WHERE message_id=? AND kind='cover' AND owner='' " + boundary +
+                          "ORDER BY revision DESC LIMIT ?", params).fetchall()
+        values = [json.loads(row["value"]) for row in rows]
+
+        def item(index):
+            row = rows[index]
+            value = values[index]
+            entry = value.get("revision_entry")
+            if entry is None:
+                before = stored_value(values[index + 1] if index + 1 < len(rows) else None)
+                entry = {"changed_fields": changed_cover_fields(before, stored_value(value))}
+            return dict(entry, revision=row["revision"], at_ms=row["at_ms"], by=row["actor_id"])
+
+        return _bounded_page({"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root},
+                             range(len(rows)), limit, item, "revision")

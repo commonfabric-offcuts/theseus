@@ -39,6 +39,7 @@ def register(verb):
     cover.add_argument("--operation")
     # Where it stands, retaining its lines; "" clears it.
     cover.add_argument("--stands")
+    cover.add_argument("--note", help="Keep a short note with this cover revision")
     cover.add_argument("--release-chart", metavar="OUTCOME", help="Update the Dev release chart for this pipeline")
     cover.add_argument("--release-chart-on-change", action="store_true",
                        help="Skip a chart refresh when only the forecast clock has advanced")
@@ -136,6 +137,8 @@ class CoverVerbs:
     def cover_args(self):
         """The fields this run sets or clears, from its options; {} when it only reads."""
         options, args = self.options, {}
+        if options.note is not None:
+            args["note"] = options.note
         if options.stands is not None:
             args["stands"] = options.stands
         sections = {key: getattr(options, key) for key in COVER_SECTIONS if getattr(options, key) is not None}
