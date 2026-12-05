@@ -433,7 +433,7 @@ export function parseBlocks(text, { partial = false, meter, images = null, cover
 // A link's target with its escapes read: \) is ).
 const unescaped = target => target.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 
-function readInlineSpans(m, { partial = false, meter, coverFragments = false } = {}) {
+function readInlineSpans(m, { partial = false, meter, coverFragments = false, coverFragmentControls } = {}) {
   const text = m.text, n = text.length;
   const escapes = k => text[k] === '\\' && isEscapable(text[k + 1]);
   // Each run of backticks, by its length: where code that opens with a run of
@@ -526,7 +526,7 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false } =
         const target = u > 0 && !opener.holdsLink ? unescaped(text.slice(k + (angled ? 3 : 2), u - (angled ? 1 : 0))) : '';
         // A cover can ask the parser for a heading target. It receives the
         // fragment as data, without giving the ordinary link renderer a URL.
-        const fragment = coverFragments && /^#[^\s#\x00-\x1f\x7f]+$/u.test(target);
+        const fragment = (coverFragments || coverFragmentControls?.has(m.at(opener.at))) && /^#[^\s#\x00-\x1f\x7f]+$/u.test(target);
         const link = fragment ? { fragment: target.slice(1) } : target && writtenLink(target, { meter, localReference: angled });
         if (link) {
           named[opener.at] = { words: k, end: u + 1, link };
@@ -657,9 +657,9 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false } =
   return spans;
 }
 
-function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false } = {}) {
+function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false, coverFragmentControls } = {}) {
   const text = m.text, n = text.length;
-  spans ??= readInlineSpans(m, { partial, meter });
+  spans ??= readInlineSpans(m, { partial, meter, coverFragmentControls });
   const element = (tag, className, start, end) => { const node = doc.createElement(tag); if (className) node.className = className; return placed(node, { start: m.at(start), end: m.at(end) }); };
   const textNode = words => placed(doc.createTextNode(words.text), { words });
   const unplaced = node => { SOURCE.delete(node); for (const child of node.childNodes ?? []) unplaced(child); return node; };
@@ -699,7 +699,9 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (!inner) return linkNode(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true }));
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
-    const a = linkNode(doc, text.slice(...inner), link, node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true }));
+    const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true });
+    const a = link.fragment === undefined ? linkNode(doc, text.slice(...inner), link, placeLink)
+      : placeLink(coverFragmentControls.get(m.at(start)));
     a.textContent = '';
     for (const child of words(inner)) a.append(linkLabelRanges ? child : unplaced(child));
     return a;

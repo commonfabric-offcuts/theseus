@@ -294,6 +294,14 @@ message is more than a page behind its newest reply, the Reader's sheet
 opening only where it is pressed (at 320, 375 and 390 and on a laptop), and the
 open Reader's line following a rewrite and the owner's 👍.
 
+## Evidence beneath a cover row
+
+A fragment link in a cover table cell can name a heading in the same
+cover field. The link's label opens the heading and its contents beneath
+that row. The fold starts closed. A heading marked `{bars}` still shows
+its chart when opened. An unresolved or ambiguous target keeps its
+authored words. The fold uses the existing cover text and source ranges.
+
 ## Waiting count in the outline (item 756)
 
 `workspaces` items add `cover_waiting`, one per readable cover with a nonempty

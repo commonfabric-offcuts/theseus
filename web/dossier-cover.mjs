@@ -1,4 +1,5 @@
 import { currentQuestionCover } from './question-state.mjs';
+import { foldCoverEvidence } from './cover-evidence-folds.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
 // waits on the outcome's owner (each with the default that holds if they say nothing),
@@ -512,7 +513,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   for (const field of sections) {
     const { key, label, text } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
-    const blocks = parseBlocks(text);
+    const blocks = parseBlocks(text, { coverFragments: true });
     const nodes = formatNodes(text, { doc });
     const positions = coverShapeNodes(doc, nodes, blocks);
     const { section, summary, body } = coverDisclosure(title, {
@@ -546,7 +547,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     summary.append(preview);
     if (progress) summary.append(progress);
-    body.append(...nodes);
+    const evidence = foldCoverEvidence(doc, nodes, blocks);
+    body.append(...nodes.filter((_, index) => !evidence.has(index)));
     wrapCoverItemReferences(doc, body);
     quotable(body, `section.${key}`, text);
     line('cover-field', [key, text]).append(section);
