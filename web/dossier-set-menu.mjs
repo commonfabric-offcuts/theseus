@@ -402,9 +402,9 @@ export class DossierSetMenu {
       return;
     }
     const rowArchive = { ...callbacks, root };
-    rowArchive.undo = handles.rememberDossierUndo?.((at, report) => {
+    rowArchive.undo = handles.rememberDossierUndo?.(() => {
       this.send(handles, { kind: 'stack.batch_undo', target: { topic_id: handles.topic.id, operation_id: rowArchive.forward },
-        args: {}, rowUndo: rowArchive, undoWords: report && `Brought back “${rowArchive.title}”`, undoTitle: rowArchive.title });
+        args: {}, rowUndo: rowArchive, quietUndo: true });
       return false;
     }, { kind: 'kept-dossier',
       ready: () => Boolean(rowArchive.forward && this.current(handles) && !this.pending.has(this.scope(handles))) });
@@ -440,7 +440,7 @@ export class DossierSetMenu {
       entry.used = true;
       const target = links ? { workspace_id: handles.workspaceId } : { topic_id: handles.topic.id };
       this.send(handles, { kind: undoKind, target: { ...target, operation_id: entry.operationId },
-        args: {}, undoWords: report && entry.words, undoTitle: entry.title });
+        args: {}, undoWords: report && entry.words, undoTitle: entry.title, quietUndo: entry.quiet, forwardNotice: entry.notice });
       return false;
     }, { ready, kind: links ? 'workspace.link_batch_remove' : files ? 'file.archive' : notebook ? 'memory.batch' :
       shortcut ? 'rail-dossier-shortcut' : 'stack.batch' });
@@ -465,6 +465,7 @@ export class DossierSetMenu {
       const words = action === 'stack.trash' ? `Moved ${who} to Trash` :
         action === 'unstar-kept' ? `Unstarred and archived ${who}` : `Archived ${who}`;
       this.message(words, undo && { label: 'Undo', act: undo }, undoTitle ?? '');
+      entry.notice = this.notice;
       return;
     }
     if (shortcut?.key === 'trash') {
@@ -578,7 +579,14 @@ export class DossierSetMenu {
         rowArchive.undo?.discard();
         rowArchive.refused('The dossier was already archived.');
       }
-    } else if (kind === 'stack.batch_undo') this.message(operation.undoWords || 'Put back the dossier set.', null, operation.undoTitle ?? '');
+    } else if (kind === 'stack.batch_undo') {
+      if (operation.quietUndo) {
+        if (this.notice && (this.notice === operation.forwardNotice || this.notice === operation.retryNotice)) {
+          this.notice.remove();
+          this.notice = null;
+        }
+      } else this.message(operation.undoWords || 'Put back the dossier set.', null, operation.undoTitle ?? '');
+    }
     else if (kind === 'memory.batch_undo') this.message('Put back the page set.');
     else if (linkUndo) this.message('Put back the link set.');
     else if (receipt.result.changed) {
@@ -587,14 +595,15 @@ export class DossierSetMenu {
       const title = args.targets?.length === 1 && session?.anchor?.querySelector('.open-dossier-title, .shelf-title')?.textContent;
       const names = session?.shortcut?.title || title;
       const who = count === 1 && names ? `“${names}”` : dossierCount(count);
-      const undoWords = fileArchive ? null : args.act === 'stack.aside' ? `Brought back ${who}` :
-        args.act === 'stack.trash' ? `Took ${who} out of Trash` :
+      const undoWords = fileArchive ? null : args.act === 'stack.trash' ? `Took ${who} out of Trash` :
         operation.unstarKept ? `Restored stars to ${who}` : null;
       const action = fileArchive || session?.shortcut?.key === 'trash' ? null :
         operation.unstarKept ? 'unstar-kept' : args.act;
       // The committed write makes its Undo available even while the rail
       // checks which of the changed dossiers actually left Open dossiers.
-      if (dossierUndo) Object.assign(dossierUndo, { operationId: request.operation_id, words: undoWords, title: names });
+      if (dossierUndo) Object.assign(dossierUndo, {
+        operationId: request.operation_id, words: undoWords, title: names, quiet: !fileArchive && args.act === 'stack.aside',
+      });
       let moved = count;
       if ((action === 'stack.aside' && handles.topic.kind === 'topic') || action === 'unstar-kept') {
         const { changes } = receipt.result;

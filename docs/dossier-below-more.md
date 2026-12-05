@@ -8,8 +8,8 @@ row only flashes.
 Swiping a message itself uses the personal fold. The menu offers Archive
 and Bring back. In a topic, the Archive action for a starred dossier is
 named Keep in Open dossiers. Command-Z reverses the act. More works even
-with no older page. Keep stays quiet. Archive, Bring back, moving to or out
-of Trash, and removing the star that kept a dossier on show use one-line
+with no older page. Keep and Bring back stay quiet. Archive, moving to or
+out of Trash, and removing the star that kept a dossier on show use one-line
 notices with Undo. A long name is shortened on screen and available in full
 to assistive technology.
 The Reader offers the same act as an archive button beside the message's star,

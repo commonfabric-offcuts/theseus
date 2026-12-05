@@ -1710,7 +1710,6 @@ export class StackFeed {
         if (!this.gone && result.changed) {
           if (result.through === null) {
             this.shelf?.broughtBack(stack.id);
-            report(`Brought back “${title}”`, title);
           } else {
             this.shelf?.putAway(stack.id);
             report(`Archived “${title}”`, title);
@@ -1747,9 +1746,11 @@ export class StackFeed {
           const current = latest?.aside_revision === asideRevision && !latest.trashed;
           const unconfirmed = !latest || latest.aside_revision < asideRevision;
           const archived = current && latest.below && (!this.keepArchivedStarred || !latest.starred?.length);
-          if (below && (archived || unconfirmed && !kept)) dismiss = this.showDossierUndo(`Archived “${title}”`, undo, title);
-          else if (!below && position.below && (unconfirmed || current && !latest.below))
-            dismiss = this.showDossierUndo(`Brought back “${title}”`, undo, title);
+          if (below && (archived || unconfirmed && !kept)) {
+            dismiss = this.showDossierUndo(`Archived “${title}”`, undo, title, root);
+          } else if (!below && this.dossierNoticeRoot === root) {
+            this.dismissDossierNotice?.();
+          }
         }
         committed?.(result);
       };
@@ -1815,12 +1816,13 @@ export class StackFeed {
     };
     return Object.assign(act, { drag, horizontal: true });
   }
-  showDossierUndo(words, undo, title) {
+  showDossierUndo(words, undo, title, root = null) {
     this.dismissDossierNotice?.();
     const dismiss = this.dossierNotice
       ? this.dossierNotice(words, undo, title)
       : showDossierUndo(this.doc, words, undo, title);
     this.dismissDossierNotice = dismiss;
+    this.dossierNoticeRoot = root;
     return dismiss;
   }
   // through: Option was held, so a swipe right folds the message and every one before it (foldThrough).

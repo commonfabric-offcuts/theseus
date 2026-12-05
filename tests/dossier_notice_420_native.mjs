@@ -92,18 +92,28 @@ try {
         await press(page.getByRole('menuitem', { name }).or(page.getByRole('menuitemcheckbox', { name })).last());
       };
       const undo = () => press(notice.getByRole('button', { name: 'Undo ⌘Z', exact: true }));
+      const quiet = async words => {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await notice.count(), 0, words);
+      };
+      const undoRestore = async id => {
+        const reverse = receiptFor('stack.aside', id);
+        await page.keyboard.press('Meta+z');
+        await recorded(reverse);
+      };
       for (const attempt of [1, 2]) {
         await open();
         await row.waitFor();
+        const restore = receiptFor('stack.aside', root);
         if (attempt === 1) await press(row);
         else await menu(row, 'Back to the feed');
+        await recorded(restore);
         await section.waitFor();
-        await checkNotice(`Brought back “${title}”`, `kept-restore-${attempt}`);
-        await undo();
+        await quiet('Bringing a kept dossier back stays quiet');
+        await undoRestore(root);
         await section.waitFor({ state: 'hidden' });
-        await notice.waitFor({ state: 'hidden' });
       }
-      console.log(`PASS ${engine} ${width}: Open dossiers row and Back to the feed menu, compact full-name Undo`);
+      console.log(`PASS ${engine} ${width}: quiet Open dossiers row and Back to the feed menu, with keyboard Undo`);
       if (mode === 'restore-only') continue;
 
       await open();
@@ -163,13 +173,18 @@ try {
           await menu(shelf, 'Bring back');
         }
       };
-      await bringBack();
-      await checkNotice(`Brought back “${plainTitle}”`, 'archive-bring-back');
-      await undo();
-      if (!phone) await ordinary.waitFor({ state: 'hidden' });
-      else await ordinary.locator('[aria-label="Bring back"]').first().waitFor({ state: 'attached' });
-      await bringBack();
-      await checkNotice(`Brought back “${plainTitle}”`, 'archive-bring-back-again');
+      for (const attempt of [1, 2]) {
+        const restore = receiptFor('stack.aside', plain);
+        await bringBack();
+        await recorded(restore);
+        await ordinary.waitFor();
+        await quiet('Bringing an archived dossier back stays quiet');
+        if (attempt === 1) {
+          await undoRestore(plain);
+          if (!phone) await ordinary.waitFor({ state: 'hidden' });
+          else await ordinary.locator('[aria-label="Bring back"]').first().waitFor({ state: 'attached' });
+        }
+      }
       console.log(`PASS ${engine} ${width}: unstarred feed Archive and ${phone ? 'phone More' : 'Archive shelf'} Bring back twice with Undo`);
 
       await ordinary.waitFor();
