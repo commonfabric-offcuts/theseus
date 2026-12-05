@@ -1,6 +1,7 @@
 // Viewer/device preferences only. Core's cover words and revision are untouched.
 import { parseBlocks, formatNodes, inlineNodes, inheritSourceSpan, markSourceDecoration, replaceListMarker, sliceFormattedText, sourcePosition } from './message-format.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
+import { prepareCoverRowChoices } from './cover-row-choices.mjs';
 
 const documents = new WeakMap();
 const PREFIX = 'theseus:cover-sections:1:';
@@ -218,7 +219,10 @@ function shapeSection(doc, nodes, blocks, start, end) {
       continue;
     }
     const track = drawTrack(doc, nodes[index], blocks[index]);
-    if (!track) continue;
+    if (!track) {
+      prepareCoverRowChoices(doc, nodes[index], blocks[index]);
+      continue;
+    }
     nodes[index] = track.list;
     progress ??= track.progress;
   }

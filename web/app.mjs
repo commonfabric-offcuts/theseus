@@ -3313,6 +3313,30 @@ async function askFromCover(id, topicId, button, quote) {
     composer.appendQuote(quote, presentation);
 }
 
+const rowChoiceSends = new Set();
+async function sendCoverChoices({ wait, topicId }, body, opener, current) {
+  const id = wait.ask_id;
+  if (!current() || !coverActionAvailable(topicId) || rowChoiceSends.has(id)) return;
+  rowChoiceSends.add(id);
+  try {
+    const ref = { kind: 'message', id };
+    const p = reader.dialog.open && reader.source?.source_ref?.id === id ? reader.presentation
+      : await openSource(ref, opener, marks.capture(id), 'reply', null, { land: true });
+    if (!current() || !p || !registry.isCurrent(p) || !coverActionAvailable(topicId) ||
+        p.sourceUnavailable || p.availabilityUnconfirmed || p.source?.source_ref?.id !== id) return;
+    const question = questionOf(p.source);
+    if (p.source.topic_id !== topicId || p.source.intent !== 'ask' ||
+        question?.archived || question?.state !== 'waiting' || !question.waiting_on?.includes(bootstrap.actor) ||
+        revisionOf(p.source) !== wait.revision) {
+      reader.notice('This Ask changed. Return to the cover for the current choices.');
+      return;
+    }
+    await reader.sendCoverChoices(ref, body);
+  } finally {
+    rowChoiceSends.delete(id);
+  }
+}
+
 // Every page of the person's marks in this topic.
 function loadMarks() {
   if (!marks || topicUnavailable) return Promise.resolve(true);
@@ -5142,7 +5166,8 @@ async function initialize() {
   const asked = parseRoute(new URL(location.href));
   if (asked.kind === 'phone-check') { await phoneCheck({ api, bootstrap, topicId: asked.id }); document.body.dataset.ready = 'true'; return; }
   configureCoverAnswers(() => ({ reactions, changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
-  configureCoverActions({ accept: acceptCoverPayload, ask: (...args) => run(() => askFromCover(...args)) });
+  configureCoverActions({ accept: acceptCoverPayload, ask: (...args) => run(() => askFromCover(...args)),
+    sendChoices: sendCoverChoices });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
     changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
   shareLinksFrom(bootstrap.links?.origin);

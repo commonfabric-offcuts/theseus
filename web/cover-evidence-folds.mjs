@@ -33,8 +33,11 @@ export function foldCoverEvidence(doc, nodes, blocks) {
   const candidates = new Map(), referringTables = new Set();
   for (const [tableIndex, block] of blocks.entries()) {
     if (block.kind !== 'table' || !nodes[tableIndex].classList.contains('md-table-wrap')) continue;
+    const rows = nodes[tableIndex].querySelector('tbody').children;
     for (const [rowIndex, row] of block.rows.entries()) {
       for (const [column, links] of (row.fragmentLinks ?? []).entries()) {
+        const cell = rows[rowIndex]?.children[column];
+        if (!cell || cell.querySelector('.cover-row-choice-group')) continue;
         for (const link of links) {
           const heading = headings.get(fragmentKey(link.fragment));
           if (!heading || (heading.index <= tableIndex && tableIndex < heading.end)) continue;

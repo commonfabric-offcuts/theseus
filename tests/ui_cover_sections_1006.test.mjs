@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { configureCoverActions, coverSheet } from '../web/dossier-cover.mjs';
+import { coverRowChoiceText } from '../web/cover-row-choices.mjs';
 import { formatNodes, parseBlocks, sourcePosition } from '../web/message-format.mjs';
 
 const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',nameOf:x=>x};
@@ -427,4 +428,110 @@ test('a cover keeps literal references when a heading is duplicated or in anothe
   assert.match(unclear.querySelector('.md-table').text, /\[Notes\]\(#notes\)/);
   const separate = paint('', context, { sections: [{ key: 'what', text: table }, { key: 'how', text: '## Notes\n\nEast.' }] });
   assert.equal(separate.querySelector('.cover-evidence-toggle'), null);
+});
+const rowChoiceWait = {
+  actor_id: context.viewer, ask_id: 'newest-ask', ask_seq: 20, revision: 1,
+  text: 'Choose what to do with the trail work.', options: [], default: null,
+};
+
+test('a row can keep its Do choices while its separate evidence folds beneath it', () => {
+  configureCoverActions({ sendChoices() {} });
+  try {
+    const { paint } = fixture();
+    const section = { key: 'what', text: [
+      '| Work | Do | Evidence |',
+      '| --- | --- | --- |',
+      '| Inspect | Keep / Delete | [Report](#report) |',
+      '| Confirm | Keep / [See](#notes) | Pending |',
+      '',
+      '## Report',
+      '',
+      'Details.',
+      '',
+      '## Notes',
+      '',
+      'Choice context.',
+    ].join('\n') };
+    const sheet = paint('', context, { sections: [section], waiting: [rowChoiceWait] });
+    const toggles = sheet.querySelectorAll('.cover-evidence-toggle');
+    assert.equal(toggles.length, 1);
+    const choices = sheet.querySelectorAll('.cover-row-choice-group');
+    assert.deepEqual(choices.map(group => group.getAttribute('aria-label')), ['Row 1', 'Row 2']);
+    toggles[0].onclick({ stopPropagation() {} });
+    assert.equal(sheet.querySelector('.cover-evidence-row').hidden, false);
+    assert.deepEqual(choices.map(group => group.hidden), [false, false]);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
+test('a cover option beginning with @ stays in the reply words', () => {
+  assert.equal(coverRowChoiceText(new Map([[1, '@trail-team']])), '“@trail-team” row 1.');
+});
+const rowChoiceFixtures = JSON.parse(readFileSync(new URL('./cover_shapes/row-choices.json', import.meta.url), 'utf8')).cases;
+for (const example of rowChoiceFixtures) {
+  test(`cover row choices: ${example.name}`, () => {
+    configureCoverActions({ sendChoices() {} });
+    try {
+      const { paint } = fixture();
+      const section = { key: 'what', text: example.markdown.join('\n') };
+      const groups = sheet => sheet.querySelectorAll('.cover-row-choice-group').filter(group => !group.hidden);
+      const sheet = paint('', context, { sections: [section], waiting: [rowChoiceWait] });
+      assert.deepEqual(groups(sheet).map(group => ({
+        number: Number(group.getAttribute('aria-label').split(' ')[1]),
+        labels: group.children.map(button => button.textContent),
+      })), example.rows);
+      const other = { ...rowChoiceWait, actor_id: 'someone-else' };
+      for (const [viewer, waiting] of [[context, []], [context, [other]], [{ ...context, readOnly: true }, [rowChoiceWait]]]) {
+        const plain = paint('', viewer, { sections: [section], waiting });
+        assert.equal(groups(plain).length, 0);
+        assert.ok(plain.querySelectorAll('.cover-row-choice-words').every(words => !words.hidden));
+      }
+    } finally {
+      configureCoverActions(null);
+    }
+  });
+}
+
+test('cover choices keep the current selection and use the newest Ask once per click', async () => {
+  let finish;
+  const calls = [];
+  configureCoverActions({ sendChoices: (...args) => { calls.push(args); return new Promise(resolve => { finish = resolve; }); } });
+  try {
+    const { doc, paint } = fixture();
+    const section = { key: 'what', text: rowChoiceFixtures[0].markdown.join('\n') };
+    const older = { ...rowChoiceWait, ask_id: 'older-ask', ask_seq: 10 };
+    const open = { ...cover, sections: [section], waiting: [rowChoiceWait, older] };
+    const sheet = paint('', context, open);
+    const [first, third] = sheet.querySelectorAll('.cover-row-choice-group');
+    const table = sheet.querySelector('.cover-row-choice-table');
+    const send = table.querySelector('.cover-answer');
+    const preview = table.querySelector('.cover-row-choice-preview');
+    const event = { stopPropagation() {} };
+    assert.equal(send.disabled, true);
+    assert.equal(preview.textContent, '');
+    third.children[0].onclick(event);
+    first.children[2].onclick(event);
+    first.children[0].onclick(event);
+    assert.equal(first.children[2].getAttribute('aria-pressed'), 'false');
+    assert.equal(first.children[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(preview.textContent, 'Posts “Move row 1, Keep row 3.” as your reply.');
+    const sending = send.onclick(event);
+    await send.onclick(event);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0].wait.ask_id, rowChoiceWait.ask_id);
+    assert.equal(calls[0][1], 'Move row 1, Keep row 3.');
+    assert.equal(calls[0][3](), true);
+    const recent = { ...rowChoiceWait, ask_id: 'later-ask', ask_seq: 30 };
+    assert.equal(coverSheet(doc, { ...open, waiting: [recent] }, context, sheet), sheet);
+    assert.equal(calls[0][3](), false);
+    finish();
+    await sending;
+    assert.equal(first.children[0].disabled, false);
+    assert.equal(first.children[0].getAttribute('aria-pressed'), 'false');
+    assert.equal(send.disabled, true);
+    assert.equal(preview.textContent, '');
+  } finally {
+    configureCoverActions(null);
+  }
 });

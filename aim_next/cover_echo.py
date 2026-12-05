@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""The CLI's shallow readback of Checks and Track from the returned cover."""
+"""The CLI's shallow readback of shapes from the returned cover."""
 
 import re
 
@@ -195,13 +195,26 @@ def _checks(lines):
     return f"checks, {done} of {total}" if total else None
 
 
-def cover_echo(cover):
+def _row_choice_count(header, rows):
+    if "Do" not in header or header[0] == "Slot":
+        return 0
+    column = header.index("Do")
+    count = 0
+    for _, row in rows:
+        if column < len(row):
+            labels = re.split(r"\s+/\s+", row[column])
+            count += len(labels) >= 2 and all(labels) and len(set(labels)) == len(labels)
+    return count
+
+
+def cover_echo(cover, viewer):
     """Describe one committed CLI cover snapshot without looking anything up."""
     if cover is None:
         return
     fields = [("stands", cover["stands"] or "")]
     fields.extend((section["key"], section["text"]) for section in cover.get("sections", ()))
     has_now = False
+    has_ask = any(wait.get("ask_id") and wait.get("actor_id") == viewer for wait in cover["waiting"])
     for field, text in fields:
         for label, lines, tables in _sections(field, text):
             if not tables:
@@ -217,6 +230,10 @@ def cover_echo(cover):
                     count = len(rows)
                     at = f", at {current}" if current else ""
                     yield f"  {label}: track, {count} {'step' if count == 1 else 'steps'}{at}"
+                elif has_ask:
+                    count = _row_choice_count(header, rows)
+                    if count:
+                        yield f"  {label}: row choices, {count} {'row' if count == 1 else 'rows'}"
                 for line_number, row in rows:
                     if len(row) != len(header):
                         cells = "1 cell" if len(row) == 1 else f"{len(row)} cells"

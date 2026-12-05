@@ -873,6 +873,23 @@ export class Reader {
     this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
   }
 
+  async sendCoverChoices(ref, body) {
+    if (!this.reply(ref)) return;
+    const editor = this.sessions.reply;
+    if (!this.admits(editor) || editor.context.topicId !== this.source.topic_id) return;
+    if (editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
+      this.notice('A reply is still sending. Use Check confirmation if it stays pending.');
+      return;
+    }
+    if (holdsWriting(editor.draft) || editor.draft.intent != null || editor.draft.whisper != null) {
+      this.notice('A reply is already saved here. Your table choices are still on the cover.');
+      return;
+    }
+    editor.edit({ ...chosen('tell'), body, caret: { start: body.length, end: body.length, direction: 'none' } });
+    this.drawEditor();
+    return this.send(false);
+  }
+
   // Where the words a quote takes are, as it takes them: the words selected,
   // or the passages lit, and of them what shows (all of them when none
   // does), held as heights from the top of the passage they end in, which

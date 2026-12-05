@@ -211,7 +211,7 @@ class CoverVerbs:
         for line in cover_lines(result["message_id"], result["cover_revision"], cover, found["owner"]):
             self.out.plain(line)
         if not self.out.as_json:
-            for line in cover_echo(cover):
+            for line in cover_echo(cover, self.actor):
                 self.out.plain(line)
             supplied = args.get("sections", {})
             untouched = [section["key"].title() for section in (cover or {}).get("sections", ())

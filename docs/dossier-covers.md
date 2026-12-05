@@ -355,6 +355,23 @@ generated item rows have no quote coordinates. The stored revision and
 coordinates remain on the reply. This uses existing cover history and needs no
 schema change.
 
+## Row choices on a cover
+
+A Markdown table column named `Do` can offer per-row choices such as
+`Move / Delete / Keep`. While the reader has an open Ask linked to the
+dossier, matching cells show one set of choices per row. Cells with other
+words stay as written. A second press clears a pick. Reloading the page
+clears unsent picks.
+
+**Send choices** groups rows by the selected words and sends one reply to
+the newest linked Ask using the ordinary reply composer. If a reply is
+already saved, it stays in the composer. An unconfirmed send uses the
+composer's pending reply and **Check confirmation**. The controls reuse
+the cover's existing waiting entries. The reader's visible Asks carry their
+original message sequence from the existing visibility read. Reopening a
+wait does not move the Ask ahead of a newer one. On cover write, the CLI echoes the
+number of selectable rows when the actor has the linked Ask.
+
 ## Light on cover words
 
 The topic cover shares the message and Reader palette for pointer Light.
