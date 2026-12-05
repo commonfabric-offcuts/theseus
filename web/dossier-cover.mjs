@@ -1,5 +1,6 @@
 import { currentQuestionCover } from './question-state.mjs';
 import { foldCoverEvidence } from './cover-evidence-folds.mjs';
+import { coverExampleControl } from './cover-example.mjs';
 // A dossier's cover (item 624, docs/dossier-covers.md): first in the folder,
 // right under its tab and above its messages, saying where it stands, what
 // waits on the outcome's owner (each with the default that holds if they say nothing),
@@ -269,6 +270,7 @@ function revisionLine(doc, cover, context) {
 function coverFooter(doc, cover, context, previous) {
   const footer = previous ?? (() => {
     const row = element(doc, 'div', 'cover-footer');
+    const links = element(doc, 'div', 'cover-footer-links');
     const title = element(doc, 'span', '', 'How this card works');
     const { section, body } = coverDisclosure(title, {
       ...context, doc, sectionId: JSON.stringify(['cover-help']), initiallyOpen: false,
@@ -284,8 +286,9 @@ function coverFooter(doc, cover, context, previous) {
       element(doc, 'p', '', 'No prompt has been added.'),
     );
     const meta = element(doc, 'div', 'cover-footer-meta');
-    row.append(section, meta);
-    return { row, keeper, meta, revision: null, revisionKey: null, refresh: null, refreshKey: null };
+    links.append(section);
+    row.append(links, meta);
+    return { row, links, keeper, meta, revision: null, revisionKey: null, refresh: null, refreshKey: null };
   })();
   const keeper = cover.writer ?? cover.by;
   const keeperWords = !keeper ? 'The cover writer keeps this card current.'
@@ -305,6 +308,14 @@ function coverFooter(doc, cover, context, previous) {
     footer.refresh = refreshControl(doc, cover, context);
     if (footer.refresh) footer.meta.append(footer.refresh);
     footer.refreshKey = refreshKey;
+  }
+  const useExample = context.viewer && context.viewer === cover.owner && context.rootId && coverActions?.useExample;
+  if (useExample && !footer.example) {
+    footer.example = coverExampleControl(doc, context, useExample);
+    footer.links.append(footer.example);
+  } else if (!useExample && footer.example) {
+    footer.example.remove();
+    footer.example = null;
   }
   return footer;
 }

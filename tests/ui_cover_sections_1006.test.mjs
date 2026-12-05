@@ -25,6 +25,38 @@ const toggle=(section,open)=>{section.open=open;section.listeners.toggle({target
 const tree=n=>({tag:n.tagName,cl:n.className,text:n.textContent,href:n.href??null,children:n.children.map(x=>typeof x==='string'?x:tree(x))});
 const unwrap=n=>n.classList?.contains('cover-section') ? [n.children[0].children[0],...n.children[1].children.flatMap(unwrap)] : [n];
 
+test('the outcome owner can use a cover as an example without double-submitting', () => {
+  const requests = [];
+  configureCoverActions({ useExample: (...args) => requests.push(args) });
+  try {
+    const { paint } = fixture(), owner = { ...context, viewer: cover.owner };
+    assert.equal(paint(raw, context).querySelector('.cover-example-button'), null);
+    assert.equal(paint(raw, { ...owner, readOnly: true }).querySelector('.cover-example-button'), null);
+    const sheet = paint(raw, owner);
+    const button = sheet.querySelector('.cover-example-button');
+    const status = sheet.querySelector('.cover-example').children[1];
+    assert.equal(status.getAttribute('role'), 'status');
+    const event = { stopPropagation() {} };
+    assert.equal(button.textContent, 'Use as example');
+    button.onclick(event);
+    button.onclick(event);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].slice(0, 3), [context.rootId, context.topicId, button]);
+    const callbacks = requests[0][3];
+    callbacks.pending();
+    assert.equal(button.disabled, true);
+    callbacks.committed();
+    assert.equal(status.textContent, 'Example tag applied.');
+    assert.equal(button.disabled, false);
+    button.onclick(event);
+    requests[1][3].refused(Error('This dossier is unavailable.'));
+    assert.equal(status.textContent, 'This dossier is unavailable.');
+    assert.equal(button.disabled, false);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('1006 all sections open; nested levels end at the next same/higher heading without lost words or source positions',()=>{
   const {paint,doc}=fixture(),sheet=paint(),words=sheet.querySelector('.cover-stands'),all=sections(sheet);
   assert.equal(all.length,4);assert.ok(all.every(n=>n.open));
