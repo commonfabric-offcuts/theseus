@@ -1,0 +1,95 @@
+{
+  "source_item": 437,
+  "cases": [
+    {
+      "name": "marked two-column table",
+      "field": "stands",
+      "markdown": [
+        "## Gaps between releases {bars}",
+        "",
+        "| Release | Hours |",
+        "| --- | --- |",
+        "| Dev 334 | 4 |",
+        "| Dev 335 | 2 |",
+        "| Dev 336 | 7 |",
+        "| Dev 337 | 5 |",
+        "| Dev 338 | 8 |",
+        "| Dev 339 | 4 |",
+        "| Dev 340 | 6 |",
+        "| Dev 341 | 8 |",
+        "| Dev 342 | 3 |",
+        "| Dev 343 | 7 |",
+        "| Dev 344 | 5 |",
+        "| Dev 345 | 2 |",
+        "| Dev 346 | 7 |",
+        "| Dev 347 | 5 |",
+        "| Dev 348 | 3 |",
+        "| Dev 349 | 6 |",
+        "| Dev 350 | 2 |",
+        "| Dev 351 | 3 |",
+        "| Dev 352 | 8 |",
+        "| Dev 353 | 6 |",
+        "| Dev 354 | 5 |",
+        "| Dev 355 | 4 |",
+        "| Dev 356 | 6 |",
+        "| Dev 357 | 8 |",
+        "| Dev 358 | 4 |",
+        "| Dev 359 | 3 |",
+        "| Dev 360 | 5 |",
+        "| Dev 361 | 7 |",
+        "| Dev 362 | 6 |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": {
+        "heading": "Gaps between releases",
+        "count": 29,
+        "first": {
+          "label": "Dev 334",
+          "number": 4
+        },
+        "last": {
+          "label": "Dev 362",
+          "number": 6
+        },
+        "echo": "gaps between releases: bars, 29"
+      }
+    },
+    {
+      "name": "unmarked two-column table",
+      "field": "stands",
+      "markdown": [
+        "## Gaps between releases",
+        "",
+        "| Release | Hours |",
+        "| --- | --- |",
+        "| Dev 334 | 4 |",
+        "| Dev 335 | 2 |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": null
+    },
+    {
+      "name": "marked three-column table",
+      "field": "stands",
+      "markdown": [
+        "## Gaps between releases {bars}",
+        "",
+        "| Release | Hours | Reason |",
+        "| --- | --- | --- |",
+        "| Dev 334 | 4 | Review |",
+        "| Dev 335 | 2 | Checks |"
+      ],
+      "blocks": [
+        "heading",
+        "table"
+      ],
+      "shape": null
+    }
+  ]
+}

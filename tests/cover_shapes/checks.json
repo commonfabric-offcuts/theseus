@@ -1,0 +1,76 @@
+{
+  "source_item": 426,
+  "cases": [
+    {
+      "name": "completed task list",
+      "field": "stands",
+      "markdown": [
+        "## Readiness",
+        "",
+        "- [x] Draft written",
+        "- [x] Tests passed",
+        "- [x] Review complete"
+      ],
+      "blocks": [
+        "heading",
+        "list"
+      ],
+      "shape": {
+        "heading": "Readiness",
+        "progress": "3 of 3"
+      }
+    },
+    {
+      "name": "open and completed tasks",
+      "field": "stands",
+      "markdown": [
+        "## Readiness",
+        "",
+        "- [x] Draft written",
+        "- [ ] Tests pending",
+        "- [ ] Review pending"
+      ],
+      "blocks": [
+        "heading",
+        "list"
+      ],
+      "shape": {
+        "heading": "Readiness",
+        "progress": "1 of 3"
+      }
+    },
+    {
+      "name": "task list with surrounding prose",
+      "field": "stands",
+      "markdown": [
+        "## Readiness",
+        "",
+        "The trial run comes first.",
+        "",
+        "- [x] Draft written",
+        "- [ ] Tests pending"
+      ],
+      "blocks": [
+        "heading",
+        "paragraph",
+        "list"
+      ],
+      "shape": null
+    },
+    {
+      "name": "task and ordinary bullet in the same list",
+      "field": "stands",
+      "markdown": [
+        "## Readiness",
+        "",
+        "- [x] Draft written",
+        "- Send the draft to the release owner"
+      ],
+      "blocks": [
+        "heading",
+        "list"
+      ],
+      "shape": null
+    }
+  ]
+}
