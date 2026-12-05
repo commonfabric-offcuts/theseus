@@ -274,7 +274,7 @@ class TeamCase(unittest.TestCase):
 
     def test_shared_cover_write_counts_but_unchanged_write_does_not(self):
         root = self.create_topic()
-        args = {"stands": "Visible work is ready"}
+        args = {"nature": "Tracking", "stands": "Visible work is ready"}
         with patch("aim_next.delivery._now_ms", return_value=100):
             cover = self.committed(self.command("stack.cover", args, {"message_id": root["id"]},
                                                {"cover_revision": 0}, actor="agent-a"))

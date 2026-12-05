@@ -34,7 +34,10 @@ class AgentRootPostsCase(ReaderCase):
         receipt = self.post(body, op="corrected-root", divergence_reason=value)
         mid = self.committed(receipt)["message_id"]
         self.assertEqual(self.sql("SELECT body FROM messages WHERE id=?", (mid,)), [(body,)])
-        self.assertEqual(self.covers(), [(mid, 1, json.dumps({"stands": value, "waiting": [], "payload": None}, separators=(",", ":"), ensure_ascii=False))])
+        self.assertEqual([(root, revision, json.loads(raw)) for root, revision, raw in self.covers()],
+                         [(mid, 1, {"stands": value, "waiting": [], "payload": None,
+                                    "birth": {"nature": "Tracking"},
+                                    "revision_entry": {"changed_fields": ["stands", "nature"]}})])
         cover = self.store.view("owner", "dossier_cover", {"message_id": mid})
         self.assertEqual((cover["root_id"], cover["cover_revision"], cover["cover"]["stands"]), (mid, 1, value))
         before = self.records()
@@ -108,7 +111,7 @@ class AgentRootPostsCase(ReaderCase):
         mid = self.root()
         answer = self.committed(self.post("Accepted answer", reply_to=mid,
             reply_passage={"source": {"kind": "message", "id": mid, "revision": 1}, "start": 0, "end": 7}))["message_id"]
-        self.committed(self.command("stack.cover", {"payload": {"text": "Answer accepted", "message_id": answer},
+        self.committed(self.command("stack.cover", {"nature": "Question", "payload": {"text": "Answer accepted", "message_id": answer},
                                     "waiting": [{"text": "Next choice", "default": "Keep the answer"}]},
                                     target={"message_id": mid}, expected={"cover_revision": 0}, actor="agent-a"))
         self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": answer}, expected={"thumb_revision": 0}))

@@ -135,6 +135,8 @@ class AskCover:
 
     def _write_linked_cover(self, db, actor, root, before, value, *, notify_writer=True):
         current = self._act_revision(db, root['id'], 'cover', '')
+        if current == 0:
+            value = dict(value, birth={'nature': 'Question'})
         version = self._record_cover(db, actor, root, before, value, current + 1, tell=notify_writer)
         if not notify_writer:
             # Administrative work can settle a cover the operator cannot read.

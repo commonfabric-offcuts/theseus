@@ -25,8 +25,22 @@ from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
 EMPTY_COVER = {"stands": None, "waiting": [], "payload": None}
-FIELDS = ("stands", "waiting", "payload", "sections")
+FIELDS = ("stands", "waiting", "payload", "sections", "nature")
 COVER_SECTIONS = ("why", "what", "how", "when", "who", "where", "settled", "log")
+COVER_KIND_GUIDANCE = {
+    "Question": "Find an answer or gather facts.",
+    "Decision": "Choose between options.",
+    "Build": "Make something new.",
+    "Fix": "Correct something that exists.",
+    "Check": "Verify a claim or behavior.",
+    "Design": "Work out how something should look or work.",
+    "Release": "Ship a change and record the result.",
+    "Hand-off": "Pass work and its context to someone else.",
+    "Tracking": "Follow an ongoing activity and its next step.",
+}
+COVER_NATURES = tuple(COVER_KIND_GUIDANCE)
+_DISPLAY_COVER_NATURES = {kind.casefold(): kind for kind in COVER_NATURES}
+_DISPLAY_COVER_NATURES.update(feature="Build", research="Question")
 STANDS_CHARS = 32000
 WAIT_CHARS = 300
 DEFAULT_CHARS = 200
@@ -56,6 +70,16 @@ def _line(value, name, limit, required=True, keep_lines=False):
     if len(folded) > limit:
         raise Refusal("INVALID_ARGUMENT", "%s is at most %d characters" % (name, limit))
     return folded
+
+
+def cover_nature(value):
+    if value not in COVER_NATURES:
+        raise Refusal("INVALID_ARGUMENT", "A card needs one of these kinds: " + ", ".join(COVER_NATURES))
+    return value
+
+
+def display_cover_nature(value):
+    return _DISPLAY_COVER_NATURES.get(value.strip().casefold()) if isinstance(value, str) else None
 
 
 def _link(value):
@@ -107,12 +131,14 @@ def written(args):
     """The fields a write sets, validated: {field: value}, each present field set (None or [] clears it). Done is
     refused wherever it is named, and a write names at least one field."""
     if not isinstance(args, dict) or not args:
-        raise Refusal("INVALID_ARGUMENT", "A cover write sets or clears stands, waiting, payload or sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover write sets its nature or sets or clears stands, waiting, payload or sections")
     if "done" in args:
         raise Refusal("DONE_BY_OWNER", DONE_REFUSED)
     if set(args) - set(FIELDS):
-        raise Refusal("INVALID_ARGUMENT", "A cover holds stands, waiting, payload and sections")
+        raise Refusal("INVALID_ARGUMENT", "A cover holds nature, stands, waiting, payload and sections")
     fields = {}
+    if "nature" in args:
+        fields["nature"] = cover_nature(args["nature"])
     if "stands" in args:
         fields["stands"] = _line(args["stands"], "Where it stands", STANDS_CHARS, required=False, keep_lines=True)
     if "waiting" in args:
@@ -190,7 +216,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     outcome's owner (whose 👍 or word gives Done). A word given in a whisper actor is outside shows as given, with no
     message to open."""
     birth = value.get("birth")
-    if not birth and not has_cover_words(value):
+    if not (birth and "reply_id" in birth) and not has_cover_words(value):
         return None
     payload = value["payload"]
     # done_by is what the writer named; a reader is told Done, which carries the word when they can open it.

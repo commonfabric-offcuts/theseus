@@ -1,4 +1,5 @@
 import { glyph } from './glyphs.mjs';
+import { dossierKind } from './dossier-kind.mjs';
 
 function element(doc, tag, className) {
   const node = doc.createElement(tag);
@@ -25,7 +26,7 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
 
 export function paintDossierListRow(controls, row, current = false, { starInTitle = false } = {}) {
   const { button, mark, title, detail, unread, folder } = controls;
-  const words = [row.kind === 'Other' ? null : row.kind, row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
+  const words = [dossierKind(row.kind), row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`, row.starred && 'starred', words].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
   if (current) button.setAttribute('aria-current', 'true');

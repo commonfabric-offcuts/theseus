@@ -12,6 +12,7 @@ import re
 import shlex
 
 from .cover_echo import COVER_FIRST
+from .cover_values import COVER_KIND_GUIDANCE
 
 
 MAX_LISTED = 20
@@ -23,6 +24,7 @@ TITLE_CHARS = 80
 PREVIEWS_IN_CONTEXT = True
 SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 UNNAMED = "(not shown: run inbox)"
+KIND_PROMPT = tuple(f"  {kind} · {words}" for kind, words in COVER_KIND_GUIDANCE.items())
 
 
 def saved_prompt(prompt):
@@ -87,7 +89,9 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "    typed is never replaced, and Core refuses any other mint (ALREADY_NAMED, NOT_THE_NAMER)",
         "  birth REPLY               read the first-cover prompt for your existing reply",
         "If your public reply prints a birth command, use its exact root and revisions in the same turn.",
-        "Give the nature, what counts as done, and a rough cover within a minute or two. Include a name only if offered.",
+        "Give the kind, what counts as done, and a rough cover within a minute or two. Include a name only if offered.",
+        "When you post a dossier and write its cover, set its kind with cover MESSAGE --nature KIND.",
+        *KIND_PROMPT,
         "  edit MESSAGE --expected N -   fix words you wrote, in place: a correction to your own words is an edit",
         "    of them, not a follow-up message; N is the revision you read (read shows \"(edited, revision N)\", else 1);",
         "    Core refuses a message you did not write (FORBIDDEN) and a stale N (REVISION_CONFLICT)",
@@ -264,7 +268,9 @@ def notice(items, handed_seq, actor_id, attempt_id, complete=True, work_context=
         lines.append("Read: aim-next read %s --after %d" % (topic, seq - 1))
     if public_message:
         lines.append("After the first public agent reply, the CLI gives its responder a birth command. "
-                     "Use it in the same turn to write the nature, what counts as done, and a rough cover.")
+                     "Use it in the same turn to write the kind, what counts as done, and a rough cover. "
+                     "When you post and write the cover yourself, set the kind with cover MESSAGE --nature KIND.")
+        lines.extend(KIND_PROMPT)
     context = None
     if PREVIEWS_IN_CONTEXT:
         previews = "\n".join("%s: %s" % (_named(item["id"]), json.dumps(

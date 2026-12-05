@@ -17,7 +17,7 @@ class ChartBoard(Seed):
         self.command('workspace.create', {'id': 'w', 'title': 'Release charts', 'team': ['reader', 'worker']})
         self.first = self.topic('target')
         intro = '' if DATA['version'] == 3 else 'Dev delivery across the last 40 releases.'
-        self.command('stack.cover', {'stands': update_stands(intro, DATA)},
+        self.command('stack.cover', {'nature': 'Tracking', 'stands': update_stands(intro, DATA)},
                      {'message_id': self.first}, {'cover_revision': 0})
         self.topic('surrounding')
         for index in range(self.dossiers):

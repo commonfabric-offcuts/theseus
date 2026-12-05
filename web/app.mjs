@@ -1805,7 +1805,7 @@ function inView(node) { const box = node.getBoundingClientRect(); return box.bot
 // its stack moves it no more than one above the stack.
 const MESSAGE_ENTRIES = '#messages > [data-id], #messages > .reply-stack > [data-id], #messages > .reply-stack > .stack-replies > [data-id]';
 function firstInView() {
-  return [...document.querySelectorAll(`${MESSAGE_ENTRIES}, #messages .dossier-cover, #messages [data-cover-revision], #messages .stack-earlier:not(.stack-cover-history-control), #messages > [data-line=older]`)].find(inView);
+  return [...document.querySelectorAll(`${MESSAGE_ENTRIES}, #messages .dossier-cover, #messages [data-cover-revision], #messages [data-cover-run], #messages .stack-earlier:not(.stack-cover-history-control), #messages > [data-line=older]`)].find(inView);
 }
 // The first card drawn now, after last, that the list did not hold before:
 // one loaded, not one a fold or a join only draws again.
@@ -2324,11 +2324,11 @@ function paintDossierSourceStatus() {
   }
 }
 // The page's reply stacks and what the person does to them, made with the first messages.
-async function readRecordCoverHistory(args) {
+async function readRecordCover(view, args) {
   const paging = views?.dossierPaging, access = listAccessEpoch, sourceViews = views;
   if (!registry || !openDossierPage(paging, access)) return null;
   let answer, failure;
-  try { answer = await registry.cleanup.list(options => api.view('dossier_cover_revisions', args, options)); }
+  try { answer = await registry.cleanup.list(options => api.view(view, args, options)); }
   catch (error) { failure = error; }
   await pressHold.over();
   if (views !== sourceViews || !openDossierPage(paging, access)) return null;
@@ -2365,10 +2365,11 @@ function feedOf() {
     },
     archiveCount: () => views?.dossierPaging?.counts?.archived,
     pageEnd: () => views?.dossierPaging ? windowGapHost : null,
-    readCoverRevisions: readRecordCoverHistory,
+    readCoverRevisions: args => readRecordCover('dossier_cover_revisions', args),
+    readCoverRevision: args => readRecordCover('dossier_cover_revision', args),
     earlierReplies: root => {
       const cursor = views?.dossierPaging?.replies.get(root);
-      if (cursor) return () => run(() => loadDossierMembers(root, cursor));
+      if (cursor) return { cursor, load: () => run(() => loadDossierMembers(root, cursor)) };
     },
     landArchive: (id, loaded) => {
       panes.things?.leave();

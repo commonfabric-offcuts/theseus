@@ -30,7 +30,16 @@ export function feedDossierSwipe(section, kept, current) {
     const previous = returning.get(section);
     if (previous && previous !== finish) previous();
     if (distance <= 0) { clear(); return; }
-    if (!band.isConnected) section.prepend(band);
+    if (!band.isConnected) {
+      const tab = section.querySelector('.stack-head-card > .stack-head');
+      if (!tab) return;
+      const rect = section.getBoundingClientRect(), tabRect = tab.getBoundingClientRect();
+      Object.assign(band.style, {
+        left: `${tabRect.left - rect.left}px`, top: `${tabRect.top - rect.top}px`,
+        width: `${tabRect.width}px`, height: `${tabRect.height}px`,
+      });
+      section.prepend(band);
+    }
     shift = distance;
     section.style.setProperty('--feed-swipe-x', `${shift}px`);
     section.dataset.feedDossierSwipe = '';
@@ -41,8 +50,7 @@ export function feedDossierSwipe(section, kept, current) {
     if (!band.isConnected || motion) return;
     if (!current() || !animate()) { clear(); return; }
     returning.set(section, finish);
-    // Both edges follow the same distance, so the revealed band shrinks as
-    // the folder returns and its left edge stays beside the title.
+    // The tab slides back over the stationary well.
     motion = section.animate([{ '--feed-swipe-x': `${shift}px` }, { '--feed-swipe-x': '0px' }],
       { duration: 300, easing: spring, fill: 'forwards' });
     motion.finished.then(clear, () => {});
@@ -55,18 +63,17 @@ export function feedDossierSwipe(section, kept, current) {
     const rect = section.getBoundingClientRect(), bandRect = band.getBoundingClientRect();
     const ghost = section.cloneNode(true), background = band.cloneNode(true);
     ghost.querySelector(':scope > .feed-dossier-swipe-band').remove();
-    ghost.removeAttribute('data-feed-dossier-swipe');
-    ghost.style.removeProperty('--feed-swipe-x');
     for (const node of [ghost, ...ghost.querySelectorAll('[id]')]) node.removeAttribute('id');
     const layer = doc.createElement('div');
     layer.className = 'feed-dossier-swipe-flight';
     layer.inert = true;
     layer.setAttribute('aria-hidden', 'true');
     Object.assign(ghost.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px` });
-    Object.assign(background.style, { inset: 'auto', left: `${bandRect.left}px`, top: `${bandRect.top}px`,
-      width: `${rect.width}px`, height: `${bandRect.height}px` });
+    Object.assign(background.style, { left: `${bandRect.left}px`, top: `${bandRect.top}px`,
+      width: `${bandRect.width}px`, height: `${bandRect.height}px` });
     const distance = Math.max(0, view.innerWidth - rect.left);
-    const duration = Math.min(340, Math.max(220, distance / 1.1));
+    const tabShift = `${shift}px`;
+    const duration = Math.min(340, Math.max(220, (distance - shift) / 1.1));
     clear();
 
     return {
@@ -74,8 +81,11 @@ export function feedDossierSwipe(section, kept, current) {
       start(finished) {
         layer.append(background, ghost);
         doc.body.append(layer);
-        const flight = ghost.animate([{ translate: '0px' }, { translate: `${distance}px` }],
-          { duration, easing: depart, fill: 'forwards' });
+        // Ease the tab's remaining offset away as the whole dossier slides out.
+        const flight = ghost.animate([
+          { translate: '0px', '--feed-swipe-x': tabShift },
+          { translate: `${distance}px`, '--feed-swipe-x': '0px' },
+        ], { duration, easing: depart, fill: 'forwards' });
         const fade = background.animate([{ opacity: 1 }, { opacity: 0 }],
           { duration: CLOSE_SLIDE, delay: duration, easing: CLOSE_EASE, fill: 'forwards' });
         flight.finished.then(() => ghost.remove(), () => {});

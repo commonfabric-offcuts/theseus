@@ -45,7 +45,7 @@ try{
   assert.equal((await said('waiting')).status,'committed');
   assert.equal((await control({method:'agent_message',operation_id:'981-cover-participant',topic_id:'c981',join:true,sender:facts.agent,reply_to:created[2].result.message_id,body:'Isolated cover preparation.',reply_without_quote:'981 isolated cover setup.'})).status,'committed');
   assert.equal((await control({method:'agent_message',operation_id:'981-unread',topic_id:'q981',join:true,sender:facts.agent,reply_to:created[0].result.message_id,body:'An unread quiet-topic reply.',reply_without_quote:'981 isolated badge control.'})).status,'committed');
-  const cover=on=>control({method:'stack_act',operation_id:`981-cover-${++serial}`,sender:facts.agent,message_id:created[2].result.message_id,kind:'stack.cover',args:{waiting:on?[{text:'Review this isolated result?',default:'Kept pending'}]:[]}});
+  const cover=on=>control({method:'stack_act',operation_id:`981-cover-${++serial}`,sender:facts.agent,message_id:created[2].result.message_id,kind:'stack.cover',args:{nature:'Check',waiting:on?[{text:'Review this isolated result?',default:'Kept pending'}]:[]}});
   assert.equal((await cover(true)).status,'committed');
   profile=await mkdtemp(`${evidence}/${engine}-profile-`);
   const persistent=await playwright[engine].launchPersistentContext(profile,{headless:true,...(engine==='chromium'?{executablePath:process.env.AIM_CHROME}:{})});
