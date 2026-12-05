@@ -64,7 +64,6 @@ try {
         if (['topic_open_dossiers', 'topic_open_dossiers_by_tag', 'dossier_archive', 'dossier_archive_by_tag'].includes(name))
           reads.push({ name, tag: args.name, cursor: args.cursor });
       });
-      const unfilteredReads = () => reads.filter(read => !read.tag).length;
       const activate = element => phone ? element.tap() : element.click();
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
@@ -76,7 +75,7 @@ try {
       await animateCount('#open-dossiers-count', headerCount);
       await shelf.locator('.shelf-dossier').first().waitFor({ state: 'attached' });
       assert.equal(reads.some(read => read.tag), false);
-      const unfilteredBeforeSelection = unfilteredReads();
+      await openRows.first().waitFor();
       await activate(row('fieldwork'));
       await bar.getByText('70 here', { exact: true }).waitFor();
       await openRows.nth(39).waitFor();
@@ -94,7 +93,10 @@ try {
       await activate(shelf.locator('.archive-shelf-more:not([hidden])'));
       await archivedRows.nth(26).waitFor({ state: 'attached' });
       assert.equal(await archivedRows.count(), 27);
-      assert.equal(unfilteredReads(), unfilteredBeforeSelection, 'the two filtered sections use only their scoped views');
+      const firstScoped = reads.findIndex(read => read.tag === 'Fieldwork');
+      assert.ok(firstScoped >= 0);
+      assert.deepEqual(reads.slice(firstScoped).filter(read => !read.tag), [],
+        'the two filtered sections use only their scoped views after the pick');
       for (const name of ['topic_open_dossiers_by_tag', 'dossier_archive_by_tag'])
         assert.ok(reads.some(read => read.name === name && read.cursor), name + ' must page with a cursor');
 

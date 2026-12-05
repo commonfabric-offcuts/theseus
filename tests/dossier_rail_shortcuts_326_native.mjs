@@ -69,7 +69,7 @@ try {
     const undo = async (act, words = 'Put back the dossier set.') => {
       const { receipt } = await after(act, 'stack.batch_undo');
       assert.equal(receipt.status, 'committed');
-      if (words) await notice.getByText(words, { exact: true }).waitFor();
+      if (words) await notice.getByRole('status', { name: words, exact: true }).waitFor();
     };
     const undoToast = () => press(toast.getByRole('button', { name: 'Undo ⌘Z', exact: true }));
     const beforeHeader = writes.filter(request => request.kind === 'stack.batch').length;
