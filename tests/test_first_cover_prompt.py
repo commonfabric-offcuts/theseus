@@ -75,7 +75,7 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
     def test_short_steps_edit_the_existing_detail_strip_and_read_its_next_row(self):
         stands = "| Slot | Work |\n| --- | --- |\n| Next | Old plan |"
         how = ("Keep this prose.\n\n| Slot | Work | Detail |\n| --- | --- | --- |\n"
-               "| Now | Check | [notes](https://example.com/notes) |\n"
+               "\ufeff| Now | Check | [notes](https://example.com/notes) |\n"
                "| Next | Decide | Keep this detail |\n\nPast the strip.")
         code, out, err = self.run_cli("cover", self.root, "--stands", stands, "--how", how)
         self.assertEqual(code, 0, (out, err))

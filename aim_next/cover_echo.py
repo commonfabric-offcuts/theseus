@@ -273,7 +273,7 @@ def write_cover_steps(text, now, next_step):
         if slot in existing:
             index = existing[slot][0] - 1
             cells = re.split(r"(?<!\\)\|", lines[index])
-            work = 1 if cells[0].strip() else 2
+            work = 1 if cells[0].strip(_TABLE_WHITESPACE) else 2
             cells[work] = f" {words(slot)} "
             lines[index] = "|".join(cells)
     if "Next" in supplied and "Next" not in existing:
