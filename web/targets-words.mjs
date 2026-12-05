@@ -80,9 +80,11 @@ export function ruleWords(rule, liveRelease) {
   if (!rule || rule.tolerance === null || rule.tolerance === undefined) return '';
   const against = liveRelease ? `release ${liveRelease}'s` : "the live release's";
   const way = rule.better === 'higher' ? 'lower' : 'slower';
-  const runs = rule.repeats > 1 ? `both of ${rule.repeats} runs are` : 'its run is';
-  const theirs = rule.repeats > 1 ? `both of ${against}` : against;
-  return `Worse when ${runs} more than ${fractionWords(rule.tolerance)} ${way} than ${theirs}.`;
+  const every = rule.repeats === 2 ? 'both' : 'all';
+  const runs = rule.repeats > 1 ? `${every} of ${rule.repeats} runs are` : 'its run is';
+  const theirs = rule.repeats > 1 ? `${every} of ${against}` : against;
+  const comparison = rule.tolerance === 0 ? way : `more than ${fractionWords(rule.tolerance)} ${way}`;
+  return `Worse when ${runs} ${comparison} than ${theirs}.`;
 }
 
 export const STEP_GROUP = { units: 'Unit checks', measures: 'Measures', browser: 'Browser checks, one at a time' };
