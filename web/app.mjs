@@ -850,7 +850,7 @@ function changed(editor) {
 // person's own are never reported.
 function readingAllowed() {
   return !readingStopped && !retired && !registry?.disposed && !unreadLandingBusy && !$('main').inert && readThrough && topic && !topicUnavailable &&
-    !$('messages').hidden && !authorityReviewPending() && !review.open &&
+    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open &&
     document.visibilityState === 'visible' && document.hasFocus();
 }
 function noteRead() {
@@ -917,7 +917,7 @@ function stopReadTracking() {
   seenEntries.clear(); halfShown.clear(); atMiddle.clear();
 }
 function revokeMedia() { for (const url of mediaURLs) URL.revokeObjectURL(url); mediaURLs.clear(); }
-async function present(presentation) {
+async function present(presentation, timing = null) {
   if (presentation.surface === 'card') { cardReplies?.surface(presentation)?.show(presentation); cardReplies?.paint(); return; }
   if (presentation.surface === 'inline') inline.show(presentation);
   else {
@@ -951,8 +951,9 @@ async function present(presentation) {
     pageShown = shown.kind === 'memory' && !presentation.sourceUnavailable ? presentation : null;
     notePageRead();
   }
+  const discoveryDone = timingCall(timing, 'span', 'recovery_discovery');
   const discovery = Promise.all(Object.values(presentation.editors).map(editor => discover(presentation, editor)));
-  if (presentation.surface === 'inline') { inlineDiscovery = discovery; return; }
+  if (presentation.surface === 'inline') { inlineDiscovery = discovery.finally(discoveryDone); return; }
   // data-discovered says this showing's discovery has finished: the source's
   // earlier copies were looked for, every copy found is listed, and Review is
   // drawn from them. A lookup that fails also finishes it. Its failure shows in
@@ -1312,6 +1313,7 @@ function rememberEditBodyClick(id, card, event, opened) {
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
 async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null } = {}) {
+  if (holdCardReplyRestores) { status('Reply recovery is not ready.'); return null; }
   if (ref.kind === 'message') clearVisitNew(ref.id);
   const request = ++opening;
   const from = registry.interactive, currentTopic = topic, currentViews = views, accessEpoch = listAccessEpoch;
@@ -4423,6 +4425,7 @@ async function readKeptDossierRoot(root, current) {
 }
 
 function keptDossierAct(root, row, action) {
+  if (holdCardReplyRestores) return;
   return run(async () => {
     const feed = feedOf(), topicId = topic.id, epoch = listAccessEpoch;
     const current = () => canReadOpenDossiers() && topic.id === topicId && stackFeed === feed && listAccessEpoch === epoch;
@@ -4776,14 +4779,12 @@ async function checkInlineAvailability(read, current) {
     }
   }
 }
-async function initializeInlineComposer(openingState = null) {
-  try { await registry.initializeInline(topic, openingState); }
+async function initializeInlineComposer(openingState = null, timing = null) {
+  try { await registry.initializeInline(topic, openingState, timing); }
   // The failed composer shows: writing registered before the failure has its button there.
   // A composer that met no Theseus is retried once the page reaches it, as Retry composer would.
   catch (error) { inline.fail(error); paintReview(); owe(error, 'composer', retryInline); return; }
-  // Recovery discovery reads in the background lane, which any foreground read
-  // defers. The optional rail reads that follow wait for it, so a saved copy
-  // that Core already acknowledges is retired rather than left for review.
+  // Keep the composer fenced until it has looked for recoverable writing.
   await inlineDiscovery;
 }
 async function retryInline() {
@@ -5144,6 +5145,9 @@ function start() {
   return startup;
 }
 async function initialize() {
+  $('messages').inert = false;
+  $('things').inert = false;
+  $('inline-composer').inert = false;
   const token = document.querySelector('meta[name="aim-next-session"]')?.content;
   if (!token || token === '__AIM_SESSION_TOKEN__') throw Error('This page needs a session from the Theseus server.');
   api = new Api(token); api.refused = () => run(reconnect);
@@ -5413,7 +5417,7 @@ async function initialize() {
   paintHeader(topic);
   operatorWriting($('topic-title').parentElement, {
     api, bootstrap, topic, writerName: displayActor(bootstrap.actor),
-    current: () => !retired && !shell.peopleFenced && topic?.id === topicId && !topic.archived &&
+    current: () => !holdCardReplyRestores && !retired && !shell.peopleFenced && topic?.id === topicId && !topic.archived &&
       !topicUnavailable && !outcomeReached && !authorityReviewPending(),
     refresh: () => run(() => freshness?.request({ refresh: true })),
   });
@@ -5424,22 +5428,54 @@ async function initialize() {
   $('topic-tools').hidden = true; $('topic-tools').replaceChildren();
   topicTools = here.conversation ? null : new TopicTools({ host: $('topic-tools'), topicId: topic.id, instanceId: bootstrap.instance_id, read: pipelineView, send: pipelineSend });
   // Every independent read starts in this turn after the confirmed topic.
-  // Join them at their first use; fatal lists/journal failures settle even
-  // while optional reads are pending, with no early editor or source wiring.
-  const journalRead = openJournal({ instanceId: bootstrap.instance_id, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}) });
+  // Read the first window independently of per-tab writing recovery.
+  const startJournal = (timing = null) => openJournal({
+    instanceId: bootstrap.instance_id, actor: bootstrap.actor, ...(bootstrap.person ? { person: true } : {}),
+    ...(timing ? { timing } : {}),
+  }).then(opened => ({ opened }), error => ({ error }));
+  const journalRead = startJournal(openTiming);
+  const recoveryAccess = listAccessEpoch;
+  let writingRecovery = null;
+  let finishWritingArrival = null;
+  const recoverTopicWriting = (state = null, pending = null) => {
+    if (writingRecovery) return writingRecovery;
+    $('inline-composer').inert = true;
+    writingRecovery = (async () => {
+      const { opened, error } = journal ? {} : await (pending ?? startJournal());
+      if (retired || registry.disposed || shell.peopleFenced || topicUnavailable || authorityReviewPending()) {
+        opened?.close(); return;
+      }
+      if (!journal) {
+        if (!opened) { inline.fail(error); return; }
+        if (!registry.useJournal(opened)) { opened.close(); return; }
+        journal = opened;
+      }
+      await initializeInlineComposer(recoveryAccess === listAccessEpoch ? state : null, pending ? openTiming : null);
+      if (retired || !registry.inline || registry.disposed || shell.peopleFenced || topicUnavailable || authorityReviewPending()) return;
+      holdCardReplyRestores = false;
+      $('inline-composer').inert = false;
+      $('messages').inert = false;
+      $('things').inert = false;
+      syncCardReplies();
+      noteRead();
+      finishWritingArrival?.();
+    })().finally(() => {
+      writingRecovery = null;
+      if (!retired) $('inline-composer').inert = false;
+    });
+    return writingRecovery;
+  };
   let messageAnswer, memoryAnswer, workspace;
   try {
     if (opening) {
       messageAnswer = opening.feed;
       openTiming?.burstAnswered();
-      journal = await journalRead;
-    } else [messageAnswer, memoryAnswer, , journal, workspace, , outcomeMembers] = await Promise.all([
+    } else [messageAnswer, memoryAnswer, , workspace, , outcomeMembers] = await Promise.all([
       (dossierPaging ? api.view('topic_dossiers', { topic_id: topicId }) :
         api.view('topic_messages', { topic_id: topicId, audience: 'all', direction: 'before', limit: 30 }))
         .then(answer => checkedView(answer, bootstrap.instance_id)),
       api.view('memory_items', { owner_scope: views.scope, limit: 20 }).then(answer => checkedView(answer, bootstrap.instance_id)),
       colorsRead ?? colors.load('foreground').catch(() => {}),
-      journalRead,
       api.view('workspace', { workspace_id: topic.workspace_id }).then(answer => validate(answer).workspace).catch(() => null),
       wakeLights.load(),
       readMembers(api, bootstrap.instance_id, topic.workspace_id).catch(() => null),
@@ -5447,7 +5483,7 @@ async function initialize() {
   } catch (error) {
     // A refused list may finish before the device opens its journal. Close
     // that attempt's journal when it arrives, never a newer startup's owner.
-    journalRead.then(opened => opened.close()).catch(() => {});
+    journalRead.then(({ opened }) => opened?.close());
     throw error;
   }
   openTiming?.burstAnswered();
@@ -5539,7 +5575,7 @@ async function initialize() {
     review: (editor, p, opener) => run(() => reviewState(editor).history
       ? showReplyDraftHistory(null, p, opener) : showVersions(editor, opener, p)),
     renderPending: () => paintReview(),
-    retry: () => run(retryInline),
+    retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
     people: whisperPeople,
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
@@ -5863,23 +5899,10 @@ async function initialize() {
     navigateTarget: (target, still, title, started) => { marks.leave(); if (!shell.go(target, still, title, started)) shell.leave(routeHref(target)); } });
   const place = dossierPaging ? dossierPlace() : null;
   const hasSavedPlace = typeof place?.root === 'string' && Number.isFinite(place.offset);
-  const earlyFeed = dossierPaging && !anchored && !pageAnchor && !menuArrival && !atUnread && !hasSavedPlace &&
-    !notebookReturning() ? $('messages') : null;
-  holdCardReplyRestores = Boolean(earlyFeed);
-  try {
-    if (earlyFeed) {
-      // Paint the admitted first window while the composer checks saved writing.
-      earlyFeed.inert = true;
-      admitDossierPage(messageAnswer, dossierPaging, true);
-      if (messageAnswer.items?.length) openTiming?.cardsShown();
-    }
-    await initializeInlineComposer(opening?.editor);
-  } finally {
-    holdCardReplyRestores = false;
-    if (earlyFeed) earlyFeed.inert = false;
-  }
-  if (retired) return;
-  syncCardReplies();
+  holdCardReplyRestores = true;
+  $('messages').inert = true;
+  // Rail reads can fill their normal panels while the topic's actions wait.
+  $('things').inert = true;
   // Every ordinary topic row, including the conversation; Build topics stay
   // in the right rail (item 297).
   // A followed outline is the shared owner; without one, this page owns its list.
@@ -5948,15 +5971,14 @@ async function initialize() {
   window.addEventListener('beforeunload', () => marks.leave());
   shell.guard(() => registry.hasUnprotectedWriting);
   // An edit open in the Reader sends nothing at unload (its hold lapses), and lets its Web Lock go.
-  window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal.close(); revokeMedia(); messageEdit?.writing.close(); });
+  window.addEventListener('pagehide', () => { dropCardDocuments(); olderFeed?.dispose(); topicState?.dispose(); freshness?.dispose(); registry.dispose(); cardReplies?.dispose(); mentionNotices?.dispose(); journal?.close(); revokeMedia(); messageEdit?.writing.close(); });
   const linkedFeed = openingPeopleLink ? $('messages') : null;
   const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
   if (linkedFeed) {
     linkedFeed.dataset.openingLink = 'true';
     linkedNotice.hidden = false;
   }
-  if (earlyFeed) stackFeed?.arrange(); // Mount the feed's rail shelf at the usual point.
-  else if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
+  if (dossierPaging) admitDossierPage(messageAnswer, dossierPaging, true);
   else views.messagesPage(messageAnswer, { initial: true });
   if (memoryAnswer) views.memoryPage(memoryAnswer, { initial: true });
   if (messageAnswer.items?.length) openTiming?.cardsShown();
@@ -5977,17 +5999,6 @@ async function initialize() {
       await landAtDossierHeader(messageAnswer.unread_dossier_id, null, messageAnswer.oldest_unread.id);
   };
   const firstReading = Promise.allSettled([run(loadMarks), run(initialLanding)]).then(() => { laidOut = true; noteRead(); });
-  // In-place prefetch may have sent the opening snapshot alongside bootstrap.
-  document.body.dataset.ready = 'true';
-  if (openTiming) {
-    const openApi = api;
-    const build = actionTimings?.build ?? 'unversioned';
-    openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
-      current: () => !shell.peopleFenced && !openApi.signedOut,
-      send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
-        authority: () => registry.runtime.current })([row], row.id) });
-  }
-  enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   let openingNotebook = null;
   if (opening) {
     const cancel = new AbortController(), access = listAccessEpoch;
@@ -6020,7 +6031,7 @@ async function initialize() {
     });
   }
   // The rails beside the page read through this run from now on (rails.mjs).
-  readyRails(topic.workspace_id, { ...(openingPeopleLink ? { initialRoute: route } : {}),
+  readyRails(topic.workspace_id, { initialRoute: route,
     topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint,
     topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topic,
     fileChangesCovered: () => shell.fileChangesCovered(actorCheckpoint),
@@ -6039,17 +6050,37 @@ async function initialize() {
     undoNotebookBatch: () => stackFeed?.undoBatch('memory.batch'),
     undoFileBatch: () => stackFeed?.undoBatch('file.archive'),
     undoLinkBatch: () => stackFeed?.undoBatch('workspace.link_batch_remove'),
-    rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) });
+    rememberDossierUndo: (undo, options) => stackFeed?.remember(undo, options) }, { deferNavigation: true });
+  await recoverTopicWriting(opening?.editor, journalRead);
+  if (retired) return;
+  document.body.dataset.ready = 'true';
+  if (openTiming) {
+    const openApi = api;
+    const build = actionTimings?.build ?? 'unversioned';
+    openTiming.finish({ topicId, messageCount: result.summary.message_count, build,
+      current: () => !shell.peopleFenced && !openApi.signedOut,
+      send: row => actionReporter({ instanceId: bootstrap.instance_id, send: envelope => openApi.command(envelope),
+        authority: () => registry.runtime.current })([row], row.id) });
+  }
+  enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
+  shell.finishReady?.(thisRun);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
   // The older pages begin only after that baseline, as on a card already shown.
-  writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: () => !retired && landingSerial === arrivalNavigation });
-  if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
-  if (atUnread) run(() => firstReading.then(landOnUnread));
-  if (anchored) {
-    if (anchoredLand) run(async () => { const arrival = menuArrival && consumeMenuRoute(menuArrival); if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return; if (retired || topicUnavailable) return; if (arrival) openDossierMenuRoute(anchored, menuArrival); else if (notebookReturning()) notebookSheetOf().resume(); });
-    else {
+  finishWritingArrival = () => {
+    finishWritingArrival = null;
+    writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: () => !retired && landingSerial === arrivalNavigation });
+    if (atUnread) run(() => firstReading.then(landOnUnread));
+    if (anchored && anchoredLand) {
+      run(async () => {
+        const arrival = menuArrival && consumeMenuRoute(menuArrival);
+        if (!await landOnMessage(anchored, undefined, undefined, anchoredDossier, false, anchoredLand === 'waiting')) return;
+        if (retired || topicUnavailable) return;
+        if (arrival) openDossierMenuRoute(anchored, menuArrival);
+        else if (notebookReturning()) notebookSheetOf().resume();
+      });
+    } else if (anchored) {
       const entry = entries($('messages')).find(child => child.dataset.id === anchored), card = entry && cardIn(entry);
       run(async () => {
         try {
@@ -6065,13 +6096,14 @@ async function initialize() {
           }
         }
       });
+    } else if (!pageAnchor && notebookReturning()) {
+      // Back from a reply stack in another topic, by the way back its Reader showed.
+      notebookSheetOf().resume();
     }
-  } else if (!pageAnchor && notebookReturning()) {
-    // Back from a card's reply stack in another topic, by the way back its Reader showed (notebook-sheet.mjs).
-    notebookSheetOf().resume();
-  }
-  // A Notebook page's link opens the page in the Reader, as its card or row does.
-  if (pageAnchor) run(async () => (pageAnchor.revision ? openSource(await pageSource(pageAnchor), $('main')) : openNotebook(pageAnchor.id, { opener: $('main') })));
+    if (pageAnchor) run(async () => (pageAnchor.revision ? openSource(await pageSource(pageAnchor), $('main')) : openNotebook(pageAnchor.id, { opener: $('main') })));
+  };
+  if (!holdCardReplyRestores) finishWritingArrival();
+  if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
@@ -6093,7 +6125,7 @@ function runTopicMenuAction(current, key) {
 }
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
-function readyRails(workspaceId, handles = {}) {
+function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background') => checkedView(await api.view(name, args, { readClass }), bootstrap.instance_id),
@@ -6103,7 +6135,7 @@ function readyRails(workspaceId, handles = {}) {
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
-    menuChanged: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, ...handles });
+    menuChanged: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, ...handles }, options);
   topicClosing?.start();
 }
 // A notification opens its readable topic, or Outcomes when access is gone.

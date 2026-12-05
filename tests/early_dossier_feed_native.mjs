@@ -1,4 +1,4 @@
-// A real topic switch with Core's pencil read held, through the stamped build.
+// A real topic switch with the separate editor read held, through the stamped build.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -91,6 +91,12 @@ try {
   report.version = browser.version();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   context.setDefaultTimeout(7500);
+  // Exercise the server fallback where opening the feed and editor use
+  // different reads. The bundled opening has its own native timing check.
+  const separateOpening = route => route.request().postDataJSON()?.name === 'topic_opening'
+    ? route.fulfill({ status: 200, json: { instance_id, error: { code: 'UNKNOWN_VIEW', message: 'Separate opening reads' } } })
+    : route.continue();
+  await context.route('**/api/view', separateOpening);
   const page = await context.newPage();
   const traffic = record(page);
   await page.goto(topicUrl('t1'));
@@ -190,13 +196,14 @@ try {
     for (const [kind, address, after] of [
       ['message link', topicUrl(topic) + '&message=' + root, '#reader[open]'],
       ['unread landing', topicUrl(topic) + '&at=unread', visible],
+      ['topic settings', topicUrl(topic) + '#act=topic-settings', '#topic-settings[open]'],
       ['Conversation', origin + '/?conversation=w1', 'body[data-ready=true]'],
     ]) {
       const next = await context.newPage();
       const routeTraffic = record(next);
       const letPencilAnswer = await holdPencil(kind, () => next.goto(address, { waitUntil: 'domcontentloaded' }));
       try {
-        assert.equal(await next.locator('#messages .message-card').count(), 0);
+        if (kind !== 'Conversation') await next.locator('#messages[inert] .message-card').first().waitFor();
         assert.equal(routeTraffic.commands.length, 0);
       } finally {
         await letPencilAnswer();
@@ -221,7 +228,7 @@ try {
     })));
     const resume = await holdPencil('Notebook return', () => returning.goto(topicUrl('t1'), { waitUntil: 'domcontentloaded' }));
     try {
-      assert.equal(await returning.locator('#messages .message-card').count(), 0);
+      await returning.locator('#messages[inert] .message-card').first().waitFor();
     } finally {
       await resume();
     }
@@ -242,7 +249,7 @@ try {
     });
     const restore = await holdPencil('saved feed position', () => reload.reload({ waitUntil: 'domcontentloaded' }));
     try {
-      assert.equal(await reload.locator('#messages .message-card').count(), 0);
+      await reload.locator('#messages[inert] .message-card').filter({ hasText: words }).waitFor();
     } finally {
       await restore();
     }
@@ -256,7 +263,7 @@ try {
     await control({ method: 'read_fault', name: 'editor_state', status: 403, body: { error: { code: 'FORBIDDEN',
       message: 'Fixture denied the first pencil read' } } });
     await refused.goto(topicUrl(topic));
-    await refused.locator(visible).filter({ hasText: words }).waitFor();
+    await refused.locator('body[data-ready=true] #messages[inert] .message-card').filter({ hasText: words }).waitFor();
     assert.equal(refusedTraffic.commands.filter(command => command.kind.startsWith('draft.')).length, 0);
     assert.deepEqual(refusedTraffic.errors, []);
     report.editorRefusal = true;
@@ -281,8 +288,9 @@ try {
     await access.locator('#messages[hidden]').waitFor({ state: 'attached' });
     assert.equal(await access.locator('#topic-title').textContent(), 'Topic unavailable');
     assert.equal(await access.locator('#inline-writing-body').isEnabled(), false);
-    report.accessCommands = accessTraffic.commands.map(command => command.kind);
-    for (const command of accessTraffic.commands) {
+    const accessWrites = accessTraffic.commands.filter(command => command.kind !== 'performance.record');
+    report.accessCommands = accessWrites.map(command => command.kind);
+    for (const command of accessWrites) {
       assert.equal(command.kind, 'topic.read_through');
       const receipt = await control({ method: 'agent_view', actor, name: 'operation',
         args: { operation_id: command.operation_id } });
@@ -326,7 +334,6 @@ try {
       archive.goto(topicUrl(archiveTopic), { waitUntil: 'domcontentloaded' }));
     try {
       await archive.locator('#messages[inert] .message-card').filter({ hasText: activeWords }).waitFor();
-      if (archiveReads()) await replica(archive).waitFor();
       const earlyPosition = await replica(archive).count() ? await replica(archive).boundingBox() : null;
       const { x, y, width, height } = earlyPosition ?? normalPosition;
       await archive.mouse.click(x + width / 2, y + height / 2);
@@ -335,8 +342,7 @@ try {
       report.archive = { width: 1440, earlyReplica: Boolean(earlyPosition), earlyReads: archiveReads(),
         earlyCommands: bringBack().map(command => command.args) };
       assert.deepEqual(report.archive.earlyCommands, [], 'the desktop shelf cannot send Bring back while the pencil is held');
-      assert.equal(report.archive.earlyReads, 0, 'the archive read starts after editor setup');
-      assert.equal(report.archive.earlyReplica, false);
+      assert.ok(report.archive.earlyReads <= 1, 'the foreground editor hold does not duplicate the archive read');
     } finally {
       await startArchive();
     }
@@ -353,6 +359,7 @@ try {
 
     for (const [width, colorScheme] of [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']]) {
       const preview = await browser.newPage({ viewport: { width, height: 844 }, colorScheme, reducedMotion: 'reduce' });
+      await preview.route('**/api/view', separateOpening);
       const answer = await holdPencil(`preview-${width}-${colorScheme}`, () =>
         preview.goto(topicUrl(topic), { waitUntil: 'domcontentloaded' }));
       try {

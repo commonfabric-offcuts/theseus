@@ -57,12 +57,15 @@ class ActionTimingCase(fixtures.StoreCase):
         after = version()
         self.assertGreater(after["seq"], before["seq"])
         self.assertEqual(after["browser_content"], before["browser_content"])
-        self.record([opening(index) for index in range(16, 22)])
+        waits = dict(journal_lock=5, journal_database=3, initial_editor=1, recovery_discovery=0.5)
+        self.record([opening(index) for index in range(16, 21)] + [dict(opening(21), waits_ms=waits)])
         self.record([dict(opening(21), elapsed_ms=21)])
         self.assertEqual(self.performance()["retained"], 0)
         own = self.store.view("owner", "topic_open_timings", {})["items"]
         self.assertEqual([row["started_ms"] for row in own], list(range(21, 1, -1)))
         self.assertEqual(own[0]["elapsed_ms"], 20)
+        self.assertEqual(own[0]["waits_ms"], waits)
+        self.assertNotIn("waits_ms", own[1])
         self.assertEqual(self.store.view("agent-a", "topic_open_timings", {})["items"], [])
         scoped = {"workspace_id": "w1"}
         self.assertEqual(self.store.view("agent-a", "topic_open_timings", scoped)["error"]["code"], "FORBIDDEN")
@@ -78,6 +81,9 @@ class ActionTimingCase(fixtures.StoreCase):
         candidate = dict(opening(23), title="a private title")
         result = self.command("performance.record", {"records": [reading(), candidate]})
         self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
+        for bad_waits in ({"unknown": 1}, {"journal_lock": 21}, {"journal_database": True}):
+            result = self.command("performance.record", {"records": [dict(opening(23), waits_ms=bad_waits)]})
+            self.assertEqual(result["error"]["code"], "INVALID_ARGUMENT")
         self.assertEqual(self.performance()["retained"], 0)
 
     def test_newer_snapshot_updates_one_action_and_older_snapshot_cannot_replace_it(self):
