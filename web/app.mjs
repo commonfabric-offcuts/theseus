@@ -5781,7 +5781,7 @@ async function initialize() {
   // with or without the live stream.
   marks = new Marks({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current, cancelOpen: () => registry.cancelOpen(),
     recorded: receipt => {
-      refreshOpeningUnread(receipt);
+      if (receipt?.result?.changed === true) refreshOpeningUnread(receipt);
       attention?.refresh();
       if (commitReload) run(() => commitReload(receipt?.status !== 'committed'));
     } });
@@ -5990,7 +5990,7 @@ async function initialize() {
     const { authority_id, authority_epoch } = bootstrap.authority;
     return api.command({ v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(), kind: 'topic.read_through',
       target: { topic_id: topicId }, expected: { authority: { authority_id, authority_epoch } }, args: { from_seq: from, seq } }).then(receipt => {
-      refreshOpeningUnread(receipt);
+      if (receipt?.result?.acknowledged > 0) refreshOpeningUnread(receipt);
       return receipt;
     });
   } });
