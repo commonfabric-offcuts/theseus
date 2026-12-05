@@ -379,6 +379,19 @@ lists its item numbers and inclusive ranges. Once a release ships,
 its history row uses the latest of its members’ first predictions, when
 available. Charts still display fences in versions 1 to 4.
 
+On refresh, the chart reads the deploy's `06-migrate.json` in the release's
+recorded evidence directory when its `02-release.json` names the same release
+and commit. A completed migration with a later schema version writes
+`schema_step: true` on the release row. A recorded skip or a successful
+migration with equal versions writes `schema_step: false`. Missing, incomplete
+or mismatched evidence leaves the optional field absent.
+
+The gap chart uses horizontal stripes for **Schema step** and a solid bar for
+**No schema step**. In a chart with recorded classifications, other releases
+use a neutral outline. Older snapshots render without the new legend. The
+browser reads the marks from the snapshot, and the release passages include
+the words for classified rows.
+
 For items in Now and Next, the release pipeline's item read includes a
 `forecast` with its estimated `path` and `waiting_on`. The reading uses
 Core's stage, current landing-path record and the release slot. It makes

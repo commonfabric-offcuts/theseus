@@ -7,10 +7,11 @@ import json
 from pathlib import Path
 import sqlite3
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from aim_next import cli
+from aim_next import cli, release_chart
 from aim_next.profile import write_profile
 from aim_next.release_chart import MAX_PROJECTED, MINUTE_MS, PROJECTED_CHARS, _projected_rows, snapshot, update_stands
 from aim_next.releases import write_release
@@ -20,6 +21,65 @@ from tools.landing.landing_path_reading import Recorder
 
 
 class ReleaseChartTest(unittest.TestCase):
+    def test_chart_classifies_only_the_migration_receipt_for_each_release(self):
+        with TemporaryDirectory() as output:
+            path = Path(output).resolve()
+            changed = {'exit': 0, 'stderr': '', 'stdout': json.dumps({
+                'ok': True, 'migrated': True, 'from_version': '89', 'schema_version': '90',
+            })}
+            same = {'exit': 0, 'stderr': '', 'stdout': json.dumps({
+                'ok': True, 'migrated': False, 'from_version': '90', 'schema_version': '90',
+            })}
+            skipped = {'skipped': True, 'schema': '90', 'why': 'compatible hosted source'}
+            incomplete = dict(changed, stdout=json.dumps({'ok': True, 'migrated': True, 'from_version': '89'}))
+            records = []
+            for number, receipt in enumerate([changed, same, skipped, None, changed, incomplete, skipped], 1):
+                evidence = path / str(number)
+                evidence.mkdir()
+                commit = f'{number:040x}'
+                record = {'release': number, 'deployed_ms': number * MINUTE_MS,
+                          'commit': commit, 'items': [], 'evidence': str(evidence)}
+                records.append(record)
+                planned = {'release': number, 'commit': 'a' * 40 if number == 5 else commit}
+                (evidence / '02-release.json').write_text(json.dumps({'record': planned if number != 7 else None}))
+                if receipt is not None:
+                    (evidence / '06-migrate.json').write_text(json.dumps(receipt))
+
+            reads = []
+
+            def view(name, args):
+                reads.append(name)
+                if name == 'releases':
+                    return {'items': list(reversed(records)), 'next_cursor': None}
+                return {'pipeline': None, 'items': []}
+
+            chart = snapshot(view, 'w1', version=5)
+            self.assertEqual(reads, ['releases', 'pipeline'])
+            self.assertEqual([row.get('schema_step') for row in chart['releases']],
+                             [True, False, False, None, None, None, None])
+            self.assertTrue(all('schema_step' not in row for row in chart['releases'][3:]))
+            lines = update_stands('', chart).split('\nRelease passages\n')[1].splitlines()
+            self.assertTrue(lines[0].endswith(' · Schema step'))
+            self.assertTrue(lines[1].endswith(' · No schema step'))
+            self.assertNotIn('schema step', lines[3].lower())
+
+    def test_chart_ignores_a_receipt_replaced_by_a_restart_during_refresh(self):
+        with TemporaryDirectory() as output:
+            evidence = Path(output).resolve()
+            record = {'release': 8, 'commit': 'a' * 40, 'evidence': str(evidence)}
+            plan_path = evidence / '02-release.json'
+            plan_path.write_text(json.dumps({'record': {'release': 8, 'commit': record['commit']}}))
+            read = release_chart._deploy_receipt
+
+            def read_during_restart(path):
+                if path.name == '06-migrate.json':
+                    plan_path.write_text(json.dumps({'record': None, 'restart_of': 8}))
+                    path.write_text(json.dumps({'skipped': True, 'schema': '90', 'why': 'compatible hosted source'}))
+                return read(path)
+
+            with patch('aim_next.release_chart._deploy_receipt', side_effect=read_during_restart):
+                self.assertIsNone(release_chart._schema_step(record))
+
     def test_hands_on_and_person_held_items_use_different_forecast_inputs(self):
         ordinary = {'number': 2, 'title': 'Build this change', 'size': 'small',
                     'forecast': {'path': 'ordinary', 'waiting_on': 'build'}}

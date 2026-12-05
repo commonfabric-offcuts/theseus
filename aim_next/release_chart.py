@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from bisect import bisect_left, bisect_right
 from itertools import islice
 from math import floor
+from pathlib import Path
 from statistics import median
 
 from .cover_values import STANDS_CHARS
@@ -21,6 +24,8 @@ LEAD_CAP_MINUTES = 120
 MINUTE_MS = 60_000
 MAX_DATE_MS = 8_640_000_000_000_000
 MAX_SAFE_ID = (1 << 53) - 1
+MAX_DEPLOY_RECEIPT_BYTES = 1024 * 1024
+SCHEMA_VERSION = re.compile(r'[0-9]+')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
 LANGUAGE = 'theseus-chart'
 PASSAGES = '\nRelease passages\n'
@@ -53,6 +58,61 @@ def _recent_releases(view):
         if cursor is None:
             break
     return list(reversed(records))
+
+
+def _deploy_receipt(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_DEPLOY_RECEIPT_BYTES:
+            return {}
+        raw = stream.read(MAX_DEPLOY_RECEIPT_BYTES + 1)
+    value = json.loads(raw) if len(raw) <= MAX_DEPLOY_RECEIPT_BYTES else None
+    return value if isinstance(value, dict) else {}
+
+
+def _recorded_schema_step(receipt):
+    if set(receipt) == {'skipped', 'schema', 'why'}:
+        version = receipt['schema']
+        if receipt['skipped'] is True and isinstance(version, str) and SCHEMA_VERSION.fullmatch(version):
+            return False
+        return None
+    if set(receipt) != {'exit', 'stdout', 'stderr'} or type(receipt['exit']) is not int or receipt['exit'] != 0:
+        return None
+    if not isinstance(receipt['stdout'], str):
+        return None
+    result = json.loads(receipt['stdout'])
+    if not isinstance(result, dict) or result.get('ok') is not True or 'error' in result:
+        return None
+    before, after = result.get('from_version'), result.get('schema_version')
+    if not all(isinstance(version, str) and SCHEMA_VERSION.fullmatch(version) for version in (before, after)):
+        return None
+    if result.get('migrated') is False and before == after:
+        return False
+    if result.get('migrated') is True:
+        before, after = before.lstrip('0'), after.lstrip('0')
+        if (len(after), after) > (len(before), before):
+            return True
+    return None
+
+
+def _schema_step(record):
+    evidence = record.get('evidence')
+    commit = record.get('commit')
+    if not isinstance(evidence, str) or not isinstance(commit, str) or not Path(evidence).is_absolute():
+        return None
+    directory = Path(evidence)
+    try:
+        step = _recorded_schema_step(_deploy_receipt(directory / '06-migrate.json'))
+        if step is None:
+            return None
+        # The writer replaces the plan before the migration receipt on any rerun.
+        plan = _deploy_receipt(directory / '02-release.json').get('record')
+        if (not isinstance(plan, dict) or type(plan.get('release')) is not int
+                or plan['release'] != record['release'] or plan.get('commit') != commit):
+            return None
+    except (OSError, ValueError, RecursionError):
+        return None
+    return step
 
 
 def _first_build(item):
@@ -190,6 +250,8 @@ def _release_passage(row, predicted):
     items = ' · '.join(f"#{item['number']} {item.get('title', '')}".strip() for item in row['items'])
     items = ' '.join(items.split())
     fields.append((items[:149].rstrip() + '…' if len(items) > 150 else items) or 'No pipeline items')
+    if 'schema_step' in row:
+        fields.append('Schema step' if row['schema_step'] else 'No schema step')
     return ' · '.join(fields)
 
 
@@ -337,6 +399,9 @@ def snapshot(view, workspace, *, version=4):
         releases.append({'release': record['release'], 'deployed_ms': deployed, 'gap_minutes': gaps[index],
                          'median_10_minutes': median(recent_gaps) if recent_gaps else None,
                          'lead_minutes': max(known_leads, default=None), 'items': shipped})
+        schema_step = _schema_step(record)
+        if schema_step is not None:
+            releases[-1]['schema_step'] = schema_step
         size = _largest_size(sizes)
         if size in by_size and gaps[index] is not None:
             by_size[size].append(gaps[index])
