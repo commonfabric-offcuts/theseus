@@ -12,9 +12,18 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 import shlex
 import time
 
-from .cover_echo import cover_echo
+from .contract import StoreError
+from .cover_echo import COVER_FIRST, cover_echo, cover_next_words, write_cover_steps
 from .cover_values import COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
+
+
+STARTER_COVERS = (
+    ("Research", "The reader has the compared travel dates and prices.",
+     "Check the dates and prices", "Put the comparison on the cover"),
+    ("Decision", "The owner has chosen a meeting time.",
+     "Wait for the owner's choice", "Confirm the selected time"),
+)
 
 
 def _at(ms):
@@ -40,6 +49,8 @@ def register(verb):
     cover.add_argument("--operation")
     # Where it stands, retaining its lines; "" clears it.
     cover.add_argument("--stands")
+    cover.add_argument("--now", help="Set the Now row of the cover's How strip")
+    cover.add_argument("--next", dest="next_step", help="Set the Next row of the cover's How strip")
     cover.add_argument("--note", help="Keep a short note with this cover revision")
     cover.add_argument("--release-chart", metavar="OUTCOME", help="Update the Dev release chart for this pipeline")
     cover.add_argument("--release-chart-on-change", action="store_true",
@@ -103,10 +114,34 @@ def cover_lines(root, revision, cover, owner):
 
 
 class CoverVerbs:
+    def post_cover_hint(self, message_id, body, sending_at):
+        if self.out.as_json:
+            return
+        try:
+            found = self.store.view(self.actor, "dossier_cover", {"message_id": message_id})
+        except (StoreError, OSError):
+            return
+        cover = found.get("cover")
+        if cover is None:
+            return
+        next_words = cover_next_words(cover)
+        written = cover.get("at_ms")
+        age = max(0, (int(time.time() * 1000) - written) // 1000) if written else 0
+        duration = f"{age // 60}m" if age >= 60 else f"{age}s"
+        since = f"updated {duration} ago" if written else "no written cover yet"
+        self.out.plain(f"Cover next · {next_words or 'No Now or Next row'} · {since}")
+        status = any(line.lstrip().lower().startswith(("status:", "progress:", "progress update"))
+                     or ("|" in line and "where it stands" in line.lower()) for line in body.splitlines())
+        if status or next_words is None or (written and written < sending_at):
+            command = shlex.join(("aim-next", "cover", found["root_id"], "--expected",
+                                  str(found["cover_revision"]), "--now", "Current step", "--next", "Next step"))
+            self.out.plain("If these words change what is next, update the cover with " + command)
+
     def birth_hint(self, found):
         hint = found.get("birth_it")
         if hint is None:
             return False
+        self.out.plain(COVER_FIRST)
         self.out.plain("Write its first cover in the same turn. Aim for a minute or two.")
         self.out.plain('  aim-next birth %s --root %s --expected-name %d --expected-cover %d%s '
                        '--nature "What kind of dossier" --done-when "What counts as done" --stands "Rough first cover"' %
@@ -117,6 +152,14 @@ class CoverVerbs:
             for example in examples:
                 label = example["name"] or example["topic_title"]
                 self.out.plain("  %s · aim-next cover %s" % (label, shlex.quote(example["message_id"])))
+        elif "examples" in hint:
+            self.out.plain("Starter Example covers")
+            for nature, done, now, next_step in STARTER_COVERS:
+                self.out.plain(f"  {nature} · Done when {done}")
+                self.out.plain("  | Slot | Work |")
+                self.out.plain("  | --- | --- |")
+                self.out.plain(f"  | Now | {now} |")
+                self.out.plain(f"  | Next | {next_step} |")
         return True
 
     def do_birth(self):
@@ -175,6 +218,15 @@ class CoverVerbs:
     def do_cover(self):
         args = self.cover_args()
         found = self.view("dossier_cover", {"message_id": self.options.message})
+        now, next_step = self.options.now, self.options.next_step
+        if now is not None or next_step is not None:
+            sections = args.setdefault("sections", {})
+            current = next((row["text"] for row in (found["cover"] or {}).get("sections", ())
+                            if row["key"] == "how"), "")
+            try:
+                sections["how"] = write_cover_steps(sections.get("how", current), now, next_step)
+            except ValueError as error:
+                self.refuse("INVALID_ARGUMENT", str(error))
         if self.options.release_chart_on_change and not self.options.release_chart:
             self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
         if self.options.operation and not self.options.refresh:

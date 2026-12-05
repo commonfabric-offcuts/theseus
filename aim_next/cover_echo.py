@@ -6,6 +6,9 @@ import math
 import re
 
 
+COVER_FIRST = ("The cover is the live interface. Keep its Now and Next rows and waits current. "
+               "Use the Record for asks, material changes, and evidence. Put status tables on the cover.")
+
 _HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*)$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _ITEM = re.compile(r"^[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(.*)$")
@@ -16,6 +19,7 @@ _BOX = re.compile(r"^[ \t]*[─-╿]")
 _DASHES = re.compile(r":?-+:?")
 _BAR_HEADING = re.compile(r"[ \t]+\{bars\}$")
 _BAR_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_STEP_SLOTS = ("Now", "Next")
 
 # Match the renderer's ECMAScript whitespace in cells, including pasted U+FEFF.
 _TABLE_WHITESPACE = (" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004"
@@ -228,6 +232,71 @@ def _row_choice_count(header, rows):
     return count
 
 
+def _cover_tables(field, text):
+    for _, _, _, tables in _sections(field, text):
+        yield from tables
+
+
+def _step_rows(text):
+    for header, rows in _cover_tables("How", text):
+        if len(header) >= 2 and header[0] == "Slot":
+            matched = {row[0].title(): (line, row[1]) for line, row in rows
+                       if len(row) == len(header) and row[0].title() in _STEP_SLOTS}
+            if matched:
+                yield rows[-1][0], len(header), matched
+
+
+def write_cover_steps(text, now, next_step):
+    """Update a Now/Next strip while retaining the surrounding Markdown."""
+    supplied = {slot: value.strip() for slot, value in zip(_STEP_SLOTS, (now, next_step))
+                if value is not None}
+    if any(not value or "\n" in value or "\r" in value for value in supplied.values()):
+        raise ValueError("Write Now and Next as one nonempty line each")
+
+    def words(slot):
+        return supplied[slot].replace("|", r"\|")
+
+    def row(slot, width):
+        return f"| {slot} | {words(slot)} |" + " |" * (width - 2)
+
+    strips = list(_step_rows(text))
+    if len(strips) > 1:
+        raise ValueError("How has more than one Now/Next strip. Edit it explicitly with --how.")
+    if not strips:
+        strip = ["| Slot | Work |", "| --- | --- |"]
+        strip.extend(row(slot, 2) for slot in supplied)
+        return "\n\n".join(part for part in (text.rstrip(), "\n".join(strip)) if part)
+
+    end, width, existing = strips[0]
+    lines = text.split("\n")
+    for slot in supplied:
+        if slot in existing:
+            index = existing[slot][0] - 1
+            cells = re.split(r"(?<!\\)\|", lines[index])
+            work = 1 if cells[0].strip(_TABLE_WHITESPACE) else 2
+            cells[work] = f" {words(slot)} "
+            lines[index] = "|".join(cells)
+    if "Next" in supplied and "Next" not in existing:
+        lines.insert(end, row("Next", width))
+    if "Now" in supplied and "Now" not in existing:
+        lines.insert(existing["Next"][0] - 1, row("Now", width))
+    return "\n".join(lines)
+
+
+def cover_next_words(cover):
+    wait = next((wait["text"] for wait in cover["waiting"] if not wait.get("met")), None)
+    if wait:
+        return wait
+    sections = {section["key"]: section["text"] for section in cover.get("sections", ())}
+    fields = (sections.pop("how", ""), cover.get("stands") or "", *sections.values())
+    strips = [rows for field in fields for _, _, rows in _step_rows(field)]
+    for slot in ("Next", "Now"):
+        for rows in strips:
+            if rows.get(slot) and rows[slot][1]:
+                return rows[slot][1]
+    return None
+
+
 def cover_echo(cover, viewer):
     """Describe one committed CLI cover snapshot without looking anything up."""
     if cover is None:
@@ -248,6 +317,8 @@ def cover_echo(cover, viewer):
                     bar_label = None
                 elif header[0] == "Slot":
                     slots = " · ".join(row[0] for _, row in rows if row[0])
+                    has_now |= any(len(row) >= 2 and row[0].lower() == "now" and row[1]
+                                   for _, row in rows)
                     yield f"  {label}: strip" + (f", {slots}" if slots else "")
                 elif "Step" in header and "State" in header:
                     step, state = header.index("Step"), header.index("State")

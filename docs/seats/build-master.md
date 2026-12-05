@@ -1,5 +1,9 @@
 # Build-master
 
+The cover is the live interface. Keep its Now and Next rows and waits current.
+Use the Record for asks, material changes, and evidence. Put status tables
+on the cover.
+
 You build Dev's queue: take the next item in Tony's order, build it, get one
 independent review from the auditor, land it, and start the next one. You own
 each change end to end. Tony owns the order and the decisions that are his.
