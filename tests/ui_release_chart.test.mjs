@@ -48,6 +48,39 @@ test('release chart validation bounds the schema and rejects hostile or invalid 
   assert.equal(parseReleaseChart('{"version":1'), null);
 });
 
+test('the gap chart distinguishes schema changes and neutral evidence and accepts older snapshots', () => {
+  const data = snapshot([row(1, { schema_step: true }), row(2, { schema_step: false }), row(3)]);
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  for (const value of [null, 'true', 0]) {
+    assert.equal(parseReleaseChart(JSON.stringify(snapshot([row(1, { schema_step: value })]))), null);
+  }
+  assert.equal(parseReleaseChart(JSON.stringify(snapshot([row(1, { invented_field: true })]))), null);
+  const doc = chartDocument();
+  const cover = coverSheet(doc, { stands: fence(data), waiting: [] }, { nameOf: id => id });
+  const [gap, lead] = cover.querySelectorAll('figure');
+  assert.deepEqual(gap.querySelector('.release-chart-schema-legend').children.map(key => key.text),
+    ['Schema step', 'No schema step']);
+  assert.equal(lead.querySelector('.release-chart-schema-legend'), null);
+  const points = gap.querySelectorAll('.release-chart-stop');
+  assert.match(points[0].getAttribute('aria-label'), / · Schema step$/);
+  assert.match(points[1].getAttribute('aria-label'), / · No schema step$/);
+  assert.doesNotMatch(points[2].getAttribute('aria-label'), /schema step/i);
+  assert.equal(points[0].querySelectorAll('.release-chart-schema-hatching').length, 1);
+  const stripePatterns = gap.querySelectorAll('pattern');
+  assert.equal(stripePatterns.length, 2, 'the chart and legend each have a schema pattern');
+  for (const pattern of stripePatterns) {
+    assert.equal(pattern.getAttribute('height'), '3');
+    assert.equal(pattern.getAttribute('patternTransform'), null);
+    assert.equal(pattern.querySelector('path').getAttribute('d'), 'M0 1.5H3');
+  }
+  assert.equal(points[1].querySelectorAll('.release-chart-schema-hatching').length, 0);
+  assert.ok(points[2].querySelector('.release-chart-schema-neutral'));
+
+  const legacy = coverSheet(doc, { stands: fence(snapshot()), waiting: [] }, { nameOf: id => id });
+  assert.equal(plots(legacy).length, 2);
+  assert.equal(legacy.querySelector('.release-chart-schema-legend'), null);
+});
+
 test('both release plots and the surrounding prose point into the saved cover', () => {
   const doc = chartDocument();
   const passage = 'Release 1 · Live at noon · #1 Read the chart 🧭';
@@ -198,6 +231,7 @@ test('the lead chart shows the highest audit round and excludes unknown releases
   assert.equal(svgPart(stop(lead, '10'), 'text', 'release-chart-round-count').textContent, '4');
   assert.equal(svgPart(stop(lead, '10'), 'circle', 'release-chart-round-ring').getAttribute('r'), '7');
   assert.match(svgPart(stop(lead, '10'), 'rect', 'release-chart-hatching').getAttribute('fill'), /^url\(#release-chart-hatch-\d+\)$/);
+  assert.equal(lead.querySelector('pattern').getAttribute('patternTransform'), 'rotate(45)');
   assert.match(stop(lead, '10').getAttribute('aria-label'), /Audit: 4 rounds · #11/);
   assert.match(stop(gap, '11').getAttribute('aria-label'), /Audit: passed first time · #13/);
   assert.equal(svgPart(stop(lead, '11'), 'circle', 'release-chart-round-ring'), undefined);

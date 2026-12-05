@@ -49,6 +49,13 @@ for release in range(116, 156):
 output, scale, *chart_modes = sys.argv[1:]
 mode = chart_modes[0] if chart_modes else 'legacy'
 forecast = mode.startswith('forecast')
+if mode == 'schema':
+    DATA.update(version=5, projected_at_ms=live, projected=[])
+    for row in DATA['releases']:
+        if row['release'] != 155:
+            row['schema_step'] = row['release'] % 4 == 1
+        for item in row['items']:
+            item['review_rounds'] = 3 if row['release'] == 153 else None
 if mode in ('audit', 'audit-partial') or forecast:
     DATA['version'] = 2
     first_pass = set(range(116, 124)) | {146, 148, 150, 151, 153, 155}

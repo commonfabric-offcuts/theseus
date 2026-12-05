@@ -7,7 +7,7 @@ import { once } from 'node:events';
 
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
-  ['legacy', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
+  ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
     'forecast-waits', 'forecast-person'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
@@ -18,6 +18,70 @@ let errors = '';
 fixture.stderr.on('data', chunk => { errors += chunk; });
 const report = { engine, scale, chartMode, cases: [] };
 let browser;
+
+async function checkSchema(page, gap, lead, { width, colorScheme, forcedColors }) {
+  const legend = gap.locator('.release-chart-schema-legend');
+  assert.deepEqual(await legend.locator(':scope > span').allTextContents(), ['Schema step', 'No schema step']);
+  assert.equal(await lead.locator('.release-chart-schema-legend').count(), 0);
+  const schemaPatterns = await gap.locator('pattern').evaluateAll(patterns => patterns.map(pattern => ({
+    height: pattern.getAttribute('height'),
+    transform: pattern.getAttribute('patternTransform'),
+    line: pattern.querySelector('path').getAttribute('d'),
+  })));
+  const horizontal = { height: '3', transform: null, line: 'M0 1.5H3' };
+  assert.deepEqual(schemaPatterns, [horizontal, horizontal], 'the bars and legend use the same horizontal stripes');
+  assert.equal(await lead.locator('pattern').getAttribute('patternTransform'), 'rotate(45)');
+  const keyTops = await legend.locator(':scope > span').evaluateAll(keys => keys.map(key => key.getBoundingClientRect().top));
+  assert.equal(keyTops[0], keyTops[1], 'both schema keys fit on one line');
+  const step = gap.locator('[data-release="153"]');
+  const steady = gap.locator('[data-release="154"]');
+  const neutral = gap.locator('[data-release="155"]');
+  assert.match(await step.getAttribute('aria-label'), / · Schema step$/);
+  assert.match(await steady.getAttribute('aria-label'), / · No schema step$/);
+  assert.doesNotMatch(await neutral.getAttribute('aria-label'), /schema step/i);
+  assert.equal(await neutral.locator('.release-chart-schema-neutral').count(), 1);
+  assert.equal(await steady.locator('.release-chart-schema-hatching').count(), 0);
+  const paints = await gap.evaluate(chart => {
+    const styles = selector => getComputedStyle(chart.querySelector(selector));
+    const palette = document.createElement('span');
+    palette.style.color = 'CanvasText';
+    palette.style.backgroundColor = 'Canvas';
+    chart.append(palette);
+    const { color: systemInk, backgroundColor: systemCanvas } = getComputedStyle(palette);
+    palette.remove();
+    const hatch = styles('[data-release="153"] .release-chart-schema-hatching');
+    const step = styles('[data-release="153"] .release-chart-schema-step');
+    const steady = styles('[data-release="154"] .release-chart-schema-steady');
+    const neutral = styles('[data-release="155"] .release-chart-schema-neutral');
+    const stripe = styles('.release-chart-schema-stripe');
+    return {
+      forced: matchMedia('(forced-colors: active)').matches,
+      hatch: hatch.fill, step: step.fill, steady: steady.fill, neutral: neutral.fill,
+      outline: step.stroke, stripe: stripe.stroke, systemInk, systemCanvas,
+    };
+  });
+  assert.equal(paints.forced, forcedColors === 'active');
+  assert.match(paints.hatch, /url\(/, 'SVG hatching survives forced colors');
+  assert.notEqual(paints.step, paints.steady, 'the hatched and solid interiors are distinguishable');
+  assert.equal(paints.stripe, paints.outline);
+  assert.notEqual(paints.stripe, paints.step);
+  assert.notEqual(paints.neutral, paints.steady);
+  if (paints.forced) {
+    assert.equal(paints.step, paints.systemCanvas);
+    assert.equal(paints.steady, paints.systemInk);
+  }
+  if (width === 390) await step.tap();
+  else await step.focus();
+  await gap.locator('.chart-readout').filter({ hasText: / · Schema step$/ }).waitFor();
+  await gap.screenshot({ path: join(output, `${width}-${colorScheme}-${forcedColors}-schema.png`) });
+  if (width === 1280) {
+    await page.locator('#messages .dev-release-charts').screenshot({
+      path: join(output, `${width}-${colorScheme}-${forcedColors}-schema-and-audit.png`),
+    });
+  }
+  return paints;
+}
+
 try {
   const line = await lines.next();
   assert.equal(line.done, false, errors);
@@ -25,11 +89,13 @@ try {
   report.unrelated = { dossiers: facts.unrelated_dossiers, pages: facts.unrelated_pages };
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   report.version = browser.version();
-  const variants = scale === 'large' ? Array.from({ length: 4 }, () => [1280, 'light'])
-    : [1280, 390].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
-  for (const [width, colorScheme] of variants) {
+  const variants = chartMode === 'schema'
+    ? ['none', 'active'].flatMap(colors => [[1280, 'light', colors], [390, 'dark', colors]])
+    : scale === 'large' ? Array.from({ length: 4 }, () => [1280, 'light'])
+      : [1280, 390].flatMap(width => ['light', 'dark'].map(theme => [width, theme]));
+  for (const [width, colorScheme, forcedColors] of variants) {
     const phone = width === 390;
-    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme,
+    const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, forcedColors,
       reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, locale: 'en-US', timezoneId: 'UTC' });
     try {
       const page = await context.newPage(), requests = [], pageErrors = [];
@@ -60,6 +126,14 @@ try {
       const gap = cards.first(), lead = cards.nth(1);
       const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
       for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), releaseCount);
+      if (chartMode === 'schema') {
+        const paints = await checkSchema(page, gap, lead, { width, colorScheme, forcedColors });
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, forcedColors, paints, firstCardMs, requests });
+        continue;
+      }
+      if (chartMode === 'legacy') assert.equal(await gap.locator('.release-chart-schema-legend').count(), 0);
       const scales = () => cover.locator('.release-chart-frame').evaluateAll(frames => frames.map(frame => {
         const boxes = [...frame.querySelectorAll('.release-chart-scale')];
         const scroll = frame.querySelector('.release-chart-scroll').getBoundingClientRect();
