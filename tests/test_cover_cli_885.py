@@ -130,3 +130,22 @@ class CoverCLI885Case(ReaderCase):
                     if "warnings" in example:
                         warnings = [line.strip() for line in output.splitlines() if line.startswith("  warning:")]
                         self.assertEqual(warnings, example["warnings"])
+
+    def test_echoes_shared_row_choice_fixtures_for_the_reader_who_has_an_ask(self):
+        from aim_next.cover_echo import cover_echo
+
+        fixture = Path(__file__).with_name("cover_shapes") / "row-choices.json"
+        cases = json.loads(fixture.read_text(encoding="utf-8"))["cases"]
+        waiting = {"actor_id": "agent-a", "ask_id": "ask", "revision": 1}
+        for example in cases:
+            with self.subTest(example=example["name"]):
+                count = len(example["rows"])
+                expected = [f"  what: row choices, {count} {'row' if count == 1 else 'rows'}"] if count else []
+                cover = {"stands": "", "payload": None, "waiting": [waiting],
+                         "sections": [{"key": "what", "text": "\n".join(example["markdown"])}]}
+                echoes = lambda snapshot, reader: [
+                    line for line in cover_echo(snapshot, reader) if ": row choices," in line
+                ]
+                self.assertEqual(echoes(cover, "agent-a"), expected)
+                self.assertEqual(echoes(cover, "agent-b"), [])
+                self.assertEqual(echoes(dict(cover, waiting=[]), "agent-a"), [])

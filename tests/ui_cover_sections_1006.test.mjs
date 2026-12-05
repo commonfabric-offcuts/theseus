@@ -370,3 +370,71 @@ test('linked item stages update in place and retain the authored source', () => 
   assert.equal(body.querySelector('strong').childNodes[0], authored);
   assert.equal(quote(), '**item:407**', 'hiding the badge keeps the full bold quote');
 });
+
+const rowChoiceWait = {
+  actor_id: context.viewer, ask_id: 'newest-ask', revision: 1,
+  text: 'Choose what to do with the trail work.', options: [], default: null,
+};
+const rowChoiceFixtures = JSON.parse(readFileSync(new URL('./cover_shapes/row-choices.json', import.meta.url), 'utf8')).cases;
+for (const example of rowChoiceFixtures) {
+  test(`cover row choices: ${example.name}`, () => {
+    configureCoverActions({ sendChoices() {} });
+    try {
+      const { paint } = fixture();
+      const section = { key: 'what', text: example.markdown.join('\n') };
+      const groups = sheet => sheet.querySelectorAll('.cover-row-choice-group').filter(group => !group.hidden);
+      const sheet = paint('', context, { sections: [section], waiting: [rowChoiceWait] });
+      assert.deepEqual(groups(sheet).map(group => ({
+        number: Number(group.getAttribute('aria-label').split(' ')[1]),
+        labels: group.children.map(button => button.textContent),
+      })), example.rows);
+      const other = { ...rowChoiceWait, actor_id: 'someone-else' };
+      for (const [viewer, waiting] of [[context, []], [context, [other]], [{ ...context, readOnly: true }, [rowChoiceWait]]]) {
+        const plain = paint('', viewer, { sections: [section], waiting });
+        assert.equal(groups(plain).length, 0);
+        assert.ok(plain.querySelectorAll('.cover-row-choice-words').every(words => !words.hidden));
+      }
+    } finally {
+      configureCoverActions(null);
+    }
+  });
+}
+
+test('cover choices keep the current selection and use the newest Ask once per click', async () => {
+  let finish;
+  const calls = [];
+  configureCoverActions({ sendChoices: (...args) => { calls.push(args); return new Promise(resolve => { finish = resolve; }); } });
+  try {
+    const { doc, paint } = fixture();
+    const section = { key: 'what', text: rowChoiceFixtures[0].markdown.join('\n') };
+    const older = { ...rowChoiceWait, ask_id: 'older-ask' };
+    const open = { ...cover, sections: [section], waiting: [older, rowChoiceWait] };
+    const sheet = paint('', context, open);
+    const [first, third] = sheet.querySelectorAll('.cover-row-choice-group');
+    const table = sheet.querySelector('.cover-row-choice-table');
+    const send = table.querySelector('.cover-answer');
+    const event = { stopPropagation() {} };
+    assert.equal(send.disabled, true);
+    third.children[0].onclick(event);
+    first.children[2].onclick(event);
+    first.children[0].onclick(event);
+    assert.equal(first.children[2].getAttribute('aria-pressed'), 'false');
+    assert.equal(first.children[0].getAttribute('aria-pressed'), 'true');
+    const sending = send.onclick(event);
+    await send.onclick(event);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][0].wait.ask_id, rowChoiceWait.ask_id);
+    assert.equal(calls[0][1], 'Move row 1, Keep row 3.');
+    assert.equal(calls[0][3](), true);
+    const recent = { ...rowChoiceWait, ask_id: 'later-ask' };
+    assert.equal(coverSheet(doc, { ...open, waiting: [recent] }, context, sheet), sheet);
+    assert.equal(calls[0][3](), false);
+    finish();
+    await sending;
+    assert.equal(first.children[0].disabled, false);
+    assert.equal(first.children[0].getAttribute('aria-pressed'), 'false');
+    assert.equal(send.disabled, true);
+  } finally {
+    configureCoverActions(null);
+  }
+});

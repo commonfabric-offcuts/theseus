@@ -20,6 +20,7 @@ import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, lit
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
+import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -557,6 +558,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     else { placeholder.append(items.section); items.row = placeholder; }
   }
   const waits = cover.waiting ?? [];
+  const newest = ctx.viewer && !ctx.readOnly && waits.findLast(wait => wait.actor_id === ctx.viewer && wait.ask_id);
+  const rowChoices = newest && { wait: newest, topicId: ctx.topicId };
   const strip = sheet.querySelector('.cover-slot-strip');
   const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;
   let slotWait = null;
@@ -671,11 +674,13 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
+    refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
     sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait, askQuote });
     return previous;
   }
   if (slotWait) strip.append(slotWait.node);
   refreshCoverItemStages(sheet, cover.items);
+  refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
   sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait, askQuote });
   return sheet;
 }
