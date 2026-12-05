@@ -1868,11 +1868,11 @@ function paintViews(kind, reactionId = null) {
       const restoringAccess = topicUnavailable;
       topicUnavailable = false;
       topic = views.topic;
-      // Access checks clear the roster. Restore the reader's pick before
-      // the rail mounts again and starts either dossier read.
-      if (openDossiers && bootstrap.actor_kind === 'human') {
+      // Restore the reader's pick before the rail reads again, including in
+      // Conversation, where there is no Open dossiers section.
+      if (bootstrap.actor_kind === 'human') {
         railTag = savedRailTag();
-        openDossiers.setTag(railTag);
+        openDossiers?.setTag(railTag);
         stackFeed?.shelf?.tagChanged(railTag);
         if (restoringAccess) shell.tagChanged();
       }

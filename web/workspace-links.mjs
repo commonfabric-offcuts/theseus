@@ -109,9 +109,13 @@ export class WorkspaceLinks {
     this.url.addEventListener('input', () => { try { this.title.placeholder = new URL(linkURL(this.url.value)).hostname; } catch { this.title.placeholder = 'Title (defaults to the site address)'; } });
   }
   reset() {
-    ++this.serial; this.records = []; this.mayWrite = false; this.pencil.hidden = true;
+    this.resetScope();
+    this.newDraft = null;
+  }
+  resetScope() {
+    this.records = []; this.mayWrite = false; this.pencil.hidden = true;
     this.cancelDoor(); this.openMenu?.close(false); this.close(false); this.url.value = this.title.value = '';
-    this.newDraft = null; this.touchDown = this.holdOpened = false; this.removedFocus = null;
+    this.touchDown = this.holdOpened = false; this.removedFocus = null;
     this.feedback.hidden = true;
   }
   current(handles) { return this.rail.handles === handles && handles?.readable?.() !== false; }

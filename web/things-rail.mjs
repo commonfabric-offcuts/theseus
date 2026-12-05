@@ -687,7 +687,7 @@ export class ThingsRail {
       this.serial++;
       this.notebookWant = NOTEBOOK_PAGE; this.notebookFrom = null;
       this.filesWant = 24; this.filesFrom = null;
-      this.imageMenus?.reset(); this.imageReturn = null; this.links?.reset(); this.notebookMenus?.reset();
+      this.imageMenus?.reset(); this.imageReturn = null; this.links?.resetScope(); this.notebookMenus?.reset();
       for (const [key] of SECTIONS) {
         const part = this.sections.get(key);
         part.drawn = null; part.details.hidden = true;

@@ -266,17 +266,46 @@ try {
       await otherTile.and(second.locator('[aria-label*="' + linkTag + '"]')).waitFor();
       const tagsThere = await view('dossier_topic_tags', { topic_id: otherTopic });
       assert.equal(tagsThere.items.find(row => row.name === linkTag)?.count, 1);
-      if (!phone) {
-        const tagSwitch = second.locator('#things .tag-switch').filter({ hasText: linkTag });
-        await tagSwitch.waitFor();
-        assert.equal(await tagSwitch.locator('.tag-switch-count').textContent(), '1');
-        await tagSwitch.click();
-        await second.locator('#things .rail-tag-bar').getByText('1 here', { exact: true }).waitFor();
-        await otherTile.waitFor();
-        assert.equal(await second.locator('#things [data-key=dossiers]').isHidden(), true);
-      }
       assert.deepEqual(await Promise.all(['t1', otherTopic].map(topicVersion)), versions);
       await otherTile.locator('.rail-tile-tags svg').waitFor();
+      await second.bringToFront();
+      const tagSwitch = second.locator('#things .tag-switch').filter({ hasText: linkTag });
+      const bar = second.locator('#things .rail-tag-bar');
+      const clear = bar.getByRole('button', { name: 'Clear tag', exact: true });
+      await tagSwitch.waitFor();
+      assert.equal(await tagSwitch.locator('.tag-switch-count').textContent(), '1');
+      await activate(tagSwitch);
+      await bar.getByText('1 here', { exact: true }).waitFor();
+      await otherTile.waitFor();
+      assert.equal(await second.locator('#things [data-key=dossiers]').isHidden(), true);
+
+      const heading = second.locator('#topic-title');
+      const conversationTitle = await heading.textContent();
+      const denyConversation = async route => {
+        const { name, args } = route.request().postDataJSON();
+        if (name !== 'changes' || args.scope?.kind !== 'topic' || args.scope.id !== otherTopic)
+          return route.fallback();
+        return route.fulfill({ json: { instance_id,
+          error: { code: 'FORBIDDEN', message: 'Fixture access denied', retryable: false } } });
+      };
+      await second.route('**/api/view', denyConversation);
+      await setup({ method: 'agent_message', operation_id: 'conversation-access-' + label,
+        topic_id: otherTopic, sender: 'person', whole_topic: true, body: 'Update while access is checked.' });
+      await second.waitForFunction(() => document.querySelector('#topic-title')?.textContent === 'Topic unavailable');
+      assert.equal(await otherTile.count(), 0);
+      await bar.waitFor({ state: 'hidden' });
+      await second.unroute('**/api/view', denyConversation);
+      await activate(second.getByRole('button', { name: 'Retry updates' }));
+      await second.waitForFunction(title => document.querySelector('#topic-title')?.textContent === title, conversationTitle);
+      const openRail = second.locator('#things-open');
+      if (phone && await openRail.getAttribute('aria-expanded') !== 'true') await activate(openRail);
+      await otherTile.waitFor();
+      await bar.getByText('1 here', { exact: true }).waitFor();
+      await clear.waitFor();
+      assert.equal(await tagSwitch.getAttribute('aria-pressed'), 'true');
+      await activate(clear);
+      await bar.waitFor({ state: 'hidden' });
+      await otherTile.waitFor();
       await second.close();
       await page.bringToFront();
       await tile.locator('.rail-tile-tags').filter({ hasText: phone ? '3' : '2' }).waitFor();
