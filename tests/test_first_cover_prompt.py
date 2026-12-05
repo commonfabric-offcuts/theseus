@@ -31,6 +31,47 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         self.committed(self.command("stack.tag", {"name": name, "applied": True},
                                     {"message_id": message}, {"tag_revision": 0}, actor=actor))
 
+    def test_fresh_cover_keeps_steps_and_the_owner_wait_in_one_place(self):
+        reply, prompt = self.reply()
+        self.assertIn("The cover is the live interface", prompt)
+        self.assertIn("Starter Example covers", prompt)
+        code, out, err = self.run_cli("birth", reply, "--root", self.root, "--expected-name", "0",
+                                      "--expected-cover", "0", "--nature", "Decision", "--done-when",
+                                      "The owner chooses a cabin", "--stands", "Two cabins are available.")
+        self.assertEqual(code, 0, (out, err))
+
+        code, out, err = self.run_cli("cover", self.root, "--how", "Check the register first.",
+                                      "--now", "Read the cabin register", "--next", "Ask about the cabin")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("how: strip, Now · Next", out)
+        code, out, err = self.run_cli("cover", self.root, "--now", "Cabins A | B are available")
+        self.assertEqual(code, 0, (out, err))
+
+        code, out, err = self.run_cli("reply", self.root, "--asks", "owner", "--no-go-ahead",
+                                      "--option", "Cabin A", "--option", "Cabin B", "--default", "Cabin A",
+                                      "--without-quote", "The question follows the cover's current step.",
+                                      "Which cabin should we book?")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("Cover next · Which cabin should we book? · updated ", out)
+        ask = self.latest()[0]
+        cover = self.store.view("owner", "dossier_cover", {"message_id": self.root})["cover"]
+        self.assertEqual(cover["waiting"][0]["ask_id"], ask)
+        self.assertEqual(cover["waiting"][0]["default"], "Cabin A")
+        self.assertEqual(cover["sections"], [{"key": "how", "text":
+            "Check the register first.\n\n| Slot | Work |\n| --- | --- |\n"
+            "| Now | Cabins A \\| B are available |\n| Next | Ask about the cabin |"}])
+
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": ask},
+                                    {"thumb_revision": 0}, actor="owner"))
+        found = self.store.view("owner", "dossier_cover", {"message_id": self.root})
+        self.assertFalse(found["cover"]["waiting"])
+        code, out, err = self.run_cli("post", "t1", "--reply-to", self.root, "--tells", "owner",
+                                      "--without-quote", "The status is on the cover.",
+                                      "Progress update. The booking step is ready.")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("Cover next · Ask about the cabin · updated ", out)
+        self.assertIn(f"aim-next cover {self.root} --expected {found['cover_revision']} --now", out)
+
     def tagged_topic(self, workspace, topic, title, participants):
         opening = {"opening_id": topic}
         self.committed(self.command("opening.save", {

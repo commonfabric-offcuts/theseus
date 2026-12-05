@@ -1,5 +1,9 @@
 # Writing to the requester
 
+The cover is the live interface. Keep its Now and Next rows and waits current.
+Use the Record for asks, material changes, and evidence. Put status tables
+on the cover.
+
 Tony owns the Dev queue and its operator decisions on this Mac. Every seat
 uses these reply rules with the [agent guide](../agent-guide.md). A Claude Code session
 also loads this Mac's `~/.claude/CLAUDE.md`, which covers the labs Topics board,
