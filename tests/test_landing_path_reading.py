@@ -132,8 +132,9 @@ class LandingPathReadingCase(unittest.TestCase):
                 self.settle_chart_trigger(recorder, "reading")
                 self.assertTrue(recorder.refresh_chart())
                 self.assertEqual(call.call_count, 1)
-                self.assertEqual(call.call_args.args[0][-5:],
-                                 ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change"])
+                self.assertEqual(call.call_args.args[0][-7:],
+                                 ["cover", "m-chart", "--release-chart", "w", "--release-chart-on-change",
+                                  "--nature", "Tracking"])
                 self.assertTrue(recorder.refresh_chart(release=True))
                 self.assertTrue(recorder.refresh_chart(release=True))
                 self.assertEqual(call.call_count, 2)
