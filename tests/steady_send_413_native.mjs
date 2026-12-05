@@ -220,7 +220,7 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
     assert.match(await preview.locator('time').textContent(), /\d+:\d{2}/);
     await control.scrollIntoViewIfNeeded();
     const closedBefore = await box(control);
-    closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: longNameAuthor,
+    closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: longNameAuthor, join: true,
       reply_without_quote: 'Fixture reply to the whole note.', body: 'The new trail map reached the field team.' });
     await preview.getByText('The new trail map reached the field team.').waitFor();
     const longAuthor = await preview.evaluate(row => {
