@@ -213,6 +213,7 @@ export class Shell {
     this.page = null; this.scope = null; this.moving = false; this.runs = 1; this.installed = false; this.popping = null;
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     this.fileCheckpoint = null;
+    this.tagReader = null; this.tagPicks = new Map();
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
     this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
@@ -450,6 +451,15 @@ export class Shell {
   notebookTagsChanged() {
     if (this.handles) for (const listener of this.listeners) listener.notebookTagsChanged?.();
   }
+  railTags(reader) {
+    const identity = reader.actor_kind === 'human' ? JSON.stringify([reader.instance_id, reader.actor]) : null;
+    if (identity !== this.tagReader) {
+      this.tagReader = identity;
+      this.tagPicks.clear();
+    }
+    return identity ? this.tagPicks : null;
+  }
+  tagChanged() { if (this.handles) for (const listener of this.listeners) listener.tagChanged?.(); }
   // listener: { begin(feed, route), ready(handles), topicChanged(), filesChanged(id), messageEdited(id), leaving(from) }; each hears
   // every run, and leaving(from) every move in place as it begins, from what began it (null for back and forward).
   follow(listener) {

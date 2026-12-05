@@ -9,7 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { archiveOrder, dossierOf, keyOf } from './stack-order.mjs';
 import { keyAction } from './pane-keys.mjs';
 import { ArchiveTrash } from './archive-trash.mjs';
-import { DossierTagFolds, tagFoldRows } from './dossier-tag-folds.mjs';
+import { DossierTagFolds, DossierTagPanel, tagFoldRows, tagPanelRows } from './dossier-tag-folds.mjs';
 import { menuDoor } from './menu-door.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
 
@@ -53,7 +53,7 @@ export class ArchiveShelf {
   // restore brings a dossier back; undo is the feed's one-key undo; changed says the shelf began or stopped being
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
-    readTags = null, openTagged = null, menuTagged = null, tagArchived = null, tagFailed = () => {},
+    readTags = null, openTagged = null, menuTagged = null, tagArchived = null, tagSwitches = null, tagFailed = () => {},
     allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null }) {
     this.moveToTrash = moveToTrash;
     this.tagArchived = tagArchived;
@@ -79,7 +79,10 @@ export class ArchiveShelf {
     this.notice.setAttribute('role', 'status');
     this.root.append(head, this.row, this.more, this.notice);
     if (readTags) {
-      this.tags = new DossierTagFolds({ doc, read: readTags, open: openTagged, menu: menuTagged, failed: tagFailed, afterRead });
+      this.tags = tagSwitches
+        ? new DossierTagPanel({ doc, read: cursor => readTags(null, cursor), ...tagSwitches, failed: tagFailed, afterRead })
+        : new DossierTagFolds({ doc, read: readTags, open: openTagged, menu: menuTagged, failed: tagFailed, afterRead });
+      this.tagRows = tagSwitches ? tagPanelRows : tagFoldRows;
       this.tagPanel = element(doc, 'section', 'tag-shelf');
       this.tagPanel.hidden = true;
       const tagHead = element(doc, 'div', 'tag-shelf-head');
@@ -204,7 +207,7 @@ export class ArchiveShelf {
       const rail = this.root.parentElement;
       const sections = rail?.querySelectorAll('.things-sec:not([hidden]) > summary') ?? [];
       const tagRows = [];
-      if (this.tagPanel && !this.tagPanel.hidden) tagFoldRows(this.tags.root, tagRows);
+      if (this.tagPanel && !this.tagPanel.hidden) this.tagRows(this.tags.root, tagRows);
       (tagRows.at(-1)?.el ?? Array.from(sections).at(-1) ?? rail?.querySelector('#things-close'))?.focus({ preventScroll: true });
     }
   }
