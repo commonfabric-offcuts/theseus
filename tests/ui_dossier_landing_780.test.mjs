@@ -64,9 +64,8 @@ function app({loaded=false, readerOpen=false}={}) {
       scope.route=route;scope.topicId=route.id;scope.location={hash:''};scope.shell.rename=()=>{};
       // Observe the actual startup branch, including asynchronous work queued by run().
       const queued=[];scope.run=job=>{const promise=Promise.resolve().then(job);queued.push(promise);return promise;};
-      const start=source.lastIndexOf('  if (anchored) {'),end=source.indexOf("  // A Notebook page's link opens the page in the Reader",start);
-      assert.ok(start>0&&end>start);
-      await vm.runInContext('(async()=>{'+between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')")+source.slice(start,end)+'})()',context);
+      const arrival=between('    if (anchored && anchoredLand) {', '    if (pageAnchor) run');
+      await vm.runInContext('(async()=>{'+between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')")+arrival+'})()',context);
       await Promise.all(queued);
     }};
 }
