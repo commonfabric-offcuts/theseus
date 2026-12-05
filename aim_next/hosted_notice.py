@@ -11,6 +11,8 @@ import json
 import re
 import shlex
 
+from .cover_echo import COVER_FIRST
+
 
 MAX_LISTED = 20
 TITLE_CHARS = 80
@@ -24,9 +26,13 @@ UNNAMED = "(not shown: run inbox)"
 
 
 def saved_prompt(prompt):
+    body = prompt["body"]
+    if not body.startswith(COVER_FIRST):
+        body = COVER_FIRST + "\n\n" + body
     return (f"Current Theseus standing role, version {prompt['version']}. "
             "Use this role in place of earlier Theseus standing-role text. "
-            "Keep the seat's identity, binding, and operating instructions.\n\n" + prompt['body'])
+            "Keep the seat's identity, binding, and operating instructions.\n\n"
+            + body)
 
 
 def queue_notice(number, announced_seq):
@@ -50,15 +56,14 @@ def developer_instructions(actor_id, cli, profile_path, broker=None):
         "  read TOPIC --after SEQ     full messages",
         "  reply MESSAGE [--asks A | --tells A] [--part] -   reply in that message's stack (body on stdin);",
         "  post TOPIC [--asks A | --tells A] -   deliberately start a new subject, not a progress update;",
-        "The board is a set of documents, not a chat. Maintain the cover; messages are for asks and changes; "
-        "revise your own message rather than stacking.",
-        "Keep progress, questions and completion about a request in its existing stack using reply MESSAGE.",
+        COVER_FIRST,
+        "Keep questions and material changes in their existing stack. Revise your own message to correct it.",
         "Reply to the relevant request or follow-up, never guess from the newest message or another active job.",
         "Every agent reply (reply, post --reply-to, whisper or prepared send) must name a passage or say why it has no quote.",
         "Read source's raw Markdown and current revision; use --quote-revision N --quote-start S --quote-end E (zero-based Unicode code points).",
         "Core inserts that exact passage. Alternatively pass --without-quote REASON; Core shows the reason. A missing or stale choice is refused.",
         "The reply examples below also need your actual chosen passage flags or explicit reason.",
-        "For progress: reply MESSAGE --tells PERSON \"The build is running; verification is next.\"",
+        "For progress: cover MESSAGE --now \"The build is running\" --next \"Verify the build\"",
         "In an outcome's conversation add --part while work is still owed; ordinary topics do not accept --part.",
         "For completion: reply MESSAGE --tells PERSON \"Built and verified; here is the result.\"",
         "Addressing someone chooses the recipient, not the stack. Existing post --reply-to remains supported.",
