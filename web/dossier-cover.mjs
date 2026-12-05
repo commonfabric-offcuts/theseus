@@ -231,11 +231,11 @@ function waitLink(doc, words, wait, context) {
     : element(doc, 'span', '', words);
 }
 
-function waitsLabel(doc, owner, wait, context) {
+function waitsLabel(doc, owner, wait, context, inStrip = false) {
   const mine = owner === context.viewer;
-  const words = mine ? 'Waits on you' : `Waits on ${context.nameOf(owner)}`;
+  const words = mine ? (inStrip ? 'Waiting on you' : 'Waits on you') : `Waits on ${context.nameOf(owner)}`;
   const label = context.readOnly ? element(doc, 'span', '', words) : waitLink(doc, words, wait, context);
-  label.className = mine ? 'topic-state mine asks-you' : 'topic-state';
+  label.className = inStrip ? 'cover-slot-label' : (mine ? 'topic-state mine asks-you' : 'topic-state');
   return label;
 }
 
@@ -472,11 +472,14 @@ export function coverSheet(doc, cover, context, previous = null) {
   for (const field of sections) {
     const { key, label, text } = field;
     const title = element(doc, 'span', 'cover-section-label', label);
-    const { section, summary, body } = coverDisclosure(title, { ...ctx, doc, sectionId: JSON.stringify(['structured', key]), initiallyOpen: false });
-    section.classList.add('cover-structured-section');
     const blocks = parseBlocks(text);
     const nodes = formatNodes(text, { doc });
     const positions = coverShapeNodes(doc, nodes, blocks);
+    const { section, summary, body } = coverDisclosure(title, {
+      ...ctx, doc, sectionId: JSON.stringify(['structured', key]),
+      initiallyOpen: nodes.some(node => node.dataset?.coverShape === 'strip'),
+    });
+    section.classList.add('cover-structured-section');
     const progress = positions.get(-1);
     for (const [index, position] of positions) {
       if (index < 0) continue;
@@ -513,12 +516,17 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (sameScope && items === kept.items) preferred.set(placeholder, items.row);
     else { placeholder.append(items.section); items.row = placeholder; }
   }
-  for (const [visibleIndex, wait] of (cover.waiting ?? []).entries()) {
+  const waits = cover.waiting ?? [];
+  const strip = sheet.querySelector('.cover-slot-strip');
+  const boxWait = strip && ctx.viewer ? waits.findIndex(wait => (wait.actor_id ?? cover.owner) === ctx.viewer) : -1;
+  let slotWait = null;
+  for (const [visibleIndex, wait] of waits.entries()) {
+    const inStrip = visibleIndex === boxWait;
     const index = cover.quote_wait_indices?.[visibleIndex] ?? visibleIndex;
     const row = line('cover-wait', quote ? [wait, cover.owner, index] : [wait, cover.owner]);
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
-    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
+    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx, inStrip), ' ', quotable(words, `wait.${index}`, wait.text));
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
@@ -538,6 +546,12 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (ctx.readOnly && !actions && !wait.go_ahead_changed && (wait.actor_id ?? cover.owner) === ctx.viewer) {
       const message = wait.ask_id ?? wait.message_id ?? ctx.rootId;
       if (message) row.append(answerInConversation(doc, ctx.topicId, message));
+    }
+    if (inStrip) {
+      const box = element(doc, 'li', 'cover-slot-box cover-slot-wait');
+      box.append(row);
+      slotWait = { node: box, key: rows.get(row) };
+      rows.delete(row);
     }
   }
   for (const wait of cover.answered_choices ?? []) {
@@ -570,14 +584,24 @@ export function coverSheet(doc, cover, context, previous = null) {
       const next = previous.children[index++] ?? null;
       if (node !== next) previous.insertBefore(node, next);
     }
+    // A wait can change independently of the authored rows it sits beside.
+    const retainedStrip = slotWait ? previous.querySelector('.cover-slot-strip') : null;
+    const priorWait = kept.slotWait;
+    if (slotWait && priorWait?.node.parentNode === retainedStrip && priorWait.key === slotWait.key) {
+      slotWait = priorWait;
+    } else {
+      priorWait?.node.remove();
+      if (slotWait) retainedStrip.append(slotWait.node);
+    }
     previous.dataset.done = sheet.dataset.done;
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
-    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote });
+    sheetRows.set(previous, { scope, rows: desired, items, footer, copy, quote, slotWait });
     return previous;
   }
-  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote });
+  if (slotWait) strip.append(slotWait.node);
+  sheetRows.set(sheet, { scope, rows, items, footer, copy, quote, slotWait });
   return sheet;
 }
 

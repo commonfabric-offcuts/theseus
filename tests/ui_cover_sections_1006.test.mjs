@@ -131,8 +131,30 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         ? sheet.querySelector('.cover-stands').children.flatMap(unwrap)
         : sheet.querySelector('.cover-structured-section').querySelector('.cover-section-body').children;
       const reference = formatNodes(markdown, { doc });
-      if (!example.shape || !['checks', 'track'].includes(shape)) {
+      if (!example.shape || !['checks', 'track', 'strip'].includes(shape)) {
         assert.deepEqual(rendered.map(tree), reference.map(tree));
+      }
+      if (shape === 'strip') {
+        const strip = sheet.querySelector('[data-cover-shape=strip]');
+        assert.equal(Boolean(strip), Boolean(example.shape));
+        if (example.shape) {
+          const boxes = strip.children.slice(0, -1).map(box => ({
+            slot: box.querySelector('.cover-slot-label').text,
+            text: box.querySelector('.cover-slot-detail').text,
+          }));
+          assert.deepEqual(boxes, example.shape.boxes);
+          const rowBounds = rows => rows.map(row => {
+            const cells = row.querySelectorAll('.md-cell');
+            const first = cells[0].childNodes[0], last = cells.at(-1).childNodes.at(-1);
+            return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
+          });
+          const originalRows = reference.at(-1).querySelector('tbody').children;
+          assert.deepEqual(rowBounds(strip.children.slice(0, -1)), rowBounds(originalRows));
+          assert.equal(strip.children.at(-1).querySelector('.cover-words').text, example.shape.last_box);
+          assert.equal(strip.children.at(-1).querySelector('.cover-slot-label').text, 'Waiting on you');
+          assert.equal(strip.children.at(-1).querySelector('.topic-state'), null);
+          assert.equal(sheet.querySelector('.cover-structured-section').open, true);
+        }
       }
       if (shape === 'checks' || shape === 'track') {
         const blocksWithShape = rendered.filter(node => node.dataset.coverShape);
@@ -165,6 +187,35 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
     });
   }
 }
+
+test('the strip refreshes its final wait box and leaves waits on other readers on the cover', () => {
+  const { doc, paint } = fixture();
+  const sections = [{ key: 'when', text: '| Slot | Work |\n| --- | --- |\n| Now | [Review](https://example.test/review) |' }];
+  const mine = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
+  const other = { actor_id: 'another-reader', text: 'Send their notes', default: 'Monday' };
+  const sheet = paint('', context, { sections, waiting: [mine, other] });
+  const strip = sheet.querySelector('.cover-slot-strip');
+  const authoredBox = strip.children[0];
+  const authoredLink = authoredBox.querySelector('a');
+  assert.equal(authoredLink.href, 'https://example.test/review');
+  const assertRetainedWords = () => {
+    const retained = sheet.querySelector('.cover-slot-strip');
+    assert.equal(retained, strip);
+    assert.equal(retained.children[0], authoredBox);
+    assert.equal(retained.querySelector('a'), authoredLink);
+  };
+  const waitWords = () => sheet.querySelector('.cover-slot-wait')?.querySelector('.cover-words').text;
+  assert.equal(waitWords(), mine.text);
+  assert.deepEqual(sheet.querySelectorAll(':scope > .cover-wait').map(row => row.querySelector('.cover-words').text), [other.text]);
+  const changed = coverSheet(doc, { ...cover, sections, waiting: [{ ...mine, text: 'Choose a later date' }, other] }, context, sheet);
+  assert.equal(changed, sheet);
+  assert.equal(waitWords(), 'Choose a later date');
+  assertRetainedWords();
+  coverSheet(doc, { ...cover, sections, waiting: [other] }, context, sheet);
+  assert.equal(waitWords(), undefined);
+  assert.equal(sheet.querySelectorAll(':scope > .cover-wait').length, 1);
+  assertRetainedWords();
+});
 
 test('a named-field progress badge preserves the complete authored heading quote', () => {
   const { doc, paint } = fixture();
