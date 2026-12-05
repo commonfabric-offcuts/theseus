@@ -632,7 +632,8 @@
   -webkit-tap-highlight-color:transparent
 }
 .cover-wait>a.topic-state:hover,a.pill-waits:hover,a.cover-wait-met:hover{text-decoration:underline}
-.cover-wait[data-wait-met=true]>.cover-pending-detail{display:none}
+.cover-wait[data-wait-met=true]>.cover-words{color:var(--muted);text-decoration:line-through}
+.cover-wait[data-wait-met=true]>:is(.cover-note,.cover-pending-detail){display:none}
 .only-new .dossier-cover,.reply-stack[data-compact=true]>.dossier-cover,.message-card[data-folded=true]>.row-pills{display:none}
 
 /* Structured covers share the same reading order on the feed and in Reader. */
@@ -722,7 +723,8 @@
 .cover-settled-rule:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(max-width:760px),(pointer:coarse){
   .cover-settled-paragraph,.cover-settled-item{grid-template-columns:1rem minmax(0,1fr)}
-  .cover-settled-rule{grid-column:2;justify-self:start;min-height:44px}}
+  .cover-settled-rule{grid-column:2;justify-self:start;min-height:44px;margin-block:-.65rem;
+    display:flex;align-items:flex-start;padding-block-start:.35rem}}
 
 /* The cover uses a dark rail panel in both themes. The release chart keeps its
    existing colours, surface and type. */

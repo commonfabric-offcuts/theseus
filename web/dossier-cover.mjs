@@ -640,7 +640,6 @@ export function coverSheet(doc, cover, context, previous = null) {
     } else if (choices) row.append(choices);
     if (!choices) {
       const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
-      if (!wait.options?.length && wait.default == null && !wait.ask_id) note.classList.add('cover-pending-detail');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
         const options = 'options' in wait ? (wait.options.length ? `Options: ${wait.options.join(' | ')} · ` : 'No choices · ') : '';
