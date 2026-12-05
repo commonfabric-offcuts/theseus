@@ -881,11 +881,11 @@ export class Reader {
       this.notice('A reply is still sending. Use Check confirmation if it stays pending.');
       return;
     }
-    if (holdsWriting(editor.draft)) {
+    if (holdsWriting(editor.draft) || editor.draft.intent != null || editor.draft.whisper != null) {
       this.notice('A reply is already saved here. Your table choices are still on the cover.');
       return;
     }
-    editor.edit({ body, caret: { start: body.length, end: body.length, direction: 'none' } });
+    editor.edit({ ...chosen('tell'), body, caret: { start: body.length, end: body.length, direction: 'none' } });
     this.drawEditor();
     return this.send(false);
   }

@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { configureCoverActions, coverSheet } from '../web/dossier-cover.mjs';
+import { coverRowChoiceText } from '../web/cover-row-choices.mjs';
 import { formatNodes, parseBlocks, sourcePosition } from '../web/message-format.mjs';
 
 const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',nameOf:x=>x};
@@ -375,6 +376,10 @@ const rowChoiceWait = {
   actor_id: context.viewer, ask_id: 'newest-ask', revision: 1,
   text: 'Choose what to do with the trail work.', options: [], default: null,
 };
+
+test('a cover option beginning with @ stays in the reply words', () => {
+  assert.equal(coverRowChoiceText(new Map([[1, '@trail-team']])), '“@trail-team” row 1.');
+});
 const rowChoiceFixtures = JSON.parse(readFileSync(new URL('./cover_shapes/row-choices.json', import.meta.url), 'utf8')).cases;
 for (const example of rowChoiceFixtures) {
   test(`cover row choices: ${example.name}`, () => {

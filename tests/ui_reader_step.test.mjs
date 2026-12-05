@@ -109,3 +109,20 @@ test('with no step waiting, ⌘ Return and Done save the private note', t => {
   assert.deepEqual(f.acts, [['saveNote', 'note'], ['saveNote', 'note']]);
   assert.equal(f.notice(), '');
 });
+
+test('cover choices answer the Ask as a Tell through the ordinary send', async t => {
+  const f = reader(t, { admits: true, writes: true });
+  f.r.source.topic_id = f.reply.context.topicId;
+  f.r.reply = ref => ref === f.r.source.source_ref;
+  f.r.drawEditor = () => {};
+  f.r.send = async stay => f.acts.push({ stay, ...f.reply.draft });
+  f.reply.offerAddressees(['fable']);
+  await f.r.sendCoverChoices(f.r.source.source_ref, 'Move row 1.');
+  const [sent] = f.acts;
+  assert.equal(f.acts.length, 1);
+  assert.equal(sent.body, 'Move row 1.');
+  assert.equal(sent.intent, 'tell');
+  assert.equal(sent.whisper, false);
+  assert.equal(sent.stay, false);
+  assert.deepEqual(sent.addressees, ['fable']);
+});

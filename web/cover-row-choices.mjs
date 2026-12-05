@@ -20,7 +20,11 @@ export function coverRowChoiceText(picks) {
     groups.get(label).push(String(row));
   }
   const list = new Intl.ListFormat('en', { type: 'conjunction' });
-  return [...groups].map(([label, rows]) => `${label} ${rows.length === 1 ? 'row' : 'rows'} ${list.format(rows)}`).join(', ') + '.';
+  return [...groups].map(([label, rows]) => {
+    // A label starting with @ is a choice, not the composer's address line.
+    const action = label.startsWith('@') ? `“${label}”` : label;
+    return `${action} ${rows.length === 1 ? 'row' : 'rows'} ${list.format(rows)}`;
+  }).join(', ') + '.';
 }
 
 // Keep the authored words in each cell. The generated controls come and go
