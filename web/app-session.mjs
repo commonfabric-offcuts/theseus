@@ -104,7 +104,7 @@ export class EditorRegistry {
   isClosing(presentation) { return Boolean(presentation && this.closing?.presentation === presentation); }
   isSourceCurrent(presentation) { return Boolean(presentation?.source && this.current?.source === presentation.source && !this.pendingOpen && !this.disposed); }
 
-  async initializeInline(topic, openingState = null, timing = null, showRecoveryPage = null) {
+  async initializeInline(topic, openingState = null, timing = null) {
     if (this.disposed || !topic?.id) throw Error('A confirmed topic is required before writing.');
     if (this.inline) {
       if (this.inline.topic.id !== topic.id) throw Error('This composer belongs to another topic.');
@@ -120,20 +120,13 @@ export class EditorRegistry {
       if (this.disposed) return null;
       const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId: topic.id, kind: 'reply' };
       this.setPending(editorKey(context), copy(state.submissions));
-      let firstRecoveryListed = false;
-      const reply = await this.register(context, state.draft, {
-        timing, editorDone,
-        showRecovery: showRecoveryPage && ((editor, page) => {
-          showRecoveryPage(editor, page);
-          firstRecoveryListed = true;
-        }),
-      });
+      const reply = await this.register(context, state.draft, { timing, editorDone, deferDiscovery: Boolean(openingState) });
       if (this.disposed) return null;
       reply.unavailable = !state.source_available || !state.destination_available;
       this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply',
         destinationAvailable: !reply.unavailable, replyDraftHistory: state.submissions.discarded_reply === true };
       editorDone?.();
-      await this.present(this.inline, timing, firstRecoveryListed); this.activity(); return this.inline;
+      await this.present(this.inline, timing); this.activity(); return this.inline;
     };
     this.initializingInline = initialize();
     try { return await this.initializingInline; }
@@ -367,9 +360,13 @@ export class EditorRegistry {
       session.uploads = new Uploads(session, this);
       session.uploads.importRetained();
       opening?.editorDone?.();
+      if (opening?.deferDiscovery) {
+        editor.openingRecovery = 'checking';
+        return editor;
+      }
       const discoveryDone = timingCall(opening?.timing, 'span', 'recovery_discovery');
       try {
-        await this.recoveryCandidates(editor, undefined, page => opening?.showRecovery?.(editor, page));
+        await this.recoveryCandidates(editor);
       } finally { discoveryDone?.(); }
       // A reply kept on this device that Theseus did not take, from a page
       // that was reloaded or lost its connection, goes on now that it answers.
@@ -927,18 +924,21 @@ export class EditorRegistry {
   }
 
   async settleOnce(editor, settle) {
+    // Deferred image checks share the opening scan's background lane,
+    // including a settle triggered by a recheck of its saved copies.
+    const readOptions = editor.openingRecovery === 'checking' ? { readClass: 'background' } : undefined;
     if ([...editor.imageCopies.values()].some(row => refusedCopyAtDraft(row, undefined))) {
       // Until this scoped read succeeds the old slot cannot dismiss a newly
       // discovered refusal. Retry can establish the exact revision later.
       editor.recoveryServerDraft = undefined;
       editor.recoveryDiscovery = true; this.changed(editor);
-      const state = await this.api.view('editor_state', { source_ref: editor.context.sourceRef, topic_id: editor.context.topicId });
+      const state = await this.api.view('editor_state', { source_ref: editor.context.sourceRef, topic_id: editor.context.topicId }, readOptions);
       if (editor.imageSettle !== settle) return;
       this.validateState(state, editor.context.sourceRef, editor.context.topicId);
       editor.recoveryServerDraft = copy(state.draft ?? null);
     }
     this.updateImageBarrier(editor);
-    await this.sessionFor(editor).uploads.validateRetained();
+    await this.sessionFor(editor).uploads.validateRetained(readOptions);
   }
 
   // A recheck of deferred rows replaces just those rows among the editor's
