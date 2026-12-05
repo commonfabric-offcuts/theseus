@@ -8,9 +8,19 @@ there is no whole-pipeline fact replay on a card read.
 """
 
 import json
+import re
 
 # Bounded-write default:32 source keys + one topic key, then the existing bulk clock.
 SOURCE_KEYS_PER_READER_TOPIC = 32
+_WAIT_ITEM = re.compile(
+    r"(?<![\w.*~`/:#=\-\u2010-\u2013\u2015])"
+    r"(?P<emphasis>\*{1,3}|_{1,3})?item:(?P<number>[1-9][0-9]*)"
+    r"(?(emphasis)(?P=emphasis))(?![\w*~`/=\-\u2010-\u2013\u2015]|[.,][0-9]|:\S)"
+)
+_WAIT_LITERAL = re.compile(
+    r"(?P<url><(?i:https?)://[^<>]+>|(?i:https?)://[^\s`<>]+)|\\[\\`]|"
+    r"(?P<ticks>`+)(?!`)(?P<code>.*?(?<!`)(?P=ticks)(?!`))?"
+)
 
 from .outcome_rules import stage_name
 from .pipeline import SECTION_WORDS
@@ -34,12 +44,12 @@ def _state(db, item):
     # ship an item that never had a piece, so releases must be checked first.
     release = db.execute("SELECT release FROM source_cover_releases WHERE item=? ORDER BY release DESC LIMIT 1", (number,)).fetchone() if item['ships_in_releases'] else None
     if release:
-        return 'Live · release %d' % release[0], piece['id'] if piece else None
+        return 'Live · release %d' % release[0], piece['id'] if piece else None, True
     done = item['finished_note'] or db.execute(
         "SELECT 1 FROM pipeline_piece_members m JOIN pipeline_stage_entries e ON e.piece_id=m.piece_id "
         "WHERE m.workspace_id=? AND m.number=? AND e.left_outcome='done' LIMIT 1", (workspace, number)).fetchone()
     if done:
-        return 'Done', piece['id'] if piece else None
+        return 'Done', piece['id'] if piece else None, True
     if piece:
         entry = db.execute("SELECT e.*,s.name,s.rounds FROM pipeline_stage_entries e JOIN pipeline_stages s "
                            "ON s.workspace_id=e.workspace_id AND s.stage_id=e.stage_id "
@@ -47,7 +57,7 @@ def _state(db, item):
         if entry:
             name = stage_name(entry['name'], entry['rounds'], entry['round'])
             # Release membership, not the old combined piece's Wait, owns it.
-            return name, piece['id']
+            return name, piece['id'], False
     words = json.loads(item['section_words']).get(item['section'], SECTION_WORDS.get(item['section'], 'Dropped'))
     if item['section'] == 'candidates' and item['candidate_group']:
         words += ' · ' + item['candidate_group']
@@ -58,7 +68,7 @@ def _state(db, item):
                           "WHERE m.workspace_id=? AND m.number=? ORDER BY e.seq DESC LIMIT 1", (workspace, number)).fetchone()
     if moved.get('set_aside') or moved.get('set_aside_stays') or (last_end and last_end[0].startswith('Set aside: ')):
         words += ' · set aside'
-    return words, None
+    return words, None, False
 
 
 def _topic(db, root):
@@ -103,17 +113,31 @@ def sources_by_root(db, actor, topic, requested, roots):
     return grouped
 
 
+def _project_wait(wait, met_items):
+    # Mask URLs and code without creating a boundary for adjacent text.
+    words = _WAIT_LITERAL.sub(lambda span: "`" if span["url"] or span["code"] else span[0], wait["text"])
+    references = [match["number"] for match in _WAIT_ITEM.finditer(words)]
+    if len(references) == 1 and met_items.get(references[0]):
+        return dict(wait, met=True)
+    return wait
+
+
 def project(db, actor, root, cover, *, relations=None):
     if relations is None:
         relations = _sources(db, actor, root, admitted=True)
     grouped = {}
     for source in relations:
         grouped.setdefault((source['workspace_id'], source['number']), []).append(source['message_id'])
-    rows = []
+    rows, met_items = [], {}
+    waiting = cover["waiting"] if cover else ()
     for (workspace, number), sources in grouped.items():
         item = db.execute("SELECT i.workspace_id,i.number,i.title,i.section,i.candidate_group,i.finished_note,p.ships_in_releases,p.section_words FROM pipeline_items i JOIN pipelines p "
                           "ON p.workspace_id=i.workspace_id WHERE i.workspace_id=? AND i.number=?", (workspace, number)).fetchone()
-        state, piece = _state(db, item)
+        state, piece, terminal = _state(db, item)
+        if waiting:
+            reference = str(number)
+            # An unqualified number cannot choose between two readable outcomes.
+            met_items[reference] = terminal and reference not in met_items
         rows.append({'workspace_id': workspace, 'number': number, 'title': ' '.join(item['title'].split()),
                      'state': state, 'piece_id': piece, 'sources': list(dict.fromkeys(sources))})
     if not rows:
@@ -122,7 +146,10 @@ def project(db, actor, root, cover, *, relations=None):
         owner = db.execute("SELECT w.owner_id FROM messages m JOIN topics t ON t.id=m.topic_id "
                            "JOIN workspaces w ON w.id=t.workspace_id WHERE m.id=?", (root,)).fetchone()[0]
         cover = {'stands': None, 'waiting': [], 'payload': None, 'by': None, 'at_ms': None, 'owner': owner}
-    return dict(cover, items=rows)
+    result = dict(cover, items=rows)
+    if any(met_items.values()):
+        result["waiting"] = [_project_wait(wait, met_items) for wait in waiting]
+    return result
 
 
 def has_sources(db, actor, root):
