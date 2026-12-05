@@ -61,7 +61,10 @@ function app({loaded=false, readerOpen=false}={}) {
   vm.runInContext(between('async function openDestination(', '// Why the page stayed,'),context);
   return {scope,calls,card,views,doc,presentation,open:route=>context.openDestination(route,'fixture'),
     initial:async (route, { beforeRecovery = () => {} } = {})=>{
-      scope.route=route;scope.topicId=route.id;scope.location={hash:''};scope.shell.rename=()=>{};
+      scope.route = route;
+      scope.topicId = route.id;
+      scope.location = { href: routeHref(route), hash: '' };
+      scope.shell.rename = (renamed, hash) => { scope.location.href = routeHref(renamed) + hash; };
       // Observe the actual startup branch, including asynchronous work queued by run().
       const queued=[];scope.run=job=>{const promise=Promise.resolve().then(job);queued.push(promise);return promise;};
       Object.assign(scope, { beforeRecovery, noteRead: () => {}, inline: { field: null }, writeTopicOnArrival: () => {} });
@@ -207,6 +210,8 @@ test('446 a superseded linked message clears its opening notice when writing rec
   assert.equal(f.calls.some(call => call[0] === 'openSource'), false);
   assert.equal(f.doc.byId('messages').dataset.openingLink, undefined);
   assert.equal(f.doc.byId('linked-message-opening').hidden, true);
+  const reload = parseRoute(new URL(f.scope.location.href, 'https://fixture/'));
+  assert.deepEqual(copy(reload), { kind: 'topic', id: 't' }, 'reloading the topic no longer opens the superseded message');
 });
 
 test('780 existing same-topic Reader keeps exact source and writing with no extra open or close',async()=>{

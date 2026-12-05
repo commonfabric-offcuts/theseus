@@ -6087,7 +6087,11 @@ async function initialize() {
     finishWritingArrival = null;
     // Recovery can finish after the outline has already landed another choice.
     const still = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
-    if (!still()) { finishLinkedOpening(); return; }
+    if (!still()) {
+      if (openingPeopleLink && !retired && !topicUnavailable) shell.rename(route, location.hash);
+      finishLinkedOpening();
+      return;
+    }
     writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: still });
     if (atUnread) run(() => firstReading.then(landOnUnread));
     if (anchored && anchoredLand) {
