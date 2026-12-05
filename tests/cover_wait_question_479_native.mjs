@@ -110,11 +110,17 @@ try {
             const more = row.getByRole('button', { name: 'More context' });
             await more.waitFor();
             await more.scrollIntoViewIfNeeded();
+            assert.equal(await more.evaluate(node => getComputedStyle(node).webkitTapHighlightColor), 'rgba(0, 0, 0, 0)');
             phase = surface + ' expand';
             if (phone) await press(more);
             else await more.press('Enter');
             const less = row.getByRole('button', { name: 'Less context' });
             assert.equal(await less.getAttribute('aria-expanded'), 'true');
+            if (phone) {
+              assert.equal(await less.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+            } else {
+              assert.equal(await less.evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
+            }
             assert.ok((await size()).client > collapsed.client);
             if (!repeat) await row.screenshot({ path: join(output, label + '-' + surface + '-open.png') });
             phase = surface + ' collapse';
