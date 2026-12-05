@@ -57,7 +57,8 @@ of one task list and for tables with Step and State columns. A Track summary
 names the step marked `now`. The echo lists linked items with the stages in
 the write receipt and flags table rows whose cell count differs from the
 header. It warns when the returned cover has no open wait, payload or step
-marked `now`.
+marked `now`. The echo lists any named sections in the committed cover that
+the write omitted.
 
 With a payload, `owner_name` gives the current owner's display name. A
 pending payload has `done: null`. An accepted payload carries its existing
