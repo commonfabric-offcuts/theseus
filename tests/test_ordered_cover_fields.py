@@ -99,6 +99,37 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         self.assertEqual((code, err), (0, ""), (code, raw, err))
         self.assertEqual(json.loads(raw)["cover"]["sections"], receipt["cover"]["sections"])
 
+    def test_cli_echo_lists_retained_named_sections_omitted_from_the_write(self):
+        code, output, error = self.run_cli(
+            "cover", self.answer, "--where", "North beds", "--when", "Saturday",
+            "--why", "Water before planting", "--what", "Two beds", "--log", "Checked Tuesday")
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertNotIn("untouched sections:", output)
+
+        code, output, error = self.run_cli(
+            "cover", self.answer, "--what", "Four beds", "--when", "", "--log", "Checked Tuesday")
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertIn("  untouched sections: Why, Where\n", output)
+        self.assertEqual(
+            [section["key"] for section in self.read()["cover"]["sections"]],
+            ["why", "what", "where", "log"],
+        )
+
+        code, output, error = self.run_cli("cover", self.answer, "--what", "Four beds")
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertTrue(output.startswith("no change to the cover"))
+        self.assertIn("  untouched sections: Why, Where, Log\n", output)
+
+        code, output, error = self.run_cli("cover", self.answer)
+        self.assertEqual((code, error), (0, ""), output)
+        self.assertNotIn("untouched sections:", output)
+
+        code, output, error = self.run_cli("--json", "cover", self.answer, "--stands", "Checks begun")
+        self.assertEqual((code, error), (0, ""), output)
+        read, write = map(json.loads, output.splitlines())
+        self.assertEqual(write["result"]["cover"]["sections"], read["cover"]["sections"])
+        self.assertNotIn("untouched", output)
+
     def test_short_markdown_is_preserved_and_log_is_optional_and_last(self):
         text = "- First step  \r\n    - Nested step\r\n\r\n| Bed | Status |\r\n| --- | --- |\r\n| North | Ready |"
         self.committed(self.write({"sections": {"log": "Earlier plan", "where": "North garden", "what": text,
