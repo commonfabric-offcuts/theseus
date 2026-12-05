@@ -60,43 +60,39 @@ export function coverDisclosure(heading, { doc, viewer, topicId, rootId, section
   return { section, summary, body };
 }
 
-export function coverShape(blocks) {
-  if (blocks.length !== 1) return null;
-  const [block] = blocks;
-  if (block.kind === 'list' && block.items.length && block.items.every(item => item.task)) {
-    const done = block.items.filter(item => item.task === 'done').length;
-    return { kind: 'checks', progress: `${done} of ${block.items.length}` };
-  }
-  if (block.kind === 'table') {
-    const headers = block.head.cells.map(cell => cell.text.trim().toLowerCase());
-    const step = headers.indexOf('step'), state = headers.indexOf('state');
-    if (step < 0 || state < 0 || !block.rows.length) return null;
-    const current = block.rows.findIndex(row => row.cells[state]?.text.trim().toLowerCase() === 'now');
-    return { kind: 'track', step, current };
-  }
-  return null;
+// Decorate the formatter's own nodes so words, links and source positions
+// remain available to selection and copy.
+function checklistProgress(doc, node, block) {
+  if (block?.kind !== 'list' || !block.items.length || !block.items.every(item => item.task)) return null;
+  node.dataset.coverShape = 'checks';
+  const done = block.items.filter(item => item.task === 'done').length;
+  const progress = `${done} of ${block.items.length}`;
+  const count = doc.createElement('span');
+  count.className = 'cover-check-progress';
+  count.textContent = progress;
+  count.setAttribute('aria-label', `${progress} checks complete`);
+  return count;
 }
 
-// Decorate the formatter's own list and table. Their words, links and source
-// positions remain available to selection and copy.
-export function drawCoverShape(doc, summary, node, shape) {
-  if (!shape) return;
-  node.dataset.coverShape = shape.kind;
-  if (shape.kind === 'checks') {
-    const count = doc.createElement('span');
-    count.className = 'cover-check-progress';
-    count.textContent = shape.progress;
-    count.setAttribute('aria-label', `${shape.progress} checks complete`);
-    summary.append(count);
-    return;
-  }
+function drawTrack(node, block) {
+  if (block?.kind !== 'table') return;
+  const headers = block.head.cells.map(cell => cell.text.trim());
+  const step = headers.indexOf('Step'), state = headers.indexOf('State');
+  if (step < 0 || state < 0) return;
+  node.dataset.coverShape = 'track';
+  const current = block.rows.findIndex(row => row.cells[state]?.text.trim() === 'now' && row.cells[step]?.text.trim());
   const rows = node.querySelector('tbody').children;
   for (const [index, row] of Array.from(rows).entries()) {
-    const label = row.children[shape.step];
+    const label = row.children[step];
     if (!label) continue;
     label.dataset.coverStep = '';
-    if (index === shape.current) row.setAttribute('aria-current', 'step');
+    if (index === current) row.setAttribute('aria-current', 'step');
   }
+}
+
+export function coverShapeNodes(doc, nodes, blocks) {
+  for (const [index, block] of blocks.entries()) drawTrack(nodes[index], block);
+  return blocks.length === 1 ? checklistProgress(doc, nodes[0], blocks[0]) : null;
 }
 
 // Group the existing painter's nodes, keeping their source maps/links/marks.
@@ -104,12 +100,24 @@ export function drawCoverShape(doc, summary, node, shape) {
 export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
   const nodes = formatNodes(text, { doc });
   const blocks = parseBlocks(text);
-  if (!blocks.some(block => block.kind === 'heading')) return nodes;
+  const firstHeading = blocks.findIndex(block => block.kind === 'heading');
+  if (firstHeading < 0) {
+    const progress = coverShapeNodes(doc, nodes, blocks);
+    return progress ? [progress, ...nodes] : nodes;
+  }
   const output = [], parents = [], occurrences = new Map();
+  if (firstHeading === 1) {
+    const progress = checklistProgress(doc, nodes[0], blocks[0]);
+    if (progress) output.push(progress);
+  }
   const append = node => parents.length ? parents.at(-1).body.append(node) : output.push(node);
   for (const [index, node] of nodes.entries()) {
     const heading = blocks[index]?.kind === 'heading' ? blocks[index] : null;
-    if (!heading) { append(node); continue; }
+    if (!heading) {
+      drawTrack(node, blocks[index]);
+      append(node);
+      continue;
+    }
     while (parents.length && parents.at(-1).level >= heading.level) parents.pop();
     const marker = /[ \t]+\{folded\}$/.exec(heading.words.text);
     let label = node, source = text.slice(heading.start, heading.end);
@@ -125,8 +133,9 @@ export function coverSectionNodes(text, { doc, viewer, topicId, rootId }) {
     const sectionId = JSON.stringify([name, occurrence]);
     const { section, summary, body } = coverDisclosure(label, { doc, viewer, topicId, rootId, sectionId, initiallyOpen: !(marker && marker.index > 0) });
     const nextHeading = blocks[index + 2];
-    if (blocks[index + 1] && (!nextHeading || (nextHeading.kind === 'heading' && nextHeading.level <= heading.level))) {
-      drawCoverShape(doc, summary, nodes[index + 1], coverShape([blocks[index + 1]]));
+    if (!nextHeading || nextHeading.kind === 'heading') {
+      const progress = checklistProgress(doc, nodes[index + 1], blocks[index + 1]);
+      if (progress) summary.append(progress);
     }
     append(section); parents.push({ level: heading.level, body });
   }

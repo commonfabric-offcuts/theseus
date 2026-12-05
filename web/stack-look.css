@@ -766,6 +766,7 @@
   user-select: none;
 }
 .cover-structured-section:not([open]) > summary > .cover-check-progress { display: none; }
+.cover-stands > .cover-check-progress { display: block; margin: 0 0 .3rem; }
 .dossier-cover [data-cover-shape=checks] .md-task {
   padding: .3rem .2rem;
   border-block-end: 1px solid var(--line);
