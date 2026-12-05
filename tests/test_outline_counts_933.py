@@ -98,7 +98,7 @@ class OutlineCountsCase(fixtures.ReaderCase):
 
     def test_cover_waiting_counts_use_the_current_readers_authority(self):
         root = self.opening["id"]
-        self.committed(self.command("stack.cover", {"waiting": [{"text": "Review isolated result?", "default": "Kept pending"}]},
+        self.committed(self.command("stack.cover", {"nature": "Check", "waiting": [{"text": "Review isolated result?", "default": "Kept pending"}]},
                                     target={"message_id": root}, expected={"cover_revision": 0}, actor="agent-a"))
         self.assertEqual(self.counts()[0]["cover_waiting"], 1)
         self.assertEqual(self.counts("agent-a")[0]["cover_waiting"], 0, "the cover asks the owner")

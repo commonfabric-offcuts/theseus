@@ -45,7 +45,7 @@ async function seed() {
 
 async function ask(facts, key, root, goAhead, recipient, cliOptions) {
   const cover = await facts.command('stack.cover', key + '-cover', { message_id: root },
-    { stands: 'The route review is ready.', waiting: [] }, { cover_revision: 0 });
+    { nature: 'Decision', stands: 'The route review is ready.', waiting: [] }, { cover_revision: 0 });
   assert.equal(cover.status, 'committed');
   const words = goAhead ? goAheadText : questionText;
   if (cliOptions) {

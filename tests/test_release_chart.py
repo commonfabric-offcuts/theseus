@@ -571,7 +571,7 @@ class ReleaseChartCLITest(ReaderCase):
 
     def test_repeating_a_fenced_update_preserves_title_whitespace_and_writes_no_new_operation(self):
         root = self.opening['id']
-        self.committed(self.command('stack.cover', {'stands': 'Original words.'}, target={'message_id': root},
+        self.committed(self.command('stack.cover', {'nature': 'Tracking', 'stands': 'Original words.'}, target={'message_id': root},
                                     expected={'cover_revision': 0}))
         self.committed(self.command('pipeline.configure', {'enabled': True}, {'workspace_id': 'w1'},
                                     {'pipeline_revision': 0}))
@@ -590,11 +590,11 @@ class ReleaseChartCLITest(ReaderCase):
         profile = Path(self.temp.name) / 'chart-profile.json'
         write_profile(profile, str(self.path.resolve()), 'test-instance', 'owner', binding=self.binding)
 
-        def call(revision, now):
+        def call(revision, now, message=root, *options):
             out, err = io.StringIO(), io.StringIO()
             with patch('aim_next.release_chart._now_ms', return_value=now):
-                code = cli.main(['--profile', str(profile), 'cover', root, '--expected', str(revision),
-                                 '--release-chart', 'w1'], stdout=out, stderr=err)
+                code = cli.main(['--profile', str(profile), 'cover', message, '--expected', str(revision),
+                                 '--release-chart', 'w1', *options], stdout=out, stderr=err)
             return code, out.getvalue() + err.getvalue()
 
         first_snapshot = 1_800_000_000_000
@@ -635,3 +635,20 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual(stored['projected_at_ms'], next_snapshot)
         self.assertEqual([row['items'][0]['number'] for row in stored['projected']], [upcoming, later])
         self.assertEqual(stored['first_predictions'], [[first_snapshot, [upcoming]], [next_snapshot, [later]]])
+
+        for options in ((), ('--nature', 'Tracking')):
+            day = self.committed(self.command('message.post', {'body': 'New daily release chart'},
+                                             target={'topic_id': 't1'}))['message_id']
+            code, output = call(0, next_snapshot, day, *options)
+            self.assertEqual(code, 0, output)
+            page = self.store.view('owner', 'dossier_cover', {'message_id': day})
+            self.assertEqual(page['cover_revision'], 1)
+            self.assertEqual(page['cover']['birth'], {'nature': 'Tracking'})
+            self.assertIn('theseus-chart', page['cover']['stands'])
+            code, output = call(1, next_snapshot, day, '--nature', 'Decision')
+            self.assertEqual(code, 0, output)
+            code, output = call(2, next_snapshot + MINUTE_MS, day)
+            self.assertEqual(code, 0, output)
+            updated = self.store.view('owner', 'dossier_cover', {'message_id': day})
+            self.assertEqual(updated['cover_revision'], 3)
+            self.assertEqual(updated['cover']['birth'], {'nature': 'Decision'})

@@ -59,10 +59,10 @@ class BirthCase(ReaderCase):
                                    expected={"name_revision": 0}))
         self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": self.reply},
                                    expected={"thumb_revision": 0}))
-        self.write_cover(0, stands="Owner chose a date.", waiting=[{"text": "Which cabin?", "default": "West"}],
+        self.write_cover(0, nature="Question", stands="Owner chose a date.", waiting=[{"text": "Which cabin?", "default": "West"}],
                          payload={"text": "Cabin list", "kind": "answer", "message_id": self.reply})
         before = self.cover()["cover"]
-        self.assertNotIn("birth", before)
+        self.assertEqual(before["birth"], {"nature": "Question"})
         self.assertEqual(before["payload"]["done"]["by"], "owner")
         for expected in ({"cover_revision": 0, "name_revision": 1}, {"cover_revision": 1, "name_revision": 0}):
             stale = self.birth(expected=expected, name="Proposed other name", nature="Decision")
@@ -75,6 +75,7 @@ class BirthCase(ReaderCase):
         self.assertEqual(result["cover"]["payload"], before["payload"])
         self.assertEqual(result["cover"]["stands"], before["stands"])
         self.assertEqual(result["cover"]["waiting"], before["waiting"])
+        self.assertEqual(result["cover"]["birth"], before["birth"])
         self.assertEqual(self.name()["name"]["text"], "My cabin plan")
 
     def test_only_first_public_responder_with_current_root_can_record_birth(self):
@@ -92,9 +93,10 @@ class BirthCase(ReaderCase):
         root = self.post("New dossier")
         reply = self.post("First public answer", actor="agent-b", reply_to=root)
         self.rejected(self.birth(actor="agent-b", root=root, reply=reply, name="Other agent name",
-                                 done_when="Owner chooses"), "NOT_THE_NAMER")
-        result = self.committed(self.birth(actor="agent-b", root=root, reply=reply, done_when="Owner chooses"))
-        self.assertEqual(result["cover"]["birth"], {"done_when": "Owner chooses"})
+                                 nature="Decision", done_when="Owner chooses"), "NOT_THE_NAMER")
+        result = self.committed(self.birth(actor="agent-b", root=root, reply=reply,
+                                           nature="Decision", done_when="Owner chooses"))
+        self.assertEqual(result["cover"]["birth"], {"nature": "Decision", "done_when": "Owner chooses"})
         self.assertEqual(result["name_revision"], 0)
         self.assertEqual(self.cover(root)["cover"]["birth"], result["cover"]["birth"])
 

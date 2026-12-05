@@ -159,7 +159,7 @@ class CoverRefresh:
         db.execute("INSERT INTO cover_writers(message_id,actor_id,revision) VALUES (?,?,?) "
                    "ON CONFLICT(message_id) DO UPDATE SET actor_id=excluded.actor_id,revision=excluded.revision",
                    (message["id"], actor, revision))
-        wrote_birth = bool(value.get("birth")) and not before.get("birth")
+        wrote_birth = "reply_id" in value.get("birth", {}) and "reply_id" not in before.get("birth", {})
         if not (has_cover_words(value) or wrote_birth):
             return version
         return self._complete_refresh(db, actor, message, "cover_refresh", revision, version)

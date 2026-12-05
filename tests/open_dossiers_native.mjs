@@ -45,11 +45,11 @@ try {
   const star = (message_id, starred) => commit({ method: 'stack_act', sender: actor, message_id, kind: 'message.star', args: { starred } });
   await star(starred, true);
   await commit({ method: 'stack_act', sender: agent, message_id: decision, kind: 'stack.birth',
-    args: { reply_id: delivered, nature: 'feature', stands: 'Check the trail map before the next visit.', done_when: 'The map is ready to hand out.' } });
+    args: { reply_id: delivered, nature: 'Build', stands: 'Check the trail map before the next visit.', done_when: 'The map is ready to hand out.' } });
   await commit({ method: 'stack_act', sender: agent, message_id: decision, kind: 'stack.cover',
     args: { payload: { kind: 'preview', message_id: delivered, text: 'Trail map' } } });
   await commit({ method: 'stack_act', sender: actor, message_id: pending, kind: 'stack.cover',
-    args: { waiting: [{ text: 'Pick a route across the creek', default: 'Take the upper trail' }] } });
+    args: { nature: 'Decision', waiting: [{ text: 'Pick a route across the creek', default: 'Take the upper trail' }] } });
   const fresh = await post('Rain gauge readings', { addressees: [actor], read: false });
   const starredNew = await post('North gate inspection', { addressees: [actor], read: false });
   await star(pending, true);
@@ -231,7 +231,7 @@ try {
         const ids = await box.locator('button[data-open-dossier]').evaluateAll(rows => rows.map(row => row.dataset.openDossier));
         assert.equal(ids.length, total);
         assert.deepEqual(ids, [...firstPage.items, ...nextPage.items].map(row => row.root_id));
-        assert.equal(await row(box, decision).locator('.open-dossier-detail').textContent(), 'Feature · Delivered');
+        assert.equal(await row(box, decision).locator('.open-dossier-detail').textContent(), 'Build · Delivered');
         report.paginationRefresh = { count: ids.length, pages: pages.map(request => request.args) };
         morePages = pauseRead();
         const replay = page.waitForRequest(request => roster(request) && Boolean(request.postDataJSON().args.cursor));

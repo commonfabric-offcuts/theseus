@@ -29,6 +29,8 @@ class Fixture(PipelineCase):
 
     def cover(self, message, **fields):
         current = self.shown(message)
+        if current["cover_revision"] == 0:
+            fields.setdefault("nature", "Tracking")
         return self.committed(self.command("stack.cover", fields,
                               {"message_id": current["root_id"]},
                               {"cover_revision": current["cover_revision"]}, actor="agent-a"))

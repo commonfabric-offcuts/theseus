@@ -14,12 +14,12 @@ import time
 
 from .contract import StoreError
 from .cover_echo import COVER_FIRST, cover_echo, cover_next_words, write_cover_steps
-from .cover_values import COVER_SECTIONS, PAYLOAD_KINDS
+from .cover_values import COVER_NATURES, COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
 
 
 STARTER_COVERS = (
-    ("Research", "The reader has the compared travel dates and prices.",
+    ("Question", "The reader has the compared travel dates and prices.",
      "Check the dates and prices", "Put the comparison on the cover"),
     ("Decision", "The owner has chosen a meeting time.",
      "Wait for the owner's choice", "Confirm the selected time"),
@@ -47,6 +47,7 @@ def register(verb):
     cover.add_argument("--expected", type=int)
     cover.add_argument("--refresh", action="store_true")
     cover.add_argument("--operation")
+    cover.add_argument("--nature", help="Set the card’s kind: " + ", ".join(COVER_NATURES))
     # Where it stands, retaining its lines; "" clears it.
     cover.add_argument("--stands")
     cover.add_argument("--now", help="Set the Now row of the cover's How strip")
@@ -80,14 +81,21 @@ def done_words(done, owner):
     return "done: %s's word%s at %s" % (done["by"], " (%s)" % done["message_id"] if done.get("message_id") else "", _at(done["at_ms"]))
 
 
-def cover_lines(root, revision, cover, owner):
+def cover_lines(root, revision, cover, owner, *, nature=None):
     """The cover as plain lines: where it stands, what waits on the owner and the payload with how it got done."""
     if cover is None:
-        return ["no cover on the dossier of %s (revision %d)" % (root, revision)]
+        lines = ["no cover on the dossier of %s (revision %d)" % (root, revision)]
+        if nature:
+            lines.append("  nature: " + nature)
+        else:
+            lines.append("  warning: the card has no kind; set one with --nature")
+        return lines
     lines = ["cover of the dossier of %s (revision %d, by %s at %s)" % (root, revision, cover["by"], _at(cover["at_ms"]))]
     birth = cover.get("birth", {})
-    if "nature" in birth:
-        lines.append("  nature: " + birth["nature"])
+    if nature := birth.get("nature", nature):
+        lines.append("  nature: " + nature)
+    else:
+        lines.append("  warning: the card has no kind; set one with --nature")
     if "done_when" in birth:
         lines.append("  done when: " + birth["done_when"])
     if cover["stands"]:
@@ -144,9 +152,10 @@ class CoverVerbs:
         self.out.plain(COVER_FIRST)
         self.out.plain("Write its first cover in the same turn. Aim for a minute or two.")
         self.out.plain('  aim-next birth %s --root %s --expected-name %d --expected-cover %d%s '
-                       '--nature "What kind of dossier" --done-when "What counts as done" --stands "Rough first cover"' %
+                       '--nature Build --done-when "What counts as done" --stands "Rough first cover"' %
                        (hint["reply_id"], hint["root_id"], hint["name_revision"], hint["cover_revision"],
                         ' --name "Two to five words"' if hint["can_name"] else ''))
+        self.out.plain("Card kinds: " + ", ".join(COVER_NATURES))
         if examples := hint.get("examples"):
             self.out.plain("Example dossiers from this outcome")
             for example in examples:
@@ -186,6 +195,8 @@ class CoverVerbs:
     def cover_args(self):
         """The fields this run sets or clears, from its options; {} when it only reads."""
         options, args = self.options, {}
+        if options.nature is not None:
+            args["nature"] = options.nature
         if options.note is not None:
             args["note"] = options.note
         if options.stands is not None:
@@ -242,34 +253,39 @@ class CoverVerbs:
                            (refresh["recipient"], refresh.get("request_id") or refresh["request_message_id"], refresh["observed_revision"]))
             return
         if self.options.release_chart:
-            if args:
-                self.refuse("INVALID_ARGUMENT", "--release-chart updates the chart alone")
+            if set(args) - {"nature"}:
+                self.refuse("INVALID_ARGUMENT", "--release-chart updates only the chart and its optional kind")
             expected = self.options.expected
             if expected is not None and expected != found["cover_revision"]:
                 self.refuse("REVISION_CONFLICT", "This cover changed since it was read; nothing was changed")
-            stands = (found["cover"] or {}).get("stands") or ""
+            cover = found["cover"] or {}
+            stands = cover.get("stands") or ""
+            current_nature = cover.get("birth", {}).get("nature") or found.get("nature")
+            if not current_nature:
+                args.setdefault("nature", "Tracking")
             try:
                 chart = snapshot(self.view, self.options.release_chart, version=5)
                 updated = update_stands(stands, chart, advance_anchor=not self.options.release_chart_on_change)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))
-            if updated == stands:
+            if updated == stands and args.get("nature", current_nature) == current_nature:
                 self.out.plain("no change to the cover of the dossier of %s" % found["root_id"])
                 return
-            args = {"stands": updated}
+            if updated != stands:
+                args["stands"] = updated
         if not args:
             if found.get("refresh"):
                 refresh = found["refresh"]
                 self.out.plain("cover refresh %s: %s (request %s, observed revision %d)" %
                                (refresh["state"], refresh["recipient"], refresh.get("request_id") or refresh["request_message_id"], refresh["observed_revision"]))
-            for line in cover_lines(found["root_id"], found["cover_revision"], found["cover"], found["owner"]):
+            for line in cover_lines(found["root_id"], found["cover_revision"], found["cover"], found["owner"], nature=found.get("nature")):
                 self.out.plain(line)
             return
         expected = found["cover_revision"] if self.options.expected is None else self.options.expected
         result = self.command("stack.cover", {"message_id": found["root_id"]}, args, {"cover_revision": expected})
         self.out.plain("%s the cover of the dossier of %s" % ("wrote" if result["changed"] else "no change to", result["message_id"]))
         cover = result["cover"]
-        for line in cover_lines(result["message_id"], result["cover_revision"], cover, found["owner"]):
+        for line in cover_lines(result["message_id"], result["cover_revision"], cover, found["owner"], nature=result.get("nature")):
             self.out.plain(line)
         if not self.out.as_json:
             for line in cover_echo(cover, self.actor):

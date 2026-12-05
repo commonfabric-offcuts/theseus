@@ -39,7 +39,7 @@ const goAhead = 'May I share the weekend report?';
 
 async function addDetails(facts, key, root, permission) {
   const cover = await facts.command('stack.cover', key + '-cover', { message_id: root }, { cover_revision: 0 },
-    { stands, waiting: [wait] });
+    { nature: 'Question', stands, waiting: [wait] });
   assert.equal(cover.status, 'committed', JSON.stringify(cover));
   const ask = (suffix, body, args) => control({ method: 'agent_message', operation_id: key + '-' + suffix,
     topic_id: facts.topic, whole_topic: true, body, post_args: { reply_to: root,

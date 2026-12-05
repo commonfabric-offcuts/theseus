@@ -46,7 +46,7 @@ try {
     const root = (await post('root', sender, words, { divergence_reason: 'Create the sample dossier.' })).message_id;
     await post('reply', agent, 'A reply to keep the dossier open.', { reply_to: root, reply_without_quote: 'Fixture reply.' });
     await committed({ method: 'stack_act', kind: 'stack.cover', sender, message_id: root,
-      operation_id: 'palette-' + name + '-cover', args: { stands: words } });
+      operation_id: 'palette-' + name + '-cover', args: { nature: 'Tracking', stands: words } });
     return root;
   };
   const colored = await seed('agent', author);

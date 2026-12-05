@@ -93,13 +93,18 @@ try {
       };
     }
 
+    const tab = plain.locator('.stack-head-card > .stack-head');
     let pull = await finger(title(plain));
+    const tabAtRest = await tab.boundingBox();
+    const folderAtRest = await plain.boundingBox();
     await pull.move(65);
     await band(plain).waitFor();
     assert.equal(await band(plain).textContent(), 'Archive');
     assert.ok(await band(plain).evaluate(node => node.scrollWidth <= node.clientWidth), 'Archive is readable at 65 px');
     assert.equal(await band(plain).getAttribute('data-ready'), null);
-    assert.equal(await plain.evaluate(node => getComputedStyle(node).translate), '65px');
+    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'the well fills the tab’s original footprint');
+    assert.deepEqual(await plain.boundingBox(), folderAtRest, 'the dossier holds still during the pull');
+    assert.equal((await tab.boundingBox()).x - tabAtRest.x, 65, 'only the tab shifts across');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await pull.move(95);
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
@@ -109,6 +114,13 @@ try {
     await band(plain).waitFor({ state: 'detached' });
     assert.equal(archives().length, 0, 'lifting short sends no Archive');
     assert.equal(await plain.locator('.stack-rename-input').count(), 0, 'short swipe does not turn into a click');
+
+    pull = await finger(title(plain));
+    await pull.move(65);
+    await band(plain).waitFor();
+    assert.deepEqual(await band(plain).boundingBox(), tabAtRest, 'a second pull brings the well back');
+    await pull.lift(65);
+    await band(plain).waitFor({ state: 'detached' });
 
     pull = await finger(title(plain));
     await pull.move(0, 23);
@@ -158,9 +170,12 @@ try {
     await band(plain).locator('xpath=self::*[@data-ready]').waitFor();
     assert.equal(archives().length, 0, 'meeting the threshold waits for lift');
     await page.screenshot({ path: join(out, `325-${engine}-${width}-${colorScheme}-archive.png`) });
+    const wellAtRelease = await band(plain).boundingBox();
     const archive = outcome('stack.aside', unstarred.message_id);
     await pull.lift(80);
     await flight.waitFor();
+    assert.deepEqual(await flight.locator('.feed-dossier-swipe-band').boundingBox(), wellAtRelease,
+      'the well keeps its original footprint during the release flight');
     assert.equal((await archive).status, 'committed');
     assert.equal(archives().length, 1);
     assert.equal(archives()[0].args.clear_new, true);

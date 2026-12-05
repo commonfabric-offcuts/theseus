@@ -272,6 +272,26 @@ class TopicDossiersCase(StackCase):
         visible = self.store.view("agent-a", "topic_open_dossiers", args)
         self.assertIn(hidden, [row["root_id"] for row in visible["items"]])
 
+    def test_open_list_displays_kinds_without_replacing_legacy_birth_words(self):
+        recorded = {}
+        expected = {}
+        for prior, label in (("Feature", "Build"), ("research", "Question"),
+                             ("This case follows the first release.", None), ("Other", None), ("Hand-off", "Hand-off")):
+            root = self.post(prior, actor="owner")
+            self.committed(self.command("stack.cover", {"nature": "Build", "stands": "Work in progress."},
+                                        target={"message_id": root}, expected={"cover_revision": 0}))
+            self.sql("UPDATE message_acts SET value=json_set(value,'$.birth.nature',?) "
+                     "WHERE message_id=? AND kind='cover'", (prior, root))
+            recorded[root] = prior
+            expected[root] = label
+        empty = self.post("A card without a cover", actor="owner")
+        expected[empty] = None
+        rows = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1", "limit": 20})["items"]
+        self.assertEqual({row["root_id"]: row["kind"] for row in rows if row["root_id"] in expected}, expected)
+        for root, prior in recorded.items():
+            read = self.store.view("owner", "dossier_cover", {"message_id": root})
+            self.assertEqual(read["cover"]["birth"]["nature"], prior)
+
     def test_dossier_unread_lookup_matches_joined_delivery_and_mark_without_changing_rail_rows(self):
         root = self.post("Water gauge", actor="owner")
         joined = self.post("Yesterday’s reading")

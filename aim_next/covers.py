@@ -20,7 +20,7 @@ import json
 import re
 
 from .contract import Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, done_of, owners_word, shown, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, done_of, has_cover_words, owners_word, shown, stored_value, written
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, first_public_agent_reply
 from .whispers import STAYS, VISIBLE
 
@@ -278,18 +278,21 @@ class Covers:
             raise Refusal("REVISION_CONFLICT", "The name or cover changed; read both again", revisions)
 
         before = stored_value(self._act_value(db, root["id"], "cover", ""))
-        if before.get("birth"):
+        old_birth = before.get("birth", {})
+        if "reply_id" in old_birth:
             raise Refusal("BIRTH_RECORDED", "The dossier already has its birth facts")
         if reply["author_id"] != actor or first_public_agent_reply(db, root["id"]) != reply["id"]:
             raise Refusal("NOT_FIRST_RESPONDER", "The first agent to reply on the record writes the birth facts")
 
-        birth = {"reply_id": reply["id"]}
-        for field, label, limit in (("nature", "The dossier's nature", 200), ("done_when", "What counts as completion", 500)):
-            if field in args:
-                birth[field] = _line(args[field], label, limit)
+        new_nature = cover_nature(args["nature"]) if "nature" in args else None
+        birth = dict(old_birth)
+        if "done_when" in args:
+            birth["done_when"] = _line(args["done_when"], "What counts as completion", 500)
         stands = written({"stands": args["stands"]})["stands"] if "stands" in args else None
-        if len(birth) == 1 and stands is None:
+        if new_nature is None and "done_when" not in args and stands is None:
             raise Refusal("INVALID_ARGUMENT", "Supply a nature, completion criterion or rough cover")
+        birth["nature"] = old_birth.get("nature") or cover_nature(new_nature)
+        birth["reply_id"] = reply["id"]
         value = dict(before, birth=birth, stands=before["stands"] or stands)
 
         if "name" in args and revisions["name_revision"] == 0:
@@ -328,7 +331,10 @@ class Covers:
         if "waiting" in fields:
             fields["waiting"] += [w for w in before["waiting"] if w.get("ask_id")]
         section_patch = fields.pop("sections", None)
+        nature = fields.pop("nature", None)
         value = dict(before, **fields)
+        if nature is not None:
+            value["birth"] = dict(before.get("birth", {}), nature=nature)
         if section_patch is not None:
             combined = dict(before.get("sections", {}), **section_patch)
             sections = {key: combined[key] for key in COVER_SECTIONS if combined.get(key)}
@@ -351,14 +357,20 @@ class Covers:
                 self._cover_done_by(db, actor, owner, payload)
             # Done is the owner's record, read now, whoever writes: never what the writer says.
             value["payload"] = dict(payload, done=done_of(db, owner, payload["message_id"], payload.get("done_by")))
+        if has_cover_words(value) and not has_cover_words(before) and not value.get("birth", {}).get("nature"):
+            cover_nature(None)
         result = {"message_id": message["id"], "topic_id": message["topic_id"], "seq": message["seq"]}
         if value == before and note is None:
             acts = current_acts(db, actor, [message["id"]]).get(message["id"], EMPTY)
+            if "cover_nature" in acts:
+                result["nature"] = acts["cover_nature"]
             return dict(result, cover=acts["cover"], cover_revision=current, changed=False), []
         version = self._record_cover(db, actor, message, before, value, current + 1, note)
         version = self._cover_refreshed(db, actor, message, before, value, current + 1, version)
-        cover = current_acts(db, actor, [message["id"]])[message["id"]]["cover"]
-        return dict(result, cover=cover, cover_revision=current + 1, changed=True, acts_version=version), [
+        acts = current_acts(db, actor, [message["id"]])[message["id"]]
+        if "cover_nature" in acts:
+            result["nature"] = acts["cover_nature"]
+        return dict(result, cover=acts["cover"], cover_revision=current + 1, changed=True, acts_version=version), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 
     def _cover_settle(self, db, actor, message_id):
@@ -398,6 +410,7 @@ class Covers:
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                 **({"answered_choices": acts["answered_choices"]} if "answered_choices" in acts else {}),
+                **({"nature": acts["cover_nature"]} if "cover_nature" in acts else {}),
                 "cover": acts["cover"], "cover_revision": acts["cover_revision"], "owner": self._cover_owner(db, message["topic_id"]),
                 "refresh": acts.get("cover_refresh"), "refresh_revision": acts.get("cover_refresh_revision", 0)}
 

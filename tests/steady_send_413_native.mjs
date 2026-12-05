@@ -11,6 +11,8 @@ const widths = process.env.AIM_WIDTH ? [Number(process.env.AIM_WIDTH)] : [390, 1
 const baseline = process.argv.includes('--baseline');
 const previewDir = process.env.AIM_RECORD_PREVIEW_DIR;
 const fieldEditor = 'aim-lead', trailLead = 'aim-spec';
+const longNameAuthor = 'aim-ux';
+const longAuthorName = 'Alexandria Montgomery-Williams '.repeat(10).trim();
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--images', '--media', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(child);
 let facts;
@@ -67,7 +69,7 @@ async function seed(topic, withLongDossier, withRecord) {
       }));
     }
     await committed({ method: 'stack_act', sender: fieldEditor, message_id: root, operation_id: topic + '-cover',
-      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'research',
+      kind: 'stack.birth', args: { reply_id: replies[0].message_id, nature: 'Question',
         stands: 'The field team has checked the route and updated the handout.',
         done_when: 'The route, trail markers, and printable handout agree.' } });
     await committed({ method: 'stack_act', sender: facts.actor, message_id: root, operation_id: topic + '-closed',
@@ -101,7 +103,7 @@ async function seedCoverRevisions(topic) {
   const setup = await seedRecordRetention(topic);
   const write = (key, args) => committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent,
     message_id: setup.root, operation_id: topic + '-' + key, args });
-  const initial = await write('revisions-initial', { stands: 'The trail route is ready for review.',
+  const initial = await write('revisions-initial', { nature: 'Tracking', stands: 'The trail route is ready for review.',
     note: 'Field team marked the last junction.' });
   const interleaved = await message(topic, 'between-cover-changes', { sender: trailLead, join: true,
     reply_to: setup.root, read: true, reply_without_quote: 'Fixture reply.',
@@ -211,9 +213,43 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
   if (!viewReads.some(countRead)) await page.waitForResponse(response =>
     response.url().endsWith('/api/view') && countRead(response.request().postDataJSON()));
   await frames(page);
+  let closedArrival;
+  if (!baseline) {
+    const preview = control.locator('.stack-record-preview');
+    await preview.getByText('The new handout is ready for the field team.').waitFor();
+    assert.match(await preview.locator('time').textContent(), /\d+:\d{2}/);
+    await control.scrollIntoViewIfNeeded();
+    const closedBefore = await box(control);
+    closedArrival = await message(topic, 'closed-record-arrival', { reply_to: root, sender: longNameAuthor, join: true,
+      reply_without_quote: 'Fixture reply to the whole note.', body: 'The new trail map reached the field team.' });
+    await preview.getByText('The new trail map reached the field team.').waitFor();
+    const longAuthor = await preview.evaluate(row => {
+      const author = row.querySelector('.folded-author');
+      const words = row.querySelector('.folded-words');
+      const style = getComputedStyle(author);
+      return {
+        name: author.textContent,
+        clipped: author.scrollWidth > author.clientWidth && style.overflowX === 'hidden' && style.textOverflow === 'ellipsis',
+        separated: author.getBoundingClientRect().right < words.getBoundingClientRect().left,
+        readable: words.clientWidth >= 70,
+      };
+    });
+    assert.equal(longAuthor.name, longAuthorName);
+    assert.equal(longAuthor.clipped && longAuthor.separated && longAuthor.readable, true, JSON.stringify(longAuthor));
+    await frames(page);
+    const closedAfter = await box(control);
+    exact(closedBefore.top, closedAfter.top, 'arrival leaves the closed Record at the same reading position');
+    assert.equal(closedBefore.height, closedAfter.height);
+    assert.equal(await preview.getAttribute('data-unread'), 'true');
+    await snapshot('long-author');
+  }
   const readsAt = viewReads.length;
   await press(control);
   assert.equal(await control.getAttribute('aria-expanded'), 'true');
+  if (closedArrival) {
+    assert.equal(await control.locator('.stack-record-preview').isVisible(), false);
+    assert.equal(await card(page, closedArrival.message_id).evaluate(node => node === document.activeElement), true);
+  }
   const first = card(page, root).locator('.stack-record-row');
   assert.match(await first.locator('time').textContent(), /\d+:\d{2}/);
   assert.match(await first.locator('.folded-words').textContent(), /^Riverside trail field guide/);
@@ -283,7 +319,8 @@ async function recordCase(page, topic, { root, latest, replies }, viewReads) {
     assert.ok(earlierCursors.length <= 2);
   }
   const ids = await section.locator(':scope > .stack-replies > [data-id]:visible').evaluateAll(nodes => nodes.map(node => node.dataset.id));
-  assert.deepEqual(ids, [...replies.map(reply => reply.message_id), latest.message_id, update.message_id]);
+  assert.deepEqual(ids, [...replies.map(reply => reply.message_id), latest.message_id,
+    ...(closedArrival ? [closedArrival.message_id] : []), update.message_id]);
   assert.equal(viewReads.filter(read => read.name === 'topic_messages' && read.args.dossier_id === root).length, earlierCursors.length);
   assert.equal(earlierCursors.length, 2);
   await press(control);
@@ -432,7 +469,7 @@ async function recordRetentionCase(page, topic, { root, older, latest }) {
   assert.ok(beforeCover.top < height && beforeCover.bottom > 0);
   assert.ok((await box(newest)).top >= height, 'the newest reply is below the screen');
   await committed({ method: 'stack_act', kind: 'stack.cover', sender: facts.agent, message_id: root,
-    operation_id: topic + '-first-cover', args: { stands: 'The field team has checked the route.' } });
+    operation_id: topic + '-first-cover', args: { nature: 'Tracking', stands: 'The field team has checked the route.' } });
   await recordButton.waitFor({ state: 'visible' });
   assert.equal(await recordButton.getAttribute('aria-expanded'), 'false');
   await frames(page);
@@ -674,6 +711,7 @@ async function rootCase(page, explicit) {
 
 try {
   facts = await control({ method: 'ready' });
+  if (!baseline) await control({ method: 'actor_name', actor_id: longNameAuthor, name: longAuthorName });
   if (previewDir) {
     await mkdir(previewDir, { recursive: true });
     await control({ method: 'actor_name', actor_id: fieldEditor, name: 'Field editor' });

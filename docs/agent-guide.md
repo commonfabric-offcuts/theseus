@@ -338,16 +338,35 @@ cover was last written. A linked Ask to a person appears in the waits with
 the same options and default as the Ask.
 
 When your first public reply prompts you to write the cover, run the printed
-`birth` command in the same turn. Aim for a minute or two. Describe the
-dossier's nature, what would count as completion, and give it a rough cover.
+`birth` command in the same turn. Aim for a minute or two. Set the
+dossier's kind, say what counts as completion, and give it a rough cover.
 Include a name when the prompt offers it. For an existing reply, `birth REPLY`
 reads the current prompt. See [Dossier birth](dossier-birth.md).
+
+When you post a dossier and write its cover, set its kind yourself. Use the
+same command to correct the kind on a dossier you keep.
+
+```sh
+aim-next cover MESSAGE --nature Build --stands "Draft the route map."
+```
+
+| Kind | Use it to |
+| --- | --- |
+| Question | Find an answer or gather facts. |
+| Decision | Choose between options. |
+| Build | Make something new. |
+| Fix | Correct something that exists. |
+| Check | Verify a claim or behavior. |
+| Design | Work out how something should look or work. |
+| Release | Ship a change and record the result. |
+| Hand-off | Pass work and its context to someone else. |
+| Tracking | Follow an ongoing activity and its next step. |
 
 The prompt can list up to two dossiers with the current outcome owner's
 Example tag, newest first. The list includes only dossiers you can read in
 that outcome. Each example includes a command to read its cover.
 When there are no readable examples, the CLI includes starter covers for
-research and decision dossiers.
+Question and Decision dossiers.
 
 A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write

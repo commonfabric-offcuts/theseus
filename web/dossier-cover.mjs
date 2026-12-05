@@ -19,18 +19,18 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
+import { dossierKind } from './dossier-kind.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
 };
 const PAYLOAD_LABELS = { answer: 'Payload · answer', decision: 'Payload · decision', preview: 'Payload · preview', page: 'Payload · page', release: 'Payload · release' };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
-const NATURE_LABELS = new Map([['question', 'Question'], ['decision', 'Decision'], ['research', 'Research'], ['feature', 'Feature'], ['tracking', 'Tracking']]);
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
@@ -120,9 +120,8 @@ function peekSpan(doc, words, text, body) {
 
 function presentation(cover, sections, doc) {
   const writtenNature = cover.birth?.nature?.trim();
-  const matched = writtenNature?.toLowerCase();
-  const nature = NATURE_LABELS.has(matched) ? matched : 'other';
-  const label = NATURE_LABELS.get(nature) ?? (writtenNature && matched !== 'none' && matched !== 'other' ? writtenNature : 'Other');
+  const label = dossierKind(writtenNature);
+  const nature = writtenNature?.toLowerCase() === 'research' ? 'research' : label?.toLowerCase() ?? 'other';
   const when = sections.find(section => section.key === 'when');
   const next = nature === 'tracking' && when ? `next ${firstLine(when.text, doc)}` : null;
   const phase = nature === 'other' || nature === 'tracking' ? null
@@ -137,7 +136,7 @@ export function coverStatus(doc, cover) {
 
 function coverHeader(doc, cover, view, context) {
   const header = element(doc, 'div', 'cover-header-content');
-  header.append(element(doc, 'span', 'cover-nature', view.label));
+  if (view.label) header.append(element(doc, 'span', 'cover-nature', view.label));
   if (view.phase !== null) {
     const status = element(doc, 'span', 'cover-status');
     const bars = element(doc, 'span', 'cover-phase-bars');
@@ -204,7 +203,7 @@ export function coverPreview(doc, cover, context) {
   const sections = writtenSections(cover);
   const { label, next, phase } = presentation(cover, sections, doc);
   const preview = element(doc, 'span', 'stack-cover-preview');
-  preview.append(element(doc, 'span', 'cover-nature', label));
+  if (label) preview.append(element(doc, 'span', 'cover-nature', label));
   const lead = cover.stands ? firstLine(cover.stands, doc) : sectionPeek(sections[0], doc) || firstLine(cover.payload?.text ?? '', doc);
   if (lead) {
     const snippet = element(doc, 'span', 'stack-cover-lead', lead);
@@ -344,6 +343,9 @@ function coverFooter(doc, cover, context, previous) {
 const sheetRows = new WeakMap();
 const peekQuotes = new WeakMap();
 const coverWaitPositions = new WeakMap();
+const coverFoldParts = new WeakMap();
+const coverFoldObservers = new WeakMap();
+let coverFoldSerial = 0;
 export const copyOfCover = sheet => sheetRows.get(sheet)?.copy;
 export const coverPeekSpan = words => peekQuotes.get(words);
 export function coverQuoteSource(words) {
@@ -426,8 +428,117 @@ function linkedItems(doc, items, context, previous) {
   if (removedFocus) group.summary.focus({ preventScroll: true });
   return group;
 }
+function plainStands(doc, words, text, first, readerWait, quote, literal) {
+  const opening = text.slice(0, first?.end ?? text.length);
+  const splitAtWait = readerWait && opening.length < text.length;
+  const boundary = firstSentenceEnd(opening) ?? (splitAtWait ? opening.length : text.length);
+  if (boundary === text.length) {
+    if (quote) words.append(literal(doc, text, 0));
+    else words.textContent = text;
+    coverFoldParts.set(words, [words]);
+    return;
+  }
+  const heading = element(doc, 'span');
+  heading.dataset.coverStandsTitle = '';
+  heading.append(literal(doc, text.slice(0, boundary), 0));
+  words.append(heading);
+
+  const body = (start, end) => {
+    if (start === end) return null;
+    const node = element(doc, 'span', 'cover-stands-body');
+    const fragment = text.slice(start, end);
+    const separator = /^\s+/.exec(fragment)?.[0] ?? '';
+    if (/[\r\n]/.test(separator)) {
+      // The new block supplies the line break. Keep the authored separator
+      // in the source map without spending a visible line of the body on it.
+      const gap = element(doc, 'span');
+      gap.hidden = true;
+      gap.append(literal(doc, separator, start));
+      node.append(gap, literal(doc, fragment.slice(separator.length), start + separator.length));
+    } else node.append(literal(doc, fragment, start));
+    words.append(node);
+    return node;
+  };
+  if (splitAtWait) {
+    const leadingBody = body(boundary, opening.length);
+    coverWaitPositions.set(words, { parent: words, after: leadingBody ?? heading });
+    const trailingBody = body(opening.length, text.length);
+    coverFoldParts.set(words, leadingBody ? [heading, leadingBody, trailingBody] : [heading, trailingBody]);
+  } else coverFoldParts.set(words, [heading, body(boundary, text.length)]);
+}
+
+function formattedStands(doc, words, host, paragraphs, readerWait) {
+  const [opening, ...following] = host.children;
+  const [heading, remainder] = splitInlineSentence(doc, [...(opening.childNodes ?? opening.children)]);
+  opening.replaceChildren(...heading);
+  opening.dataset.coverStandsTitle = '';
+  const bodyRow = (nodes, next) => {
+    if (!nodes.length) return null;
+    const body = element(doc, 'span', 'cover-stands-body');
+    body.append(...nodes);
+    host.insertBefore(body, next);
+    return body;
+  };
+  if (paragraphs && !readerWait) {
+    const body = bodyRow([...remainder, ...following], null);
+    coverFoldParts.set(words, body ? [opening, body] : [opening]);
+    return;
+  }
+  const body = bodyRow(remainder, following[0] ?? null);
+  coverWaitPositions.set(words, { parent: host, after: body ?? opening });
+  const tail = paragraphs && bodyRow(following, null);
+  coverFoldParts.set(words, [opening, body ?? tail, body && tail].filter(Boolean));
+}
+
+function addStandsFold(doc, row, words) {
+  const parts = coverFoldParts.get(words);
+  if (!parts) return;
+  const view = doc.defaultView;
+  if (!view?.ResizeObserver || !view.requestAnimationFrame) return;
+  row.dataset.coverFold = '';
+  const button = element(doc, 'button', 'cover-stands-more', 'more ›');
+  words.id = `cover-stands-${++coverFoldSerial}`;
+  button.hidden = true;
+  button.type = 'button';
+  button.setAttribute('aria-controls', words.id);
+  button.setAttribute('aria-expanded', 'false');
+  const update = () => {
+    const linesIn = part => Math.round(part.scrollHeight / parseFloat(view.getComputedStyle(part).lineHeight));
+    const [heading, body, tail] = parts;
+    const bodyLines = body ? linesIn(body) : 0;
+    const tailRoom = Math.max(0, 3 - bodyLines);
+    if (tail) {
+      tail.style.setProperty('--cover-lines', String(tailRoom || 1));
+      tail.toggleAttribute('data-cover-tail-hidden', !tailRoom);
+    }
+    button.hidden = linesIn(heading) <= 2 && bodyLines <= 3 &&
+      (!tail || (tailRoom > 0 && linesIn(tail) <= tailRoom));
+  };
+  button.onclick = event => {
+    event.stopPropagation();
+    const expanded = row.toggleAttribute('data-cover-expanded');
+    button.setAttribute('aria-expanded', String(expanded));
+    button.textContent = expanded ? 'less ‹' : 'more ›';
+  };
+  button.onkeydown = event => event.stopPropagation();
+  row.append(button);
+  let observer = coverFoldObservers.get(doc);
+  if (!observer) {
+    const updates = new WeakMap();
+    const resize = new view.ResizeObserver(entries => {
+      for (const { target } of entries) {
+        if (target.isConnected) updates.get(target)?.();
+        else resize.unobserve(target);
+      }
+    });
+    observer = (target, update) => { updates.set(target, update); resize.observe(target); };
+    coverFoldObservers.set(doc, observer);
+  }
+  view.requestAnimationFrame(() => { if (row.isConnected) observer(words, update); });
+}
+
 // Render the Markdown between chart fences with its original source offsets.
-function coverStands(doc, text, cover, context, quote) {
+function coverStands(doc, text, cover, context, quote, readerWait) {
   const words = element(doc, 'span', 'cover-words cover-stands');
   const fragments = new Map();
   const literal = (doc, text, offset) => {
@@ -451,13 +562,12 @@ function coverStands(doc, text, cover, context, quote) {
     const plain = inline.every(node => node.nodeType === 3) &&
       inline.map(node => node.textContent).join('') === fragment.text &&
       blocks.every(block => block.kind === 'paragraph');
-    if (plain || (hasFence && !hasChart)) {
+    if (plain && !hasFence) {
+      plainStands(doc, words, text, blocks[0], readerWait, quote, literal);
+      continue;
+    }
+    if ((plain && !(hasChart && nodes[0] === node && blocks[0]?.kind === 'paragraph')) || (hasFence && !hasChart)) {
       const first = nodes[0] === node && blocks[0]?.kind === 'paragraph' ? blocks[0] : null;
-      if (!hasFence && (!first || first.end === fragment.text.length)) {
-        if (quote) literalWords(words, text, cover.revision);
-        else words.textContent = text;
-        continue;
-      }
       if (first) {
         const opening = literal(doc, fragment.text.slice(0, first.end), fragment.offset);
         words.append(opening);
@@ -471,6 +581,10 @@ function coverStands(doc, text, cover, context, quote) {
     words.classList.add('formatted');
     const host = hasChart ? element(doc, 'span', 'cover-chart-words') : words;
     host.append(...coverSectionNodes(fragment.text, { doc, ...context }));
+    const paragraphs = !hasChart && blocks.every(block => block.kind === 'paragraph');
+    if (host.children[0]?.classList.contains('md-p') && (paragraphs || hasChart && nodes[0] === node)) {
+      formattedStands(doc, words, host, paragraphs, readerWait);
+    }
     wrapCoverItemReferences(doc, host);
     if (hasChart) {
       words.append(host);
@@ -494,7 +608,8 @@ function coverStands(doc, text, cover, context, quote) {
 
 function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   let area = sheet.querySelector('.cover-reader-waits');
-  const placement = coverWaitPositions.get(sheet.querySelector('.cover-stands'));
+  const stands = sheet.querySelector('.cover-stands');
+  const placement = coverWaitPositions.get(stands);
   if (placement && readerWaits.length && !area) {
     area = element(doc, 'span', 'cover-reader-waits');
     const { parent, after } = placement;
@@ -503,9 +618,10 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
   }
   if (placement && !readerWaits.length) area?.remove();
   const strip = sheet.querySelector('.cover-slot-strip');
+  const chartInStands = strip && stands?.querySelector('.dev-release-charts');
   const next = readerWaits.find(({ node }) => node.dataset.waitMet === 'false')?.node;
   const sections = [];
-  if (next) {
+  if (next && !chartInStands) {
     for (let node = strip?.parentNode ?? strip?.parent; node && node !== sheet; node = node.parentNode ?? node.parent) {
       if (node.classList?.contains('cover-section')) sections.push(node);
     }
@@ -517,7 +633,7 @@ function placeReaderWaits(doc, sheet, readerWaits, box, previousSections = []) {
     section.children[0].querySelector('.cover-wait-peek')?.remove();
   }
   const position = () => {
-    const inStrip = next && strip && sections.every(section => section.open);
+    const inStrip = next && strip && !chartInStands && sections.every(section => section.open);
     if (next) {
       const label = next.children[0];
       label.className = inStrip ? 'cover-slot-label' : 'topic-state mine asks-you';
@@ -631,13 +747,15 @@ export function coverSheet(doc, cover, context, previous = null) {
   }
   const waits = cover.waiting ?? [];
   const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
-  const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote) : null;
+  const readerWait = waits.some(isReaderWait);
+  const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
-    const row = line('cover-heading', [cover.stands, view?.nature]);
+    const row = line('cover-heading', [cover.stands, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
     if (view?.nature === 'research') row.append(element(doc, 'span', 'cover-label', 'Finding'));
     row.append(stands);
+    addStandsFold(doc, row, stands);
   }
-  if (waits.some(isReaderWait) && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
+  if (readerWait && !coverWaitPositions.has(stands)) line('cover-reader-waits', true);
   if (payload && !structured) drawPayload();
   if (cover.birth?.done_when?.trim()) {
     const label = view.nature === 'question' ? 'Answered when' : 'Done when';
