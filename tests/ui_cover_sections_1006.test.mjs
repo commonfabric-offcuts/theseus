@@ -260,14 +260,33 @@ test('a marked table with a nonnumeric value retains its ordinary cover renderin
   assert.equal(sheet.querySelector('.md-heading').text, 'Counts {bars}');
 });
 
-test('a single authored wait link takes the choice-button styling and keeps its address', () => {
-  const { paint } = fixture();
+test('a single wait link moves before the options and its plain label keeps the authored source', () => {
+  const { doc, paint } = fixture();
+  doc.getSelection = () => null;
+  const create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    if (tag !== 'a') return node;
+    let text = '';
+    Object.defineProperties(node, {
+      textContent: { get: () => text + node.children.map(child => child.text).join(''),
+        set: value => { node.replaceChildren(); text = value; } },
+      text: { get: () => node.textContent },
+    });
+    return node;
+  };
   const wait = { ask_id: 'linked-wait', actor_id: context.viewer, can_choose: false, options: ['Continue'], default: 'Continue' };
-  const withLink = paint('', context, {
-    waiting: [{ ...wait, text: 'Check the [draft](https://example.test/draft).' }],
-  });
+  const text = 'Check the [draft](https://example.test/draft).';
+  const withLink = paint('', context, { waiting: [{ ...wait, text }] });
   const coverWait = withLink.querySelector('.cover-wait');
-  assert.equal(coverWait.querySelector('a.cover-wait-link').href, 'https://example.test/draft');
+  const words = coverWait.querySelector('.cover-words');
+  assert.equal(words.text, 'Check the draft.');
+  assert.equal(words.querySelector('a'), null);
+  const label = words.querySelector('span').childNodes[0];
+  assert.equal(text.slice(sourcePosition(label, 1), sourcePosition(label, 4, true)), '[draft](https://example.test/draft)');
+  const link = coverWait.querySelector('.ask-choice-group').children[0];
+  assert.equal(link.href, 'https://example.test/draft');
+  assert.equal(link.text, 'draft ↗');
   assert.equal(coverWait.querySelector('.ask-choice-label').text, 'Continue');
   const multiple = paint('', context, {
     waiting: [{ ...wait, text: 'Check the [draft](https://example.test/draft) and [notes](https://example.test/notes).' }],

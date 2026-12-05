@@ -16,7 +16,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, parseBlocks, sourcePosition } from './message-format.mjs';
+import { composeFormattedWords, formatNodes, inlineNodes, literalTextAt, literalWords, moveLinkLabel, parseBlocks, sourcePosition } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverSectionNodes, coverDisclosure, coverShapeNodes } from './cover-sections.mjs';
@@ -444,7 +444,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       acceptance.append(' ', cite(doc, ctx.topicId, done.message_id, done.seq, 'Acceptance reply'));
     }
     if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && !done && payload.message_id && coverActions) {
-      const button = element(doc, 'button', 'cover-answer', 'Accept');
+      const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
       button.type = 'button';
@@ -564,16 +564,25 @@ export function coverSheet(doc, cover, context, previous = null) {
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
-    if (links.length === 1) {
-      links[0].classList.add('ask-choice-chip', 'cover-wait-link');
-      row.classList.add('cover-wait-with-link');
+    const link = links.length === 1 ? links[0] : null;
+    if (link) {
+      const linkText = link.textContent;
+      const label = moveLinkLabel(link, element(doc, 'span'));
+      link.parentNode.insertBefore(label, link);
+      link.remove();
+      link.classList.add('ask-choice-chip', 'cover-wait-link');
+      link.textContent = linkText + (link.target === '_blank' ? ' ↗' : '');
     }
     row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx, inStrip), ' ', quotable(words, `wait.${index}`, wait.text));
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
-    if (choices) row.append(choices);
-    else {
+    if (link) {
+      const group = choices ?? element(doc, 'div', 'ask-choice-group');
+      group.prepend(link);
+      row.append(group);
+    } else if (choices) row.append(choices);
+    if (!choices) {
       const detail = waitWords(wait, ctx), note = element(doc, 'span', 'cover-note');
       if (!quote || wait.default == null) note.textContent = detail;
       else {
@@ -603,18 +612,26 @@ export function coverSheet(doc, cover, context, previous = null) {
   }
   let footer = null;
   if (!ctx.readOnly) {
-    if (coverActions && ctx.rootId) {
-      const button = element(doc, 'button', 'cover-answer', 'Ask');
-      button.type = 'button';
-      button.onclick = event => {
-        event.stopPropagation();
-        coverActions.ask(ctx.rootId, ctx.topicId, button, sheetRows.get(button.closest('.dossier-cover'))?.askQuote);
-      };
-      button.onkeydown = event => event.stopPropagation();
-      line('cover-ask', []).append(button);
-    }
     const request = coverRequestLine(doc, cover, ctx);
     if (request) sheet.append(remember(request, ['request', coverKey(cover, context)]));
+    if (coverActions && ctx.rootId) {
+      const keeper = cover.writer ?? cover.by;
+      const prompt = keeper ? `Ask ${ctx.nameOf(keeper)} about this…` : 'Ask about this…';
+      const field = element(doc, 'button', 'cover-ask-field', prompt);
+      const button = element(doc, 'button', 'cover-answer', 'Ask');
+      const shortcut = element(doc, 'span', 'cover-ask-shortcut', '⌘↵');
+      shortcut.setAttribute('aria-hidden', 'true');
+      button.append(' ', shortcut);
+      for (const control of [field, button]) {
+        control.type = 'button';
+        control.onclick = event => {
+          event.stopPropagation();
+          coverActions.ask(ctx.rootId, ctx.topicId, control, sheetRows.get(control.closest('.dossier-cover'))?.askQuote);
+        };
+        control.onkeydown = event => event.stopPropagation();
+      }
+      line('cover-ask', [prompt]).append(field, button);
+    }
     footer = coverFooter(doc, cover, ctx, sameScope ? kept.footer : null);
     const footerRow = sameScope ? element(doc, 'div', 'cover-footer') : footer.row;
     sheet.append(remember(footerRow, ['footer']));
