@@ -10,6 +10,7 @@ PREFIX = "topic_open_timing:"
 LIMIT = 20
 READ_LIMIT = 96
 MILESTONES = {"document_ms", "script_loaded_ms", "script_ran_ms", "first_card_ms", "burst_ms", "ready_ms"}
+WAITS = {"journal_lock", "journal_database", "initial_editor", "recovery_discovery"}
 
 
 def validate(row):
@@ -18,7 +19,7 @@ def validate(row):
 
     fields = {"v", "kind", "opening", "id", "topic_id", "messages", "build", "browser", "device",
               "started_ms", "elapsed_ms", "reads", "dropped_reads", "tasks"} | MILESTONES
-    require(type(row) is dict and set(row) == fields)
+    require(type(row) is dict and fields <= row.keys() <= fields | {"waits_ms"})
     require(type(row["v"]) is int and row["v"] == 1 and row["kind"] == "topic_open")
     require(row["opening"] in ("cold", "switch") and identity(row["id"]))
     require(identity(row["topic_id"]))
@@ -29,6 +30,9 @@ def validate(row):
     require(type(row["started_ms"]) is int and 0 <= row["started_ms"] < 100000000000000)
     elapsed = row["elapsed_ms"]
     require(number(elapsed) and all(number(row[k], elapsed, optional=True) for k in MILESTONES))
+    if "waits_ms" in row:
+        waits = row["waits_ms"]
+        require(type(waits) is dict and waits.keys() <= WAITS and all(number(value, elapsed) for value in waits.values()))
     require(all(row[k] is not None for k in ("script_ran_ms", "burst_ms", "ready_ms")))
     require(row["opening"] != "switch" or row["document_ms"] is None)
     reads = row["reads"]
