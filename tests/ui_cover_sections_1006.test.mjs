@@ -309,3 +309,27 @@ test('Accept is available only to the owner of a proposed payload', () => {
     configureCoverActions(null);
   }
 });
+
+test('both Ask controls quote the first visible wait using its stored index', () => {
+  const { doc, paint } = fixture();
+  doc.getSelection = () => null;
+  const excerpt = '🌱 Open the [draft](https://example.test/draft).';
+  const waiting = [{ text: '\n  ' + excerpt + '\nMore words.' }, { text: 'Another visible wait.' }];
+  const calls = [];
+  configureCoverActions({ accept() {}, ask: (...args) => calls.push(args) });
+  try {
+    const sheet = paint('', context, { waiting, quote_wait_indices: [2, 4] });
+    const [field, button] = sheet.querySelector('.cover-ask').children;
+    for (const control of [field, button]) control.onclick({ stopPropagation() {} });
+    const expected = {
+      source: { kind: 'cover', id: context.rootId, revision: cover.revision, part: 'wait.2' },
+      excerpt, section: 'Waiting', start: 3, end: 3 + Array.from(excerpt).length,
+    };
+    assert.deepEqual(calls, [
+      [context.rootId, context.topicId, field, expected],
+      [context.rootId, context.topicId, button, expected],
+    ]);
+  } finally {
+    configureCoverActions(null);
+  }
+});

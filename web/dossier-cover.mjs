@@ -324,6 +324,7 @@ function coverAskQuote(cover, sections, source) {
     ...sections.map(({ key, label, text }) => [`section.${key}`, label, text]),
     ['payload', 'Payload', cover.payload?.text],
     ['done_when', 'Done when', cover.birth?.done_when],
+    ...(cover.waiting ?? []).map(({ text }, index) => [`wait.${cover.quote_wait_indices?.[index] ?? index}`, 'Waiting', text]),
   ];
   for (const [part, section, words] of fields) {
     const line = /\S[^\r\n]*/.exec(words ?? '');
