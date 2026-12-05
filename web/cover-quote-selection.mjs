@@ -13,6 +13,9 @@ const PEEK = '[data-cover-peek-part]';
 const LIGHT = 'cover-lit-passage';
 const CONTROL = 'button,input,textarea,select,[contenteditable],[role=button]';
 const RETURN_CONTROL = CONTROL + ',summary,a[href]';
+// Evidence controls carry the authored link range. They can be crossed by a
+// row quote and still take their own pointer and keyboard activation.
+const RANGE_CONTROL = ':is(' + CONTROL + '):not(.cover-evidence-toggle)';
 const element = node => node?.nodeType === 1 ? node : node?.parentElement;
 const fieldNames = { stands: 'Where it stands', wait: 'Waiting', default: 'Default', payload: 'Payload' };
 
@@ -49,7 +52,7 @@ function pointed(words, target, doc, x, y) {
   }
   if (target.closest('summary')) return null;
   const hit = passageAt(words, doc, x, y, target);
-  return hit && ![...words.querySelectorAll(CONTROL + ',summary')].some(control => hit.range.intersectsNode(control)) ? hit : null;
+  return hit && ![...words.querySelectorAll(RANGE_CONTROL + ',summary')].some(control => hit.range.intersectsNode(control)) ? hit : null;
 }
 
 function selected(words, doc) {
@@ -60,7 +63,7 @@ function selected(words, doc) {
   const endReadout = element(range.endContainer)?.closest('.chart-readout');
   if (startReadout !== endReadout) return null;
   if (!words.contains(range.startContainer) || !words.contains(range.endContainer) ||
-      [...words.querySelectorAll(CONTROL)].some(control => range.intersectsNode(control))) return null;
+      [...words.querySelectorAll(RANGE_CONTROL)].some(control => range.intersectsNode(control))) return null;
   const body = drawnText(words), start = sourcePosition(range.startContainer, range.startOffset);
   const end = sourcePosition(range.endContainer, range.endOffset, true);
   if (typeof body !== 'string' || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > body.length || end <= start) return null;

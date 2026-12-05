@@ -10,8 +10,9 @@ await mkdir(output, { recursive: true });
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const sourceRow = '| Radar 📡 | **Working** |';
+const sourceRow = '| Radar 📡 | [**Working**](#station-evidence) |';
 const stands = ['## Fixes and progress', '', '| Station | Status |', '| --- | --- |', sourceRow,
+  '', '### Station evidence', '', 'The station reading.',
   '', '## Schedule', '', 'Read the [station notes](https://example.test/stations).'].join('\n');
 const build = pencilBuild(['cover-quote-selection.mjs', 'dossier-cover.mjs', 'stack-look.css']);
 const report = [];
@@ -51,7 +52,8 @@ try {
       const heading = section.locator(':scope > summary');
       const other = cover.locator('summary').filter({ hasText: 'Schedule' });
       const cell = section.getByText('Radar 📡', { exact: true });
-      const lit = () => section.locator('tbody tr').evaluate(node => node.classList.contains('light-table-row'));
+      const sourceRowNode = section.locator('tbody tr:not(.cover-evidence-row)');
+      const lit = () => sourceRowNode.evaluate(node => node.classList.contains('light-table-row'));
       const inReply = page.locator(`#reply-${root}-writing-body`);
       const open = () => section.evaluate(node => node.open);
       const focusPage = () => page.evaluate(() => document.activeElement.blur());
@@ -91,6 +93,25 @@ try {
       const start = Array.from(stands.slice(0, stands.indexOf(sourceRow))).length;
       assert.deepEqual(message.quotes, [{ source: { kind: 'cover', id: root, revision: initial.cover_revision, part: 'stands' },
         start, end: start + Array.from(sourceRow).length, excerpt: sourceRow, section: 'Fixes and progress' }]);
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      await section.waitFor();
+
+      await sourceRowNode.evaluate(row => {
+        const first = row.cells[0].querySelector('.md-cell').firstChild;
+        const last = row.querySelector('.cover-evidence-toggle strong').firstChild;
+        const range = document.createRange();
+        range.setStart(first, 0);
+        range.setEnd(last, last.data.length);
+        const selection = document.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await page.keyboard.press('Enter');
+      await inReply.waitFor();
+      assert.equal(await inReply.inputValue(), '> ' + sourceRow + '\n\n',
+        'selecting the full row quotes its authored evidence link');
+      await inReply.fill('');
       await page.reload();
       await page.locator('body[data-ready=true]').waitFor();
       await section.waitFor();
