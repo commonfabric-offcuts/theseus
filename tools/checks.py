@@ -63,18 +63,20 @@ def tools_of(summary):
     return tools
 
 
-def run_from_summary(summary, checks, outcome, note=""):
+def run_from_summary(summary, checks, outcome, note="", *, record_times=None):
     """The run a summary describes; with the summary's `base` (7.1 --base: the live release's commit, its tools and the
-    steps rerun beside the candidate), that rerun under `base`, read from its steps alone (D32)."""
+    steps rerun beside the candidate), that rerun under `base`, read from its steps alone (D32).
+    A fresh deploy measurement supplies the record times for both runs. The duration reading uses the local summary."""
     steps = check_reading.steps_of(summary)
     started, finished = _ms(summary["started_at"]), _ms(summary["finished_at"])
-    run = {"outcome": outcome, "commit": summary["commit"], "started_at": summary["started_at"], "finished_at": summary["finished_at"],
+    started_at, finished_at = record_times or (summary["started_at"], summary["finished_at"])
+    run = {"outcome": outcome, "commit": summary["commit"], "started_at": started_at, "finished_at": finished_at,
            "tools": tools_of(summary), "steps": steps, "note": note,
            "readings": check_reading.readings(checks, steps, started, finished)}
     base = summary.get("base")
     if isinstance(base, dict):
         rerun = check_reading.steps_of(base)
-        run["base"] = {"commit": base["commit"], "started_at": summary["started_at"], "finished_at": summary["finished_at"],
+        run["base"] = {"commit": base["commit"], "started_at": started_at, "finished_at": finished_at,
                        "tools": base.get("tools") or run["tools"], "steps": rerun, "note": "rerun of the live release",
                        "readings": check_reading.readings(checks, rerun)}
     return run

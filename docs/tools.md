@@ -504,7 +504,7 @@ tools/deploy.py --config INSTANCE/deploy.json --train TRAIN.json MERGE_COMMIT EV
 
 The deploy ships only a commit that was checked: one the release check passed, or the merge commit of a train merged into the release branch, which GitHub judges (below, "A merged train"). `SHA` must be the full 40-character commit, and the summary must name that commit, or another full commit whose tree, read from the live checkout's git, is `SHA`'s (below, "A merged head its pull request's run judged"), show every required step passed and the checkout unchanged during the run. A summary that skipped the browser modes and the wake replay (`--live`, above) is taken only for a change whose paths since the live HEAD, read by the deploy itself, none of them could see, and never with an `outcome`; `00-release-check.json` keeps its `skipped` words. A small fix's scoped summary (`--scoped`, above) is taken only when the deploy, choosing the steps the change touches again from its live checkout, finds each of them run whole and passed and the change inside the small-fix bound, and never with an `outcome`; `00-release-check.json` keeps its `scoped` words. A summary that is unreadable, of a commit with another tree or one git cannot read, or of a checkout that changed is recorded in `00-release-check.json` and refused before anything else is read. One of this commit whose steps failed is measured first (below) and refused after the checks, before anything stops, unless every failure in it is a known red (below). Run it from the release-check worktree at `SHA`, so the deploy's list of required steps is that commit's own.
 
-With `outcome` in the config, the deploy measures the summary as a run of that outcome's checks before anything stops ([targets.md](targets.md#what-got-worse)), as `reporter_profile`'s actor through the live CLI: `02-checks` reads the checks, live baseline, allowances, fix topics and release piece (`checks OUTCOME --live SHA`) and refuses a reporter who is the coordinator or not a member, and, when a check reads a replayed measure, a summary whose `base.commit` is not the live head ("the replay was measured beside …, but release N is live; run the release check again"); `02-worse` posts each worse check into its open fix topic or starts one (`post … --operation fix-post-CHECK-SHA12`, `start … --operation fix-CHECK-SHA12`); `02-run` writes the run with `bin/aim-next-admin record-checks --as REPORTER` and notes "Held: … got worse." on the release piece. The verdict follows: anything worse refuses first, then a summary that did not pass. After `02-release`, `03-stage` moves the outcome's release, the one `02-checks` read ([pipeline.md](pipeline.md#the-release)), from `checks` into `deploy`; its gate reads the readings `02-run` linked to that piece, whatever commit the piece was combined with (or none). When the live code keeps no outcome checks, `02-checks.json` says so and keeps the run, which the checks import writes from the release record.
+With `outcome` in the config, the deploy measures that outcome's checks before anything stops. It reads the local summary when supplied and runs the paired release speed checks when configured ([targets.md](targets.md#what-got-worse)), as `reporter_profile`'s actor through the live CLI: `02-checks` reads the checks, live baseline, allowances, fix topics and release piece (`checks OUTCOME --live SHA`) and refuses a reporter who is the coordinator or not a member, and, when a check reads a replayed measure, a summary whose `base.commit` is not the live head ("the replay was measured beside …, but release N is live; run the release check again"); `02-worse` posts each worse check into its open fix topic or starts one (`post … --operation fix-post-CHECK-SHA12`, `start … --operation fix-CHECK-SHA12`); `02-run` writes the run with `bin/aim-next-admin record-checks --as REPORTER` and notes "Held: … got worse." on the release piece. The verdict follows: anything worse refuses first, then a summary that did not pass. When the pipeline has a separate Deploy stage, after `02-release` the `03-stage` step moves the outcome's release, the one `02-checks` read ([pipeline.md](pipeline.md#the-release)), from `checks` into `deploy`; its gate reads the readings `02-run` linked to that piece, whatever commit the piece was combined with (or none). When the live code keeps no outcome checks, `02-checks.json` says so and keeps the run, which the checks import writes from the release record.
 
 Before stopping anything it also works out the release records it will write (docs/releases.md) and writes them to `02-release.json`. This release's record holds the pipeline items named by `Pipeline:` trailers (the last paragraph, as git reads trailers) in every commit from the live HEAD to `SHA`, merges included and oldest first; each commit and the items it named; the release check's counts; and the release number, one past the latest release. The latest release is found from what the system keeps, so the number is never typed:
 
@@ -578,7 +578,7 @@ Missing or mismatched evidence refuses; a merged train passes its validated merg
 
 `tools/ci_known_reds.py` matches failure identities and fingerprints against the policy at the event base.
 
-The deploy prints one line for the train and writes what it read to `00-train.json`. The live HEAD the paths were read from must still be the live HEAD when the deploy reads the checkout again before stopping anything. Everything after that is unchanged: the processes, the checkout, the release plan, stop, backup, fast-forward to the merge commit, migrate, restart and verify, then the record. A deploy that measures an `outcome`, and `--known-reds`, are refused with a train: both stand for a local release check's summary.
+The deploy prints one line for the train and writes what it read to `00-train.json`. The live HEAD the paths were read from must still be the live HEAD when the deploy reads the checkout again before stopping anything. Everything after that is unchanged: the processes, the checkout, the release plan, stop, backup, fast-forward to the merge commit, migrate, restart and verify, then the record. The train can run [release speed checks](#release-speed-checks) before stopping. Checks that require a local summary and `--known-reds` still require `--release-check`.
 
 The release record keeps the train in `measurements.train` ([releases.md](releases.md#the-record)), the steps beyond the live policy as any deploy does, and none of a release check's counts, so it never claims a local check passed when none ran. An ordinary train's `judgment` there is `"pending"` beside its `pr`. When the hosted judgment lands, attach it:
 
@@ -675,6 +675,51 @@ The config is a JSON object. Paths for profiles and routes are relative to `inst
 | `release_branch`, `repository` | optional; `release_branch` is the branch a verified new release fast-forwards on the live checkout's `origin` (such as `release/live73`); both keys are needed for `--train` and `tools/releases.py attach-judgment`: the branch trains merge into and GitHub's `owner/name` of the repository that branch, its runs and its checks are read from |
 
 An unknown or missing key is refused. Keep the live config beside the instance it describes, not in the repository.
+
+### Release speed checks
+
+The release speed measures in Theseus Build use the usual outcome checks and
+owner acceptance. Before stopping any process, deploy archives the live and
+candidate Git trees and runs both on the same Chrome for Testing installation.
+The installed deploy guard owns the harness and its fixture sources.
+Each receives its own disposable database with at least 30,000 messages, 7,085
+dossiers and 14,800 Notebook pages. The measured topics have 6,235 and 1,458
+messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
+Core. Every view has 25 ms of added delay. A second Reader open adds 80 ms to its
+editor-state read with the ordinary open as its control.
+
+Each measure has three samples per tree. The outcome shows medians. The existing
+comparison holds a candidate when every sample is slower than every matched
+live sample. Targets describe what the outcome wants to keep. The Reader and
+authored-link ceilings subtract the requested improvement from the upper end
+of Triage's Release 389 readings. The existing owner acceptance applies to one
+check and candidate commit. Retrying the same commit beside the same live
+release keeps its recorded hold until the owner accepts it. A fresh pair on
+retry uses its own recording times. The duration check uses the times in the
+original local release-check summary. The browser trace and tools are in deploy evidence
+under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
+browser run stops deployment before the live processes are stopped.
+
+Land this deploy change through the judged train path and install and verify the
+updated deploy guard and its speed harness. After the live Core recognizes these
+sources, the outcome coordinator
+or owner defines the checks from
+`/usr/bin/python3 -I tools/release_speed.py --definitions` (each array entry goes
+in its own file for `aim-next check-define first-steps FILE`). Set the deploy
+config's `outcome` to `first-steps` and `reporter_profile` to a non-coordinator
+member of that outcome. Use the updated deploy tool for each subsequent release.
+The deploy uses the same Chrome and Playwright settings as the release check
+(`AIM_CHROME_FOR_TESTING`, `AIM_PLAYWRIGHT_CORE`), with Node on its PATH. A
+merged train supplies the two Git heads. For Theseus Build, which verifies
+deployment in its Checks stage, the deploy proceeds from that stage once the
+gate clears. If another outcome has active checks that need a local
+release-check summary, give deploy that summary instead.
+
+`aim-next checks first-steps --readings` and the outcome's Measurements page
+show the recorded readings by release. Cite the live and candidate readings in
+the Record of each speed fix. To rehearse the measurement without a deploy, run
+`tools/release_speed.py --repo REPO --base LIVE --candidate SHA --out DIR`.
+
 
 ## Signal sender settings on the Mac
 
