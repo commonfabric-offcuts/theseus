@@ -667,6 +667,57 @@
 .cover-section-peek{min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cover-structured-section[open] .cover-section-peek{display:none}
 .cover-structured-section>.cover-section-body{padding:0 .22rem .3rem}
+
+/* The cover uses a dark rail panel in both themes. The release chart keeps its
+   existing colours, surface and type. */
+.dossier-cover:not(:has(.dev-release-charts)) {
+  color-scheme: dark;
+  --panel: #181a1d;
+  --ink: #f4f4f1;
+  --muted: #b0b6bf;
+  --line: #42464d;
+  --accent: #b5d0ff;
+  --on-accent: #171a1e;
+  --soft: #30343a;
+  --row-hover: var(--soft);
+  --focus: #c4d8ff;
+  --warn: #f0cb8b;
+  --warn-bg: #382c1b;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+#reader-cover > .dossier-cover:not(:has(.dev-release-charts)) {
+  margin: 0 .35rem .35rem;
+  padding: .6rem .7rem;
+  border-radius: .4rem;
+}
+.dossier-cover:not(:has(.dev-release-charts)) .cover-header {
+  padding-block-end: .5rem;
+  border-block-end: 1px solid var(--line);
+}
+.dossier-cover:not(:has(.dev-release-charts)) .cover-header .cover-nature {
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.25;
+}
+.dossier-cover:not(:has(.dev-release-charts)) :is(.cover-section-label, .cover-items-count, .cover-section-heading > .md-heading) {
+  font-variant-caps: all-small-caps;
+  letter-spacing: .06em;
+}
+.dossier-cover:not(:has(.dev-release-charts)) .cover-section-count {
+  flex: none;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.dossier-cover:has(.dev-release-charts) .cover-section-count { display: none; }
+.dossier-cover:not(:has(.dev-release-charts)) time {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.dossier-cover:not(:has(.dev-release-charts)) button.primary {
+  color: var(--on-accent);
+}
 .dossier-cover *::highlight(cover-lit-passage) { background-color:var(--pointer-lit-field,var(--lit-field)); color:var(--light-words,#fff); }
 #reader-cover-line>.reader-cover-status{color:var(--muted);flex:none}
 #reader-cover[open] #reader-cover-line>.reader-cover-status{display:none}
