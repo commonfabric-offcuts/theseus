@@ -103,6 +103,74 @@ class MetWaitCase(SourceCoverFixture):
                 self.write_wait(source, words)
                 self.assertTrue(self.shown(source)["cover"]["waiting"][0]["met"])
 
+    def test_bare_url_stops_at_quotes_and_ellipsis_before_a_second_wait_reference(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Wait for two linked items")
+        live = self.file("Already deployed", root)
+        pending = self.file("Still pending", root)
+        self.actual_release(live)
+
+        for opening, closing in (("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'"), ("", "…")):
+            with self.subTest(opening=opening, closing=closing):
+                quoted_url = opening + "https://example.test/status" + closing
+                words = f"Waits on item:{live}. See {quoted_url}—item:{pending} must also finish."
+                self.write_wait(root, words)
+                cover = self.shown(root)["cover"]
+                self.assertEqual([row["state"] for row in cover["items"]], ["Live · release 1", "Now"])
+                self.assertNotIn("met", cover["waiting"][0])
+
+                url_with_reference = opening + f"https://example.test/status?key=item:{pending}" + closing
+                self.write_wait(root, f"Waits on item:{live}. See {url_with_reference}.")
+                self.assertTrue(self.shown(root)["cover"]["waiting"][0]["met"])
+
+                url_with_reference = opening + f"https://example.test/status?key=item:{live}" + closing
+                self.write_wait(root, f"See {url_with_reference}.")
+                self.assertNotIn("met", self.shown(root)["cover"]["waiting"][0])
+
+    def test_quote_and_ellipsis_inside_authored_url_destinations_stay_literal(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Wait alongside an authored link")
+        live = self.file("Already deployed", root)
+        pending = self.file("Still pending", root)
+        self.actual_release(live)
+
+        for address in (f"https://example.test/lookup?search='item:{live}'",
+                        f"https://example.test/lookup?search=…item:{live}",
+                        f"https://example.test/lookup/(detail)?search='item:{live}'"):
+            with self.subTest(address=address):
+                self.write_wait(root, f"See [status]({address}) to resolve this.")
+                self.assertNotIn("met", self.shown(root)["cover"]["waiting"][0])
+
+        address = f"https://example.test/lookup/(detail)?search='item:{pending}'"
+        self.write_wait(root, f"See [status]({address})—item:{live} is the wait.")
+        self.assertTrue(self.shown(root)["cover"]["waiting"][0]["met"])
+        self.write_wait(root, f"Waits on item:{live}. See [status]({address})—item:{pending} must also finish.")
+        self.assertNotIn("met", self.shown(root)["cover"]["waiting"][0])
+
+    def test_only_real_markdown_labels_extend_url_masking_past_bare_stops(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Wait alongside some brackets")
+        live = self.file("Already deployed", root)
+        pending = self.file("Still pending", root)
+        self.actual_release(live)
+
+        for label in ("[]", r"\[status]", r"[`status`\]", "`[status`]", "[[inner](https://example.test)]",
+                      "[[inner](?topic=Landing)]", "[[inner](</tmp/file.md>)]"):
+            with self.subTest(label=label):
+                words = f"Waits on item:{live}. See {label}(https://example.test/status…item:{pending}) too."
+                self.write_wait(root, words)
+                self.assertNotIn("met", self.shown(root)["cover"]["waiting"][0])
+
+        words = f"See [[inner](?cards=notes&card=guide)](https://example.test/status?key='item:{live}') to resolve."
+        self.write_wait(root, words)
+        self.assertNotIn("met", self.shown(root)["cover"]["waiting"][0])
+
+        for label in ("[status]", "[nested [label]]", "[https://docs.example.test]", "[[inner](?unrecognized=yes)]"):
+            with self.subTest(label=label):
+                words = f"See {label}(https://example.test/status?key='item:{pending}')—item:{live} is the wait. Ignore the `check this` example."
+                self.write_wait(root, words)
+                self.assertTrue(self.shown(root)["cover"]["waiting"][0]["met"])
+
     def test_unreadable_destinations_and_duplicate_readable_numbers_are_not_met(self):
         source = self.post("Read the public wait")
         destination = "private-met-439"
