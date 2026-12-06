@@ -109,6 +109,26 @@ def publication_confirmed(folder, release):
     return False
 
 
+def node_comparison_evidence(path):
+    """Recognize a directly saved Node comparison or the seat's receipts wrapper."""
+    for receipts in (path, path / 'receipts'):
+        if receipts.is_symlink() or not receipts.is_dir():
+            continue
+        files = [receipts / name for name in ('binding.txt', 'carry.exit', 'live.exit', 'carry.tap', 'live.tap')]
+        if not all(file.is_file() and not file.is_symlink() for file in files):
+            continue
+        try:
+            with archive.regular_file(files[0]) as binding:
+                contents = binding.read(4097)
+        except (OSError, ValueError):
+            continue
+        if len(contents) <= 4096 and all(
+                re.search(rb'^' + side + rb' .+ head [0-9a-f]{40} tree [0-9a-f]{40}$', contents, re.MULTILINE)
+                for side in (b'carry', b'live')):
+            return True
+    return False
+
+
 def loose_evidence(root, work, protected):
     # The landing evidence and its scratch areas share a dedicated parent in
     # the seat's cleanup root. Search its immediate siblings only.
@@ -119,7 +139,7 @@ def loose_evidence(root, work, protected):
             for path in sorted(work.parent.iterdir())
             if path.is_dir() and not path.is_symlink()
             and not any(contains(directory, path) or contains(path, directory) for directory in excluded)
-            and EVIDENCE_ITEM.search(path.name)}
+            and EVIDENCE_ITEM.search(path.name) and node_comparison_evidence(path)}
 
 
 def evidence_releases(recorder, candidates, ordered):

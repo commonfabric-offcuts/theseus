@@ -126,9 +126,11 @@ When configured, the kit moves expired declared evidence and recognized landing
 attempt and real-data evidence only after the archived copy and SHA-256 manifest
 read back. It also checks immediate evidence siblings of the landing directory
 inside `cleanup_root`. It treats a standalone item number in a folder name as
-an item reference. These qualify when every item named in the folder has a
-verified release, all those releases are older than the newest two, and the
-folder has been quiet for an hour. Scratch, carry, unrelated folders and
+an item reference only when the folder has a Node comparison binding and both
+carry and live test receipts, stored directly or under `receipts/`. Every
+named item needs a verified release older than the newest two, and the folder
+must have been quiet for an hour. Declare other evidence in `cleanup.evidence`.
+Scratch, carry, unrelated folders and
 registered worktrees stay in place. An unavailable drive leaves the evidence
 in place. The cleanup receipt lists any folder whose archive failed to verify,
 and cleanup continues with the other folders. Retire the old verify and

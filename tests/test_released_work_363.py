@@ -204,13 +204,13 @@ class ReleasedWork(unittest.TestCase):
         self.work = evidence_root / 'landing'
         self.work.mkdir(parents=True)
         self.settings['work'] = str(self.work)
-        self.records[2]['items'] = [320, 321, 322, 323, 324]
+        self.records[2]['items'] = [320, 321, 322, 323, 324, 484]
         destination = self.parent / 'archive'
         destination.mkdir()
         self.settings['archive_root'] = str(destination)
         old = time.time() - cleanup.QUIET_SECONDS - 10
-        names = ('compare-320-321', 'compare-322-399', 'carry', 'scratch',
-                 'recent-323', 'unknown', 'open-324')
+        names = ('compare-320-321', 'compare-484', 'compare-322-399', 'carry', 'scratch',
+                 'recent-323', 'unknown', 'open-324', 'operator-reference-484', 'compare-unrelated-484')
         registered = evidence_root / 'open-324'
         self.git('worktree', 'add', '--quiet', '--detach', str(registered), self.head)
         os.utime(registered / '.git', (old, old))
@@ -218,17 +218,29 @@ class ReleasedWork(unittest.TestCase):
             path = evidence_root / name
             path.mkdir(exist_ok=True)
             (path / 'receipt').write_text(name)
+            if name not in ('operator-reference-484', 'compare-unrelated-484'):
+                receipts = path if name == 'compare-484' else path / 'receipts'
+                receipts.mkdir(exist_ok=True)
+                sha = 'a' * 40
+                (receipts / 'binding.txt').write_text(
+                    f'carry fixture head {sha} tree {sha}\nlive fixture head {sha} tree {sha}\n')
+                for member in ('carry.exit', 'live.exit', 'carry.tap', 'live.tap'):
+                    (receipts / member).write_text('fixture')
             if name != 'recent-323':
-                for member in (path / 'receipt', path):
+                for member in [*path.rglob('*'), path]:
                     os.utime(member, (old, old))
         recorder = Mock()
         recorder.settings = {'workspace': 'fixture'}
         recorder.view.return_value = {'item': {'shipped': None}}
         with patch.object(cleanup, 'Recorder', return_value=recorder):
             self.clean()
-        self.assertFalse((evidence_root / names[0]).exists())
-        self.assertTrue((destination / '12' / 'loose' / names[0] / 'evidence' / 'receipt').is_file())
-        for name in names[1:]:
+        for name in names[:2]:
+            self.assertFalse((evidence_root / name).exists())
+            self.assertTrue((destination / '12' / 'loose' / name / 'evidence' / 'receipt').is_file())
+        unrelated = evidence_root / 'operator-reference-484'
+        self.assertTrue(unrelated.is_dir(), 'an unrelated directory with a shipped number must stay')
+        self.assertEqual((unrelated / 'receipt').read_text(), 'operator-reference-484')
+        for name in names[2:]:
             self.assertTrue((evidence_root / name).is_dir(), name)
 
 
