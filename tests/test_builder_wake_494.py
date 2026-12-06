@@ -211,6 +211,61 @@ class BuilderWakeCase(QueueWakeFixture):
         self.hand(claim, "resume-with-deliveries")
         self.assertEqual(self.claims(), [])
 
+    def restart_after_shutdown(self):
+        first = self.store.end_hosted_turn(self.guard, self.token, self.destination["thread_id"],
+                                           "original", "interrupted", "runner_shutdown")
+        self.assertEqual(first["status"], "ended", first)
+        self.assertEqual(self.claims(), [])
+        self.now += 31000
+        self.start_runner()
+
+    def test_shutdown_continuation_is_eligible_while_a_piece_waits_for_review(self):
+        self.ask("auditor")
+        self.restart_after_shutdown()
+        claims = self.claims()
+        self.assertEqual(len(claims), 1, claims)
+        claim, = claims
+        self.assertEqual(claim["builder_wake"]["kind"], "restart")
+        self.hand(claim, "continuation")
+        self.end("continuation")
+        self.now += 31000
+        self.start_runner()
+        self.assertEqual(self.claims(), [])
+        self.assertIsNone(self.schedule())
+
+    def test_restart_without_deliveries_is_claimed_ahead_of_another_seats_inbox(self):
+        self.restart_after_shutdown()
+        self.committed(self.command("message.post", {
+            "body": "An inbox delivery for the other seat.", "intent": "tell", "addressees": ["auditor"],
+        }, {"topic_id": "t-queue"}))
+        actors = [BUILDER, "auditor"]
+        restart, = self.claims(routed=actors)
+        self.assertEqual(restart["recipient_id"], BUILDER)
+        self.assertEqual(restart["builder_wake"]["kind"], "restart")
+        self.assertFalse(restart["builder_wake"]["with_deliveries"])
+        self.hand(restart, "continuation")
+        ordinary, = self.claims(routed=actors)
+        self.assertEqual(ordinary["recipient_id"], "auditor")
+        self.assertNotIn("builder_wake", ordinary)
+
+    def test_restart_skip_reports_a_stopped_seat_and_an_unrouted_seat(self):
+        provisioned = self.store.provision_route_pin(self.guard, BUILDER, self.destination, owner_id="owner")
+        self.assertEqual(provisioned["status"], "existing", provisioned)
+        self.committed(self.command("agent.execution", {"desired": "stopped"}, {"actor_id": BUILDER},
+                                    {"execution_revision": 1}, actor="owner"))
+        self.restart_after_shutdown()
+        routed = self.store.runner_schedule([BUILDER], queue_hint=True)
+        unrouted = self.store.runner_schedule(["auditor"], queue_hint=True)
+        for schedule, reason in ((routed, "operator_stopped"), (unrouted, "no_hosted_route")):
+            self.assertIsNone(schedule["next_due_ms"])
+            skip, = schedule["restart_skips"]
+            self.assertEqual((skip["lane"], skip["reason"]), (BUILDER, reason))
+        self.assertEqual(self.claims(), [])
+        self.committed(self.command("agent.execution", {"desired": "running"}, {"actor_id": BUILDER},
+                                    {"execution_revision": 2}, actor="owner"))
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["kind"], "restart")
+
     def test_a_fresh_start_rechecks_a_cutoff_discovered_during_attach(self):
         self.committed(self.command("message.post", {
             "body": "Pending while the previous turn is still open.", "intent": "tell", "addressees": [BUILDER],
@@ -330,7 +385,7 @@ class TwoSeatBuilderRestartCase(native.HostCase):
     turns = [{"hold": "interrupt"}, {"hold": "interrupt"}, {}, {}]
     workspace = {"workspace_id": "first-steps"}
 
-    def prepare_builders(self):
+    def prepare_builders(self, *, ships_in_releases=False):
         other = "fixture-coder"
         profile, _ = self.second_agent(other)
         config = self.root / "second-builder.route.json"
@@ -339,27 +394,31 @@ class TwoSeatBuilderRestartCase(native.HostCase):
         self.map.write_text(json.dumps({"v": 1, "routes": {native.AGENT: str(self.config), other: str(config)}}))
         self.act("workspace.create", {"id": self.workspace["workspace_id"], "title": "Builder restart fixture",
                                       "team": [native.AGENT, other]}, {})
-        self.act("pipeline.configure", {"enabled": True}, self.workspace, {"pipeline_revision": 0})
+        self.act("pipeline.configure", {"enabled": True, "ships_in_releases": ships_in_releases},
+                 self.workspace, {"pipeline_revision": 0})
         pipeline = self.store.view("lead", "pipeline", self.workspace)["pipeline"]
         self.act("pipeline.stages_set", {"stages": [{"stage_id": "build", "name": "Build"}]},
                  self.workspace, {"pipeline_revision": pipeline["version"]})
         return {native.AGENT: self.thread, other: second["thread_id"]}
 
-    def start_piece(self, actor):
+    def start_piece(self, actor, *, bound=True):
         topic = "build-" + actor
         opening = {"opening_id": "open-" + actor}
         self.act_as(actor, "opening.save", dict(self.workspace, topic_id=topic, title="Work for a bound builder",
                                                 participants=[actor], body="A bound builder's work.", attachments=[]),
                     opening, {"opening_revision": 0})
         root = self.act_as(actor, "opening.publish", {}, opening, {"opening_revision": 1})
-        item = self.act("pipeline.item_add", {"title": "Finish the builder fixture", "section": "now",
-                                             "size": "small", "sources": [{"note": "Restart test"}]}, self.workspace)
-        self.act("pipeline.piece_start", {"numbers": [item["number"]], "topic_id": topic, "stage_id": "build",
-                 "clock": {"lane": actor, "work_class": "core", "forecasts": [],
-                           "source": {"kind": "message", "id": root["message_id"], "revision": 1}}}, self.workspace)
+        number = None
+        if bound:
+            item = self.act("pipeline.item_add", {"title": "Finish the builder fixture", "section": "now",
+                                                 "size": "small", "sources": [{"note": "Restart test"}]}, self.workspace)
+            number = item["number"]
+            self.act("pipeline.piece_start", {"numbers": [number], "topic_id": topic, "stage_id": "build",
+                     "clock": {"lane": actor, "work_class": "core", "forecasts": [],
+                               "source": {"kind": "message", "id": root["message_id"], "revision": 1}}}, self.workspace)
         self.act("message.post", {"body": "Start a long turn.", "intent": "tell", "addressees": [actor]},
                  {"topic_id": topic})
-        return item["number"]
+        return number
 
     def act_as(self, actor, kind, args, target, revision):
         self.serial += 1
@@ -380,6 +439,12 @@ class TwoSeatBuilderRestartCase(native.HostCase):
         self.check_two_interrupted_seats()
 
     def test_two_seats_wait_for_their_release_record_after_runner_start(self):
+        self.check_release_record()
+
+    def test_restart_resumes_a_shipped_seat_and_a_seat_without_a_piece(self):
+        self.check_release_record(ship_on_restart=True)
+
+    def check_release_record(self, *, ship_on_restart=False):
         live = self.root / "live"
         live.mkdir()
         subprocess.run(["git", "init", "-q", str(live)], check=True, capture_output=True)
@@ -394,16 +459,16 @@ class TwoSeatBuilderRestartCase(native.HostCase):
             return subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
 
         prior, deployed = commit("prior release"), commit("deployed release")
-        self.check_two_interrupted_seats(broker=broker, prior=prior, deployed=deployed)
+        self.check_two_interrupted_seats(broker=broker, prior=prior, deployed=deployed, ship_on_restart=ship_on_restart)
 
-    def check_two_interrupted_seats(self, *, broker=None, prior="a" * 40, deployed=None):
-        threads = self.prepare_builders()
+    def check_two_interrupted_seats(self, *, broker=None, prior="a" * 40, deployed=None, ship_on_restart=False):
+        threads = self.prepare_builders(ships_in_releases=ship_on_restart)
         runner = self.runner()
         items = {}
         for actor in threads:
-            items[actor] = self.start_piece(actor)
+            items[actor] = self.start_piece(actor, bound=not ship_on_restart or actor == native.AGENT)
             runner.event("host_dispatch", outcome="handed", mode="start", actor_id=actor)
-            if actor == native.AGENT:
+            if actor == native.AGENT or ship_on_restart:
                 self.clear_builder_deliveries(actor)
         self.stopped_cleanly(runner)
         self.assertEqual([(row["final_status"], row["error_code"]) for row in self.turns_rows()],
@@ -416,15 +481,24 @@ class TwoSeatBuilderRestartCase(native.HostCase):
             resumed = self.runner()
         else:
             resumed = self.runner("--broker-executable", str(broker))
-            for _ in threads:
-                resumed.event("host_resume")
+            if ship_on_restart:
+                def waiting_for_release(_):
+                    attached = {event["thread"] for event in resumed.events if event["event"] == "host_resume"}
+                    deferred = {event["lane"] for event in resumed.events if event["event"] == "host_restart_resume"
+                                and event["outcome"] == "skipped" and event["reason"] == "awaiting_release"}
+                    return attached == set(threads.values()) and deferred == set(threads)
+
+                resumed.until(waiting_for_release, "both seats attached and waiting for the release record")
+            else:
+                for _ in threads:
+                    resumed.event("host_resume")
             started, = self.sql("SELECT runner_started_ms FROM runner_state")[0]
             schedule = self.store.runner_schedule(list(threads), queue_hint=True)
             self.assertEqual(schedule["next_due_ms"], started + 30000)
             self.assertEqual(len(self.turn_rpcs()), 2)
             self.store.record_release({"release": 412, "commit": deployed, "previous": prior,
                                        "deployed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                                       "items": [], "source": "deploy"})
+                                       "items": [items[native.AGENT]] if ship_on_restart else [], "source": "deploy"})
         starts = [resumed.event("host_dispatch", outcome="handed", mode="start") for _ in threads]
         self.assertEqual({event["actor_id"] for event in starts}, set(threads))
         completed = sum(event.get("event") == "host_turn_end" and event.get("status") == "completed"
@@ -436,13 +510,32 @@ class TwoSeatBuilderRestartCase(native.HostCase):
         requests = [entry["in"]["params"] for entry in self.wire()
                     if entry.get("in", {}).get("method") == "turn/start"]
         self.assertEqual(len(requests), 4)
+        sources = {}
         for actor, thread in threads.items():
             first, recovery = [request for request in requests if request["threadId"] == thread]
             self.assertNotEqual(first["clientUserMessageId"], recovery["clientUserMessageId"])
+            sources[actor] = first["clientUserMessageId"].removeprefix("theseus:")
             text = recovery["input"][0]["text"]
             self.assertIn("runner restarted", text)
             self.assertIn(f"Live is Release {412 if broker else 411}", text)
-            self.assertIn(f"bound item {items[actor]}", text)
-            self.assertIn(f"aim-next read build-{actor}", text)
-            if actor != native.AGENT:
-                self.assertIn(f"topic build-{actor}", text)
+            self.assertIn(f"Your seat is in lane {actor}.", text)
+            if ship_on_restart:
+                self.assertIn("Continue the interrupted work using your bound inbox.", text)
+            else:
+                self.assertIn(f"bound item {items[actor]}", text)
+                self.assertIn(f"aim-next read build-{actor}", text)
+                if actor != native.AGENT:
+                    self.assertIn(f"topic build-{actor}", text)
+
+        if ship_on_restart:
+            self.assertEqual(self.sql("SELECT left_outcome FROM pipeline_stage_entries"), [("shipped",)])
+            decisions = [line for line in self.host_events() if line["event"] == "restart_resume"]
+            self.assertCountEqual([(row["lane"], row["source"], row["release"], row["item"], row["reason"])
+                                   for row in decisions if row["outcome"] == "woken"],
+                                  [(actor, sources[actor], 412, None, "started") for actor in threads])
+            again = self.runner("--broker-executable", str(broker))
+            for actor in threads:
+                again.event("host_resume")
+            self.assertIsNone(self.store.runner_schedule(list(threads), queue_hint=True)["next_due_ms"])
+            self.stopped_cleanly(again)
+            self.assertEqual(len(self.turn_rpcs()), 4)

@@ -130,6 +130,7 @@ class EffectsLoop:
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
         self.published_hosted = frozenset()
+        self.restart_skips = {}
         self.host = None
         if self.hosted:
             configs = {actor: broker_routes.preflight_hosted(self.routes[actor], actor, profile) for actor in self.hosted}
@@ -309,7 +310,13 @@ class EffectsLoop:
         # A diagnostic read never supplies or changes the held token/lease.
         self.due = value['next_due_ms']
         self.signal_due = value.get('owner_signal_due_ms')
-        if self.host is not None: self.host.apply_controls(value.get('hosted_controls', {}))
+        if self.host is not None:
+            self.host.apply_controls(value.get('hosted_controls', {}))
+            skips = {decision["lane"]: decision for decision in value.get("restart_skips", ())}
+            for lane, decision in skips.items():
+                if self.restart_skips.get(lane) != decision:
+                    self.host.log.write("restart_resume", outcome="skipped", **decision)
+            self.restart_skips = skips
         self.read_needed = False
         self.reconcile_at = self.clock.monotonic()+60
         if hint: self.last_hint_read = self.clock.monotonic()
@@ -343,12 +350,22 @@ class EffectsLoop:
         if stale and turn is not None:
             # A handed turn settled after Core's lease: the thread is re-read before its next dispatch.
             self.host.stale(claim['attempt_id'],turn['thread_id'])
+        woken = not stale and (outcome == "handed" or reason == "builder_wake_delivered")
+        self._restart_decision(claim, "woken" if woken else "skipped",
+                               "settlement_stale" if stale else reason or outcome)
         # Any other answer read after the lease is simply late: Core records the
         # claim expired at the next claim, as for an abandoned one.
         self.outstanding = None
         self.due = None
         self.read_needed = True
         self._event('settled',outcome=outcome,**({'stale':True} if stale else {}))
+
+    def _restart_decision(self, claim, outcome, reason):
+        wake = claim.get("builder_wake")
+        if wake and wake["kind"] == "restart":
+            self.host.log.write("restart_resume", outcome=outcome, reason=reason, lane=claim["recipient_id"],
+                                item=wake["item"], release=wake["release"], source=wake["source"],
+                                attempt=claim["attempt_id"])
 
     def _hosted_settled(self, outcome, turn, reason, from_turn=None):
         if self.outstanding is not None:
@@ -423,7 +440,7 @@ class EffectsLoop:
             return
         builder = claim.get("builder_wake")
         if builder is not None and not builder["with_deliveries"]:
-            self.host.dispatch(claim, config, hosted_notice.builder_notice(builder, claim["captured_seq"]))
+            self.host.dispatch(claim, config, hosted_notice.builder_notice(builder, claim["captured_seq"], lane=actor))
             return
         self._observe_pending(claim, wake_diagnostics.observation('reading', 0))
         try:
@@ -453,7 +470,7 @@ class EffectsLoop:
                 raise LoopFault('route_binding_changed')
         notice = hosted_notice.notice(items,claim.get('handed_seq'),actor,claim['attempt_id'],complete,context)
         if builder is not None:
-            notice = hosted_notice.builder_notice(builder, claim["captured_seq"], notice)
+            notice = hosted_notice.builder_notice(builder, claim["captured_seq"], notice, lane=actor)
         if notice is None:
             return self._finish(claim,'unavailable',reason='nothing_pending' if complete else 'deliveries_unavailable')
         self.host.dispatch(claim,config,notice)
@@ -709,6 +726,7 @@ class EffectsLoop:
                 or self.clock.wall_ms() < self.outstanding['lease_until_ms']):
             return False
         self.host.abandon()
+        self._restart_decision(self.outstanding, "skipped", "claim_lease_expired")
         self.outstanding = None
         self.due = None
         self.read_needed = True

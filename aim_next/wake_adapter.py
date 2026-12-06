@@ -639,9 +639,13 @@ def _claim(value):
         raise RouteUnavailable("invalid_claim")
     if "builder_wake" in value:
         wake = value["builder_wake"]
+        fields = {"kind", "item", "topic", "release", "with_deliveries"}
+        if type(wake) is dict and wake.get("kind") == "restart":
+            fields.add("source")
         if ("queue_item" in value or type(wake) is not dict
-                or set(wake) != {"kind", "item", "topic", "release", "with_deliveries"}
+                or set(wake) != fields
                 or wake["kind"] not in ("idle", "restart") or type(wake["with_deliveries"]) is not bool
+                or "source" in wake and not _identity(wake["source"])
                 or wake["item"] is None and (wake["kind"] == "idle" or wake["topic"] is not None)
                 or wake["item"] is not None and
                    (type(wake["item"]) is not int or wake["item"] < 1 or not _identity(wake["topic"]))
