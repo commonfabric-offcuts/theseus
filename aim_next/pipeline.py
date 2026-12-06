@@ -1340,8 +1340,13 @@ class Pipeline(PieceFreezes, PieceLandingPaths):
             raise Refusal("STAGE_GATED", "This stage's checks have not passed")
         ms = _now_ms()
         self._leave(db, actor, entry, args["left_outcome"], ms, _text(args.get("left_note", ""), "left_note", required=False, limit=1024))
+        note = _text(args.get("note", ""), "note", required=False, limit=2048)
+        if not note and stage["stage_id"] == "build" and args["left_outcome"] == "sent back":
+            lane = self._clock_state(db, piece["id"])["lane"]
+            if lane is not None and self._build_lane_piece(db, workspace["id"], lane) is not None:
+                note = "Returned to Build. This piece takes priority on its lane."
         self._enter(db, actor, piece, stage, round_number, entry["size"], ms, args.get("ask_message_id"),
-                    _text(args.get("note", ""), "note", required=False, limit=2048))
+                    note)
         db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "stage_id": stage["stage_id"], "round": round_number, "pipeline_revision": version}, []
