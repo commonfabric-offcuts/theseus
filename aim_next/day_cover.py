@@ -32,11 +32,6 @@ def _save(db, workspace_id, selection):
                (_key(workspace_id), _json(selection)))
 
 
-def _latest(db):
-    return db.execute("SELECT number,commit_sha,deployed_ms,source FROM releases"
-                      + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
-
-
 def _item(number, title):
     return f"#{number} {' '.join((title or '').split())}".rstrip()
 
@@ -44,14 +39,27 @@ def _item(number, title):
 def _status_line(stands, status):
     lines = stands.split("\n") if stands else []
     index = int(bool(lines and lines[0].startswith("Next: ")))
-    if index < len(lines) and lines[index].startswith(STATUS):
-        lines[index] = STATUS + status
+    position = index
+    while position < len(lines) and not lines[position].strip():
+        position += 1
+    if position < len(lines) and lines[position].startswith(STATUS):
+        lines[position] = STATUS + status
     else:
         lines.insert(index, STATUS + status)
     return "\n".join(lines)
 
 
 class DayCover:
+    def _day_cover_latest_release(self, db):
+        # Release records are immutable. Count also detects a backfill below max(number).
+        count = db.execute("SELECT count(*) FROM releases").fetchone()[0]
+        cached = getattr(self, "_day_cover_release", None)
+        if cached is None or cached[0] != count:
+            release = db.execute("SELECT number,commit_sha,deployed_ms,source FROM releases"
+                                 + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
+            self._day_cover_release = cached = (count, release)
+        return cached[1]
+
     def _day_cover_pipeline(self, db, actor, workspace_id, *, steer=False):
         workspace = (self._steerer if steer else self._workspace)(db, actor, workspace_id)
         self._require_day_cover_pipeline(db, workspace_id)
@@ -96,7 +104,13 @@ class DayCover:
                 pass
             else:
                 root_id = message["id"]
-        return {"workspace_id": workspace_id, "message_id": root_id, "revision": selection["revision"]}
+        result = {"workspace_id": workspace_id, "message_id": root_id, "revision": selection["revision"]}
+        if self._steers(workspace, actor):
+            release = self._day_cover_latest_release(db) if message else None
+            due = (release is not None and release["source"] == "deploy"
+                   and selection.get("last_refresh") != release["number"])
+            result["refresh_due"] = {"release": release["number"], "commit": release["commit_sha"]} if due else None
+        return result
 
     def _command_pipeline_day_cover_set(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -114,8 +128,11 @@ class DayCover:
             _identifier(root_id, "message_id")
             root = self._day_cover_root(db, actor, root_id, workspace)
             binding = {"message_id": root_id, "topic_id": root["topic_id"], "registered_by": actor}
-            if all(previous.get(key) == value for key, value in binding.items()):
-                return {"message_id": root_id, "revision": previous["revision"]}, []
+            same_root = (previous.get("message_id"), previous.get("topic_id")) == (root_id, root["topic_id"])
+            if same_root:
+                if previous["registered_by"] == actor:
+                    return {"message_id": root_id, "revision": previous["revision"]}, []
+                selection = dict(previous, revision=revision)
             selection.update(binding)
         elif not previous.get("message_id"):
             return {"message_id": None, "revision": previous["revision"]}, []
@@ -129,17 +146,23 @@ class DayCover:
         for piece in pieces:
             if piece["stage"] and piece["items"]:
                 number = piece["items"][0]
-                words = [_item(number, piece["titles"].get(str(number))), piece["stage"]["name"]]
+                stage = " ".join(piece["stage"]["name"].split())
+                words = [_item(number, piece["titles"].get(str(number))), stage]
                 wait = piece.get("forecast", {}).get("waiting_on")
                 if wait in WAIT_WORDS and wait is not None:
                     words.append(WAIT_WORDS[wait])
                 return " · ".join(words), next_step
+        unstarted = next(self._unshipped_section_items(db, pipeline, "now", releases), None)
+        if unstarted:
+            return _item(unstarted["number"], unstarted["title"]) + " · Waiting to start", next_step
         return None, next_step
 
     def _write_day_cover(self, db, message, status, steps=None):
         root = message["id"]
         before = stored_value(self._act_value(db, root, "cover", ""))
-        value = dict(before, stands=_status_line(before["stands"] or "", status))
+        value = dict(before)
+        if status is not None:
+            value["stands"] = _status_line(before["stands"] or "", status)
         if steps is not None:
             sections = dict(before.get("sections", {}))
             try:
@@ -149,7 +172,7 @@ class DayCover:
             if sum(map(len, sections.values())) > STANDS_CHARS:
                 raise Refusal("INVALID_ARGUMENT", "The forecast does not fit in the day cover sections")
             value["sections"] = sections
-        if len(value["stands"]) > STANDS_CHARS:
+        if len(value["stands"] or "") > STANDS_CHARS:
             raise Refusal("INVALID_ARGUMENT", "The release status does not fit on the day cover")
         if not has_cover_words(before) and not before.get("birth", {}).get("nature"):
             value["birth"] = dict(before.get("birth", {}), nature="Tracking")
@@ -168,18 +191,24 @@ class DayCover:
             raise Refusal("INVALID_ARGUMENT", "Name the latest deployment's release and full commit")
         workspace_id = target["workspace_id"]
         workspace = self._day_cover_pipeline(db, actor, workspace_id, steer=True)
-        release = _latest(db)
+        release = self._day_cover_latest_release(db)
         if (release is None or release["source"] != "deploy"
                 or (release["number"], release["commit_sha"]) != (args["release"], args["commit"])):
             return {"status": "superseded"}, []
         selection = _selection(db, workspace_id)
+        if envelope["expected"]["day_cover_revision"] != selection["revision"]:
+            raise Refusal("REVISION_CONFLICT", "The day selection changed. Read its current revision.")
         message = self._bound_day_cover(db, workspace, selection)
         if message is None:
             return {"status": "unavailable"}, []
         if selection.get("last_refresh") == release["number"]:
             return {"status": "already refreshed"}, []
         now_step, next_step = self._day_cover_forecast(db, workspace, selection)
-        self._write_day_cover(db, message, f"Release {release['number']} is Live.",
+        last_gap = selection.get("last_gap")
+        # A delayed landing refresh still writes the forecast, while the runner's
+        # later observation remains the release status of this deployment.
+        status = None if last_gap and last_gap[0] == release["number"] else f"Release {release['number']} is Live."
+        self._write_day_cover(db, message, status,
                               (now_step or "No work is active", next_step or "No startable item in Next"))
         _save(db, workspace_id, dict(selection, last_refresh=release["number"]))
         return {"status": "refreshed"}, []
@@ -192,7 +221,7 @@ class DayCover:
         selection = _selection(db, workspace_id)
         if not selection.get("message_id") or self._closed(db, workspace_id):
             return
-        release = _latest(db)
+        release = self._day_cover_latest_release(db)
         if release is None or now - release["deployed_ms"] <= RELEASE_GAP_MS:
             return
         last_gap = selection.get("last_gap")

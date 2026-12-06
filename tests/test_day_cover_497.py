@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import redirect_stderr
 from datetime import datetime, timezone
 import io
 import json
@@ -11,7 +12,7 @@ from aim_next import cli
 from aim_next.profile import write_profile
 from aim_next.store import Store
 from test_pipeline_steering import PipelineCase
-from tools.landing.landing_path_reading import Recorder
+from tools.landing.landing_path_reading import Recorder, Refused
 
 
 MINUTE_MS = 60_000
@@ -38,9 +39,9 @@ class DayCoverCase(PipelineCase):
             "deployed_at": datetime.fromtimestamp((DEPLOYED_MS + minutes * MINUTE_MS) / 1000, timezone.utc).isoformat(),
         })
 
-    def refresh(self, number, actor="agent-a"):
+    def refresh(self, number, actor="agent-a", revision=1):
         return self.command("pipeline.day_cover_refresh", {"release": number, "commit": f"{number:040x}"},
-                            WORKSPACE, actor=actor)
+                            WORKSPACE, {"day_cover_revision": revision}, actor=actor)
 
     def cover(self):
         return self.store.view("owner", "dossier_cover", {"message_id": self.root})
@@ -64,6 +65,15 @@ class DayCoverCase(PipelineCase):
         path = Path(self.temp.name).resolve() / (actor + ".json")
         write_profile(path, str(self.path.resolve()), "test-instance", actor, binding=self.binding)
         return path
+
+    def recorder(self, actor, **settings):
+        recorder = object.__new__(Recorder)
+        executable = Path(__file__).resolve().parents[1] / "bin" / "aim-next"
+        recorder.cli = ["/usr/bin/python3", "-I", str(executable), "--profile", str(self.profile(actor))]
+        recorder.binding = json.loads(subprocess.check_output([*recorder.cli, "binding"], text=True))["binding"]
+        recorder.settings = {"workspace": "w1", **settings}
+        recorder.work = Path(self.temp.name) / "landing"
+        return recorder
 
     def test_landing_refreshes_a_cross_outcome_cover_once_and_keeps_reader_words(self):
         self.committed(self.command("workspace.create", {"id": "today", "title": "The day", "team": []}))
@@ -90,13 +100,15 @@ class DayCoverCase(PipelineCase):
                                     WORKSPACE))
         self.assertEqual(self.section("next"), [stalled, eligible])
 
-        recorder = object.__new__(Recorder)
-        recorder.cli = ["/usr/bin/python3", "-I", str(Path(__file__).resolve().parents[1] / "bin" / "aim-next"),
-                        "--profile", str(self.profile("agent-a"))]
-        recorder.binding = json.loads(subprocess.check_output([*recorder.cli, "binding"], text=True))["binding"]
-        recorder.settings = {"workspace": "w1"}
-        recorder.work = Path(self.temp.name) / "landing"
-        self.assertTrue(recorder.refresh_chart(release=True))
+        recorder = self.recorder("agent-a")
+        send = recorder._send
+
+        def lose_answer(*args):
+            self.assertEqual(send(*args)["status"], "committed")
+            raise Refused("Simulate losing the committed answer")
+
+        with patch.object(recorder, "_send", side_effect=lose_answer), redirect_stderr(io.StringIO()):
+            self.assertFalse(recorder.refresh_chart(release=True))
         result = self.cover()["cover"]
         self.assertEqual(result["by"], "theseus")
         self.assertEqual(result["stands"], STANDS.replace("Next: A forecast.\n", "Next: A forecast.\nRelease status: Release 1 is Live.\n"))
@@ -107,7 +119,9 @@ class DayCoverCase(PipelineCase):
         self.assertEqual(sections["why"], "Keep the reason")
         self.assertEqual(result["waiting"][0]["text"], "Keep the question")
 
-        self.assertTrue(recorder.refresh_chart(release=True))
+        with patch.object(recorder, "_send", side_effect=AssertionError("The committed answer should be recovered")):
+            self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertEqual(len(self.sql("SELECT id FROM operations WHERE kind='pipeline.day_cover_refresh'")), 1)
         self.assertEqual(self.committed(self.refresh(1)), {"status": "already refreshed"})
         self.assertEqual(result, self.cover()["cover"])
         self.deploy(2, minutes=10)
@@ -147,6 +161,77 @@ class DayCoverCase(PipelineCase):
         self.assertTrue(second["cover"]["stands"].endswith("\nOwner's update"))
         self.tick(73)
         self.assertEqual(self.cover()["cover_revision"], second["cover_revision"])
+
+    def test_a_settled_error_can_be_retried_and_the_chart_keeps_refreshing(self):
+        self.add("Next work")
+        self.committed(self.bind(self.root))
+        self.write_cover(nature="Tracking", sections={"how": HOW + "\n\n" + HOW})
+        self.deploy(1)
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertFalse(recorder.refresh_chart(release=True))
+        self.assertIn("more than one Now/Next strip", stderr.getvalue())
+        self.assertIn("```theseus-chart", self.cover()["cover"]["stands"])
+        self.write_cover(sections={"how": HOW})
+        self.assertTrue(recorder.refresh_chart(release=True))
+        self.assertIn("Release status: Release 1 is Live.", self.cover()["cover"]["stands"])
+
+    def test_legacy_chart_header_and_empty_cover_keep_one_status_line(self):
+        self.add("Next work")
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        recorder = self.recorder("owner", release_chart_cover=self.root)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        first = self.cover()["cover"]
+        self.assertEqual(first["birth"]["nature"], "Tracking")
+        self.assertTrue(first["stands"].startswith("Next:"))
+        self.assertIn("\n\nRelease status: Release 1 is Live.", first["stands"])
+        self.deploy(2, minutes=12)
+        self.assertTrue(recorder.refresh_chart(release=True))
+        lines = self.cover()["cover"]["stands"].splitlines()
+        self.assertEqual([line for line in lines if line.startswith("Release status: ")],
+                         ["Release status: Release 2 is Live."])
+
+    def test_a_pending_refresh_cannot_write_to_a_new_selection(self):
+        original = self.root
+        self.committed(self.bind(original))
+        self.deploy(1)
+        self.root = self.post("The next day", actor="owner")
+        self.committed(self.bind(self.root, revision=1))
+        self.rejected(self.refresh(1, revision=1), "REVISION_CONFLICT")
+        self.assertEqual(self.cover()["cover_revision"], 0)
+        self.assertEqual(self.committed(self.refresh(1, revision=2)), {"status": "refreshed"})
+        self.assertEqual(self.store.view("owner", "dossier_cover", {"message_id": original})["cover_revision"], 0)
+
+    def test_runner_names_unstarted_now_and_delayed_landing_keeps_the_gap(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("Approved to start", section="now")
+        self.add("Later item")
+        self.tick(41)
+        old = self.cover()["cover"]
+        self.assertIn(f"#{item} Approved to start · Waiting to start", old["stands"])
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
+        refreshed = self.cover()["cover"]
+        self.assertEqual(refreshed["stands"], old["stands"])
+        self.assertIn(f"| Now | #{item} Approved to start · Waiting to start |",
+                      next(row["text"] for row in refreshed["sections"] if row["key"] == "how"))
+
+    def test_a_stage_with_multiple_lines_is_one_cover_step(self):
+        self.stages({"stage_id": "build", "name": "Building\nin progress"})
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        item = self.add("Active work", section="now")
+        self.build_topic("building")
+        self.committed(self.command("pipeline.piece_start", {"numbers": [item], "topic_id": "building", "stage_id": "build"},
+                                    WORKSPACE))
+        self.assertEqual(self.committed(self.refresh(1)), {"status": "refreshed"})
+        self.assertIn("Building in progress", self.cover()["cover"]["sections"][0]["text"])
+        self.tick(41)
+        self.tick(61)
+        stands = self.cover()["cover"]["stands"]
+        self.assertEqual(stands.count("Building in progress"), 1)
+        self.assertEqual(len(stands.splitlines()), 1)
 
     def test_cli_selection_survives_restart_and_clear_retains_its_revision(self):
         profile = self.profile("owner")

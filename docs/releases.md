@@ -511,8 +511,8 @@ An explicitly configured chart refresh also updates its chart fence. The
 registration takes effect on the next deployment or qualifying gap.
 
 While Health reports a gap of more than 40 minutes, the runner updates only
-the release status. It names the first active item and its stage, or the
-next startable item if the board has no active work. Core keeps the update
+the release status. It names the first active item and its stage, the first
+item waiting to start in Now, or the first startable item in Next. Core keeps the update
 time, at most once every 20 minutes for the same release. An agent or person
 who edited the cover in the preceding 15 minutes keeps their words. The
 status and forecasts use existing cover revisions. Other cover fields
@@ -523,8 +523,10 @@ revision and the dossier's first message when the caller can read it.
 `pipeline.day_cover_set` targets `workspace_id`, takes a nullable
 `message_id`, and requires `day_cover_revision`. The landing kit uses
 `pipeline.day_cover_refresh` with `workspace_id` and the just-recorded
-`release` and `commit`. Core rechecks the recorded author's access and
-accepts the refresh from the pipeline owner or coordinator.
+`release` and `commit`, fenced by `day_cover_revision`. The owner and
+pipeline coordinator also read the deployment still due for a refresh.
+Core rechecks the registrant's access and accepts the refresh from the
+pipeline owner or coordinator.
 
 After verifying the built-in refresh and runner on the bound dossier,
 retire `day-root.txt` and the local `gap-alarm3.sh`, `takt-cover.py`,

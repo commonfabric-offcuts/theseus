@@ -209,7 +209,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
 EXPECTED["workspace.delegation_set"] = set()
 EXPECTED["pipeline.clock_record"] = {"clock_revision"}
 EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
-EXPECTED["pipeline.day_cover_refresh"] = set()
+EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
@@ -217,6 +217,7 @@ EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
+REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_record"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_compare"] = "piece_revision"
 REQUIRED_EXPECTED["pipeline.landing_path_offer"] = "piece_revision"
