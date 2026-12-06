@@ -950,6 +950,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .chart-numbers summary{font-size:.82rem;color:var(--muted);cursor:pointer}
 .chart-readout{margin:0;min-height:1.3em;font-size:.82rem;color:var(--ink)}
 .dev-release-charts{--chart-held-fill:color-mix(in srgb,var(--chart-2) 22%,var(--panel));display:grid;gap:.75rem;min-width:0;margin:.5rem 0;white-space:normal}
+.release-chart-range{font-size:.8rem}
 .release-day-card {
   --day-panel:#111616;--day-ink:#e8eeeb;--day-muted:#a7b7b2;--day-line:#34453f;--day-warning:#e8c67f;--day-accent:#a9ded0;
   min-width:0;padding:.8rem;border:1px solid var(--day-line);border-radius:.4rem;
@@ -993,6 +994,7 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .dev-release-charts .chart-card{min-width:0;grid-template-columns:minmax(0,1fr)}
 .dev-release-charts figcaption{font-size:.9rem;font-weight:650}
 .release-chart-frame{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}
+.release-chart-calendar-day .release-chart-frame{width:max-content;max-width:100%}
 .release-chart-scale{display:block}
 .release-chart-scroll{overflow-x:auto;min-width:0;direction:rtl}
 .release-chart-track{display:flex;width:max-content;align-items:start;direction:ltr}

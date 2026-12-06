@@ -241,16 +241,26 @@ class Releases:
         limit = _page_size(args)
         cursor = args.get("cursor")
         order = args.get("order", "number")
+        bound = args.get("before_deployed_ms")
+        if "before_deployed_ms" in args and (order != "deployment" or type(bound) is not int
+                                             or not 0 <= bound <= 8_640_000_000_000_000):
+            _refuse("A deployment bound is a UTC millisecond timestamp in deployment order")
         if order == "deployment":
-            before = (" WHERE (releases.deployed_ms,releases.number) < "
+            before = ("(releases.deployed_ms,releases.number) < "
                       "(SELECT deployed_ms,number FROM releases WHERE number=?)")
             sort = DEPLOYMENT_ORDER
         elif order == "number":
-            before = " WHERE releases.number<?"
+            before = "releases.number<?"
             sort = " ORDER BY releases.number DESC"
         else:
             _refuse("Releases are ordered by number or deployment")
-        bounds = () if cursor is None else (cursor,)
-        rows = db.execute(RECORDS + (before if bounds else "") + sort + " LIMIT ?",
-                          bounds + (limit + 1,)).fetchall()
+        clauses, params = [], []
+        if cursor is not None:
+            clauses.append(before)
+            params.append(cursor)
+        if bound is not None:
+            clauses.append("releases.deployed_ms<?")
+            params.append(bound)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        rows = db.execute(RECORDS + where + sort + " LIMIT ?", params + [limit + 1]).fetchall()
         return _bounded_page({"instance_id": self.instance_id}, rows, limit, release_item, "release")

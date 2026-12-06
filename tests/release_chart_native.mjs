@@ -8,7 +8,7 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'calendar-day'].includes(chartMode));
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/release_chart_board.py', join(output, 'board'), scale, chartMode]);
@@ -124,6 +124,52 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (chartMode === 'calendar-day') {
+        const date = await cover.locator('.release-chart-range').textContent();
+        assert.equal(date, 'Saturday, December 5 · 5 releases');
+        const audit = await lead.locator('.release-chart-audit-caption').textContent();
+        assert.equal(audit, 'First pass: 4 of 5 releases today');
+        for (const card of [gap, lead]) {
+          assert.deepEqual(await card.locator('[data-release]').evaluateAll(points =>
+            points.map(point => Number(point.dataset.release))), [11, 12, 13, 14, 15]);
+          const columns = await card.locator('.release-chart-scroll').evaluate(scroll => {
+            const left = scroll.getBoundingClientRect().left;
+            const releases = Array.from(scroll.querySelectorAll('[data-release]'));
+            return {
+              first: releases[0].getBoundingClientRect().left - left,
+              last: releases.at(-1).getBoundingClientRect().right - left,
+              scaleGap: scroll.nextElementSibling.getBoundingClientRect().left -
+                scroll.querySelector('.chart').getBoundingClientRect().right,
+              width: scroll.clientWidth,
+            };
+          });
+          assert.ok(Math.abs(columns.first) < 1, `First release starts at ${columns.first}px`);
+          assert.ok(columns.last <= columns.width + 1, 'All five releases fit');
+          assert.ok(Math.abs(columns.scaleGap) < 1, `Right scale is ${columns.scaleGap}px from the plot`);
+        }
+        assert.equal(await cover.locator('.release-day-card').count(), 0);
+        const first = gap.locator('[data-release="11"]');
+        if (phone) await first.tap();
+        else await first.hover();
+        await gap.locator('.chart-readout').filter({ hasText: 'Release 11' }).waitFor();
+        const passage = await gap.locator('.chart-readout').textContent();
+        assert.match(passage, /Since previous release 5 min/);
+        const median = gap.locator('.release-chart-median');
+        assert.match(await median.getAttribute('d'), /^M22 111\.33/);
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-calendar-day.png`) });
+        const narrow = await cards.evaluateAll(cards => cards.map(card => {
+          card.style.maxWidth = '230px';
+          const scroll = card.querySelector('.release-chart-scroll');
+          const newest = scroll.querySelector('[data-release="15"]').getBoundingClientRect();
+          const edge = scroll.nextElementSibling.getBoundingClientRect().left;
+          return { scrolls: scroll.scrollWidth > scroll.clientWidth, newestAtScale: Math.abs(newest.right - edge) < 1 };
+        }));
+        assert.deepEqual(narrow, Array(2).fill({ scrolls: true, newestAtScale: true }));
+        assert.ok(!requests.includes('releases') && !requests.includes('/interactive-html'), JSON.stringify(requests));
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, date, audit, passage, firstCardMs, requests });
+        continue;
+      }
       const releaseCount = chartMode.startsWith('forecast-sparse') ? 1 : 40;
       for (const card of [gap, lead]) assert.equal(await card.locator('[data-release]').count(), releaseCount);
       if (chartMode === 'schema') {
@@ -271,7 +317,7 @@ try {
       } else if (chartMode === 'audit-partial') {
         const unknown = lead.locator('[data-release="154"]'), first = lead.locator('[data-release="155"]');
         assert.equal(await lead.locator('.release-chart-audit-caption').textContent(),
-          'First pass: 1 of 2 recent releases · 1 of 2 shown');
+          'First pass: 1 of 2 recent releases');
         assert.equal(await lead.locator('[data-release="152"] .release-chart-round-count').textContent(), '4');
         assert.equal(await unknown.locator('.chart-mark.hollow').count(), 1);
         assert.equal(await unknown.locator('.release-chart-round-count').count(), 0);

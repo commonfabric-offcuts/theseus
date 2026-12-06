@@ -54,6 +54,8 @@ def register(verb):
     cover.add_argument("--next", dest="next_step", help="Set the Next row of the cover's How strip")
     cover.add_argument("--note", help="Keep a short note with this cover revision")
     cover.add_argument("--release-chart", metavar="OUTCOME", help="Update the Dev release chart for this pipeline")
+    cover.add_argument("--release-chart-since", metavar="YYYY-MM-DD",
+                       help="Show one local calendar date in the release chart")
     cover.add_argument("--release-chart-on-change", action="store_true",
                        help="Skip a chart refresh when only the forecast clock has advanced")
     for section in COVER_SECTIONS:
@@ -240,6 +242,8 @@ class CoverVerbs:
                 self.refuse("INVALID_ARGUMENT", str(error))
         if self.options.release_chart_on_change and not self.options.release_chart:
             self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
+        if self.options.release_chart_since is not None and not self.options.release_chart:
+            self.refuse("INVALID_ARGUMENT", "--release-chart-since accompanies --release-chart")
         if self.options.operation and not self.options.refresh:
             self.refuse("INVALID_ARGUMENT", "--operation on cover accompanies --refresh; nothing was sent")
         if self.options.refresh:
@@ -264,7 +268,11 @@ class CoverVerbs:
             if not current_nature:
                 args.setdefault("nature", "Tracking")
             try:
-                chart = snapshot(self.view, self.options.release_chart, version=6, previous_stands=stands)
+                def historical_item(item_args):
+                    return self.view("pipeline_item", item_args, allow_missing=True)
+
+                chart = snapshot(self.view, self.options.release_chart, version=6, previous_stands=stands,
+                                 release_day=self.options.release_chart_since, historical_item=historical_item)
                 updated = update_stands(stands, chart, advance_anchor=not self.options.release_chart_on_change)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))

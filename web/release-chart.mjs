@@ -105,6 +105,22 @@ function validDayZone(value) {
   }
 }
 
+function validRange(range) {
+  if (!(objectWith(range, ['date', 'time_zone', 'start_ms', 'end_ms']) &&
+    typeof range.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(range.date) &&
+    validDayZone(range.time_zone) && timestamp(range.start_ms) && timestamp(range.end_ms) &&
+    range.start_ms < range.end_ms)) return false;
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: range.time_zone, calendar: 'iso8601', year: 'numeric', month: '2-digit', day: '2-digit',
+  });
+  const localDate = stamp => {
+    const parts = Object.fromEntries(formatter.formatToParts(stamp).map(part => [part.type, part.value]));
+    return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}`;
+  };
+  return localDate(range.start_ms) === range.date && localDate(range.end_ms - 1) === range.date &&
+    localDate(range.start_ms - 1) !== range.date && localDate(range.end_ms) !== range.date;
+}
+
 function validDay(day) {
   const optionalTime = value => value === null || timestamp(value);
   const optionalWords = value => value === null || typeof value === 'string' && value.trim();
@@ -141,6 +157,11 @@ export function parseReleaseChart(source) {
   if (data?.version >= 3 && data.version <= 5) fields.push('projected_at_ms', 'projected');
   if (data?.version === 4 || data?.version === 5) fields.push('first_predictions', 'release_predictions');
   if (data?.version === 6) fields.push('day', predictionField);
+  const scoped = data?.version === 6 && Object.hasOwn(data, 'range');
+  if (scoped) {
+    if (!validRange(data.range)) return null;
+    fields.push('range');
+  }
   if (data?.version === 5 && Object.hasOwn(data, 'more_waiting')) {
     if (data.more_waiting !== true) return null;
     fields.push('more_waiting');
@@ -149,7 +170,7 @@ export function parseReleaseChart(source) {
       ![1, 2, 3, 4, 5, 6].includes(data.version) || data.kind !== 'dev_releases' || !positive(data.gap_cap_minutes) ||
       !positive(data.lead_cap_minutes) || !Array.isArray(data.releases) ||
       (data.version !== 6 && !data.releases.length) ||
-      data.releases.length > (data.version === 6 ? DAY_RELEASES : MAX_RELEASES)) return null;
+      !scoped && data.releases.length > (data.version === 6 ? DAY_RELEASES : MAX_RELEASES)) return null;
   const releases = new Set();
   const itemFields = ['number', 'title', 'first_build_ms'];
   if (data.version >= 2) itemFields.push('review_rounds');
@@ -160,6 +181,7 @@ export function parseReleaseChart(source) {
     if (!objectWith(row, fields) ||
         (fields !== releaseFields && typeof row.schema_step !== 'boolean') ||
         !id(row.release) || releases.has(row.release) || !timestamp(row.deployed_ms) || row.deployed_ms < lastTime ||
+        (scoped && (row.deployed_ms < data.range.start_ms || row.deployed_ms >= data.range.end_ms)) ||
         !duration(row.gap_minutes) || !duration(row.median_10_minutes) || !duration(row.lead_minutes) ||
         !Array.isArray(row.items) || !row.items.every(item =>
           objectWith(item, itemFields) && id(item.number) &&
@@ -176,6 +198,7 @@ export function parseReleaseChart(source) {
   }
   if (data.version >= 4 && !validPredictions(data, predictionField)) return null;
   if (data.version === 6 && !validDay(data.day)) return null;
+  if (scoped && data.day.recent_releases.some(([, at]) => at < data.range.start_ms || at >= data.range.end_ms)) return null;
   return data;
 }
 
@@ -484,17 +507,20 @@ function openAtForecast(doc, frames, historyWidth, forecastWidth) {
   observer.observe(gap.scroller);
 }
 
-function auditCaption(doc, rounds) {
+function auditCaption(doc, rounds, dayScoped) {
   const caption = doc.createElement('span');
   caption.className = 'release-chart-audit-caption';
   const known = rounds.filter(round => round !== null);
-  const sample = rounds.slice(-10).filter(round => round !== null);
+  const sample = dayScoped ? known : rounds.slice(-10).filter(round => round !== null);
   const firstPass = values => values.filter(round => round === 1).length;
   const recent = doc.createElement('strong');
-  const sampleLabel = sample.length === 10 ? 'the last 10 releases' :
-    `${sample.length} recent ${sample.length === 1 ? 'release' : 'releases'}`;
+  const releaseWord = sample.length === 1 ? 'release' : 'releases';
+  const dayLabel = known.length < rounds.length ? 'today with audit history' : 'today';
+  const sampleLabel = dayScoped ? `${sample.length} ${releaseWord} ${dayLabel}` :
+    sample.length === 10 ? 'the last 10 releases' : `${sample.length} recent ${releaseWord}`;
   recent.textContent = `First pass: ${firstPass(sample)} of ${sampleLabel}`;
-  caption.append(recent, ` · ${firstPass(known)} of ${known.length} shown`);
+  caption.append(recent);
+  if (sample.length < known.length) caption.append(` · ${firstPass(known)} of ${known.length} shown`);
   return caption;
 }
 
@@ -569,7 +595,7 @@ function dayLabels(timeZone) {
   };
 }
 
-function dayTimeline(doc, day, labels) {
+function dayTimeline(doc, day, labels, start, historyWindow) {
   const frame = doc.createElement('div');
   frame.className = 'release-day-timeline';
   const chart = svg(doc, 'svg', { height: 130, role: 'group', 'aria-label': 'Day pace timeline' });
@@ -578,7 +604,6 @@ function dayTimeline(doc, day, labels) {
   readout.setAttribute('aria-live', 'polite');
   frame.append(chart, readout);
 
-  const start = day.at_ms - 6 * HOUR_MS;
   const bound = day.slow_ms ?? day.expected_ms ?? day.at_ms;
   const end = Math.min(8.64e15, bound + Math.max(HOUR_MS / 2, (bound - start) * 0.025));
   function draw(width) {
@@ -630,7 +655,7 @@ function dayTimeline(doc, day, labels) {
     }
     line(left, axis, right, axis, 'release-day-grid');
     line(left, 79, now, 79, 'release-day-past');
-    const pastSummary = `${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} · 6 h`;
+    const pastSummary = `${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} · ${historyWindow}`;
     // The timeline's 10 px monospace labels need about 6 px per character.
     if (now - left >= [...pastSummary].length * 6 + 12) {
       label((left + now) / 2, 72, pastSummary, 'release-day-grid-label release-day-past-summary');
@@ -696,7 +721,7 @@ function dayTimeline(doc, day, labels) {
   return frame;
 }
 
-function dayCard(doc, day) {
+function dayCard(doc, day, range) {
   const labels = dayLabels(day.time_zone);
   const text = (tag, className, words) => {
     const node = doc.createElement(tag);
@@ -721,10 +746,14 @@ function dayCard(doc, day) {
     finish.append(text('span', 'release-day-slow', `likely by ${labels.time(day.slow_ms, day.at_ms)}`));
   }
   const released = day.recent_releases.length;
+  const sixHoursAgo = day.at_ms - 6 * HOUR_MS;
+  const start = range ? Math.max(sixHoursAgo, range.start_ms) : sixHoursAgo;
+  const sinceMidnight = start > sixHoursAgo;
+  const history = sinceMidnight ? 'since midnight' : 'over the last 6 hours';
   const pace = text('p', 'release-day-pace', day.shipped_items ?
-    `At ${day.pace_per_hour.toFixed(1)} items an hour: ${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} shipped in ${released} ${released === 1 ? 'release' : 'releases'} over the last 6 hours.` :
-    'No items shipped in the last 6 hours.');
-  card.append(head, finish, pace, dayTimeline(doc, day, labels));
+    `At ${day.pace_per_hour.toFixed(1)} items an hour: ${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} shipped in ${released} ${released === 1 ? 'release' : 'releases'} ${history}.` :
+    (sinceMidnight ? 'No items shipped since midnight.' : 'No items shipped in the last 6 hours.'));
+  card.append(head, finish, pace, dayTimeline(doc, day, labels, start, sinceMidnight ? 'since midnight' : '6 h'));
   if (!day.up_next.length) return card;
   const list = doc.createElement('ul');
   list.className = 'release-day-next';
@@ -766,7 +795,23 @@ export function releaseChart(source, doc, offset = null) {
     wrapper.textContent = 'This Dev release chart has invalid data.';
     return wrapper;
   }
-  if (data.version === 6 && data.day.time_zone) wrapper.append(dayCard(doc, data.day));
+  const range = data.range;
+  if (range) {
+    wrapper.classList.add('release-chart-calendar-day');
+    const summary = doc.createElement('span');
+    summary.className = 'release-chart-range muted';
+    const date = new Intl.DateTimeFormat('en-US', {
+      weekday: 'long', month: 'long', day: 'numeric', timeZone: range.time_zone,
+    }).format(range.start_ms);
+    const count = data.releases.length;
+    summary.textContent = `${date} · ${count} ${count === 1 ? 'release' : 'releases'}`;
+    wrapper.append(summary);
+  }
+  if (data.version === 6 && data.day.time_zone &&
+      (!range || (data.day.at_ms >= range.start_ms && data.day.at_ms < range.end_ms))) {
+    wrapper.append(dayCard(doc, data.day, range));
+  }
+  if (range && !data.releases.length) return wrapper;
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
   const projectionMarker = data.version === 5 ? PROJECTED_PASSAGES.exec(source) : null;
@@ -806,7 +851,7 @@ export function releaseChart(source, doc, offset = null) {
     const heading = doc.createElement('figcaption');
     heading.textContent = title;
     const audit = rolling ? null : rounds;
-    if (audit) heading.append(auditCaption(doc, audit));
+    if (audit) heading.append(auditCaption(doc, audit, Boolean(range)));
     const chart = plot(doc, rows, labels, title, field, cap, rolling, audit, forecast);
     const plotBox = plotFrame(doc, chart, cap);
     frames.push(plotBox);
