@@ -477,6 +477,32 @@ PYTHON_TIMING_ROW = re.compile(r'([0-9]+\.[0-9]{3})s (' + PYTHON_IDENTITY + r')'
 PYTHON_READ_DIAGNOSTIC = re.compile(
     r'757 (?:read-cost VM instructions: before=\d+ after=\d+; \d+ unrelated items \+ \d+ releases'
     r'|real publication:\d+ prior messages,\d+ readers,source projections=\d+,SQL VM instructions=\d+)')
+PYTHON_DEPLOY_DIAGNOSTICS = {
+    '00-plan': {'commit', 'dry_run', 'live'},
+    '01-live': {'server', 'supervisor', 'runner'},
+    '02-checkout': {'head', 'target', 'tracked_changes', 'fast_forward'},
+    '02-speed': {'live', 'candidate'},
+    '02-checks': {'outcome', 'live', 'candidate_release'},
+    '02-worse': {'told'},
+    '02-run': {'run', 'exit', 'stdout', 'stderr', 'held'},
+    '03-stage': {'entered', 'piece', 'why'},
+}
+# The deploy reporter shows the first 400 characters of its JSON record.
+DEPLOY_DIAGNOSTIC_CLIP = 400
+PYTHON_CLIPPED_DEPLOY_DIAGNOSTICS = {
+    '00-plan': re.compile(r'^\{"commit": "[0-9a-f]{40}", "dry_run": (?:true|false), "live": "'),
+    '02-speed': re.compile(r'^\{"live": "[0-9a-f]{40}", "candidate": "[0-9a-f]{40}", '),
+    '02-checks': re.compile(r'^\{"outcome": "[a-zA-Z0-9_-]+", "live": \{"run_id": "'),
+}
+PYTHON_CLEANUP_FIXTURE_PATH = (
+    r'(?:/(?:private/)?var/folders/[a-z0-9_]+/[a-z0-9_]+/T|/(?:private/)?tmp)'
+    r'/tmp[a-z0-9_]+/seat/(?:landing-evidence/compare-[0-9-]+|(?:copy|evidence)-[0-9]+|reusable'
+    r'|land/[0-9-]+-land/(?:attempts|realdata))')
+PYTHON_CLEANUP_DIAGNOSTIC = re.compile(
+    r'(?:removed (?:worktree|evidence) ' + PYTHON_CLEANUP_FIXTURE_PATH
+    + r'|retained worktree for the seat to inspect ' + PYTHON_CLEANUP_FIXTURE_PATH
+    + r'|retained evidence ' + PYTHON_CLEANUP_FIXTURE_PATH
+    + r': (?:interrupted removal|The archive contents do not match the recorded and remaining source evidence))')
 # unittest discovers imported TestCase classes as well as their definitions.
 # A repeated identity must be assigned through both of these source files.
 PYTHON_IMPORTED_CASES = {
@@ -595,6 +621,23 @@ def unit_records(text, node=False):
     return rows
 
 
+def python_deploy_diagnostic(line):
+    label, _, payload = line.partition(' ')
+    required = PYTHON_DEPLOY_DIAGNOSTICS.get(label)
+    if required is None:
+        return False
+    try:
+        record = json.loads(payload)
+    except json.JSONDecodeError as error:
+        clipped = PYTHON_CLIPPED_DEPLOY_DIAGNOSTICS.get(label)
+        return (clipped is not None and len(payload) == DEPLOY_DIAGNOSTIC_CLIP
+                and bool(clipped.match(payload))
+                and (error.pos == len(payload) or error.msg == 'Unterminated string starting at'))
+    except RecursionError:
+        return False
+    return isinstance(record, dict) and required <= record.keys() and 'unit_shards' not in record
+
+
 def python_unit_tail(tail, tests, shard, allow_timing):
     """Verify the producer footer and complete, recognized buffered diagnostics."""
     lines = tail.splitlines()
@@ -612,6 +655,9 @@ def python_unit_tail(tail, tests, shard, allow_timing):
         if wall and timing_row and receipt is None:
             rows.append(timing_row.groups())
         elif allow_timing and PYTHON_READ_DIAGNOSTIC.fullmatch(line):
+            pass
+        elif wall and receipt is None and (python_deploy_diagnostic(line)
+                                           or PYTHON_CLEANUP_DIAGNOSTIC.fullmatch(line)):
             pass
         else:
             prefix = 'UNREAD1294_DIAGNOSTIC '

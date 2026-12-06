@@ -162,6 +162,30 @@ class HostedPythonLogCase(unittest.TestCase):
                 self.results(broken, shard=shard)
 
 
+    def test_timed_footer_accepts_deploy_diagnostics_without_counting_them(self):
+        case = 'test_one (fixture.Test)'
+        shard = {'index': 1, 'total': 4, 'files': ['tests/test_fixture.py']}
+        receipt = {'unit_shards': 1, 'tests': 1, 'python_shard': shard,
+                   'timing': {'wall_seconds': 0.021, 'slowest_tests': [{'test': case, 'seconds': 0.01}]}}
+        start = (f'{case} ... ok\nRan 1 test in 0.01s\nOK\nWall time: 0.021s\n'
+                 f'Slowest 25 tests:\n0.010s {case}\n')
+        stage = '03-stage ' + json.dumps({'entered': None, 'piece': {}, 'why': 'fixture'})
+        plan = '00-plan ' + json.dumps({'commit': 'a' * 40, 'dry_run': False, 'live': 'x' * 500})[:400]
+        cleanup = 'removed worktree /private/tmp/tmpabc123/seat/copy-32'
+        tail = '\n'.join((stage, plan, cleanup, ''))
+        log = start + tail + json.dumps(receipt) + '\n'
+        self.assertTrue(self.results(log, shard=shard)[0]['passed'])
+        for malformed in (stage.replace('03-stage', '99-unknown'), '03-stage 0',
+                          '03-stage {"entered":null', plan[:-1], '03-stage ' + json.dumps(receipt),
+                          cleanup.replace('/seat/copy-32', '/seat/data.sqlite3')):
+            with self.subTest(record=malformed[:80]), self.assertRaises(C.Refused):
+                self.results(start + malformed + '\n' + json.dumps(receipt), shard=shard)
+        with self.assertRaises(C.Refused):
+            self.results(start + tail, shard=shard)
+        with self.assertRaises(C.Refused):
+            self.results(f'{case} ... ok\nRan 1 test in 0.01s\nOK\n' + tail)
+
+
 class NonbrowserVerdictCase(unittest.TestCase):
     git = S.StepControlsCase.git
     collect = S.StepControlsCase.collect
