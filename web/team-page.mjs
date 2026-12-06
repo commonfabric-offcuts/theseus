@@ -91,6 +91,91 @@ export function teamFilterRows(rows, filter) {
   return rows.filter(row => !row.retired && (filter === 'everyone' || row.kind === filter));
 }
 
+export function followTeamCommits({ load, live, doc = document, now = () => performance.now(), timers = globalThis,
+  onError = () => {} }) {
+  const interval = 5000;
+  let lastStart = -Infinity, timer = null, queued = null, reading = false, failed = false, disposed = false;
+  const visible = () => !disposed && doc.visibilityState === 'visible';
+
+  function schedule() {
+    if (!queued || reading || timer !== null || !visible()) return;
+    const remaining = queued.immediate ? 0 : lastStart + interval - now();
+    if (remaining <= 0) {
+      void read();
+      return;
+    }
+    timer = timers.setTimeout(() => {
+      timer = null;
+      schedule();
+    }, remaining);
+  }
+
+  async function read() {
+    const request = queued;
+    queued = null;
+    reading = true;
+    lastStart = now();
+    try {
+      failed = (await load()) === false;
+      request.resolve(!failed);
+    } catch (error) {
+      failed = true;
+      request.reject(error);
+    } finally {
+      reading = false;
+      schedule();
+    }
+  }
+
+  function requestRefresh(immediate = false) {
+    if (!visible()) return Promise.resolve(false);
+    if (!queued) {
+      const request = { immediate };
+      request.promise = new Promise((resolve, reject) => {
+        request.resolve = resolve;
+        request.reject = reject;
+      });
+      queued = request;
+    } else if (immediate) {
+      queued.immediate = true;
+      clearScheduled();
+    }
+    const { promise } = queued;
+    schedule();
+    return promise;
+  }
+
+  function clearScheduled() {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
+  }
+
+  function cancelQueued() {
+    clearScheduled();
+    queued?.resolve(false);
+    queued = null;
+  }
+
+  // Team can change on commits outside the live feed's content and reading versions.
+  const stop = live?.listen(event => {
+    const changed = event.kind === 'commit' && !(event.initial && event.seq === live.initialSeq);
+    if (changed || (failed && event.state === 'live' && !event.initial)) {
+      void requestRefresh().catch(onError);
+    }
+  });
+  const visibilityChanged = () => {
+    if (visible()) void requestRefresh().catch(onError);
+    else cancelQueued();
+  };
+  doc.addEventListener('visibilitychange', visibilityChanged);
+  return { refresh: () => requestRefresh(), afterAction: () => requestRefresh(true), dispose() {
+    disposed = true;
+    stop?.();
+    doc.removeEventListener('visibilitychange', visibilityChanged);
+    cancelQueued();
+  } };
+}
+
 const el = (doc, tag, cls, words) => {
   const element = doc.createElement(tag);
   if (cls) element.className = cls;
@@ -168,7 +253,7 @@ export class TeamPage {
     backHost.append(this.back);
     const controls = el(doc, 'div', 'team-management-controls');
     controls.append(this.summary);
-    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload: () => this.load(), current});
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current});
     host.append(controls, this.filterBar, this.note, this.grid, this.moreRetired);
     this.additions = new TeamAdditions({ host, workspace, read, reload, add, current, color,
       focusMember: id => this.buttons.get(id)?.get('more') });
