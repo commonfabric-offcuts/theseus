@@ -7,7 +7,8 @@ import { fixtureControl } from './fixture_control.mjs';
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const [evidence, phase] = process.argv.slice(2);
 const baseline = phase === 'before';
-const checkSaveFit = phase === 'recipient-fit';
+const tightRow = phase === 'recipient-fit-edge';
+const checkSaveFit = phase === 'recipient-fit' || tightRow;
 const actorName = 'Research and Editorial Coordination Assistant';
 const body = 'Can you review the next edition of the field guide?';
 const draft = 'I’ll review the next edition and send notes.';
@@ -43,8 +44,23 @@ try {
       if (checkSaveFit) {
         assert.equal(await page.locator('html').getAttribute('data-look'), colorScheme === 'light' ? 'paper' : null);
       }
+      if (tightRow && !touch) {
+        const reader = page.locator('#reader');
+        if (await reader.getAttribute('data-layout') !== 'wide') {
+          await page.locator('#reader-menu').click();
+          await page.getByRole('menuitem', { name: 'Wide layout' }).click();
+        }
+        await page.addStyleTag({ content: 'dialog#reader[open] { width: 760px; }' });
+        const divider = page.locator('#reader-divider');
+        for (let count = 0; count < 7 && await divider.getAttribute('aria-valuenow') !== '20'; count++) {
+          await divider.press('Shift+ArrowRight');
+        }
+        assert.equal(await divider.getAttribute('aria-valuenow'), '20');
+      }
       const field = page.locator('#writing-body');
-      if (touch) await field.tap(); else await field.click();
+      if (touch) await field.tap();
+      else if (tightRow) await field.focus();
+      else await field.click();
       await page.keyboard.insertText(draft);
       assert.equal(await field.inputValue(), draft);
       await page.locator('#reader-composer[data-compose=writing]').waitFor();
@@ -54,18 +70,24 @@ try {
           await pending.waitFor();
           await page.waitForFunction(() => document.querySelector('#save-state')?.getAnimations()
             .every(animation => animation.effect.getTiming().iterations === Infinity || animation.playState === 'finished'));
+          if (tightRow && touch) {
+            await page.locator('#review-versions').evaluate(el => { el.hidden = false; });
+          }
           const save = await pending.evaluate(el => {
             const style = getComputedStyle(el);
             const bounds = el.getBoundingClientRect();
             const row = el.closest('.compose-head').getBoundingClientRect();
+            const composer = el.closest('.composer').getBoundingClientRect();
             return { display: style.display, overflow: style.textOverflow, text: el.textContent,
-              clipped: el.scrollWidth > el.clientWidth, fitsRow: bounds.right <= row.right + 1 };
+              clipped: el.scrollWidth > el.clientWidth, fitsRow: bounds.right <= Math.min(row.right, composer.right) + 1,
+              textWidth: el.clientWidth - parseFloat(style.paddingInlineStart) };
           });
           await page.locator('#reader-composer').screenshot({ path: join(evidence, width + '-' + colorScheme + '-pending.png') });
           observations.push({ viewport: width, colorScheme, save });
           assert.equal(save.display, 'block', 'A plain text box paints the ellipsis on device-save text');
           assert.equal(save.overflow, 'ellipsis');
           assert.ok(save.fitsRow, 'The save status stays inside the recipient row');
+          assert.ok(save.textWidth >= 10, 'The save status has room to paint an ellipsis');
         } finally {
           releaseSave();
         }
@@ -88,6 +110,8 @@ try {
         return {
           hintVisible: Boolean(hint.getClientRects().length),
           suffixFits: range.getBoundingClientRect().right <= edge.right,
+          suffixEllipsis: Boolean(suffix && getComputedStyle(suffix).textOverflow === 'ellipsis' &&
+            getComputedStyle(suffix).overflowX === 'hidden' && suffix.getBoundingClientRect().right <= edge.right),
           width: edge.width, height: edge.height,
           nameEllipsis: Boolean(name && getComputedStyle(name).textOverflow === 'ellipsis' && name.scrollWidth > name.clientWidth),
           label: el.textContent,
@@ -106,7 +130,9 @@ try {
         await page.locator('#who-panel').waitFor();
         assert.match(await page.locator('#who-sentence').textContent(), new RegExp(actorName));
       }
-      if (checkSaveFit) {
+      if (tightRow && !touch) {
+        assert.ok(measured.suffixFits || measured.suffixEllipsis, 'The audience fits or ellipsizes in the narrow Wide split');
+      } else if (checkSaveFit) {
         assert.ok(measured.suffixFits, 'The complete audience fits in the chip at both widths');
         assert.ok(measured.nameEllipsis, 'Only the long recipient name is ellipsized at both widths');
       }

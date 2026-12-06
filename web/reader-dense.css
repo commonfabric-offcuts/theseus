@@ -85,20 +85,20 @@ dialog#reader[open]:not([data-card-reply]){
     &>.compose-head>.who-chip::before{content:"";order:2;flex:none;width:.4rem;height:.4rem;margin-top:-.15rem;border:solid var(--sheet-quiet);border-width:0 1.4px 1.4px 0;transform:rotate(45deg)}
     &>.compose-head>.who-chip:not(:has(>.who-chip-label)){display:block;padding-inline-end:1.2rem}
     &>.compose-head>.who-chip:not(:has(>.who-chip-label))::before{position:absolute;inset-inline-end:.5rem;top:50%}
-    & .who-chip-label{display:flex;min-width:0}
-    & .who-chip-label>span{white-space:pre}
-    & :is(.who-chip-action,.who-chip-name){min-width:0;overflow:hidden;text-overflow:ellipsis}
-    & .who-chip-label:has(.who-chip-name:not(:empty)) .who-chip-action,
-    & .who-chip-audience{flex:none}
+    & .who-chip-label{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
+    & .who-chip-label:has(.who-chip-name:not(:empty)){grid-template-columns:minmax(0,max-content) minmax(0,1fr) minmax(0,max-content)}
+    & .who-chip-label>span{min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+    & .who-chip-label>span:empty{display:none}
     & .who-chip-audience:not(:empty){margin-inline-start:.3em}
     &>.compose-head>.who-chip:hover,&>.compose-head>.who-chip[aria-expanded=true]{background:var(--soft)}
     &>.compose-head>.who-chip.whispering{border-style:dashed;border-color:var(--whisper-line)}
     &>.compose-head{flex-wrap:nowrap}
+    &>.compose-head:has(>.review-chips button:not([hidden])){flex-wrap:wrap}
     &>.compose-head>:is(.who-chip,.note-chip){order:1}
     &>.compose-head>.to-note{order:2}
     &>.compose-head>.save-status{order:9}
     &>.compose-head>.to-note{flex:0 1 auto;min-width:0;margin:0;padding:0;font-size:.72rem;color:var(--sheet-quiet);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    &>.compose-head>.save-status{margin-left:auto;display:flex;align-items:center;gap:.35rem;min-width:0}
+    &>.compose-head>.save-status{margin-left:auto;display:flex;align-items:center;gap:.35rem;min-width:1.65rem}
     &>.compose-head>.save-status>span{position:relative;display:block;padding-inline-start:.8rem;font-size:.7rem;color:var(--sheet-quiet)}
     &>.compose-head>.save-status>span::before{position:absolute;inset-inline-start:0;top:.35em;width:.45rem;height:.45rem;margin:0}
     &>.compose-head>.save-status>:is([data-save=saved],[data-save=saving]){max-width:.8rem}
@@ -140,7 +140,15 @@ dialog#reader[open]:not([data-card-reply]){
 /* The wide layout's writing column is its own card already; the reply card fills it. */
 /* Its card sits inside the column with a margin all round, so it is that much shorter than the column; the Send button
    no longer meets the Reader's edge. */
-dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer{box-sizing:border-box;height:calc(100% - 1.3rem);margin:.6rem .7rem .7rem .3rem}
+dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer{
+  box-sizing:border-box;height:calc(100% - 1.3rem);margin:.6rem .7rem .7rem .3rem;container:reader-reply/inline-size;
+  &>.compose-head{max-inline-size:100cqi}
+  @container reader-reply (max-width:12rem){
+    &>.compose-head{flex-wrap:wrap}
+    &>.compose-head:has(>.who-chip:not([hidden]))>.to-note{display:none}
+    &>.compose-head>.save-status{flex-basis:100%;justify-content:flex-start}
+  }
+}
 dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer textarea{padding:.3rem .1rem;border-radius:0;background:transparent}
 }
 
