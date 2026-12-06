@@ -522,6 +522,7 @@ export class Shell {
   }
   pausePeopleMoves() {
     this.peopleMoveEpoch++;
+    this.confirming?.abort();
     this.dropOpening();
     const owed = this.owed;
     this.owed = null;
@@ -536,12 +537,14 @@ export class Shell {
   // place, false when the caller loads the destination as before. Asked
   // before the run is up, the move waits for it. still: the guard's last look
   // (TopicNavigation.openTarget), asked again where the move is made (decide).
-  go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0) {
+  go(target, still = () => true, title, started = globalThis.performance?.now() ?? 0, confirmation = undefined) {
     const from = this.route(), popped = this.popping;
     this.popping = null;
     if (this.peopleFenced) return true;
-    if (!this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
-    if (this.checkingBuild || this.restoringHistory || this.deferredNavigation || !this.handles) { this.owe({ go: target, still, title, started }); return true; }
+    if ((confirmation && !this.build) || !this.installed || !this.page || !movesInPlace(from, target) || (this.moving && !this.checkingBuild)) return false;
+    if (this.checkingBuild || this.restoringHistory || this.deferredNavigation || !this.handles) {
+      this.owe({ go: target, still, title, started, confirmation }); return true;
+    }
     // Return on a row (the keys, in a rail) keeps the keys there, and so does
     // a click or a tap on a row of the outline, which selected it as the keys
     // would. A press on a row of the right rail, a link in the page, a tap in
@@ -551,7 +554,9 @@ export class Shell {
     const began = popped ? null : this.by === 'keys' ? at : this.pressed;
     for (const listener of this.listeners) listener.leaving?.(began);
     const timing = this.win?.performance && ['topic', 'conversation'].includes(target.kind) ? new TopicOpeningTiming('switch', { started }) : null;
-    const way = { target, popped, still, title, timing, landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page', writing: !popped && this.writeTo === routeKey(target) };
+    const way = { target, popped, still, title, timing, confirmation,
+      landing: !popped && ((this.by === 'keys' && inRails(at)) || this.keptByPress(at)) ? 'keys' : 'page',
+      writing: !popped && this.writeTo === routeKey(target) };
     // The rail lets the focus go now (its tree no longer holds it), so a key
     // meanwhile rings nothing there, and the phone's drawer, closing, hands it to no button.
     if (way.landing === 'page' && inRails(at)) at.blur();
@@ -574,17 +579,33 @@ export class Shell {
   async checkMove(way) {
     const epoch = this.peopleMoveEpoch;
     this.checkingBuild = true;
-    this.prepareOpening(way);
-    const build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
+    const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch && !this.owed;
+    const confirm = way.confirmation?.check;
+    const confirmation = this.confirming = confirm ? new AbortController() : null;
+    let build, admitted, refused;
+    try {
+      // The opening can hand over messages. Start only after all existing
+      // departure guards have cleared, including a Notebook's unload guard.
+      admitted = !confirm || this.mayLeave(way);
+      if (admitted) {
+        const snapshot = this.prepareOpening(way);
+        build = await this.waitForBuild(() => { this.dropOpening(); this.reconnectingTo(this.owed ?? way); }, way.timing);
+        if (confirm && current()) {
+          admitted = await confirm(this.opening ? snapshot : undefined, current, confirmation.signal);
+        }
+      }
+    } catch (error) {
+      refused = error;
+    }
+    this.confirming = null;
     this.checkingBuild = false;
-    if (this.peopleFenced || epoch !== this.peopleMoveEpoch) { this.stay(way); return; }
     // The latest choice takes its own guard before any module or document
     // load. A newer history entry already owns the address.
-    if (this.owed) {
-      this.stay({ ready: way.ready });
-      return;
-    }
-    this.decide(way, build);
+    if (this.owed) this.stay({ ready: way.ready });
+    else if (!current() || !admitted || refused) {
+      this.stay(way);
+      if (refused && current()) this.page?.refused?.(refused);
+    } else this.decide(way, build);
   }
   prepareOpening(way) {
     const topicId = openingTopic(way.target), previous = this.handles?.bootstrap;
@@ -593,11 +614,13 @@ export class Shell {
     const api = new Api(token), cancel = new AbortController();
     api.openingTiming = way.timing;
     const options = { signal: cancel.signal };
+    const bootstrap = api.bootstrap(options).catch(() => null);
+    const snapshot = readTopicOpening(api, previous, topicId, options);
     this.opening = {
       route: routeKey(way.target), token, cancel, binding: bindingOf(previous), claimed: false,
-      bootstrap: api.bootstrap(options).catch(() => null),
-      snapshot: readTopicOpening(api, previous, topicId, options).catch(() => null),
+      bootstrap, snapshot: snapshot.catch(() => null),
     };
+    return snapshot;
   }
   dropOpening() {
     this.opening?.cancel.abort();
@@ -676,15 +699,20 @@ export class Shell {
     if (this.peopleFenced) { this.stay(way); return; }
     let why = null;
     try {
-      if (!way.still()) { this.stay(way); return; }
-      // Notebook writing also registers here, including on outcome/root pages
-      // without an editor registry. An in-place move must respect its unload guard.
-      if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+      if (!this.mayLeave(way)) { this.stay(way); return; }
     } catch (error) { why = error; }
+    if (!why) way.confirmation?.depart?.();
     if (build !== null && build !== this.build) { this.updated(way, why, build); return; }
     if (!why) { this.proceed(way, build !== null); return; }
     this.stay(way);
     this.page?.refused?.(why);
+  }
+  mayLeave(way) {
+    if (!way.still()) return false;
+    // Notebook writing also registers here, including on outcome/root pages
+    // without an editor registry. An in-place move must respect its unload guard.
+    if (this.guards.some(holds => holds())) throw Error('Keep this page open until your writing and selected images are safely saved, then choose the page again.');
+    return true;
   }
   // The move in place, on this document's own build.
   proceed({ target, popped, landing, writing, timing }, cached) {
@@ -759,6 +787,7 @@ export class Shell {
   cameBack() { if (!this.leaving) return; this.leaving = false; this.reads.stay(); }
   // The newest ask while no run is up stands for every one before it.
   owe(ask) {
+    this.confirming?.abort();
     this.dropOpening();
     this.owed?.resolve?.(false);
     this.owed = ask;
@@ -778,7 +807,7 @@ export class Shell {
   // The run is up: what was asked meanwhile is done now, through its guard.
   async settle(owed) {
     if (this.peopleFenced) { owed.resolve?.(false); return; }
-    if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started); return; }
+    if (owed.go) { this.go(owed.go, owed.still, owed.title, owed.started, owed.confirmation); return; }
     if (owed.open) { owed.resolve(await this.page.open(owed.open, owed.title)); return; }
     // A back or forward: the address may have moved on from the run's place.
     const to = this.route();

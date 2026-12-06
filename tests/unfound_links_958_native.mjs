@@ -28,7 +28,8 @@ try {
   const facts=await control({method:'ready'});origin=facts.origin;
   const sourceTopic='t-958-source',note='n-958-note',goodPage='n-958-good';
   const placeholder='[words](?topic=Name&page=n-…)';
-  const markdown=placeholder+'\n\n[Unknown name](?topic=NoSuch958)\n\n[Good page](?topic=landing&page='+goodPage+')';
+  const missingId='n-'+ 'b'.repeat(32),missingTopic='t-'+ 'a'.repeat(32);
+  const markdown=placeholder+'\n\n[Unknown name](?topic=NoSuch958)\n\n[Good page](?topic=landing&page='+goodPage+')\n\n[Missing topic id](?topic='+missingTopic+')';
   await control({method:'topic_state',operation_id:'958-landing',topic_id:'t1',args:{title:'Landing'}});
   await control({method:'navigation_topics',topics:[{id:sourceTopic,title:'Link source'}]});
   await control({method:'agent_page',operation_id:'958-good',item_id:goodPage,topic_id:'t1',title:'Good page',body:'# Good page\n\nActual958 destination.'});
@@ -40,7 +41,6 @@ try {
   await control({method:'stack_act',kind:'stack.name',operation_id:'958-name',sender:facts.actor,message_id:root,args:{name:'Written links'}});
   await control({method:'pipeline',kind:'pipeline.configure',operation_id:'958-pipeline',target:{workspace_id:'w1'},args:{enabled:true}});
   const number=(await control({method:'pipeline',kind:'pipeline.item_add',operation_id:'958-record',target:{workspace_id:'w1'},args:{title:'Written record',description:markdown,section:'now',size:'small',sources:[{note:'Isolated958 fixture'}]}})).result.number;
-  const missingId='n-'+ 'b'.repeat(32),missingTopic='t-'+ 'a'.repeat(32);
   const variants=[
     ['Missing topic id','?topic='+missingTopic],
     ['Missing canonical page','?topic='+missingTopic+'&page='+missingId],
@@ -99,10 +99,15 @@ try {
       await press(host.getByRole('link',{name:'Unknown name',exact:true}),!['cards','sheet'].includes(surface.name));
       const unknown=page.locator(surface.notice).getByText('No topic is named NoSuch958. Choose the topic from Outcomes.',{exact:true});await unknown.waitFor();assert.equal(await unknown.isVisible(),true);assert.equal(page.url(),originalUrl);
       await page.screenshot({path:`${evidence}/${key}-refused.png`});
+      if(surface.name==='item') {
+        await press(host.getByRole('link',{name:'Missing topic id',exact:true}));
+        const missing=page.locator(surface.notice).getByText('This topic could not be found or is not available to you. Stayed here.',{exact:true});
+        await missing.waitFor();assert.equal(await missing.isVisible(),true);assert.equal(page.url(),originalUrl);
+      }
       await press(host.getByRole('link',{name:'Good page',exact:true}));
       await page.waitForFunction(()=>[...document.querySelectorAll('dialog.notebook-sheet-dialog[open]')].some(el=>el.textContent.includes('Actual958 destination.')));
       assert.equal(await page.locator('#topic-title').textContent(),'Landing');
-      results.push({width,look,surface:surface.name,pass:true,checks:['missing stays','visible refusal','unknown name stays','good named page opens',...(writing!==null?['exact writing retained']:[])]});
+      results.push({width,look,surface:surface.name,pass:true,checks:['missing stays','visible refusal','unknown name stays','good named page opens',...(surface.name==='item'?['missing canonical topic stays']:[]),...(writing!==null?['exact writing retained']:[])]});
     }
     if(filter.test(`${width}-${look}-variants`)) for(const v of messages) {
       await openPage('/?topic='+sourceTopic);const before=page.url();

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Api } from '../web/api.mjs';
+import { TopicOpeningTiming } from '../web/action-timing.mjs';
+import { Shell } from '../web/in-place-navigation.mjs';
 import { confirmTopicOpening, openingTopic, readTopicOpening } from '../web/topic-opening.mjs';
 
 const id = 't-' + 'a'.repeat(32);
@@ -63,4 +66,75 @@ test('a missing or oversized opening falls back and a scope refusal stays refuse
     if (code === 'FORBIDDEN') await assert.rejects(pending, error => error.details.error.code === code);
     else assert.equal(await pending, null);
   }
+});
+
+test('449 the timed opening waits for the guard and shares the snapshot with the next page', async t => {
+  const route = { kind: 'topic', id };
+  const build = 'opening-build';
+  const doc = { body: { dataset: { ready: 'true' } } };
+  const win = { location: { href: 'https://fixture/' }, performance };
+  let releaseBuild;
+  const served = () => new Promise(resolve => { releaseBuild = resolve; });
+  const shell = new Shell({ doc, win, build, served });
+  const answer = fixture();
+  const reads = [];
+  const reached = [];
+  const refusals = [];
+  shell.page = { refused: why => refusals.push(why.message) };
+  shell.handles = { bootstrap: { ...bootstrap, build }, api: { token: 'opening-reader' } };
+  shell.proceed = way => reached.push(way.target);
+  t.mock.method(Api.prototype, 'bootstrap', async function () {
+    reads.push('bootstrap');
+    return { ...bootstrap, build };
+  });
+  t.mock.method(Api.prototype, 'view', async function (name) {
+    assert.ok(this.openingTiming);
+    reads.push(name);
+    return answer;
+  });
+  let holdWriting = true;
+  shell.guards.push(() => holdWriting);
+  let confirmed;
+  const way = { target: route, still: () => true, ready: 'true', timing: new TopicOpeningTiming('switch'),
+    confirmation: { async check(snapshot) { confirmed = await snapshot; return Boolean(confirmed); } } };
+  await shell.checkMove(way);
+  assert.deepEqual(reads, []);
+  assert.equal(refusals.length, 1);
+  assert.deepEqual(reached, []);
+  holdWriting = false;
+  const move = shell.checkMove(way);
+  assert.deepEqual(reads, ['bootstrap', 'topic_opening']);
+  releaseBuild(build);
+  await move;
+  assert.deepEqual(reached, [route]);
+  assert.equal(confirmed.feed, answer.feed);
+  assert.equal(await shell.opening.snapshot, confirmed);
+  assert.deepEqual(reads, ['bootstrap', 'topic_opening']);
+  shell.dropOpening();
+});
+
+test('449 a newer destination aborts a held scoped confirmation', async () => {
+  const route = { kind: 'topic', id };
+  const doc = { body: { dataset: { ready: 'true' } } };
+  const shell = new Shell({ doc, win: null, build: 'current', served: async () => 'current' });
+  const events = [];
+  shell.proceed = () => events.push('proceeded');
+  shell.settleOwed = () => events.push('settled next');
+  let started;
+  const checking = new Promise(resolve => { started = resolve; });
+  const move = shell.checkMove({ target: route, still: () => true, ready: 'true',
+    confirmation: { async check(snapshot, current, signal) {
+      assert.equal(snapshot, undefined);
+      assert.equal(current(), true);
+      const fallback = new Promise(resolve => {
+        signal.addEventListener('abort', () => { events.push('aborted'); resolve(null); }, { once: true });
+      });
+      started();
+      return fallback;
+    } } });
+  await checking;
+  shell.owe({ open: { kind: 'root' } });
+  await move;
+  assert.deepEqual(events, ['aborted', 'settled next']);
+  assert.equal(shell.checkingBuild, false);
 });
