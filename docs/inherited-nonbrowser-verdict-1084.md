@@ -17,8 +17,12 @@ code. Unit evidence must have exact terminal totals, one outcome per executed
 check, no ambiguous failing identities or missing/skipped/todo/cancelled checks, summary/log/exit
 agreement, and the existing source/partition/profile/run fences. A unique
 validated unittest summary may be followed by complete JSON object/list
-diagnostics from buffered stdout. Truncated JSON, scalars and unstructured
-exception/fatal tails refuse; this is a narrow buffered-output default. A failing
+diagnostics from buffered stdout. A timed shard also recognizes the named deploy
+records and cleanup fixture paths before its timing receipt. The deploy reporter's
+400-character preview is accepted only for the recognized clipped record shapes.
+These diagnostics contribute no outcomes or counts, and the timing receipt still
+binds its exact partition. Unknown lines, scalars, incomplete diagnostics and
+exception or fatal tails refuse. A failing
 Python or Node identity becomes a nonbrowser failure record, distinct from a
 browser fingerprint. Parent names remain part of a nested Node identity. The actual retained4921-case
 Node log repeats one passing display name twice. Passing duplicates supply no
