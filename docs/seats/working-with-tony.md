@@ -22,6 +22,17 @@ each choice an `--option` and supply a `--default`. For permission, use
 `--go-ahead` with its built-in buttons. Keep a private request in its existing private
 channel. Report what changed and what the requester can verify there.
 
+Put the question first in an Ask and keep any hands-on instruction to one
+step per message. Answer in the dossier Tony is reading. Keep status on its
+cover and attach the spec to the handoff. Keep review notes on the item's
+Notebook page and record the exact verdict in the Review stack.
+
+Use your bound access to read the source. Retain the source identifier and
+exact refusal, and seek resolution through the board's authorized route.
+A peer's access gives you no authority to retrieve or relay refused content.
+When an edge case leaves partial work, correct it in place or fix it forward
+from the verified state and record the result.
+
 If a decision genuinely needs Tony, use the authorized private escalation
 route separately. Carry only the details Tony needs to decide. Keep the
 requester's reply and any private exchange with Tony in their own threads.

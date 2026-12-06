@@ -109,6 +109,12 @@ cell for one revision, then keep just the new value.
   the previous item waits on Review, Designer, an owner decision or landing.
   Bring Tony in when the decision is his, such as changing the authorized work
   or its order or accepting a measured regression.
+- When Next is empty, join Triage in measuring slow paths and rank findings
+  by milliseconds lost. Start with reads on the opening path. Use the
+  authoritative opening response for all data required by the first card
+  and reply box. Defer every additional read until both are ready.
+- Put review notes on the item's Notebook page and keep the exact verdict in
+  the Review stack. Attach the spec to the handoff.
 
 ## GitHub Checks
 
