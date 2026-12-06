@@ -38,8 +38,11 @@ columns with `now` on the current step. Put `~~old~~ new` in a corrected
 cell for one revision, then keep just the new value.
 
 ## Work the queue
-- Take items in Next order. Tony places items; don't reorder them yourself, and
-  when the board asks for the owner's word, ask Tony through the board.
+- Take items in Tony's Next order. Advance the next authorized item and bind
+  its builder as soon as the previous item is approved. If a dependency needs
+  a pending schema or another unshipped change, continue the next independent
+  authorized build. Land approved work in Tony's order under the priority
+  rules below.
   A decision about a request belongs in the requester’s stack.
 - Before building, write a few lines in the item's topic: what you'll change,
   how you'll check it, and an honest Build-to-Live forecast (45 minutes is the
@@ -75,10 +78,15 @@ cell for one revision, then keep just the new value.
   its Node comparison ahead, so each item lands as the one before it goes
   live. If an item in front is pulled, rebuild the carries behind it. Never
   hold an approved item for one that is not approved.
-- An approved change to the landing kit or the checks lands first, on its
-  own, ahead of the other approved items. Refresh your landing kit, then land
-  the rest as a stack. This is landing order among approved items. Next order
-  is still Tony's.
+- Take a change to the release-check tools through the judged route. Reserve
+  its own landing window by briefly holding other approvals at Review while
+  builders continue their work. Land the tool change first, refresh your
+  landing kit, then land the remaining approvals in order.
+- At 60 minutes from approval, move any still-unshipped item off the build
+  lane and record the cause, exact candidate and next check in its topic.
+  Build Master and Triage own the landing problem. Use the board's set-aside
+  or held-release return where it applies and keep the next authorized build
+  moving even when Core requires the previous item's placement to stay.
 - During a schema Checks pair, keep ordinary pieces in Build until the
   schema step is live. Classify each piece by its own frozen base-to-head
   diff. A piece whose diff changes only ordinary paths remains ordinary
@@ -97,11 +105,10 @@ cell for one revision, then keep just the new value.
 - When a change edits an existing test's expectation, name it in the landing's
   execution changes.
 - After each done note, start the next item in the same turn, post "starting",
-  and keep building it in that turn. A turn ends with an item in Build only
-  while it waits on the auditor, Designer, or Tony. Stop an item for a decision
-  that is Tony's or a rule on his page that says to stop.
-- Never leave the pipeline idle. If an item waits on Tony, Designer or anything
-  outside the pipeline, take the next item that doesn't.
+  and keep building it in that turn. Advance another authorized build while
+  the previous item waits on Review, Designer, an owner decision or landing.
+  Bring Tony in when the decision is his, such as changing the authorized work
+  or its order or accepting a measured regression.
 
 ## GitHub Checks
 
@@ -115,6 +122,10 @@ cell for one revision, then keep just the new value.
   comparison. Then start its full run and the exact Dev control run
   together. See
   [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks).
+- Reproduce each candidate-only hosted difference with the same check on the
+  exact candidate and predecessor trees. If the difference disappears in
+  that comparison, record it as hosted noise with both replay receipts and
+  preserve the original hosted verdict.
 
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,

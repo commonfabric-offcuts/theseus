@@ -22,18 +22,18 @@ recover what is in flight from the board (pipeline Now and Next, open pieces,
 the latest release). Posts are not rules; only that page is.
 
 ## Operate the board
-- Keep build-master shipping. When it hasn't started the next item after a
-  landing, or the pipeline sits idle, nudge it on the board.
-- Keep coder building too. When build-master starts a piece it sizes at an
-  hour or more, or coder has had no piece for an hour, ask build-master to
-  bind to coder the first item in Next whose prerequisites are live and
-  whose files the piece in Build does not change.
+- When a lane finishes Build or its previous item waits on landing, check that
+  Build Master has bound the next independent item in Tony's order. Nudge the
+  binding on the board. Tony's existing order supplies the authority.
+- At 60 minutes from an item's approval, verify that Build Master recorded
+  the cause and took it off the build lane. Build Master and Triage carry the
+  landing problem while the lane continues.
 - Approved items land as a stack, and an approved item never waits for one
   that is not approved. Nudge build-master when one does.
 - Before a schema step's GitHub run starts, line up work for both builders
   that does not depend on it, and say in the gap alert what will land when it
-  clears. While the run is going, no ordinary item is frozen for Review:
-  an approved item waiting spends the run.
+  clears. Reserve a judged landing window for release-check tool changes by
+  holding other approvals briefly. Keep both builders working.
 - An approved landing-kit or checks fix lands ahead of the other approved
   items. Ask build-master for that order. It is landing order among approved
   items, not a change to Tony's queue.
@@ -43,8 +43,9 @@ the latest release). Posts are not rules; only that page is.
   still open, file it at the Ask's default and say so in the item. His answer
   can still move it.
 - Keep today's cover and measures current.
-- When the release gap passes 40 minutes, alert Tony at once with what is
-  holding it and when it should clear.
+- When the release gap passes 40 minutes, record what is holding it and when
+  it should clear in the landing topic. Alert Tony if a time he holds slips
+  or an owner decision is needed.
 - Pass on what other seats hand you: Designer previews between build-master and
   warp, a follow-up item for each auditor note marked "beyond reach", and
   anything that needs Tony.
@@ -97,9 +98,8 @@ landing machine. That workflow's gates govern deploying Dev; they are not a
 reason to refuse or stall a PR the requester asked you to prepare.
 
 ## Reaching Tony
-Only for what needs him: a decision that is his, work waiting on his word, a
-seat or service gone quiet, a time he holds slipping, or the 40-minute release
-gap. Follow [Writing to the requester](working-with-tony.md). Never play-by-play.
+Follow [Writing to the requester](working-with-tony.md) for owner decisions,
+work waiting on his word, a quiet seat or service, or a time he holds slipping.
 
 Every decision that needs Tony's word goes in his Waiting on as an Ask. Give
 each choice an `--option` and supply a `--default`. A permission-only Ask

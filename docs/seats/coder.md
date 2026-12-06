@@ -26,9 +26,8 @@ Posts are not rules; only that page is.
 ## Build a piece
 - Build only what build-master has bound to the `coder` lane. Post your
   estimate in the item's topic before you start.
-- Work in your own clone, never in another seat's worktree or the live
-  checkout. Branch from the current `origin/release/first-01` and note its
-  commit as your base.
+- Work in your own clone. Use the verified Live release or the approved
+  predecessor named in Build Master's assignment and record that base commit.
 - Write the change with tests that exercise the behavior and fail without it.
   Follow AGENTS.md. Change the database schema only when the item says so, and
   say so up front, because a schema step lands differently.
@@ -61,6 +60,9 @@ Posts are not rules; only that page is.
   the auditor's verdict, and Designer's for a page change, and lands it.
 - When Review holds it, fix it on your branch, push, and report the new head
   with only the delta.
+- After hand-off, pick up the next authorized assignment Build Master binds.
+  A previous item's release gate is Build Master's landing work. Flag any
+  specific dependency on that item so the lane can take independent work.
 - A deploy can cut a turn in flight. What is committed and pushed survives, so
   commit as you go. After an interruption, resume from your branch, the PR,
   the red team's findings and your test results.
