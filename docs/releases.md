@@ -399,7 +399,10 @@ Next read to check the remaining item numbers against recorded shipments.
 The first refresh of a fence that lacks `day_predictions` stamps times
 from the current day pace. Saved revisions keep their original forecasts.
 When the finish moves earlier, a kept time can still follow it.
-The cover line uses the local time of the chart writer.
+The writer saves its named time zone as `day.time_zone`, using UTC when a
+named zone is unavailable. The cover line and the finish card use that
+same zone. Saved revisions without a display zone retain their original
+cover line and both past charts.
 
 On refresh, the chart reads the deploy's `06-migrate.json` in the release's
 recorded evidence directory when its `02-release.json` names the same release

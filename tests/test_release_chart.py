@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import os
 import io
 import json
 from pathlib import Path
@@ -128,6 +129,21 @@ class ReleaseChartTest(unittest.TestCase):
         self.assertEqual(data['day']['up_next'][0]['late_minutes'], 43)
         _, data = refresh(later, now + 74 * MINUTE_MS, [], records + [history(2, 2, now + 74 * MINUTE_MS)])
         self.assertEqual(data['day_predictions'], [])
+
+    def test_day_finish_and_slow_bound_use_the_saved_writer_zone(self):
+        at = int(datetime(2026, 12, 6, 14, 18, tzinfo=timezone.utc).timestamp() * 1000)
+        recorded = {'release': 1, 'deployed_ms': at - MINUTE_MS, 'median_10_minutes': 45, 'items': []}
+        row = {'number': 2, 'title': 'Next change', 'wait': None, 'hold': None}
+        chart = {'version': 6, 'releases': [recorded], 'day': {
+            'at_ms': at, 'items_left': 2, 'shipped_items': 12, 'pace_per_hour': 2.0,
+            'recent_releases': [], 'up_next': [row, dict(row, number=3)]}}
+        with patch.dict(os.environ, {'TZ': 'America/Los_Angeles'}):
+            words = update_stands('', chart)
+            self.assertEqual(update_stands(words, chart, advance_anchor=False), words)
+        data = json.loads(words.split('```theseus-chart\n', 1)[1].splitlines()[0])
+        self.assertEqual(data['day']['time_zone'], 'America/Los_Angeles')
+        self.assertEqual(words.splitlines()[0],
+                         'Next: 2 items left, done about 7:18 AM Sunday at 2.0 items an hour, likely by 7:48 AM Sunday.')
 
     def test_chart_classifies_only_the_migration_receipt_for_each_release(self):
         with TemporaryDirectory() as output:

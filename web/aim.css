@@ -947,6 +947,46 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .chart-numbers summary{font-size:.82rem;color:var(--muted);cursor:pointer}
 .chart-readout{margin:0;min-height:1.3em;font-size:.82rem;color:var(--ink)}
 .dev-release-charts{--chart-held-fill:color-mix(in srgb,var(--chart-2) 22%,var(--panel));display:grid;gap:.75rem;min-width:0;margin:.5rem 0;white-space:normal}
+.release-day-card {
+  --day-panel:#111616;--day-ink:#e8eeeb;--day-muted:#a7b7b2;--day-line:#34453f;--day-warning:#e8c67f;--day-accent:#a9ded0;
+  min-width:0;padding:.8rem;border:1px solid var(--day-line);border-radius:.4rem;
+  background:var(--day-panel);color:var(--day-ink);
+}
+.release-day-head {display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;color:var(--day-muted)}
+.release-day-head :is(h3,span) {margin:0;font-size:.58rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.release-day-card p {margin:.35rem 0}
+.release-day-finish {display:flex;align-items:baseline;flex-wrap:wrap;gap:.25rem .65rem}
+.release-day-expected {font:600 1.3rem var(--mono,monospace)}
+.release-day-slow,.release-day-status {font:.8rem var(--mono,monospace);color:var(--day-muted)}
+.release-day-pace,.release-day-more {color:var(--day-muted);font-size:.8rem}
+.release-day-timeline svg {display:block;width:100%;height:130px;overflow:visible}
+.release-day-timeline text {font:10px var(--mono,monospace)}
+.release-day-night {fill:var(--day-accent);opacity:.055}
+.release-day-grid,.release-day-past {stroke:var(--day-line)}
+.release-day-grid-label,.release-day-readout {fill:var(--day-muted);color:var(--day-muted)}
+.release-day-readout {display:block;min-height:1.4em;font-size:.75rem;overflow-wrap:anywhere}
+.release-day-midnight {fill:var(--day-ink);font-weight:700}
+.release-day-now {stroke:var(--day-warning);stroke-dasharray:3 3}
+.release-day-now-label {fill:var(--day-warning)}
+.release-day-run,.release-day-release,.release-day-accent-label {fill:var(--day-accent)}
+.release-day-item-tick {stroke:var(--day-panel);opacity:.35}
+.release-day-finish-mark,.release-day-slow-mark {stroke:var(--day-accent)}
+.release-day-slow-range {fill:var(--day-accent);opacity:.33}
+.release-day-slow-mark {stroke-dasharray:2 2}
+.release-day-release:focus {outline:none;stroke:var(--day-warning);stroke-width:2}
+.release-day-next {
+  margin:.65rem 0 0;padding:.3rem 0 0;border-top:1px solid var(--day-line);list-style:none;
+}
+.release-day-row {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,max-content);align-items:baseline;gap:.3rem .55rem;padding:.2rem 0;font-size:.8rem}
+.release-day-number {font:700 .8rem var(--mono,monospace)}
+.release-day-title {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.release-day-wait {
+  border:1px solid var(--day-warning);border-radius:4px;padding:.1rem .35rem;color:var(--day-warning);
+  font-size:.72rem;max-inline-size:clamp(5rem,36vw,12rem);overflow-wrap:anywhere;
+}
+.release-day-overdue {color:var(--day-warning)}
+.release-day-late {grid-template-columns:auto minmax(0,1fr)}
+.release-day-late .release-day-status {grid-column:2;overflow-wrap:anywhere}
 .dev-release-charts .chart-card{min-width:0;grid-template-columns:minmax(0,1fr)}
 .dev-release-charts figcaption{font-size:.9rem;font-weight:650}
 .release-chart-frame{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start}

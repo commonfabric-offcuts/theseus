@@ -95,15 +95,31 @@ function validPredictions(data, field) {
     id(Number(number)) && String(Number(number)) === number && timestamp(time));
 }
 
+function validDayZone(value) {
+  if (typeof value !== 'string' || value.length > 128 || !/^[A-Za-z0-9_.+\/-]+$/.test(value)) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function validDay(day) {
   const optionalTime = value => value === null || timestamp(value);
   const optionalWords = value => value === null || typeof value === 'string' && value.trim();
   const count = value => Number.isSafeInteger(value) && value >= 0;
-  return objectWith(day, ['at_ms', 'items_left', 'shipped_items', 'pace_per_hour',
-    'recent_releases', 'up_next', 'expected_ms', 'slow_ms']) &&
+  const fields = ['at_ms', 'items_left', 'shipped_items', 'pace_per_hour',
+    'recent_releases', 'up_next', 'expected_ms', 'slow_ms'];
+  if (day && Object.hasOwn(day, 'time_zone')) {
+    if (!validDayZone(day.time_zone)) return false;
+    fields.push('time_zone');
+  }
+  return objectWith(day, fields) &&
     timestamp(day.at_ms) && count(day.items_left) && count(day.shipped_items) &&
     Number.isFinite(day.pace_per_hour) && day.pace_per_hour >= 0 &&
     optionalTime(day.expected_ms) && optionalTime(day.slow_ms) &&
+    (day.expected_ms === null || day.expected_ms >= day.at_ms) &&
     (day.slow_ms === null || day.expected_ms !== null && day.slow_ms > day.expected_ms) &&
     Array.isArray(day.recent_releases) && day.recent_releases.every(row =>
       Array.isArray(row) && row.length === 3 && id(row[0]) && timestamp(row[1]) &&
@@ -534,6 +550,212 @@ function schemaLegend(doc) {
   return legend;
 }
 
+const MINUTE_MS = 60000, HOUR_MS = 60 * MINUTE_MS;
+
+function dayLabels(timeZone) {
+  const formatter = options => new Intl.DateTimeFormat('en-US', { ...options, timeZone });
+  const clock = formatter({ hour: 'numeric', minute: '2-digit' });
+  const weekday = formatter({ weekday: 'short' });
+  const date = formatter({ year: 'numeric', month: 'numeric', day: 'numeric' });
+  const grid = formatter({ hour: 'numeric' });
+  const hours = formatter({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const viewerZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zone = clock.resolvedOptions().timeZone === viewerZone ? null : formatter({ timeZoneName: 'short' });
+  return {
+    clock, weekday, grid, hours,
+    zoneSuffix: stamp => zone ? ' ' + zone.formatToParts(stamp).find(part => part.type === 'timeZoneName').value : '',
+    time: (stamp, reference) => date.format(stamp) === date.format(reference) ?
+      clock.format(stamp) : `${clock.format(stamp)} ${weekday.format(stamp)}`,
+  };
+}
+
+function dayTimeline(doc, day, labels) {
+  const frame = doc.createElement('div');
+  frame.className = 'release-day-timeline';
+  const chart = svg(doc, 'svg', { height: 130, role: 'group', 'aria-label': 'Day pace timeline' });
+  const readout = doc.createElement('span');
+  readout.className = 'release-day-readout';
+  readout.setAttribute('aria-live', 'polite');
+  frame.append(chart, readout);
+
+  const start = day.at_ms - 6 * HOUR_MS;
+  const bound = day.slow_ms ?? day.expected_ms ?? day.at_ms;
+  const end = Math.min(8.64e15, bound + Math.max(HOUR_MS / 2, (bound - start) * 0.025));
+  function draw(width) {
+    const left = 16, right = width - 16, axis = 104;
+    const x = time => left + (right - left) * ((time - start) / (end - start));
+    const now = x(day.at_ms);
+    const focused = doc.activeElement?.classList?.contains('release-day-release') ? doc.activeElement : null;
+    const focusRelease = focused?.closest('svg') === chart ? focused.getAttribute('data-release') : null;
+    chart.setAttribute('viewBox', `0 0 ${width} 130`);
+    chart.replaceChildren();
+    const add = (name, attrs, words) => chart.append(svg(doc, name, attrs, words));
+    const line = (x1, y1, x2, y2, className) => add('line', { x1, y1, x2, y2, class: className });
+    const label = (position, y, words, className, align = 'middle') => {
+      const estimate = Math.min((right - left) / 2, [...words].length * 3);
+      const limits = align === 'end' ? [left + 2 * estimate, right] :
+        align === 'start' ? [left, right - 2 * estimate] : [left + estimate, right - estimate];
+      const bounded = Math.min(limits[1], Math.max(limits[0], position));
+      add('text', { x: bounded, y, 'text-anchor': align, class: className }, words);
+    };
+
+    const hourStride = Math.max(1, Math.ceil((end - start) / (72 * HOUR_MS)));
+    const firstSample = Math.floor(start / HOUR_MS) * HOUR_MS;
+    let lastLabel = left - 24;
+    const ticks = [];
+    const lastSample = Math.min(8.64e15, end + HOUR_MS);
+    for (let sample = firstSample; sample < lastSample; sample += hourStride * HOUR_MS) {
+      const parts = labels.hours.formatToParts(sample);
+      const hour = Number(parts.find(part => part.type === 'hour').value);
+      const minute = Number(parts.find(part => part.type === 'minute').value);
+      const stamp = sample - minute * MINUTE_MS;
+      if (hourStride === 1 && hour < 6) {
+        const bandStart = Math.max(start, stamp), bandEnd = Math.min(end, stamp + HOUR_MS);
+        if (bandEnd > bandStart) add('rect', {
+          x: x(bandStart), y: 34, width: x(bandEnd) - x(bandStart), height: axis - 34, class: 'release-day-night',
+        });
+      }
+      if (stamp >= start && stamp < end && (hourStride > 1 || hour % 3 === 0)) ticks.push({ stamp, hour });
+    }
+    for (const { stamp, hour } of ticks) {
+      const tick = x(stamp);
+      line(tick, 34, tick, axis, 'release-day-grid');
+      if (hour === 0) {
+        label(tick, 116, labels.weekday.format(stamp), 'release-day-midnight');
+        lastLabel = tick;
+      } else if (width >= 480 && tick - lastLabel >= 39 && right - tick >= 19) {
+        label(tick, 116, labels.grid.format(stamp), 'release-day-grid-label');
+        lastLabel = tick;
+      }
+    }
+    line(left, axis, right, axis, 'release-day-grid');
+    line(left, 79, now, 79, 'release-day-past');
+    const pastSummary = `${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} · 6 h`;
+    // The timeline's 10 px monospace labels need about 6 px per character.
+    if (now - left >= [...pastSummary].length * 6 + 12) {
+      label((left + now) / 2, 72, pastSummary, 'release-day-grid-label release-day-past-summary');
+    }
+    line(now, 23, now, axis, 'release-day-now');
+    label(now, 14, `now ${labels.clock.format(day.at_ms)}`, 'release-day-now-label');
+
+    if (day.expected_ms !== null) {
+      const finish = x(day.expected_ms);
+      add('rect', { x: now, y: 50, width: Math.max(0, finish - now), height: 12, class: 'release-day-run' });
+      const itemWidth = (finish - now) / day.items_left;
+      if (itemWidth >= 3) {
+        for (let count = 1; count < day.items_left; count++) {
+          const tick = now + count * itemWidth;
+          line(tick, 50, tick, 62, 'release-day-item-tick');
+        }
+      }
+      const unit = day.items_left === 1 ? 'item' : 'items';
+      label((now + finish) / 2, 43, `${day.items_left} ${unit} at ${day.pace_per_hour.toFixed(1)} an hour`,
+        'release-day-accent-label');
+      line(finish, 62, finish, axis, 'release-day-finish-mark');
+      label(finish, 128, labels.time(day.expected_ms, day.at_ms), 'release-day-accent-label', 'end');
+      if (day.slow_ms !== null) {
+        const slow = x(day.slow_ms);
+        add('rect', { x: finish, y: 50, width: slow - finish, height: 12, class: 'release-day-slow-range' });
+        line(slow, 47, slow, 65, 'release-day-slow-mark');
+        label(slow, 30, `likely by ${labels.time(day.slow_ms, day.at_ms)}`, 'release-day-grid-label', 'end');
+      }
+    }
+
+    for (const [release, stamp, items] of day.recent_releases) {
+      if (stamp < start || stamp > day.at_ms) continue;
+      const words = [`Release ${release}`, labels.time(stamp, day.at_ms), items.map(number => `#${number}`).join(', ')]
+        .filter(Boolean).join(' · ');
+      const dot = svg(doc, 'circle', {
+        cx: x(stamp), cy: 93, r: Math.min(9, 2.6 + Math.max(0, items.length - 1) * 1.4),
+        class: 'release-day-release', tabindex: 0, role: 'img', 'aria-label': words, 'data-release': release,
+      });
+      dot.append(svg(doc, 'title', {}, words));
+      const show = () => { readout.textContent = words; };
+      const leave = () => { if (doc.activeElement !== dot) readout.textContent = ''; };
+      dot.addEventListener('pointerenter', show);
+      dot.addEventListener('pointerleave', leave);
+      dot.addEventListener('focus', show);
+      dot.addEventListener('blur', () => { readout.textContent = ''; });
+      chart.append(dot);
+      if (String(release) === focusRelease) dot.focus({ preventScroll: true });
+    }
+  }
+  let width = 640;
+  draw(width);
+  const Resize = doc.defaultView?.ResizeObserver;
+  if (Resize) {
+    const observer = new Resize(([entry]) => {
+      if (!frame.isConnected) { observer.disconnect(); return; }
+      const measured = Math.floor(entry.contentRect.width);
+      if (measured === width || measured < 100) return;
+      width = measured;
+      draw(width);
+    });
+    observer.observe(frame);
+  }
+  return frame;
+}
+
+function dayCard(doc, day) {
+  const labels = dayLabels(day.time_zone);
+  const text = (tag, className, words) => {
+    const node = doc.createElement(tag);
+    node.className = className;
+    node.textContent = words;
+    return node;
+  };
+  const card = doc.createElement('section');
+  card.className = 'release-day-card';
+  card.setAttribute('aria-label', 'Next release finish');
+  const head = doc.createElement('header');
+  head.className = 'release-day-head';
+  head.append(
+    text('h3', 'release-day-heading', `Next · ${day.items_left} ${day.items_left === 1 ? 'item' : 'items'}`),
+    text('span', 'release-day-snapshot', `At ${labels.clock.format(day.at_ms)} ${labels.weekday.format(day.at_ms)}${labels.zoneSuffix(day.at_ms)}`),
+  );
+  const finish = doc.createElement('p');
+  finish.className = 'release-day-finish';
+  finish.append(text('strong', 'release-day-expected', day.expected_ms === null ?
+    'No finish estimate yet' : labels.time(day.expected_ms, day.at_ms)));
+  if (day.slow_ms !== null) {
+    finish.append(text('span', 'release-day-slow', `likely by ${labels.time(day.slow_ms, day.at_ms)}`));
+  }
+  const released = day.recent_releases.length;
+  const pace = text('p', 'release-day-pace', day.shipped_items ?
+    `At ${day.pace_per_hour.toFixed(1)} items an hour: ${day.shipped_items} ${day.shipped_items === 1 ? 'item' : 'items'} shipped in ${released} ${released === 1 ? 'release' : 'releases'} over the last 6 hours.` :
+    'No items shipped in the last 6 hours.');
+  card.append(head, finish, pace, dayTimeline(doc, day, labels));
+  if (!day.up_next.length) return card;
+  const list = doc.createElement('ul');
+  list.className = 'release-day-next';
+  list.setAttribute('aria-label', 'Up next');
+  for (const item of day.up_next) {
+    const row = doc.createElement('li');
+    row.className = 'release-day-row';
+    const number = text('span', 'release-day-number', `#${item.number}`);
+    const title = text('span', 'release-day-title', item.title);
+    title.title = item.title;
+    row.append(number, title);
+    if (item.late_minutes !== null && item.first_ms !== null) {
+      row.classList.add('release-day-late');
+      const status = text('span', 'release-day-status', '');
+      status.append(text('span', 'release-day-overdue',
+        `${item.late_minutes} min past its ${labels.time(item.first_ms, day.at_ms)} time`));
+      if (item.hold) status.append(` · held: ${item.hold}`);
+      row.append(status);
+    } else if (item.wait) {
+      row.append(text('span', 'release-day-wait', `waits: ${item.wait}`));
+    } else if (item.first_ms !== null) {
+      row.append(text('span', 'release-day-status', `~${labels.time(item.first_ms, day.at_ms)}`));
+    }
+    list.append(row);
+  }
+  card.append(list);
+  const more = day.items_left - day.up_next.length;
+  if (more > 0) card.append(text('p', 'release-day-more', `+${more} more in Next`));
+  return card;
+}
+
 export function releaseChart(source, doc, offset = null) {
   const data = parseReleaseChart(source);
   const wrapper = doc.createElement('span');
@@ -544,6 +766,7 @@ export function releaseChart(source, doc, offset = null) {
     wrapper.textContent = 'This Dev release chart has invalid data.';
     return wrapper;
   }
+  if (data.version === 6 && data.day.time_zone) wrapper.append(dayCard(doc, data.day));
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
   const projectionMarker = data.version === 5 ? PROJECTED_PASSAGES.exec(source) : null;
